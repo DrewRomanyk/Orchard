@@ -208,4 +208,107 @@ mod tests {
         let why = "SELECT group_concat(ended,' ') FROM limit_choices";
         assert_eq!(all(&mut data, why).await, "account account account");
     }
+
+    #[tokio::test]
+    async fn from_75_a_paused_run_keeps_its_place_and_only_its_leads_rule_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("orchard.db");
+        let mut data = SqliteConnectOptions::new()
+            .filename(&file)
+            .create_if_missing(true)
+            .foreign_keys(true)
+            .connect()
+            .await
+            .unwrap();
+        // Version 75 had these same tables and one more view. Write its rows before opening the store.
+        for sql in [
+            include_str!("schema.sql"),
+            include_str!("host.sql"),
+            r#"CREATE VIEW risks AS SELECT a.space,a.account,coalesce(r.number,0) AS risk,
+                iif(r.accepts,r.at,NULL) AS risk_accepted_at FROM plugin_accounts a
+                LEFT JOIN accepted_risks r ON r.space=a.space AND r.account=a.account
+                AND r.number=(SELECT max(number) FROM accepted_risks n
+                    WHERE n.space=a.space AND n.account=a.account);
+            INSERT INTO accounts(space,id,name,kind,budget) VALUES ('s','plugin-g','Old','codex','no_limit');
+            INSERT INTO plugins(space,id,folder,name,agreed,agreed_at)
+                VALUES ('s','g','/gone','Old','{}','2026-12-29T10:00:00.000Z');
+            INSERT INTO plugin_accounts(space,account,plugin,theirs,pays,reach,shown)
+                VALUES ('s','plugin-g','g','x','chatgpt_plan','own_logins','{"product":"Old"}');
+            INSERT INTO projects(space,id,name,repo,git,base,checks,lead_account)
+                VALUES ('s','j1','Bells','/bells','/bells/.git','main','[]','plugin-g');
+            INSERT INTO tasks(space,id,project,title,outcome,workflow,snapshot)
+                VALUES ('s','t1','j1','Bells','Quiet','Build','{}');
+            INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills)
+                VALUES ('s','p1','j1','t1',1,'Build','','',0,'[]'),
+                       ('s','p2','j1','t1',2,'Review','','',1,'[]');
+            INSERT INTO workers(space,phase,generation,state,automatic,own_logins,stopped,paused_since_start)
+                VALUES ('s','p1',1,'fenced',0,1,1,0), ('s','p2',1,'active',0,1,0,1);
+            INSERT INTO runs(space,phase,generation,account,publication,base,ending,ended_at)
+                VALUES ('s','p1',1,'plugin-g',1,'base','finished','2026-12-29T10:01:00.000Z'),
+                       ('s','p2',1,'plugin-g',1,'saved',NULL,NULL);
+            INSERT INTO plugin_runs(space,phase,generation,plugin,run,go_at,steered)
+                SELECT space,phase,generation,'g',phase,started_at,iif(phase='p1',1,NULL) FROM runs;
+            INSERT INTO accepted_risks(space,account,number,accepts,at)
+                VALUES ('s','plugin-g',1,1,'2026-12-29T10:00:00.000Z');
+            INSERT INTO unproven_ends(space,phase,generation,accepted_at,why)
+                SELECT space,phase,generation,started_at,'Its start broke off' FROM runs;
+            INSERT INTO saves(space,phase,number,generation,files,handled,note)
+                VALUES ('s','p1',1,1,'saved','[]','Ready');
+            INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,
+                    decision,decided_by,decided_at)
+                VALUES ('s','r1','p1',1,1,'saved',1,'Ready','[]','accepted','owner','2026-12-29T10:02:00.000Z');
+            INSERT INTO result_decisions(space,result,role,permission,checks,reviews,only_accept)
+                VALUES ('s','r1','owner','own_tap','[]','[]',1);
+            INSERT INTO resting_rules(space,task,at,began) VALUES ('s','t1',3,3);
+            INSERT INTO action_rules(space,project,number,kind,action,who,lead_account,choice,says,digest,set_by,set_at)
+                VALUES ('s','j1',1,'k','send','lead','plugin-g','{}','Send','d','owner',1),
+                       ('s','j1',2,'k','read','owner',NULL,'{}','Read','d','owner',2);
+            INSERT INTO artifacts(space,id,kind,theirs,title,changed_at) VALUES ('s','a1','k','1','Bells',1);
+            INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,task,at,rests)
+                VALUES ('s','x1','a1','send','{}','v','d','[]','asks','rule','t1',4,'Send'),
+                       ('s','x2','a1','read','{}','v','d','[]','asks','rule','t1',5,'Read');
+            PRAGMA user_version = 75;"#,
+        ] {
+            sqlx::raw_sql(sql).execute(&mut data).await.unwrap();
+        }
+        for _ in 0..2 {
+            let store = Store::open(&file).await.unwrap();
+            let left = store.left_by_plugins("s").await.unwrap();
+            assert_eq!(left.len(), 1);
+            assert_eq!(left[0].worker.phase, "p2");
+            store.close().await;
+            for (sql, expected) in [
+                ("SELECT name FROM sqlite_master WHERE name='risks'", ""),
+                (
+                    "SELECT account FROM accepted_risks WHERE accepts",
+                    "plugin-g",
+                ),
+                ("SELECT phase FROM unproven_ends", "p1"),
+                ("SELECT phase FROM plugin_runs WHERE steered", "p1"),
+                (
+                    "SELECT phase FROM workers WHERE paused_since_start AND state='fenced' AND stopped=0",
+                    "p2",
+                ),
+                (
+                    "SELECT result FROM result_decisions WHERE only_accept",
+                    "r1",
+                ),
+                ("SELECT task FROM resting_rules", "t1"),
+                (
+                    "SELECT action FROM action_rules WHERE ended_at IS NULL",
+                    "read",
+                ),
+                (
+                    "SELECT action FROM artifact_actions WHERE state='outdated' AND ended_at IS NOT NULL",
+                    "send",
+                ),
+                (
+                    "SELECT rests FROM artifact_actions WHERE state='asks'",
+                    "Read",
+                ),
+            ] {
+                assert_eq!(all(&mut data, sql).await, expected, "{sql}");
+            }
+        }
+    }
 }

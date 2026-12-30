@@ -414,6 +414,7 @@ impl Store {
         }
         let id = match new.proposal {
             Some(draft) => {
+                is_answered(&mut tx, tap.space, draft, now).await?;
                 // What the owner wrote anew is the owner's.
                 let done = sqlx::query(
                     "UPDATE artifact_actions SET state='running', by=iif(input=?1,by,'owner'),
@@ -624,18 +625,33 @@ impl Store {
         Ok(true)
     }
 
-    /// Those that ran when Orchard ended. From now on they are unsure.
+    /// An interrupted action is uncertain unless Orchard never let its program write.
     pub async fn cut_off_actions(&self, space: &str, says: &str, now: i64) -> Result<usize> {
-        let done = self.change(
-            sqlx::query(
-                "UPDATE artifact_actions SET state='unsure', says=?, ended_at=?
-                WHERE space=? AND state='running'",
-            )
-            .bind(says)
-            .bind(now)
-            .bind(space),
-        );
-        Ok(usize::try_from(done.await?.rows_affected()).unwrap_or(usize::MAX))
+        let mut tx = self.write().await?;
+        // Older Hosts filled decided_at even before dispatch. Those moves stay uncertain.
+        let never_sent = sqlx::query(
+            "UPDATE artifact_actions SET state='did_not', ended_at=?,
+                says='Orchard stopped before it allowed this move.'
+            WHERE space=? AND state='running' AND decided_at IS NULL
+            AND EXISTS (SELECT 1 FROM rollout_moves m
+                WHERE m.space=artifact_actions.space AND m.action=artifact_actions.id)",
+        )
+        .bind(now)
+        .bind(space)
+        .execute(&mut *tx)
+        .await?;
+        let unsure = sqlx::query(
+            "UPDATE artifact_actions SET state='unsure', says=?, ended_at=?
+            WHERE space=? AND state='running'",
+        )
+        .bind(says)
+        .bind(now)
+        .bind(space)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let count = never_sent.rows_affected() + unsure.rows_affected();
+        Ok(usize::try_from(count).unwrap_or(usize::MAX))
     }
 
     /// The owner found out whether an unsure one happened, or what became of a request without an
@@ -702,6 +718,7 @@ impl Store {
         let Some(artifact) = artifact else {
             return Ok(Refusal::Outdated.into());
         };
+        is_answered(&mut tx, tap.space, id, now).await?;
         count_anew(&mut tx, tap.space, &artifact).await?;
         tap.record(&mut tx, &what, id, None).await?;
         tx.commit().await?;
@@ -716,9 +733,64 @@ impl Store {
     /// Those that only the owner can bring on: drafts, those of which nobody knows whether they
     /// happened, and requests without an answer or a next try.
     pub async fn open_actions(&self, space: &str) -> Result<Vec<ActionView>> {
-        let open = "x.id IN (SELECT o.id FROM actions_for_owner o WHERE o.space=?1) AND ?2=''";
+        let open = concat!(
+            "x.id IN (SELECT o.id FROM actions_for_owner o WHERE o.space=?1) AND ?2='' AND NOT ",
+            asked_twice!()
+        );
         actions(&mut *self.0.acquire().await?, space, open, "").await
     }
+}
+
+/// Whether two rows are the same question of the same rule, `x` and `y`. Each task that came back has one of its own,
+/// because the owner lets rules act for each alone. They see it once and answer it once.
+macro_rules! same_question {
+    () => {
+        "y.space=x.space AND y.artifact=x.artifact AND y.action=x.action AND y.version=x.version
+        AND y.by='rule' AND x.by='rule' AND y.rests=x.rests AND y.input=x.input
+        AND (SELECT t.project FROM tasks t WHERE t.space=y.space AND t.id=y.task)
+            =(SELECT t.project FROM tasks t WHERE t.space=x.space AND t.id=x.task)"
+    };
+}
+
+/// What stands at a question that the owner answered at another task.
+macro_rules! answered_elsewhere {
+    () => {
+        "You answered this already."
+    };
+}
+
+/// Whether another task had this question `x` first, so that it stands there. One that ended for a reason of its own
+/// stands for itself.
+macro_rules! asked_twice {
+    () => {
+        concat!(
+            "EXISTS (SELECT 1 FROM artifact_actions y WHERE y.rowid<x.rowid AND y.task<>x.task
+            AND (x.state='asks' AND y.state='asks' OR x.state='outdated' AND (x.why='",
+            crate::artifact_actions::answered_elsewhere!(),
+            "' OR y.state='asks' OR y.state='outdated' AND y.why=x.why)) AND ",
+            crate::artifact_actions::same_question!(),
+            ")"
+        )
+    };
+}
+pub(crate) use {answered_elsewhere, asked_twice, same_question};
+
+/// The owner answered this question, so nobody has to answer the same one of another task.
+async fn is_answered(tx: &mut SqliteConnection, space: &str, id: &str, now: i64) -> Result<()> {
+    sqlx::query(concat!(
+        "UPDATE artifact_actions SET state='outdated', why='",
+        answered_elsewhere!(),
+        "', ended_at=?3
+        WHERE space=?1 AND state='asks' AND id IN (SELECT y.id FROM artifact_actions x JOIN artifact_actions y ON ",
+        same_question!(),
+        " WHERE x.space=?1 AND x.id=?2 AND x.rests IS NOT NULL AND y.id<>x.id)"
+    ))
+    .bind(space)
+    .bind(id)
+    .bind(now)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// The newest one first.
@@ -727,7 +799,8 @@ pub(crate) async fn actions_of(
     space: &str,
     artifact: &str,
 ) -> Result<Vec<ActionView>> {
-    actions(tx, space, "x.artifact=?2", artifact).await
+    let which = concat!("x.artifact=?2 AND NOT ", asked_twice!());
+    actions(tx, space, which, artifact).await
 }
 
 async fn actions(

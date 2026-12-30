@@ -1,5 +1,5 @@
 import type {
-  Account, AgentStep, Bundles, Design, DesignEdit, Draft, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMark, LeadMessage, LeftRun, LogLine, Pack, Phase, PhaseStatus, 
+  Account, AgentStep, Bundles, Design, DesignEdit, Draft, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMark, LeadMessage, LeftRun, LogLine, Pack, Phase, PhaseStatus,
   Project, Proposal, Ranked, Reader, Run, Task, Untouched,
 } from "../src/api/types.ts";
 import { everyWay } from "./proof.ts";

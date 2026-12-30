@@ -9,6 +9,9 @@ pub mod alone;
 mod lasting;
 #[path = "../../crates/runner/tests/common/own_program.rs"]
 mod own_program;
+#[cfg(target_os = "macos")]
+#[path = "../../crates/runner/tests/common/protection.rs"]
+pub mod protection;
 #[path = "../../crates/runner/tests/common/written_program.rs"]
 pub mod written_program;
 
@@ -500,6 +503,19 @@ pub fn keep_account(place: &Place, program: &str, address: &str, script: &str) {
     fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
 }
 
+/// A made-up Claude Code that works until it is ended. It writes the folder for temporary files that it
+/// was given into the file that this names.
+pub fn claude_that_waits(place: &Place) -> PathBuf {
+    let given = place.path("given");
+    made_up(place, "claude")(&format!(
+        "case \"$*\" in *--mcp-config*) echo \"$CLAUDE_CODE_TMPDIR\" > '{0}.new'
+           mv '{0}.new' '{0}'; exec sleep 600 ;; esac\n\
+         echo '{{\"loggedIn\": true, \"authMethod\": \"claude.ai\", \"email\": \"a@example.invalid\"}}'",
+        given.display()
+    ));
+    given
+}
+
 /// `of-t3`, of a plugin whose name says nothing about its product. No Host may be there.
 pub fn has_an_account_of_a_plugin(place: &Place) {
     let add = r#"INSERT INTO plugins (space, id, folder, name, agreed, agreed_at)
@@ -529,7 +545,7 @@ pub fn give_to_a_plugin(place: &Place) {
                 signed_in = '{WORKED_FOR}'
             WHERE EXISTS (SELECT 1 FROM plugin_runs p WHERE p.phase = runs.phase
                 AND p.generation = runs.generation);
-        PRAGMA user_version = 73"
+        PRAGMA user_version = 75"
     );
     place.in_database(async |database| {
         sqlx::raw_sql(&give).execute(database).await.unwrap();
@@ -871,7 +887,7 @@ impl Orchard {
     pub fn allow_spending(&self) {
         self.tap(
             "/api/accounts/stand-in/budget",
-            &json!({ "budget": "no_limit", "was": "not_set" }),
+            &json!({ "budget": "no_limit", "was": "not_set", "later": true }),
         );
     }
 

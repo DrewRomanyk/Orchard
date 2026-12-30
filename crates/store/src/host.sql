@@ -140,7 +140,7 @@ CREATE TABLE IF NOT EXISTS kept (
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation)
 ) STRICT;
 
--- Until version 74 a program of another product could start agents, a plugin. Nothing adds to the tables
+-- Until version 76 a program of another product could start agents, a plugin. Nothing adds to the tables
 -- about them any more, and they stay for what the earlier runs were.
 
 -- Runs that a plugin looked after. One without a row is Orchard's own. `run` is the name that every

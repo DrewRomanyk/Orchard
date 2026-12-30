@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Loaded } from "../api/host.ts";
 import type { Account, Incoming, Project, Review, StartReview, Task, TheirFile, Whose } from "../api/types.ts";
@@ -10,11 +10,11 @@ import { Input } from "../components/input.tsx";
 import { Doc, Inert, OneName, Said } from "../text/Text.tsx";
 import { Fields } from "../ui/form.tsx";
 import { toSettings } from "../ui/groups.ts";
-import { Act, Facts, Field, Missing, More, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
+import { Act, Facts, Field, Missing, More, Sending, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
 import { go, href } from "../ui/route.ts";
 import { same, useConfirmed, useNothingShown, useShown, type Shown } from "../ui/shown.ts";
-import { focusOn, useChange, useDraft, useHost, useLook, useRead, useSettled, useStatus, useUnsure, type Change } from "../ui/use.ts";
+import { VoiceContext, focusOn, useCreation, useDraft, useHost, useLook, useRead, useSettled, useStatus, type Change } from "../ui/use.ts";
 import { count, list, short } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { NotListed, PaidBy } from "./AgentLine.tsx";
@@ -149,32 +149,31 @@ export function readChanged(was: Read, now: Read): string {
 interface Tapped { look: string; read: Read; pause: InThePause | undefined; accounts: Terms[]; takes: Takes | undefined }
 
 /** A start as it was sent, and what the owner read on its button. */
-interface Sent { start: Omit<StartReview, "requestId">; name: string; draft: string }
+interface Sent { start: Omit<StartReview, "requestId">; name: string }
+
+// The Host accepts a link to a tab or comment, and ignores case in the repository and leading zeroes in the number.
+function reviewAt(path: string, link: string) {
+  const pull = /^https:\/\/([^/]+\/[^/]+\/[^/]+)\/pull\/0*(\d+)(?:[/?#]|$)/.exec(link.trim());
+  return `${path} ${pull ? `${pull[1]!.toLowerCase()}/pull/${pull[2]}` : link}`;
+}
 
 function Look({ project, link, looked: { value, refusal }, look, again }: { project: Project; link: string; looked: Loaded<Incoming>; look: ReturnType<typeof useLook>; again: () => void }) {
   const { online } = useStatus();
   const accounts = useAccounts().value;
   const path = paths.project(project.id) + "/reviews";
-  const change = useChange();
-  const unsure = useUnsure(path);
-  const [sent, setSent] = useState<Sent>();
-  const [repeats, setRepeats] = useState(false);
-  const send = (one: Sent, repeated: boolean) => {
-    setSent(one);
-    setRepeats(repeated);
-    void change.send<Task, StartReview>(path, one.start, {
-      say: `${one.name} is reviewing #${one.start.id.name}`, sent: one.draft, next: (task) => go(href(["tasks", task.id])),
-      // It can be that the Host has another look by now, or that the pull request is another one.
-      refused: again,
-    });
-  };
-  // Nobody knows whether it arrived, whatever GitHub says since. Only the very same can be sent again: another one would be a second review.
-  const lost = sent && (unsure || repeats && change.busy) ? sent : undefined;
+  const at = reviewAt(path, link);
   const eligible = value && accounts?.find((a) => notReady(a) === undefined && a.budget !== "spent");
   // The first one that fits stands there. It never becomes another one by itself, because the button names it.
   const [first, setFirst] = useState<string>();
   if (first === undefined && eligible) setFirst(eligible.id);
-  const choosing = useChosen(`review ${project.id}`, first === undefined ? undefined : { accountId: first });
+  const choosing = useChosen(at, first === undefined ? undefined : { accountId: first });
+  const { change, sent, label, unsure, send, forget } = useCreation<Task, StartReview>(path, choosing.draft, at);
+  const skipChecks = useState(sent?.checks.length === 0);
+  const progress = askingFirst(accounts?.find((account) => account.id === sent?.accountId));
+  const review = ({ start, name }: Sent) => send(start, {
+    say: `${name} is reviewing #${start.id.name}`, next: (task) => go(href(["tasks", task.id])),
+    refused: again,
+  }, name);
   const selected = choosing.agent?.accountId;
   const takes = useTakes(choosing.agent, accounts);
   // Up here, so that what the owner read is still known after a refusal in between.
@@ -208,34 +207,44 @@ function Look({ project, link, looked: { value, refusal }, look, again }: { proj
       </div>
       {(value || refusal) && look === "asking" && <p className="text-sm text-muted-foreground" role="status" aria-busy="true">Refreshing from GitHub…</p>}
       {(value || refusal) && look === "unanswered" && <p className="note" role="status">Could not reach GitHub.{value ? <> Showing data from <When at={value.readAt} />.</> : ""}</p>}
-      {value ? <Found project={project} link={link} of={value} accounts={accounts} shown={shown} choosing={choosing} asking={look === "asking"} change={change} lost={lost !== undefined} send={(one) => send(one, false)} />
+      {value ? sent ? <About of={value} /> : <Found project={project} link={link} of={value} accounts={accounts} shown={shown} choosing={choosing} skipChecks={skipChecks} asking={look === "asking"} change={change} send={review} />
         : refusal ? <p className="note" role="alert"><Inert text={refusal.message} /></p>
         : <p className="text-muted-foreground" role="status" aria-busy="true">Reading pull request from GitHub…</p>}
-      {lost && <Lost path={path} sent={lost} change={change} send={() => send(lost, true)} />}
+      {sent && (unsure
+        ? <Lost at={at} sent={{ start: sent, name: label ?? sent.accountId }} change={change} send={review} forget={forget} />
+        : <Sending text={progress.sending ?? "Starting review…"} late={progress.late} />)}
     </section>
   );
 }
 
-function Lost({ path, sent: { start, name }, change, send }: { path: string; sent: Sent; change: Change; send: () => void }) {
+function Lost({ at, sent, change, send, forget }: { at: string; sent: Sent; change: Change; send: (one: Sent) => void; forget: () => void }) {
+  const { start, name } = sent;
+  const { troubles } = useContext(VoiceContext);
   const shown = useNothingShown();
   return (
     <>
-      <Unsure at={path} what="review" where="the project" />
-      <Act look="go" change={change} shown={shown} onAct={send}><span>Review #<OneName text={start.id.name} /> with <Inert text={name} /></span></Act>
+      <Unsure at={at} what="review" where="the project" onForget={() => { troubles.drop(at); forget(); }} />
+      <Act look="go" change={change} shown={shown} onAct={() => send(sent)}><span>Review #<OneName text={start.id.name} /> with <Inert text={name} /></span></Act>
       <p className="text-sm text-muted-foreground">Commit <code>{short(start.version)}</code>.</p>
+      <Facts rows={[
+        ["Model", <Inert text={start.asks?.model ?? "The tool chooses"} />],
+        ...(start.asks?.effort ? [["Effort", <Inert text={start.asks.effort} />] as [string, ReactNode]] : []),
+        ["Checks", <Inert text={start.checks.length ? list(start.checks) : "None"} />],
+      ]} />
+      <More title="Original review brief">{() => <Doc text={start.design} top={4} />}</More>
     </>
   );
 }
 
-function Found({ project, link, of, accounts, shown, choosing, asking: again, change, lost, send }: {
+function Found({ project, link, of, accounts, shown, choosing, skipChecks, asking: again, change, send }: {
   project: Project; link: string; of: Incoming; accounts: Account[] | undefined; shown: Shown<Tapped>; choosing: Choosing;
-  asking: boolean; change: Change; lost: boolean; send: (one: Sent) => void;
+  skipChecks: [boolean, (skip: boolean) => void]; asking: boolean; change: Change; send: (one: Sent) => void;
 }) {
   const others = of.whose === "others_copy";
   const written = useDraft<string>(fieldOf(project))[0]?.trim();
   // Somebody else's code runs only if the owner says so for what is on screen now.
   const [allowed, allow] = useConfirmed(shown);
-  const [without, setWithout] = useState(false);
+  const [without, setWithout] = skipChecks;
   const runs = of.checks.length > 0 && (others ? allowed : !without);
   const account = accounts?.find((a) => a.id === choosing.agent?.accountId);
   const whyNot = notReady;
@@ -249,7 +258,7 @@ function Found({ project, link, of, accounts, shown, choosing, asking: again, ch
   return (
     <>
       <About of={of} />
-      <Fields change={change} unsure={lost}>
+      <Fields change={change}>
         {of.checks.length > 0 && <TheirChecks of={of} runs={runs} set={(yes) => (others ? allow(yes) : setWithout(!yes))} off={shown.changed.length > 0} />}
         <fieldset className="grid gap-1.5">
           <legend className="text-sm font-semibold">Reviewer</legend>
@@ -272,20 +281,18 @@ function Found({ project, link, of, accounts, shown, choosing, asking: again, ch
         </>
       )}
       {project.paused && <p className="note"><b><ProjectName of={project} /> is paused.</b> This review will start; other work stays paused.</p>}
-      {!lost && (
-        <Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
-          const on = was.accounts.find((a) => a.id === was.takes?.accountId);
-          if (!on) return;
-          const { read } = was;
-          const start = {
-            look: was.look, id: read.id, version: read.version, design: read.design, checks: runs ? read.checks : [],
-            ...chosenAccount(on), ...sentAsks(was.takes), ...was.pause,
-          };
-          send({ start, name: on.name, draft: choosing.draft });
-        }}>
-          <span>{account?.limit ? "Try review of" : "Review"} #<OneName text={of.id.name} />{account && <> with <Inert text={account.name} /></>}</span>
-        </Act>
-      )}
+      <Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
+        const on = was.accounts.find((a) => a.id === was.takes?.accountId);
+        if (!on) return;
+        const { read } = was;
+        const start = {
+          look: was.look, id: read.id, version: read.version, design: read.design, checks: runs ? read.checks : [],
+          ...chosenAccount(on), ...sentAsks(was.takes), ...was.pause,
+        };
+        send({ start, name: on.name });
+      }}>
+        <span>{account?.limit ? "Try review of" : "Review"} #<OneName text={of.id.name} />{account && <> with <Inert text={account.name} /></>}</span>
+      </Act>
       <More title="Details">{() => (
         <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-3">
           <Facts rows={[

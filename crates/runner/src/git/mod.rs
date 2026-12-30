@@ -31,7 +31,7 @@ pub use files::{LeftOut, Misplaced, Named, NotRead, Reason, SAVES_LEAVE, has_roo
 pub(crate) use folder::empty_repository;
 pub use folder::{move_away, park, remove, remove_what_moved};
 pub use fresh::{begin_repository, take_back_repository};
-pub use leftovers::{Half as Leftover, Size, halves, sweep_copy, sweep_locks};
+pub use leftovers::{Half as Leftover, Size, Tally, halves, sweep_copy, sweep_locks};
 pub use newer::{Apart, Joined, WouldJoin};
 pub use owner::{Chosen, Repository};
 pub use publish::{
@@ -424,6 +424,14 @@ fn swap_reference(
         return Err(error);
     }
     Err(Error::Moved(at.map(|c| c.0)))
+}
+
+/// The process that gave this name, in the exact spelling of [`unique`].
+pub(crate) fn maker_of(name: &str) -> Option<u32> {
+    let (maker, count) = name.split_once('-')?;
+    let pid = maker.parse::<u32>().ok()?;
+    let next = count.parse::<u64>().ok()?;
+    (pid > 0 && name == format!("{pid}-{next}")).then_some(pid)
 }
 
 pub(crate) fn unique() -> String {

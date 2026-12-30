@@ -1,5 +1,5 @@
 // Guards room, rights, data: a run that a plugin left keeps its place until the owner looked for its agent
-//! Until version 81 a plugin could start agents in another product. Orchard cannot ask any more whether such
+//! Until version 76 a plugin could start agents in another product. Orchard cannot ask any more whether such
 //! an agent works on, so it never takes one for ended. The owner is told where to look, and only their
 //! word about exactly this run lets another agent begin. No Orchard starts such a run any more, so each
 //! case turns a real one into one of a plugin while no Host is there.
@@ -327,11 +327,11 @@ fn what_a_plugin_wrote_down_about_its_run_is_there_after_going_back() {
     is_there();
 
     // From before the step, this data still has the run at work, so its owner has to say that they looked.
-    let (is_back, why) = went_back(&place, &["73", "--runs-may-go-on"]);
+    let (is_back, why) = went_back(&place, &["75", "--runs-may-go-on"]);
     assert!(is_back, "{why}");
     is_there();
     let version = place.rows("SELECT CAST(user_version AS TEXT) FROM pragma_user_version");
-    assert_eq!(version, ["73"]);
+    assert_eq!(version, ["75"]);
 }
 
 /// It counted only once the plugin itself saw nothing of the agent any more, and nobody looks for the owner now.

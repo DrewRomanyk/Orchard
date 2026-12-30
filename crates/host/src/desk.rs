@@ -195,6 +195,8 @@ desk! {
         incoming(project: &str, link: &str) -> Incoming;
         /// The result that the owner tries now, or the last one. One at most.
         previews() -> Vec<Preview>;
+        /// What takes room on the disk, as it was measured last. An old answer is measured again.
+        storage() -> Storage;
 
         add_project(owner: &str, new: NewProject) -> Project;
         /// The first words to the Lead of a project that has none, or that this makes.
@@ -230,6 +232,8 @@ desk! {
         /// Starts the project's program from a result, and answers before its page is there.
         start_preview(owner: &str, phase: &str, start: StartPreview) -> Vec<Preview>;
         stop_preview(owner: &str, stop: StopPreview) -> Vec<Preview>;
+        /// Removes what can be made again, and only what was on screen. It answers before that is done.
+        clear_storage(owner: &str, clear: ClearStorage) -> Storage;
         /// Its new key counts from now on, and the old one goes on finding its tasks.
         set_identity(owner: &str, project: &str, set: SetIdentity) -> Project;
         set_agent(owner: &str, project: &str, set: SetAgent) -> Project;
@@ -240,6 +244,8 @@ desk! {
         write_to_lead(owner: &str, project: &str, write: WriteToLead) -> Vec<LeadMessage>;
         /// What the owner wrote and no agent got yet gets another wording, or is taken back.
         change_words_to_lead(owner: &str, project: &str, change: ChangeWords) -> Vec<LeadMessage>;
+        /// Like the next two of this name, it ends the agent at work, which goes on once with these words.
+        interrupt_lead(owner: &str, project: &str, with: InterruptWith) -> Vec<LeadMessage>;
         accept_proposal(owner: &str, project: &str, accept: AcceptProposal) -> Vec<Proposal>;
         decline_proposal(owner: &str, project: &str, decline: DeclineProposal) -> Vec<Proposal>;
         add_task(owner: &str, project: &str, new: NewTask) -> Task;
@@ -256,6 +262,7 @@ desk! {
         stop(owner: &str, phase: &str, stop: Stop) -> Task;
         add_note(owner: &str, phase: &str, note: Note) -> Task;
         change_note(owner: &str, phase: &str, change: ChangeNote) -> Task;
+        interrupt_phase(owner: &str, phase: &str, with: InterruptWithNote) -> Task;
         decide_result(owner: &str, phase: &str, decision: ResultDecision) -> Task;
         reopen(owner: &str, phase: &str, reopen: Reopen) -> Task;
         take_result(owner: &str, phase: &str, take: TakeResult) -> Task;
@@ -283,6 +290,7 @@ desk! {
         start_thread(owner: &str, start: StartThread) -> Thread;
         write_in_thread(owner: &str, thread: &str, write: WriteInThread) -> Thread;
         change_words_in_thread(owner: &str, thread: &str, change: ChangeWords) -> Thread;
+        interrupt_thread(owner: &str, thread: &str, with: InterruptWith) -> Thread;
         stop_thread(owner: &str, thread: &str, stop: Stop) -> Thread;
         /// Its answers are read up to this message.
         see_thread(owner: &str, thread: &str, see: SeeThread) -> Thread;
@@ -298,6 +306,8 @@ desk! {
         /// Drops the tasks that are open and stops their workers.
         complete(owner: &str, initiative: &str, complete: Complete) -> Initiative;
         open_initiative(owner: &str, initiative: &str, open: OpenInitiative) -> Initiative;
+        /// For the tasks of one that was opened again, all with one tap.
+        let_rules_act_for_all(owner: &str, initiative: &str, rests: LetRulesAct) -> Initiative;
         move_task(owner: &str, task: &str, to: MoveTask) -> Task;
         set_project_priority(owner: &str, project: &str, set: SetPriority) -> Project;
         set_initiative_priority(owner: &str, initiative: &str, set: SetPriority) -> Initiative;
@@ -306,6 +316,7 @@ desk! {
         say_point(owner: &str, task: &str, say: SayPoint) -> Task;
         drop_task(owner: &str, task: &str, drop: DropTask) -> Task;
         take_up(owner: &str, task: &str, up: TakeUpTask) -> Task;
+        let_rules_act(owner: &str, task: &str, rests: LetRulesAct) -> Task;
         leave_out(owner: &str, task: &str, leave: LeaveOut) -> Task;
         bring_back(owner: &str, task: &str, bring: BringBack) -> Task;
         /// This one and the next are the only calls that send work out of this computer.
@@ -772,9 +783,22 @@ told! {
         /// What Orchard's own checks said about that commit.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         checks: Vec<Checked>,
+        /// What the owner said to its agents under the present approval, oldest first. It is information, and
+        /// gives whoever reads it no right.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        told: Vec<ToldThere>,
         /// Set if not everything fits here.
         #[serde(skip_serializing_if = "Option::is_none")]
         left_out: Option<String>,
+    }
+
+    /// Without an ID, because only the agents of that phase could handle it.
+    struct ToldThere {
+        kind: MessageKind,
+        /// The approval that it is about, as in the design.
+        subject_revision: String,
+        text: String,
+        at: String,
     }
 
     /// Two accounts can use the same model, so it says when Orchard does not know which.

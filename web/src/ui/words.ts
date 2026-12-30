@@ -403,6 +403,14 @@ export const NEW_AGENT = "New agent";
 /** For whoever writes a design. A check that passes says nothing about these, so somebody has to try them. */
 export const ONLY_YOU = "Checks run in a closed room. They reach neither the internet nor programs that run outside it. So write under Acceptance what only you can try, for example what needs a browser and a server, a device or an account.";
 
+/** As the Host counts them, a thousand to each step. */
+export function sayBytes(bytes: number): string {
+  const [MB, GB] = [1e6, 1e9];
+  if (bytes < MB) return "less than 1 MB";
+  if (Math.round(bytes / MB) < 1000) return `${Math.round(bytes / MB)} MB`;
+  return bytes < 10 * GB ? `${(bytes / GB).toFixed(1)} GB` : `${Math.round(bytes / GB)} GB`;
+}
+
 const SHORT = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const FULL = new Intl.NumberFormat("en", { maximumSignificantDigits: 6 });
 export const sayNumber = (value: number): string => FULL.format(value);

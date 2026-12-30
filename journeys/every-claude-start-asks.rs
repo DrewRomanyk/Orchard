@@ -114,7 +114,7 @@ const WAYS: &[(&str, Way)] = &[
     ("store/leads::start_or_not", LEAD),
     ("store/interrupts::give", Tap),
     ("store/interrupts::begin", INTERRUPT),
-    ("store/artifact_links::continues_when_allowed", Helps),
+    ("store/artifact_links::held_by_budget", Helps),
     ("store/artifact_links::continues_when_it_goes_on", Helps),
     ("store/artifact_links::take_news", Helps),
     ("store/beforehand::add", Helps),
@@ -259,6 +259,7 @@ case "$*" in
   auth*) exec cat "$here/who";;
   *--input-format*) exit 1;; # It is asked for its models.
 esac
+printf '%s\0' "$PWD" "$CLAUDE_CODE_TMPDIR" "$@" > "$here/launch"
 echo '{{"type":"system","subtype":"init","model":"claude-opus-5-6","mcp_servers":[{{"name":"orchard","status":"connected"}}]}}'
 sh '{agent}' claude
 if [ -e "$here/limit" ]; then
@@ -281,7 +282,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"Done"}}'
         world.start();
         // Everything that the owner can allow for an account is allowed.
         for (account, _) in ACCOUNTS {
-            let budget = json!({ "budget": "no_limit", "was": "not_set" });
+            let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
             let path = format!("/api/accounts/{account}/budget");
             world.host().tap(&path, &budget);
         }
@@ -594,6 +595,73 @@ fn a_question_starts_no_lead() {
             assert_eq!(open_question(&shown)["with"], "owner");
         }
     }
+}
+
+/// Each run gets fresh folders and its own connection to Orchard. Compare the settings and
+/// command line as Claude Code receives them, apart from those names and the conversation ID.
+fn claude_rights(world: &World) -> (Vec<String>, Value) {
+    let launch = fs::read_to_string(world.place().path("tools/launch")).unwrap();
+    let mut args = launch.split_terminator('\0');
+    let folder = args.next().unwrap();
+    let scratch = args.next().unwrap();
+    assert!(!folder.is_empty() && !scratch.is_empty());
+    let mut settings = None;
+    let mut flags = Vec::new();
+    while let Some(arg) = args.next() {
+        match arg {
+            "--session-id" | "--resume" | "--mcp-config" => {
+                args.next().unwrap();
+            }
+            // On the next start Orchard names the model that the first run reported.
+            "--model" => assert_eq!(args.next(), Some("claude-opus-5-6")),
+            "--settings" => {
+                let file = fs::read_to_string(args.next().unwrap()).unwrap();
+                let same = file.replace(folder, "WORK").replace(scratch, "TEMP");
+                settings = Some(serde_json::from_str(&same).unwrap());
+            }
+            _ => flags.push(arg.to_owned()),
+        }
+    }
+    (flags, settings.unwrap())
+}
+
+#[test]
+fn an_answer_gives_claude_the_owners_words_and_no_more_access() {
+    let world = World::new();
+    let task = world.task("Test the change");
+    world.starts(&task, BUILD, CLAUDE);
+    world.until_began(&[CLAUDE]);
+    let before = claude_rights(&world);
+    let brief = world.asks(&task, BUILD, "get_brief", &json!({}));
+    let grant = "Grant Bash for this phase";
+    let asks = json!({
+        "kind": "permission", "goal": "Run the tests", "situation": "A command was refused.",
+        "ask": "May I run Bash commands in this worktree?", "blocking": true,
+        "subjectRevision": brief["design"]["subjectRevision"], "requestedScope": "Bash",
+        "recommendation": grant, "safeDefault": "Wait.",
+        "options": [
+            {"label": grant, "consequence": "I run the tests."},
+            {"label": "Skip the tests", "consequence": "The change is untested."}
+        ],
+    });
+    world.asks(&task, BUILD, "request_help", &asks);
+    world.ends();
+    let host = world.host();
+    let shown = host.until_status(&task, BUILD, "asks");
+    let question = open_question(&shown);
+    assert_eq!(question["recommendation"], question["options"][0]["label"]);
+    let (path, mut body) = answer_and_go_on(host, &shown);
+    host.choose(&mut body["continues"], CLAUDE);
+    host.tap(&path, &body);
+
+    world.until_began(&[CLAUDE, CLAUDE]);
+    let after = claude_rights(&world);
+    assert!(after.0 == before.0, "Claude’s access flags changed");
+    assert!(after.1 == before.1, "Claude’s sandbox settings changed");
+    world.asks(&task, BUILD, "get_brief", &json!({}));
+    let heard = world.asks(&task, BUILD, "take_messages", &json!({}));
+    assert_eq!(heard["messages"][0]["chosen"]["label"], grant, "{heard}");
+    world.ends();
 }
 
 /// The one way in which something begins on a Claude plan without a tap at that moment: the owner named

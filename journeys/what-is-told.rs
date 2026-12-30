@@ -911,8 +911,8 @@ finish
 fn reopen(orchard: &Orchard, view: &Value, name: &str) -> Value {
     let done = phase(view, name);
     let body = json!({
-        "resultId": done["result"]["id"], "publication": 1, "undoes": [], "closes": [],
-        "saves": [], "note": "That was wrong. Look again.",
+        "resultId": done["result"]["id"], "publication": view["design"]["publication"]["number"],
+        "undoes": [], "closes": [], "saves": [], "note": "That was wrong. Look again.",
     });
     orchard.tap(&at(done, "reopen"), &body)
 }
@@ -1080,6 +1080,104 @@ fn evidence_of_a_withdrawn_result_does_not_count_for_its_replacement() {
     assert_eq!(brief["earlier"][0]["evidence"], handed_on);
 }
 
+#[test]
+fn a_returned_review_is_history_after_another_approval() {
+    let (place, orchard, task) = a_review(&[reviews(&[]), "hang".into()]);
+    orchard.start_phase(&task, EVIDENCE);
+    let result = orchard.until_status(&task, EVIDENCE, "result");
+    let (path, mut back) = decide(&result, EVIDENCE, "send_back");
+    back["note"] = "Check the bell.".into();
+    orchard.tap(&path, &back);
+    orchard.until_status(&task, EVIDENCE, "continue");
+
+    let edit = json!({ "text": "## Scope\n\nOnly the lights.\n", "after": 1 });
+    let next = orchard.tap(&format!("/api/tasks/{task}/design"), &edit);
+    orchard.tap(&format!("/api/tasks/{task}/approve"), &approval(&next));
+    let view = orchard.resume(&task, EVIDENCE);
+    let reviewer = phase(&view, EVIDENCE);
+    let brief = call(&place, reviewer, "get_brief", &json!({})).unwrap();
+    let told = call(&place, reviewer, "take_messages", &json!({})).unwrap();
+    assert_eq!(brief["design"]["text"], edit["text"]);
+    assert!(
+        brief.get("returned").is_none(),
+        "{}: {told}",
+        brief["returned"]
+    );
+    assert!(
+        text(&told["messages"][0]["text"])
+            .starts_with("Check the bell.\n\nSaid before the current approval")
+    );
+    let (path, fresh) = note(&view, EVIDENCE, "Count the lights.");
+    orchard.tap(&path, &fresh);
+    let read = || call(&place, reviewer, "get_brief", &json!({})).unwrap();
+    assert!(read().get("returned").is_none());
+    let all = call(&place, reviewer, "take_messages", &json!({})).unwrap();
+    let messages = all["messages"].as_array().unwrap();
+    assert_eq!(messages.last().unwrap()["text"], fresh["text"]);
+    let ids: Vec<_> = messages.iter().map(|m| &m["id"]).collect();
+    let saved = json!({ "note": "Read both notes.", "handled": ids });
+    call(&place, reviewer, "save_progress", &saved).unwrap();
+    let after = read();
+    assert!(after.get("returned").is_none());
+    assert_eq!(after["takenUp"][0]["text"], told["messages"][0]["text"]);
+    assert_eq!(after["takenUp"][1]["text"], fresh["text"]);
+}
+
+#[test]
+fn reopening_an_older_review_gives_a_new_order() {
+    let (place, orchard, task) = a_review(&[reviews(&[]), "hang".into()]);
+    orchard.start_phase(&task, EVIDENCE);
+    orchard.until_status(&task, EVIDENCE, "result");
+    orchard.accept(&task, EVIDENCE, false);
+    let edit = json!({ "text": "## Scope\n\nOnly the lights.\n", "after": 1 });
+    let next = orchard.tap(&format!("/api/tasks/{task}/design"), &edit);
+    let approved = orchard.tap(&format!("/api/tasks/{task}/approve"), &approval(&next));
+    let opened = reopen(&orchard, &approved, EVIDENCE);
+    let (path, fresh) = note(&opened, EVIDENCE, "Count the lights.");
+    orchard.tap(&path, &fresh);
+    orchard.until_status(&task, EVIDENCE, "continue");
+    let view = orchard.resume(&task, EVIDENCE);
+    let reviewer = phase(&view, EVIDENCE);
+    let read = || call(&place, reviewer, "get_brief", &json!({})).unwrap();
+    let brief = read();
+    let told = call(&place, reviewer, "take_messages", &json!({})).unwrap();
+    let reason = &told["messages"][0];
+    assert_eq!(reason["text"], "That was wrong. Look again.");
+    let id = text(&reason["id"]);
+    assert!(text(&brief["returned"]).contains(&format!("take_messages (message {id})")));
+    let saved = json!({ "note": "Read the reason.", "handled": [id] });
+    call(&place, reviewer, "save_progress", &saved).unwrap();
+    assert!(text(&read()["returned"]).contains(&format!("`takenUp` (message {id})")));
+}
+
+/// Before data 58 a delivered reason had no marker. The upgrade marked every pending note.
+#[test]
+fn old_reviews_find_the_reason_even_with_unmarked_or_mislabelled_notes() {
+    for accepted in [false, true] {
+        let (place, orchard, task) = a_review(&[reviews(&[]), "hang".into()]);
+        orchard.start_phase(&task, EVIDENCE);
+        let result = orchard.until_status(&task, EVIDENCE, "result");
+        let returned = if accepted {
+            reopen(&orchard, &orchard.accept(&task, EVIDENCE, false), EVIDENCE)
+        } else {
+            let (path, mut back) = decide(&result, EVIDENCE, "send_back");
+            back["note"] = "Read it again.".into();
+            orchard.tap(&path, &back)
+        };
+        let reason = phase(&returned, EVIDENCE)["waiting"][0]["id"].clone();
+        let (path, other) = note(&returned, EVIDENCE, "Count the lights.");
+        orchard.tap(&path, &other);
+        assert!(orchard.stop().success());
+        place.sql("UPDATE events SET key=CASE WHEN value='Count the lights.' THEN 'decided' ELSE '' END WHERE kind='note'");
+        let orchard = Orchard::start(&place);
+        orchard.until_status(&task, EVIDENCE, "continue");
+        let view = orchard.resume(&task, EVIDENCE);
+        let reviewer = phase(&view, EVIDENCE);
+        let brief = call(&place, reviewer, "get_brief", &json!({})).unwrap();
+        assert!(text(&brief["returned"]).contains(&format!("message {})", text(&reason))));
+    }
+}
+
 /// The next worker starts from other work then, so a note on the old result is not its order.
 #[test]
 fn a_brief_does_not_speak_of_a_returned_result_whose_base_was_reopened() {
@@ -1193,6 +1291,67 @@ hang
         told,
         [format!("{passed}\n\nThe end of its output:\n{output}")]
     );
+}
+
+/// The design leaves a point open, and the owner settles it while somebody builds. Whoever verifies that has to
+/// know, or names a gap that is none.
+#[test]
+fn a_later_step_hears_what_the_owner_decided_in_an_earlier_one() {
+    let (place, orchard, _, task) = a_task(
+        r#"
+call request_help {"kind": "decision", "goal": "Choose", "situation": "The design leaves it open.", "ask": "What does an empty name do?", "subjectRevision": "publication-1", "blocking": true, "options": [{"label": "Refuse it", "consequence": "The form says why."}, {"label": "Take it", "consequence": "The list shows a dash."}], "recommendation": "Refuse it", "safeDefault": "Wait."}
+finish
+
+== run 2
+call take_messages {}
+call finish_phase {"summary": "Refused", "gaps": [], "handled": "$ids"}
+finish
+
+== run 3
+call take_messages {}
+call finish_phase {"summary": "Refused twice", "gaps": []}
+finish
+"#,
+    );
+    place.script("verify", "hang\n");
+    orchard.start_phase(&task, BUILD);
+    let asks = orchard.until_status(&task, BUILD, "asks");
+    let (path, mut chosen) = answer(&asks, open_question(&asks));
+    chosen["responseId"] = open_question(&asks)["options"][1]["responseId"].clone();
+    chosen["note"] = "Never a space.".into();
+    orchard.tap(&path, &chosen);
+    orchard.until_status(&task, BUILD, "continue");
+    orchard.resume(&task, BUILD);
+    orchard.until_status(&task, BUILD, "result");
+    let done = orchard.until_checked(&task, BUILD);
+    let (path, mut back) = decide(&done, BUILD, "send_back");
+    back["note"] = "The dash is a long one.".into();
+    orchard.tap(&path, &back);
+    orchard.until_status(&task, BUILD, "continue");
+    orchard.resume(&task, BUILD);
+    orchard.until_status(&task, BUILD, "result");
+    orchard.until_checked(&task, BUILD);
+    orchard.accept(&task, BUILD, false);
+
+    let view = orchard.start_phase(&task, "Verify");
+    let run = phase(&view, "Verify");
+    let brief = call(&place, run, "get_brief", &json!({})).unwrap();
+    let heard = brief["earlier"][0]["told"].as_array().unwrap();
+    let says = |n: usize| {
+        let words = ["kind", "subjectRevision", "text"].map(|name| text(&heard[n][name]));
+        assert!(heard[n].get("id").is_none(), "nobody else can handle it");
+        words
+    };
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    let answer = "What does an empty name do?\n\nTake it\n\nNever a space.\n\n\
+        What it means: The list shows a dash.";
+    assert_eq!(says(0), ["decision", "publication-1", answer]);
+    let note = "The dash is a long one.";
+    assert_eq!(says(1), ["note", "publication-1", note]);
+    // It decides nothing for this step, and is no message to its agent.
+    let messages = call(&place, run, "take_messages", &json!({})).unwrap();
+    assert!(!messages.to_string().contains("dash"), "{messages}");
+    assert!(brief.get("takenUp").is_none() && brief.get("toldBefore").is_none());
 }
 
 /// The second reviewer must not read the first review. Whoever resolves the two has to know who
@@ -1626,14 +1785,16 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "open" | "unchecked" => json!({ "taskId": "t99", "state": "[]" }),
         "opens" => json!({ "id": "i99", "version": 1 }),
         "closes" => json!({ "id": "q99", "version": 1 }),
-        "stops" | "phases" => json!({ "phaseId": "p99", "generation": 1 }),
+        "stops" | "phases" | "goesOn" => json!({ "phaseId": "p99", "generation": 1 }),
         "starts" => json!({ "phaseId": "p99", "approval": 1 }),
         "flags" => json!({ "taskId": "t99", "flag": "new-export" }),
+        "tasks" => json!({ "taskId": "t99", "since": 1, "then": [] }),
         "pullRequests" => json!({ "taskId": "t99", "number": 1 }),
         "saves" => json!({ "phaseId": "p99", "number": 1 }),
         "checks" => json!({ "name": "Another", "state": "pass", "attempt": 1 }),
         "setAside" => json!("refs/orchard/aside/p99/1"),
         "newerBase" => json!("1".repeat(40)),
+        "of" => json!({ "is": "copy", "id": "none", "version": 1 }),
         "was" => json!({ "accountId": STAND_IN, "startsItself": true }),
         "continues" => {
             json!({ "accountId": STAND_IN, "plan": 99, "newest": 99, "startsFrom": "b99" })
@@ -1644,6 +1805,9 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         }
         // Leaving it out says that nothing starts with the usual agent.
         "usual" => return vec![json!({ "agent": { "accountId": "a99" } })],
+        "byItself" | "lead" | "worker" => {
+            json!([{ "action": "other", "title": "Other", "shown": "0" }])
+        }
         // Only the last result of a task can be sent with its yes, see `accept_and_send_another`.
         "sends" if right.is_none() => return vec![],
         _ => json!(1),
@@ -1667,12 +1831,21 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         return other.chain([before]).collect();
     }
     let Some(right) = right else {
-        // The page names what would start as a list, and leaves it out if that is nothing.
-        return vec![if field == "starts" { json!([one]) } else { one }];
+        // The page names what would start or go on as a list, and leaves it out if that is nothing.
+        let is_list = ["starts", "goesOn"].contains(&field);
+        return vec![if is_list { json!([one]) } else { one }];
     };
     match right {
         // One more than there is holds nothing back.
-        Value::Array(_) if field == "byItself" => vec![json!([]), Value::Null],
+        Value::Array(all) if ["byItself", "lead", "worker"].contains(&field) => {
+            let mut wrong = vec![json!([]), Value::Null];
+            if let Some(first) = all.first() {
+                let mut other = first.clone();
+                other["shown"] = format!("{}0", text(&first["shown"])).into();
+                wrong.push(json!([other]));
+            }
+            wrong
+        }
         Value::Number(n) => vec![json!(n.as_i64().unwrap() + 1)],
         Value::Bool(yes) => vec![json!(!yes)],
         // Leaving it out says that the page showed none.
@@ -1779,7 +1952,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
             }
             if let Some(object) = all.first().filter(|first| first.is_object()) {
                 let mut other = object.clone();
-                let number = ["version", "generation", "number", "attempt"];
+                let number = ["version", "generation", "number", "attempt", "since"];
                 match number.iter().find(|name| object.get(name).is_some()) {
                     _ if commands => other["loopback"] = json!(true),
                     Some(name) => other[name] = json!(object[name].as_i64().unwrap() + 1),
@@ -2054,6 +2227,34 @@ fn tap_a_first_lead(left: &mut Vec<taps::Tap>) {
     orchard.stop();
 }
 
+/// Nothing can be cleared before the owner prepared some downloads.
+fn tap_the_storage(left: &mut Vec<taps::Tap>) {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let mut taps = Taps {
+        orchard: &orchard,
+        left: std::mem::take(left),
+        sent: vec![],
+    };
+    let project = orchard.add_project(&place);
+    let own = place.data().join("prepared").join(&project);
+    fs::create_dir_all(own.join("orchard")).unwrap();
+    fs::write(own.join("orchard/bun.lock"), "0".repeat(40)).unwrap();
+    fs::create_dir_all(own.join("bun")).unwrap();
+    let clearable = || orchard.get("/api/storage")["measured"]["clearable"][0].clone();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while clearable().is_null() {
+        assert!(Instant::now() < deadline, "it was never measured");
+        sleep(Duration::from_millis(40));
+    }
+    let shown = clearable();
+    let of = json!([{ "is": shown["is"], "id": shown["id"], "version": shown["version"] }]);
+    let route = "POST /api/storage/clear";
+    taps.tap(route, "/api/storage/clear", &json!({ "of": of }));
+    *left = taps.left;
+    orchard.stop();
+}
+
 /// Only a kind can open something without a tap, so this has a project whose kind does that.
 fn tap_who_may_open(left: &mut Vec<taps::Tap>) {
     let desk = opening::Desk::new();
@@ -2118,18 +2319,85 @@ fn tap_who_may_open(left: &mut Vec<taps::Tap>) {
     orchard.stop();
 }
 
+/// The owner takes a task up again and lets their rules act for it, once at the task and once at its initiative.
+fn tap_what_came_back(left: &mut Vec<taps::Tap>) {
+    let outside = switch::Outside::new();
+    let orchard = Orchard::start(&outside.place);
+    let mut taps = Taps {
+        orchard: &orchard,
+        left: std::mem::take(left),
+        sent: vec![],
+    };
+    let project = orchard.add_project(&outside.place);
+    let task = orchard.add_task(&project, "New menu");
+    let project = format!("/api/projects/{project}");
+    switch::agree(&orchard);
+    let menu = switch::link(&orchard, &outside, "new-menu", &task);
+    let rule = json!({"kindId": "example/switch-file", "action": "set_percent", "who": "by_itself",
+        "conditions": [{"field": "test", "is": "passed"}], "input": [{"name": "percent", "is": 50}],
+        "shown": switch::shown(&orchard)["shown"], "number": 0});
+    orchard.tap(&format!("{project}/rules"), &rule);
+    let new = json!({ "name": "Menus", "goal": "", "reachedWhen": "" });
+    let made = orchard.tap(&format!("{project}/initiatives"), &new);
+    let at = format!("/api/tasks/{task}");
+    let into = json!({ "initiativeId": made["id"] });
+    orchard.tap(&format!("{at}/initiative"), &into);
+    let it = format!("/api/initiatives/{}", text(&made["id"]));
+    // Another share each time: a test counts for what the file says, so the same share again has passed already.
+    for (route, path, percent) in [
+        ("POST /api/tasks/:id/let-rules-act", &at, 10),
+        ("POST /api/initiatives/:id/let-rules-act", &it, 20),
+    ] {
+        outside.change("new-menu", |switch| switch["percent"] = percent.into());
+        let version = switch::look(&orchard, &menu)["version"].clone();
+        let shown = orchard.task(&task);
+        orchard.tap(&format!("{at}/drop"), &dropping(&shown));
+        outside.change("new-menu", |switch| {
+            switch["test"] = json!({"about": version, "says": "passed"});
+        });
+        switch::look(&orchard, &menu);
+        let up = json!({"publication": approval(&shown)["publication"]});
+        orchard.tap(&format!("{at}/take-up"), &up);
+        let rests = switch::until("asked", || {
+            orchard.get(&it)["rulesRest"].as_array()?.first().cloned()
+        });
+        let then = rests["then"].as_array().unwrap().iter();
+        let then: Vec<_> = then.map(|one| &one["id"]).collect();
+        let tasks = json!([{"taskId": rests["taskId"], "since": rests["since"], "then": then}]);
+        let path = format!("{path}/let-rules-act");
+        taps.tap(route, &path, &json!({ "tasks": tasks }));
+        switch::until("acted", || {
+            let there = orchard.get(&switch::at(&menu, ""));
+            (switch::field(&there, "percent") == 50).then_some(())
+        });
+    }
+    *left = taps.left;
+    orchard.stop();
+}
+
 /// Kinds, artifacts and rules, with a program that sometimes does not know what it did.
 fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     let outside = switch::Outside::new();
-    outside.rewrite("kind.json", |text| text.replace("\"didIt\": true,", ""));
+    outside.rewrite("kind.json", |text| {
+        let mut kind: Value = serde_json::from_str(&text).unwrap();
+        kind["place"] = json!({ "title": "Shop", "example": "cafe" });
+        let base = kind["actions"][0].clone();
+        kind["actions"][0].as_object_mut().unwrap().remove("didIt");
+        for (name, title) in [
+            ("note_lead", "Leave a note"),
+            ("note_worker", "Mark checked"),
+        ] {
+            let mut extra = base.clone();
+            extra["name"] = name.into();
+            extra["title"] = title.into();
+            kind["actions"].as_array_mut().unwrap().push(extra);
+        }
+        kind.to_string()
+    });
     outside.rewrite("main.mjs", |text| {
         let begins = "function act({ artifact, input, operation }) {";
         let hangs = "\n  if (input.percent === 66) return { unsure: \"It hung up.\" };";
         text.replace(begins, &format!("{begins}{hangs}"))
-    });
-    outside.rewrite("kind.json", |text| {
-        let place = r#""place": { "title": "Shop", "example": "cafe" }, "finds""#;
-        text.replacen("\"finds\"", place, 1)
     });
     outside.rewrite("main.mjs", |text| {
         text.replace(
@@ -2190,12 +2458,35 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     );
     assert_eq!(all["attached"][0].get("override"), None);
     // It never acts here, because no test ran. What the page says of it is a part of the next taps.
-    let rule = json!({"kindId": "example/switch-file", "action": "set_percent", "who": "by_itself",
-        "conditions": [{"field": "test", "is": "passed"}], "input": [{"name": "percent", "is": 50}],
-        "shown": files, "number": 0, "taskId": task});
-    orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
+    orchard.tap(
+        &format!("/api/projects/{project}/lead"),
+        &json!({ "accountId": STAND_IN, "startsItself": false }),
+    );
+    let rules = format!("/api/projects/{project}/rules");
+    for (action, who, conditions, input) in [
+        (
+            "set_percent",
+            "by_itself",
+            json!([{"field": "test", "is": "passed"}]),
+            json!([{"name": "percent", "is": 50}]),
+        ),
+        ("note_lead", "lead", json!([]), json!([])),
+        ("note_worker", "worker", json!([]), json!([])),
+    ] {
+        let rule = json!({"kindId": "example/switch-file", "action": action, "who": who,
+            "conditions": conditions, "input": input, "shown": files, "number": 0, "taskId": task});
+        orchard.tap(&rules, &rule);
+    }
     let mut new = switch::to_link(&outside, "other", &task);
-    new["byItself"] = switch::would_act(&orchard, &outside, "other", &task);
+    let of = format!(
+        "task={task}&kind=example%2Fswitch-file&theirs={}",
+        outside.file("other").display()
+    );
+    let would = orchard.get(&format!("/api/artifacts/would?{of}"));
+    for field in ["byItself", "lead", "worker"] {
+        assert!(!would[field].as_array().unwrap().is_empty(), "{would}");
+        new[field] = would[field].clone();
+    }
     let other = taps.tap("POST /api/artifacts", "/api/artifacts", &new);
     let path = switch::at(&other, "/look");
     taps.tap("POST /api/artifacts/:id/look", &path, &json!({}));
@@ -2774,7 +3065,8 @@ fn archiving(shown: &Value) -> Value {
 #[test]
 fn an_interrupt_is_for_the_screen_it_was_made_on() {
     const WORKS: &str = "call get_brief {}\ncall take_messages {}\nremember the bells\n\
-        say I am in the middle of it.\nhang\n== run 2\nrecall\nhang\n";
+        say I am in the middle of it.\nhang\n== run 2\nrecall\ncall get_brief {}\n\
+        call take_messages {}\nsay I go on with it.\nhang\n== run 3\nrecall\nhang\n";
     let place = Place::new();
     for role in ["implement", "lead", "thread"] {
         place.script(role, WORKS);
@@ -2798,20 +3090,23 @@ fn an_interrupt_is_for_the_screen_it_was_made_on() {
     let thread = format!("/api/threads/{}", text(&thread["id"]));
 
     let began = Instant::now();
-    let works = |log: &dyn Fn() -> String| {
-        while !log().contains("in the middle of it") {
-            assert!(began.elapsed().as_secs() < 60, "{}", log());
-            sleep(Duration::from_millis(40));
+    let all_say = |words: &str| {
+        let says = |log: &dyn Fn() -> String| {
+            while !log().contains(words) {
+                assert!(began.elapsed().as_secs() < 60, "{}", log());
+                sleep(Duration::from_millis(40));
+            }
+        };
+        says(&|| orchard.log_text(phase(&orchard.task(&task), BUILD)));
+        for path in [&lead, &thread] {
+            says(&|| orchard.get(&format!("{path}/log")).to_string());
         }
     };
-    works(&|| orchard.log_text(phase(&orchard.task(&task), BUILD)));
-    for path in [&lead, &thread] {
-        works(&|| orchard.get(&format!("{path}/log")).to_string());
-    }
+    all_say("in the middle of it");
     let mut to_lead = write(1, &json!(1));
     to_lead["about"] = json!({ "kind": "task", "taskId": task, "says": "Task: Quiet hours" });
     let there = write(1, &orchard.get(&thread)["newest"]);
-    let (notes, note) = note(&orchard.task(&task), BUILD, "Leave the alarm alone.");
+    let (notes, first) = note(&orchard.task(&task), BUILD, "Leave the alarm alone.");
     let mut taps = Taps {
         orchard: &orchard,
         left: taps::table(),
@@ -2819,7 +3114,7 @@ fn an_interrupt_is_for_the_screen_it_was_made_on() {
     };
     let count = |what: &str| place.number(&format!("SELECT count(*) FROM {what}"));
     for (at, (route, path, mut body)) in (1..).zip([
-        ("POST /api/phases/:id/notes", notes, note),
+        ("POST /api/phases/:id/notes", notes, first),
         (
             "POST /api/projects/:id/lead/messages",
             format!("{lead}/messages"),
@@ -2846,8 +3141,48 @@ fn an_interrupt_is_for_the_screen_it_was_made_on() {
         orchard.tap(&path, &body);
         assert_eq!(count("interrupts"), Some(at), "{route}");
     }
+
+    // The same agents again, with words that wait in line by then.
+    all_say("I go on with it");
+    let (notes, body) = note(&orchard.task(&task), BUILD, "Quieter.");
+    let noted = orchard.tap(&notes, &body);
+    let waits = phase(&noted, BUILD)["waiting"].as_array().unwrap();
+    let noted = waits.iter().find(|one| one["text"] == "Quieter.").unwrap();
+    let to_lead = json!({ "text": "Quieter.", "accountId": STAND_IN, "generation": 2, "working": true,
+        "newest": orchard.get(&format!("{lead}/messages")).as_array().unwrap().last().unwrap()["n"] });
+    let told = orchard.tap(&format!("{lead}/messages"), &to_lead);
+    let told = told.as_array().unwrap().last().unwrap()["n"].to_string();
+    let there = json!({ "text": "Quieter.", "accountId": STAND_IN, "generation": 2, "working": true,
+        "newest": orchard.get(&thread)["newest"] });
+    let written = orchard.tap(&format!("{thread}/messages"), &there)["newest"].to_string();
+    let with = |message: &Value| json!({ "message": message, "was": "Quieter.", "generation": 2 });
+    let mut with_note = with(&noted["id"]);
+    with_note["publication"] = 1.into();
+    for (at, (route, path, body)) in (4..).zip([
+        (
+            "POST /api/phases/:id/notes/interrupt",
+            format!("{notes}/interrupt"),
+            with_note,
+        ),
+        (
+            "POST /api/projects/:id/lead/messages/interrupt",
+            format!("{lead}/messages/interrupt"),
+            with(&told.into()),
+        ),
+        (
+            "POST /api/threads/:id/messages/interrupt",
+            format!("{thread}/messages/interrupt"),
+            with(&written.into()),
+        ),
+    ]) {
+        taps.compare(route, &path, &body);
+        assert_eq!(count("interrupts"), Some(at - 1), "{route}");
+        orchard.tap(&path, &body);
+        assert_eq!(count("interrupts"), Some(at), "{route}");
+    }
     let mut left = taps.left.iter();
-    let missed = left.find(|tap| tap.own.contains(&"interrupt".to_owned()));
+    let missed = left
+        .find(|tap| tap.own.contains(&"interrupt".to_owned()) || tap.route.ends_with("/interrupt"));
     assert!(missed.is_none(), "{:?}", missed.map(|tap| &tap.route));
 }
 
@@ -2976,7 +3311,7 @@ finish
     orchard.tap(&path, &json!({ "agent": agent }));
     let was = json!({ "was": agent });
     taps.tap("POST /api/projects/:id/agent", &path, &was);
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     let path = "/api/accounts/stand-in/budget";
     taps.tap("POST /api/accounts/:id/budget", path, &budget);
     let path = "/api/accounts/stand-in/at-limit";
@@ -3218,13 +3553,22 @@ finish
     tap_a_review(&mut taps, &place, &project);
     end_work(&mut taps, &project, &id);
     tap_a_first_lead(&mut taps.left);
+    tap_the_storage(&mut taps.left);
     tap_who_may_open(&mut taps.left);
     tap_a_flag(&mut taps.left);
     tap_things_outside(&mut taps.left);
+    tap_what_came_back(&mut taps.left);
     tap_a_left_run(&mut taps.left);
     archive_it_all(&mut taps, &place);
 
-    let left: Vec<_> = taps.left.iter().map(|tap| &tap.route).collect();
+    // Those are in `an_interrupt_is_for_the_screen_it_was_made_on`.
+    let others = |tap: &&taps::Tap| !tap.route.ends_with("/interrupt");
+    let left: Vec<_> = taps
+        .left
+        .iter()
+        .filter(others)
+        .map(|tap| &tap.route)
+        .collect();
     assert!(left.is_empty(), "nobody tapped {left:?}");
 }
 

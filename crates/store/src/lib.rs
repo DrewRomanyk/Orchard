@@ -7,6 +7,7 @@ mod artifacts;
 mod beforehand;
 mod begin;
 mod board;
+mod came_back;
 mod checks;
 mod commands;
 mod contained;
@@ -58,8 +59,8 @@ mod words;
 mod workers;
 
 pub use action_rules::{
-    Allowed, ByRule, Draft, NewRule, NotNow, PreparedAction, RuleHere, RulePlace, RuleView,
-    RulesFor, ToActFor,
+    Allowed, AskedByRule, ByRule, Draft, NewRule, NotNow, PreparedAction, RuleHere, RulePlace,
+    RuleView, RulesFor, ToActFor,
 };
 pub use archives::{ArchivedProject, Archiving, Deleted, OpenPullRequest, SeenArchiving};
 pub use artifact_actions::{
@@ -67,8 +68,8 @@ pub use artifact_actions::{
     SentYes, Wanted, WantedAction,
 };
 pub use artifact_links::{
-    About, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, MadeBy, NewLink, NewsWaitView,
-    TaskNews, ToContinue, Waiting, WaitsFor,
+    About, Clock, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, MadeBy, NewLink,
+    NewsWaitView, TaskNews, ToContinue, Waiting, WaitsFor,
 };
 pub use artifact_moments::{KindProposes, MomentView};
 pub use artifacts::{
@@ -78,6 +79,7 @@ pub use artifacts::{
 pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsView, ToStart};
 pub use begin::{Begin, BegunWithLead, In};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
+pub use came_back::{CameBack, LetAct, RestView, RestsAt, Would};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
 pub use contained::Change;
@@ -110,10 +112,10 @@ pub use limits::{
 };
 pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalView, Part, is_on};
 pub use overrides::OverrideView;
-pub use own_words::{Fate, FateState, NewWords, OwnWords};
+pub use own_words::{Fate, FateState, NewWords, OwnWords, WaitingWords};
 pub use pauses::{ENDED_BY_PAUSE, PauseShown, PauseView, Paused, Running};
 pub use plugins::{LeftRun, Named, OfPlugin, PluginRun, Steered, Wrote};
-pub use projects::{Agent, LeadSetting, NewProject, Settings};
+pub use projects::{Agent, Allows, LeadSetting, NewProject, Settings};
 pub use proposals::{
     Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, OpenList, ProposalView,
     Proposed, StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
@@ -218,10 +220,10 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 74; // no plugins that start agents
+pub const VERSION: i64 = 76; // no plugins that start agents
 
 /// The version from which on no plugin starts agents any more.
-const WITHOUT_PLUGINS: i64 = 74;
+const WITHOUT_PLUGINS: i64 = 76;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -517,7 +519,13 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     let mut never_said_where_undone = false;
     // What the owner asks a tool for, what a review says, and which accounts are paid by use. These
     // came without a number of their own.
+    let mut older_waits = false;
     let additions = [
+        (
+            "workers",
+            "paused_since_start",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (paused_since_start IN (0, 1))",
+        ),
         ("runs", "asked_model", "TEXT"),
         ("runs", "asked_effort", "TEXT"),
         ("beforehand", "asked_model", "TEXT"),
@@ -624,6 +632,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1))",
         ),
         ("artifact_actions", "runs", "TEXT"),
+        ("artifact_actions", "rests", "TEXT"),
         (
             "artifact_actions",
             "settings",
@@ -685,6 +694,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("action_rules", "turn", "INTEGER"),
         ("result_decisions", "turn", "INTEGER"),
+        (
+            "result_decisions",
+            "only_accept",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (only_accept IN (0, 1))",
+        ),
         (
             "proposals",
             "message",
@@ -760,6 +774,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             if column == "given" {
                 own_words::given_before(&mut tx, table).await?;
             }
+            older_waits |= column == "paused_since_start";
             never_said_where_undone |= (table, column) == ("workers", "undone_after");
             if (table, column) == ("sendings", "merge") {
                 // The repository told about each merge once, and that stayed.
@@ -838,6 +853,16 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
     identities::fill(&mut tx).await?;
+    if older_waits {
+        // Older Hosts refreshed started_at while waiting. No time proves whether the tap preceded
+        // a pause, so a surviving wait in a project with a pause needs a fresh tap.
+        tx.execute(
+            "UPDATE workers SET paused_since_start=1 WHERE state='active' AND EXISTS (
+                SELECT 1 FROM phases p JOIN pauses x USING(space,project)
+                WHERE p.space=workers.space AND p.id=workers.phase)",
+        )
+        .await?;
+    }
     if version < WITHOUT_PLUGINS {
         tx.execute("DROP VIEW IF EXISTS risks").await?;
         without_plugins::end_every_yes(&mut tx).await?;

@@ -12,7 +12,7 @@ use crate::{
     events::HostEvent,
     identities,
     initiatives::takes_no_more,
-    left_out::{comes_back, ends},
+    left_out::{APPROVED, back_to_earlier, ends},
     optional::{self, Advice, Choice, Optional},
     rollouts::{MayMove, begin, goes_on, moves},
     threads::became,
@@ -302,14 +302,6 @@ impl Store {
                 Some(starts) => is_as_shown(&mut tx, space, task, starts).await?,
                 None => true,
             };
-        if !same
-            || !comes_back(&mut tx, space, task, shown.left_out).await?
-            || !optional::fits(&mut tx, space, task, shown.optional).await?
-            || (open, working, undecided) != (closes, stops, outdates)
-        {
-            return Ok(Refusal::Outdated.into());
-        }
-        let number = shown.publication + 1;
         let counted: Option<i64> = sqlx::query_scalar(
             "SELECT revision FROM publications WHERE space=? AND task=? AND number=?",
         )
@@ -318,13 +310,24 @@ impl Store {
         .bind(shown.publication)
         .fetch_optional(&mut *tx)
         .await?;
+        let is_another = counted != Some(shown.revision);
+        // The same design with another choice of what is optional leaves every step that stays on as it is.
+        let why = is_another.then_some(APPROVED);
+        if !same
+            || !back_to_earlier(&mut tx, space, task, (shown.left_out, why)).await?
+            || !optional::fits(&mut tx, space, task, shown.optional).await?
+            || (open, working, undecided) != (closes, stops, outdates)
+        {
+            return Ok(Refusal::Outdated.into());
+        }
+        let number = shown.publication + 1;
         let was_off = optional::off_in(&mut tx, space, task).await?;
         publish(&mut tx, tap, task, number, shown.revision, shown.optional).await?;
         optional::came_in(&mut tx, space, task, &was_off).await?;
         let approved = (number, shown.revision);
-        let flags = match counted == Some(shown.revision) {
-            true => goes_on(&mut tx, space, task, approved, shown.rollouts).await?,
-            false => begin(&mut tx, tap, task, approved, shown.rollouts).await?,
+        let flags = match is_another {
+            true => begin(&mut tx, tap, task, approved, shown.rollouts).await?,
+            false => goes_on(&mut tx, space, task, approved, shown.rollouts).await?,
         };
         if let Err(refusal) = flags {
             return Ok(refusal.into());

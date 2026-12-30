@@ -6,6 +6,20 @@
         "shown": "3f9a",
         "title": "Change the switch"
       }
+    ],
+    "lead": [
+      {
+        "action": "merge",
+        "shown": "c04d",
+        "title": "Merge"
+      }
+    ],
+    "worker": [
+      {
+        "action": "set_percent",
+        "shown": "3f9a",
+        "title": "Change the switch"
+      }
     ]
   }
 ]

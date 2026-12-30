@@ -23,12 +23,13 @@ use orchard_core::{
     point::{Point, Source, Stage},
 };
 use orchard_store::{
-    About, ActionWords, Aim, Allowed, Answered, Approve, Asks, Begins, ByRule, Choice, Completing,
-    Decide, Dropping, Ending, FoundSending, GoesOn, InitiativeView, Interrupting, LeadShown,
-    LeadStarted, Linked, LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish, NewWords,
-    NewsView, NotNow, OwnWords, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report,
-    Rest, Saving, Shown, Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes,
-    UpstreamView, Verdict, Waiting, WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker,
+    About, ActionWords, Aim, Allowed, Allows, Answered, Approve, Asks, Begins, ByRule, CameBack,
+    Choice, Completing, Decide, Dropping, Ending, FoundSending, GoesOn, InitiativeView,
+    Interrupting, LeadShown, LeadStarted, LetAct, Linked, LinkedSending, Moved, NewPhase,
+    NewSending, NewTask, NewWish, NewWords, NewsView, NotNow, OwnWords, PauseShown, Plan, Planned,
+    Receiver, Refusal, Replaced, Report, Rest, RestsAt, Saving, Shown, Stops, Store, TakingUp, Tap,
+    Tapped, ToActFor, ToCreate, Told, Undoes, UpstreamView, Verdict, Waiting, WaitingWords,
+    WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker, Would,
 };
 use sqlx::Result;
 
@@ -1008,6 +1009,8 @@ impl Desk {
             "drops",
             "news",
             "news_tasks",
+            "resting_rules",
+            "still_resting",
         ] {
             rows.remove(own);
         }
@@ -1025,6 +1028,10 @@ const STILL: &[(&str, &str)] = &[
     ("send_by_rule", "refused, see the next test"),
     ("send_on_by_rule", "refused, see the next test"),
     ("wait_for_owner", "refused, see the next test"),
+    (
+        "ask_what_is_left",
+        "only asks the owner, and not for a dropped task",
+    ),
     ("rule_ended", "only takes a right away"),
     ("decline_wish", "only says no"),
     ("put_wish_away", "only takes one off the page"),
@@ -1038,6 +1045,8 @@ const STILL: &[(&str, &str)] = &[
     ("was_made", "only reads"),
     ("made_task", "only reads"),
     ("take_up", "ends it"),
+    ("let_rules_act", "refused, see the next test"),
+    ("ask_no_more", "only takes back questions"),
     ("say", "a word about what is outside"),
     ("report", "a word about what is outside"),
     ("read_again", "a word about what is outside"),
@@ -1343,7 +1352,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     assert_eq!(waited, Waiting::Began);
     see(3, &signed).await?;
     let kinds = BTreeSet::from(["letter".to_owned()]);
-    assert_eq!(store.end_waits("home", &kinds, 60_000).await?.len(), 1);
+    assert_eq!(store.end_waits("home", &kinds, &|| 60_000).await?.len(), 1);
     assert_eq!(store.to_continue("home").await?.len(), 1);
     let held = store.news_of_task("home", &half).await?.remove(0).held;
     let held = [held[0].id];
@@ -1402,6 +1411,14 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let said = store.change_words(tap(), change).await?;
     check("change_words", said == Tapped::Refused(NO)).await?;
+    let waiting = WaitingWords {
+        of: change.of,
+        message: change.message,
+        was: change.was,
+        generation: 1,
+    };
+    let said = store.interrupt_with_waiting(tap(), waiting, now).await?;
+    check("interrupt_with_waiting", said == Tapped::Refused(NO)).await?;
     let said = desk.decide(store, tap(), &result).await?;
     check("decide", said == Tapped::Refused(NO)).await?;
     let back = Decide {
@@ -1760,9 +1777,16 @@ async fn allowing_an_account_names_nothing_of_a_dropped_task() -> Result<()> {
         matches!(&*left, [(phase, _)] if *phase == of_stays),
         "{left:?}"
     );
-    let old = store.allow(tap(), "codex", Budget::NotSet, &both).await?;
+    let allows = |starts| Allows {
+        starts,
+        goes_on: &[],
+        later: true,
+    };
+    let old = store.allow(tap(), "codex", Budget::NotSet, allows(&both), &|| 1);
+    let old = old.await?;
     assert_eq!(old, Tapped::Refused(Refusal::Outdated));
-    done(store.allow(tap(), "codex", Budget::NotSet, &left).await?);
+    let now = store.allow(tap(), "codex", Budget::NotSet, allows(&left), &|| 1);
+    done(now.await?);
     Ok(())
 }
 
@@ -1812,22 +1836,56 @@ async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result
     desk.drop(&of.task).await?;
     let said = store.send_by_rule("home", &of, &new, with, 4).await?;
     assert_eq!(said, None);
+    let at = RestsAt::Task(&of.task);
+    let since = LetAct {
+        task: of.task.clone(),
+        since: 0,
+        then: BTreeSet::new(),
+    };
+    let let_act = store.let_rules_act(tap(), at, &[since]).await?;
+    assert_eq!(let_act, Tapped::Refused(Refusal::Dropped));
     desk.take_up(&of.task).await?;
+    let said = store.send_by_rule("home", &of, &new, with, 4).await?;
+    assert_eq!(said, None, "the owner did not let it");
+    desk.lets_rules_act(&of.task).await?;
     let sent = store.send_by_rule("home", &of, &new, with, 4).await?;
-    let sent = sent.expect("taken up, it goes");
+    let sent = sent.expect("they let it, so it goes");
     let this = (&*sent.id, sent.tries);
     desk.drop(&of.task).await?;
     assert_eq!(store.may_ask("home", this).await?, Err(Stops::Dropped));
     desk.take_up(&of.task).await?;
+    let rests = Err(Stops::CameBack(CameBack::TakenUp));
+    assert_eq!(store.may_push("home", this).await?, rests);
+    assert_eq!(store.may_ask("home", this).await?, rests);
+    // It is still on its way, and the tap would let it go on, so the page says so.
+    let goes_on = [(sent.id.clone(), Would::GoOn)];
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    assert_eq!(rest.then, goes_on);
+    desk.lets_rules_act(&of.task).await?;
     assert_eq!(store.may_ask("home", this).await?, Ok(()));
+    desk.drop(&of.task).await?;
+    desk.take_up(&of.task).await?;
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    assert_eq!(rest.then, [], "it is asked for already, so no tap lets it");
+    // They let rules act for something else, and this one is cut short after all. One more try was not on their list.
+    desk.lets_rules_act_as_listed(&of.task).await?;
     store.stopped_sending().await?;
     let shown = (&*sent.id, sent.tries);
+    let said = store.send_on_by_rule("home", &of.task, shown).await?;
+    assert_eq!(said, None, "nobody saw it");
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    assert_eq!(rest.then, goes_on);
     desk.drop(&of.task).await?;
     let said = store.send_on_by_rule("home", &of.task, shown).await?;
     assert_eq!(said, None);
     desk.take_up(&of.task).await?;
     let said = store.send_on_by_rule("home", &of.task, shown).await?;
-    assert!(said.is_some(), "taken up, it goes on");
+    assert_eq!(said, None, "the owner did not let it");
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    assert_eq!(rest.then, goes_on);
+    desk.lets_rules_act(&of.task).await?;
+    let said = store.send_on_by_rule("home", &of.task, shown).await?;
+    assert!(said.is_some(), "they let it, so it goes on");
 
     let of = ready("Asked").await?;
     let why = ("gh", "A check did not pass.");
@@ -1835,6 +1893,7 @@ async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result
     assert!(!store.wait_for_owner("home", &of, None, why, 5).await?);
     assert_eq!(store.wish("home", &of.task).await?, None);
     desk.take_up(&of.task).await?;
+    desk.lets_rules_act(&of.task).await?;
     assert!(store.wait_for_owner("home", &of, None, why, 5).await?);
     Ok(())
 }

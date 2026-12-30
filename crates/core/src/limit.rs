@@ -233,7 +233,7 @@ pub struct Ended {
     pub came_by: Option<Step>,
     /// How many runs in a row, with this one, went on after a reset and saved nothing.
     pub fruitless: usize,
-    /// It had the model already that would be next. Only for [`Step::Lighter`].
+    /// It had the next model already, or its default could have been that model. Only for [`Step::Lighter`].
     pub had_it: bool,
     /// What would be next is at its own limit now.
     pub next_is_limited: bool,
@@ -270,7 +270,7 @@ const ASKS: [(Asks, &str, &str); 5] = [
     (
         Asks::SameModel,
         "same_model",
-        "the agent had the lighter model already",
+        "the agent may have had the lighter model already",
     ),
     (
         Asks::NextIsLimited,

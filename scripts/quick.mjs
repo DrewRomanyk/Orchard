@@ -9,7 +9,7 @@
 export const GUARDS = {
   rights: ["a-right-to-open", "accept-a-list", "answer-once", "archive-a-project", "begin-a-project", "change-checks", "connected-tool", "contract", "end-an-initiative", "lead-accepts", "one-conversation", "optional-phases", "pause-a-project",
     "recover-approval", "review-a-pull-request", "show-proof", "sign-in", "survive-handoff", "talk-in-a-thread", "told-once", "who-accepts", "worker-tools"],
-  room: ["agent_room", "checks", "closed-room", "held-checks", "locks", "only_gateway", "port", "process", "programs", "project-settings", "room-on-the-disk", "sandbox", "sandbox_linux", "second_mount", "try-a-result", "way_in"],
+  room: ["agent_room", "checks", "claude_commands", "closed-room", "held-checks", "locks", "only_gateway", "port", "process", "programs", "project-settings", "room-on-the-disk", "sandbox", "sandbox_linux", "second_mount", "try-a-result", "way_in"],
   accounts: ["adapters", "conversations", "only_gateway", "paid-by-use", "private-tools"],
   start: ["after-a-limit", "at-a-limit", "every-claude-start-asks", "first-things-first", "interrupt-an-agent", "interrupt-and-go-on", "left-by-a-plugin", "one-agent-per-phase", "one-tap", "pause-a-project", "same-agent", "start-a-thread", "taken-up-again", "tries-again"],
   data: ["as-a-service", "go-back", "killed-host", "left-by-a-plugin", "room-on-the-disk"],

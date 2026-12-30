@@ -17,8 +17,7 @@ use crate::{
     events::HostEvent,
     initiatives::open_for,
     interrupts::{Interrupting, give},
-    left_out::{comes_back, ends},
-    own_words::DECIDED,
+    left_out::{OPENED, back_to_earlier, ends},
     pauses::For,
     read::HowToTry,
     requests::GoesOn,
@@ -70,6 +69,8 @@ pub enum Verdict {
         /// The owner saw that a check failed, is missing or still runs.
         despite_checks: bool,
     },
+    /// Accept this result but leave publication to an explicit later tap.
+    OnlyAccept { despite_checks: bool },
     /// Needs a note, which goes to the phase.
     SendBack,
 }
@@ -329,9 +330,10 @@ impl Store {
     ) -> Result<Tapped<()>> {
         let space = tap.space;
         let note = decide.note.trim();
-        let (decision, despite_checks) = match decide.verdict {
-            Verdict::Accept { despite_checks } => ("accepted", despite_checks),
-            Verdict::SendBack => ("sent_back", false),
+        let (decision, despite_checks, only_accept) = match decide.verdict {
+            Verdict::Accept { despite_checks } => ("accepted", despite_checks, false),
+            Verdict::OnlyAccept { despite_checks } => ("accepted", despite_checks, true),
+            Verdict::SendBack => ("sent_back", false, false),
         };
         let mut shown = decide.checks.to_vec();
         shown.sort();
@@ -339,8 +341,9 @@ impl Store {
             .iter()
             .map(|(n, state, run)| (n, state.name(), run))
             .collect();
+        let command = if only_accept { "only accept" } else { "decide" };
         let what = json(&(
-            ("decide", decide.result, decide.commit, decide.publication),
+            (command, decide.result, decide.commit, decide.publication),
             (decision, despite_checks, note, named),
         ));
         let what = match goes_on {
@@ -390,6 +393,7 @@ impl Store {
             by: tap.owner,
             note,
             despite_checks: accepted && !passed,
+            only_accept,
             role: "owner",
             permission: "own_tap",
             setting: setting.map(|one| one.number),
@@ -405,7 +409,7 @@ impl Store {
                 tap,
                 &found.phase,
                 facts.publication,
-                (note, DECIDED),
+                (note, decide.result),
             )
             .await?;
         }
@@ -509,7 +513,13 @@ impl Store {
             return Ok(Refusal::Missing.into());
         };
         if !open_for(&mut tx, space, found.task(), undoes.opens).await?
-            || !comes_back(&mut tx, space, found.task(), undoes.left_out).await?
+            || !back_to_earlier(
+                &mut tx,
+                space,
+                found.task(),
+                (undoes.left_out, Some(OPENED)),
+            )
+            .await?
         {
             return Ok(Refusal::Outdated.into());
         }
@@ -574,7 +584,7 @@ impl Store {
             tap,
             &found.phase,
             facts.publication,
-            (note, DECIDED),
+            (note, result),
         )
         .await?;
         if found.publication < facts.publication {
@@ -824,6 +834,7 @@ pub(crate) struct Decided<'a> {
     pub by: &'a str,
     pub note: &'a str,
     pub despite_checks: bool,
+    pub only_accept: bool,
     pub role: &'a str,
     pub permission: &'a str,
     pub setting: Option<i64>,
@@ -860,8 +871,8 @@ impl Proposal {
         let turn = tick(tx).await?;
         sqlx::query(
             "INSERT INTO result_decisions(space,result,role,permission,setting,generation,reason,
-                checks,turn,reviews)
-            SELECT r.space, r.id, ?, ?, ?, ?, ?, ?, ?,
+                checks,turn,only_accept,reviews)
+            SELECT r.space, r.id, ?, ?, ?, ?, ?, ?, ?, ?,
                 (SELECT json_group_array(json_array(id,review)) FROM (SELECT o.id, o.review
                     FROM results o JOIN phases q ON q.space=o.space AND q.id=o.phase
                     WHERE o.space=r.space AND q.task=p.task AND o.files=r.files
@@ -876,6 +887,7 @@ impl Proposal {
         .bind(decided.reason)
         .bind(json(&rested_on.collect::<Vec<_>>()))
         .bind(turn)
+        .bind(decided.only_accept)
         .bind(space)
         .bind(result)
         .execute(&mut *tx)

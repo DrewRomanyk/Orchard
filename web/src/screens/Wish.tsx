@@ -40,7 +40,7 @@ export function Asked({ task, wish: { id, by, state, why, problem, allowed, at }
             {reason}
             {!problem && (
               <p className="text-sm text-muted-foreground">
-                {allowed ? "Opens automatically once the task is accepted." : "Waits for your tap once the task is accepted."}
+                {allowed ? "Opens automatically once the task is accepted, unless you choose “Only accept”." : "Waits for your tap once the task is accepted."}
               </p>
             )}
             {decline}

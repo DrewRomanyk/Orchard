@@ -113,7 +113,7 @@ export function Question({ request: r, nth, phase, view, focus = false, begun, c
   const open = r.state === "open" && !dropped;
   const Heading = one ? "h2" : "h3";
   const situation = <p className="text-[.9375rem]/[1.6]"><Inert text={r.situation} /></p>;
-  const reading = !canAnswer && <Reading asked={r} byLead={reworded} open={open} />;
+  const reading = !canAnswer && <Reading request={r} asked={r} open={open} />;
   const tried = (
     <>
       <p className="text-sm text-muted-foreground">{asker ? <Agent account={asker} of={[phase.run, ...phase.history].find((run) => run?.generation === r.generation && run.accountId === r.account)} /> : <Inert text={r.account} />} asked it <When at={r.askedAt} />, about brief <button type="button" className="link" onClick={() => view.design({ rev: r.revision })}>r{r.revision}</button>.</p>
@@ -153,7 +153,7 @@ export function Question({ request: r, nth, phase, view, focus = false, begun, c
       {r.leadNote && <p><b>The Lead says:</b> <Quote text={r.leadNote} /></p>}
       {r.ownerBecause && open && <p className="text-muted-foreground"><b>Why it is with you:</b> <Inert text={r.ownerBecause} /></p>}
       {one && reading}
-      {r.original && <Original own={r.original} open={open} />}
+      {r.original && <Original request={r} own={r.original} open={open} />}
       <Place id={`question ${r.id}`} />
       {canAnswer && (
         <>
@@ -178,19 +178,25 @@ export function Question({ request: r, nth, phase, view, focus = false, begun, c
 }
 
 /** What the worker wrote before the Lead put other words in its place. Never folded away. */
-function Original({ own, open }: { own: Wording; open: boolean }) {
+function Original({ request, own, open }: { request: HelpRequest; own: Wording; open: boolean }) {
   return (
     <Said by="The worker asked it like this">
       <p><b><Inert text={own.ask} /></b></p>
       <p><Inert text={own.situation} /></p>
-      <Reading asked={own} byLead={false} open={open} />
+      <Reading request={request} asked={own} open={open} />
     </Said>
   );
 }
 
-const suggests = (byLead: boolean) => (byLead ? "The Lead suggests:" : "The worker suggests:");
+/** An option and its consequence are the agent’s words. No answer opens the requested scope. */
+function Suggestion({ request, asked }: { request: HelpRequest; asked: Wording }) {
+  if (!asked.recommendation) return null;
+  const lead = request.original !== undefined && asked === request;
+  const says = request.requestedScope === undefined ? "suggests" : "wrote";
+  return <p className="max-w-184 text-muted-foreground"><b>{lead ? "The Lead" : "The worker"} {says}:</b> <Quote text={asked.recommendation} /></p>;
+}
 
-function Reading({ asked, byLead, open }: { asked: Wording; byLead: boolean; open: boolean }) {
+function Reading({ request, asked, open }: { request: HelpRequest; asked: Wording; open: boolean }) {
   return (
     <>
       {asked.options.length > 0 && (
@@ -200,7 +206,7 @@ function Reading({ asked, byLead, open }: { asked: Wording; byLead: boolean; ope
           ))}
         </ul>
       )}
-      {asked.recommendation && <p className="text-muted-foreground"><b>{suggests(byLead)}</b> <Quote text={asked.recommendation} /></p>}
+      <Suggestion request={request} asked={asked} />
       {open && <p className="text-muted-foreground"><b>If nobody answers:</b> <Quote text={asked.safeDefault} /></p>}
     </>
   );
@@ -270,7 +276,8 @@ function suggestedOf({ options, recommendation }: Wording): number {
 /** What the owner chooses and writes for one question. The button that sends it stands elsewhere. */
 function Fields({ begun: { request: r, asked, own, words, none, write, answerOwn }, replaces, nth }: { begun: Begun; replaces: boolean; nth: number | undefined }) {
   const free = asked.options.length === 0;
-  const suggested = suggestedOf(asked);
+  const reply = r.requestedScope !== undefined;
+  const suggested = reply ? NONE : suggestedOf(asked);
   const text = (label: string, rows: number) => (
     <Field label={<>{label}<Nth nth={nth} /></>}>
       {(ids) => <Textarea {...ids} rows={rows} value={words.text} onChange={(e) => write({ text: e.target.value })} />}
@@ -288,18 +295,21 @@ function Fields({ begun: { request: r, asked, own, words, none, write, answerOwn
           </Choices>
         </fieldset>
       )}
+      {reply && <p className="note">Your reply can’t give the tool more access, so anything it blocked will probably stay blocked.</p>}
       {!free && (
         <fieldset>
           <legend className={replaces ? "font-semibold" : "sr-only"}>{replaces ? "Your answer instead" : "Your answer"}<Nth nth={nth} /></legend>
           <Choices cards>
             {asked.options.map((o, i) => (
-              <Choice key={i} group={r.id} checked={words.choice === i} onChoose={() => write({ choice: i })} title={<><Inert text={o.label} />{i === suggested && <> <span className="rounded-sm bg-accent px-1.75 py-0.5 text-sm text-primary">Suggested</span></>}</>}><Inert text={o.consequence} /></Choice>
+              <Choice key={i} group={r.id} checked={words.choice === i} onChoose={() => write({ choice: i })} title={
+                reply ? <>Reply <Quote text={o.label} /></> : <><Inert text={o.label} />{i === suggested && <> <span className="rounded-sm bg-accent px-1.75 py-0.5 text-sm text-primary">Suggested</span></>}</>
+              }><Inert text={o.consequence} /></Choice>
             ))}
             <Choice group={r.id} checked={words.choice === NONE} onChoose={() => write({ choice: NONE })} title="Something else" />
           </Choices>
         </fieldset>
       )}
-      {asked.recommendation && !(suggested >= 0 && bare(asked.recommendation) === bare(asked.options[suggested]!.label)) && <p className="max-w-184 text-muted-foreground"><b>{suggests(r.original !== undefined && !own)}</b> <Quote text={asked.recommendation} /></p>}
+      {!(suggested >= 0 && asked.recommendation && bare(asked.recommendation) === bare(asked.options[suggested]!.label)) && <Suggestion request={r} asked={asked} />}
       {nth === undefined && !replaces && <p className="max-w-184 text-muted-foreground"><b>If you do nothing:</b> <Quote text={asked.safeDefault} /></p>}
       <OldWords words={words} set={write} />
       {/* It stays while the owner writes in it, also if other options took their choice away. */}
@@ -331,6 +341,7 @@ function Send({ asked, begun, phase, view, before, reads, done, leave }: {
   const off = half?.missing ? `${FIRST[half.missing]}${several ? ` to question ${asked.findIndex(({ id }) => id === half.request.id) + 1}` : ""} first.`
     : ready.length === 0 ? `${FIRST[begun.every(({ missing }) => missing === "text") ? "text" : "choice"]} first.` : undefined;
   const label = !several ? undefined : ready.length === 0 ? "Send answers" : `Send ${count(ready.length, "answer")}`;
+  const again = label ?? (only.request.requestedScope !== undefined ? "Send reply and run again" : "Answer and continue");
   const answers = ready.length > 1 ? "answers" : "answer";
   const stays = asked.filter(({ id, state }) => state === "open" && !of.answers.includes(id));
   const act = (read: NonNullable<typeof shown.facts>) => {
@@ -353,9 +364,9 @@ function Send({ asked, begun, phase, view, before, reads, done, leave }: {
       {next === "loads" && view.projectUnread && <Unread />}
       <Decide next={<Follows view={view} />} {...(several && { about: <span>{ready.length} of {begun.length} ready{next === "continues" && <>, then <Inert text={phase.name} /> {waits ? "waits" : "goes on"}</>}</span> })}>
         {!several && replaces && <Button variant="outline" onClick={() => { only.drop(); leave(only.request.id); }}>Keep the Lead’s answer</Button>}
-        {next === "loads" && <Act look="go" change={change} shown={shown} off={view.projectUnread ? NO_BRANCHES : "Off until its account has loaded."} onAct={() => undefined}>{label ?? "Answer and continue"}</Act>}
+        {next === "loads" && <Act look="go" change={change} shown={shown} off={view.projectUnread ? NO_BRANCHES : "Off until its account has loaded."} onAct={() => undefined}>{again}</Act>}
         <Act look={next === "loads" ? "plain" : "go"} second={next === "loads"} change={change} shown={shown} off={off} onAct={act}>
-          {several && next === "loads" ? "Send without continuing" : label ?? (next === "continues" ? "Answer and continue" : "Answer")}
+          {several && next === "loads" ? "Send without continuing" : next === "continues" ? again : label ?? "Answer"}
         </Act>
       </Decide>
       {replaces && undecided(phase) && <Outdates />}

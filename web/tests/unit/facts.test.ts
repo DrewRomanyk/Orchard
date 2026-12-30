@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Account, HelpRequest, Phase, Task } from "../../src/api/types.ts";
 import { goesOn } from "../../src/screens/answer.ts";
-import { accountsChanged, steeredChanged, terms, whyFinal } from "../../src/screens/facts.ts";
+import { accountsChanged, steeredChanged, terms, whoGets, whyFinal } from "../../src/screens/facts.ts";
 import { CANNOT } from "../../mock/fates.ts";
 
 test("the Lead's answer can be corrected until its phase is accepted or the design is approved again", () => {
@@ -61,4 +61,13 @@ test("nothing goes on by itself on an account of a plugin, whoever is signed in 
   assert.equal(goesOn(2, phase, { ...account, plugin: "t3-code" }, true), "asks");
   const nobody = { status: "asks", run: { generation: 2 } } as Phase;
   assert.equal(goesOn(2, nobody, { id: "a", plugin: "t3-code", runsAs: "Whoever is signed in." } as Account, true), "asks");
+});
+
+test("whoever pays, may do more, is signed in or used up is somebody else to the owner's words", () => {
+  const account = { id: "a", name: "Codex", pays: "Your plan", reach: "The folder", budget: "no_limit", starts: "ask", available: true, signedIn: "one" } as Account;
+  const is = (more: Partial<Account>) => whoGets(terms({ ...account, ...more }));
+  assert.equal(is({}), whoGets(terms({ ...account })));
+  for (const more of [{ id: "b" }, { pays: "Your key" }, { reach: "Everything" }, { signedIn: "two" }, { available: false, why: "Signed out" }, { limit: { until: "2027-01-01T00:00:00Z", guessed: false } }]) assert.notEqual(is(more), is({}), JSON.stringify(more));
+  assert.notEqual(whoGets(undefined), is({}));
+  assert.notEqual(whoGets(terms(account), true), whoGets(terms(account), false));
 });
