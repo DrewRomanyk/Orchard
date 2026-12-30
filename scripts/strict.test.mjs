@@ -16,7 +16,7 @@ const ALL = AREAS.join(",");
 
 test("the files that hold the rules make a change strict, by what they decide", () => {
   for (const [file, is] of [
-    ["crates/store/src/schema.sql", "data"], ["crates/store/src/host.sql", "data"], ["crates/store/src/lib.rs", "data"], ["crates/host/src/orchard/go_back.rs", "data"], ["crates/host/src/data.rs", "data"],
+    ["crates/store/src/schema.sql", "data"], ["crates/store/src/host.sql", "data"], ["crates/store/src/lib.rs", "data"], ["crates/host/src/orchard/go_back.rs", "data"], ["crates/host/src/orchard/storage.rs", "data,rights"], ["crates/host/src/data.rs", "data"],
     ["crates/host/src/guard.rs", "rights"], ["crates/host/src/server.rs", "rights"], ["crates/host/src/panel.rs", "rights"], ["crates/host/src/tools.rs", "rights"], ["crates/host/src/orchard/who_may.rs", "rights"], ["crates/store/src/action_rules.rs", "rights"], ["crates/core/src/may_create.rs", "rights"],
     ...["mise.toml", ".mise.toml", "mise.local.toml", "mise.lock", ".config/mise/config.toml", ".config/mise.toml", ".tool-versions", ".npmrc", "scripts/github/ready.sh", "scripts/github/tools/package.json", "scripts/github/tools/package-lock.json"].map(file => [file, "rights"]),
     ["web/src/ui/parts.tsx", "rights"], ["web/src/ui/moved.ts", "rights"], ["scripts/strict.mjs", "rights"], ["scripts/strict.test.mjs", "rights"], ["scripts/merge.mjs", "rights"], [".github/workflows/check.yml", "rights"],
