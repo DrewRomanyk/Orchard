@@ -48,6 +48,7 @@ use super::{
     upstream::Wants,
     who_may::{has_read, read_all},
 };
+use crate::guard::unless_cut_off;
 use crate::types::{
     Becomes, FinishPullRequest, LeavePullRequest, NotPassed, Problem, PullRequest, Refusal,
     ResultDecision, SendPullRequest, SendingShown, Sends, SendsThen, StaysThere, Verdict,
@@ -1350,7 +1351,7 @@ impl Orchard {
             drop(held);
             done
         });
-        work.await.map_err(failed)?
+        unless_cut_off(work).await.map_err(failed)?
     }
 
     /// The owner lets the one go on that did not get to the end.
@@ -2302,4 +2303,20 @@ fn a_summary_becomes_one_short_line() {
     ] {
         assert_eq!(short_line(text).as_deref(), line, "{text}");
     }
+}
+
+/// Whether it was sent is known only to the record, and the next Host reads that.
+#[tokio::test]
+async fn a_sending_that_a_stop_cuts_off_has_not_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    let orchard = super::runs::orchard_in(dir.path()).await;
+    let host = tokio::runtime::Runtime::new().unwrap();
+    let mut work = Box::pin(orchard.to_the_end(|_| std::future::pending()));
+    {
+        let _inside = host.enter();
+        assert!(crate::guard::begun(work.as_mut()).is_pending());
+    }
+    host.shutdown_background();
+    let told = tokio::time::timeout(Duration::from_millis(300), work).await;
+    assert!(told.is_err(), "it said {told:?}");
 }

@@ -43,7 +43,7 @@ The risks, and what is done about each:
 
 **Answers to a run carry a proof.** If the Host is gone, another program can take its port. So the bridge sends a new nonce with each attempt and believes only an answer with a keyed hash over the call and the body. Such a program still sees the request with the run's token. **The token is useless as long as a Host that starts cuts off every earlier run, so keep that rule.** The file of a connected tool gets another token at each start.
 
-**A repeat is recognized, and an unknown outcome is called unknown.** The bridge sends one ID for each call, and a change stores its answer under it in its own transaction. If a reply got lost and there is no stored answer, the model hears that the call may or may not have happened. A bridge that starts again has lost its IDs. Then the content tells: the same save, the same evidence or a second finish counts once.
+**A repeat is recognized, and an unknown outcome is called unknown.** The bridge sends one ID for each call, and a change stores its answer under it in its own transaction. If a reply got lost and there is no stored answer, the model hears that the call may or may not have happened. A Host that is stopped in the middle of a call says nothing about it, because the bridge would believe that and not ask the next one. A bridge that starts again has lost its IDs. Then the content tells: the same save, the same evidence or a second finish counts once.
 
 **Calls of a run happen in order,** in the bridge and in the Host. A change runs to its end when the client goes away.
 

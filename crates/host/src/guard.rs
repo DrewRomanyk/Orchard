@@ -2,7 +2,7 @@
 //!
 //! [`Access`]: crate::Access
 
-use std::sync::Arc;
+use std::{future::pending, sync::Arc};
 
 use axum::{
     Json,
@@ -13,6 +13,7 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 use serde::de::DeserializeOwned;
+use tokio::task::{JoinError, JoinHandle};
 
 use crate::{
     crowd::Caller,
@@ -481,8 +482,20 @@ async fn run<D>(app: &App<D>, request: Request, next: Next, turn: impl Send + 's
         drop((in_progress, turn));
         response
     });
-    let change = change.await;
+    let change = unless_cut_off(change).await;
     change.unwrap_or_else(|_| broke().into_response())
+}
+
+/// What a piece of work brought, or that it panicked. If the Host ends before the work does, this
+/// never returns, and whoever waits ends too. An answer of that moment would say that it failed,
+/// although it may have happened, and then nobody asks the next Host what became of it.
+///
+/// Not for work that somebody can abort, because that looks the same.
+pub(crate) async fn unless_cut_off<T>(work: JoinHandle<T>) -> Result<T, JoinError> {
+    match work.await {
+        Err(end) if end.is_cancelled() => pending().await,
+        ended => ended,
+    }
 }
 
 /// A JSON body, within the limits on size and time.
@@ -515,5 +528,79 @@ async fn receive<D>(request: Request, app: &App<D>) -> Result<Bytes, Response> {
             StatusCode::REQUEST_TIMEOUT,
             "This took too long to arrive.",
         )),
+    }
+}
+
+/// Looks at it once, so that it begins in the runtime that is entered here.
+#[cfg(test)]
+pub(crate) fn begun<T>(work: std::pin::Pin<&mut impl Future<Output = T>>) -> std::task::Poll<T> {
+    work.poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use axum::{Router, middleware::from_fn_with_state, routing::post};
+    use hyper::service::Service;
+    use hyper_util::service::TowerToHyperService;
+    use tokio::{runtime::Runtime, sync::Semaphore, time::timeout};
+
+    use super::*;
+    use crate::{Door, Files, HostKey, Limits};
+
+    fn app() -> App<()> {
+        let limits = Limits::default();
+        App {
+            desk: Arc::new(()),
+            door: Arc::new(Door::new(String::new(), &limits)),
+            feed: Arc::default(),
+            files: Arc::new(Files::read(std::path::Path::new("unused")).unwrap()),
+            streams: Arc::new(Semaphore::new(limits.event_streams)),
+            limits: Arc::new(limits),
+            key: HostKey::new(),
+            demo: false,
+            turns: Arc::default(),
+            changes: tokio::sync::watch::Sender::new(()),
+            stopping: tokio::sync::watch::channel(false).1,
+            port: 0,
+        }
+    }
+
+    /// The answer to a change that does this.
+    fn change<F>(work: fn() -> F) -> impl Future<Output = StatusCode>
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let run = |State(app): State<App<()>>, request, next| async move {
+            run(&app, request, next, ()).await
+        };
+        let router = Router::new()
+            .route("/change", post(work))
+            .layer(from_fn_with_state(app(), run));
+        let request = Request::post("/change").body(axum::body::Body::empty());
+        let answer = TowerToHyperService::new(router).call(request.unwrap());
+        async move { answer.await.unwrap().status() }
+    }
+
+    /// The connection can be looked at once more after its change was cut off.
+    #[tokio::test]
+    async fn a_host_that_is_cut_off_says_nothing_about_a_change() {
+        let host = Runtime::new().unwrap();
+        let mut answer = Box::pin(change(pending));
+        {
+            let _inside = host.enter();
+            assert!(begun(answer.as_mut()).is_pending());
+        }
+        host.shutdown_background();
+        let told = timeout(Duration::from_millis(300), answer).await;
+        assert!(told.is_err(), "it said {told:?}");
+    }
+
+    #[tokio::test]
+    async fn a_change_that_panics_is_answered() {
+        let answer = change(|| async { panic!("a mistake of ours") });
+        let told = timeout(Duration::from_secs(20), answer).await;
+        assert_eq!(told, Ok(StatusCode::INTERNAL_SERVER_ERROR));
     }
 }

@@ -2351,12 +2351,11 @@ fn what_may_be_left_is_said_when_it_changes_and_ever_more_rarely() {
     assert!((140..160).contains(&lines.count()));
 }
 
-#[tokio::test]
-async fn a_refused_call_still_reached_orchard() {
-    use crate::desk::WorkerDesk;
-    let dir = tempfile::tempdir().unwrap();
-    let host = Orchard::open(super::Options {
-        data: dir.path().into(),
+/// An Orchard with nothing in it.
+#[cfg(test)]
+pub(super) async fn orchard_in(data: &std::path::Path) -> Orchard {
+    Orchard::open(super::Options {
+        data: data.into(),
         program: PathBuf::new(),
         packs: vec![],
         bundles: vec![],
@@ -2370,7 +2369,14 @@ async fn a_refused_call_still_reached_orchard() {
         demo: None,
     })
     .await
-    .unwrap();
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_refused_call_still_reached_orchard() {
+    use crate::desk::WorkerDesk;
+    let dir = tempfile::tempdir().unwrap();
+    let host = orchard_in(dir.path()).await;
     let setup = older_store::Host::open(&host.places.database())
         .await
         .unwrap();
