@@ -1185,6 +1185,7 @@ fn reopening_an_older_review_gives_a_new_order() {
     let opened = reopen(&orchard, &approved, EVIDENCE);
     let (path, fresh) = note(&opened, EVIDENCE, "Count the lights.");
     orchard.tap(&path, &fresh);
+    orchard.until_status(&task, EVIDENCE, "continue");
     let view = orchard.resume(&task, EVIDENCE);
     let reviewer = phase(&view, EVIDENCE);
     let read = || call(&place, reviewer, "get_brief", &json!({})).unwrap();
