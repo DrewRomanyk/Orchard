@@ -17,7 +17,7 @@ import { Through } from "../screens/Plugins.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, When } from "../ui/parts.tsx";
 import { href, usePlace } from "../ui/route.ts";
-import { useShown } from "../ui/shown.ts";
+import { same, useShown } from "../ui/shown.ts";
 import { useGoesOnTyping } from "../ui/focus.ts";
 import { isNew, renews } from "../ui/moved.ts";
 import { focusOn, useChange, useDraft, useHost, useSending, useUnsure, VoiceContext, type Change } from "../ui/use.ts";
@@ -370,12 +370,15 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
   // Until there is something to send, nobody decides about anything, so nothing can change under them but the bill.
   const idle = !text && !draft && (without !== undefined || isGoingOn(run) || thread !== undefined || !(starts && talk.some(isWaiting)));
   const silent = () => undefined;
+  // What a start costs is nothing to a message that starts none. So the bill stands still during a run, and one that came meanwhile has to be read after it.
+  const payee = payer.of(payer.facts), [bill, keep] = useState(payee);
+  if (!same(bill, payee) && (starts || bill?.id !== payee?.id)) keep(payee);
   const shown = useShown(account ? {
-    payer: payer.facts, run: { working: !starts, ...ranAs(run) }, newest: talk.at(-1)?.n ?? 0, pause: paused && { pause: paused.number }, thread: thread && { newest: written.told?.thread?.newest ?? thread.newest },
+    payer: payer.facts, bill: starts ? payee : bill, run: { working: !starts, ...ranAs(run) }, newest: talk.at(-1)?.n ?? 0, pause: paused && { pause: paused.number }, thread: thread && { newest: written.told?.thread?.newest ?? thread.newest },
     about: about && { ...about.of, says: about.says }, mark: markBelow(talk), draft: draft && { number: draft.number },
     initiative: initiative && { id: initiative.id, name: initiative.name }, begins: begins?.aim,
   } : undefined, {
-    payer: (was, now) => (idle ? (starts ? billChanged(payer.of(was), payer.of(now)) : undefined) : payer.changed(was, now, starts)),
+    payer: (was, now) => (idle ? undefined : payer.changed(was, now, starts)), bill: billChanged,
     // How the last run ended stands in the conversation.
     run: silent, newest: silent,
     // A line across the conversation says it too.
