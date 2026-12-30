@@ -73,7 +73,7 @@ impl Traces {
         let Some(scratch) = self.scratch.as_deref() else {
             return Ok(vec![]);
         };
-        let ways = all_ways(scratch);
+        let ways = all_ways(scratch)?;
         let ways: Vec<_> = ways.iter().filter_map(|way| way.to_str()).collect();
         let is_ours = |line: &str| ways.iter().any(|way| has(line, &MARKS, way));
         Ok(search(may, is_ours, told)?.ours)
@@ -308,10 +308,15 @@ fn is_only_a_name(line: &str) -> bool {
 
 /// Whether one of these variables is exactly this folder.
 ///
-/// Known limit: `ps` puts only a space between two variables. So another one whose value itself has
-/// a space and then such a mark looks the same.
+/// Known limit: `ps` puts only a space between two variables. So a value that goes on behind this folder
+/// with a space counts as another one, unless what comes there looks like a variable. And another
+/// variable whose value has a space and then such a mark looks the same.
 fn has(variables: &str, marks: &[&str], folder: &str) -> bool {
-    let ends = |rest: &str| rest.is_empty() || rest.starts_with(' ');
+    let is_variable = |word: &str| word.find('=').is_some_and(|at| at > 0);
+    let ends = |rest: &str| match rest.strip_prefix(' ') {
+        Some(next) => next.trim().is_empty() || next.split(' ').next().is_some_and(is_variable),
+        None => rest.is_empty(),
+    };
     marks.iter().any(|mark| {
         let mut found = variables.match_indices(mark);
         found.any(|(at, _)| {
@@ -364,6 +369,7 @@ mod tests {
             " TMPDIR=/data/scratch/p1-1",
             " CLAUDE_CODE_TMPDIR=/data/scratch/p1-1",
             " TMPDIR=/tmp CLAUDE_CODE_TMPDIR=/data/scratch/p1-1",
+            " TMPDIR=/data/scratch/p1-1 ",
         ] {
             assert!(has(ours, &MARKS, SCRATCH), "{ours}");
         }
@@ -376,6 +382,10 @@ mod tests {
             " TMPDIR=/data/scratch/p1-10",
             " TMPDIR=/data/scratch/p1-1/mise",
             " TMPDIR=/tmp:/data/scratch/p1-1",
+            // One folder whose name has a space.
+            " TMPDIR=/data/scratch/p1-1 of mine",
+            " TMPDIR=/data/scratch/p1-1 of mine B=2",
+            " TMPDIR=/data/scratch/p1-1  B=2",
         ] {
             assert!(!has(other, &MARKS, SCRATCH), "{other}");
         }
@@ -384,12 +394,24 @@ mod tests {
     /// Claude Code gives its commands a folder of its own in there, by the short way.
     #[test]
     fn only_the_run_itself_has_one_of_its_ways() {
-        let own = own();
-        let me = crate::short_way::me();
-        let way = |scratch: &str| {
-            crate::short_way::way(Path::new(scratch))
-                .display()
-                .to_string()
+        use crate::short_way::{me, remove_short_way, to};
+
+        let (own, me) = (own(), me());
+        let dir = tempfile::Builder::new()
+            .prefix("too-long-for-claude-code-as-in-the-data-folder-")
+            .tempdir()
+            .unwrap();
+        let scratch = |name: &str| {
+            let path = dir.path().canonicalize().unwrap().join(name);
+            fs::create_dir(&path).unwrap();
+            path
+        };
+        let (mine, next) = (scratch("p1-1"), scratch("p1-10"));
+        let [short, others] = [&mine, &next].map(|scratch| to(scratch).unwrap());
+        assert!(short != mine && others != next);
+        let traces = Traces {
+            folder: "/data/work/p1-1".into(),
+            scratch: Some(mine.clone()),
         };
         let is_ours = |value: &str| {
             MARKS.map(|mark| {
@@ -398,20 +420,21 @@ mod tests {
                     let said = if with.is_empty() { "sh" } else { &more };
                     Ok(Told::from([(own.id, said.to_owned())]))
                 };
-                let found = traces().marked(std::slice::from_ref(&own), look);
+                let found = traces.marked(std::slice::from_ref(&own), look);
                 !found.unwrap().is_empty()
             })
         };
-        let (short, others) = (way(SCRATCH), way("/data/scratch/p1-10"));
-        for ours in [SCRATCH, &short] {
+        let [long, short, next, others] =
+            [&mine, &short, &next, &others].map(|path| path.to_str().unwrap().to_owned());
+        for ours in [&long, &short] {
             assert_eq!(is_ours(ours), [true; 2], "{ours}");
             let below = format!("{ours}/claude-{me}");
             assert_eq!(is_ours(&below), [true; 2], "{below}");
         }
         for other in [
             // A run whose name begins the same, and one with another short way.
-            format!("{SCRATCH}0"),
-            format!("{SCRATCH}0/claude-{me}"),
+            next.clone(),
+            format!("{next}/claude-{me}"),
             others.clone(),
             format!("{others}/claude-{me}"),
             format!("{short}0/claude-{me}"),
@@ -419,15 +442,27 @@ mod tests {
             format!("/tmp/claude-{me}"),
             format!("/private/tmp/claude-{me}"),
             // Another user, and what else is in there.
-            format!("{SCRATCH}/claude-{}", me + 1),
-            format!("{SCRATCH}/claude-{me}0"),
-            format!("{SCRATCH}/claude-"),
-            format!("{SCRATCH}/claude-{me}/more"),
+            format!("{long}/claude-{}", me + 1),
+            format!("{long}/claude-{me}0"),
+            format!("{long}/claude-"),
+            format!("{long}/claude-{me}/more"),
+            format!("{long}/claude-{me} of mine"),
             format!("{short}/claude-{}", me + 1),
+            format!("{short}/claude-{me} of mine"),
             format!("{short}/more"),
         ] {
             assert_eq!(is_ours(&other), [false; 2], "{other}");
         }
+
+        // Another run can have the same name for its way.
+        fs::remove_file(&short).unwrap();
+        std::os::unix::fs::symlink(&next, &short).unwrap();
+        assert_eq!(is_ours(&short), [false; 2]);
+        assert_eq!(is_ours(&format!("{short}/claude-{me}")), [false; 2]);
+        assert_eq!(is_ours(&format!("{long}/claude-{me}")), [true; 2]);
+        fs::remove_file(&short).unwrap();
+        assert_eq!(is_ours(&short), [false; 2], "it leads nowhere");
+        remove_short_way(Path::new(&next)).unwrap();
     }
 
     #[test]

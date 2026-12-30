@@ -132,7 +132,10 @@ fn what_surely_belongs_to_a_run_ends_with_it_and_the_rest_is_only_named() {
 /// their folder looks like.
 #[test]
 fn what_a_command_of_claude_code_left_ends_with_its_run_and_nobody_elses() {
-    let stage = Stage::new();
+    // As long as a data folder is, wherever this runs.
+    let name = "too-long-for-claude-code-as-in-the-data-folder-";
+    let dir = tempfile::Builder::new().prefix(name).tempdir().unwrap();
+    let stage = Stage { dir };
     let (adapter, launch) = stage.prepare("");
     let scratch = stage.path("scratch").display().to_string();
     // The short way, as the adapter gives it.

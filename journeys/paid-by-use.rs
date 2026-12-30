@@ -169,12 +169,20 @@ fn for_claude(body: &Value, commands: &[String]) -> [Value; 6] {
     let done = parts.flatten().filter(|one| one["type"] == "tool_result");
     let done = done.count();
     let (block, delta, why) = match commands.get(done) {
-        Some(command) => (
-            json!({ "type": "tool_use", "id": format!("toolu_{done}"), "name": "Bash", "input": {} }),
-            json!({ "type": "input_json_delta",
-                "partial_json": json!({ "command": command }).to_string() }),
-            "tool_use",
-        ),
+        Some(command) => {
+            // One of Orchard's tools and its input, or a command.
+            let input = json!({ "command": command }).to_string();
+            let (name, input) = match command.split_once(' ') {
+                Some((name, input)) if name.starts_with("mcp__") => (name, input.to_owned()),
+                _ => ("Bash", input),
+            };
+            (
+                json!({ "type": "tool_use", "id": format!("toolu_{done}"), "name": name,
+                    "input": {} }),
+                json!({ "type": "input_json_delta", "partial_json": input }),
+                "tool_use",
+            )
+        }
         None => (
             json!({ "type": "text", "text": "" }),
             json!({ "type": "text_delta", "text": "All done" }),
@@ -722,11 +730,15 @@ fn nothing_that_the_real_claude_code_left_behind_outlives_its_run() {
     let account = ready(&host);
     let project = host.add_project(&place);
     for stops in [true, false] {
-        let mut commands = vec![leaves.to_owned()];
-        if stops {
-            commands.push("sleep 100".into());
-        }
-        *gateway.commands.lock().unwrap() = commands;
+        let after: &[&str] = match stops {
+            true => &["sleep 100"],
+            false => &[
+                "mcp__orchard__take_messages {}",
+                r#"mcp__orchard__finish_phase {"summary": "Quiet at night", "gaps": []}"#,
+            ],
+        };
+        let commands = [&["mcp__orchard__get_brief {}", leaves], after].concat();
+        *gateway.commands.lock().unwrap() = commands.into_iter().map(Into::into).collect();
         let task = host.add_task(&project, "Quiet hours");
         let (path, mut body) = start(&host.task(&task), "Implement");
         host.choose(&mut body, text(&account["id"]));
@@ -744,9 +756,9 @@ fn nothing_that_the_real_claude_code_left_behind_outlives_its_run() {
             .next()
         };
         wait_for(|| left().is_some());
-        let left = left().unwrap();
+        let left = Left(left().unwrap());
         if stops {
-            assert!(lives(left), "it hides from its run");
+            assert!(lives(left.0), "it hides from its run");
             let working = host.task(&task);
             let working = phase(&working, "Implement");
             let stop = json!({ "generation": working["run"]["generation"] });
@@ -756,10 +768,30 @@ fn nothing_that_the_real_claude_code_left_behind_outlives_its_run() {
             let run = &phase["run"];
             run["endedAt"].is_string() && run["closing"] != true
         };
-        host.until(&task, "Implement", is_over);
-        assert!(!lives(left), "stopped: {stops}");
+        let after = host.until(&task, "Implement", is_over);
+        let run = &phase(&after, "Implement")["run"];
+        assert_eq!(
+            run["ending"],
+            if stops { "stopped" } else { "finished" },
+            "{run:#}"
+        );
+        assert!(!lives(left.0), "stopped: {stops}");
     }
     assert!(host.stop().success());
+}
+
+/// A program that this test started, also if the test fails before it is gone.
+#[cfg(target_os = "macos")]
+struct Left(u32);
+
+#[cfg(target_os = "macos")]
+impl Drop for Left {
+    fn drop(&mut self) {
+        if thread::panicking() && lives(self.0) {
+            let mut kill = std::process::Command::new("/bin/kill");
+            let _ = kill.arg(self.0.to_string()).status();
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
