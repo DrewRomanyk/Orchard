@@ -1,6 +1,6 @@
 // Guards tap, data: a prompt starts one Lead, the one that it names, and once
 import type { Page } from "@playwright/test";
-import { asksFor, audit, expect, pickProject, projectChoice, takes, test, type Orchard, SEND, usually } from "./orchard.ts";
+import { asksFor, audit, expect, holdRequest, pickProject, projectChoice, takes, test, type Orchard, SEND, usually } from "./orchard.ts";
 
 // A new task is one prompt to the Lead of its project.
 
@@ -247,13 +247,12 @@ for (const [where, begins] of [["to begin with a Lead", true], ["to a Lead that 
 }
 
 test("words that arrive after another window opened them do not come back to be sent again", async ({ page, orchard }) => {
-  let arrive = () => {};
-  const late = new Promise<void>((done) => (arrive = done));
+  const message = holdRequest(orchard.mock, "POST", PACK);
   await orchard.open("projects/prj-pack/new");
-  await page.route(`**${PACK}`, async (route) => { if (route.request().method() === "POST") await late; await route.fallback(); });
   await wish(page).fill("Ring only by day");
   const kept = () => page.evaluate(() => { const one = localStorage.getItem("orchard.words.2 new task"); return one && Object.keys(JSON.parse(one).beside ?? {}); });
   await send(page).click();
+  await message.asked;
   await expect.poll(kept).toContain("sent");
   // This one reads the conversation before they are in it, so it takes them for the owner's to send.
   const other = await page.context().newPage();
@@ -261,7 +260,7 @@ test("words that arrive after another window opened them do not come back to be 
   await expect(wish(other)).toHaveValue("Ring only by day");
   await expect(wish(other)).toBeEnabled();
   await expect.poll(kept).not.toContain("sent");
-  arrive();
+  message.release();
   await expect(talk(page).getByText("Ring only by day")).toHaveCount(1);
   await expect.poll(kept).toBeNull();
   await other.goto(`${orchard.url}?again#/projects/prj-pack/new`);
