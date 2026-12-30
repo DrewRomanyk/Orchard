@@ -2,7 +2,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
 import { STOPPED } from "../../mock/server.ts";
-import { audit, beside, chosen, dock, doing, expect, holdRequest, more, NOTHING_SENT, picker, presses, reads, rested, sidebar, slowly, standing, startLater, takes, tapRow, test, withoutAccounts } from "./orchard.ts";
+import { audit, beside, chosen, dock, doing, expect, holdRequest, more, NOTHING_SENT, picker, presses, reads, rested, sidebar, slowly, standing, startLater, takes, tapRow, tapsBeside, test, UNCLEAR, withoutAccounts } from "./orchard.ts";
 
 // What the owner read is what gets sent. In every case here something changes between reading a
 // decision and finishing the tap.
@@ -2086,6 +2086,55 @@ test("a finger that was down before does not accept, also if the page is busy as
   await rested(now);
   await now.click();
   await expect.poll(() => accepted(orchard).length).toBe(1);
+});
+
+test("a tap right beside Accept counts, unless it began on something else that takes one, or the page changed something there", async ({ page, orchard }) => {
+  const one = COMES["a check that passes, so that it accepts at once"]!;
+  one.before(orchard);
+  await orchard.open(one.at);
+  await expect(dock(page).getByRole("button", { name: "Accept…", exact: true })).not.toHaveAttribute("data-moved");
+  const now = accept(page);
+  const { x, y, width } = (await dock(page).getByRole("button", { name: "Accept…", exact: true }).boundingBox())!;
+  const at = { x: x + width / 2, y: y - 4 };
+  await tapsBeside(page, at, now, async () => {
+    again(orchard, one);
+    // Not the one from before, which ends in "…".
+    await expect(dock(page).getByRole("button", { name: "Accept", exact: true })).toBeVisible();
+    // The page marks what it moved one frame after it drew it. Once that is over, only the beginning of the tap can tell.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await expect(now).not.toHaveAttribute("data-moved");
+  });
+  await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+
+  const over = (kind: string, below = -20) => page.evaluate(({ x, y, kind, below }) => {
+    const over = document.body.appendChild(document.createElement(kind));
+    Object.assign(over.style, { position: "fixed", zIndex: "99", left: `${x - 60}px`, top: `${y + below}px`, width: "120px", height: "30px" });
+    over.id = "over";
+  }, { ...at, kind, below });
+  const goes = () => page.evaluate(() => document.getElementById("over")!.remove());
+  await over("button");
+  await tapsBeside(page, at, now);
+  await expect(page.getByText(UNCLEAR)).toBeVisible();
+  await expect(page.getByText(NOTHING_SENT)).toHaveCount(0);
+  await goes();
+  await over("div");
+  await tapsBeside(page, at, now, goes);
+  await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+  // It lies over Accept and goes, and the finger went down right beside it.
+  for (const kind of ["button", "div"]) {
+    await over("button");
+    await tapsBeside(page, at, now);
+    await expect(page.getByText(UNCLEAR)).toBeVisible();
+    await goes();
+    await over(kind, 3);
+    await tapsBeside(page, at, now, goes);
+    await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+  }
+  expect(accepted(orchard)).toEqual([]);
+
+  await tapsBeside(page, at, now);
+  await expect.poll(() => accepted(orchard).length).toBe(1);
+  await expect(page.getByText(NOTHING_SENT)).toBeHidden();
 });
 
 test("three taps on a page that hangs count for what lay over Accept then", async ({ page, orchard }) => {

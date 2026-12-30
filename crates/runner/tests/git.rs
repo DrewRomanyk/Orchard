@@ -1760,6 +1760,45 @@ fn looking_for_a_branch_tells_its_commit_and_never_guesses() {
 
 #[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
+fn only_local_branches_count_even_after_a_rename_and_another_commit() {
+    let desk = Desk::new();
+    let owner = &desk.owner;
+    desk.write("b.txt", "b");
+    let saved = desk.save();
+    let commits = [
+        desk.base.clone(),
+        saved.clone(),
+        Commit::parse(&"1".repeat(40)).unwrap(),
+    ];
+    let lookup = || {
+        Repository::on_local_branches(
+            owner.into(),
+            &desk.root().join("lookup"),
+            &commits,
+            SHOWN_BY,
+        )
+        .unwrap()
+    };
+    assert_eq!(lookup(), [true, false, false]);
+    desk.project.accept(owner, &branch(), &saved, None).unwrap();
+    git(owner, &["branch", "-m", branch().as_str(), "renamed"]);
+    git(owner, &["checkout", "-q", "renamed"]);
+    git(owner, &["commit", "-qm", "later", "--allow-empty"]);
+    git(owner, &["pack-refs", "--all"]);
+    let before = fingerprint(owner);
+    assert_eq!(lookup(), [true, true, false]);
+    assert_eq!(fingerprint(owner), before);
+    git(owner, &["checkout", "-q", "main"]);
+    git(owner, &["tag", "kept", "renamed"]);
+    git(
+        owner,
+        &["update-ref", "refs/remotes/origin/renamed", "renamed"],
+    );
+    git(owner, &["branch", "-D", "renamed"]);
+    assert_eq!(lookup(), [true, false, false]);
+}
+
+#[test]
 fn the_owners_repository_is_only_read_until_accept_and_then_gains_one_branch() {
     let desk = Desk::new();
     let owner = &desk.owner;
@@ -4512,5 +4551,55 @@ fn of_two_that_make_the_same_folder_one_gets_it() {
                 .collect()
         });
         assert_eq!(made.iter().filter(|made| **made).count(), 1);
+    }
+}
+
+#[cfg_attr(on_a_mac_too, doc = "Apple Git and its checks on linked refs")]
+#[test]
+fn a_copy_keeps_history_that_the_owner_cannot_read_in_full() {
+    for what in ["HEAD^:a.txt", "HEAD~1^{tree}"] {
+        let desk = Desk::new();
+        git(&desk.owner, &["rm", "-q", "a.txt"]);
+        git(&desk.owner, &["commit", "-qm", "Remove a file"]);
+        desk.project.fetch_base(&desk.owner, "main").unwrap();
+        let id = git(&desk.owner, &["rev-parse", what]);
+        let id = id.trim();
+        let object = desk
+            .owner
+            .join(".git/objects")
+            .join(&id[..2])
+            .join(&id[2..]);
+        let away = desk.root().join("missing");
+        let can_go = || desk.project.is_all_in(&*desk.owner);
+        assert!(can_go().unwrap());
+        git(&desk.owner, &["pack-refs", "--all"]);
+        git(
+            &desk.owner,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/gone",
+            ],
+        );
+        assert!(
+            can_go().unwrap(),
+            "a stale remote HEAD does not damage the objects"
+        );
+        fs::rename(&object, &away).unwrap();
+        assert!(!matches!(can_go(), Ok(true)), "missing {what}");
+        if what == "HEAD^:a.txt" {
+            // A valid blob under the wrong name still passes a check of its type and size.
+            let other = git(&desk.owner, &["rev-parse", "HEAD:.gitignore"]);
+            let other = other.trim();
+            let source = desk
+                .owner
+                .join(".git/objects")
+                .join(&other[..2])
+                .join(&other[2..]);
+            fs::copy(source, &object).unwrap();
+            assert!(!matches!(can_go(), Ok(true)), "damaged contents");
+        }
+        fs::rename(away, object).unwrap();
+        assert!(can_go().unwrap());
     }
 }

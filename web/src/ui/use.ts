@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffe
 import type { Host, Loaded, Read } from "../api/host.ts";
 import type { Command, Refusal } from "../api/types.ts";
 import { arrive, closed, placing, title, writesElsewhere } from "./focus.ts";
-import { parse } from "./route.ts";
+import { parse, stepping } from "./route.ts";
 import { FRAME, Troubles } from "./trouble.ts";
 
 export const HostContext = createContext<Host | undefined>(undefined);
@@ -262,20 +262,26 @@ export function useChange(near = FRAME, keep = false): Change {
  * A creation with no other way to tell whether it arrived. Keep the tap beside the owner's words, even when the
  * form needs no typing. A session can end while the answer is on its way, so write it down before sending.
  */
-export function useCreation<T, B extends Command>(path: string, draft: string) {
+export function useCreation<T, B extends Command>(path: string, draft: string, at = path) {
   const host = useHost();
   const change = useChange(undefined, true);
-  const sending = useSending(path);
+  const sending = useSending(at);
   const key = `${draft} sent`;
-  const [tap, keep] = useDraft<{ body: Omit<B, "requestId">; requestId: string }>(key);
+  const [tap, keep] = useDraft<{ body: Omit<B, "requestId">; requestId: string; written: unknown; label?: string | undefined }>(key);
   const forget = () => keep(undefined);
-  const send = (body: Omit<B, "requestId">, then: Omit<Then<T>, "at" | "sent" | "refused" | "again">) => {
-    const one = tap ?? { body, requestId: host.newId() };
+  const send = (body: Omit<B, "requestId">, then: Omit<Then<T>, "at" | "sent" | "again">, label?: string) => {
+    const written = host.draft(draft);
+    const one = tap ?? { body, requestId: host.newId(), written, label };
     if (!tap) keep(one);
-    host.recall(path, one.body, one.requestId);
-    void change.send<T, B>(path, one.body, { ...then, sent: [draft, key], refused: forget, again: tap !== undefined });
+    host.recall(at, one.body, one.requestId);
+    // A repeat still answers the first tap. It must leave anything written since that tap.
+    const sent = written === one.written ? [draft, key] : key;
+    void change.send<T, B>(path, one.body, {
+      ...then, at, sent, again: tap !== undefined,
+      refused: (why) => { forget(); then.refused?.(why); },
+    });
   };
-  return { change: { ...change, busy: change.busy || sending }, sent: tap?.body, unsure: tap !== undefined && !sending, send, forget };
+  return { here: change, change: { ...change, busy: change.busy || sending }, sent: tap?.body, label: tap?.label, unsure: tap !== undefined && !sending, send, forget };
 }
 
 /** True while nobody knows whether the creation at this address, or by this form, happened. */
@@ -317,24 +323,42 @@ export function useSending(at: string): boolean {
 
 /**
  * Moves the focus once the page has caught up with a change and what lay above it is gone, unless a tap took it somewhere
- * else before that. With a `host` it also waits for something that is drawn only after more reads, however long these take.
+ * else before that. A panel that is done closes with a step back, and until that has come it can hide the page.
+ * With a `host` it also waits for something that is drawn only after more reads, however long these take.
  * If the owner was writing in `was`, they go on at the same place in the text.
  */
 export function focusOn(id: string | readonly string[], host?: Host, was?: Element | null): void {
   const find = () => [id].flat().map((one) => document.getElementById(one)).find((el) => el?.checkVisibility());
   const from = document.activeElement;
-  let before: Element | null | undefined;
-  const tap = () => { before = document.activeElement; };
-  addEventListener("pointerdown", tap, { capture: true, once: true });
-  void closed().then(() => {
+  const move = async () => {
+    const step = stepping(), left = step && await leavesDuring(step);
+    if (left === "away") return;
+    let before: Element | null | undefined;
+    const tap = () => { before = document.activeElement; };
+    addEventListener("pointerdown", tap, { capture: true, once: true });
+    await closed();
     removeEventListener("pointerdown", tap, true);
     const now = document.activeElement;
+    if (left && now === left) return;
     if (writesElsewhere(from) || (before !== undefined && now !== before && now !== document.body)) return;
     const el = find();
     if (el) arrive(el, {});
     if (el instanceof HTMLTextAreaElement && was instanceof HTMLTextAreaElement) el.setSelectionRange(was.selectionStart, was.selectionEnd);
     if (!el && host) void focusLater(find, host);
-  });
+  };
+  void move();
+}
+
+/** Where a tap or a key of the owner took the focus until this step came, if it did. "away" if they are on another page. */
+async function leavesDuring(step: NonNullable<ReturnType<typeof stepping>>): Promise<Element | "away" | undefined> {
+  let before: Element | null | undefined;
+  const acts = () => { if (before === undefined) before = document.activeElement; };
+  const kinds = ["pointerdown", "keydown"];
+  for (const kind of kinds) addEventListener(kind, acts, true);
+  const { had, away } = await step;
+  for (const kind of kinds) removeEventListener(kind, acts, true);
+  if (away) return "away";
+  return before !== undefined && had && had !== before && had !== document.body ? had : undefined;
 }
 
 /** Whatever the owner does meanwhile says that they went on, and then the focus stays with them. */

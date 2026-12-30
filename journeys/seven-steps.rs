@@ -752,7 +752,7 @@ finish
         assert_eq!(said, "Codex is not signed in with ChatGPT.", "{path}");
     };
     let project = orchard.add_project(&place);
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/codex/budget", &budget);
     let lead = json!({ "accountId": "codex", "startsItself": true });
     orchard.tap(&format!("/api/projects/{project}/lead"), &lead);
@@ -817,7 +817,7 @@ fn the_owner_chooses_the_model_of_the_lead() {
     place.script("implement", ASKS);
     let orchard = Orchard::start(&place);
     let project = orchard.add_project(&place);
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/codex/budget", &budget);
     let path = format!("/api/projects/{project}/lead");
     let by_itself =

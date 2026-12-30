@@ -1,8 +1,12 @@
 import type { ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Allowing, SetBudget, SetStarts } from "../api/types.ts";
+import { Segmented } from "../components/segmented.tsx";
+import { NAMES } from "../talk/Ways.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, Wait } from "../ui/parts.tsx";
+import { Setting } from "../ui/setting.tsx";
+import { choose, useSettings } from "../ui/settings.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { budgetWord, count, list } from "../ui/words.ts";
@@ -28,6 +32,7 @@ export function AccountsSection() {
           : <p>No agent tool was found on this computer. Install one, sign in to it, then restart Orchard.</p>}
       </Wait>
       <Plugins />
+      <Usual />
       <More title="Details">{() => (
         <>
           <p className="quiet">
@@ -42,6 +47,16 @@ export function AccountsSection() {
   );
 }
 
+/** The other ways stay one tap away at each message. */
+function Usual() {
+  const { sends = "steer" } = useSettings();
+  return (
+    <Setting name="While an agent works, Send means">
+      {(names) => <Segmented {...names} options={{ steer: NAMES.steer, interrupt: NAMES.interrupt, queue: NAMES.queue }} value={sends} onValueChange={(next) => choose({ sends: next === "steer" ? undefined : next })} />}
+    </Setting>
+  );
+}
+
 /** The tap lets approved work start that only waited for this. So that work stands above it. */
 function AllowIt({ account }: { account: Account }) {
   return (
@@ -49,6 +64,7 @@ function AllowIt({ account }: { account: Account }) {
       {(allowing) => (
         <div className="grid gap-2">
           <ThatStarts {...allowing} />
+          {allowing.later && <p>From then on, agents on this account that wait for something go on by themselves once it has come.</p>}
           <Budget account={account} budget="no_limit" allowing={allowing}>Allow without a limit{atOnce(allowing) > 0 && ` and start ${count(atOnce(allowing), "agent")}`}</Budget>
         </div>
       )}
@@ -56,22 +72,25 @@ function AllowIt({ account }: { account: Account }) {
   );
 }
 
-const NOTHING: Allowing = { starts: [], goesOn: [] };
+const NOTHING: Allowing = { starts: [], goesOn: [], later: false };
 
 function Budget({ account, budget, allowing = NOTHING, children }: { account: Account; budget: SetBudget["budget"]; allowing?: Allowing; children: ReactNode }) {
   const change = useChange();
   // Whether it is ready now says nothing about what it may spend, and the owner may just have asked for that.
   const { ready: _, ...rests } = terms(account);
-  const shown = useShown({ ...rests, now: allowing.starts, goesOn: allowing.goesOn }, {
+  const shown = useShown({ ...rests, now: allowing.starts, goesOn: allowing.goesOn, later: allowing.later }, {
     now: newStarts.starts, goesOn: newStarts.goesOn,
     id: "the account", name: "the name", pays: "who pays",
     reach: "what it can reach", budget: "the budget",
+    later: (_, now) => (now ? "what goes on later" : undefined),
     // None of these says anything about what it may spend. Only the owner changes how it starts.
     starts: () => undefined, risk: () => undefined, signedIn: () => undefined, runsAs: () => undefined, plugin: () => undefined,
   });
   return (
     <Act change={change} shown={shown} onAct={(was) => void change.send<Account, SetBudget>(paths.account(was.id) + "/budget", {
       budget, was: was.budget, ...(was.now.length > 0 && { starts: was.now.map(({ phaseId, approval }) => ({ phaseId, approval })) }),
+      ...(was.goesOn.length > 0 && { goesOn: was.goesOn.map(({ phaseId, generation }) => ({ phaseId, generation })) }),
+      ...(was.later && { later: true }),
     }, {
       say: budget === "no_limit" ? "No limit chosen" : "Automatic starts turned off", focus: `account-${was.id}`,
     })}>{children}</Act>

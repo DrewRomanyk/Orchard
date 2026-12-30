@@ -16,6 +16,7 @@ mod beforehand;
 mod begin;
 mod brief;
 mod bundles;
+mod came_back;
 mod checks;
 mod conversations;
 mod demo;
@@ -61,6 +62,8 @@ mod rooms;
 mod runs;
 mod sending;
 mod show;
+mod steering;
+mod storage;
 mod threads;
 mod through;
 mod tool_logs;
@@ -181,6 +184,7 @@ pub struct Parts {
     offering: checks::OneEach,
     trials: trials::Trials,
     previews: previews::Previews,
+    storage: storage::Known,
     /// When each connected tool read last, in Unix milliseconds, by its ID.
     readers_used: Mutex<HashMap<String, i64>>,
     heads: Mutex<HashMap<String, projects::Head>>,
@@ -414,6 +418,7 @@ impl Orchard {
             offering: checks::OneEach::default(),
             trials: trials::Trials::default(),
             previews: previews::Previews::default(),
+            storage: storage::Known::default(),
             readers_used: Mutex::default(),
             heads: Mutex::default(),
             upstreams: Mutex::default(),

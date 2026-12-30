@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import type { Read } from "../api/host.ts";
 import type { About, Account, NewAim, Paused, Run, WriteInThread, WriteToLead } from "../api/types.ts";
@@ -7,7 +7,7 @@ import { ArrowUp, Close, Square } from "../components/icons.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { AskAgain, askingFirst, Kept, RunsAs } from "../screens/AskAgain.tsx";
 import type { Takes } from "../screens/Asks.tsx";
-import { chosenAccount, notReady, onClaudePlan, type Terms } from "../screens/facts.ts";
+import { chosenAccount, notReady, onClaudePlan, whoGets, type Terms } from "../screens/facts.ts";
 import { COPYING } from "../screens/Folder.tsx";
 import { Limit } from "../screens/Limit.tsx";
 import { Through } from "../screens/Plugins.tsx";
@@ -16,12 +16,14 @@ import { Act, When } from "../ui/parts.tsx";
 import { usePlace } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useGoesOnTyping } from "../ui/focus.ts";
+import { isNew, renews } from "../ui/moved.ts";
 import { focusOn, useChange, useDraft, useHost, useSending, useStatus, useUnsure, VoiceContext, type Change } from "../ui/use.ts";
+import { isHeld } from "../ui/keys.ts";
 import { GOES_ON_SOON, isGoingOn, tooLong } from "../ui/words.ts";
 import { giveBack, sentAway, toldOf } from "./sent.ts";
 import { isWaiting } from "./steps.ts";
 import type { Line, Partner } from "./Conversation.tsx";
-import { useWays } from "./Ways.tsx";
+import { againOf, asksFor, atWorkIn, halfOf, isWay, keyOf, useWays, wayOf, type Ways } from "./Ways.tsx";
 
 // Where the owner writes to an agent. The Lead of a project and the agent of a thread go by the same rules, so there is
 // one piece of code for both.
@@ -102,6 +104,8 @@ export interface Payer {
   of: (was: Payer["facts"]) => Terms | undefined;
   /** Why it cannot be this one now. */
   off?: string | undefined;
+  /** With which model and effort it starts, as the page says it. A tap here can send less than that, or nothing of it. */
+  says?: string;
   /** What to send besides, of what the owner read. */
   more?: (was: Payer["facts"]) => Pick<WriteInThread, "asks">;
 }
@@ -111,6 +115,9 @@ export const markBelow = (talk: Line[]): number | undefined => {
   const last = talk.at(-1);
   return last && "marks" in last ? last.marks.at(-1)?.n : undefined;
 };
+
+/** Up to where the Lead that gets the words remembers. Unlike `markBelow` it stays when somebody writes something below that line. */
+const lastMark = (talk: Line[]): number | undefined => talk.flatMap((one) => ("marks" in one ? one.marks : [])).at(-1)?.n;
 
 /** Which run a decision is about. */
 export const ranAs = (run: Run | undefined) =>
@@ -126,33 +133,51 @@ export const Note = ({ of, children }: { of: "cost" | "limit" | "pause"; childre
 export const notesOf = (id: string, account: Account | undefined, paused?: Paused) =>
   [account && (account.byUse !== undefined || onClaudePlan(account)) && "cost", account?.limit && "limit", paused && "pause"].filter(Boolean).map((of) => `${id}-${of}`).join(" ");
 
-/** The field with what stands in its frame. A key sends like the button at `tap`, but not where a finger types. `undo` lets go of what was sent. `waits` says that a tap sends something also without words. `ways` is the choice of what happens with them. With a `draft` the key sends also without words. */
-export function Field({ id, label, placeholder, written: { text, set, told }, busy, tap, tools, above, undo, ways, waits = false, draft = false, children }: {
-  above?: ReactNode; ways?: ReactNode; undo?: () => void; waits?: boolean; draft?: boolean; id: string; label: string; placeholder: string; written: Pick<Written, "text"> & { told: unknown; set: (text: string | undefined) => void }; busy: boolean; tap: RefObject<HTMLButtonElement | null>; tools: ReactNode; children: ReactNode;
+/** The field with what stands in its frame. A key sends like the button at `tap`, but not where a finger types. `undo` lets go of what was sent. `waits` says that a tap sends something also without words. `ways` is what can happen with them while an agent works, or once it has ended. With a `draft` the key sends also without words. */
+export function Field({ id, label, placeholder, written: { text, set, told }, busy, tap, tools, above, undo, ways, waits = false, draft = false, begins, children }: {
+  /** What else goes out with the words and stands elsewhere on the page. */ begins?: Begins | undefined;
+  above?: ReactNode; ways?: Pick<Ways, "sendOther" | "clicks" | "says"> & { sendUsual?: () => void }; undo?: () => void; waits?: boolean; draft?: boolean; id: string; label: string; placeholder: string; written: Pick<Written, "text"> & { told: unknown; set: (text: string | undefined) => void }; busy: boolean; tap: RefObject<HTMLButtonElement | null>; tools: ReactNode; children: ReactNode;
 }) {
   const place = usePlace();
   const field = useRef<HTMLTextAreaElement>(null);
   useGoesOnTyping(field, place);
   // The key does not send later by itself: who answers and what that costs may not have been on the page yet. So the page says that it did nothing.
-  const [lost, lose] = useState<string>();
-  const isLost = lost === text;
+  const [lost, lose] = useState<{ text: string; why: string }>();
+  // Words can come from elsewhere, such as from another window beside those of a tap that got lost. While that tap was open,
+  // nobody could write what goes with them either.
+  const [words, beside, open] = [text.trim(), JSON.stringify(begins?.aim), told !== undefined];
+  // The button can also do something else with them by then, or because of what another window chose. The owner's own tap can
+  // bring that, and so can their first letter after a tap that got lost.
+  const known = useRef<{ words: string; beside: string | undefined; open: boolean; says?: string | null | undefined }>({ words, beside, open });
+  useLayoutEffect(() => {
+    const was = known.current, says = tap.current?.textContent;
+    const areOther = words !== "" && (words !== was.words || was.open && beside !== was.beside);
+    const doesOther = (words !== "" || draft) && was.says !== undefined && says !== was.says && (was.open || isWay(says));
+    if ((areOther || doesOther) && tap.current) renews(tap.current);
+    known.current = { words, beside, open, says };
+  });
   return (
     <div data-slot="words" className="grid grid-cols-[minmax(0,1fr)] gap-1 rounded-lg border border-input bg-popover p-1.5 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary">
       {above}
-      <Textarea ref={field} id={id} rows={1} aria-label={label} placeholder={placeholder} disabled={busy || told !== undefined} value={text} onChange={(event) => { lose(undefined); set(event.target.value || undefined); }}
+      <Textarea ref={field} id={id} rows={1} aria-label={label} placeholder={placeholder} disabled={busy || told !== undefined} value={text} onChange={(event) => { known.current.words = event.target.value.trim(); lose(undefined); set(event.target.value || undefined); }}
         className="max-h-[40dvh] min-h-9 touch:min-h-touch resize-none border-0 bg-transparent px-2 py-1.5 text-lg outline-none"
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || matchMedia("(pointer: coarse)").matches) return;
           event.preventDefault();
-          if (!text.trim() && !draft || event.repeat) return;
-          const goes = tap.current?.getAttribute("aria-disabled") === "false";
-          lose(goes ? undefined : text);
-          if (goes) tap.current!.click();
+          if (!(text.trim() || draft) || event.repeat) return;
+          // Both keys go by what the button says, so neither sends what a tap would not.
+          const button = tap.current;
+          const why = button?.getAttribute("aria-disabled") !== "false" ? "Send was off when you pressed Enter, so nothing was sent."
+            : isNew(button) ? "The page had just changed here when you pressed Enter, so nothing was sent." : undefined;
+          lose(why === undefined ? undefined : { text, why });
+          if (why !== undefined) return;
+          if (ways && isHeld(event)) ways.sendOther();
+          else if (ways?.sendUsual) ways.sendUsual();
+          else button!.click();
         }} />
       {told !== undefined && !busy && <p className="px-2 text-sm touch:pb-2">It is not known whether this arrived. If you send it again, it does not arrive twice. <button type="button" className="link" onClick={undo}>Change it</button></p>}
-      {isLost && <p role="status" className="px-2 text-sm">Send was off when you pressed Enter, so nothing was sent.</p>}
-      {ways}
-      <div className="flex flex-wrap items-end gap-2 [&_.act]:ml-auto [&_.act]:justify-items-end" onClickCapture={() => lose(undefined)}>
+      {lost?.text === text ? <p role="status" className="px-2 text-sm">{lost.why}</p> : ways?.says && <p role="status" className="px-2 text-sm">{ways.says}</p>}
+      <div {...ways?.clicks} onClickCapture={(event) => { lose(undefined); ways?.clicks.onClickCapture(event); }} className="flex flex-wrap items-end gap-2 [&_.act]:ml-auto [&_.act]:justify-items-end">
         <div className="flex min-w-0 flex-1 basis-40 flex-wrap items-center gap-x-2 text-sm text-muted-foreground"><In value={{ id, ready: waits || told !== undefined || text.trim() !== "" }}>{tools}</In></div>
         {children}
       </div>
@@ -170,7 +195,7 @@ export const SEND = <><ArrowUp /><span className="sr-only">Send</span></>;
  */
 export function Composer({ to, talk, written, id, label, placeholder, tools, done, back, change, ...send }: {
   to: Answers; /** Absent until it is here. */ talk: Line[] | undefined; written: Written; id: string; label: string; placeholder: string; tools: ReactNode; back?: (about: IsAbout["of"]) => void;
-} & Omit<Sending, "tap" | "focus" | "way" | "interrupts">) {
+} & Omit<Sending, "tap" | "focus" | "ways">) {
   const { key, told, tell, text } = written;
   const { troubles } = useContext(VoiceContext);
   const host = useHost();
@@ -179,8 +204,8 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   const sending = useSending(at);
   const { online } = useStatus();
   const tap = useRef<HTMLButtonElement>(null);
-  const { off, ways, interrupts, clear } = useWays(written.key, send.payer.account, to.atWork, `${to.stop.path} ${to.run?.generation}`, written.text.trim() !== "", send.draft !== undefined);
-  const sent = useEffectEvent((about: IsAbout["of"] | undefined) => { clear(); done?.(about); });
+  const ways = useWays(key, tap, send.payer.account, to.atWork ? atWorkIn(to.stop.path, to.run) : undefined, written.text, written.text.trim() === "" && send.draft === undefined);
+  const sent = useEffectEvent((about: IsAbout["of"] | undefined) => done?.(about));
   // The answer to a tap can be lost. What it wrote is then in the conversation, and nothing is left to send.
   const arrived = told !== undefined && !change.busy && talk?.findLast((one) => one.from === "owner" && one.n > told.newest && isWhatWasSent(one, told));
   const { next } = send;
@@ -193,8 +218,6 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
     sent(told.about);
     next?.(arrived);
   }, [host, at, key, arrived, told, troubles, next]);
-  // Nobody chose to interrupt with these words there, and an agent can be at work that the owner did not mean.
-  const [isOld] = useState(told !== undefined && !unsure && !sending);
   // After a reload the page only has what it wrote down. Whoever lets go of it wrote that down too.
   useEffect(() => {
     const { requestId, ...sent } = told ?? {};
@@ -203,7 +226,7 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   // Without its ID another session cannot repeat the very same tap, so it promises nothing. What did not arrive is the owner's to change again.
   // While the page finds out whether the session is over it decides nothing: the choice to interrupt would be left without its tap.
   const over = online && told !== undefined && !change.busy && !arrived && talk !== undefined && !unsure && !sending;
-  const anew = useEffectEvent(() => { if (isOld && told?.interrupt) clear(); giveBack(host, key, told); tell(undefined); });
+  const anew = useEffectEvent(() => { giveBack(host, key, told); tell(undefined); });
   useEffect(() => { if (over && !host.isUnsure(at)) anew(); }, [host, at, over]);
   const before = useRef(told);
   useEffect(() => {
@@ -219,21 +242,21 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   const below = send.without === undefined && send.thread === undefined;
   return (
     <section aria-label={`Write to the ${to.is}`}>
-      <Field id={id} label={label} placeholder={placeholder} written={written} busy={change.busy} tap={tap} above={<>
+      <Field id={id} label={label} placeholder={placeholder} written={written} begins={send.begins} busy={change.busy} tap={tap} above={<>
         {about && <Chip id={`${id}-about`} says={about.says} {...(!about.sent && !change.busy && { take: send.about!.take })} />}
         {send.draft && <DraftChip id={`${id}-draft`} draft={send.draft} sent={told !== undefined || change.busy} />}
-      </>} tools={tools} draft={send.draft !== undefined} ways={again ? undefined : ways} undo={() => { host.forget(at); focusOn(id); }} waits={below && !to.atWork && !isGoingOn(to.run) && Boolean(talk?.some(isWaiting))}>
+      </>} tools={tools} draft={send.draft !== undefined} ways={again ? ways.again(wayOf(told)) : ways} undo={() => { host.forget(at); focusOn(id); }} waits={below && !to.atWork && !isGoingOn(to.run) && Boolean(talk?.some(isWaiting))}>
         {/* What was on screen belongs to one conversation. In the prompt for a new task the owner picks another. */}
         {below && (to.atWork || isGoingOn(to.run)) && <Stop key={`${to.stop.path} ${to.run?.generation}`} to={to} focus={id} />}
-        <Send key={to.stop.path} to={to} talk={talk ?? []} written={written} change={change} tap={tap} focus={id} way={told ? undefined : off} interrupts={interrupts} {...send} done={(about) => { clear(); done?.(about); }} />
+        <Send key={to.stop.path} to={to} talk={talk ?? []} written={written} change={change} tap={tap} focus={id} ways={ways} {...send} {...(done && { done })} />
       </Field>
     </section>
   );
 }
 
-/** Whether this message is the one of that tap. One without words is known by the draft that went with it. */
+/** Whether this message is the one of that tap. One without words is known by the draft that went with it. Another window can have sent the same draft with other words. */
 export const isWhatWasSent = (one: Line, { text, draft, newInitiative }: { text?: string; draft?: number; newInitiative?: NewAim }): boolean =>
-  (draft === undefined ? one.text === text : "draft" in one && one.draft?.number === draft) && (!newInitiative || ("initiative" in one && one.initiative?.name === newInitiative.name));
+  (draft === undefined ? one.text === text : "draft" in one && one.draft?.number === draft && (!text || one.text === text)) && (!newInitiative || ("initiative" in one && one.initiative?.name === newInitiative.name));
 /** The initiative that the owner wants it in, also if the same tap made that. */
 export const madeFor = (one: Line | undefined): string | undefined => (one && "initiative" in one ? one.initiative?.initiativeId : undefined);
 
@@ -276,10 +299,8 @@ interface Sending {
   change: Change;
   tap: RefObject<HTMLButtonElement | null>;
   off?: string | undefined;
-  /** Why the words cannot go to an agent at work in the way that the owner chose. The field says it already. */
-  way?: string | undefined;
-  /** The owner wants the agent at work to go on with these words at once. What was sent goes out as it was. */
-  interrupts?: boolean;
+  /** What happens with the words while an agent works. What was sent goes out as it was. */
+  ways: Ways;
   /** The ID of what says which files go out with it, if the agent gets any. */
   reads?: string | undefined;
   thread?: HandedOver;
@@ -300,7 +321,7 @@ interface Sending {
  * Sends the owner's message, and starts an agent with the same tap unless one is at work. Without words it only starts
  * one, for the messages that wait. Of all that can change meanwhile only another payer or reader stops a tap.
  */
-export function Send({ to, talk, payer, paused, written, focus, change, tap, off: not, way, interrupts = false, reads, thread, about, draft, initiative, begins, without, done, next }: { to: Answers; talk: Line[]; written: Written } & Sending) {
+export function Send({ to, talk, payer, paused, written, focus, change, tap, off: not, ways, reads, thread, about, draft, initiative, begins, without, done, next }: { to: Answers; talk: Line[]; written: Written } & Sending) {
   const host = useHost();
   const { account } = payer;
   const { run, atWork } = to;
@@ -340,18 +361,25 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
     : !written.told && draft?.gone ? DRAFT_GONE
     : initiative?.off !== undefined ? initiative.off
     : !written.told && begins?.off !== undefined ? begins.off
-    : way ?? (!starts ? undefined
+    : !starts ? undefined
     : isGoingOn(run) && !written.told ? "You interrupted it. You can write more once it goes on."
-    : (account && notReady(account)) ?? payer.off ?? not));
+    : (account && notReady(account)) ?? payer.off ?? not);
+  // Also while nothing is written, when nobody has to read a change: words can come and go out in one moment. A pause and the
+  // end of a run ask nobody to confirm them, but the owner has to be able to see that this starts an agent, and where.
+  const who = whoGets(payer.of(payer.facts), payer.says, payer.more?.(payer.facts), lastMark(talk), about && !about.gone && about.says, thread?.newest, initiative?.name, starts, isGoingOn(run), paused?.number, keyOf(ways));
   // An empty field shows no words that would go out, so the button says it.
   const says = idle ? undefined : starts && account?.limit ? "Try anyway" : text || draft ? undefined : "Send it now";
+  const was = written.told && !change.busy ? wayOf(written.told) : undefined;
+  const half = was ? againOf(was, ways) : written.told && !change.busy ? undefined : halfOf(ways);
   return (
-    <Act change={change} shown={shown} off={off} hush={idle || off !== undefined && off === way} look="go" button={tap} {...(says ? { size: "sm" as const } : { className: ROUND })} {...(starts && askingFirst(account))} {...(starts && reads !== undefined && COPYING)}
+    <Act change={change} shown={shown} off={off} hush={idle} look="go" button={tap} who={who} {...half} {...(says ? { size: "sm" as const } : !half && { className: ROUND })} {...(starts && askingFirst(account))} {...(starts && reads !== undefined && COPYING)}
       about={[(written.told ? written.told.about : about && !about.gone) && `${focus}-about`, notesOf(focus, account, starts ? paused : undefined), starts && reads, thread?.says, draft && `${focus}-draft`].filter(Boolean).join(" ")} onAct={(was) => {
       const by = payer.of(was.payer);
       if (!by) return;
+      const way = written.told ? undefined : ways.take();
+      if (!written.told && !way) return;
       const tapped: Told = written.told ?? {
-        ...(text && { text }), ...(interrupts && { interrupt: true }), ...chosenAccount(by), ...(starts && payer.more?.(was.payer)), generation: was.run.generation ?? 0, working: was.run.working, newest: was.newest, ...(was.mark !== undefined && { mark: was.mark }), ...was.pause,
+        ...(text && { text }), ...asksFor(way), ...chosenAccount(by), ...(starts && payer.more?.(was.payer)), generation: was.run.generation ?? 0, working: was.run.working, newest: was.newest, ...(was.mark !== undefined && { mark: was.mark }), ...was.pause,
         ...(text && was.about?.says !== undefined && { about: { ...was.about, says: was.about.says } }),
         ...(thread && was.thread && { thread: { threadId: thread.id, newest: was.thread.newest } }),
         ...(was.draft && { draft: was.draft.number }),
@@ -365,7 +393,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
       if (text || draft) written.tell(tapped);
       void change.send<unknown, Body>(to.talk, told, {
         at,
-        say: told.interrupt ? `${begins ? "The initiative is there. " : ""}Interrupted. ${GOES_ON_SOON}` : begins ? `The initiative is there. The Lead ${starts ? "has started with your words" : "gets your words when it has finished what it does now"}` : starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { sentAway(host, written.key, toldOf(written.key)); done?.(told.about); },
+        say: told.interrupt ? `${begins ? "The initiative is there. " : ""}Interrupted. ${GOES_ON_SOON}` : begins ? `The initiative is there. The Lead ${starts ? "has started with your words" : "gets your words when it has finished what it does now"}` : starts ? `The ${to.is} has started and gets your message` : told.steer ? `Sent. The ${to.is} reads it at its next step` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { sentAway(host, written.key, toldOf(written.key)); done?.(told.about); },
         // Without an ID the page lets go of it after signing in, see `anew`. One with an ID would stay unknown, though a first one that nobody looked at did not happen.
         refused: (why) => {
           if (why.error === "signed_out" && requestId === undefined) return;
@@ -374,7 +402,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
         }, again: written.told !== undefined,
         copies: starts && reads !== undefined, ...(next && { next: (said) => next(Array.isArray(said) ? (said as Line[]).findLast((one) => one.from === "owner" && isWhatWasSent(one, words)) : undefined) }),
       });
-    }}>{says ?? SEND}</Act>
+    }}>{half?.children ?? says ?? SEND}</Act>
   );
 }
 

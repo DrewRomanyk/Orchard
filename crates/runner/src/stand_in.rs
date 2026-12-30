@@ -33,6 +33,8 @@
 //! | `garbage BYTES` | Prints bytes that are not text, without a line break |
 //! | `ignore-signals` | From here on, only a forced stop works |
 //! | `remember TEXT` | Keeps this in its conversation, if Orchard has one kept |
+//! | `hear` | Waits until Orchard says something to it while it works, prints that, and says that it got it |
+//! | `refuse WHY` | The same, and says that it never gets it |
 //! | `shorten` | Says that its tool replaced a part of the conversation with a summary |
 //! | `recall` | Says what its conversation holds, one line for each run and for each `remember` |
 //! | `resumed STEP` | Does the step only if it goes on with an earlier conversation |
@@ -296,6 +298,25 @@ impl Actor<'_> {
             "recall" => {
                 let all = self.recall()?;
                 tell("said", &format!("I remember: {all}"))?;
+            }
+            "hear" | "refuse" => {
+                let mut line = String::new();
+                if io::stdin().lock().read_line(&mut line)? == 0 {
+                    return Err("nobody says anything any more".into());
+                }
+                let said: Value = serde_json::from_str(&line)?;
+                let id = said["id"].as_str().ok_or("words without an ID")?;
+                if word == "hear" {
+                    tell(
+                        "said",
+                        &format!("I hear: {}", said["text"].as_str().unwrap_or("")),
+                    )?;
+                    tell("heard", id)?;
+                } else {
+                    let mut event = event("refused", id);
+                    event["why"] = rest.into();
+                    println!("{event}");
+                }
             }
             "shorten" => tell("shortened", "")?,
             "resumed" => {

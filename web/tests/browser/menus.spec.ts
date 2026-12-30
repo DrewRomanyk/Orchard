@@ -1,5 +1,5 @@
 // Guards tap, data: a row of a menu takes no tap that was meant for another one, and no answer reads as not sent
-import { audit, choices, dock, doing, expect, more, presses, reads, test } from "./orchard.ts";
+import { audit, choices, dock, doing, expect, more, NOTHING_SENT, presses, reads, tapsBeside, test, UNCLEAR } from "./orchard.ts";
 import type { Locator, Page } from "@playwright/test";
 
 // What the owner chooses on a task: a list opens on its button, and what needs words beside the task. Nothing opens in the middle.
@@ -65,6 +65,59 @@ test("a tap beside a menu only closes it, also where the page has a button right
   }
   await expect(start).toBeVisible();
   expect(orchard.sent()).toEqual([]);
+});
+
+/** Where it stands once it no longer moves. */
+async function still(one: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
+  let was = "";
+  await expect.poll(async () => {
+    await one.evaluate(() => new Promise<void>((done) => setTimeout(done, 100)));
+    const before = was;
+    was = JSON.stringify(await one.boundingBox());
+    return was === before;
+  }).toBe(true);
+  return JSON.parse(was) as { x: number; y: number; width: number; height: number };
+}
+
+test("a tap right beside a row counts for it, unless it began on another one", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs");
+  await menuButton(page).click();
+  const opens = page.getByRole("menu").getByRole("menuitem", { name: WAIT });
+  const another = page.getByRole("menu").getByRole("menuitem").first();
+  await expect(opens).toBeVisible();
+  // The browser's own tap on the row. Only where the finger went down, the page is told as Safari tells it.
+  const tapsRow = async (at: { x: number; y: number }) => {
+    await page.evaluate(({ x, y }) => addEventListener("pointerdown", (event) => {
+      event.stopImmediatePropagation();
+      const { pointerId, pointerType } = event;
+      document.elementFromPoint(x, y)!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId, pointerType, clientX: x, clientY: y }));
+    }, { capture: true, once: true }), at);
+    const { x, y, width, height } = (await opens.boundingBox())!;
+    if (phone()) await page.touchscreen.tap(x + width / 2, y + height / 2);
+    else await page.mouse.click(x + width / 2, y + height / 2);
+  };
+  const [on, off] = [await still(opens), (await another.boundingBox())!];
+  await tapsRow({ x: off.x + off.width / 2, y: off.y + off.height / 2 });
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await expect(opens).toBeVisible();
+  await tapsRow({ x: on.x - 2, y: on.y + on.height / 2 });
+
+  // The same in a list in which one tap decides. Nothing changes here, and it says so.
+  const menu = page.getByRole("dialog");
+  const late = row(menu, new RegExp(LATE));
+  await expect(late).toBeVisible();
+  await expect(menu.locator("[data-moved]")).toHaveCount(0);
+  // It first looks for the side with more room.
+  const its = await still(row(menu, /worth it/));
+  await tapsBeside(page, { x: its.x + its.width / 2, y: its.y + its.height / 2 }, late);
+  await expect(menu.getByText(UNCLEAR)).toBeVisible();
+  await expect(menu.getByText(NOTHING_SENT)).toHaveCount(0);
+  expect(orchard.sent()).toEqual([]);
+  // The sentence leaves less room for the list.
+  await late.scrollIntoViewIfNeeded();
+  const mine = await still(late);
+  await tapsBeside(page, { x: mine.x - 2, y: mine.y + mine.height / 2 }, late);
+  await expect.poll(() => orchard.sent()).toMatchObject([{ path: "/api/tasks/t-logs/waits", body: { waits: [{ on: "t-late" }] } }]);
 });
 
 test("the keys alone find and take a row, and Enter takes none before that", async ({ page, orchard }) => {

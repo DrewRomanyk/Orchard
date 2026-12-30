@@ -9,14 +9,15 @@ use std::{
     time::Instant,
 };
 
+use futures_util::{StreamExt, stream};
 use orchard_core::{
     Budget as Spending, RunFor, identity, limit::counts_the_rest, phase::Blocker, question::Refused,
 };
 use orchard_runner::{Becomes, Commit, is_a_model};
 use orchard_store::{
-    self as store, Accept, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
+    self as store, Accept, Allows, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
     LeadSetting, LeadShown, NewPhase, Order, OwnWords, PauseShown, Plan, ProjectView, Ranks,
-    Receiver, Refusal as No, RolloutsOf, Running, Says, SeenArchiving, Settings, Shown,
+    Receiver, Refusal as No, RestsAt, RolloutsOf, Running, Says, SeenArchiving, Settings, Shown,
     StartsByItself, StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView, Undoes, Word,
 };
 
@@ -37,8 +38,9 @@ use super::{
         same_repository,
     },
     reviews, runner,
-    runs::Why,
+    runs::{Why, now},
     show::{self, Around, Copied},
+    steering::steers,
 };
 use crate::{
     desk::{LogPart, OwnerDesk, ShownFile},
@@ -448,6 +450,7 @@ impl Orchard {
                 .collect(),
             kept: self.kept_folders().await?,
             last_signs: self.live.last_signs(),
+            hears: self.live.all_hear(),
             products: self.products(),
             unseen: self.live.out_of_sight(),
             no_room: self.live.waiting(),
@@ -568,6 +571,7 @@ impl Orchard {
         }
         shown.wish = self.wish_on_page(&view, &project).await?;
         shown.said_no = self.no_on_page(&view.summary.id, &project.id).await?;
+        shown.rules_rest = self.rules_rest(RestsAt::Task(task)).await?.pop();
         let shown = self.with_rollouts(shown).await?;
         self.with_artifacts(shown).await
     }
@@ -576,7 +580,14 @@ impl Orchard {
         let prepared = self.places.prepared(&view.id);
         let (unseen, running) = (self.never_seen(view), self.running_check(&view.id));
         let asked = self.asked(view);
-        show::project(view, &asked, &prepared, unseen, running)
+        let mut shown = show::project(view, &asked, &prepared, unseen, running);
+        if let (Some(lead), Some(shown)) = (&view.lead, &mut shown.lead)
+            && let Some(run) = &mut shown.run
+            && run.ending.is_none()
+        {
+            run.hears = self.live.hears(&lead.phase, run.generation);
+        }
+        shown
     }
 
     async fn rank(&self, owner: &str, of: Ranks<'_>, set: SetPriority) -> Reply<()> {
@@ -628,19 +639,18 @@ impl Orchard {
             return Err(outdated("This phase has another result now."));
         }
         let checks = seen_checks(decision.checks);
-        let accepts = decision.decision == Verdict::Accept;
+        let despite_checks = decision.despite_checks.unwrap_or(false);
+        let verdict = match decision.decision {
+            Verdict::Accept => store::Verdict::Accept { despite_checks },
+            Verdict::OnlyAccept => store::Verdict::OnlyAccept { despite_checks },
+            Verdict::SendBack => store::Verdict::SendBack,
+        };
         let decide = Decide {
             result: &decision.result_id,
             commit: &decision.commit,
             publication: decision.publication,
             checks: &checks,
-            verdict: if accepts {
-                store::Verdict::Accept {
-                    despite_checks: decision.despite_checks.unwrap_or(false),
-                }
-            } else {
-                store::Verdict::SendBack
-            },
+            verdict,
             note: decision.note.as_deref().unwrap_or_default(),
         };
         let done = match &decision.continues {
@@ -657,7 +667,7 @@ impl Orchard {
         };
         did(done)?;
         drop(turn);
-        if accepts {
+        if decision.decision != Verdict::SendBack {
             fault::point("accept recorded");
             // Before anyone hears of it, because the page then says that the branch is there.
             self.give_result(&decision.result_id).await;
@@ -694,7 +704,7 @@ impl Orchard {
         Err(outdated("What your message is about changed."))
     }
 
-    async fn lead_phase(&self, project: &str) -> Reply<String> {
+    pub(super) async fn lead_phase(&self, project: &str) -> Reply<String> {
         let lead = self.project_view(project).await?.lead;
         Ok(lead.ok_or_else(|| nothing_here("Lead"))?.phase)
     }
@@ -896,8 +906,8 @@ impl OwnerDesk for Orchard {
         self.task_view(task).await?;
         let all = self.all_kinds().await?;
         let known = all.usable(kind)?;
-        let (by_itself, _) = self.acts_once_linked(known, (theirs, place), task).await?;
-        Ok(WouldAct { by_itself })
+        let (would, _) = self.rules_once_linked(known, (theirs, place), task).await?;
+        Ok(would)
     }
 
     async fn artifact(&self, artifact: &str) -> Reply<Artifact> {
@@ -1115,13 +1125,20 @@ impl OwnerDesk for Orchard {
             let why = self.why_not_right_then(&one, &account).await?;
             starts.push((one, why));
         }
-        for one in (self.store.continues_when_allowed(SPACE, &account.id)).await? {
+        let continues = (self.store).continues_when_allowed(SPACE, &account.id, &now);
+        let continues = continues.await?;
+        let later = continues.is_some();
+        for one in continues.unwrap_or_default() {
             let why = self.why_no_agent(&account, &one.asks, true).await?;
             goes_on.push((one, false, why));
         }
         let tasks = self.store.task_lines(SPACE, None).await?;
         let (starts, goes_on) = show::then(starts, goes_on, &tasks);
-        Ok(Allowing { starts, goes_on })
+        Ok(Allowing {
+            starts,
+            goes_on,
+            later,
+        })
     }
 
     async fn archiving(&self, project: &str) -> Reply<Archiving> {
@@ -1133,7 +1150,13 @@ impl OwnerDesk for Orchard {
 
     async fn archived_projects(&self) -> Reply<Vec<ArchivedProject>> {
         let archived = self.store.archived_projects(SPACE).await?;
-        Ok(archived.into_iter().map(show::archived_project).collect())
+        let looks = stream::iter(archived).map(|one| async move {
+            let only_here = one.only_here(&self.on_branches(&one).await);
+            show::archived_project(one, only_here)
+        });
+        let mut listed: Vec<_> = looks.buffer_unordered(4).collect().await;
+        listed.sort_by_key(|one| std::cmp::Reverse(one.pause));
+        Ok(listed)
     }
 
     async fn project_tasks(&self, project: &str) -> Reply<Vec<TaskSummary>> {
@@ -1170,7 +1193,10 @@ impl OwnerDesk for Orchard {
         let found = self.store.initiative(SPACE, initiative).await?;
         let found = found.ok_or_else(|| nothing_here("initiative"))?;
         self.project_view(&found.project).await?;
-        Ok(show::initiative(&found))
+        Ok(Initiative {
+            rules_rest: self.rules_rest(RestsAt::Initiative(initiative)).await?,
+            ..show::initiative(&found)
+        })
     }
 
     async fn news(&self, part: LogPart) -> Reply<Vec<NewsLine>> {
@@ -1657,22 +1683,21 @@ impl OwnerDesk for Orchard {
     async fn pause(&self, owner: &str, project: &str, pause: PauseProject) -> Reply<Project> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &pause.request_id);
-        let stops = pause.stops.map(|stops| {
-            let stops = stops.into_iter();
-            stops
-                .map(|w| (w.phase_id, w.generation))
-                .collect::<Vec<_>>()
-        });
+        let stops = pause.stops.as_deref().map(workers);
+        let shown = workers(pause.waits.as_deref().unwrap_or_default());
         let waits = self.live.did_not_begin();
         let running = match &stops {
             Some(stops) => Running::Stop(stops),
-            None => Running::MayFinishBut(&waits),
+            None => Running::MayFinishBut {
+                waits: &waits,
+                shown: &shown,
+            },
         };
         let done = self.store.pause(tap, project, pause.newest, running);
         let done = match done.await? {
             Tapped::Refused(No::Outdated) => {
                 return Err(outdated(
-                    "The project was paused by another tap, or other workers run in it now.",
+                    "The pause or the workers that would stop have changed.",
                 ));
             }
             done => did(done)?,
@@ -1700,6 +1725,8 @@ impl OwnerDesk for Orchard {
         for artifact in self.store.stopped_actions(SPACE, project).await? {
             self.rules_soon(&artifact);
         }
+        // Nothing was asked in the pause.
+        self.asks_anew_soon().await?;
         self.full_project(project).await
     }
 
@@ -1729,12 +1756,15 @@ impl OwnerDesk for Orchard {
             }
             done => did(done)?,
         };
+        if matches!(done, Did::Now(_)) {
+            self.archive_preview(project);
+        }
         self.end_cut_off(done, "archive recorded", Why::Archived)
             .await?;
         // A check notices it by itself, and starts over when the project is back.
         self.stop_trials(project);
-        self.stop_preview_of(project);
         self.changed();
+        drop(_turn);
         self.archived_projects().await
     }
 
@@ -1777,11 +1807,29 @@ impl OwnerDesk for Orchard {
         if self.uses_its_folders(project) {
             return Err(refused(No::StillRuns));
         }
-        self.keep_what_is_left(project).await?;
-        let name = delete.name.trim();
+        // A worker can fail to keep its edits and leave the live list between here and the
+        // transaction. Every phase we leave to a worker must still block this deletion.
         let ending = self.live.phases();
-        let lost = delete.only_here;
-        let done = (self.store).delete_project(tap, project, delete.pause, name, lost, &ending);
+        self.keep_what_is_left(project, &ending).await?;
+        fault::point("deletion checked edits");
+        let name = delete.name.trim();
+        let archived = self.store.archived_projects(SPACE).await?;
+        let on_branches = match archived.iter().find(|one| one.id == project) {
+            Some(one) => self.on_branches(one).await,
+            None => BTreeSet::new(),
+        };
+        let deleting = store::Deleting {
+            on_branches,
+            ending: &ending,
+        };
+        let done = (self.store).delete_project(
+            tap,
+            project,
+            delete.pause,
+            name,
+            delete.only_here,
+            deleting,
+        );
         match done.await? {
             Tapped::Refused(No::Outdated) => {
                 return Err(outdated(
@@ -1804,6 +1852,8 @@ impl OwnerDesk for Orchard {
         self.changed();
         // What cannot be removed now is tried again when Orchard starts. The project is gone anyway.
         self.remove_deleted().await;
+        drop(_alone);
+        drop(_turn);
         self.archived_projects().await
     }
 
@@ -1827,7 +1877,11 @@ impl OwnerDesk for Orchard {
             pace: hold.pace,
         };
         let waits = self.live.did_not_begin();
-        let done = self.store.hold_task(tap, task, shown, &waits).await?;
+        let seen = workers(hold.waits.as_deref().unwrap_or_default());
+        let done = self
+            .store
+            .hold_task(tap, task, shown, &waits, &seen)
+            .await?;
         self.end_cut_off(did(done)?, "hold recorded", Why::Paused)
             .await?;
         self.changed();
@@ -1875,11 +1929,17 @@ impl OwnerDesk for Orchard {
         Ok(self.trials_of(project))
     }
 
+    async fn storage(&self) -> Reply<Storage> {
+        Ok(self.storage_now())
+    }
+
+    async fn clear_storage(&self, _: &str, clear: ClearStorage) -> Reply<Storage> {
+        self.begin_to_clear(clear).await?;
+        Ok(self.storage_now())
+    }
+
     async fn previews(&self) -> Reply<Vec<Preview>> {
-        let archived = self.store.archived_projects(SPACE).await?;
-        let mut all = self.all_previews();
-        all.retain(|one| archived.iter().all(|gone| gone.id != one.project_id));
-        Ok(all)
+        Ok(self.all_previews())
     }
 
     async fn start_preview(
@@ -2004,13 +2064,22 @@ impl OwnerDesk for Orchard {
         if interrupts && says.is_none() {
             return Err(interrupts::without_words());
         }
+        let steers = steers(write.steer, write.interrupt, write.working, says.is_some())?;
         // One that was made gets its answer, also if the project has no Lead since.
-        let interrupted = match interrupts && !self.store.was_made(tap).await? {
+        let is_new = !self.store.was_made(tap).await?;
+        let interrupted = match interrupts && is_new {
             true => Some(self.lead_phase(project).await?),
             false => None,
         };
         if let Some(phase) = &interrupted {
             self.can_interrupt(tap, phase).await?;
+        }
+        let steered = match steers && is_new {
+            true => Some(self.lead_phase(project).await?),
+            false => None,
+        };
+        if let Some(phase) = &steered {
+            self.can_steer(tap, phase, write.generation).await?;
         }
         // A Lead at work gets the message whatever its tool says now. Nothing starts.
         if !write.working && !self.store.was_made(tap).await? {
@@ -2065,7 +2134,11 @@ impl OwnerDesk for Orchard {
             self.end_interrupted(did(done.await?)?).await?;
         } else {
             let wrote = (self.store).write_to_lead(tap, project, word, shown, &base, order);
-            if let Did::Now(Some(handed)) = did(wrote.await?)? {
+            let wrote = did(wrote.await?)?;
+            if let (Some(phase), Did::Now(None)) = (&steered, &wrote) {
+                self.tell_agent(tap, phase, write.generation);
+            }
+            if let Did::Now(Some(handed)) = wrote {
                 fault::point("lead started");
                 self.launch(handed.worker, account.id, write.signed_in);
             }
@@ -2085,6 +2158,17 @@ impl OwnerDesk for Orchard {
         change: ChangeWords,
     ) -> Reply<Vec<LeadMessage>> {
         self.change_words(owner, OwnWords::Lead(project), &change)
+            .await?;
+        self.talk_of(project, LogPart::default()).await
+    }
+
+    async fn interrupt_lead(
+        &self,
+        owner: &str,
+        project: &str,
+        with: InterruptWith,
+    ) -> Reply<Vec<LeadMessage>> {
+        self.interrupt_with(owner, OwnWords::Lead(project), &with)
             .await?;
         self.talk_of(project, LogPart::default()).await
     }
@@ -2526,6 +2610,10 @@ impl OwnerDesk for Orchard {
         if interrupts {
             self.can_interrupt(tap, phase).await?;
         }
+        let steered = steers(note.steer, note.interrupt, note.working, true)?;
+        if steered {
+            self.can_steer(tap, phase, note.generation).await?;
+        }
         let _turn = self.owner_turn.lock().await;
         let task = self.task_of(phase).await?;
         let receiver = Receiver {
@@ -2547,7 +2635,9 @@ impl OwnerDesk for Orchard {
             self.end_interrupted(did(done.await?)?).await?;
         } else {
             let done = self.store.note(tap, phase, text, publication, receiver);
-            did(done.await?)?;
+            if let (true, Did::Now(_)) = (steered, did(done.await?)?) {
+                self.tell_agent(tap, phase, note.generation);
+            }
         }
         self.changed();
         self.full_task(&task).await
@@ -2573,6 +2663,31 @@ impl OwnerDesk for Orchard {
         self.full_task(&task).await
     }
 
+    async fn interrupt_phase(
+        &self,
+        owner: &str,
+        phase: &str,
+        with: InterruptWithNote,
+    ) -> Reply<Task> {
+        let task = self.task_of(phase).await?;
+        let InterruptWithNote {
+            request_id,
+            message,
+            was,
+            generation,
+            publication,
+        } = with;
+        let of = OwnWords::Note { phase, publication };
+        let with = InterruptWith {
+            request_id,
+            message,
+            was,
+            generation,
+        };
+        self.interrupt_with(owner, of, &with).await?;
+        self.full_task(&task).await
+    }
+
     async fn take_result(&self, owner: &str, phase: &str, take: TakeResult) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &take.request_id);
@@ -2594,6 +2709,14 @@ impl OwnerDesk for Orchard {
         mut decision: ResultDecision,
     ) -> Reply<Task> {
         let task = self.task_of(phase).await?;
+        if decision.decision == Verdict::OnlyAccept
+            && (decision.sends.is_some() || decision.continues.is_some())
+        {
+            return Err(Refusal::new(
+                Problem::Invalid,
+                "Only accept cannot send or continue.",
+            ));
+        }
         let done = match decision.sends.take() {
             None => self.decide(owner, phase, decision).await,
             Some(then) => (self.accept_and_send(owner, (&task, phase), decision, then)).await,
@@ -2620,6 +2743,9 @@ impl OwnerDesk for Orchard {
         let done = (self.store).reopen(tap, &reopen.result_id, undoes, &reopen.note);
         did(done.await?)?;
         self.changed();
+        if let Some(opened) = &reopen.opens {
+            self.rules_ask_soon(RestsAt::Initiative(&opened.id)).await?;
+        }
         self.full_task(&task).await
     }
 
@@ -2782,7 +2908,16 @@ impl OwnerDesk for Orchard {
         let starts = set.starts.unwrap_or_default().into_iter();
         let starts: Vec<_> = starts.map(|one| (one.phase_id, one.approval)).collect();
         let done = match budget {
-            Spending::NoLimit => self.store.allow(tap, account, was, &starts).await?,
+            Spending::NoLimit => {
+                let goes_on = set.goes_on.unwrap_or_default().into_iter();
+                let goes_on: Vec<_> = goes_on.map(|one| (one.phase_id, one.generation)).collect();
+                let allows = Allows {
+                    starts: &starts,
+                    goes_on: &goes_on,
+                    later: set.later.unwrap_or(false),
+                };
+                self.store.allow(tap, account, was, allows, &now).await?
+            }
             _ => self.store.set_budget(tap, account, budget, was).await?,
         };
         if matches!(done, Tapped::Refused(No::Outdated))
@@ -2917,6 +3052,17 @@ impl OwnerDesk for Orchard {
         change: ChangeWords,
     ) -> Reply<Thread> {
         self.change_words(owner, OwnWords::Thread(thread), &change)
+            .await?;
+        self.show_thread(thread).await
+    }
+
+    async fn interrupt_thread(
+        &self,
+        owner: &str,
+        thread: &str,
+        with: InterruptWith,
+    ) -> Reply<Thread> {
+        self.interrupt_with(owner, OwnWords::Thread(thread), &with)
             .await?;
         self.show_thread(thread).await
     }
@@ -3130,6 +3276,17 @@ impl OwnerDesk for Orchard {
         let tap = tap(owner, &open.request_id);
         did(self.store.open_initiative(tap, id, open.version).await?)?;
         self.changed();
+        self.rules_ask_soon(RestsAt::Initiative(id)).await?;
+        self.initiative(id).await
+    }
+
+    async fn let_rules_act_for_all(
+        &self,
+        owner: &str,
+        id: &str,
+        rests: LetRulesAct,
+    ) -> Reply<Initiative> {
+        self.let_act(owner, RestsAt::Initiative(id), rests).await?;
         self.initiative(id).await
     }
 
@@ -3302,6 +3459,15 @@ impl OwnerDesk for Orchard {
         did(self.store.take_up(tap, task, shown).await?)?;
         self.changed();
         self.check(&self.task_view(task).await?.summary.project);
+        self.rules_ask_soon(RestsAt::Task(task)).await?;
+        if let Some(opened) = &up.opens {
+            self.rules_ask_soon(RestsAt::Initiative(&opened.id)).await?;
+        }
+        self.full_task(task).await
+    }
+
+    async fn let_rules_act(&self, owner: &str, task: &str, rests: LetRulesAct) -> Reply<Task> {
+        self.let_act(owner, RestsAt::Task(task), rests).await?;
         self.full_task(task).await
     }
 }

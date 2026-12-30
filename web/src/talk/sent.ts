@@ -33,8 +33,10 @@ export function sentAway(host: Drafts, key: string, tap: string): void {
 export const beside = (there: string, words: string): string => (there.trim() ? `${there.trimEnd()}\n\n${words}` : words);
 
 const lines = (text: string) => `\n${text.trim().replace(/[^\S\n]+$/gm, "")}\n`;
+/** Whether they stand there as lines of their own. */
+export const hasLines = (there: string, words: string): boolean => lines(there).includes(lines(words));
 /** Whether they stand there already: as lines of their own, or at the beginning, where the owner went on from them. A piece of another word is not them. */
-const standsIn = (there: string, words: string) => lines(there).includes(lines(words)) || there.trim().startsWith(words.trim()) && !/^[\p{L}\p{N}]/u.test(there.trim().slice(words.trim().length));
+const standsIn = (there: string, words: string) => hasLines(there, words) || there.trim().startsWith(words.trim()) && !/^[\p{L}\p{N}]/u.test(there.trim().slice(words.trim().length));
 
 /**
  * Gives the owner the words of a tap that did not arrive, beside what another window wrote there since. What else they said

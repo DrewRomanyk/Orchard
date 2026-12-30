@@ -418,6 +418,29 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("OpenRequest", vec![json(&archiving().pull_requests[0])]);
     add("TaskTitle", vec![json(&archiving().half_sent[0])]);
     add("ArchivedProject", vec![json(&archived_project())]);
+    let asked = Storage {
+        is_measuring: true,
+        disk: None,
+        measured: None,
+        cleared: None,
+        ..storage()
+    };
+    let failed = Storage {
+        is_measuring: false,
+        could_not_measure: true,
+        ..asked.clone()
+    };
+    let one = |is| json(&clearable(is));
+    let now = storage();
+    add("DiskNow", vec![json(&now.disk)]);
+    add("Measured", vec![json(&now.measured)]);
+    add(
+        "StorageUse",
+        all(StorageOf::ALL, |is| json(&StorageUse { is, bytes: 0 })),
+    );
+    add("Clearable", all(Clears::ALL, one));
+    add("Cleared", vec![json(&now.cleared)]);
+    add("Storage", vec![json(&asked), json(&failed), json(&now)]);
     add("Paused", vec![json(&paused())]);
     add("WaitsThere", vec![json(&waits_there())]);
     let mut running = pausing().running;
@@ -690,6 +713,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     let new_one = ArtifactSummary {
         icon: None,
         link: None,
+        place: None,
         version: None,
         acts_as: None,
         read_at: None,
@@ -702,7 +726,6 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         summary: new_one.clone(),
         panel: None,
         began_again_at: None,
-        place: None,
         place_before: None,
         by_itself: None,
         ..artifact()
@@ -907,6 +930,7 @@ const PARTS: &[&str] = &[
     "Became",
     "CameFrom",
     "CheckThen",
+    "ClearThis",
     "CheckNews",
     "Fate",
     "Cannot",
@@ -947,6 +971,7 @@ const PARTS: &[&str] = &[
     "SetAside",
     "SettingsShown",
     "Skill",
+    "Hears",
     "Steered",
     "SuggestedAccept",
     "WorkflowChange",
@@ -967,6 +992,8 @@ const PARTS: &[&str] = &[
     "WarnedTask",
     "Wish",
     "SaidNo",
+    "RulesRest",
+    "RuleWould",
     "WishToSend",
     "WithThread",
     "WishedIn",
@@ -1036,6 +1063,7 @@ fn the_host_reads_what_the_client_sends() {
             "StartPreview" => reads::<StartPreview>(name, &body, required),
             "RenewChecks" => reads::<RenewChecks>(name, &body, required),
             "TryCheck" => reads::<TryCheck>(name, &body, required),
+            "ClearStorage" => reads::<ClearStorage>(name, &body, required),
             "SetLead" => reads::<SetLead>(name, &body, required),
             "SetAgent" => reads::<SetAgent>(name, &body, required),
             "NewTask" => reads::<NewTask>(name, &body, required),
@@ -1073,6 +1101,8 @@ fn the_host_reads_what_the_client_sends() {
             "SeenCheck" => reads::<SeenCheck>(name, &body, required),
             "RefreshLead" => reads::<RefreshLead>(name, &body, required),
             "WriteToLead" => reads::<WriteToLead>(name, &body, required),
+            "InterruptWith" => reads::<InterruptWith>(name, &body, required),
+            "InterruptWithNote" => reads::<InterruptWithNote>(name, &body, required),
             "ChangeWords" => reads::<ChangeWords>(name, &body, required),
             "ChangeNote" => reads::<ChangeNote>(name, &body, required),
             "AcceptProposal" => reads::<AcceptProposal>(name, &body, required),
@@ -1124,6 +1154,8 @@ fn the_host_reads_what_the_client_sends() {
             "StartsShown" => reads::<StartsShown>(name, &body, required),
             "StartByItself" => reads::<StartByItself>(name, &body, required),
             "AskFirst" => reads::<AskFirst>(name, &body, required),
+            "LetRulesAct" => reads::<LetRulesAct>(name, &body, required),
+            "RestShown" => reads::<RestShown>(name, &body, required),
             "TakeUpTask" => reads::<TakeUpTask>(name, &body, required),
             "Rest" => reads::<Rest>(name, &body, required),
             "LeaveOut" => reads::<LeaveOut>(name, &body, required),

@@ -367,6 +367,7 @@ impl Adapter for Antigravity {
             env: environment(assignment, &[]),
             folder: assignment.folder.clone(),
             stdin: Some(run.write("task", format!("{message}\n").as_bytes())?),
+            talks: false,
         })
     }
 

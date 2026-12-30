@@ -3,6 +3,7 @@
     "goesOn": [
       {
         "accountId": "codex",
+        "generation": 3,
         "name": "Build",
         "phaseId": "p-2",
         "taskId": "t-2",
@@ -12,6 +13,7 @@
         "accountId": "codex",
         "afterLimit": true,
         "detail": "Codex did not answer.",
+        "generation": 3,
         "name": "Build",
         "phaseId": "p-2",
         "taskId": "t-2",

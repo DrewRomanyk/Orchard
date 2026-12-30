@@ -15,6 +15,7 @@ use signal_hook::consts::{SIGCHLD, SIGHUP, SIGINT, SIGTERM};
 use crate::{
     group::{Recorded, Seen, Stopped, spawning},
     limits::limited,
+    mouth::ear,
     run::Launch,
 };
 
@@ -126,6 +127,7 @@ pub(crate) fn agent_ended(record: &Path) -> Option<u8> {
 /// `counts_apart` as for [`limited`].
 pub(crate) fn command(launch: &Launch, counts_apart: bool) -> io::Result<Command> {
     let input = match &launch.stdin {
+        Some(path) if launch.talks => ear(path)?.into(),
         Some(path) => File::open(path)?.into(),
         None => Stdio::null(),
     };
