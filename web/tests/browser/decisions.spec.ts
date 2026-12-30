@@ -2231,12 +2231,16 @@ test("a third result keeps both earlier drafts for changes", async ({ page, orch
   for (const words of ["Fix the typo.", "Check the date.", "Keep the link."]) {
     if (words !== "Fix the typo.") {
       newResult(orchard);
-      await page.reload();
+      orchard.mock.changed();
+      await dock(page).getByRole("button", { name: "I read what changed" }).click();
     }
     await dock(page).getByRole("button", { name: "Ask for changes" }).click();
     await expect(note).toHaveValue("");
     await note.fill(words);
   }
+  await expect(note).toHaveValue("Keep the link.");
+  await expect(page.getByText("Check the date.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Fix the typo.", { exact: true })).toBeVisible();
   await page.reload();
   await dock(page).getByRole("button", { name: "Ask for changes" }).click();
   await expect(note).toHaveValue("Keep the link.");
