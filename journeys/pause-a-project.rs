@@ -1133,3 +1133,68 @@ async fn data_of_number_17_can_be_paused() -> Result<()> {
     assert!(desk.store.to_start("home").await?.is_empty());
     Ok(())
 }
+
+#[tokio::test]
+async fn a_wait_reported_after_resume_still_ended_at_the_pause() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.ready("Still waiting").await?;
+    let worker = done(desk.start(&task, 0).await?).worker;
+    done(desk.pause(Running::MayFinish).await?);
+    done(desk.go_on().await?);
+    assert_eq!(desk.store.begins_now(&worker).await?, Begins::Paused);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_hold_still_ends_a_wait_after_the_task_is_chosen_again() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.ready("Chosen").await?;
+    done(desk.pause(Running::MayFinish).await?);
+    let worker = done(desk.start(&task, 0).await?).worker;
+    done(desk.hold(&task).await?);
+    done(desk.choose(&task).await?);
+    assert_eq!(desk.store.begins_now(&worker).await?, Begins::Paused);
+    desk.store.confirm_stopped(&worker).await?;
+    let new = done(desk.start(&task, 0).await?).worker;
+    assert_eq!(desk.store.begins_now(&new).await?, Begins::Now);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lead_and_a_pause_in_the_same_millisecond_keep_their_order() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    done(
+        store
+            .set_lead(tap(), &desk.project, Some("codex"), false, None, None)
+            .await?,
+    );
+    let question = desk.ask(&desk.ready("Asks").await?).await?;
+    let lead = done(desk.give(&question, 0, 0).await?).unwrap().worker;
+    done(desk.pause(Running::MayFinish).await?);
+    sqlx::query(
+        "UPDATE runs SET started_at=strftime('%Y-%m-%dT%H:%M:%fZ',
+        (SELECT max(at) FROM pauses)/1000.0,'unixepoch') WHERE phase=?",
+    )
+    .bind(&lead.phase)
+    .execute(&desk.raw)
+    .await?;
+    assert_eq!(store.begins_now(&lead).await?, Begins::Paused);
+    assert_eq!(desk.with(&question).await?, held_back());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_old_wait_cannot_prove_it_came_after_the_last_pause() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let task = desk.ready("Waiting").await?;
+    let worker = done(desk.start(&task, 0).await?).worker;
+    done(desk.pause(Running::MayFinish).await?);
+    done(desk.go_on().await?);
+    sqlx::raw_sql("ALTER TABLE workers DROP COLUMN paused_since_start; PRAGMA user_version=72;")
+        .execute(&desk.raw)
+        .await?;
+    desk.restart().await?;
+    assert_eq!(desk.store.begins_now(&worker).await?, Begins::Paused);
+    Ok(())
+}

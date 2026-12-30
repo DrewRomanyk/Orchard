@@ -183,6 +183,7 @@ pub const THREAD: &str = concat!(
 pub enum Why {
     /// It asked or finished, so nothing it does counts any more. It may end its turn.
     SaidAll,
+    Fenced,
     Owner,
     /// The same agent goes on after that, see [`super::interrupts`].
     Interrupted,
@@ -205,6 +206,7 @@ impl Why {
         match self {
             // The store has the real ending already.
             Self::SaidAll => "",
+            Self::Fenced => "Stopped before the agent could start.",
             Self::Owner => "You stopped it.",
             Self::Interrupted => "You interrupted it.",
             Self::NewDesign => "Stopped because a new brief was approved.",

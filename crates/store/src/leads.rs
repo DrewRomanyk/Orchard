@@ -469,7 +469,6 @@ impl Store {
     /// that came meanwhile ends it.
     pub async fn begins_now(&self, worker: &Worker) -> Result<Begins> {
         let mut tx = self.write().await?;
-        // First, because the pause is compared with the time that is set anew below.
         if end_if_paused_since(&mut tx, worker).await? {
             tx.commit().await?;
             return Ok(Begins::Paused);
