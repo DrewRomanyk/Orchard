@@ -41,13 +41,13 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects/:id/rules` | `number` `shown` | `kindId` `action` `taskId` `artifactId` `who` `conditions` `when` `again` `input` `everyHours` |
 | `POST /api/projects/:id/rules/end` | | |
 | `POST /api/projects/:id/may-create` | `number` `says` `shown` | `who` `draft` `words` |
-| `POST /api/projects/:id/pause` | `newest` | `stops`, which has to name every worker that runs, or is absent |
+| `POST /api/projects/:id/pause` | `newest` | `stops` names every worker that runs. In its absence `waits` names those shown waiting for room. If one began and is still active the tap is refused. |
 | `POST /api/projects/:id/go-on` | `pause` `starts` | |
 | `POST /api/projects/:id/archive` | `newest` `openTasks` `pullRequests` `waitedForBy` | `stops`, which has to name every worker that runs |
 | `POST /api/projects/:id/bring-back` | `pause` | |
 | `POST /api/projects/:id/delete` | `pause` `name` `onlyHere` | |
-| `POST /api/tasks/:id/go-on` | `pause` `pace` | |
-| `POST /api/tasks/:id/hold` | `pause` `pace` | |
+| `POST /api/tasks/:id/go-on` | `pause` `pace` | `waits` belongs to the shared request type and has no effect when resuming. |
+| `POST /api/tasks/:id/hold` | `pause` `pace` | `waits` names those shown waiting for room. If one began and is still active the tap is refused. |
 | `POST /api/projects/:id/trials` | `newest` | `check` `base` |
 | `POST /api/projects/:id/trials/stop` | `trialId` | |
 | `POST /api/projects/:id/tasks` | `fingerprint` | `title` `outcome` `workflow` `design`, `initiative` if it belongs to one, which has to be an open one of this project, and `draft` or `thread` if they began with one. A draft still has to wait then, and a thread stays. |
