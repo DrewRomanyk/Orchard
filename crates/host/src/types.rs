@@ -3504,6 +3504,8 @@ received! {
         newest: i64,
         /// The workers on screen, to stop all of them now. Absent lets them finish.
         stops: Option<Vec<SeenWorker>>,
+        /// Workers shown waiting for disk space. Absent when none were shown.
+        waits: Option<Vec<SeenWorker>>,
     }
 
     /// Archives the project, with all of `Archiving` as it was on screen. Its workers
@@ -3554,6 +3556,8 @@ received! {
         pause: i64,
         /// `Task.pace` on screen.
         pace: i64,
+        /// Workers shown waiting for disk space. Absent when none were shown.
+        waits: Option<Vec<SeenWorker>>,
     }
 
     /// A phase's newest save as it was on screen.

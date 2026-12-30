@@ -61,7 +61,12 @@ pub enum Running<'a> {
     MayFinish,
     /// The same, but these did not begin, each phase with its generation. What did not begin is no
     /// worker that finishes, so the pause ends it.
-    MayFinishBut(&'a [(String, i64)]),
+    MayFinishBut {
+        /// Those the Host still sees waiting, across projects.
+        waits: &'a [(String, i64)],
+        /// Those the page promised would end.
+        shown: &'a [(String, i64)],
+    },
     /// The ones on screen, each phase with its generation. Nobody stops one that they did not see.
     Stop(&'a [(String, i64)]),
 }
@@ -92,10 +97,13 @@ impl Store {
     ) -> Result<Tapped<Vec<Worker>>> {
         let space = tap.space;
         let shown: Option<BTreeSet<_>> = match running {
-            Running::MayFinish | Running::MayFinishBut(_) => None,
+            Running::MayFinish | Running::MayFinishBut { .. } => None,
             Running::Stop(shown) => Some(shown.iter().map(|(id, g)| (&**id, *g)).collect()),
         };
-        let what = json(&("pause", project, newest, &shown));
+        let mut what = json(&("pause", project, newest, &shown));
+        if let Running::MayFinishBut { shown, .. } = running {
+            with_waits(&mut what, shown);
+        }
         let mut tx = self.write().await?;
         if let Some(earlier) = tap
             .earlier(&mut tx, &what, Touches::Project(project))
@@ -133,8 +141,12 @@ impl Store {
             }
             hand_up(&mut tx, space, project, Which::All, Skip::Paused).await?;
         }
-        if let Running::MayFinishBut(waits) = running {
-            stopped = end_waiting(&mut tx, space, Of::Project(project), waits).await?;
+        if let Running::MayFinishBut { waits, shown } = running {
+            let ended = end_waiting(&mut tx, space, Of::Project(project), waits, shown).await?;
+            let Some(ended) = ended else {
+                return Ok(Refusal::Outdated.into());
+            };
+            stopped = ended;
         }
         mark_pause(&mut tx, space, project, None).await?;
         hand_up_held(&mut tx, space, project).await?;
@@ -233,9 +245,11 @@ impl Store {
         task: &str,
         shown: PauseShown,
         waits: &[(String, i64)],
+        on_screen: &[(String, i64)],
     ) -> Result<Tapped<Vec<Worker>>> {
         let space = tap.space;
-        let what = json(&("hold", task, shown));
+        let mut what = json(&("hold", task, shown));
+        with_waits(&mut what, on_screen);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Around(task)).await? {
             return Ok(earlier.into());
@@ -249,7 +263,10 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
         say(&mut tx, space, task, open, false).await?;
-        let ended = end_waiting(&mut tx, space, Of::Task(task), waits).await?;
+        let ended = end_waiting(&mut tx, space, Of::Task(task), waits, on_screen).await?;
+        let Some(ended) = ended else {
+            return Ok(Refusal::Outdated.into());
+        };
         mark_pause(&mut tx, space, &project, Some(task)).await?;
         hand_up_held(&mut tx, space, &project).await?;
         tap.record(&mut tx, &what, task, Some(&project)).await?;
@@ -279,6 +296,14 @@ pub(crate) async fn pace(tx: &mut SqliteConnection, space: &str, start: For<'_>)
         true => Pace::Paused,
         false => Pace::Runs,
     })
+}
+
+/// Preserve receipts from before a page could name waiters. A retry compares only what the
+/// owner sent, even when the first request has already ended those waits.
+fn with_waits(what: &mut String, shown: &[(String, i64)]) {
+    if !shown.is_empty() {
+        *what = json(&(&*what, shown.iter().collect::<BTreeSet<_>>()));
+    }
 }
 
 /// A disk wait can become known only after Resume. Transaction order also distinguishes a Lead

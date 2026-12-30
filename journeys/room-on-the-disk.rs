@@ -1933,3 +1933,49 @@ fn a_wait_keeps_the_reason_between_recording_the_pause_and_telling_the_worker() 
         "Stopped because you paused its project."
     );
 }
+
+#[test]
+fn pause_refuses_if_a_waiter_on_screen_has_begun() {
+    for hold in [false, true] {
+        let world = World::new(LITTLE);
+        let host = world.host();
+        let project = world.project();
+        let task = host.add_task(&project, "Quiet hours");
+        let path = format!("/api/projects/{project}/pause");
+        world.place.script(
+            "implement",
+            &format!("write began yes\n{}{FINISH}", world.until_go()),
+        );
+        if hold {
+            host.tap(&path, &json!({ "newest": 0 }));
+            let shown = host.task(&task);
+            let (start, mut body) = start(&shown, BUILD);
+            body["pause"] = 1.into();
+            body["pace"] = shown["pace"].clone();
+            host.tap(&start, &body);
+        } else {
+            host.start_phase(&task, BUILD);
+        }
+        until("it waits", || waits(&host.task(&task)).is_some());
+        let shown = host.get(&path);
+        let one = &shown["running"][0];
+        assert_eq!(one["waits"], true);
+        let seen = json!([{ "phaseId": one["phaseId"], "generation": one["generation"] }]);
+        let (path, body) = if hold {
+            (
+                format!("/api/tasks/{task}/hold"),
+                json!({ "pause": 1, "pace": host.task(&task)["pace"], "waits": seen }),
+            )
+        } else {
+            (path, json!({ "newest": shown["newest"], "waits": seen }))
+        };
+        world.free(PLENTY);
+        until("the agent has begun", || has(&world.data("work"), "began"));
+        let (status, _) = host.try_tap(&path, &body).unwrap();
+        let active = phase(&host.task(&task), BUILD)["status"].clone();
+        world.go();
+        assert_eq!((status, active), (409, json!("working")));
+        host.until_status(&task, BUILD, "result");
+        host.tap(&path, &body);
+    }
+}
