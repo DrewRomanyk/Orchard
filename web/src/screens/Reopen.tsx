@@ -8,6 +8,7 @@ import { useChange, useWords } from "../ui/use.ts";
 import { count, isRunning, list, short } from "../ui/words.ts";
 import { opening, OPENS, useOpens } from "./Drop.tsx";
 import { approved, designChanged, LEFT_OUT, leftOut } from "./facts.ts";
+import { useGoesOut } from "./Note.tsx";
 import { StaysSent } from "./PullRequest.tsx";
 
 /** Of the words for it, wherever the owner began them. */
@@ -17,6 +18,7 @@ export const reopenKey = (phase: Phase) => `reopen ${phase.id}`;
 export function Reopen({ phase, task, resultId }: { phase: Phase; task: Task; resultId: string }) {
   const key = reopenKey(phase);
   const [words, set] = useWords(key, resultId);
+  const { goes, over } = useGoesOut(key, phase);
   const change = useChange(`phase ${phase.id}`);
   const later = task.phaseDetails.slice(task.phaseDetails.findIndex((p) => p.id === phase.id) + 1);
   const running = later.filter(isRunning);
@@ -60,10 +62,12 @@ export function Reopen({ phase, task, resultId }: { phase: Phase; task: Task; re
       <Field label="What should change?" hint="The next worker gets this note. Reopening starts nothing.">
         {(ids) => <Textarea {...ids} rows={3} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
       </Field>
-      <Act change={change} shown={shown} off={!words.text.trim() && "Write the note first."} onAct={(was) =>
+      <Act change={change} shown={shown} off={!words.text.trim() && "Write the note first."} onAct={(was) => {
+        goes(words.text.trim());
         void change.send<Task, ReopenBody>(paths.phase(phase.id) + "/reopen", { resultId: was.resultId, publication: was.design?.number ?? 0, undoes: was.undoes.map((r) => r.id), closes: was.closes.map(({ id, version }) => ({ id, version })), saves: was.saves.map(({ phaseId, number }) => ({ phaseId, number })), ...opening(was.opens), ...(was.leftOut && { leftOut: was.leftOut.id }), note: words.text.trim() }, {
-          say: `${phase.name} is open again. Nothing has started.`, shows: paths.read.task(task.id), sent: key, focus: "title",
-        })}>Reopen <Inert text={phase.name} /></Act>
+          say: `${phase.name} is open again. Nothing has started.`, shows: paths.read.task(task.id), sent: key, done: over, refused: over, focus: "title",
+        });
+      }}>Reopen <Inert text={phase.name} /></Act>
     </>
   );
 }

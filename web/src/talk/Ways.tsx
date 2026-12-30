@@ -61,12 +61,12 @@ export function seenWith(from: string, to: string, alone: boolean): void {
 
 /**
  * For the keys in the same field once no agent works there. Whoever pressed one meant the agent that was at work as they wrote, so
- * the first press only says that it ended. A tap means what the button says by then.
+ * the first press only says that it ended. A tap means what the button says by then. While another one is `coming`, words are for that one.
  */
-export function useEnded(key: string, tap: RefObject<HTMLButtonElement | null>, text: string): Pick<Ways, "sendOther" | "clicks" | "says"> & { sendUsual: () => void } {
+export function useEnded(key: string, tap: RefObject<HTMLButtonElement | null>, text: string, coming: boolean): Pick<Ways, "sendOther" | "clicks" | "says"> & { sendUsual: () => void } {
   const [said, say] = useState<{ text: string; at: number }>();
   const empty = text.trim() === "";
-  useEffect(() => { if (empty) seen.set(key, undefined); }, [empty, key]);
+  useEffect(() => { if (empty && !coming) seen.set(key, undefined); }, [empty, coming, key]);
   const press = () => {
     const knows = seen.has(key) && seen.get(key) === undefined;
     if (knows && !(said?.text === text && performance.now() - said.at < 500)) return tap.current?.click();

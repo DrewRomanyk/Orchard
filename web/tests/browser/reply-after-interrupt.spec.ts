@@ -43,6 +43,10 @@ for (const at of ["once", "last"]) test(`a worker that is interrupted and has a 
   await field(page).fill(WORDS);
   await expect(button(page, SEND)).toHaveAttribute("aria-disabled", "true");
   await expect(button(page, SEND)).toHaveAccessibleDescription(/You can send this once it goes on\./);
+  // It looks off, and says why without a pointer.
+  await expect(button(page, SEND)).toHaveCSS("border-style", "dashed");
+  await expect(button(page, SEND)).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(page.getByText("You interrupted it. You can send this once it goes on.")).not.toHaveClass(/sr-only/);
   // On a phone that is a new line.
   if (test.info().project.name === "desktop") await field(page).press("Enter");
   if (at === "last") {
@@ -172,7 +176,7 @@ for (const next of ["stopped", "result"] as const) test(`an interrupt whose answ
   await expect(act).toHaveAttribute("aria-disabled", "true");
   await expect(field(page)).toHaveValue(WORDS);
   // The notice above says that the same again is safe, and here it is not. So the reason can be read without a pointer.
-  if (next === "result") await expect(page.locator("[data-slot=words]").getByText("It is not known whether you sent this already. Change it to use it here.")).not.toHaveClass(/sr-only/);
+  await expect(page.locator("[data-slot=words]").getByText("It is not known whether you sent this already. Change it to use it here.", { exact: true })).not.toHaveClass(/sr-only/);
   await field(page).press("Enter");
   expect(taps(orchard)).toEqual([]);
   // Other words are a tap of their own.
@@ -184,7 +188,7 @@ for (const next of ["stopped", "result"] as const) test(`an interrupt whose answ
 const CAME_BACK = "You wrote this for something that changed since.";
 const thread = (page: Page, orchard: Orchard) => page.goto(`${orchard.url}#/tasks/t-late?panel=talk.t-late.${ID}`);
 
-for (const arrived of [false, true]) test(`words for a result that Orchard sends back by itself ${arrived ? "are not offered again if they arrived although the answer was lost" : "come back to the thread, and go out only once the owner uses them"}`, async ({ page, orchard }) => {
+for (const arrived of [undefined, "with the result", "among its messages"]) test(`words for a result that Orchard sends back by itself ${arrived ? `are not offered again if they stand ${arrived} although the answer was lost` : "come back to the thread, and go out only once the owner uses them"}`, async ({ page, orchard }) => {
   const { phase, task, result, ends } = await atWork(page, orchard);
   await field(page).fill(WORDS);
   ends("result", { result });
@@ -197,8 +201,13 @@ for (const arrived of [false, true]) test(`words for a result that Orchard sends
     await expect(page.getByText(/not known whether/).first()).toBeVisible();
     await page.unroute("**/result");
   }
+  // An earlier worker had the same words, and that says nothing about these.
+  else phase.takenUp.push({ id: "m-before", kind: "note", text: WORDS, at: new Date().toISOString() });
   // Its check failed, and the next worker is there already.
-  phase.result = { ...result, decision: { kind: "sent_back", by: "Orchard", at: new Date().toISOString(), note: arrived ? WORDS : "The check failed." } };
+  if (arrived === "among its messages") {
+    delete phase.result;
+    phase.takenUp.push({ id: "m-late", kind: "note", text: WORDS, at: new Date().toISOString() });
+  } else phase.result = { ...result, decision: { kind: "sent_back", by: "Orchard", at: new Date().toISOString(), note: arrived ? WORDS : "The check failed." } };
   phase.status = "working";
   phase.run = { ...phase.run!, generation: phase.run!.generation + 1 };
   delete phase.run.endedAt;
@@ -253,22 +262,31 @@ for (const status of ["waits", "blocked"] as const) test(`a step that worked bef
   expect(taps(orchard).map(({ body }) => body)).toEqual([expect.objectContaining({ text: WORDS, working: false })]);
 });
 
-for (const key of ["Enter", "ControlOrMeta+Enter"]) test(`${key} that was meant for an agent which has just ended leaves no note, and says so`, async ({ page, orchard }) => {
+for (const begun of ["while it worked", "while it was replaced"]) for (const key of ["Enter", "ControlOrMeta+Enter"]) test(`${key} that was meant for an agent which has just ended leaves no note, and says so, for words begun ${begun}`, async ({ page, orchard }) => {
   test.skip(test.info().project.name === "phone", "There Enter is a new line.");
   const { ends } = await atWork(page, orchard);
+  if (begun === "while it was replaced") {
+    await interrupt(page);
+    await expect(button(page, SEND)).toHaveAttribute("aria-disabled", "true");
+  }
   await field(page).fill(WORDS);
+  if (begun === "while it was replaced") {
+    orchard.mock.goesOnIn(ID);
+    await expect(button(page, SEND)).toHaveText("Queue");
+  }
   ends("stopped");
+  const before = taps(orchard).length;
   await expect(button(page, "Leave a note")).toHaveAttribute("aria-disabled", "false");
   await field(page).press(key);
   await field(page).press(key);
   await expect(page.getByText("No agent is at work here now, so nothing was sent.")).toBeVisible();
   await expect(field(page)).toHaveValue(WORDS);
-  expect(taps(orchard)).toEqual([]);
+  expect(taps(orchard)).toHaveLength(before);
   // Whoever has read that means the note.
   await page.waitForTimeout(500);
   await field(page).press(key);
   await expect(tray(page)).toContainText(WORDS);
-  expect(taps(orchard)).toHaveLength(1);
+  expect(taps(orchard)).toHaveLength(before + 1);
 });
 
 test("a result with the Lead leads to it, and the words stay in the thread", async ({ page, orchard }) => {

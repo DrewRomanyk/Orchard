@@ -19,6 +19,7 @@ import { goesOn, wentOn } from "./answer.ts";
 import { Delivery } from "./Delivery.tsx";
 import { accountsChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, NO_BRANCHES, olderOf, pauseChanged, pauseFor, steeredChanged, terms } from "./facts.ts";
 import { Size } from "./Files.tsx";
+import { useGoesOut } from "./Note.tsx";
 import { commandsOf, Unread } from "./OlderChecks.tsx";
 import { Proof, showsOf } from "./Proof.tsx";
 import { factsOf, isReady, NotNow, SENDS, useProposal, WhatGoes, type Read } from "./PullRequest.tsx";
@@ -257,6 +258,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   }, [asks, asked, result.id]);
   const key = backKey(phase);
   const [words, set] = useWords(key, result.id);
+  const { goes, over } = useGoesOut(key, phase);
   // The Lead's words are for this result only, so they are no draft. What the owner makes of them is one.
   const repair = result.offer?.repair ?? "";
   const [edited, setEdited] = useState<string>();
@@ -302,10 +304,12 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const all = both(about, sending);
   const shown = sends ? all : about;
   type Was = Pick<NonNullable<typeof about.facts>, "result" | "checks">;
-  const send = (was: Was, body: Pick<ResultDecision, "decision" | "note" | "despiteChecks" | "continues" | "sends">, say: string | ((now: Task) => string), sent: string) =>
+  const send = (was: Was, body: Pick<ResultDecision, "decision" | "note" | "despiteChecks" | "continues" | "sends">, say: string | ((now: Task) => string), sent: string) => {
+    if (body.decision === "send_back") goes(body.note!);
     void change.send<Task, ResultDecision>(paths.phase(phase.id) + "/result", {
       resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks, ...body,
-    }, { say, shows: paths.read.task(task.id), sent, done: () => { if (body.decision === "accept") forgetTested(); }, next: () => view.open() });
+    }, { say, shows: paths.read.task(task.id), sent, done: () => { if (body.decision === "accept") forgetTested(); else over(); }, refused: over, next: () => view.open() });
+  };
   const accept = (was: Was & Partial<Read>, more: Pick<ResultDecision, "despiteChecks"> = {}) => {
     const goes = sends && isReady(one) && was.sends ? one.body(was as Was & Read) : undefined;
     send(was, { decision: "accept", ...more, ...(own && { note: own }), ...(goes && { sends: goes }) },

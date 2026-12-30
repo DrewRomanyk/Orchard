@@ -13,7 +13,7 @@ import { isWaiting } from "../talk/steps.ts";
 import { Tray } from "../talk/Tray.tsx";
 import { againOf, halfOf, useEnded, useWays, wayOf } from "../talk/Ways.tsx";
 import { Inert } from "../text/Text.tsx";
-import { Act, OldWords, When } from "../ui/parts.tsx";
+import { Act, IS_OFF, OldWords, When } from "../ui/parts.tsx";
 import { isReviewer } from "../ui/phases.ts";
 import { useShown } from "../ui/shown.ts";
 import { go, href, openPanel, type Params } from "../ui/route.ts";
@@ -25,7 +25,7 @@ import { reopenPanel } from "./OnTask.tsx";
 import { reopenKey } from "./Reopen.tsx";
 import { asksKey, backKey } from "./Result.tsx";
 import { notesOf, notesTo, PhaseLog, ToMade } from "./Shown.tsx";
-import { noteKey, takesNotes, useNote } from "./Note.tsx";
+import { hasArrived, noteKey, takesNotes, useNote } from "./Note.tsx";
 import { Unseen } from "./OutOfSight.tsx";
 import type { TaskView } from "./Task.tsx";
 
@@ -117,12 +117,13 @@ function useComesBack(key: string, stands: boolean, phase: Phase, task: Task) {
   const [text, old] = [kept?.text.trim() ?? "", kept?.old?.trim() ?? ""];
   const comes = !stands && (text !== "" || old !== "");
   const back = useEffectEvent(() => {
-    // The answer to that tap can be lost, and then an agent has them already.
-    const arrived = [phase.result?.decision?.note, ...[...phase.waiting, ...phase.takenUp].map(({ text }) => text)].some((one) => one?.trim() === text);
+    const told = host.draft<Parameters<typeof hasArrived>[0]>(`${key} sent`);
+    const arrived = told?.text === text && hasArrived(told, phase);
     const there = wordsAbout(`${approved(task)?.number}`, host.draft<Words>(noteKey(phase)));
     const all = [text && !arrived ? text : "", old].filter(Boolean).reduce((before, one) => (hasLines(before, one) ? before : beside(before, one)), there.old ?? "");
     host.setDraft(noteKey(phase), withWords(there, { old: all }));
     keep(undefined);
+    host.setDraft(`${key} sent`, undefined);
   });
   useEffect(() => { if (comes) back(); }, [comes]);
 }
@@ -164,7 +165,7 @@ function Later({ phase, task, account, now }: { phase: Phase; task: Task; accoun
   const tap = useRef<HTMLButtonElement>(null);
   const id = `tell-${phase.id}`;
   const text = words.text.trim();
-  const ended = useEnded(id, tap, words.text);
+  const ended = useEnded(id, tap, words.text, now.is === "changes_over");
   // The first try can still have arrived, and then these words are there already.
   const unsure = waits ?? (again && (now.is !== "rests" || again.interrupt) ? "It is not known whether you sent this already. Change it to use it here." : undefined);
   const off = unsure ?? (text ? undefined : words.old ? "Use what you wrote again, or throw it away." : "Write your message first.");
@@ -177,9 +178,9 @@ function Later({ phase, task, account, now }: { phase: Phase; task: Task; accoun
   };
   const plain = (name: string, why: string | undefined, onTap: () => void) => (
     <>
-      <Button ref={tap} aria-disabled={why !== undefined} aria-describedby={why && `${id}-why`} title={why} onClick={() => { if (why === undefined) onTap(); }}>{name}</Button>
-      {/* A notice above can say that the same words are safe to send again, and that is not so from here. */}
-      {why && <span id={`${id}-why`} className={why === unsure ? "order-first basis-full text-sm" : "sr-only"}>{why}</span>}
+      <Button ref={tap} variant={why ? "outline" : "default"} className={IS_OFF} aria-disabled={why !== undefined} aria-describedby={why && `${id}-why`} title={why} onClick={() => { if (why === undefined) onTap(); }}>{name}</Button>
+      {/* As with every other button. An empty field says it itself. */}
+      {why && <span id={`${id}-why`} className={text ? "hint order-first basis-full" : "sr-only"}>{why}</span>}
     </>
   );
   const link = (to: string, name: string) => <a className={cn(buttonVariants({ variant: "outline" }), "no-underline")} href={to}>{name}</a>;
@@ -195,7 +196,7 @@ function Later({ phase, task, account, now }: { phase: Phase; task: Task; accoun
           : now.is === "rests" ? (
             <>
               {now.next && link(now.next, "Continue…")}
-              <Act look="go" button={tap} change={change} shown={shown} hush={!words.old} off={reaches ? off : "Approve the brief first."} onAct={(was) => void send(was, { focus: [id, "talk"] })}>Leave a note</Act>
+              <Act look="go" button={tap} change={change} shown={shown} hush={!words.old && unsure === undefined} off={reaches ? off : "Approve the brief first."} onAct={(was) => void send(was, { focus: [id, "talk"] })}>Leave a note</Act>
             </>
           ) : now.is === "result" ? plain("Ask for changes…", off, () => {
             // What the Lead would ask for stands in that field already.
