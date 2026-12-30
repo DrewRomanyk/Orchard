@@ -10,9 +10,9 @@ import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { FLOW, joined, macBusy, placeFor, request, summary } from "./github/whole.mjs";
 import { available, issue } from "./nightly.mjs";
-import { EACH, MACS, WHOLES } from "./places.mjs";
+import { ALONE, BEHIND, EACH, MACS, slots, WHOLES } from "./places.mjs";
 import { askerOf } from "./github/asks.mjs";
-import { commandsOf, endOf, freePlace, LIMIT, makesRoom, MOST, MOST_MACS, OF_A_CHECK, OF_A_MACS_PART, ofMacs, readWhat, sayEnd, sayWaits, unmetOf, wants } from "./try.mjs";
+import { commandsOf, endOf, freePlace, LIMIT, makesRoom, MOST, MOST_MACS, OF_A_CHECK, OF_A_MACS_PART, ofMacs, readWhat, sayEnd, sayWaits, unmetOf, wants, watch } from "./try.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url)), SHA = "a".repeat(40);
 const of = (...tests) => readWhat({ tests });
@@ -102,19 +102,21 @@ test("a try begins only if every check that runs can still have all that it may 
   assert.deepEqual([wants([job("Plan")]), wants([]), wants(begins), wants(behind), wants([job("Plan", "completed"), job("small")])], [OF_A_CHECK, OF_A_CHECK, OF_A_CHECK, 3, 1]);
   assert.deepEqual(freePlace([], []), { place: "1" });
   assert.deepEqual(freePlace([check(), tried(5, 1), tried(6, 3), tried(7, 2, "completed")], [begins]), { place: "2" });
-  assert.match(freePlace([check(1), check(2)], [begins, playingAtOnce(34)]).why, /^2 checks may want 45 of GitHub's 45 computers$/);
+  assert.match(freePlace([check(1), check(2)], [begins, playingAtOnce(45)]).why, /^2 checks may want 56 of GitHub's 56 computers$/);
   assert.deepEqual(freePlace([check(1), check(2)], [begins, behind]), { place: "1" });
-  // With 11 and 31 wanted there is room for two more, whoever takes it.
-  const others = playingAtOnce(31);
+  // With 11 and 42 wanted there is room for three, whoever takes it.
+  const others = playingAtOnce(42);
   assert.deepEqual(freePlace([check(1), check(2), tried(5, 1), tried(6, 2)], [begins, others]), { place: "3" });
   assert.equal(freePlace([check(1), check(2), tried(5, 1), tried(6, 2), tried(7, 3)], [begins, others]).by, "checks");
-  const all = playingAtOnce(45);
-  assert.deepEqual([freePlace([check(1), check(2)], [begins, playingAtOnce(34)]).isFull, freePlace([check(1), check(2)], [all, []]).isFull], [false, true], "what they may want, and what they have");
+  const all = playingAtOnce(56);
+  assert.deepEqual([freePlace([check(1), check(2)], [begins, playingAtOnce(45)]).isFull, freePlace([check(1), check(2)], [all, []]).isFull], [false, true], "what they may want, and what they have");
   // As GitHub lists a check that builds nothing.
   const small = is => [["Plan", "completed", "success"], ["lint", is], ["small", "completed", "success"], ["Build", "completed", "skipped"], ["matrix.part", "completed", "skipped"]].map(([name, status, conclusion]) => ({ ...job(name, status), conclusion }));
   assert.deepEqual([wants(small("in_progress")), wants(small("completed"))], [1, 0]);
-  assert.match(freePlace([1, 2, 3, 4].map(at => tried(at, at, "queued")), []).why, /^all 4 places/);
-  assert.equal(MOST, 4);
+  assert.equal(MOST, 16);
+  const full = slots(MOST).map(at => tried(Number(at), at, "queued"));
+  assert.match(freePlace(full, []).why, /^all 16 places/);
+  for (const place of slots(MOST)) assert.deepEqual(freePlace(full.filter(run => run.id !== Number(place)), []), { place });
 });
 
 test("each try that checks put off is counted once, also if it stood behind another one or was killed", () => {
@@ -122,7 +124,7 @@ test("each try that checks put off is counted once, also if it stood behind anot
   assert.match(sayWaits([]), /^Nobody tried anything/);
   // 1 waited, 2 stood behind it and was killed, 3 waited only for other tries, and 1 came again as another process.
   const said = sayWaits([of(9, "began", 5), of(1, "asks"), of(2, "asks"), of(1, "put off"), of(2, "put off"), of(2, "full"), of(3, "asks"), of(1, "began", 300), of(1, "made room"), of(1, "began", 900), of(3, "began", 60), of(1, "asks"), of(1, "put off"), of(1, "began", 100)]);
-  assert.equal(said, "Of 4 tries since 2026-12-29 03:00 UTC, 3 were put off because running checks may have wanted all 45 computers of GitHub, 1 of them while there was really none left. Those that began waited 1.7 min in the middle and 20.0 min at most, all their waits together. 1 of them never began or still wait. 1 had to make room for a check after they began.");
+  assert.equal(said, "Of 4 tries since 2026-12-29 03:00 UTC, 3 were put off because running checks may have wanted all 56 computers of GitHub, 1 of them while there was really none left. Those that began waited 1.7 min in the middle and 20.0 min at most, all their waits together. 1 of them never began or still wait. 1 had to make room for a check after they began.");
 });
 
 test("whoever stands behind a try that waits for checks waits for them too", async () => {
@@ -143,15 +145,40 @@ test("whoever stands behind a try that waits for checks waits for them too", asy
   }
 });
 
-test("only the youngest try goes, and only if a job of a check waits longer than a moment", () => {
+const whole = (id, place, mac = false) => ({ id, status: "in_progress", path: FLOW, display_title: `Whole try of 12${mac ? " with Mac" : ""} in place ${place}` });
+const singles = n => Array.from({ length: n }, (_, i) => tried(101 + i, i + 1));
+test("single and whole tries count each other and leave room for a group even before review begins", () => {
+  const both = [whole(2, 1), whole(3, 2)];
+  assert.equal(placeFor([...singles(MOST), both[0]], false), "2");
+  assert.equal(placeFor([group(1), ...singles(11)], false), "2");
+  assert.equal(placeFor([group(1), ...singles(12)], false), undefined);
+  assert.equal(placeFor([group(1), both[0], ...singles(2)], false, "2"), undefined);
+  assert.deepEqual(freePlace([group(1), ...both], [[]]), { place: "1" });
+  assert.equal(freePlace([group(1), ...both, tried(4, 1)], [[]]).by, "checks");
+  assert.equal(freePlace([group(1), group(2)], [[], []]).by, "checks");
+  assert.equal(ofMacs([whole(2, 1, true)]), 5);
+  assert.equal(ofMacs(both), 0);
+  assert.equal(ofMacs([group(1), whole(2, 1, true)]), 5);
+});
+
+test("only the youngest tries needed go together, and only if a job of a check waits longer than a moment", () => {
   const now = Date.parse("2026-12-29T00:01:00Z"), waits = [[job("rust:1/3", "queued")]], runs = [check(), tried(5, 1), tried(6, 2), tried(7, 3, "completed")];
-  assert.equal(makesRoom(runs, [...waits, []], 0, now), 6);
-  assert.equal(makesRoom(runs, waits, 0, now), undefined, "beside one check there is room for all, and GitHub is only slow");
+  assert.deepEqual(makesRoom(runs, [...waits, []], 0, now), [6]);
+  assert.deepEqual(makesRoom(runs, waits, 0, now), [], "beside one check there is room for all, and GitHub is only slow");
   assert.deepEqual([freePlace([check()], waits, 0, now).by, freePlace([check()], waits, 0, now - 50_000).place], ["checks", "1"], "but nothing begins then");
-  assert.equal(makesRoom(runs, [...waits, []], 0, now - 50_000), undefined, "it only just came");
-  assert.equal(makesRoom(runs, [[job("rust:1/3")], []], 0, now), undefined);
+  assert.deepEqual(makesRoom(runs, [...waits, []], 0, now - 50_000), [], "it only just came");
+  assert.deepEqual(makesRoom(runs, [[job("rust:1/3")], []], 0, now), []);
   const gone = seconds => [...runs, { ...tried(8, 4, "completed"), conclusion: "cancelled", updated_at: new Date(now - seconds * 1000).toISOString() }];
-  assert.deepEqual([makesRoom(gone(10), [...waits, []], 0, now), makesRoom(gone(90), [...waits, []], 0, now)], [undefined, 6], "one place at a time");
+  assert.deepEqual([makesRoom(gone(10), [...waits, []], 0, now), makesRoom(gone(90), [...waits, []], 0, now)], [[], [6]]);
+  assert.deepEqual(makesRoom(gone(10), [...waits, ...waits], 0, now), [6], "a place just released covers only one waiting job");
+  const all = [group(1), group(2), ...singles(MOST), whole(201, 2), whole(200, 1), tried(300, 1, "pending")];
+  const release = n => makesRoom(all, [Array(n).fill(waits[0][0]), []], 0, now);
+  const youngest = singles(MOST).reverse().map(one => one.id);
+  assert.deepEqual(release(15), youngest.slice(0, 15));
+  assert.deepEqual(release(16), youngest);
+  assert.deepEqual(release(17), [...youngest, 201]);
+  assert.deepEqual(release(27), [...youngest, 201, 200]);
+  assert.deepEqual(makesRoom(all, [Array(18).fill(waits[0][0])], 0, now, id => id === 201 ? 1 : 10), [...youngest, 201, 200]);
 });
 
 /** The whole of `main` as GitHub listed run 52488080662 at 9:24 on 2026-12-29: it holds three parts back by `max-parallel`, one for eight minutes. */
@@ -163,11 +190,11 @@ test("what the whole of main holds back by itself lacks no computer, and what it
   assert.equal(playing, 8);
   assert.deepEqual(freePlace([], [], playing, now), { place: "1" });
   assert.deepEqual(freePlace([tried(5, 1), tried(6, 2), tried(7, 3)], [], playing, now), { place: "4" });
-  // 8 and 36 leave one.
-  assert.deepEqual(freePlace([], [playingAtOnce(36)], playing, now), { place: "1" });
-  assert.match(freePlace([tried(5, 1)], [playingAtOnce(36)], playing, now).why, /^1 check and a whole run of main may want 44 of GitHub's 45 computers$/);
-  assert.deepEqual([freePlace([tried(5, 1)], [playingAtOnce(36)], playing, now).isFull, freePlace([tried(5, 1)], [begins, playingAtOnce(25)], playing, now).isFull], [true, false]);
-  assert.deepEqual([makesRoom([tried(5, 1)], [], playing, now), makesRoom([tried(5, 1)], [waits], playing, now), makesRoom([tried(5, 1)], [waits], 0, now)], [undefined, 5, undefined]);
+  // 8 and 47 leave one.
+  assert.deepEqual(freePlace([], [playingAtOnce(47)], playing, now), { place: "1" });
+  assert.match(freePlace([tried(5, 1)], [playingAtOnce(47)], playing, now).why, /^1 check and a whole run of main may want 55 of GitHub's 56 computers$/);
+  assert.deepEqual([freePlace([tried(5, 1)], [playingAtOnce(47)], playing, now).isFull, freePlace([tried(5, 1)], [begins, playingAtOnce(36)], playing, now).isFull], [true, false]);
+  assert.deepEqual([makesRoom([tried(5, 1)], [], playing, now), makesRoom([tried(5, 1)], [waits], playing, now), makesRoom([tried(5, 1)], [waits], 0, now)], [[], [5], []]);
 });
 
 const flow = readFileSync(join(ROOT, ".github/workflows/try.yml"), "utf8").replaceAll(/^ *#.*$/gm, "");
@@ -176,10 +203,10 @@ test("the Macs that play count among the places, and never as more than GitHub g
   assert.deepEqual([[], [mac(1)], [mac(1), mac(2, "queued")], [mac(1), mac(2), mac(3)], [mac(1, "completed")]].map(ofMacs), [0, 5, 5, 5, 0]);
   const begins = [job("Plan")];
   assert.deepEqual(freePlace([check(1), mac(2)], [begins]), { place: "1" });
-  // 11 of a check and 31 of another one that ended its build leave three.
-  const others = playingAtOnce(31), both = [check(1), check(2)];
+  // 11 of a check and 42 of another one that ended its build leave three.
+  const others = playingAtOnce(42), both = [check(1), check(2)];
   assert.deepEqual(freePlace(both, [begins, others]), { place: "1" });
-  assert.match(freePlace([...both, mac(3)], [begins, others]).why, /^2 checks and 5 Macs may want 47 of GitHub's 45 computers$/);
+  assert.match(freePlace([...both, mac(3)], [begins, others]).why, /^2 checks and 5 Macs may want 58 of GitHub's 56 computers$/);
   assert.equal(freePlace([...both, mac(3)], [Array(11).fill(job("a")), others]).isFull, true, "none is free now");
   const flow = readFileSync(join(ROOT, ".github/workflows/mac.yml"), "utf8");
   assert.equal(JSON.parse(/share: .*\|\| '(\[.+\])'/.exec(flow)[1]).length, OF_A_MACS_PART);
@@ -200,9 +227,10 @@ test("the workflow can only read, begins only by hand, and takes nothing that is
   assert.equal(Number(/^ {4}timeout-minutes: (\d+)$/m.exec(flow)[1]), LIMIT);
 });
 
-test("there are four places for everybody, and no check shares one", () => {
+test("the script, workflow choices and job guard agree on every single place, and no check shares one", () => {
   assert.match(flow, /^concurrency:\n {2}group: try-\$\{\{ inputs\.place \}\}\n {2}cancel-in-progress: false$/m);
-  assert.match(flow, /options: \["1", "2", "3", "4"\]/);
+  assert.deepEqual(JSON.parse(/options: (.*)/.exec(flow)[1]), slots(MOST));
+  assert.deepEqual(JSON.parse(/contains\(fromJSON\('(.*)'\), inputs.place\)$/m.exec(flow)[1]), slots(MOST));
   for (const other of ["github", "check"]) assert.doesNotMatch(readFileSync(join(ROOT, `.github/workflows/${other}.yml`), "utf8"), /try-|try\.mjs|workflow_dispatch/);
 });
 
@@ -260,8 +288,8 @@ function gitHub(file) {
   else if (path.includes("/queue.yml/runs")) said.push({ workflow_runs: hub.runs.filter(one => one.event === "merge_group") });
   else if (/\/git\/commits\//.test(path)) { if (hub.isUnknown) { console.error("gh: Not Found (HTTP 404)"); process.exitCode = 1; } }
   else if (/dispatches$/.test(path)) {
-    const place = args.find(one => one.startsWith("inputs[place]=")).at(-1), id = 100 + hub.runs.length;
-    hub.runs.push({ id, status: "in_progress", path: ".github/workflows/try.yml", display_title: `Try, which is no check, in place ${place}`, repository: { full_name: "a/b" }, ...hub.next.shift() });
+    const place = args.find(one => one.startsWith("inputs[place]=")).split("=")[1], id = 100 + hub.runs.length;
+    hub.runs.push({ id, status: "in_progress", path: path.includes("/whole.yml/") ? ".github/workflows/whole.yml" : ".github/workflows/try.yml", display_title: `Try, which is no check, in place ${place}`, repository: { full_name: "a/b" }, ...hub.next.shift() });
     if (!hub.isMute) said.push({ workflow_run_id: id });
     // The order arrived, and its answer got lost.
     if (hub.lost-- > 0) { put(); console.error("gh: Bad Gateway (HTTP 502)"); process.exit(1); }
@@ -312,13 +340,13 @@ test("a try is started for exactly this commit and says in a few lines what fail
 });
 
 test("a try waits while two checks need the computers, and goes if one comes back to need them", async () => {
-  const wait = [{ ...job("rust:1/2", "queued") }], both = [{ ...check(1), jobs: [job("Build")] }, { ...check(2), jobs: playingAtOnce(34) }];
+  const wait = [{ ...job("rust:1/2", "queued") }], both = [{ ...check(1), jobs: [job("Build")] }, { ...check(2), jobs: playingAtOnce(45) }];
   const first = await tries({ runs: both, then: [{ 2: DONE }, {}, {}, { 2: { status: "in_progress", jobs: wait } }, {}, {}, {}, { 2: DONE }, {}, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
   assert.equal(first.code, 0, first.said);
-  assert.match(first.said, /^Waits: 2 checks may want 45 of GitHub's 45 computers\.\nTries .*\nIt lost its place, most likely to a check, and waits for one again\.\nTries .*\nNothing failed/);
+  assert.match(first.said, /^Waits: 2 checks may want 56 of GitHub's 56 computers\.\nTries .*\nIt lost its place, most likely to a check, and waits for one again\.\nTries .*\nNothing failed/);
   assert.equal(first.asked.filter(one => one.includes("runs/102/cancel")).length, 1);
   const { stdout } = spawnSync(process.execPath, ["scripts/try.mjs", "--waits"], { cwd: repo, encoding: "utf8", env: { ...process.env, HOME: join(root, "home") } });
-  assert.match(stdout, /^Of 1 tries since .* UTC, 1 were put off because running checks may have wanted all 45 computers of GitHub, 0 of them while there was really none left\. Those that began waited \d+ s in the middle and \d+ s at most, all their waits together\. 0 of them never began or still wait\. 1 had to make room for a check after they began\.\n$/);
+  assert.match(stdout, /^Of 1 tries since .* UTC, 1 were put off because running checks may have wanted all 56 computers of GitHub, 0 of them while there was really none left\. Those that began waited \d+ s in the middle and \d+ s at most, all their waits together\. 0 of them never began or still wait\. 1 had to make room for a check after they began\.\n$/);
 });
 
 test("one group can take a try's place for a waiting Linux job, and the try starts again", async () => {
@@ -329,6 +357,36 @@ test("one group can take a try's place for a waiting Linux job, and the try star
   assert.match(result.said, /^Tries .*\nIt lost its place,.*[\s\S]*Tries .*\nNothing failed/);
   assert.equal(result.asked.filter(one => one.includes("runs/101/cancel")).length, 1);
   assert.equal(result.asked.filter(one => one.includes("dispatches")).length, 2);
+});
+
+test("all single and whole watchers share one look, one confirmation and one batch of cancellations", async () => {
+  const runs = [...singles(MOST), whole(200, 1), whole(201, 2)];
+  const jobs = Array(MOST + 1).fill(job("Group on Linux / rust", "queued"));
+  const asked = [], stopped = [];
+  const gh = words => {
+    const path = words.find(one => one.startsWith("repos/"));
+    asked.push(path);
+    const answer = path === LIST ? { workflow_runs: [group(1), ...runs] } : path.includes("/201/jobs") ? { jobs: [
+      { ...job("Try on Mac"), labels: ["macos-26"] }, job("Try rust", "queued"),
+    ] } : { jobs };
+    return "HTTP/2.0 200 OK\r\n\r\n" + JSON.stringify(answer);
+  };
+  const reads = runs.map(({ id }) => watch(askerOf(gh, join(root, "asked")), id, true, root, one => stopped.push(one)));
+  assert.deepEqual((await Promise.all(reads)).map(one => one.mine.id), runs.map(one => one.id));
+  const path = "repos/{owner}/{repo}/actions/runs/1/jobs?per_page=100";
+  assert.deepEqual(asked, [LIST, path, LIST, path, "repos/{owner}/{repo}/actions/runs/201/jobs?per_page=100"]);
+  assert.deepEqual(stopped, [...singles(MOST).reverse().map(one => one.id), 201, 200]);
+});
+
+test("a whole try alone watches for waiting Linux jobs and yields without dispatching a second time", async () => {
+  const runs = [{ ...group(1), ...DONE }, { ...group(2), ...DONE }];
+  const queued = { status: "in_progress", jobs: [job("Group on Linux again / rust", "queued")] };
+  const then = [{ 1: queued, 2: queued }, {}, {}, {}, { 102: DONE }];
+  const { code, asked, said } = await tries({ pull, runs, then, next: [whole(102, 2)] }, "--whole", "12");
+  assert.equal(code, 3, said);
+  assert.match(said, /NO RESULT.*cancelled/);
+  assert.equal(asked.filter(one => one.includes("runs/102/cancel")).length, 1);
+  assert.equal(asked.filter(one => one.includes("dispatches")).length, 1);
 });
 
 test("one that another try pushed out before it began is started again", async () => {
@@ -413,10 +471,10 @@ test("a try that plays beside the whole of main goes for a check that comes late
   const second = await tries({ runs: [main(1), main(2, "pending")], then: [{}, {}, {}, { 102: taken }, {}, {}, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
   assert.equal(second.code, 0, second.said);
   assert.match(second.said, /It lost its place, most likely to a check, and waits for one again\./);
-  // With 8 of main, 36 that a check may want and one try there is no place left.
-  const third = await tries({ runs: [main(1), asks(playingAtOnce(36)), { ...tried(900, 4), jobs: [] }], then: [{}, { 2: DONE }, {}, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
+  // With 8 of main, 47 that a check may want and one try there is no place left.
+  const third = await tries({ runs: [main(1), asks(playingAtOnce(47)), { ...tried(900, 4), jobs: [] }], then: [{}, { 2: DONE }, {}, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
   assert.equal(third.code, 0, third.said);
-  assert.match(third.said, /^Waits: 1 check and a whole run of main may want 44 of GitHub's 45 computers\.$/m);
+  assert.match(third.said, /^Waits: 1 check and a whole run of main may want 55 of GitHub's 56 computers\.$/m);
 });
 
 test("nobody waits for good behind a door that a dead script left", async () => {
@@ -456,9 +514,9 @@ const hears = (path, said, whose) => askerOf(() => `HTTP/2.0 200 OK\r\n\r\n${JSO
 
 test("nobody begins by what another script heard, however new that is", async () => {
   hears(LIST, { workflow_runs: [] });
-  const { code, said } = await tries({ runs: [1, 2].map(id => ({ ...check(id), jobs: id === 1 ? [job("Build")] : playingAtOnce(34) })), then: [{ 2: DONE }, {}, {}, {}, { 102: DONE }], log: logOf(END) }, "journeys/a.rs");
+  const { code, said } = await tries({ runs: [1, 2].map(id => ({ ...check(id), jobs: id === 1 ? [job("Build")] : playingAtOnce(45) })), then: [{ 2: DONE }, {}, {}, {}, { 102: DONE }], log: logOf(END) }, "journeys/a.rs");
   assert.equal(code, 0, said);
-  assert.match(said, /^Waits: 2 checks may want 45 of GitHub's 45 computers\.$/m);
+  assert.match(said, /^Waits: 2 checks may want 56 of GitHub's 56 computers\.$/m);
 });
 
 test("whoever only waits for an end hears it from another script, and asks nothing for that", async () => {
@@ -487,15 +545,15 @@ test("a refused order is not sent again before a new look, because somebody else
   assert(asked.slice(first, second).some(one => one.includes("/actions/runs?")), asked.join("\n"));
 });
 
-const placesIn = asked => asked.filter(one => one.includes("dispatches")).map(one => /inputs\[place\]=(\d)/.exec(one)[1]);
+const placesIn = asked => asked.filter(one => one.includes("dispatches")).map(one => /inputs\[place\]=(\d+)/.exec(one)[1]);
 test("an order whose answer was lost goes to the same place again, where GitHub lets only one play", async () => {
   const lost = await tries({ lost: 1, then: [{}, {}, {}, { 100: DONE }, { 101: DONE }], log: logOf(END) }, "journeys/a.rs");
   assert.equal(lost.code, 0, lost.said);
   assert.deepEqual(placesIn(lost.asked), ["1", "1"]);
   // Another one that took a place does not count as the lost one.
-  const beside = await tries({ lost: 1, runs: [1, 2, 3].map(place => tried(900 + place, place)), then: [{}, {}, {}, { 103: DONE }, { 104: DONE }], log: logOf(END) }, "journeys/a.rs");
+  const beside = await tries({ lost: 1, runs: singles(MOST - 1).map(run => ({ ...run, id: run.id + 900 })), then: [{}, {}, {}, { 115: DONE }, { 116: DONE }], log: logOf(END) }, "journeys/a.rs");
   assert.equal(beside.code, 0, beside.said);
-  assert.deepEqual(placesIn(beside.asked), ["4", "4"]);
+  assert.deepEqual(placesIn(beside.asked), ["16", "16"]);
   const mute = await tries({ isMute: true, log: logOf(END) }, "journeys/a.rs");
   assert.deepEqual([mute.code, placesIn(mute.asked)], [3, ["1"]], mute.said);
   assert.match(mute.said, /GitHub took the order and does not say which run it is/);
@@ -533,7 +591,7 @@ test("a copy of another repository is not heard", async () => {
 });
 
 test("whoever waits for a place looks less often if few questions are left", async () => {
-  const runs = [1, 2].map(id => ({ ...check(id), jobs: id === 1 ? [job("Build")] : playingAtOnce(34) })), { code, said } = await tries({ ...few(3600, 950), left: [950], runs, then: [{ 2: DONE }, {}, {}, {}, { 102: DONE }], log: logOf(END) }, "journeys/a.rs");
+  const runs = [1, 2].map(id => ({ ...check(id), jobs: id === 1 ? [job("Build")] : playingAtOnce(45) })), { code, said } = await tries({ ...few(3600, 950), left: [950], runs, then: [{ 2: DONE }, {}, {}, {}, { 102: DONE }], log: logOf(END) }, "journeys/a.rs");
   assert.equal(code, 0, said);
   const [first] = readFileSync(join(root, "pauses"), "utf8").match(/^(30000 )+/);
   assert.equal(first.split(" ").filter(Boolean).length % 4, 0, "two minutes each time");
@@ -646,6 +704,16 @@ test("a whole try uses the exact clean tree of this head and main, in this order
   const right = joined("12", head, base, get, repo);
   assert.equal(git("show", "-s", "--format=%T %P", right), [git("merge-tree", "--write-tree", base, head), base, head].join(" "));
   const copy = sha => spawnSync(process.execPath, ["scripts/github/whole.mjs", "copy"], { cwd: repo, env: { ...process.env, GITHUB_SHA: base, HEAD: head, SHA: sha } });
+  const output = join(root, "outputs");
+  program("gh", `#!${process.execPath}
+const path = process.argv.at(-1);
+console.log(JSON.stringify(path.includes("/actions/runs?") ? { workflow_runs: [] }
+  : path.endsWith("/pulls/12") ? ${JSON.stringify({ ...pull, head: { ...pull.head, sha: head } })}
+  : path.endsWith("/commits/main") ? { sha: "${base}" } : path.includes("/rules/") ? [{ type: "merge_queue" }] : { permission: "write" }));
+`);
+  execFileSync(process.execPath, ["scripts/github/whole.mjs", "joined"], { cwd: repo, env: { ...process.env, PATH: join(root, "bin") + delimiter + process.env.PATH,
+    GITHUB_SHA: base, HEAD: head, NUMBER: "12", PLACE: "2", GITHUB_OUTPUT: output } });
+  assert.equal(readFileSync(output, "utf8"), `aloneLimit=${ALONE}\nbehindLimit=${BEHIND}\nsha=${right}\n`);
   assert.equal(copy(right).status, 0);
   assert.equal(copy(head).status, 1);
   assert.throws(() => joined("12", SHA, base, get, repo), /moved/);
@@ -716,10 +784,12 @@ test("a whole try has two places, cannot publish and only runs Macs on request",
   assert.match(file, /^cache-mode: none$/m);
   assert.match(file, /^  group: whole-\$\{\{ inputs.place \}\}$/m);
   assert.match(file, /if: github.ref == 'refs\/heads\/main' && \(inputs.place == '1' \|\| inputs.place == '2'\)/);
-  assert.equal(JSON.parse(/options: (.*)/.exec(file)[1]).length, WHOLES);
-  assert.equal(EACH, 3);
-  assert.match(file, /max-parallel: 1\n/);
-  assert.match(file, /max-parallel: \$\{\{ fromJSON\(needs.plan.outputs.parallel\) \}\}/);
+  assert.deepEqual(JSON.parse(/options: (.*)/.exec(file)[1]), slots(WHOLES));
+  assert.deepEqual([WHOLES, ALONE, BEHIND, EACH], [2, 4, 6, 10]);
+  for (const part of ["alone", "behind"]) {
+    assert(file.includes(`      ${part}Limit: \${{ steps.join.outputs.${part}Limit }}\n`));
+    assert(file.includes(`      max-parallel: \${{ fromJSON(needs.plan.outputs.${part}Limit) }}\n      matrix:\n        part: \${{ fromJSON(needs.plan.outputs.${part}) }}`));
+  }
   assert.equal(/share: \[(.*)\]/.exec(file)[1].split(", ").length, MACS);
   assert.match(file, /apples:\n    needs: plan\n    if: inputs.mac/);
   assert.match(file, /env -u GH_TOKEN .*mac.mjs" play/);
@@ -727,6 +797,7 @@ test("a whole try has two places, cannot publish and only runs Macs on request",
   assert.doesNotMatch(file, /refs\/pull/);
   assert.match(file, /whole.mjs" copy\n +git checkout --quiet --detach "\$SHA"/);
   assert.match(file, /whole.mjs joined[^]*git checkout --quiet --detach "\$SHA"/);
+  assert.match(file, /if: always\(\) && !cancelled\(\) && needs.plan.result == 'success'/);
   assert.match(file, /name: Whole report[^]*- \*base[^]*whole.mjs report/);
 });
 
