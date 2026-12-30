@@ -1,6 +1,7 @@
 // Guards tap, rights: Enter sends nothing until the owner could read who gets it
 import type { Page } from "@playwright/test";
 import type { Mock } from "../../mock/server.ts";
+import { holds, sendAtOnce } from "./atOnce.ts";
 import { addProject, expect, NOTHING_SENT, pickInitiative, picker, reads, rested, SEND, sendAs, takeRow, takes, test, turning, usually } from "./orchard.ts";
 
 // Enter sends like a tap: only what the owner can have read, and to whom they can have read. Where a finger types it begins a new line.
@@ -69,75 +70,12 @@ test("Enter after another account began to pay sends nothing until the owner has
   expect(orchard.sent().map(({ path, body }) => [path, body.text])).toEqual([[PACK, "Ring by day"]]);
 });
 
-/**
- * Presses Enter in the words, or taps or presses a key on the button, in the very moment in which the page first says `says`, faster than anybody can read that. With
- * `words` it writes them first.
- */
-const sendAtOnce = (page: Page, says: string, { words, button: by }: { words?: string; button?: "tap" | "Enter" | " " | "held" | "before" | "longer" | "menu" } = {}) => page.evaluate(({ says, words, by }) => {
-  const press = (kind: string, on: HTMLElement, key: string) => on.dispatchEvent(new KeyboardEvent(kind, { key, bubbles: true, cancelable: true }));
-  if (by === "before") {
-    const button = [...document.querySelectorAll<HTMLElement>("[data-slot=words] button")].find((one) => one.textContent === "Send")!;
-    button.focus();
-    press("keydown", button, " ");
-  }
-  const look = new MutationObserver(() => {
-    const fields = [...document.querySelectorAll<HTMLTextAreaElement>("[data-slot=words] textarea")];
-    const field = fields.find((one) => one === document.activeElement) ?? fields[0];
-    // The panel stands beside the page, and what it is about stands in the page.
-    if (!field || ![document.querySelector("main"), field.closest("aside")].some((one) => one?.textContent!.includes(says))) return;
-    look.disconnect();
-    // Only once the news was drawn, or the button would already say something else when the page looks at it.
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      if (words !== undefined) {
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, words);
-        field.dispatchEvent(new Event("input", { bubbles: true }));
-      }
-      setTimeout(() => {
-        const button = [...field.closest("[data-slot=words]")!.querySelectorAll("button")].find((one) => /^(Send|Queue|Steer|Interrupt|Create and send|Try anyway)$/.test(one.textContent!))!;
-        document.body.dataset.pressed = `Send off: ${button.getAttribute("aria-disabled")}`;
-        if (by === "longer") {
-          const mac = /^(Mac|iP)/.test(navigator.platform);
-          field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
-        } else if (by === "menu") {
-          [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((one) => one.textContent!.startsWith("Queue"))!.click();
-        } else if (by === "tap") {
-          // All that belongs to one tap, or the page holds it back because a finger seems to be down still.
-          for (const kind of ["pointerdown", "pointerup", "click"]) button.dispatchEvent(new PointerEvent(kind, { bubbles: true, cancelable: true, pointerId: 1, detail: kind === "click" ? 1 : 0 }));
-        } else if (by) {
-          // What the browser makes of a key on a button.
-          button.focus();
-          const key = by === "Enter" ? by : " ";
-          if (by !== "before") press("keydown", button, key);
-          // The space bar clicks as it goes up, and by then the button can take a key again.
-          setTimeout(() => {
-            press("keyup", button, key);
-            button.click();
-          }, by === "held" ? 700 : 0);
-        } else press("keydown", field, "Enter");
-      }, 30);
-    }));
-  });
-  look.observe(document.body, { subtree: true, childList: true, characterData: true });
-}, { says, words, by });
-
 /** That it was no other rule that held it back, and that the words stay. */
 const heldBack = async (page: Page, sent: () => unknown[], why = TOO_NEW) => {
   await expect(page.locator("body")).toHaveAttribute("data-pressed", "Send off: false");
   await expect(page.getByText(why)).toBeVisible();
   await expect(page.locator("[data-slot=words]").filter({ hasText: why }).locator("textarea")).toHaveValue("Ring by day");
   expect(sent()).toEqual([]);
-};
-
-/** Holds back what the Host answers there, until the test lets it come. */
-const holds = (mock: Mock, path: string) => {
-  const { handle } = mock;
-  let come = () => {};
-  const held = new Promise<void>((done) => (come = done));
-  mock.handle = async (req, res) => {
-    if (req.method === "GET" && req.url!.startsWith(path)) await held;
-    return handle.call(mock, req, res);
-  };
-  return come;
 };
 
 test("Enter right after another account began to pay, while nothing was written yet, sends nothing", async ({ page, orchard }) => {

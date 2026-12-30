@@ -15,6 +15,7 @@ import { focusOn, useChange, useDraft, useRead, useWords } from "../ui/use.ts";
 import { isLast, isSent } from "../ui/way.ts";
 import { accountName, isFinished, list, modelWord, short, steeredSays, toolWord } from "../ui/words.ts";
 import { checksChanged, doubt, onlyPassed, useAccept } from "./Accept.tsx";
+import { useWhoGoesOn } from "./AgentLine.tsx";
 import { goesOn, wentOn } from "./answer.ts";
 import { Delivery } from "./Delivery.tsx";
 import { accountsChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, NO_BRANCHES, olderOf, pauseChanged, pauseFor, steeredChanged, terms } from "./facts.ts";
@@ -279,6 +280,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   // Before the project is there, nobody knows whether a pause holds it or which branches it goes on from.
   const loaded = view.accounts !== undefined && project !== undefined;
   const follows = goesOn(run?.generation ?? 0, phase, account, loaded);
+  const who = useWhoGoesOn(back ? { task, phase, project } : undefined, follows, account);
   const older = olderOf(task, project);
   const about = useShown(commands && {
     result: { id: result.id, commit: result.commit, publication: result.publication, summary: result.summary, gaps: result.gaps, findings: result.findings },
@@ -340,7 +342,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
         </>
       )}>
         {goBack}
-        <Act look="go" change={change} shown={about} off={follows === "loads" ? (view.projectUnread ? NO_BRANCHES : "Off until its account has loaded.") : !note.trim() && "Write what should change."} onAct={({ run, account, plan, newest, without, pause, from, ...was }) =>
+        <Act who={who} look="go" change={change} shown={about} off={follows === "loads" ? (view.projectUnread ? NO_BRANCHES : "Off until its account has loaded.") : !note.trim() && "Write what should change."} onAct={({ run, account, plan, newest, without, pause, from, ...was }) =>
           send(was, { decision: "send_back", note: note.trim(), ...(follows === "continues" && run && account && from && { continues: { ...run, ...chosenAccount(account), plan, newest, ...(without !== undefined && { without }), ...pause?.now, ...from } }) },
             (now) => `Sent back. ${follows === "continues" ? wentOn(now, phase) : ""}`.trim(), key)}>Ask for changes</Act>
       </Decide>

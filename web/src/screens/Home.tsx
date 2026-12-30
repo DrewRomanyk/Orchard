@@ -295,7 +295,7 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
         {why !== undefined && <p>The worker suggests: <Quote text={why} /></p>}
         {answer.line}
       </>,
-      <Above><Act size="sm" about={decides.focus} change={answer.change} shown={answer.shown} {...first!} also={others}>{first!.name}</Act></Above>,
+      <Above><Act size="sm" about={decides.focus} who={answer.who} change={answer.change} shown={answer.shown} {...first!} also={others}>{first!.name}</Act></Above>,
     );
   }
   if (ready) {
