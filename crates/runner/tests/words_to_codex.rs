@@ -97,6 +97,7 @@ fn stands(model: &str, command: impl Fn(&Path) -> String) -> Option<Stands> {
             args: args.map(|one| one.to_str().unwrap().into()).into(),
             tools: vec!["get_brief".into()],
         },
+        only_orchard: false,
         conversation: None,
         token: Some(TokenCommand {
             program: "/bin/echo".into(),

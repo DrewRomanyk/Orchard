@@ -126,6 +126,7 @@ impl Place {
                 args: args.map(|one| one.to_str().unwrap().into()).into(),
                 tools: vec!["get_brief".into()],
             },
+            only_orchard: false,
             conversation: None,
             token: Some(TokenCommand {
                 program: "/bin/echo".into(),
