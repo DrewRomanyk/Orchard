@@ -7,7 +7,7 @@ on:
     types: [opened, reopened, synchronize, labeled]
   push:
     branches: [main]
-# Only the jobs `plan`, `result` and `chance` may write, and only a status or, the last one, what failed by chance on `main`. GitHub takes that from a fork, whatever stands here.
+# Only the jobs `announce`, `result` and `chance` may write, and only a status or, the last one, what failed by chance on `main`. GitHub takes that from a fork, whatever stands here.
   workflow_call:
     inputs:
       round:
@@ -49,25 +49,18 @@ env:
   # With the default of a small computer more tests would wait for each other than run.
   RUST_TEST_THREADS: "2"
 jobs:
-  plan:
+  announce:
     # THE SWITCH. While the repository is private, check.yml checks pull requests on the owner's computers, and nothing here runs.
     # Every other job waits for this one, and GitHub skips those with it.
     if: ${{ !github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.id == github.event.repository.id) }}
-    name: ${{ github.event.action == 'labeled' && github.event.label.name != 'check' && 'Nothing new to check' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'Not checked, because it is a draft' || 'Plan' }}
+    name: Check request
     runs-on: ubuntu-24.04
-    # With the time in which all of `main` lets pull requests go first.
-    timeout-minutes: ${{ github.event_name == 'push' && 20 || 5 }}
+    timeout-minutes: 2
     permissions:
       contents: read
       statuses: write
-      # To see whether a pull request waits for a computer.
-      actions: read
     outputs:
       kind: ${{ steps.say.outputs.kind }}
-      build: ${{ steps.plan.outputs.build }}
-      behind: ${{ steps.plan.outputs.behind }}
-      alone: ${{ steps.plan.outputs.alone }}
-      trunk: ${{ steps.plan.outputs.trunk }}
     steps:
       - name: Say what happens
         id: say
@@ -81,7 +74,6 @@ jobs:
               queue=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/status" --jq 'any(.statuses[]; .context == env.CONTEXT and .state == "success" and (.description | startswith("Passed the whole")) and (.target_url | startswith(env.GITHUB_SERVER_URL + "/" + env.GITHUB_REPOSITORY + "/actions/runs/")))')
             fi
             if [ "$queue" = true ]; then
-              echo KIND=nothing >> "$GITHUB_ENV"
               echo kind=nothing >> "$GITHUB_OUTPUT"
               exit 0
             fi
@@ -99,6 +91,24 @@ jobs:
               says='Not checked. The label "check" asks for it, also if it is taken off and put on again.' ;;
           esac
           gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent -f context="$CONTEXT" -f state=pending -f description="$says"
+  plan:
+    needs: announce
+    if: needs.announce.outputs.kind == 'check'
+    name: Plan
+    runs-on: ubuntu-24.04
+    # With the time in which all of `main` lets pull requests go first.
+    timeout-minutes: ${{ github.event_name == 'push' && 20 || 5 }}
+    permissions:
+      contents: read
+      # To see whether a pull request waits for a computer.
+      actions: read
+    outputs:
+      kind: ${{ needs.announce.outputs.kind }}
+      build: ${{ steps.plan.outputs.build }}
+      behind: ${{ steps.plan.outputs.behind }}
+      alone: ${{ steps.plan.outputs.alone }}
+      trunk: ${{ steps.plan.outputs.trunk }}
+    steps:
       - &fetch
         name: Fetch exactly this commit
         if: env.KIND == 'check'
@@ -110,12 +120,12 @@ jobs:
           git init --quiet
           git config remote.origin.url "https://github.com/$GITHUB_REPOSITORY.git"
           git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main "$SHA"
-          # In a line of its own, so that the job fails if `plan` did not say it.
-          if [ "$GITHUB_JOB" != plan ]; then at=$(jq -er . <<< "$AT"); git update-ref refs/remotes/origin/main "$at"; fi
           if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
             git update-ref refs/remotes/origin/main "$BASE"
             if [ "$GITHUB_JOB" = result ]; then git checkout --quiet --force --detach "$BASE"; exit 0; fi
           fi
+          # In a line of its own, so that the job fails if `plan` did not say it.
+          if [ "$GITHUB_JOB" != plan ] && [ "$GITHUB_EVENT_NAME" != merge_group ]; then at=$(jq -er . <<< "$AT"); git update-ref refs/remotes/origin/main "$at"; fi
           git checkout --quiet --force --detach "$SHA"
       - &tools
         name: Tools
@@ -230,8 +240,8 @@ jobs:
       - *tell
   result:
     # The only job that can say that a check passed. It also runs after one that failed, was cut or never began.
-    needs: [plan, build, behind, alone]
-    if: always() && needs.plan.outputs.kind == 'check'
+    needs: [announce, plan, build, behind, alone]
+    if: always() && needs.announce.outputs.kind == 'check'
     name: Result
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -260,6 +270,13 @@ jobs:
           pattern: told-${{ inputs.round }}-${{ github.run_attempt }}-*
           path: ${{ runner.temp }}/told
           merge-multiple: true
+      - name: Read what the first attempt reported
+        if: github.event_name == 'merge_group' && inputs.round == 'second'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: told-first-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/previous
+          merge-multiple: true
       - name: Join
         id: join
         env:
@@ -274,8 +291,8 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent -f context="$CONTEXT" -f state=error -f description='No result: the plan or the last job failed. If this branch has no scripts/github/ready.sh, merge main into it.'
   # Only for `main`. In a job of its own, so that none that checks a pull request may write more than a status.
   chance:
-    needs: [plan, result]
-    if: always() && needs.plan.outputs.kind == 'check' && github.event_name == 'push' && needs.result.outputs.chance == 'yes'
+    needs: [announce, plan, result]
+    if: always() && needs.announce.outputs.kind == 'check' && github.event_name == 'push' && needs.result.outputs.chance == 'yes'
     name: What failed by chance
     runs-on: ubuntu-24.04
     timeout-minutes: 5
