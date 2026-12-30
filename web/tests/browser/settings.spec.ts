@@ -10,11 +10,11 @@ for (const colorScheme of ["light", "dark"] as const) {
     await orchard.open("settings");
     const nav = page.getByRole("navigation", { name: "Settings" });
     await expect(nav.getByRole("link")).toHaveText([
-      "Appearance", "Notifications", "Agents and plans", "Connected tools", "Workflows", "Artifact types", "Projects",
+      "Appearance", "Notifications", "Agents and plans", "Connected tools", "Workflows", "Artifact types", "Projects", "Storage",
     ]);
     await audit(page);
 
-    for (const address of ["settings/appearance", "settings/notifications", "accounts", "connected-tools", "packs", "kinds", "settings/projects"]) {
+    for (const address of ["settings/appearance", "settings/notifications", "accounts", "connected-tools", "packs", "kinds", "settings/projects", "settings/storage"]) {
       await page.goto(`${orchard.url}#/${address}`);
       await expect(page.locator("#main h1").filter({ visible: true })).toBeVisible();
       // The list stays beside each of them. A phone has room for one of the two.

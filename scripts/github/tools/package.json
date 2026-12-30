@@ -1,0 +1,11 @@
+{
+  "name": "orchard-check-tools",
+  "private": true,
+  "dependencies": {
+    "@openai/codex": "0.179.0"
+  },
+  "optionalDependencies": {
+    "@anthropic-ai/claude-code-darwin-arm64": "2.1.354",
+    "@anthropic-ai/claude-code-linux-x64": "2.1.354"
+  }
+}

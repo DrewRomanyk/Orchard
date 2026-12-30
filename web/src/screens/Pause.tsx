@@ -114,10 +114,12 @@ function PauseIt({ project, cancel }: { project: Project; cancel: () => void }) 
         </>}
       </Wait>
       <div className="btns">
-        <Act look={stops ? "stop" : "go"} change={change} shown={shown} onAct={(was) =>
+        <Act look={stops ? "stop" : "go"} change={change} shown={shown} onAct={(was) => {
+          const named = was.running.filter((one) => stops || one.waits).map(({ phaseId, generation }) => ({ phaseId, generation }));
           void change.send<Project, PauseProject>(paths.project(project.id) + "/pause", {
-            newest: was.newest, ...(stops && { stops: was.running.map(({ phaseId, generation }) => ({ phaseId, generation })) }),
-          }, { say: `${project.name} is paused`, focus: "paused" })}>
+            newest: was.newest, ...(stops ? { stops: named } : named.length > 0 && { waits: named }),
+          }, { say: `${project.name} is paused`, focus: "paused" });
+        }}>
           Pause{stops && ` and stop ${working.length === 1 ? "it" : "them"}`}
         </Act>
         <Button variant="outline" onClick={cancel}>Not now</Button>
@@ -253,7 +255,10 @@ function Pace({ task, project, paused, held, accounts }: { task: Task; project: 
   const heard = useRead(held ? paths.read.pausing(project.id) : undefined).value?.goesOn.filter(({ taskId }) => taskId === task.id);
   // Before the Host says whether such a phase goes on by itself, nobody can say that nothing starts.
   const waited = task.phaseDetails.some(({ waitsFor }) => waitsFor?.ended !== undefined);
-  const waits = !held && task.phases.some(({ noRoom }) => noRoom !== undefined);
+  const waits = task.phases.flatMap(({ id, noRoom }) => {
+    const run = task.phaseDetails.find((phase) => phase.id === id)?.run;
+    return !held && noRoom !== undefined && run ? [{ phaseId: id, generation: run.generation }] : [];
+  });
   const shown = useShown((!held || accounts) && { pause: paused.number, pace: task.pace, goes: held && goes, back: held && back, heard, waits }, {
     waits: "what waits for room on the disk",
     heard: (was, now) => (was && now && now.some(({ phaseId }) => !was.some((one) => one.phaseId === phaseId)) ? "what goes on then" : undefined),
@@ -270,11 +275,11 @@ function Pace({ task, project, paused, held, accounts }: { task: Task; project: 
             {back.map(({ name, accountId }) => <Fragment key={name}> <Inert text={name} /> then goes back by itself for another try{accountId !== undefined && <> with <On accounts={accounts} id={accountId} /></>}.</Fragment>)}
             {!goes.length && !starts && !back.length && !waited && heard?.length === 0 && " That tap starts nothing."}</p>
         : <p><ProjectName of={project} /> is paused, but not for this task. You resumed it, or you started something in it.</p>}
-      <Act change={change} shown={shown} onAct={({ pause, pace }) =>
-        void change.send<Task, InPause>(paths.task(task.id) + (held ? "/go-on" : "/hold"), { pause, pace }, {
+      <Act change={change} shown={shown} onAct={({ pause, pace, waits }) =>
+        void change.send<Task, InPause>(paths.task(task.id) + (held ? "/go-on" : "/hold"), { pause, pace, ...(waits.length > 0 && { waits }) }, {
           say: held ? "This task resumed" : "This task is held again", shows: paths.read.task(task.id), focus: "task-paused",
         })}>{held ? "Resume this task" : "Hold it again"}</Act>
-      {!held && <p className="text-muted-foreground">Holding it stops nothing that runs. Nothing else of it starts by itself then.{waits && " What waits for room on the disk did not begin, so it ends."}</p>}
+      {!held && <p className="text-muted-foreground">Holding it stops nothing that runs. Nothing else of it starts by itself then.{waits.length > 0 && " What waits for room on the disk did not begin, so it ends."}</p>}
     </section>
   );
 }

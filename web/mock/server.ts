@@ -15,6 +15,7 @@ import { Parts } from "./optional.ts";
 import { evidenceFile } from "./proof.ts";
 import { Limits } from "./limits.ts";
 import { Names } from "./names.ts";
+import { Stored } from "./storage.ts";
 import { Threads, type KeptThread } from "./threads.ts";
 import * as fates from "./fates.ts";
 import { NEWEST, SIGN_IN, alone, connected, editOf, newTasks, offered, preparedAt, story, untouchedOf, usual, type SaidToLead, type World } from "./story.ts";
@@ -152,6 +153,9 @@ export class Mock {
   noBranch: string | undefined;
   /** What differs in what would be sent to GitHub, or why nothing can be. */
   wouldSend: Partial<T.PullRequest> | string = {};
+  readonly storage = new Stored();
+  /** The Host does not get done with clearing up. */
+  clearsForEver = false;
   /** Why GitHub takes nothing right after a result was accepted. */
   sendingFails: string | undefined;
   /** What differs in the pull request that somebody opened, or why GitHub names none. */
@@ -1019,11 +1023,12 @@ export class Mock {
   }
 
   /** Pauses a project. A test calls it for a tap on another device. */
-  pause(projectId: string, { newest, stops }: Omit<T.PauseProject, "requestId"> = { newest: this.#pauses.get(projectId) ?? 0 }): void {
+  pause(projectId: string, { newest, stops, waits }: Omit<T.PauseProject, "requestId"> = { newest: this.#pauses.get(projectId) ?? 0 }): void {
     const project = this.project(projectId);
     const { running, newest: now } = this.#pausing(projectId);
-    if (project.paused || newest !== now || stops && running.some((one) => !stops.some((seen) => seen.phaseId === one.phaseId && seen.generation === one.generation)))
-      throw outdated("The project was paused by another tap, or other workers run in it now. Look at it again.");
+    const began = waits?.some((seen) => running.some((one) => !one.waits && seen.phaseId === one.phaseId && seen.generation === one.generation));
+    if (project.paused || newest !== now || began || stops && running.some((one) => !stops.some((seen) => seen.phaseId === one.phaseId && seen.generation === one.generation)))
+      throw outdated("The pause or the workers that would stop have changed. Look at it again.");
     const number = Math.max(0, ...this.#pauses.values()) + 1;
     this.#pauses.set(projectId, number);
     project.paused = { number, at: iso(), by: this.world.owner, goesOn: [] };
@@ -1133,11 +1138,20 @@ export class Mock {
   }
 
   /** One task goes on in a paused project, or is held again. */
-  #inPause(task: T.Task, goesOn: boolean, { pause, pace }: T.InPause): void {
+  #inPause(task: T.Task, goesOn: boolean, { pause, pace, waits }: T.InPause): void {
     const { paused } = this.project(task.projectId);
-    if (!paused || paused.number !== pause || task.pace !== pace || !goesOn && this.#held(task)) throw outdated("This has changed since the page showed it. Look at it again.");
+    const began = waits?.some(({ phaseId, generation }) => task.phaseDetails.some((phase) =>
+      phase.status === "working" && phase.id === phaseId && phase.run?.generation === generation && !this.noRoom.has(phaseId)));
+    if (!paused || paused.number !== pause || task.pace !== pace || !goesOn && (this.#held(task) || began)) throw outdated("This has changed since the page showed it. Look at it again.");
     if (goesOn) this.#lets(task);
     else {
+      const why = "Stopped because you paused its project.";
+      for (const phase of task.phaseDetails.filter(({ id, status }) => status === "working" && this.noRoom.delete(id))) {
+        Object.assign(phase.run!, { endedAt: iso(), ending: "stopped", detail: why });
+        delete phase.run!.lastSign;
+        phase.status = "stopped";
+        this.#log(phase.id, "orchard", why);
+      }
       paused.goesOn = paused.goesOn.filter((id) => id !== task.id);
       task.pace++;
     }
@@ -1308,6 +1322,7 @@ export class Mock {
     if (kind === "drafts") return id ? found([...w.drafts, ...this.given].find((one) => one.number === Number(id))) : w.drafts;
     if (kind === "initiatives") return id ? this.#initiative(this.initiative(id)) : this.initiatives.map((one) => ({ ...one, priority: this.home.ofInitiative(one) }));
     if (kind === "news") return [];
+    if (kind === "storage") return this.storage.now(iso());
     if (kind === "previews") return this.previews.list();
     if (kind === "threads") {
       if (!id) return this.threads.list();
@@ -1492,6 +1507,15 @@ export class Mock {
       phase.waiting = phase.waiting.filter(({ fate }) => fate?.state !== "taken_back");
       if (!repeat && text !== undefined) phase.waiting = phase.waiting.map((one) => (one.id === message ? { ...one, id: randomUUID(), first: one.first ?? one.id } : one));
       return this.#full(task);
+    }
+    if (kind === "storage") {
+      const no = repeat ? undefined : this.storage.begin(body as unknown as T.ClearStorage);
+      if (no) {
+        if (no[0] === "outdated") this.changed();
+        throw new Refused(...no);
+      }
+      if (!repeat && !this.clearsForEver) setTimeout(() => { this.storage.end(iso()); this.changed(); }, 400);
+      return this.storage.now(iso());
     }
     if (kind === "previews" || kind === "phases" && part === "preview") return this.#preview(kind === "phases" ? id : undefined, body);
     if (kind === "accounts" && part === "favorite") {
@@ -2927,6 +2951,7 @@ export class Mock {
     const kind = upstream?.opens === undefined || upstream.opens === "gh" ? undefined : this.artifacts.kind(upstream.opens);
     if (kind && !(kind.creates && kind.agreedAt)) throw new Refused("blocked", `“${kind.title}” cannot open a pull request now.`);
     if (upstream?.branch === "nowhere") throw new Refused("invalid", `The branch nowhere at ${upstream.host}/${upstream.repository} could not be read: couldn't find remote ref refs/heads/nowhere`);
+    if (!upstream || !was) this.#setRight(project.id, undefined);
     if (upstream) project.upstream = { ...upstream, readAt: iso() };
     else delete project.upstream;
     this.#startsElsewhere(project);

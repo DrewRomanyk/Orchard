@@ -12,9 +12,7 @@ use std::{
 };
 
 use orchard_core::{
-    artifact::{
-        Contained, Contains, FAILED, GAP, GONE, LEFT, Measured, Of, Type, Value, Values, shown,
-    },
+    artifact::{Contained, Contains, GAP, GONE, Measured, Of, Type, Value, Values, shown},
     moment::moment_of,
     request::State,
 };
@@ -38,7 +36,7 @@ use super::{
     owner::{Did, did, fits, needs_words, tap},
     runs::now,
     show::moment,
-    who_may::read_all,
+    who_may::{read_all, read_all_agents},
 };
 use crate::{by_use::Token, types::*};
 
@@ -639,9 +637,14 @@ impl Orchard {
         let tap = tap(owner, &new.request_id);
         let mut named = None;
         if !self.store.was_made(tap).await? {
-            let then = self.acts_once_linked(known, (&new.theirs, place), &new.task_id);
-            let (then, at) = then.await?;
-            read_all(new.by_itself.as_deref(), &then)?;
+            let (then, at) = self
+                .rules_once_linked(known, (&new.theirs, place), &new.task_id)
+                .await?;
+            read_all(new.by_itself.as_deref(), &then.by_itself)?;
+            read_all_agents(
+                (new.lead.as_deref(), &then.lead),
+                (new.worker.as_deref(), &then.worker),
+            )?;
             named = at;
         }
         let link = NewLink {
@@ -794,7 +797,6 @@ impl Orchard {
             actions: actions_here(known, there, &whole.actions),
             rules: self.rules_at(known, there).await?,
             kind_fields: known.map_or_else(Vec::new, |known| shown_fields(known.fields_at(there))),
-            place: there.place.place.clone(),
             place_before: there.place.before.clone(),
             contains: self.contained(known, there).await?,
             by_itself,
@@ -848,7 +850,8 @@ impl Orchard {
             sent.not_linked = !self.all_kinds().await?.that_know(address).is_empty();
         }
         let id = &task.summary.id;
-        let linked = self.store.news_of_task(SPACE, id).await?;
+        let over = matches!(task.summary.stage, TaskStage::Done | TaskStage::Dropped);
+        let linked = self.store.news_on_page(SPACE, id, over).await?;
         let waits = self.store.news_waits(SPACE, Some(id)).await?;
         if linked.is_empty() && waits.is_empty() {
             return Ok(task);
@@ -865,28 +868,11 @@ impl Orchard {
                 let all = all.iter();
                 all.map(|one| news(known, artifact, one)).collect()
             };
-            // Without a phase that could get it, all of it is for the owner.
-            let nobody = (task.phase_details.iter())
-                .all(|phase| matches!(phase.status, PhaseStatus::Done | PhaseStatus::LeftOut));
-            let (mut held, mut waiting) = (all_of(&one.held), all_of(&one.waiting));
-            if matches!(task.summary.stage, TaskStage::Done | TaskStage::Dropped) {
-                // Only what failed or went back still needs a person. The rest stands with the artifact, and waits
-                // for a phase that is opened again.
-                waiting.append(&mut held);
-                held.extend(waiting.extract_if(.., |news| {
-                    news.action_id.is_none() && [FAILED, LEFT].contains(&&*news.event)
-                }));
-                waiting.sort_by_key(|news| news.id);
-            } else if nobody {
-                // What Orchard did itself asks nobody to look at it.
-                held.extend(waiting.extract_if(.., |news| news.action_id.is_none()));
-                held.sort_by_key(|news| news.id);
-            }
             task.artifacts.push(TaskArtifact {
                 link_id: one.link.id.clone(),
                 artifact: summary(&all, artifact),
-                held,
-                waiting,
+                held: all_of(&one.held),
+                waiting: all_of(&one.waiting),
                 asks_again: one.asks_again,
             });
         }
@@ -1011,6 +997,7 @@ pub(super) fn summary(all: &AllKinds, view: &ArtifactView) -> ArtifactSummary {
     ArtifactSummary {
         id: view.id.clone(),
         kind_id: view.kind.clone(),
+        theirs: view.theirs.clone(),
         kind: known.map_or_else(|| view.kind.clone(), |known| known.kind.title.clone()),
         title: view.title.clone(),
         state,
@@ -1022,6 +1009,7 @@ pub(super) fn summary(all: &AllKinds, view: &ArtifactView) -> ArtifactSummary {
         unseen: view.unseen,
         icon: known.and_then(|known| known.kind.icon.clone()),
         link: view.link.clone(),
+        place: view.place.place.clone(),
         version: some(&view.version),
         acts_as: view.acts_as.clone(),
         read_at: view.read_at.map(moment),

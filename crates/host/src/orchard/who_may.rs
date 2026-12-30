@@ -58,6 +58,17 @@ pub(super) fn read_all(shown: Option<&[ActsThen]>, now: &[ActsThen]) -> Reply<()
     }
 }
 
+/// The same for rules that let the Lead or a worker trigger an action without asking.
+pub(super) fn read_all_agents(
+    (lead_shown, lead_now): (Option<&[ActsThen]>, &[ActsThen]),
+    (worker_shown, worker_now): (Option<&[ActsThen]>, &[ActsThen]),
+) -> Reply<()> {
+    match has_read(lead_shown, lead_now) && has_read(worker_shown, worker_now) {
+        true => Ok(()),
+        false => Err(outdated("Your rules let an agent do something else now.")),
+    }
+}
+
 pub(super) fn of_core(who: WhoMay) -> Who {
     match who {
         WhoMay::Owner => Who::Owner,
@@ -316,14 +327,15 @@ impl Orchard {
         Ok(in_order(all))
     }
 
-    /// The same for one that a kind found, whether Orchard has it already or not, and the place that this
-    /// is about. `place` is where the kind said that it is, and counts only if Orchard knows none.
-    pub(super) async fn acts_once_linked(
+    /// What the owner's rules allow for one that a kind found (by itself, by the Lead, or by a worker),
+    /// whether Orchard has it already or not, and the place that this is about. `place` is where the kind
+    /// said that it is, and counts only if Orchard knows none.
+    pub(super) async fn rules_once_linked(
         &self,
         known: &Known,
         (theirs, place): (&str, Option<&str>),
         task: &str,
-    ) -> Reply<(Vec<ActsThen>, Option<String>)> {
+    ) -> Reply<(WouldAct, Option<String>)> {
         let mut there = self.store.artifacts(SPACE).await?.into_iter();
         let there = there.find(|one| one.kind == known.kind.name && one.theirs == theirs);
         let counted = there.as_ref().and_then(|one| one.place.counted());
@@ -332,10 +344,32 @@ impl Orchard {
             before: None,
         };
         let id = there.as_ref().map(|one| &*one.id);
-        let then = self
-            .acts_then(known, known.places(&of), store::RulesFor::Task(task, id))
-            .await?;
-        Ok((then, of.place))
+        let at = store::RulesFor::Task(task, id);
+        let (mut by_itself, mut lead, mut worker) = (Vec::new(), Vec::new(), Vec::new());
+        for place in known.places(&of) {
+            let of_kind = known.of_kind_in(place);
+            let here = (self.store).rules_at(SPACE, at, (&known.kind.name, &of_kind));
+            for rule in here.await? {
+                let title = known.action_in(place, &rule.action).map(|one| one.title);
+                let act = ActsThen {
+                    title: title.unwrap_or_default(),
+                    action: rule.action,
+                    shown: rule.digest,
+                };
+                match rule.choice.who {
+                    Who::ByItself => by_itself.push(act),
+                    Who::Lead => lead.push(act),
+                    Who::Worker => worker.push(act),
+                    Who::Owner => {}
+                }
+            }
+        }
+        let would = WouldAct {
+            by_itself: in_order(by_itself),
+            lead: in_order(lead),
+            worker: in_order(worker),
+        };
+        Ok((would, of.place))
     }
 
     /// The same at a place where the artifact is now, once the owner says that this is right. For every

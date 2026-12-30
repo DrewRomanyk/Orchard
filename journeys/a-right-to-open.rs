@@ -559,3 +559,86 @@ async fn the_right_does_nothing_with_what_is_there_already() -> Result<()> {
     assert_eq!(store.to_look("home", far).await?, []);
     Ok(())
 }
+
+#[tokio::test]
+async fn disconnect_ends_the_right_and_reconnect_retires_one_left_by_an_older_host() -> Result<()> {
+    for legacy in [false, true] {
+        let office = Office::open(Who::ByItself).await?;
+        let (store, project) = (&office.desk.store, &office.desk.project);
+        let at = store.projects("home").await?.remove(0).upstream.unwrap();
+        let task = office.accepted("Before").await?;
+        let chosen = office.due(&task).await?.unwrap();
+        let disconnect = tap();
+        if legacy {
+            sqlx::query("DELETE FROM upstreams WHERE space='home' AND project=?")
+                .bind(project)
+                .execute(&office.desk.raw)
+                .await?;
+        } else {
+            let stale = store.set_upstream(tap(), project, None, None).await?;
+            assert_eq!(stale, Tapped::Refused(Refusal::Outdated));
+            assert_eq!(office.number().await?, chosen.rule);
+            done(
+                store
+                    .set_upstream(disconnect, project, None, Some(&at))
+                    .await?,
+            );
+            assert_eq!(office.number().await?, 0);
+        }
+        done(store.set_upstream(tap(), project, Some(&at), None).await?);
+        assert_eq!(office.number().await?, 0);
+        office.is_too_late(&chosen).await?;
+        office.allow(Who::ByItself).await?;
+        if !legacy {
+            let again = store
+                .set_upstream(disconnect, project, None, Some(&at))
+                .await?;
+            assert!(matches!(again, Tapped::Repeat(_)));
+        }
+        assert!(office.number().await? > chosen.rule);
+        assert_eq!(office.due(&task).await?, None);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn reconnecting_cannot_resume_a_sending_under_the_old_rule() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let (store, project) = (&office.desk.store, &office.desk.project);
+    let at = store.projects("home").await?.remove(0).upstream.unwrap();
+    let task = office.accepted("On the way").await?;
+    let of = office.due(&task).await?.unwrap();
+    let new = sending(&of.result);
+    let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+    let id = sent.await?.unwrap().id;
+    done(store.set_upstream(tap(), project, None, Some(&at)).await?);
+    done(store.set_upstream(tap(), project, Some(&at), None).await?);
+    assert_eq!(
+        store.may_push("home", (&id, 1)).await?,
+        Err(Stops::RuleEnded)
+    );
+    assert_eq!(
+        store.may_ask("home", (&id, 1)).await?,
+        Err(Stops::RuleEnded)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_choice_prepared_while_connected_cannot_be_saved_after_disconnect() -> Result<()> {
+    let office = Office::open(Who::Owner).await?;
+    let (store, project) = (&office.desk.store, &office.desk.project);
+    let at = store.projects("home").await?.remove(0).upstream.unwrap();
+    let right = Right {
+        who: Who::ByItself,
+        draft: true,
+        words: false,
+        bound: Bound::default(),
+    };
+    let new = Some((&right, "Without me.", KIND, "digest"));
+    done(store.set_upstream(tap(), project, None, Some(&at)).await?);
+    let late = store.set_create_rule(tap(), project, new, 0, 1).await?;
+    assert_eq!(late, Tapped::Refused(Refusal::Outdated));
+    assert_eq!(office.number().await?, 0);
+    Ok(())
+}
