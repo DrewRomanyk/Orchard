@@ -62,6 +62,36 @@ test("the Host ends the session, and a new link opens the page again", async ({ 
   await expect(title(page)).toHaveText("Settings");
 });
 
+for (const arrived of [true, false]) test(`a lost sign-out ${arrived ? "answer clears" : "request keeps"} the words after a reload`, async ({ page, orchard }) => {
+  await orchard.open("new");
+  const wish = page.getByLabel("What should be done?");
+  const words = "Ring only by day";
+  const kept = () => page.evaluate(() => JSON.stringify(localStorage));
+  await wish.fill(words);
+  expect(await kept()).toContain(words);
+  await page.goto(`${orchard.url}#/settings`);
+  // Lose the request or only its answer, and let no session read through until the page reloads.
+  const session = "**/api/session";
+  orchard.loseAnswers = "/api/session";
+  await page.route(session, (route) => arrived && route.request().method() === "DELETE" ? route.continue() : route.abort());
+  const lost = page.waitForEvent("requestfailed", (one) => one.method() === "DELETE" && one.url().endsWith("/api/session"));
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await lost;
+  await expect(page.getByText("Orchard is not answering.")).toBeVisible();
+  expect(await orchard.ask("/api/session")).toMatchObject(arrived ? { signedIn: false, left: true } : { signedIn: true });
+  await page.reload();
+  await page.unroute(session);
+  if (arrived) {
+    await expect(page.getByLabel("One-time code")).toBeVisible();
+    expect(await kept()).not.toContain(words);
+    await orchard.open("new");
+  } else {
+    await expect(title(page)).toHaveText("Settings");
+    await page.goto(`${orchard.url}#/new`);
+  }
+  await expect(wish).toHaveValue(arrived ? "" : words);
+});
+
 test("without the Host the page says so, and it comes back by itself", async ({ page, orchard }) => {
   await orchard.open("settings");
   await expect(title(page)).toHaveText("Settings");

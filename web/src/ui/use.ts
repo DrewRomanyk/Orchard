@@ -244,7 +244,10 @@ export function useChange(near = FRAME, keep = false): Change {
       if (stayed) then.next?.(outcome.value);
       if (stayed && then.focus && !writesElsewhere(had)) focusOn(typeof then.focus === "function" ? then.focus(outcome.value) : then.focus, host);
     }
-    if (outcome.kind === "refused" && !(then.again && outcome.refusal.error === "signed_out")) then.refused?.(outcome.refusal);
+    if (outcome.kind === "refused" && !(then.again && outcome.refusal.error === "signed_out")) {
+      host.forget(at);
+      then.refused?.(outcome.refusal);
+    }
     if (outcome.kind === "unknown") told?.("unknown");
     const text = outcome.kind === "refused" ? outcome.refusal.message
       : outcome.kind === "unknown" ? "Orchard did not answer, so it is not known whether this happened. Look at the page once it is back. " +

@@ -26,4 +26,5 @@ void host.open(code);
 addEventListener("beforeunload", (event) => {
   if (host.hasDrafts()) event.preventDefault();
 });
+addEventListener("storage", host.keptChanged);
 createRoot(document.getElementById("root")!).render(<App host={host} pages={<Pages />} />);
