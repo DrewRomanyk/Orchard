@@ -136,6 +136,7 @@ impl Store {
         if let Running::MayFinishBut(waits) = running {
             stopped = end_waiting(&mut tx, space, Of::Project(project), waits).await?;
         }
+        mark_pause(&mut tx, space, project, None).await?;
         hand_up_held(&mut tx, space, project).await?;
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
@@ -249,6 +250,7 @@ impl Store {
         }
         say(&mut tx, space, task, open, false).await?;
         let ended = end_waiting(&mut tx, space, Of::Task(task), waits).await?;
+        mark_pause(&mut tx, space, &project, Some(task)).await?;
         hand_up_held(&mut tx, space, &project).await?;
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
@@ -279,6 +281,27 @@ pub(crate) async fn pace(tx: &mut SqliteConnection, space: &str, start: For<'_>)
     })
 }
 
+/// A disk wait can become known only after Resume. Transaction order also distinguishes a Lead
+/// started by the owner in this pause from one started in the same millisecond just before it.
+async fn mark_pause(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    task: Option<&str>,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE workers SET paused_since_start=1
+        WHERE space=?1 AND state='active' AND paused_since_start=0 AND phase IN (
+            SELECT id FROM phases WHERE space=?1 AND project=?2 AND (?3 IS NULL OR task=?3))",
+    )
+    .bind(space)
+    .bind(project)
+    .bind(task)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
 /// Ends this worker, of which nothing began yet, if a pause came after the tap that started it. The pause
 /// itself ends only those of which the Host knew by then that they wait. True if it did. Its end is
 /// recorded at once, so that nobody ever reads that it stopped without reading why, also after a crash.
@@ -286,15 +309,12 @@ pub(crate) async fn end_if_paused_since(
     tx: &mut SqliteConnection,
     worker: &Worker,
 ) -> Result<bool> {
-    // A tap in the pause lets its task go on. Nothing says that of a Lead, so there the time counts.
     let project: Option<String> = sqlx::query_scalar(
         "SELECT p.project FROM workers w JOIN runs r USING(space,phase,generation)
+            JOIN ran_on o USING(space,phase,generation)
             JOIN phases p ON p.space=w.space AND p.id=w.phase
-        WHERE w.space=? AND w.phase=? AND w.generation=? AND w.state='active' AND r.ending IS NULL
-        AND CASE WHEN p.task IS NULL
-            THEN EXISTS (SELECT 1 FROM pauses x WHERE x.space=p.space AND x.project=p.project
-                AND x.ended_at IS NULL AND unixepoch(r.started_at,'subsec')*1000 < x.at)
-            ELSE EXISTS (SELECT 1 FROM held_tasks h WHERE h.space=p.space AND h.task=p.task) END",
+        WHERE w.space=? AND w.phase=? AND w.generation=? AND w.state='active'
+            AND r.ending IS NULL AND o.let_go=0 AND w.paused_since_start=1",
     )
     .bind(&worker.space)
     .bind(&worker.phase)

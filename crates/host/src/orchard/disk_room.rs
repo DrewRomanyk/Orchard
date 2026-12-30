@@ -183,6 +183,9 @@ impl Orchard {
         told: &mut watch::Receiver<Option<Why>>,
         again: bool,
     ) -> Door {
+        if again {
+            fault::point("back for room");
+        }
         let note = self.places.waits(worker);
         // By the last Host, which wrote it into the log too.
         let mut said = note.exists();
@@ -198,21 +201,39 @@ impl Orchard {
             }
             // If this fails, the start fails for the same reason and says it.
             let own = self.folder_needs(worker).await.unwrap_or(0);
-            let lack = match self.take_room(own) {
+            let line = match self.take_room(own) {
                 Ok(taken) => {
-                    if (said || again) && self.is_paused_since(worker).await {
-                        return Door::Shut(Why::Paused);
+                    let begins = if said || again {
+                        self.check_wait(worker).await
+                    } else {
+                        Some(Begins::Now)
+                    };
+                    match begins {
+                        Some(Begins::Now) => {
+                            self.live.holds(worker, taken);
+                            // A crash after this is one of a start, as if it had never waited.
+                            self.forget_wait(worker);
+                            if self.live.waits(worker, None) {
+                                self.tell_of(worker).await;
+                            }
+                            fault::point("room found");
+                            return Door::Open;
+                        }
+                        Some(Begins::Paused) => return Door::Shut(Why::Paused),
+                        Some(Begins::No) => {
+                            return Door::Shut(told.borrow().unwrap_or(Why::SaidAll));
+                        }
+                        None => {
+                            drop(taken);
+                            anew = Some(Instant::now());
+                            "Orchard could not check whether this run may still begin. It will check again.".into()
+                        }
                     }
-                    self.live.holds(worker, taken);
-                    // A crash after this is one of a start, as if it had never waited.
-                    self.forget_wait(worker);
-                    if self.live.waits(worker, None) {
-                        self.tell_of(worker).await;
-                    }
-                    fault::point("room found");
-                    return Door::Open;
                 }
-                Err(lack) => lack,
+                Err(lack) => format!(
+                    "{}, so it starts by itself once there is room.",
+                    lack.words()
+                ),
             };
             if !noted {
                 let waiting = Waiting {
@@ -225,23 +246,22 @@ impl Orchard {
                     Err(why) => eprintln!("That a run waits was not written down: {why}"),
                 }
             }
-            let line = format!(
-                "{}, so it starts by itself once there is room.",
-                lack.words()
-            );
             if !said {
                 said = true;
                 self.write_down(worker, &[(LogKind::Orchard, &line)]).await;
             }
+            fault::point("before publishing the wait");
             if self.live.waits(worker, Some(line)) {
                 self.tell_of(worker).await;
             }
             fault::point("waits for room");
             // After it is known that this one waits, so that no pause in between misses it.
             if anew.is_none_or(|at| at.elapsed() >= ANEW) {
-                anew = Some(Instant::now());
-                if self.is_paused_since(worker).await {
-                    return Door::Shut(Why::Paused);
+                match self.check_wait(worker).await {
+                    Some(Begins::Paused) => return Door::Shut(Why::Paused),
+                    Some(Begins::No) => return Door::Shut(told.borrow().unwrap_or(Why::SaidAll)),
+                    Some(Begins::Now) => anew = Some(Instant::now()),
+                    None => anew = None,
                 }
             }
             tokio::select! {
@@ -251,22 +271,28 @@ impl Orchard {
         }
     }
 
-    /// What a run may take counts only from when there is room. True if it ended instead, because the
-    /// owner paused since they started it.
-    async fn is_paused_since(&self, worker: &Worker) -> bool {
-        match self.store.begins_now(worker).await {
-            Ok(Begins::Paused) => {
-                fault::point("ended by the pause");
-                self.forget_wait(worker);
-                return true;
+    /// A failed comparison keeps the wait, even if there is room already.
+    async fn check_wait(&self, worker: &Worker) -> Option<Begins> {
+        let begins = if fault::fails("compare pause") {
+            Err(orchard_store::Error::PoolTimedOut)
+        } else {
+            self.store.begins_now(worker).await
+        };
+        match begins {
+            Ok(found) => {
+                if found == Begins::Paused {
+                    fault::point("ended by the pause");
+                }
+                if found != Begins::Now {
+                    self.forget_wait(worker);
+                }
+                Some(found)
             }
-            Ok(Begins::Now | Begins::No) => {}
-            Err(error) => eprintln!(
-                "That {} did not begin yet could not be recorded: {error}",
-                worker.phase
-            ),
+            Err(error) => {
+                eprintln!("Could not check the disk wait of {}: {error}", worker.phase);
+                None
+            }
         }
-        false
     }
 
     fn note_wait(&self, note: &Path, waiting: &Waiting) -> io::Result<()> {
@@ -292,7 +318,10 @@ impl Orchard {
             return false;
         };
         // Nobody could make room for it meanwhile, so this was not its time.
-        if self.is_paused_since(worker).await {
+        if matches!(
+            self.check_wait(worker).await,
+            Some(Begins::Paused | Begins::No)
+        ) {
             return false;
         }
         if self.outside.get().is_some() {
