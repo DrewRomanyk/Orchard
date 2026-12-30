@@ -47,7 +47,7 @@ function gitHub(path) {
     answer({ workflow_run_id: id, html_url: `https://example.test/actions/runs/${id}` });
   } else if (what.includes("/workflows/mac.yml/runs?")) answer({ workflow_runs: now.runs });
   else if (group === "api" && now.isSilent?.some(one => what.includes(one))) process.exit(1);
-  else if (what === "graphql" && fields.query.includes("mergeQueue(")) answer({ data: { repository: { mergeQueue: now.queue && { entries: { nodes: now.queue, pageInfo: {} } } } } });
+  else if (what === "graphql" && fields.query.includes("mergeQueue(") && fields.query.includes("id position state baseCommit{oid} headCommit{oid} pullRequest{number headRefOid}")) answer({ data: { repository: { mergeQueue: now.queue && { entries: { nodes: now.stale?.shift() ?? now.queue, pageInfo: {} } } } } });
   else if (what.endsWith("/rules/branches/trunk")) answer(now.rules ?? []);
   else if (what.endsWith("/check-runs")) now.checks.push({ sha: fields.head_sha, output: { text: fields["output[text]"] } });
   else if (what === "graphql") {
@@ -1161,7 +1161,7 @@ test("it asks GitHub over HTTPS, also in a copy that was made over SSH, also on 
 function groupOf(head, base = git("rev-parse", "origin/trunk"), tree = git("merge-tree", "--write-tree", base, head)) {
   const commit = git("commit-tree", tree, "-p", base, "-p", head, "-m", "Queue");
   git("push", "--quiet", "origin", `${commit}:refs/heads/temporary-${commit}`);
-  change(now => now.queue = [{ state: "QUEUED", pullRequest: { number: 1, headRefOid: head } }]);
+  change(now => now.queue = [{ id: "one", position: 1, baseCommit: { oid: base }, headCommit: { oid: commit }, state: "QUEUED", pullRequest: { number: 1, headRefOid: head } }]);
   return { base_ref: "refs/heads/trunk", base_sha: base, head_sha: commit, head_ref: `refs/heads/gh-readonly-queue/trunk/pr-1-${base}` };
 }
 const queueRun = "https://example.test/somebody/some/actions/runs/8";
@@ -1174,8 +1174,13 @@ function gate(when, group, jobs = {}) {
   return { status, said: stdout + stderr, output: readFileSync(output, "utf8") };
 }
 const encoded = failures => Buffer.from(JSON.stringify(failures)).toString("base64");
-const passed = (commit, failures = []) => ({
-  review: { result: "success", outputs: { mac: "no" } },
+function chainOf() {
+  const { queue } = hub();
+  return JSON.stringify({ judge: queue[0].baseCommit.oid, links: queue.map(one => ({ id: one.id, number: one.pullRequest.number, head: one.pullRequest.headRefOid, commit: one.headCommit.oid, base: one.baseCommit.oid })) });
+}
+const outputs = mac => `mac=${mac}\ndivision=group\njudge=${hub().queue[0].baseCommit.oid}\nparent=${hub().queue.at(-1).baseCommit.oid}\nchain=${chainOf()}\n`;
+const passed = (commit, failures = [], chain = chainOf()) => ({
+  review: { result: "success", outputs: { mac: "no", chain } },
   linux: { result: "success", outputs: { state: "success", commit, passed: "500", guarded: "data,rights,start", failures: encoded(failures) } },
   retry: { result: "skipped", outputs: {} }, mac: { result: "skipped", outputs: {} }, second: { result: "skipped", outputs: {} },
 });
@@ -1189,7 +1194,7 @@ test("queue admission and both reads of the group enforce the review, origin and
   review(head, { kind: "Strict review" });
   assert.equal(gate("admit", admission).status, 0);
   assert.match(gate("admit", { ...admission, head: { sha: group.base_sha } }).said, /moved/);
-  assert.equal(gate("before", group).output, "mac=no\ndivision=group\n");
+  assert.equal(gate("before", group).output, outputs("no"));
   assert.match(works("status"), /Queue: #1 \(QUEUED\)/);
   const before = hub();
   for (const [how, why] of [
@@ -1226,7 +1231,7 @@ test("queue checks exactly the merge tree and refuses a second change, an older 
 test("queue requires all guards, an explicit pass on the group and a Mac for start, also on a Mac", () => {
   const head = pull(DATA, { check: "" }), group = groupOf(head), commit = group.head_sha;
   review(head, { kind: "Strict review", strict: "Strict: start" });
-  assert.equal(gate("before", group).output, "mac=yes\ndivision=group\n");
+  assert.equal(gate("before", group).output, outputs("yes"));
   const jobs = passed(commit);
   jobs.review.outputs.mac = "yes";
   jobs.mac = structuredClone(jobs.linux);
@@ -1264,8 +1269,125 @@ test("queue records the first twenty passes for the keeper and stops at an open 
   assert.match(gate("after", group, passed(commit, [one])).said, /failed again. See #100/);
 });
 
-const queueRule = { type: "merge_queue" }, requiredGate = { type: "required_status_checks", parameters: { required_status_checks: [{ context: "Orchard queue", integration_id: 15368 }] } };
+const queueRule = { type: "merge_queue", parameters: { grouping_strategy: "ALLGREEN", merge_method: "MERGE", max_entries_to_merge: 1 } }, requiredGate = { type: "required_status_checks", parameters: { required_status_checks: [{ context: "Orchard queue", integration_id: 15368 }] } };
 const publishMerge = commit => git("push", "--quiet", "origin", commit + ":refs/pull/1/merge");
+
+function two(first = { "a.txt": "a" }, second = { "b.txt": "b" }, bad = "") {
+  const base = trunk({ ".github/workflows/queue.yml": "name: Queue\n", "crates/store/src/lib.rs": "pub const VERSION: i64 = 1; // First\n", "crates/store/src/schema.sql": "", "crates/store/src/host.sql": "" });
+  const a = pull(first, { isRead: false }), b = commit(second, { onto: base, branch: "second" });
+  review(a, { kind: "Strict review", strict: "Strict: data, rights" });
+  const parent = groupOf(a, base, bad === "first" ? git("rev-parse", base + "^{tree}") : undefined), [one] = hub().queue;
+  const group = groupOf(b, parent.head_sha, bad === "second" ? git("rev-parse", b + "^{tree}") : undefined);
+  change(now => {
+    const [pull] = now.pulls;
+    now.pulls.push({ ...pull, number: 2, headRefName: "second", headRefOid: b, comments: pull.comments.map(comment => ({ ...comment, body: comment.body.replace(a, b) })) });
+    now.rules = [queueRule, requiredGate];
+    Object.assign(now.queue[0], { id: "two", position: 2, pullRequest: { number: 2, headRefOid: b } });
+    now.queue.unshift(one);
+  });
+  group.head_ref = group.head_ref.replace("pr-1-", "pr-2-");
+  return { group, parent, a, b };
+}
+
+test("two groups can be requested separately, and the last job accepts a live parent or that same commit on trunk", () => {
+  const { group, parent, a, b } = two();
+  publishMerge(parent.head_sha);
+  const tree = git("merge-tree", "--write-tree", parent.base_sha, b);
+  git("push", "--quiet", "origin", git("commit-tree", tree, "-p", parent.base_sha, "-p", b, "-m", "Test") + ":refs/pull/2/merge");
+  works("queue", "1");
+  assert.equal(hub().auto.at(-1), a);
+  edit(one => one.autoMergeRequest = {});
+  works("queue", "2");
+  assert.equal(hub().auto.at(-1), b);
+  const before = gate("before", group), jobs = passed(group.head_sha);
+  assert.equal(before.status, 0, before.said);
+  assert.equal(before.output, outputs("no"), before.said);
+  assert.equal(gate("before", { ...group, base_sha: parent.base_sha }).status, 0);
+  const live = gate("after", group, jobs);
+  assert.equal(live.status, 0, live.said);
+  change(now => {
+    now.queue.shift();
+    now.queue[0].position = 1;
+    now.pulls[0].state = "MERGED";
+  });
+  assert.match(gate("after", group, jobs).said, /queue changed/);
+  git("push", "--quiet", "origin", parent.head_sha + ":refs/heads/trunk");
+  change(now => {
+    now.stale = [[{ id: "one", position: 1, state: "MERGEABLE", baseCommit: { oid: parent.base_sha }, headCommit: { oid: parent.head_sha }, pullRequest: { number: 1, headRefOid: a } }, { ...now.queue[0], position: 2 }]];
+    now.queue[0].baseCommit.oid = parent.base_sha;
+  });
+  const landed = gate("after", group, jobs);
+  assert.equal(landed.status, 0, landed.said);
+  trunk({ "other": "different" }, parent.head_sha);
+  assert.match(gate("after", group, jobs).said, /trunk moved/);
+});
+
+test("two groups keep a Mac failure on the join until the parent lands", () => {
+  const { group, parent, b } = two(), jobs = passed(group.head_sha);
+  says(group.head_sha, "failure", "Failed: a_guard", { context: "Mac" });
+  const red = () => hub().statuses.some(one => one.sha === b && one.context === "Mac" && one.state === "failure");
+  assert.match(gate("after", group, jobs).said, /Failed: a_guard/);
+  assert.equal(red(), false);
+  change(now => {
+    now.queue.shift();
+    now.queue[0].position = 1;
+    now.pulls[0].state = "MERGED";
+  });
+  git("push", "--quiet", "origin", parent.head_sha + ":refs/heads/trunk");
+  assert.match(gate("after", group, jobs).said, /Failed: a_guard/);
+  assert.equal(red(), true);
+});
+
+test("two groups need live ordered entries, the same reviews and heads, and a rule that lands one at a time", () => {
+  const { group, parent } = two(), jobs = passed(group.head_sha), saved = hub();
+  for (const [how, why] of [
+    [now => now.queue[0].state = "UNMERGEABLE", /live/],
+    [now => now.queue[0].position = 2, /ordered/],
+    [now => now.queue[0].pullRequest.headRefOid = parent.base_sha, /head moved/],
+    [now => now.queue[1].baseCommit.oid = group.head_sha, /link is missing/],
+    [now => now.queue[1].headCommit.oid = parent.head_sha, /another group/],
+    [now => now.queue[0].headCommit = null, /live/],
+    [now => now.pulls[0].comments = [], /has no/],
+    [now => now.pulls[0].reviews.push({ state: "CHANGES_REQUESTED", author: { login: "me" } }), /asked for changes/],
+    [now => now.pulls[0].asked = { head: { repo: { id: 9 } } }, /comes from/],
+    [now => now.rules[0].parameters.grouping_strategy = "HEADGREEN", /every group green/],
+    [now => now.rules[0].parameters.merge_method = "SQUASH", /merge commits/],
+    [now => now.rules[0].parameters.max_entries_to_merge = 2, /one landing/],
+    [now => now.queue.unshift({ pullRequest: { number: 3 } }), /too many/],
+  ]) {
+    change(how);
+    assert.match(gate("before", group).said, why, String(how));
+    assert.equal(gate("after", group, jobs).status, 1, String(how));
+    write(join(root, "hub.json"), JSON.stringify(saved));
+  }
+  change(now => now.queue[0].id = "back");
+  assert.match(gate("after", group, jobs).said, /queue changed/);
+  assert.deepEqual(hub().statuses, saved.statuses);
+});
+
+for (const which of ["first", "second"]) test("two groups reject a wrong tree in the " + which, () => {
+  const { group } = two(undefined, undefined, which);
+  assert.match(gate("before", group).said, /not exactly/);
+});
+for (const path of ["scripts/places.mjs", ".github/workflows/github.yml", ".config/mise.toml"]) test("two groups wait for a change of " + path, () => {
+  const { group } = two({ [path]: "changed" });
+  assert.match(gate("before", group).said, /changes how checks run/);
+});
+test("two groups check data numbers against each link, including the parent", () => {
+  const { group } = two({ "crates/store/src/lib.rs": "pub const VERSION: i64 = 2; // More\n" }, DATA);
+  assert.match(gate("before", group).said, /has the number 2 too/);
+});
+test("two groups keep the evidence about tests that failed by chance", () => {
+  const { group, parent } = two(), commit = group.head_sha;
+  const one = { commit: parent.head_sha, file: "journeys/go-back.rs", name: "goes back", step: "Rust: the tests", is: "held", tries: { of: 20, passed: 20 }, load: { then: 3, again: 2 }, said: "first" };
+  const before = gate("before", parent);
+  assert.equal(before.status, 0, before.said);
+  const first = gate("after", parent, passed(one.commit, [one], /^chain=(.+)$/m.exec(before.output)[1]));
+  assert.equal(first.status, 0, first.said);
+  assert.match(gate("after", group, passed(commit, [{ ...one, commit }])).said, /failed in both/);
+  works("chance", commit);
+  assert.match(gate("after", group, passed(commit)).said, /failed again. See #100/);
+});
 
 test("queue notices a stale test merge before adding the label or asking for auto-merge", () => {
   const head = pull(), old = groupOf(head);

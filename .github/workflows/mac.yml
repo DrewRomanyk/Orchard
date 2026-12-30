@@ -19,6 +19,10 @@ on:
       round:
         required: true
         type: string
+      judge:
+        type: string
+      parent:
+        type: string
     outputs:
       state:
         value: ${{ jobs.result.outputs.state }}
@@ -36,7 +40,8 @@ defaults:
     shell: bash
 env:
   COMMIT: ${{ github.event.merge_group.head_sha || inputs.commit }}
-  BASE: ${{ github.event.merge_group.base_sha || github.sha }}
+  JUDGE: ${{ inputs.judge || github.event.merge_group.base_sha || github.sha }}
+  BASE: ${{ inputs.parent || github.event.merge_group.base_sha || github.sha }}
   # As in github.yml, so that Cargo builds less.
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
@@ -63,7 +68,7 @@ jobs:
           git init --quiet
           git config remote.origin.url "https://github.com/$GITHUB_REPOSITORY.git"
           git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main "$COMMIT" "$BASE"
-          git worktree add --quiet --detach "$RUNNER_TEMP/own" "$BASE"
+          git worktree add --quiet --detach "$RUNNER_TEMP/own" "$JUDGE"
           git checkout --quiet --force --detach "$COMMIT"
       - name: Tools
         env:
@@ -110,8 +115,8 @@ jobs:
           [[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo "This is no whole ID of a commit."; exit 1; }
           git init --quiet
           git config remote.origin.url "https://github.com/$GITHUB_REPOSITORY.git"
-          git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags --depth 1 origin "$BASE"
-          git checkout --quiet --force --detach "$BASE"
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags --depth 1 origin "$JUDGE"
+          git checkout --quiet --force --detach "$JUDGE"
       - name: Node
         env:
           GITHUB_TOKEN: ${{ github.token }}

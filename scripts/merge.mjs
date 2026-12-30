@@ -31,8 +31,10 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CHANCE, openOnes, overdue, putDown, readIssues } from "./chance-issues.mjs";
+import { CHANCE, openBefore, openOnes, overdue, putDown, readIssues } from "./chance-issues.mjs";
 import { keyOf, MOST_BY_CHANCE, ROW_TRIES } from "./chance.mjs";
+import { dataOf, wrongNumber } from "./data-number.mjs";
+import { GROUPS } from "./places.mjs";
 import { hasRoom, MACS, macsVerdict } from "./macs-part.mjs";
 import { AREAS, changesOf, saidStrict, strictLines, toGuard, whyStrict } from "./strict.mjs";
 import { ORIGINS, TRUNK } from "./trunk.mjs";
@@ -343,7 +345,7 @@ function merge(number, flag, how) {
 }
 
 const GATE = "Orchard queue";
-const QUEUE = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){mergeQueue(branch:"${TRUNK}"){entries(first:100){pageInfo{hasNextPage} nodes{state pullRequest{number headRefOid}}}}}}`;
+const QUEUE = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){mergeQueue(branch:"${TRUNK}"){entries(first:100){pageInfo{hasNextPage} nodes{id position state baseCommit{oid} headCommit{oid} pullRequest{number headRefOid}}}}}}`;
 function queueOf() {
   return JSON.parse(gh("api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", `query=${QUEUE}`)).data.repository.mergeQueue?.entries;
 }
@@ -366,29 +368,102 @@ function queue(number, flag, how, ...more) {
   gh("pr", "merge", number, "--auto", "--match-head-commit", head);
 }
 
-/** One build and one merge at a time, with MERGE. Bind GitHub's temporary commit to the reviewed branch by both parents and its tree. */
-function entry({ base_ref, base_sha, head_sha, head_ref }) {
+/** GitHub's queue is ordered. A ref only identifies which entry to look up. */
+function prefixOf(number) {
+  const queue = queueOf(), at = queue?.nodes.findIndex(one => one.pullRequest.number === number) ?? -1;
+  if (at < 0) refuse("GitHub does not show this pull request in the queue.");
+  if (at >= GROUPS) refuse("The group has too many predecessors.");
+  return queue.nodes.slice(0, at + 1).map((one, index) => {
+    const { id, state, position, headCommit, baseCommit, pullRequest } = one;
+    if (!id || position !== index + 1 || !["QUEUED", "AWAITING_CHECKS", "MERGEABLE", "LOCKED"].includes(state)
+      || ![headCommit?.oid, baseCommit?.oid, pullRequest.headRefOid].every(sha => /^[0-9a-f]{40}$/.test(sha ?? "")))
+      refuse("GitHub did not confirm a live, ordered queue entry.");
+    return { id, number: pullRequest.number, head: pullRequest.headRefOid, commit: headCommit.oid, base: baseCommit.oid };
+  });
+}
+
+/** An earlier group may have landed since review. Only that exact prefix may disappear. */
+function remaining({ judge, links }, trunk) {
+  const at = [judge, ...links.slice(0, -1).map(one => one.commit)].indexOf(trunk);
+  if (at < 0) refuse(`${TRUNK} moved outside the reviewed queue.`);
+  return links.slice(at);
+}
+function confirm(chain) {
+  // The ref and the queue can learn about a landing a moment apart. Neither alone proves it.
+  let settling = false;
+  return again(() => {
+    if (settling) execFileSync("sleep", ["2"]);
+    const live = prefixOf(chain.links.at(-1).number), trunk = headOf(TRUNK), rest = remaining(chain, trunk);
+    settling = live.length !== rest.length;
+    if (settling || live.some(({ id, number, head, commit, base }, i) => {
+      const link = rest[i], parent = rest[i - 1]?.commit ?? trunk;
+      return id !== link.id || number !== link.number || head !== link.head || commit !== link.commit || ![chain.judge, parent].includes(base);
+    })) refuse("The queue changed. This result belongs to the old group.");
+    return rest;
+  });
+}
+
+function entry({ base_ref, base_sha, head_sha, head_ref }, previous) {
   if (base_ref !== `refs/heads/${TRUNK}` || head_sha !== process.env.GITHUB_SHA || ![base_sha, head_sha].every(one => /^[0-9a-f]{40}$/.test(one))) refuse("The merge group names the wrong branch or commit.");
-  const prefix = `refs/heads/gh-readonly-queue/${TRUNK}/pr-`, number = head_ref?.startsWith(prefix) && /^(\d+)-/.exec(head_ref.slice(prefix.length))?.[1];
-  const queued = number && queueOf()?.nodes.find(one => one.pullRequest.number === Number(number));
-  if (!queued) refuse("GitHub does not show this pull request in the queue.");
-  const change = reviewed(number, undefined, true);
-  if (queued.pullRequest.headRefOid !== change.head) refuse("The queued head moved.");
-  if (git("rev-parse", ORIGINS) !== base_sha) refuse(`${TRUNK} moved while #${number} was in the queue.`);
+  const prefix = `refs/heads/gh-readonly-queue/${TRUNK}/pr-`, number = head_ref?.startsWith(prefix) && Number(/^(\d+)-/.exec(head_ref.slice(prefix.length))?.[1]);
+  if (!number) refuse("The merge group names no pull request.");
   fetch(head_sha);
-  const expected = joined(base_sha, change.head).tree;
-  if (!expected || git("show", "--no-patch", "--format=%T %P", head_sha) !== `${expected} ${base_sha} ${change.head}`) refuse(`The group is not exactly #${number} joined with ${TRUNK}.`);
-  return change;
+  const trunk = git("rev-parse", ORIGINS);
+  const chain = previous ?? { judge: trunk, links: prefixOf(number) }, { judge, links } = chain;
+  const last = links.at(-1), parent = links.at(-2)?.commit ?? judge;
+  if (last.number !== number || last.commit !== head_sha || ![parent, judge].includes(base_sha)) refuse(`${TRUNK} moved or the event names another group.`);
+  const active = previous ? confirm(chain) : remaining(chain, trunk);
+  if (links.length > 1) {
+    const rule = rulesOf().find(one => one.type === "merge_queue")?.parameters;
+    if (rule?.grouping_strategy !== "ALLGREEN" || rule.merge_method !== "MERGE" || rule.max_entries_to_merge !== 1)
+      refuse("Two builds need every group green, merge commits and one landing at a time.");
+    // The later workflow comes from the combined tree. Never let an unlanded change supply new judges or settings.
+    const paths = ["scripts", ".github", ".config", ".mise*", "mise*", ".tool-versions", ".npmrc"];
+    if (git("diff", "--name-only", judge, parent, "--", ...paths)) refuse("An earlier group changes how checks run. Wait for it to land.");
+  }
+  const data = [];
+  let base = judge, change;
+  for (const link of links) {
+    if (![base, judge].includes(link.base)) refuse(`${TRUNK} moved or a queue link is missing.`);
+    if (active.includes(link)) {
+      change = reviewed(String(link.number), undefined, true);
+      if (change.head !== link.head) refuse("The queued head moved.");
+    }
+    const expected = joined(base, link.head).tree;
+    if (!expected || git("show", "--no-patch", "--format=%T %P", link.commit) !== `${expected} ${base} ${link.head}`)
+      refuse(`The group is not exactly #${link.number} joined with its base.`);
+    if (links.length > 1) {
+      const version = at => ({ at, ...dataOf(file => git("show", `${at}:${file}`)) });
+      if (!data.length) data.push(version(judge));
+      const now = version(link.commit), wrong = wrongNumber(now, ...data);
+      if (wrong) refuse(wrong);
+      data.push(now);
+    }
+    base = link.commit;
+  }
+  return { ...change, chain, parent };
 }
 
 const sayStatus = (sha, context, state, description) => gh("api", `repos/{owner}/{repo}/statuses/${sha}`, "--silent", "-f", `context=${context}`, "-f", `state=${state}`, "-f", `description=${description.slice(0, 139)}`, "-f", `target_url=${runUrl()}`);
 const runUrl = () => `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+function failuresAt(commit) {
+  // Both that run the whole of `main` leave one with this name at the same commit, and of those GitHub may name only the newest unless asked for all.
+  const { check_runs } = JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/check-runs?check_name=${encodeURIComponent(CHANCE)}&filter=all&per_page=100`)));
+  return check_runs.flatMap(({ output }) => JSON.parse(HIDDEN("again").exec(output?.text ?? "")?.[1] ?? "[]"));
+}
+
 /** Only the keeper opens issues. Leave the first failure with its repeats, also when an open issue holds the change. */
-function recordChance(commit, failures) {
-  if (!failures.length) return;
+function recordChance(commit, failures, chain) {
+  const earlier = chain.links.slice(0, -1).flatMap(one => failuresAt(one.commit));
+  if (!failures.length && !earlier.length) return;
   if (failures.length > MOST_BY_CHANCE || failures.some(one => one.commit !== commit || one.is !== "held" || one.tries?.of !== ROW_TRIES || one.tries.passed !== ROW_TRIES || one.tries.isFileWrong)) refuse("The failures did not each pass twenty times.");
-  const open = openOnes(readIssues(gh));
-  gh("api", "repos/{owner}/{repo}/check-runs", "--silent", "-f", `name=${CHANCE}`, "-f", `head_sha=${commit}`, "-f", "conclusion=neutral", "-f", `output[title]=${failures.length} failed and passed twenty times`, "-f", `output[summary]=node scripts/merge.mjs chance ${commit}`, "-f", `output[text]=What it reads:\n\n${hidden(failures, "again")}`);
+  const issues = readIssues(gh), open = openOnes(issues);
+  if (failures.length) gh("api", "repos/{owner}/{repo}/check-runs", "--silent", "-f", `name=${CHANCE}`, "-f", `head_sha=${commit}`, "-f", "conclusion=neutral", "-f", `output[title]=${failures.length} failed and passed twenty times`, "-f", `output[summary]=node scripts/merge.mjs chance ${commit}`, "-f", `output[text]=What it reads:\n\n${hidden(failures, "again")}`);
+  for (const one of earlier) {
+    const before = openBefore(issues, one);
+    if (before) refuse(`${keyOf(one)} failed again. See #${before.number}.`);
+    if (failures.some(next => keyOf(next) === keyOf(one))) refuse(`${keyOf(one)} failed in both groups.`);
+  }
   for (const one of failures) {
     const before = open.find(known => known.key === keyOf(one));
     if (before) refuse(`${keyOf(one)} failed again. See #${before.number}.`);
@@ -406,16 +481,19 @@ function gate(when) {
     return;
   }
   if (!group || !["before", "after"].includes(when)) refuse("Expected a merge group.");
-  const { head, areas, guarded, mac } = entry(group), commit = group.head_sha;
+  const jobs = when === "after" && JSON.parse(process.env.JOBS);
+  if (jobs && (jobs.review.result !== "success" || !jobs.review.outputs.chain)) refuse("The review did not pass.");
+  const { head, areas, guarded, mac, chain, parent } = entry(group, jobs ? JSON.parse(jobs.review.outputs.chain) : undefined), commit = group.head_sha;
   const needsMac = areas.includes("start") || mac.canMiss;
   const statuses = statusesOf(commit), red = statuses.find(one => one.context === "Mac" && one.state === "failure");
   if (red) {
-    if (when === "after") sayStatus(head, "Mac", "failure", red.description);
+    if (when === "after" && (parent === chain.judge || parent === headOf(TRUNK))) sayStatus(head, "Mac", "failure", red.description);
     refuse(red.description);
   }
-  if (when === "before") return appendFileSync(process.env.GITHUB_OUTPUT, `mac=${needsMac ? "yes" : "no"}\ndivision=group\n`);
-  const jobs = JSON.parse(process.env.JOBS);
-  if (jobs.review.result !== "success") refuse("The review did not pass.");
+  if (when === "before") {
+    confirm(chain);
+    return appendFileSync(process.env.GITHUB_OUTPUT, `mac=${needsMac ? "yes" : "no"}\ndivision=group\njudge=${chain.judge}\nparent=${parent}\nchain=${JSON.stringify(chain)}\n`);
+  }
   const played = (first, next) => {
     const last = !first.outputs.state || first.outputs.state === "error" ? next : first;
     if (last.outputs.state === "failure") refuse(last.outputs.reason ? Buffer.from(last.outputs.reason, "base64").toString() : "A test failed. See the result of its part.");
@@ -429,8 +507,8 @@ function gate(when) {
     if (answer.commit !== commit || !statuses.some(one => one.context === "Mac" && one.state === "success" && one.target_url === runUrl() && one.description.startsWith(`Passed ${MACS}:`))) refuse("The Mac's part did not pass on the joined commit.");
   }
   const failures = JSON.parse(Buffer.from(linux.failures, "base64").toString());
-  recordChance(commit, failures);
-  if (headOf(TRUNK) !== group.base_sha) refuse(`${TRUNK} moved.`);
+  recordChance(commit, failures, chain);
+  confirm(chain);
   sayStatus(commit, AT_GITHUB, "success", `${PASSED_THE_WHOLE}: ${linux.passed} tests${failures.length ? `, ${failures.length} failed once and passed twenty times` : ""}`);
 }
 
@@ -542,9 +620,7 @@ async function mac(given, where, ...more) {
 function chance(given) {
   const commit = given === TRUNK ? headOf(TRUNK) : given;
   if (!/^[0-9a-f]{40}$/.test(commit ?? "")) refuse(`Name the whole ID of a commit, or ${TRUNK}.`);
-  // Both that run the whole of `main` leave one with this name at the same commit, and of those GitHub may name only the newest unless asked for all.
-  const { check_runs } = JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/check-runs?check_name=${encodeURIComponent(CHANCE)}&filter=all&per_page=100`)));
-  const failures = check_runs.flatMap(({ output }) => JSON.parse(HIDDEN("again").exec(output?.text ?? "")?.[1] ?? "[]")), issues = readIssues(gh);
+  const failures = failuresAt(commit), issues = readIssues(gh);
   for (const { key, url } of putDown(gh, issues, failures)) console.log(`${key}: ${url}`);
   if (failures.length === 0) console.log(`No test failed by chance at ${short(commit)}.`);
   const late = overdue(issues);

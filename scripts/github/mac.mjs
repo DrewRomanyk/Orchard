@@ -14,6 +14,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { hasRoom, MACS, macsVerdict, whyBroke } from "../macs-part.mjs";
+import { TRUNK } from "../trunk.mjs";
 import { failedByThemselves, failedSoFar, whyFailed } from "../what-ran.mjs";
 import { cut, forCheck, gaps, joined, quietly } from "./parts.mjs";
 
@@ -160,11 +161,12 @@ async function say() {
   appendFileSync(process.env.GITHUB_OUTPUT, "said=yes\n");
   if (process.env.GITHUB_EVENT_NAME === "merge_group") {
     appendFileSync(process.env.GITHUB_OUTPUT, `state=${state}\ncommit=${commit}\n`);
-    // A review can change or the group disappear before the decision. A red belongs to the branch even then.
+    // A speculative parent can cause this red and then disappear. Only a join with main can mark the branch.
     if (state === "failure") {
-      const { parents } = JSON.parse(execFileSync("gh", ["api", `repos/${repository}/git/commits/${commit}`], { encoding: "utf8", timeout: 60_000 }));
+      const get = path => JSON.parse(execFileSync("gh", ["api", `repos/${repository}/${path}`], { encoding: "utf8", timeout: 60_000 }));
+      const { parents } = get("git/commits/" + commit);
       if (parents.length !== 2 || parents[0].sha !== process.env.BASE || !/^[0-9a-f]{40}$/.test(parents[1].sha)) throw new Error("No reviewed head in this group.");
-      await write(parents[1].sha);
+      if (process.env.BASE === process.env.JUDGE || get("git/ref/heads/" + TRUNK).object.sha === process.env.BASE) await write(parents[1].sha);
     }
   }
   // merge.mjs also wants that the run itself ended well.

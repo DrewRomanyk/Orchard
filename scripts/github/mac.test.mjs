@@ -167,7 +167,8 @@ test("only main's own workflow says it, begun by hand, and what runs a commit ca
   assert.doesNotMatch(flow, /pull_request|push:|schedule|secrets\.|write-all/);
   assert.match(head, /^permissions:\n {2}contents: read\n(?=\S)/m);
   assert.match(head, /^  workflow_call:\n    inputs:\n      division:\n        type: string\n      round:/m);
-  assert.match(head, /^  BASE: \$\{\{ github.event.merge_group.base_sha \|\| github.sha \}\}$/m);
+  assert.match(head, /^  BASE: \$\{\{ inputs.parent \|\| github.event.merge_group.base_sha \|\| github.sha \}\}$/m);
+  assert.match(head, /^  JUDGE: \$\{\{ inputs.judge \|\| github.event.merge_group.base_sha \|\| github.sha \}\}$/m);
   assert.match(head, /^  COMMIT: \$\{\{ github.event.merge_group.head_sha \|\| inputs.commit \}\}$/m);
   assert.match(head, /^cache-mode: none$/m);
   assert.match(head, /^run-name: The Mac's part of \$\{\{ inputs\.commit \}\}$/m);
@@ -175,7 +176,7 @@ test("only main's own workflow says it, begun by hand, and what runs a commit ca
   // Nobody adds a right where something of the commit runs, and the job that has one never has its files.
   assert.doesNotMatch(play, /permissions:|: write/);
   assert.deepEqual([...flow.matchAll(/^ +(\S+): write$/gm)].map(([, one]) => one), ["statuses"]);
-  assert.match(last, /git checkout --quiet --force --detach "\$BASE"\n/);
+  assert.match(last, /git checkout --quiet --force --detach "\$JUDGE"\n/);
   assert.doesNotMatch(last, /fetch .*\$COMMIT|checkout .*\$COMMIT|continue-on-error/);
   assert.doesNotMatch(play, /continue-on-error/);
   // What stands in the order never becomes a part of a command.
@@ -184,7 +185,7 @@ test("only main's own workflow says it, begun by hand, and what runs a commit ca
   for (const [, action] of flow.matchAll(/^ +uses: (.+)$/gm)) assert.match(action, /^actions\/[\w-]+@[0-9a-f]{40} # v/);
   // The commit's own scripts could say anything, so main's play and join.
   assert.match(play, /run: exec mise exec -- node "\$RUNNER_TEMP\/own\/scripts\/github\/mac\.mjs" play "\$SHARE"\n/);
-  assert.match(play, /git worktree add --quiet --detach "\$RUNNER_TEMP\/own" "\$BASE"\n/);
+  assert.match(play, /git worktree add --quiet --detach "\$RUNNER_TEMP\/own" "\$JUDGE"\n/);
   const matrix = /share: \$\{\{ fromJSON\((.+)\) \}\}/.exec(play)[1];
   const shares = (event_name, division) => JSON.parse(new Function("github", "inputs", `return ${matrix}`)({ event_name }, { division }));
   assert.deepEqual(shares("workflow_dispatch"), SHARES);
@@ -222,7 +223,7 @@ else fs.writeFileSync(value("--tell"), JSON.stringify({ part: value("--part") })
 ${check}\n`);
     const { status, stdout, stderr } = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: root, encoding: "utf8", timeout: 60_000,
       env: { PATH: [at("bin"), process.env.PATH].join(delimiter), HOME: root, COMMIT: SHA, RUNNER_TEMP: root, GITHUB_REPOSITORY: "a/b", GITHUB_SERVER_URL: "https://github.test", GITHUB_RUN_ID: "100", GITHUB_OUTPUT: at("output"), GITHUB_STEP_SUMMARY: at("summary"), GH_TOKEN: "secret", CI: "true", ...env } });
-    return { status, stdout, stderr, asked: read("asked").split("\n").slice(0, -1), small: read("told/small.json") && JSON.parse(read("told/small.json")), state: JSON.parse(read("asked").trimEnd().split("\n").at(-1) || "{}").state, output: read("output"), left: read("verdict.json"), begun: read("told/so-far-small.json") && JSON.parse(read("told/so-far-small.json")), summary: read("summary"), told: readdirSync(at("told")).sort(), plan: !half && read("told/plan-others.json") && JSON.parse(read("told/plan-others.json")),
+    return { status, stdout, stderr, asked: read("asked").split("\n").slice(0, -1), small: read("told/small.json") && JSON.parse(read("told/small.json")), state: JSON.parse(read("asked").split("\n").findLast(line => line.startsWith("{")) ?? "{}").state, output: read("output"), left: read("verdict.json"), begun: read("told/so-far-small.json") && JSON.parse(read("told/so-far-small.json")), summary: read("summary"), told: readdirSync(at("told")).sort(), plan: !half && read("told/plan-others.json") && JSON.parse(read("told/plan-others.json")),
       played: read("played").split("\n").filter(Boolean).map(line => JSON.parse(line)) };
   } finally {
     rmSync(root, { recursive: true });
@@ -251,10 +252,17 @@ test("the last job writes one status to exactly this commit, with its own addres
     { context: "Mac", state: "success", description: "Passed the Mac's part: 28 tests, 3 skipped, in 12 min, on GitHub's Macs", target_url: "https://github.test/a/b/actions/runs/100" }]);
   const red = good();
   Object.assign(stepOf(red, "rust:1/3"), FAILED);
-  const base = "b".repeat(40), branch = "c".repeat(40), env = { GITHUB_EVENT_NAME: "merge_group", BASE: base };
+  const base = "b".repeat(40), branch = "c".repeat(40), env = { GITHUB_EVENT_NAME: "merge_group", BASE: base, JUDGE: base };
   const group = runs(["say"], { told: red, env, gh: `case "$2" in */git/commits/*) echo '{"parents":[{"sha":"${base}"},{"sha":"${branch}"}]}' ;; esac` });
   assert.deepEqual(group.asked.filter(one => one.includes("/statuses/")), [`repos/a/b/statuses/${SHA}`, `repos/a/b/statuses/${branch}`]);
   assert.deepEqual([group.status, group.output], [1, `said=yes\nstate=failure\ncommit=${SHA}\n`]);
+  for (const main of [base, "d".repeat(40)]) {
+    const redGroup = runs(["say"], { told: red, env: { ...env, JUDGE: "d".repeat(40) }, gh: `case "$2" in
+      */git/commits/*) echo '{"parents":[{"sha":"${base}"},{"sha":"${branch}"}]}' ;;
+      */git/ref/heads/${TRUNK}) echo '{"object":{"sha":"${main}"}}' ;; esac` });
+    assert.deepEqual(redGroup.asked.filter(one => one.includes("/statuses/")), (main === base ? [SHA, branch] : [SHA]).map(sha => "repos/a/b/statuses/" + sha));
+    assert.equal(redGroup.state, "failure");
+  }
   const retry = runs(["say"], { told: good(), previous: red, env, gh: `case "$2" in */git/commits/*) echo '{"parents":[{"sha":"${base}"},{"sha":"${branch}"}]}' ;; esac` });
   assert.equal(retry.state, "failure");
   assert.match(retry.stdout, /First attempt: Failed: a_guard[^]*Second attempt: Passed/);
