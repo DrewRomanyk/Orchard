@@ -1,4 +1,4 @@
-# A rehearsal on GitHub's test merge. No job can write a commit status or check.
+# A rehearsal on an unpublished merge. No job can write a commit status or check.
 name: Whole try
 run-name: Whole try of ${{ inputs.number }}${{ inputs.mac && ' with Mac' || '' }} in place ${{ inputs.place }}
 on:
@@ -66,8 +66,8 @@ jobs:
           PLACE: ${{ inputs.place }}
           MAC: ${{ inputs.mac }}
         run: |
-          [[ $NUMBER =~ ^[1-9][0-9]*$ ]]
-          git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin "refs/pull/$NUMBER/merge:refs/remotes/origin/joined"
+          [[ $NUMBER =~ ^[1-9][0-9]*$ && $HEAD =~ ^[0-9a-f]{40}$ ]]
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin "$HEAD"
           exec mise exec -- node scripts/github/whole.mjs joined
       - name: Plan
         id: plan
@@ -97,16 +97,18 @@ jobs:
       RUST_TEST_THREADS: "2"
     steps:
       - &fetch
-        name: Fetch exactly the planned commit
+        name: Reproduce exactly the planned merge
         env:
+          HEAD: ${{ inputs.head }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          [[ $SHA =~ ^[0-9a-f]{40}$ ]]
+          [[ $HEAD =~ ^[0-9a-f]{40}$ && $SHA =~ ^[0-9a-f]{40}$ ]]
           git init --quiet
           git config remote.origin.url "https://github.com/$GITHUB_REPOSITORY.git"
-          git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin "$SHA" "$BASE"
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin "$HEAD" "$BASE"
           git update-ref refs/remotes/origin/main "$BASE"
           git worktree add --quiet --detach "$RUNNER_TEMP/own" "$BASE"
+          node "$RUNNER_TEMP/own/scripts/github/whole.mjs" copy
           git checkout --quiet --detach "$SHA"
       - &tools
         name: Tools
