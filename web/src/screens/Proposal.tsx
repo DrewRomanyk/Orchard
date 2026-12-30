@@ -30,6 +30,7 @@ import { FromThread } from "./HandOver.tsx";
 import { TO_LEAD } from "./about.ts";
 import { useAccounts } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
+import { draftsChanged, OpensDraft, useDrafts, yesTo } from "./OpensDraft.tsx";
 import { Switches } from "./Optional.tsx";
 import { Level } from "./Priority.tsx";
 import { CommandLine } from "./ProjectSettings.tsx";
@@ -482,10 +483,15 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
   const suggestions = [...new Set(wants.flatMap(({ from, agent }) => (from === "Lead" && agent ? [agent.accountId] : [])))];
   // Also one that cannot start anything now, because it can by the time of the tap.
   const watched = later ? [] : [...new Set(wants.flatMap(({ agent }) => agent?.accountId ?? []))];
-  const shown = useShown(known && accounts ? {
+  const [approved, unapproved] = [tasks.filter((line) => line.approves), tasks.filter((line) => !line.approves)];
+  const builds = (some: ProposalLine[]) => some.some((line) => line.approves && line.workflow.phases.some((phase) => !phase.readOnly));
+  // Of the whole list, so that leaving out a task is no news about this.
+  const drafts = useDrafts(project.upstream && builds(list.tasks) ? paths.read.mayDraftList(project.id) : undefined);
+  const shown = useShown(known && accounts && !drafts.loads ? {
     list: { number, tasks: list.tasks, checks }, leaves: left.map(({ key }) => key), from: { base, startsFrom: project.startsFrom }, flags, accounts: accounts.map((a) => ({ ...terms(a), kind: a.kind })),
-    usual, takes: Object.fromEntries(all.map(({ line, takes }) => [line.key, takes])), agent: project.agent, pause: pauseFor(project),
+    usual, takes: Object.fromEntries(all.map(({ line, takes }) => [line.key, takes])), agent: project.agent, pause: pauseFor(project), drafts: drafts.facts,
   } : undefined, {
+    drafts: draftsChanged,
     // In the same list a title or a point that it waits for can change, or where the pack of a workflow comes from.
     list: (was, now) => (was.number !== now.number ? "the list, because the Lead sent a new one" : !same(was.checks, now.checks) ? "the checks that test the work" : same(stays(was.tasks), stays(now.tasks)) ? undefined : inTheList(stays(was.tasks), stays(now.tasks))),
     // The owner's own choice.
@@ -500,7 +506,6 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
     agent: () => undefined,
     pause: (was, now) => (used.length ? pauseChanged(was, now) : undefined),
   });
-  const [approved, drafts] = [tasks.filter((line) => line.approves), tasks.filter((line) => !line.approves)];
   // What cannot start says so at its line, and the rest can. The button waits only where nothing is left to start, or for a tool's first answer.
   const stuck = later || !accounts ? undefined : wants.flatMap(({ line, agent, why }) => {
     const held = why !== undefined && (!begins.length || accounts.some((a) => a.id === agent?.accountId && a.asking)) ? why : undefined;
@@ -515,7 +520,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
           return on ? [{ key: line.key, kind: on.kind, ...chosenAccount(on), ...sentAsks(takes) }] : [];
         }),
         ...(begins.some((one) => one.from === "usual") && { usual: was.agent ? { agent: was.agent } : {} }),
-        ...(begins.length > 0 && { ...was.pause, tries }),
+        ...(begins.length > 0 && { ...was.pause, tries }), ...(builds(tasks) && yesTo(was.drafts)),
         ...(tasks.some(chooses) && { optional: tasks.filter(chooses).map((line) => ({ key: line.key, chosen: chosen(line) })) }),
       }, { say: `${count(was.list.tasks.length - was.leaves.length, "task")} created`, shows: paths.read.proposals(list.projectId), sent: draft, focus: "title" })}>{wants.length ? later ? WAYS.later : WAYS.now : left.length ? `Accept ${count(tasks.length, "task")}` : tasks.length === 1 ? "Accept" : `Accept ${every(tasks.length)}`}</Act>
   );
@@ -541,7 +546,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
       {begins.length > 0 && <HowOften tries={tries} set={setTries} runs={begins.reduce((all, { phases }) => all + phases.length + tries, 0)} change={[...new Set(changers)]} each={begins.length > 1} />}
       <p>
         {approved.length > 0 && <>You approve the {approved.length === 1 ? "brief" : "briefs"} of <Titles of={approved} />.</>}
-        {drafts.length > 0 && <> <Titles of={drafts} /> {drafts.length === 1 ? "stays a draft" : "stay drafts"} for later.</>}
+        {unapproved.length > 0 && <> <Titles of={unapproved} /> {unapproved.length === 1 ? "stays a draft" : "stay drafts"} for later.</>}
         {approved.length > 0 && checks.length === 0 && " This project has no checks."}
         {left.length > 0 && <> <Titles of={left} /> {left.length === 1 ? "is" : "are"} left out, and no task is made of {left.length === 1 ? "it" : "them"}.</>}
       </p>
@@ -550,6 +555,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
           {approved.map(({ key, title, untouched }) => untouched && <p key={key}>“<Inert text={title} />”: <Inert text={stillTemplate(untouched)} /></p>)}
         </div>
       )}
+      {builds(tasks) && <OpensDraft of={drafts} busy={change.busy} />}
       <More title="Details">{() => (
         <>
           <Facts rows={[

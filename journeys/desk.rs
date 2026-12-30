@@ -15,10 +15,11 @@ use orchard_core::{
     wait::Step,
 };
 use orchard_store::{
-    Aim, Approve, Asked, Asking, Began, ByItself, Completing, Decide, Dropping, Finished, Handed,
-    Impossible, LetAct, NewPhase, NewProject, NewTask, NewWait, Order, PauseShown, Plan, PlanView,
-    ProjectView, Reach, Report, RestView, RestsAt, Saving, Says, Shown, StartsByItself,
-    StartsShown, Store, Taken, TakingUp, Tap, Tapped, Told, Undoes, Verdict, Wording, Worker,
+    Aim, Approve, Asked, Asking, Began, ByItself, Completing, Decide, DraftRight, Dropping,
+    Finished, Handed, Impossible, LetAct, NewPhase, NewProject, NewTask, NewWait, Order,
+    PauseShown, Plan, PlanView, ProjectView, Reach, Report, RestView, RestsAt, Saving, Says, Shown,
+    StartsByItself, StartsShown, Store, Taken, TakingUp, Tap, Tapped, Told, Undoes, Verdict,
+    Wording, Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -161,16 +162,34 @@ impl Desk {
     }
 
     pub async fn approve(&self, task: &str) -> Result<()> {
+        self.approve_with(task, None).await
+    }
+
+    /// The same with the right to open a draft of its work.
+    pub async fn approve_with(&self, task: &str, drafts: Option<DraftRight<'_>>) -> Result<()> {
+        self.approve_again(task, (1, 0), &[], drafts).await
+    }
+
+    /// This version of the design, on top of the approval that is there and of results that nobody
+    /// decided.
+    pub async fn approve_again(
+        &self,
+        task: &str,
+        (revision, publication): (i64, i64),
+        outdates: &[String],
+        drafts: Option<DraftRight<'_>>,
+    ) -> Result<()> {
         let shown = Approve {
-            revision: 1,
-            newest: 1,
-            publication: 0,
+            revision,
+            newest: revision,
+            publication,
             plan: self.plan(task).await?.version,
             closes: &[],
             stops: &[],
-            outdates: &[],
+            outdates,
             left_out: None,
             starts: None,
+            drafts,
             optional: &[],
             rollouts: &[],
         };
@@ -277,7 +296,7 @@ impl Desk {
     }
 
     pub async fn start(&self, task: &str, position: usize) -> Result<Tapped<Handed>> {
-        self.start_with(task, position, order().publication).await
+        self.start_from(task, position, "base").await
     }
 
     /// The same with a later approval of the design.
@@ -290,6 +309,7 @@ impl Desk {
         self.start_ordered(
             task,
             position,
+            "base",
             Order {
                 publication,
                 ..order()
@@ -308,9 +328,34 @@ impl Desk {
         self.start_ordered(
             task,
             position,
+            "base",
             Order {
                 account,
                 asks,
+                ..order()
+            },
+        )
+        .await
+    }
+
+    pub async fn start_from(
+        &self,
+        task: &str,
+        position: usize,
+        base: &str,
+    ) -> Result<Tapped<Handed>> {
+        let view = self.store.task("home", task).await?.unwrap();
+        let publication = view
+            .summary
+            .publication
+            .as_ref()
+            .map_or(0, |now| now.number);
+        self.start_ordered(
+            task,
+            position,
+            base,
+            Order {
+                publication,
                 ..order()
             },
         )
@@ -321,9 +366,11 @@ impl Desk {
         &self,
         task: &str,
         position: usize,
+        base: &str,
         ordered: Order<'_>,
     ) -> Result<Tapped<Handed>> {
         let phases = self.phases(task).await?;
+        let view = self.store.task("home", task).await?.unwrap();
         let order = Order {
             pause: self.sees(task).await?,
             plan: self.plan(task).await?.version,
@@ -331,15 +378,14 @@ impl Desk {
         };
         let (phase, _, ran, _) = &phases[position];
         if *ran == 0 {
-            let start = self.store.start(tap(), phase, "base", &[], &[], order);
+            let start = self.store.start(tap(), phase, base, &[], &[], order);
             return start.await;
         }
-        let view = self.store.task("home", task).await?.unwrap();
         let view = &view.phases[position];
         let waiting: Vec<_> = view.waiting.iter().map(|message| message.id).collect();
         let shown = Shown {
             generation: *ran,
-            base: "base",
+            base,
             save: view.save.as_ref().map_or(0, |save| save.number),
             set_aside: None,
             earlier: &[],
@@ -424,7 +470,9 @@ impl Desk {
     }
 
     pub async fn decide(&self, store: &Store, tap: Tap<'_>, result: &str) -> Result<Tapped<()>> {
-        Self::decide_at(store, tap, result, "base").await
+        let commit = sqlx::query_scalar("SELECT files FROM results WHERE id=?");
+        let commit: String = commit.bind(result).fetch_one(&self.raw).await?;
+        Self::decide_at(store, tap, result, &commit).await
     }
 
     pub async fn decide_files(

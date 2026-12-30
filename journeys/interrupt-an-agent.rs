@@ -460,6 +460,7 @@ impl Between {
                     stops: &[],
                     outdates: &[],
                     left_out: None,
+                    drafts: None,
                     optional: &[],
                     rollouts: &[],
                     starts: None,
@@ -603,6 +604,7 @@ async fn an_interrupt_ends_with_the_step_that_is_switched_off() -> Result<()> {
             outdates: &[],
             left_out: None,
             starts: None,
+            drafts: None,
             optional: &optional,
             rollouts: &[],
         };

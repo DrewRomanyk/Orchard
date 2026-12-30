@@ -8,6 +8,7 @@ use crate::{
     beforehand::{ByItself, Had, Seen, add, is_as_seen, is_as_shown, keep_agent, told},
     board::{New, settle},
     commands::{Refusal, Tap, Tapped, Touches},
+    draft_rights::{self, DraftRight},
     drafts::{End, end},
     events::HostEvent,
     identities,
@@ -86,6 +87,8 @@ pub struct Approve<'a> {
     pub left_out: Option<&'a str>,
     /// The phases that start by themselves from now on, if the owner says so with the same tap.
     pub starts: Option<ByItself<'a>>,
+    /// The right to open a draft without another tap, if the owner gives it with this one.
+    pub drafts: Option<DraftRight<'a>>,
     /// One for each optional part of the workflow, in any order. This approval holds for exactly these.
     pub optional: &'a [Choice],
     /// The flags that Orchard moves from now on, if the owner says so with the same tap. One for each
@@ -240,6 +243,7 @@ impl Store {
             (&closes, &stops, &outdates),
         )) + &told(shown.starts)
             + &ends(shown.left_out)
+            + &draft_rights::told(shown.drafts)
             + &optional::chosen(shown.optional)
             + &moves(shown.rollouts);
         let mut tx = self.write().await?;
@@ -369,6 +373,9 @@ impl Store {
             if let Err(refusal) = add(&mut tx, tap, task, starts, Had::Workers).await? {
                 return Ok(refusal.into());
             }
+        }
+        if let Some(right) = shown.drafts {
+            draft_rights::give(&mut tx, tap, task, right).await?;
         }
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;

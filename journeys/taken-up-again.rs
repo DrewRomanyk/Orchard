@@ -460,6 +460,7 @@ async fn a_phase_that_was_left_out_starts_no_agent_and_loses_no_news() -> Result
                         outdates: &[],
                         left_out: Some(&left),
                         starts: None,
+                        drafts: None,
                         optional: &[],
                         rollouts: &[],
                     };
@@ -538,6 +539,7 @@ async fn goes_back_with(way: Returns) -> Result<()> {
                     outdates: &[],
                     left_out: None,
                     starts: None,
+                    drafts: None,
                     optional: &[],
                     rollouts: &[],
                 };
@@ -968,6 +970,7 @@ async fn allowing_an_account_lets_no_newer_agent_of_a_named_phase_go_on() -> Res
         outdates: &[],
         left_out: None,
         starts: None,
+        drafts: None,
         optional: &[],
         rollouts: &[],
     };

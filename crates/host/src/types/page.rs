@@ -219,7 +219,7 @@ const WRITTEN: &str = "line";
 
 /// The program of a kind can say any number here. A reading with a larger one is refused, as
 /// `contracts/artifact/answer.schema.json` has it.
-const OUTSIDE: &str = "atLeast atMost is step value was";
+const OUTSIDE: &str = "again atLeast atMost is step value was";
 
 /// The runner and the rule of the pace hold these in one or four bytes, and the store the last one in four.
 const SMALL: &str = "code even left minutes percent";

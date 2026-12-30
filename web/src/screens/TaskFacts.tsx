@@ -14,6 +14,7 @@ import { InWords } from "./Asks.tsx";
 import { leftOut } from "./facts.ts";
 import { FromThread } from "./HandOver.tsx";
 import { useAccounts } from "./Limit.tsx";
+import { MayStillDraft } from "./OpensDraft.tsx";
 import { OWN_LOGINS } from "./Shown.tsx";
 import type { TaskView } from "./Task.tsx";
 import { OthersWait, useOthers, WaitList } from "./Waits.tsx";
@@ -61,6 +62,7 @@ function About({ task, project, accounts }: { task: Task; project: Project | und
         ...row(task.cameFrom, "Thread", () => <FromThread from={task.cameFrom!} />),
         ...row(task.draftedBy, "First written by", () => <><Inert text={task.draftedBy!} />, a connected tool</>),
       ]} />
+      {task.drafts && <MayStillDraft task={task} of={task.drafts} />}
       {phase && <Details phase={phase} view={{ task, project, accounts }} open />}
     </>
   );

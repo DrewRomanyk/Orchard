@@ -689,6 +689,7 @@ impl Visitor {
             outdates: vec![],
             left_out: None,
             starts_itself: by_itself.then_some(first),
+            drafts: None,
             optional: None,
             rollouts: None,
         };
@@ -845,6 +846,7 @@ impl Visitor {
             shown: merge.shown.clone(),
             proposal: None,
             again_of: None,
+            by_itself: None,
             retry_of: None,
         };
         desk.act(owner, artifact, act).await.map(drop)

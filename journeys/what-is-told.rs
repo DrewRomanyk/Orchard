@@ -1800,6 +1800,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
             json!({ "accountId": STAND_IN, "plan": 99, "newest": 99, "startsFrom": "b99" })
         }
         "instead" => json!({ "id": "s99", "tries": 1 }),
+        "drafts" => json!({ "says": "It opens a draft.", "shown": "another" }),
         "more" => {
             json!([{ "questionId": "q99", "version": 1, "publication": 1, "note": "Wait." }])
         }
@@ -2301,6 +2302,20 @@ fn tap_who_may_open(left: &mut Vec<taps::Tap>) {
         (&Value::Null, &Value::Null)
     );
 
+    // The same with the approval of a design, for a draft.
+    let id = project.trim_start_matches("/api/projects/");
+    let task = orchard.draft_task(id, "Chimes", BUILD_A_CHANGE, DESIGN);
+    let may = orchard.get(&format!("/api/tasks/{task}/may-draft"));
+    let mut yes = approval(&orchard.task(&task));
+    yes["drafts"] = json!({ "says": may["says"], "shown": may["shown"] });
+    let said = orchard.tap(&format!("/api/tasks/{task}/approve"), &yes);
+    let said = taps.tap(
+        "POST /api/tasks/:id/end-drafts",
+        &format!("/api/tasks/{task}/end-drafts"),
+        &json!({ "number": said["drafts"]["number"] }),
+    );
+    assert_eq!(said["drafts"], Value::Null);
+
     // After a no the right counts for the task only once the owner lets it.
     let task = orchard.add_task(project.trim_start_matches("/api/projects/"), "Bells");
     orchard.start_phase(&task, "Implement");
@@ -2405,6 +2420,34 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
             "title: own.title, place: own.place ?? \"cafe\",",
         )
     });
+    // It can be a draft too, because the owner's yes after one is a tap of its own.
+    let draft = [
+        (
+            r#""fields": ["#,
+            r#"{ "name": "draft", "title": "Draft", "type": "yes_no" },
+              { "name": "ever", "title": "Ever a draft", "type": "yes_no" },
+              { "name": "again", "title": "Times a draft again", "type": "number" },"#,
+        ),
+        (
+            r#""actions": ["#,
+            r#"{ "name": "ready", "title": "Make it ready", "says": "It is no draft any more.",
+              "input": [], "changes": "It is ready.", "protects": "Nothing.", "sets": ["draft"],
+              "seenByOthers": true, "canBeUndone": true },"#,
+        ),
+        (
+            r#""format": 1,"#,
+            r#""draft": { "field": "draft", "ever": "ever", "again": "again", "ends": "ready" },"#,
+        ),
+    ];
+    for (begins, more) in draft {
+        outside.rewrite("kind.json", |text| {
+            text.replacen(begins, &format!("{begins} {more}"), 1)
+        });
+    }
+    outside.rewrite("main.mjs", |text| {
+        let more = "fields: { draft: own.draft ?? false, ever: own.draft !== undefined, again: 0, ";
+        text.replace("fields: { ", more)
+    });
     outside.switch("other", 1, "Kim");
     let propose = |percent: u32| {
         json!({"artifact": "$artifact", "action": "set_percent", "reading": "$reading",
@@ -2496,6 +2539,17 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     let path = switch::at(&other, "/place");
     let there = json!({"place": "bakery", "byItself": moved["byItself"]});
     taps.tap("POST /api/artifacts/:id/place", &path, &there);
+    for draft in [true, false] {
+        outside.change("other", |switch| switch["draft"] = draft.into());
+        switch::look(&orchard, &other);
+    }
+    let ready = orchard.get(&switch::at(&other, ""));
+    let names = &ready["afterDraft"]["byItself"];
+    assert_eq!(names[0]["action"], "set_percent", "{ready:#}");
+    let path = switch::at(&other, "/after-draft");
+    let yes = json!({"version": ready["version"], "again": ready["afterDraft"]["again"], "byItself": names});
+    let ready = taps.tap("POST /api/artifacts/:id/after-draft", &path, &yes);
+    assert_eq!(ready["afterDraft"], Value::Null, "{ready:#}");
     let path = switch::at(&other, "/seen");
     taps.tap("POST /api/artifacts/:id/seen", &path, &json!({"newest": 0}));
 

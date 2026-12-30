@@ -23,6 +23,7 @@ interface Manifest extends Pick<T.Kind, "version" | "title" | "icon" | "descript
   name: string; place?: T.KindPlace; parts?: T.KindParts; command: string[]; token?: string[]; contains?: boolean; moments?: string[]; creates?: Pick<T.KindAction, "title" | "says" | "changes" | "risk" | "seenByOthers" | "canBeUndone"> & { input: Pick<T.KindInput, "name" | "title" | "type">[] };
   fields: (Pick<T.KindField, "name" | "title" | "type"> & { values?: string[]; valueTitles?: Record<string, string>; tones?: Record<string, T.Tone> })[];
   steps?: Step[];
+  draft?: { field: string; ever: string; again: string; ends: string };
   entries?: T.KindEntry[];
   events: T.KindEvent[];
   actions?: (Omit<T.KindAction, "input" | "suggests" | "always" | "possibleIf" | "canAsk" | "later" | keyof typeof PLAIN> & { canAsk?: boolean; choices?: T.KindChoice[]; later?: { minutes?: number }; input: (Omit<T.KindInput, "values" | "valueTitles" | "optional" | "entries"> & { values?: string[]; valueTitles?: Record<string, string>; optional?: boolean; entries?: string[] })[]; suggests?: T.Condition[]; always?: T.Condition[]; possibleIf?: T.Condition[]; sets?: string[] })[];
@@ -41,13 +42,13 @@ const withCreate = (kind: T.Kind): T.Kind => (kind.creates ? { ...kind, actions:
 
 /** One of the kinds that come with Orchard, from its own file. */
 function own(name: string): T.Kind {
-  const { version, title, icon, description, reaches, finds, fields, entries = [], events, actions = [], command, token, moments = [], place, parts, creates, contains, name: id } = manifest(name);
+  const { version, title, icon, description, reaches, finds, fields, entries = [], events, actions = [], command, token, moments = [], place, parts, creates, contains, draft, name: id } = manifest(name);
   return {
     id, version, title, description, reaches, own: true, uses: [], folder: `/Users/you/orchard/kinds/${name}`, command: command.join(" "), shown: `files-of-${name}`, hasPanel: `orchard/${name}` in PANELS, changed: [], people: [], everyone: false, contains: contains === true,
     agreedAt: at(6000), yesAt: at(6000), moments, creates: creates !== undefined, finds: finds.map(({ says, example, starts }) => ({ says, example, starts })), entries, settings: [], ...(place && { place }), ...(parts && { parts }), ...(icon !== undefined && { icon }), ...(token && { token: token.join(" ") }),
     fields: fields.map(({ name: field, title: called, type, values = [], valueTitles = {} }) => ({ name: field, title: called, type, values, valueTitles, closed: type !== "text" && type !== "link" })),
     events: events.map(({ name: event, says, suggests }) => ({ name: event, says, suggests })),
-    actions: actions.map(({ input, suggests = [], always = [], possibleIf = [], sets: _, canAsk = false, choices = [], later, ...rest }) => ({ ...PLAIN, ...rest, choices, ...(later && { later: { minutes: later.minutes ?? 60 } }), shown: `files-of-${name}`, canAsk, suggests, always, possibleIf, input: input.map(({ values = [], valueTitles = {}, optional = false, entries: sorts = [], ...one }) => ({ ...one, values, valueTitles, optional, entries: entries.filter((sort) => sorts.includes(sort.name)).map((sort) => sort.title) })) })),
+    actions: actions.map(({ input, suggests = [], always = [], possibleIf = [], sets: _, canAsk = false, choices = [], later, ...rest }) => ({ ...PLAIN, ...rest, ...(draft?.ends === rest.name && { onlyYou: true }), choices, ...(later && { later: { minutes: later.minutes ?? 60 } }), shown: `files-of-${name}`, canAsk, suggests, always, possibleIf, input: input.map(({ values = [], valueTitles = {}, optional = false, entries: sorts = [], ...one }) => ({ ...one, values, valueTitles, optional, entries: entries.filter((sort) => sorts.includes(sort.name)).map((sort) => sort.title) })) })),
   };
 }
 
@@ -71,19 +72,26 @@ function stepsOf({ kindId, fields, reading }: Pick<T.ArtifactSummary, "kindId" |
   return steps.map((step) => ({ title: step.title, reached: over || is(step), ...(step.shows !== undefined && { shows: step.shows }) }));
 }
 
+/** How a kind says that one of its artifacts is a draft, and which action ends that. */
+const DRAFTS = Object.fromEntries(OWN.map((name) => [manifest(name).name, manifest(name).draft]));
+
 const TONES = Object.fromEntries(OWN.map((name) => [manifest(name).name, Object.fromEntries(manifest(name).fields.map((field) => [field.name, field.tones ?? {}]))]));
 
 /** The fields of a reading, in the order and with the words of its kind. */
 const reading = (kindId: string, values: Record<string, string | number | boolean | undefined>): T.ArtifactField[] =>
   [...kinds(), own("deployment")].find(({ id }) => id === kindId)!.fields.map(({ name, title, type, valueTitles }) => {
-    const value = values[name];
+    const draft = DRAFTS[kindId];
+    const value = values[name] ?? (name === draft?.ever ? values[draft.field] : name === draft?.again ? 0 : undefined);
     const valueTitle = valueTitles[String(value)];
     const tone = TONES[kindId]?.[name]?.[String(value)];
     return { name, title, type, ...(value !== undefined && { value }), ...(valueTitle !== undefined && { valueTitle }), ...(tone && { tone }) };
   });
 
-type Kept = Omit<T.Artifact, "kindFields" | "rulesRest" | "rules" | "can" | "panel" | "asks" | "steps" | "unseen"> & {
+type Kept = Omit<T.Artifact, "kindFields" | "rulesRest" | "rules" | "can" | "panel" | "asks" | "steps" | "unseen" | "afterDraft"> & {
   seen: number;
+  /** It was a draft once, and `yes` is the version that the owner said yes to after that. */
+  wasDraft?: boolean;
+  yes?: string;
   /** News up to this one waits for nobody. To see news settles nothing, so this stays. */
   over: number;
 };
@@ -180,6 +188,12 @@ const PANELS: Record<string, string> = { [PULL]: "../../kinds/pull-request/panel
 
 const needs = ({ state, request }: T.ArtifactAction): boolean => state === "asks" || state === "unsure" || (state === "asked" && request !== undefined && requestNeedsYou(request));
 
+const ONLY_YOU = "Only you can do this now, because your rules act there from then on.";
+const RESTS = {
+  still: "It is a draft, and nothing happens at a draft by itself.",
+  unapproved: "It was a draft, or can have been one. It acts here only after your yes to exactly what is there now.",
+};
+
 type Refuse = (error: T.Refusal["error"], message: string) => Error;
 
 export class Artifacts {
@@ -265,7 +279,7 @@ export class Artifacts {
   }
 
   #summary(one: Kept): T.ArtifactSummary {
-    const { entries: _, more: _m, news, actions, data: _d, beganAgainAt: _b, over: _o, seen, ...rest } = one;
+    const { entries: _, more: _m, news, actions, data: _d, beganAgainAt: _b, over: _o, wasDraft: _w, yes: _y, seen, ...rest } = one;
     return { ...rest, steps: stepsOf(one), asks: actions.filter(needs).length, unseen: news.filter(({ id, actionId }) => actionId === undefined && id > seen).length };
   }
 
@@ -307,16 +321,37 @@ export class Artifacts {
     }
   }
 
+  /** Whether no rule acts there: it is a draft, or it was one and the owner did not say yes to what is there. */
+  #drafted(one: Kept): "still" | "unapproved" | undefined {
+    const field = DRAFTS[one.kindId]?.field;
+    if (one.fields.some(({ name, value }) => name === field && value === true)) return "still";
+    return one.wasDraft && one.yes !== one.version ? "unapproved" : undefined;
+  }
+
+  /** How often it became a draft again. */
+  #again = (one: Kept): number => Number(one.fields.find(({ name }) => name === DRAFTS[one.kindId]?.again)?.value ?? 0);
+
+  rests = (id: string): boolean => this.#drafted(this.get(id)) !== undefined;
+
+  /** What can happen there without another tap once the owner says yes to it, for every task that it belongs to. */
+  #thenAfterDraft(one: Kept): T.ActsThen[] {
+    const kind = this.kind(one.kindId);
+    const all = one.links.filter(({ confirmed }) => confirmed).flatMap(({ taskId }) => (["by_itself", "lead", "worker"] as const).flatMap((whose) => this.#then(taskId, kind, this.#places(kind, one), one, undefined, whose).map(act => whose === "by_itself" ? act : { ...act, who: whose })));
+    return all.filter(({ action, shown, who }, at) => all.findIndex((each) => each.action === action && each.shown === shown && each.who === who) === at);
+  }
+
   shown(id: string): T.Artifact {
     const one = this.get(id);
     const { kind, actions, fields, who } = this.#here(one);
     const task = one.links[0]?.taskId;
     const project = task === undefined ? undefined : this.#projectOf(task);
+    const drafted = this.#drafted(one);
     const rules = project === undefined ? [] : actions.flatMap((action): T.RuleHere[] => {
       const { name } = action;
       const found = counting(this.rules(project).rules, { action: name, kindId: kind.id, artifactId: id, taskId: task });
       const wide = one.placeBefore === undefined ? who.get(name) : undefined;
-      const rule = (found && { ...found.rule, ...(action.unsure !== undefined && { rests: action.unsure }) }) ?? (wide && { ...wide, number: 0, rests: undefined, conditions: [...action.always, ...wide.conditions], says: ruleSaid({ fields }, action, { ...wide, conditions: [...action.always, ...wide.conditions] }, one.place) });
+      const waits = found?.rule.who === "owner" ? undefined : action.onlyYou ? ONLY_YOU : drafted && RESTS[drafted];
+      const rule = (found && { ...found.rule, ...(action.unsure !== undefined && { rests: action.unsure }), ...(waits !== undefined && { rests: waits }) }) ?? (wide && { ...wide, number: 0, rests: waits, conditions: [...action.always, ...wide.conditions], says: ruleSaid({ fields }, action, { ...wide, conditions: [...action.always, ...wide.conditions] }, one.place) });
       if (!rule) return [];
       return [{ projectId: project, number: rule.number, action: name, who: rule.who, says: rule.says, ...(!found && { from: action.from.who! }), ...(rule.rests !== undefined && { rests: rule.rests }), conditions: rule.conditions.map((each) => {
         const now = one.state === "known" ? holds(one.fields, each) : undefined;
@@ -328,17 +363,18 @@ export class Artifacts {
         return { title, needs: conditionSaid(fields, each).slice(`“${title}” is `.length), ...(value !== undefined && { is: within(of, value) }) };
       }) }];
     });
-    const { seen: _, over: __, ...rest } = one;
+    const { seen: _, over: __, wasDraft: _w, yes: _y, ...rest } = one;
     const { asks, steps, unseen } = this.#summary(one);
     const panel = kind.hasPanel && kind.agreedAt !== undefined && this.#panelOf(kind.id) !== undefined;
     let address = [...this.#panels].find(([, of]) => of === id)?.[0];
     if (panel && address === undefined) this.#panels.set((address = `/panels/${randomUUID()}`), id);
     const links = one.links.map((link) => {
-      const byItself = link.confirmed ? [] : this.#then(link.taskId, kind, this.#places(kind, one), one);
+      const byItself = link.confirmed || drafted ? [] : this.#then(link.taskId, kind, this.#places(kind, one), one);
       return byItself.length ? { ...link, byItself } : link;
     });
     const byItself = this.#thenThere(one);
-    return { ...rest, links, ...(byItself.length && { byItself }), rulesRest: this.resting.filter(({ taskId }) => links.some((link) => link.taskId === taskId)), asks, steps, unseen, rules, can: actions, kindFields: fields, fields: rest.fields.map((field) => ({ ...field, title: fields.find((of) => of.name === field.name)?.title ?? field.title })), ...(panel && { panel: { address: address!, version: kind.shown } }) };
+    const waits = drafted === "still" || (drafted === "unapproved" && rules.some(({ who }) => who !== "owner"));
+    return { ...rest, links, ...(byItself.length && { byItself }), ...(waits && { afterDraft: { still: drafted === "still", again: this.#again(one), byItself: this.#thenAfterDraft(one) } }), rulesRest: this.resting.filter(({ taskId }) => links.some((link) => link.taskId === taskId)), asks, steps, unseen, rules, can: actions, kindFields: fields, fields: rest.fields.map((field) => ({ ...field, title: fields.find((of) => of.name === field.name)?.title ?? field.title })), ...(panel && { panel: { address: address!, version: kind.shown } }) };
   }
 
   #panelOf = (kind: string): string | undefined => this.files.get(kind) ?? (PANELS[kind] === undefined ? undefined : file(PANELS[kind]));
@@ -378,6 +414,7 @@ export class Artifacts {
   would(taskId: string, kindId: string, theirs: string, place?: string): T.WouldAct {
     const kind = this.kind(kindId);
     const there = this.#known({ kindId, theirs });
+    if (there && this.#drafted(there)) return { byItself: [], lead: [], worker: [] };
     const places = this.#places(kind, there, place);
     return {
       byItself: this.#then(taskId, kind, places, there, undefined, "by_itself"),
@@ -395,7 +432,7 @@ export class Artifacts {
 
   /** What can happen by itself once the owner says that it is right where it is now. */
   #thenThere(one: Kept): T.ActsThen[] {
-    if (one.placeBefore === undefined || one.place === undefined) return [];
+    if (one.placeBefore === undefined || one.place === undefined || this.#drafted(one)) return [];
     const kind = this.kind(one.kindId);
     const all = one.links.filter(({ confirmed }) => confirmed).flatMap(({ taskId }) => this.#then(taskId, kind, [differentAt(kind, kind.override?.text, one.place)], one));
     return all.filter(({ action, shown }, at) => all.findIndex((each) => each.action === action && each.shown === shown) === at);
@@ -405,7 +442,7 @@ export class Artifacts {
     const { rules } = this.rules(project);
     const acts = all.flatMap(({ actions, who }) => actions.filter(({ name }) => {
       const rule = counting(rules, { action: name, kindId, artifactId: there?.id ?? "", taskId })?.rule ?? who.get(name);
-      if (!rule || rule.who !== wanted) return false;
+      if (!rule || rule.who !== wanted || name === DRAFTS[kindId]?.ends) return false;
       return !("rests" in rule) || rule.rests === undefined || rule.rests === "The project is paused.";
     }));
     const found = new Map(acts.map(({ name, title, shown }) => [`${name} ${shown}`, { action: name, title, shown }]));
@@ -462,11 +499,11 @@ export class Artifacts {
   }
 
   /** What Orchard opened stands at its task, and is confirmed only if the owner's tap named its kind. */
-  opened(taskId: string, { repository, number, address, branch, base, draft, title }: T.SentPullRequest, confirmed: boolean): string {
+  opened(taskId: string, { repository, number, address, branch, base, draft, title, commit }: T.SentPullRequest, confirmed: boolean): string {
     const id = this.#link({ requestId: randomUUID(), kindId: PULL, theirs: `${repository}#${number}`, taskId, role: "The pull request of this work", wants: [] });
     const one = this.get(id);
     const now: Record<string, string | number | boolean> = { state: "open", draft, checks: "waiting", number: number!, repository, base, head: branch };
-    Object.assign(one, { title, link: address, reading: 1, fields: reading(PULL, now) });
+    Object.assign(one, { title, link: address, version: commit, reading: 1, fields: reading(PULL, now), wasDraft: draft });
     one.links.at(-1)!.confirmed = confirmed;
     this.changed(one);
     return id;
@@ -476,6 +513,7 @@ export class Artifacts {
   happens(id: string, event: string, fields: Record<string, string | number | boolean> = {}, more: { entry?: T.ArtifactEntry; data?: object; version?: string } = {}): void {
     const one = this.get(id);
     const says = this.kind(one.kindId).events.find(({ name }) => name === event)?.says ?? event;
+    const again = this.#again(one);
     one.fields = one.fields.map(({ tone, ...field }) => {
       const value = fields[field.name];
       if (value === undefined) return { ...field, ...(tone && { tone }) };
@@ -484,7 +522,12 @@ export class Artifacts {
     });
     if (more.entry) one.entries.unshift(more.entry);
     if (more.data) one.data = JSON.stringify({ ...JSON.parse(one.data) as object, ...more.data });
-    if (more.version) one.version = more.version;
+    if (more.version && more.version !== one.version) {
+      one.version = more.version;
+      delete one.yes;
+    }
+    if (this.#again(one) > again) delete one.yes;
+    if (this.#drafted(one) === "still") one.wasDraft = true;
     one.reading += 1;
     one.readAt = at(0);
     one.news.unshift({ id: Math.max(0, one.seen, ...one.news.map((each) => each.id)) + 1, event, says, at: at(0), reading: one.reading, ...(more.entry && { entry: more.entry }) });
@@ -564,6 +607,9 @@ export class Artifacts {
         data.conversations.find(({ comments }) => comments.includes(String(get("comment"))))?.comments.push(id);
         one.data = JSON.stringify(data);
         done.says = "It stands there now.";
+      } else if (runs === DRAFTS[one.kindId]?.ends) {
+        one.fields = one.fields.map((field) => (field.name === DRAFTS[one.kindId]!.field ? { ...field, value: false } : field));
+        done.says = "It is no draft any more.";
       } else done.says ||= action.changes;
       one.reading += 1;
     }
@@ -651,6 +697,7 @@ export class Artifacts {
         const there = [...this.all.values()].find((each) => each.id === artifactId || (artifactId === undefined && each.kindId === kindId));
         const { actions, fields } = there ? this.#here(there) : differentAt(this.kind(kindId), this.kind(kindId).override?.text);
         const action = this.#found(actions.find((each) => each.name === name));
+        if (who !== undefined && who !== "owner" && action.onlyYou) throw this.#refuse("blocked", `“${action.title}” is always your own tap, because your rules act there from then on.`);
         if (action.shown !== shown) throw this.#refuse("outdated", "The files of its kind changed since the page showed them.");
         const next = rules.filter((rule) => !mine(rule));
         const scope: Scope = artifactId !== undefined ? "one" : taskId !== undefined ? "task" : "project";
@@ -695,7 +742,7 @@ export class Artifacts {
     }
     const one = this.get(id);
     if (part === "act") {
-      const { action, input, version, shown, proposal } = body as T.ActOnArtifact;
+      const { action, input, version, shown, proposal, byItself } = body as T.ActOnArtifact;
       const { kind: of, actions } = this.#here(one);
       const its = this.#found(actions.find(({ name }) => name === action));
       if (version !== (one.version ?? "")) throw this.#refuse("outdated", "It has changed outside since you read this. Look at it again.");
@@ -704,6 +751,11 @@ export class Artifacts {
       if (no) throw this.#refuse("invalid", no);
       const draft = proposal === undefined ? undefined : one.actions.find((each) => each.id === proposal);
       if (proposal !== undefined && draft?.state !== "asks") throw this.#refuse("outdated", "This draft was answered already.");
+      if (its.onlyYou) {
+        this.read(byItself, this.#thenAfterDraft(one));
+        one.wasDraft = true;
+        one.yes = one.version ?? "";
+      }
       if (draft) one.actions = one.actions.filter((each) => each !== draft);
       const done = this.#does(one, action, input, draft?.by ?? "owner", { decidedBy: this.owner, ...(draft?.why !== undefined && { why: draft.why }) });
       // What the owner did can be what a rule waited for.
@@ -712,6 +764,13 @@ export class Artifacts {
     }
     if (part === "seen") one.seen = Math.max(one.seen, (body as T.SeeNews).newest);
     else if (part === "look") one.readAt = at(0);
+    else if (part === "after-draft") {
+      const { version, again, byItself } = body as T.YesAfterDraft;
+      if (version !== (one.version ?? "") || again !== this.#again(one) || this.#drafted(one) !== "unapproved") throw this.#refuse("outdated", "It has changed since the page showed it.");
+      this.read(byItself, this.#thenAfterDraft(one));
+      one.yes = version;
+      this.#fire(one);
+    }
     else if (part === "place") {
       if ((body as T.ConfirmPlace).place !== one.place) throw this.#refuse("outdated", "It is somewhere else again since the page showed it.");
       this.read((body as T.ConfirmPlace).byItself, this.#thenThere(one));

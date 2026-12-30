@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
     artifact::{
-        Choice, Contained, Event, Field, GAP, GONE, How, Known, Look, News, OF_CHANGES, Value,
-        Values,
+        Choice, Contained, DraftKept, DraftOf, Event, Field, GAP, GONE, How, Known, Look, News,
+        OF_CHANGES, Value, Values,
     },
     delivery::NEWS,
     effective::Where,
@@ -21,6 +21,7 @@ use crate::{
     artifact_links::{self, Link, LinkView, UNREADABLE},
     came_back,
     contained::{self, STILL_WANTED},
+    drafted::{HAS_YES, ReadAs, keep_drafted, kept_of},
     overrides::BY_ITSELF,
     requests_outside::{self, AskedNews, ComesLater, parts_json},
     values::{from_json, json},
@@ -40,6 +41,7 @@ pub struct OfKind {
     pub digest: String,
     pub fields: Vec<Field>,
     pub events: Vec<OfEvent>,
+    pub draft: Option<DraftOf>,
     /// The fields that each action of the kind says it changes itself.
     pub sets: BTreeMap<String, Vec<String>>,
     /// What anybody can do, by the name that the owner and agents know. Nothing else goes by a rule.
@@ -71,6 +73,11 @@ pub struct CanAct {
 impl OfKind {
     pub(crate) fn later(&self, action: &str) -> Option<&ComesLater> {
         self.acts.get(action)?.later.as_ref()
+    }
+
+    /// Whether this action of the kind ends a draft, so only the owner's own tap does it.
+    pub(crate) fn ends_draft(&self, runs: &str) -> bool {
+        (self.draft.as_ref()).is_some_and(|draft| draft.ends == runs)
     }
 }
 
@@ -148,6 +155,8 @@ pub struct ArtifactView {
     /// Whether it contains the changes of the tasks that it is linked to. `None` if its kind cannot tell. If the
     /// last look could not read it, nobody can tell.
     pub contains: Option<Vec<Contained>>,
+    /// What Orchard keeps about whether it is or was a draft.
+    pub draft: DraftKept,
     /// Actions that wait for the owner.
     pub asks: i64,
     pub links: Vec<LinkView>,
@@ -577,6 +586,16 @@ async fn keep_reading(
     .execute(&mut *tx)
     .await?;
     came_back::looked(tx, space, id, !same).await?;
+    let read = ReadAs {
+        kind,
+        theirs: (&before.kind, row.try_get("theirs")?),
+        before: &before.known,
+        now: &reading.fields,
+        versions: (&before.version, &reading.version),
+        links: (row.try_get("link")?, look.link.as_deref()),
+        first,
+    };
+    keep_drafted(tx, (space, id), read).await?;
     requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;
     settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let own = new_actions(tx, space, id, kind).await?;
@@ -832,16 +851,13 @@ async fn views(
     space: &str,
     id: Option<&str>,
 ) -> Result<Vec<ArtifactView>> {
-    let rows = sqlx::query(concat!(
+    let rows = sqlx::query(&format!(
         "SELECT a.*, (SELECT count(*) FROM artifact_news n WHERE n.space=a.space
             AND n.artifact=a.id AND n.seq>a.seen AND n.action IS NULL) AS unseen,
             (SELECT count(*) FROM actions_for_owner o JOIN artifact_actions x ON x.space=o.space AND x.id=o.id
-                WHERE o.space=a.space AND o.artifact=a.id AND NOT ",
-        crate::artifact_actions::asked_twice!(),
-        ")
-            AS asks
+                WHERE o.space=a.space AND o.artifact=a.id AND NOT {}) AS asks, {HAS_YES}
         FROM artifacts a WHERE a.space=?1 AND (?2 IS NULL OR a.id=?2)
-        ORDER BY a.changed_at DESC, a.id"
+        ORDER BY a.changed_at DESC, a.id", crate::artifact_actions::asked_twice!()
     ))
     .bind(space)
     .bind(id)
@@ -880,6 +896,7 @@ async fn views(
             began_again: row.try_get("began_again")?,
             unseen: row.try_get("unseen")?,
             asks: row.try_get("asks")?,
+            draft: kept_of(row)?,
             place: place_of(row)?,
         })
     };

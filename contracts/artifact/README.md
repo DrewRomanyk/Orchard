@@ -33,6 +33,7 @@ switch-file/
 | `creates` | Optional. It can open a new one, see [Create](#create). |
 | `parts` | Optional: `{"title":"Check","outcomes":{"failure":"failed","timed_out":"ran out of time"}}`. The kind can follow a [named part](#the-parts-of-a-reading), such as one automatic check. `outcomes` are its words for how a part can end, 32 at most. |
 | `contains` | Optional, `true`. The kind can say whether one [contains a change](#whether-it-contains-a-change) that was made elsewhere, such as whether what runs somewhere has a merge in it. |
+| `draft` | Optional: `{"field":"draft","ever":"was_draft","again":"drafts_again","ends":"make_ready"}`. One of these can be [a draft](#drafts). `field` is a `yes_no` that is true for a draft, `ever` one that is true for everything that was a draft at any time, `again` a `number` that says how often it was made one again, and `ends` the action that makes it none any more. |
 | `measures` | Optional, `true`. Each one is a number that its source kept, and the kind can say [how it was over a time](#a-number-over-a-time). |
 | `share` | Optional. How the kind gives something [to a share of the people](#a-share-of-the-people), and to nobody. |
 | `moments` | Which [moments](#moments) of a task the program wants to hear |
@@ -171,6 +172,16 @@ An entry that is about an older version than the present one does not end a wait
 - A step is **reached** once every condition of one of its lists holds. The conditions are those of a [rule](#who-may-trigger-it), so they are about closed fields. What nobody knows is not reached.
 - Each step stands for itself, and an earlier one can still be open. **Once the last one is reached, all are:** nobody waits for the checks of what is merged.
 - `shows` names a field whose value stands with the step.
+
+## Drafts
+
+**No rule of the owner acts at a draft,** whoever opened it. With `draft` the artifact type says how Orchard can tell.
+
+- **Say all three in each reading: what it is, whether it ever was one, and how often it became one again.** Take the last two from the history that the place itself keeps, and ask for the count of the whole. If you see only a part of a list, or do not know, say `null`. Never say 0 or `false` for what you do not know.
+- **What is missing counts as unknown, and no rule acts then either.** The same goes for a number that is smaller than one that was read before, and for a number without `ever`.
+- Once it is no draft any more, rules act there only after the owner's yes to exactly that version. If it becomes a draft again, that yes is over. Orchard also remembers drafts itself, but only as a second line. The action in `ends` is such a yes if the owner taps it, and it names what will happen by itself from then on. If somebody else ends the draft, or the version is another one later, the owner says yes on the page.
+- So no rule can do what `ends` names, and nobody but the owner does it. It has the field in its [`sets`](#actions). An artifact type with `draft` cannot have [`share`](#a-share-of-the-people), because a schedule moves that by itself.
+- **At the address of a pull request, an artifact type without `draft` lets no rule act at all.** Nobody could say there whether it is a draft. The owner can still do everything by a tap.
 
 ## Whether it contains a change
 

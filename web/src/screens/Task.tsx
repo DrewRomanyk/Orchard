@@ -173,6 +173,8 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   const asks = at !== "design" && hasBar(question, task);
   const waits = typeof at === "string" ? at === "ok" : phase?.status === "result";
   const bar = !dropped && !asks && waits && phase?.result && !phase.result.decision ? phase : undefined;
+  // Nothing else has the bar at the bottom.
+  const free = !bar && !asks && at !== "design";
   const covers = coversIn(panel, task, bar);
   const parts = {
     design: { to: address({ show: "design" }), lead: toDesign },
@@ -191,14 +193,14 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
               <Place id="task" />
               {dropped && <Dropped task={task} />}
               <PausedTask task={task} project={project} accounts={accounts} />
-              <AsksThere task={task} free={!bar && !asks && at !== "design"} artifacts={artifacts} />
+              <AsksThere task={task} free={free} artifacts={artifacts} />
               <Asked view={view} at={at} phase={phase} named={question} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />
               {!task.review && (
                 <Part id={DESIGN} title="Brief" folds={{ open: design.open, set: unfold }} says={!publication ? `r${latest.number}, not approved yet` : edit ? `r${latest.number} waits for your yes, r${publication.revision} counts` : <>r{publication.revision}, approved by you <When at={publication.at} /></>}>
                   <DesignView view={view} reading={{ revision: rev, shown, read, canSwitch }} exact={exact} bar={at === "design"} />
                 </Part>
               )}
-              <Changes view={view} artifacts={artifacts} bar={bar} merges={!dropped && at === "merged"} named={named} asked={typeof at === "string" && at !== "design" && at !== "ok" ? undefined : phase} />
+              <Changes view={view} artifacts={artifacts} bar={bar} merges={!dropped && at === "merged"} free={free} named={named} asked={typeof at === "string" && at !== "design" && at !== "ok" ? undefined : phase} />
               {hasRollout(task) && <Rollout task={task} artifacts={artifacts} />}
               <ArtifactsPart task={task} {...artifacts} />
             </Covered>

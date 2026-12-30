@@ -24,32 +24,6 @@ fn wish(title: &str) -> Value {
         {"name": "text", "value": TEXT}, {"name": "draft", "value": "false"}]})
 }
 
-/// The worker changes a file with these steps, asks for a pull request twice and hands in.
-fn works(desk: &Desk, steps: &str, wish: Option<&Value>) {
-    let asks = wish.map(|wish| format!("call create_artifact {wish}\n").repeat(2));
-    let script = format!(
-        "call take_messages {{}}\nappend notes.txt x\n{steps}{}call finish_phase {{\"summary\": \
-         \"Secret words of the worker\", \"gaps\": [\"A gap\"], \"handled\": \"$ids\"}}\nfinish\n",
-        asks.unwrap_or_default()
-    );
-    desk.place.script("implement", &script);
-}
-
-/// A project whose only check runs this.
-fn project(orchard: &Orchard, desk: &Desk, check: &[&str]) -> String {
-    let checks = match check {
-        [] => json!([]),
-        check => json!([{ "name": "Rings", "command": check }]),
-    };
-    let project = orchard.add_project_with(&desk.place, &checks);
-    let at = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
-    let path = format!("/api/projects/{project}/upstream");
-    orchard.tap(&path, &json!({ "upstream": at }));
-    project
-}
-
-const PASSES: &[&str] = &["test", "-f", "notes.txt"];
-
 fn begun(points: Option<&str>) -> (Desk, Orchard, String) {
     let desk = Desk::new();
     follows_its_branch(&desk.there, &desk.github);
@@ -96,12 +70,6 @@ fn asks(orchard: &Orchard) -> Vec<Value> {
     let items = inbox["items"].as_array().unwrap().iter();
     let items = items.filter(|one| one["kind"] == "wish" && one["section"] == "needs_you");
     items.cloned().collect()
-}
-
-fn nothing_left(desk: &Desk) {
-    assert_eq!(desk.branches(), 0);
-    assert_eq!(desk.asked("create"), [Value::Null; 0]);
-    assert_eq!(desk.by_gh(), 0);
 }
 
 /// It was asked about for sure, because the page of the task says why it waits.
@@ -261,7 +229,7 @@ fn with_the_right_it_opens_once_and_the_commit_has_no_word_of_an_agent() {
     for words in [true, false] {
         let (desk, orchard, project) = begun(None);
         merges_by_itself(&orchard, &project);
-        let now = allow(&orchard, &project, ("worker", true, words));
+        let now = allow(&orchard, &project, ("worker", false, words));
         let says = text(&now["now"]["says"]);
         for part in [
             "If the worker of a task asks for it",
@@ -276,7 +244,7 @@ fn with_the_right_it_opens_once_and_the_commit_has_no_word_of_an_agent() {
         accept_all(&orchard, &task);
         let sent = desk.is_there_once(&orchard, &task);
         assert_eq!(sent["allowedBy"], says);
-        assert_eq!(sent["draft"], true, "the owner said that");
+        assert_eq!(sent["draft"], false, "the owner said that");
         let asked = desk.asked("create");
         assert_eq!(asked.len(), 1);
         let input = &asked[0]["input"];
@@ -1258,30 +1226,6 @@ fn data_from_right_before_goes_on_and_nothing_of_it_opens_by_itself() {
     assert!(fs::metadata(desk.place.data()).is_ok());
 }
 
-fn wish_tap(task: &str, what: &str) -> String {
-    format!("/api/tasks/{task}/wish/{what}")
-}
-
-/// Nothing of it happens, however long somebody waits. A right that acts does so at once.
-fn stays_so(orchard: &Orchard, desk: &Desk, task: &str) {
-    std::thread::sleep(std::time::Duration::from_millis(1500));
-    assert_eq!(desk.asked("create"), [Value::Null; 0]);
-    let sent = orchard.task(task)["pullRequest"]["state"].clone();
-    assert!([Value::Null, json!("half")].contains(&sent), "{sent}");
-}
-
-fn pause(orchard: &Orchard, project: &str) {
-    let path = format!("/api/projects/{project}/pause");
-    let newest = orchard.get(&path)["newest"].clone();
-    orchard.tap(&path, &json!({ "newest": newest }));
-}
-
-fn go_on(orchard: &Orchard, project: &str) {
-    let newest = orchard.get(&format!("/api/projects/{project}/pause"))["newest"].clone();
-    let on = json!({ "pause": newest, "starts": [] });
-    orchard.tap(&format!("/api/projects/{project}/go-on"), &on);
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Decides {
     No,
@@ -1485,7 +1429,7 @@ fn held_by_right(point: &str) -> (Desk, Orchard, String, Hold) {
     let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, point);
     agree(&orchard);
     let project = project(&orchard, &desk, PASSES);
-    allow(&orchard, &project, ("by_itself", true, false));
+    allow(&orchard, &project, ("by_itself", false, false));
     (desk, orchard, project, hold)
 }
 
@@ -1805,11 +1749,6 @@ fn putting_away_what_is_out_of_date_decides_nothing() {
     orchard.accept(&task, "Implement", true);
     orchard.accept_all(&task);
     desk.is_there_once(&orchard, &task);
-}
-
-fn signs_in(desk: &Desk, login: &str, id: i64) {
-    let one = json!({ "login": login, "id": id });
-    fs::write(desk.github.join("account"), one.to_string()).unwrap();
 }
 
 #[test]
@@ -2150,7 +2089,7 @@ fn the_same_title_is_not_the_same_action_for_a_right_to_open() {
             "conditions": [{"field": "state", "is": "open"}]}}});
         differs(&orchard, json!({}), json!({ HERE: { "actions": thank } }));
     };
-    let choice = ("worker", true, false);
+    let choice = ("worker", false, false);
     change("Thanks");
     let before = right(&orchard, &project, choice);
     assert!(text(&before["says"]).contains("Say thanks"));
@@ -2196,7 +2135,7 @@ fn what_a_right_began_with_data_53_goes_on_once() {
 fn a_title_from_data_45_cannot_let_a_different_action_happen() {
     let (desk, orchard, project) = begun(None);
     merges_by_itself(&orchard, &project);
-    let right = allow(&orchard, &project, ("worker", true, false));
+    let right = allow(&orchard, &project, ("worker", false, false));
     assert_eq!(right["now"]["rests"], Value::Null);
     orchard.stop();
     desk.place.rows("UPDATE action_rules SET binds=json_set(json_remove(binds, '$.actions'), '$.by_itself', json_array('Merge')) WHERE binds IS NOT NULL");

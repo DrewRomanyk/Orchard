@@ -148,6 +148,7 @@ impl Trial {
             outdates: &[],
             left_out: None,
             starts: None,
+            drafts: None,
             optional: &[],
             rollouts: &[],
         };
@@ -167,6 +168,7 @@ impl Trial {
             outdates: &[waits.into()],
             left_out: None,
             starts: None,
+            drafts: None,
             optional: &[],
             rollouts: &[],
         };

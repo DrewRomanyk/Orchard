@@ -30,6 +30,7 @@ use super::{
     fault,
     first::{StartedBy, told},
     found, interrupts, lists, lock,
+    may_create::Drafts,
     merges::Attempt,
     newer::Together,
     nothing_here, optional, places, plans,
@@ -537,6 +538,16 @@ impl Orchard {
                 ..becomes
             });
         }
+        if let (Some(sent), Some(one)) = (&mut shown.pull_request, &view.sending) {
+            sent.before_yes = one.of_design && !show::is_whole(&view, &one.what.result);
+        }
+        let drafts = self.store.draft_right(SPACE, &view.summary.id).await?;
+        shown.drafts = drafts.map(|one| AllowsDrafts {
+            number: one.number,
+            says: one.says,
+            by: one.by,
+            at: show::moment(one.at),
+        });
         shown.wish = self.wish_on_page(&view, &project).await?;
         shown.said_no = self.no_on_page(&view.summary.id, &project.id).await?;
         shown.rules_rest = self.rules_rest(RestsAt::Task(task)).await?.pop();
@@ -924,6 +935,15 @@ impl OwnerDesk for Orchard {
         self.is_there(owner, artifact, confirm).await
     }
 
+    async fn yes_after_draft(
+        &self,
+        owner: &str,
+        artifact: &str,
+        yes: YesAfterDraft,
+    ) -> Reply<Artifact> {
+        self.say_yes_after_draft(owner, artifact, yes).await
+    }
+
     async fn let_move(&self, owner: &str, task: &str, new: LetMove) -> Reply<Task> {
         self.let_move_by_owner(owner, task, new).await
     }
@@ -980,6 +1000,16 @@ impl OwnerDesk for Orchard {
 
     async fn may_create(&self, project: &str) -> Reply<MayCreate> {
         self.show_may_create(project).await
+    }
+
+    async fn may_draft(&self, task: &str) -> Reply<MayDraft> {
+        let view = self.task_view(task).await?;
+        self.show_may_draft(&view.summary.project, Some(&view))
+            .await
+    }
+
+    async fn may_draft_list(&self, project: &str) -> Reply<MayDraft> {
+        self.show_may_draft(project, None).await
     }
 
     async fn set_may_create(
@@ -2174,10 +2204,12 @@ impl OwnerDesk for Orchard {
             let can = self.can_ask_later(tap, &one.account_id, &what).await;
             asks.insert(&*one.key, (what, can));
         }
-        let _turn = self.owner_turn.lock().await;
-        let view = self.proposal_of(project, accept.proposal).await?;
         // The same tap again only shows what it did.
         let made = self.store.was_made(tap).await?;
+        let about = (project, None);
+        let (drafts, _turn) = (self.drafts_of(made, about, accept.drafts.as_ref())).await?;
+        let made = made || self.store.was_made(tap).await?;
+        let view = self.proposal_of(project, accept.proposal).await?;
         if !made {
             // Or the owner would first repair an account for a list that is over.
             let open = self.store.open_proposals(SPACE).await?;
@@ -2259,6 +2291,7 @@ impl OwnerDesk for Orchard {
             usual: usual.as_ref().map(Option::as_ref),
             pause: accept.pause,
             tries: accept.tries.unwrap_or(0),
+            drafts: drafts.as_ref().map(Drafts::right),
             optional: &chosen,
         };
         let accepted = self.store.accept_proposal(tap, screen, &today);
@@ -2373,7 +2406,11 @@ impl OwnerDesk for Orchard {
             self.can_ask_later(tap, &starts.account_id, &asks).await?;
         }
         self.look_who_has(tap, RolloutsOf::Task(task)).await?;
-        let _turn = self.owner_turn.lock().await;
+        let made = self.store.was_made(tap).await?;
+        let view = self.task_view(task).await?;
+        let about = (&*view.summary.project, Some(&view));
+        // This asks GitHub, so it comes before the turn.
+        let (drafts, _turn) = (self.drafts_of(made, about, approval.drafts.as_ref())).await?;
         let closes = seen(approval.closes);
         let chosen = optional::chosen(approval.optional.unwrap_or_default());
         let stops = workers(&approval.stops);
@@ -2406,6 +2443,7 @@ impl OwnerDesk for Orchard {
             outdates: &approval.outdates,
             left_out: approval.left_out.as_deref(),
             starts,
+            drafts: drafts.as_ref().map(Drafts::right),
             optional: &chosen,
             rollouts: &rights.given(),
         };
@@ -2439,6 +2477,14 @@ impl OwnerDesk for Orchard {
             plan: new.plan,
         };
         did(self.store.start_by_itself(tap, task, shown).await?)?;
+        self.changed();
+        self.full_task(task).await
+    }
+
+    async fn end_drafts(&self, owner: &str, task: &str, end: EndDrafts) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &end.request_id);
+        did(self.store.end_drafts(tap, task, end.number).await?)?;
         self.changed();
         self.full_task(task).await
     }

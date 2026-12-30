@@ -118,6 +118,53 @@ fn a_kind_that_the_contract_refuses_does_not_load() {
     assert!(tried > 10);
 }
 
+#[test]
+fn a_kind_with_drafts_says_what_one_is_what_was_one_and_which_action_ends_it() {
+    let folder = example();
+    change(&folder, "kind.json", |kind| {
+        let fields = kind["fields"].as_array_mut().unwrap();
+        for (name, of) in [("draft", "yes_no"), ("ever", "yes_no"), ("again", "number")] {
+            fields.push(json!({"name": name, "title": name, "type": of}));
+        }
+        kind["draft"] = json!({"field": "draft", "ever": "ever", "again": "again",
+            "ends": "set_percent"});
+        kind["actions"][0]["sets"] = json!(["percent", "draft"]);
+    });
+    let draft = Kind::load(folder.path()).unwrap().draft.unwrap();
+    let names = [&draft.field, &draft.ever, &draft.again, &draft.ends];
+    assert_eq!(names, ["draft", "ever", "again", "set_percent"]);
+    // What was a draft and how often are no less than what is one now.
+    for (name, wrong) in [
+        ("ever", json!(null)),
+        ("ever", json!("again")),
+        ("ever", json!("draft")),
+        ("again", json!(null)),
+        ("again", json!("ever")),
+        ("again", json!("gone")),
+    ] {
+        let good = fs::read_to_string(folder.path().join("kind.json")).unwrap();
+        change(&folder, "kind.json", |kind| match wrong.is_null() {
+            true => drop(kind["draft"].as_object_mut().unwrap().remove(name)),
+            false => kind["draft"][name] = wrong.clone(),
+        });
+        assert!(Kind::load(folder.path()).is_err(), "{name}: {wrong}");
+        fs::write(folder.path().join("kind.json"), good).unwrap();
+    }
+    // Neither the action that ends a draft nor any other one may be moved by a schedule.
+    change(&folder, "kind.json", |kind| {
+        kind["share"] = json!({"field": "percent",
+            "set": {"action": "set_percent", "input": "percent"},
+            "off": {"when": [{"field": "state", "is": "off"}], "action": "set_percent",
+                "input": {"percent": 0}}});
+    });
+    let why = Kind::load(folder.path()).unwrap_err().to_string();
+    assert!(why.contains("both draft and share"), "{why}");
+    let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds");
+    let draft = |kind| Kind::load(&own.join(kind)).unwrap().draft;
+    assert_eq!(draft("pull-request").unwrap().ends, "make_ready");
+    assert!(draft("flag-file").is_none());
+}
+
 fn values(all: Value) -> Values {
     let all = all.as_object().unwrap().iter();
     all.map(|(name, value)| (name.clone(), value_of(value).unwrap()))

@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "orchard/pull-request",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "title": "Pull request",
   "icon": "pull_request",
   "description": "A pull request on github.com or on the GitHub of a company: its checks, reviews, conversations and what it builds on.",
@@ -24,6 +24,8 @@
   "fields": [
     { "name": "state", "title": "State", "type": "choice", "values": ["open", "merged", "closed"], "tones": {"merged": "good"} },
     { "name": "draft", "title": "Still a draft", "type": "yes_no" },
+    { "name": "was_draft", "title": "Ever a draft", "type": "yes_no" },
+    { "name": "drafts_again", "title": "Times it became a draft again", "type": "number" },
     { "name": "checks", "title": "Automatic checks", "type": "choice", "values": ["none", "waiting", "passed", "passed_some_skipped", "failed"], "valueTitles": { "none": "none", "waiting": "still running", "passed": "passed", "passed_some_skipped": "passed, some skipped", "failed": "one failed" }, "perVersion": true, "tones": {"waiting": "warn", "passed": "good", "passed_some_skipped": "warn", "failed": "bad"} },
     { "name": "checks_ended_well", "title": "All checks ended, and none failed", "type": "yes_no", "perVersion": true },
     { "name": "merge", "title": "Can it be merged", "type": "choice", "values": ["ready", "ready_without_all_checks", "not_allowed_yet", "needs_update", "conflicts", "draft"], "valueTitles": { "ready": "yes", "ready_without_all_checks": "yes, without every check", "not_allowed_yet": "not yet", "needs_update": "not before an update", "conflicts": "no, conflicts", "draft": "no, a draft" }, "perVersion": true, "tones": {"ready": "good", "ready_without_all_checks": "warn", "not_allowed_yet": "warn", "needs_update": "warn", "conflicts": "bad"} },
@@ -238,6 +240,7 @@
     "seenByOthers": true,
     "canBeUndone": false
   },
+  "draft": { "field": "draft", "ever": "was_draft", "again": "drafts_again", "ends": "make_ready" },
   "moments": ["result_accepted"],
   "reaches": [
     "Reads pull requests on github.com, and on each other GitHub that you link one from.",

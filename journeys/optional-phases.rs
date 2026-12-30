@@ -81,6 +81,7 @@ async fn approves_with(
             starts_from: &from,
             tries: 0,
         }),
+        drafts: None,
         optional: chosen,
         rollouts: &[],
     };
@@ -99,6 +100,7 @@ fn first(chosen: &[Chosen]) -> Approve<'_> {
         outdates: &[],
         left_out: None,
         starts: None,
+        drafts: None,
         optional: chosen,
         rollouts: &[],
     }
@@ -934,6 +936,7 @@ async fn what_was_sent_or_merged_gets_no_further_step_after_another_approval() -
             outdates: &[],
             left_out: view.left_out.as_ref().map(|one| &*one.id),
             starts: None,
+            drafts: None,
             optional: &off,
             rollouts: &[],
         };

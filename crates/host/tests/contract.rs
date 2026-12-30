@@ -681,6 +681,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         began_again_at: None,
         place_before: None,
         by_itself: None,
+        after_draft: None,
         ..artifact()
     };
     let field = ArtifactField {
@@ -787,6 +788,10 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ("ArtifactAction", [actions, vec![json(&action)]].concat()),
         ("Rules", vec![json(&rules())]),
         ("MayCreate", vec![json(&may_create()), json(&nobody_yet)]),
+        (
+            "MayDraft",
+            vec![json(&may_draft()), json(&MayDraft::default())],
+        ),
         ("ActionRule", vec![json(&action_rule()), json(&rule)]),
     ]
 }
@@ -845,6 +850,7 @@ fn interfaces() -> BTreeMap<String, Fields> {
 const PARTS: &[&str] = &[
     "AcceptBy",
     "ActsThen",
+    "AfterDraft",
     "Again",
     "Answered",
     "AskedNews",
@@ -871,6 +877,7 @@ const PARTS: &[&str] = &[
     "KindPlace",
     "KindSetting",
     "KindUse",
+    "AllowsDrafts",
     "MayCreateNow",
     "NeededHere",
     "OverrideProblem",
@@ -1118,6 +1125,7 @@ fn the_host_reads_what_the_client_sends() {
             "SetOverride" => reads::<SetOverride>(name, &body, required),
             "RemoveOverride" => reads::<RemoveOverride>(name, &body, required),
             "ConfirmPlace" => reads::<ConfirmPlace>(name, &body, required),
+            "YesAfterDraft" => reads::<YesAfterDraft>(name, &body, required),
             "TakeBackKind" => reads::<TakeBackKind>(name, &body, required),
             "ChoosePerson" => reads::<ChoosePerson>(name, &body, required),
             "LinkArtifact" => reads::<LinkArtifact>(name, &body, required),
@@ -1131,6 +1139,8 @@ fn the_host_reads_what_the_client_sends() {
             "HandleNews" => reads::<HandleNews>(name, &body, required),
             "SetRule" => reads::<SetRule>(name, &body, required),
             "SetMayCreate" => reads::<SetMayCreate>(name, &body, required),
+            "EndDrafts" => reads::<EndDrafts>(name, &body, required),
+            "YesToDrafts" => reads::<YesToDrafts>(name, &body, required),
             "DeclineWish" => reads::<DeclineWish>(name, &body, required),
             "PutWishAway" => reads::<PutWishAway>(name, &body, required),
             "LetRuleCount" => reads::<LetRuleCount>(name, &body, required),

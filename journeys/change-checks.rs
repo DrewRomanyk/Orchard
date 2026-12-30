@@ -129,6 +129,7 @@ impl Desk {
             outdates: &[],
             left_out: None,
             starts: None,
+            drafts: None,
             optional: &[],
             rollouts: &[],
         };
@@ -530,6 +531,7 @@ async fn a_second_approval_keeps_the_checks_of_the_first() -> Result<()> {
         outdates: &[],
         left_out: None,
         starts: None,
+        drafts: None,
         optional: &[],
         rollouts: &[],
     };

@@ -1277,6 +1277,7 @@ export class Mock {
       if (part === "accepts") return this.#accepts(id);
       if (part === "rules") return this.artifacts.rules(id);
       if (part === "may-create") return this.#mayCreate(id);
+      if (part === "may-draft") return this.#mayDraft(id);
       if (part === "feedback") return w.feedback.get(id) ?? [];
       if (part === "lead" && more === "log") return lines(`lead ${id}`, path[4]);
       if (part === "lead" && more === "messages") return this.#talk(id).filter(one => one.n < Number(query.get("before") ?? Infinity)).slice(-TALK).map((one) => ({ marks: [], ...one })) satisfies T.LeadMessage[];
@@ -1291,6 +1292,7 @@ export class Mock {
       if (part === "pull-request") return this.#proposed(task, query.get("result") ?? undefined);
       if (part === "waits") return this.#couldWait(task);
       if (part === "review-text") return this.#reviewText(task);
+      if (part === "may-draft") return this.#mayDraft(task.projectId, task);
       if (part === "design") return { number: Number(more), text: found(w.texts.get(id)?.get(Number(more))) };
     }
     if (kind === "phases") {
@@ -1545,7 +1547,7 @@ export class Mock {
     if (kind === "tasks") {
       task = this.task(id);
       act = () => (part === "wish" ? (more === "put-away" ? this.#putAway(task, body) : more === "let-rule-count" ? this.#letRuleCount(task, body) : this.#decline(task, body)) : part === "pull-request" ? (more === "finish" ? this.#finish(task, body) : more === "leave" ? this.#leave(task, body) : this.#send(task, body)) : part === "leave-out" ? this.#leaveOut(task, body) : part === "bring-back" ? this.#bringBack(task, body) : part === "rollouts" ? this.#letMove(task, body) : part === "initiative" ? this.#move(task, body) : part === "waits" ? this.#setPlan(task, body) : part === "points" ? this.#say(task, body) : part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "let-rules-act" ? this.#letAct(body) : part === "design" ? this.#newRevision(task, body)
-        : part === "checks" ? this.#renewChecks(task, body) : part === "start-by-itself" ? this.#startLater(task, body) : part === "ask-first" ? this.#askFirst(task, body)
+        : part === "checks" ? this.#renewChecks(task, body) : part === "start-by-itself" ? this.#startLater(task, body) : part === "ask-first" ? this.#askFirst(task, body) : part === "end-drafts" ? this.#endDrafts(task, body)
         : part === "go-on" || part === "hold" ? this.#inPause(task, part === "go-on", body) : this.#approve(task, body));
     } else if (kind === "rollouts") {
       task = this.world.tasks.find(({ rollouts }) => rollouts.some((one) => one.id === id)) ?? this.task(id);
@@ -1759,7 +1761,7 @@ export class Mock {
     const have: Pick<T.MayCreate, "number" | "now"> = { number: now?.number ?? 0, ...(now && { now }) };
     if (!upstream) return { ...have, choices: [], why: "This project has no place on GitHub yet. Name one in its settings." };
     const by = this.artifacts.becomes(upstream, "", id);
-    if (!by?.opens) return { ...have, choices: [], why: "No kind of artifact opens pull requests here. Only one that you agreed to can do it without your tap." };
+    if (!by?.opens) return { ...have, choices: [], why: "No artifact type opens pull requests here. Only one that you agreed to can do it without your tap." };
     const who = { lead: "If the Lead asks for it, Orchard opens a pull request", worker: "If the worker of a task asks for it, Orchard opens its pull request", by_itself: "Orchard opens a pull request by itself" };
     const says = (one: keyof typeof who, draft: boolean, words: boolean) =>
       `${who[one]} without asking you, once you accepted the work of the task yourself and all checks passed. A phase that you left out does not stop it. It goes to ${upstream.host}/${upstream.repository} for ${upstream.branch}. It is private. The author is Drew <drew@example.com>, and the account drew at ${upstream.host} opens it. ${draft ? "It is a draft" : words ? "It is no draft, unless the agent wants one" : "It is no draft"}. ${words ? "Its title and text can be words of the agent that you did not read" : "Its title and text are Orchard’s own: the task, its phases and the checks"}.${by.byItself.length ? ` Once it is open, ${by.byItself.map(({ title }) => `“${title}”`).join(" and ")} can happen by ${by.byItself.length > 1 ? "themselves" : "itself"}, as you chose it.` : ""} Everything else waits for you.`;
@@ -1767,6 +1769,57 @@ export class Mock {
     const choices = all.flatMap((one) => [true, false].flatMap((draft) => [false, true].map((words) => ({ who: one, draft, words, shown: JSON.stringify(by), says: says(one, draft, words) }))));
     if (now && !choices.some((one) => one.says === now.says && one.shown === now.shown)) have.now = { ...now, rests: "It is different there since you allowed this." };
     return { ...have, choices };
+  }
+
+  /** Why nobody can ask GitHub who reads it there. */
+  noDraft: string | undefined;
+
+  #mayDraft(id: string, task?: T.Task): T.MayDraft {
+    const { upstream } = this.project(id);
+    if (!upstream || task && (task.onlyReads || task.review)) return {};
+    if (this.noDraft !== undefined) return { why: this.noDraft };
+    if (task && this.#noes.has(task.id)) return { why: "You said no to a pull request of this task, so each one of it waits for you." };
+    if (task?.pullRequest && !task.pullRequest.beforeYes) return { why: "Something was sent for this task already, so what comes after it waits for you." };
+    const by = this.artifacts.becomes(upstream, "", id);
+    if (!by?.opens) return { why: "No artifact type opens pull requests here. Only one that you agreed to can do it without your tap." };
+    const { host, repository, branch } = upstream;
+    return {
+      says: `As soon as the work of ${task ? "this task" : "each task that you approve here"} is handed in, Orchard opens it as a draft pull request, before anybody accepted it. It goes to ${host}/${repository} for ${branch}. It is private. The author is Drew <drew@example.com>, and the account drew at ${host} opens it. Its title and text are Orchard’s own: the task, its phases and the checks. GitHub runs its checks there and can start programs with the repository’s secrets. Later work of the same task goes onto it. Everything else waits for you.`,
+      shown: JSON.stringify({ ...by, byItself: [] }), ...(this.#rights.get(id)?.who === "by_itself" && { afterYes: true }),
+    };
+  }
+
+  #sameDrafts(id: string, yes: T.YesToDrafts | undefined, task?: T.Task): void {
+    if (!yes) return;
+    const now = this.#mayDraft(id, task);
+    if (now.says !== yes.says || now.shown !== yes.shown) throw outdated("What Orchard would open by itself has changed since. Look at it again.");
+  }
+
+  #draftNumber = 0;
+  #allowDrafts(task: T.Task, yes: T.YesToDrafts | undefined): void {
+    delete task.drafts;
+    if (yes) task.drafts = { number: ++this.#draftNumber, says: yes.says, by: this.world.owner, at: iso() };
+  }
+
+  #endDrafts(task: T.Task, { number }: T.EndDrafts): void {
+    if (task.drafts?.number !== number) throw outdated("What you allowed has changed since.");
+    delete task.drafts;
+  }
+
+  /** What the last phase that changes files handed in goes there, as a new draft or onto the one that is there. */
+  draft(task: T.Task): void {
+    const phase = task.phaseDetails.findLast((one) => !one.readOnly);
+    const { upstream } = this.project(task.projectId);
+    const before = task.pullRequest;
+    if (!task.drafts || !upstream || !phase?.result || before && (!before.beforeYes || before.stands !== "open" || before.changed)) return;
+    const { host, repository, branch: base } = upstream;
+    const id = randomUUID();
+    task.pullRequest = {
+      ...(before ?? { left: [], changed: false, notLinked: false }), shown: { id, tries: 1 }, state: "sending", resultId: phase.result.id, work: phase.result.commit, host, repository, base, branch: before?.branch ?? `orchard/${task.id}`,
+      commit: commitOf(id), title: before ? phase.result.summary.split(". ")[0]!.replace(/\.$/, "") : task.title, sentAt: iso(), letBe: false, onto: before !== undefined, draft: true, beforeYes: true, allowedBy: task.drafts.says,
+    };
+    if (!before) this.#becomes.add(task.id);
+    this.#later(3, () => this.sent(task));
   }
 
   #setMayCreate(id: string, { number, who, draft, words, says, shown }: T.SetMayCreate): void {
@@ -1853,7 +1906,7 @@ export class Mock {
     const { artifactId } = task.pullRequest ?? {};
     if (sends.becomes && !sends.onto) this.#becomes.add(task.id);
     else if (!sends.onto) this.#becomes.delete(task.id);
-    task.pullRequest = { shown: { id: requestId, tries: 1 }, state: "sending", resultId: sends.resultId, host, repository, base, branch, commit: commitOf(requestId), title, sentAt: iso(), letBe: false, left: now.leaves, changed: false, onto: false, draft, notLinked: false };
+    task.pullRequest = { shown: { id: requestId, tries: 1 }, state: "sending", resultId: sends.resultId, host, repository, base, branch, commit: commitOf(requestId), title, sentAt: iso(), letBe: false, left: now.leaves, changed: false, onto: false, draft, beforeYes: false, work: now.changes.to, notLinked: false };
     if (sends.onto) Object.assign(task.pullRequest, { onto: true, ...(artifactId !== undefined && { artifactId }), number: sends.onto, address: `https://${host}/${repository}/pull/${sends.onto}` });
     delete task.wish;
     this.#noes.delete(task.id);
@@ -1889,7 +1942,8 @@ export class Mock {
     if (!isThere || !becomes) return becomes;
     const { artifactId } = task.pullRequest ?? {};
     const counts = artifactId === undefined ? this.#becomes.has(task.id) : this.artifacts.get(artifactId).links.some((link) => link.taskId === task.id && link.confirmed);
-    return counts ? becomes : undefined;
+    const rests = artifactId === undefined ? task.pullRequest?.draft : this.artifacts.rests(artifactId);
+    return counts ? { ...becomes, ...(rests && { byItself: [] }) } : undefined;
   }
 
   /** Whether the kind can read what was opened. */
@@ -2304,6 +2358,7 @@ export class Mock {
   /** All of its tasks but those that the owner leaves out, or none. What waits here says so only, because the story's tasks reach nothing. */
   #acceptList(projectId: string, tap: T.AcceptProposal): void {
     const list = this.#fittingList(projectId, tap);
+    this.#sameDrafts(projectId, tap.drafts);
     const flows = this.world.packs.flatMap((pack) => pack.workflows);
     const kept = list.tasks.filter(({ key }) => !tap.leaves?.includes(key));
     for (const line of list.tasks) if (!kept.includes(line)) delete line.starts;
@@ -2338,6 +2393,7 @@ export class Mock {
           requestId: "", revision: 1, newest: 1, publication: 0, plan: 1, closes: [], stops: [], outdates: [], ...(optional && { optional }),
           ...(start && { startsItself: { accountId: start.accountId, phases: phaseIds.map((phaseId) => ({ phaseId, generation: 0 })), ...(start.signedIn !== undefined && { signedIn: start.signedIn }), ...(start.asks && { asks: start.asks }), before: { number: 0, holds: false }, startsFrom: tap.startsFrom, ...(tap.tries !== undefined && { tries: tap.tries }) } }),
         });
+        this.#allowDrafts(task, tap.drafts);
       }
     }
     Object.assign(list, { state: "accepted", decision: this.#decision() } satisfies Partial<T.Proposal>);
@@ -2497,12 +2553,14 @@ export class Mock {
       if (!all(task.phaseDetails.filter((p) => p.status === "result").map((p) => p.result!.id), body.outdates)) throw outdated("Another result waits for you than the page showed.");
     }
     if (body.leftOut !== task.leftOut?.id) throw outdated("Which phases you went on without has changed.");
+    this.#sameDrafts(task.projectId, body.drafts, task);
     if (!this.parts.fits(task.optional, body.optional)) throw outdated("What this task can leave out has changed.");
     this.#backAgain(task);
     this.parts.choose(task, body.optional ?? []);
     if (body.startsItself) this.#startsItself(task, body.startsItself);
     else this.#endStarts(task, "its brief changed");
     design.publication = { number: body.publication + 1, revision: body.revision, by: this.world.owner, at: iso() };
+    this.#allowDrafts(task, body.drafts);
     delete design.edit;
     for (const r of open) Object.assign(r, { state: "closed", closedBecause: `You approved r${body.revision}. If it still matters, the next worker asks again.` });
     for (const phase of task.phaseDetails) {
@@ -3150,6 +3208,8 @@ export class Mock {
       if (task.phaseDetails.every((p) => p.status === "done")) {
         this.#staged(task);
         if (task.wish?.state === "waits") task.wish.state = "asks";
+        const [sent, last] = [task.pullRequest, task.phaseDetails.findLast((p) => !p.readOnly)?.result];
+        if (sent?.beforeYes && last?.commit === sent.work) Object.assign(sent, { beforeYes: false, resultId: this.#delivered(task) });
         if (!then) this.#later(20, () => this.merged(task.id));
       }
       this.#unblock(task);
@@ -3299,6 +3359,7 @@ export class Mock {
     for (const one of phase.takenUp) if (one.fate?.state === "waits") { fates.gets(one); fates.reads(one); }
     phase.waiting = [];
     phase.status = "result";
+    if (!phase.readOnly) this.draft(task);
   }
 }
 

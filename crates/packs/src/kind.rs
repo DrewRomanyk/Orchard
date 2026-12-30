@@ -12,9 +12,9 @@ use std::{
 pub use orchard_core::effective::Action as KindAction;
 use orchard_core::{
     artifact::{
-        ByShare, Condition, Contained, Contains, Entry, Event, Field, Followed, How, Input, Look,
-        Measured, OWN_EVENTS, Of, Reading, Signed, Test, Titled, Type, VERSION, Value, ValueTitles,
-        Values, When, check_input,
+        ByShare, Condition, Contained, Contains, DraftOf, Entry, Event, Field, Followed, How,
+        Input, Look, Measured, OWN_EVENTS, Of, Reading, Signed, Test, Titled, Type, VERSION, Value,
+        ValueTitles, Values, When, check_input,
     },
     effective::{Later, MINUTES, OfKind, Part, PartState, Ready},
     moment::{moment, moment_of},
@@ -126,6 +126,7 @@ pub struct Kind {
     pub parts: Option<Parts>,
     /// It can say whether one contains a change that was made elsewhere.
     pub contains: bool,
+    pub draft: Option<DraftOf>,
     /// Each is a number, and it can say how that was between two moments.
     pub measures: bool,
     /// How it gives something to a part of the people.
@@ -360,6 +361,7 @@ struct KindFile {
     parts: Option<Parts>,
     #[serde(default)]
     contains: bool,
+    draft: Option<DraftFile>,
     #[serde(default)]
     measures: bool,
     share: Option<ShareFile>,
@@ -375,6 +377,15 @@ struct KindFile {
     moments: Vec<Moment>,
     reaches: Vec<String>,
     token: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DraftFile {
+    field: String,
+    ever: String,
+    again: String,
+    ends: String,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -745,8 +756,15 @@ impl Kind {
                 one.parts = Some(ends.clone());
             }
         }
+        let draft = file.draft.map(|one| draft(one, &fields, &actions));
+        let draft = draft.transpose()?;
         let share = file.share.map(|one| by_share(one, &fields, &actions));
         let share = share.transpose()?;
+        ensure(draft.is_none() || share.is_none(), || {
+            "an artifact type cannot have both draft and share: a schedule moves a share by itself, and nothing \
+             acts by itself at a draft"
+                .into()
+        })?;
         let taken = actions.iter().any(|one| one.name == CREATE);
         ensure(file.creates.is_none() || !taken, || {
             format!("a kind with creates cannot have an action with the name {CREATE}")
@@ -780,6 +798,7 @@ impl Kind {
             events,
             parts: file.parts,
             contains: file.contains,
+            draft,
             measures: file.measures,
             share,
             steps,
@@ -2013,6 +2032,33 @@ fn setting(file: SettingFile) -> Result<(Input, Value), String> {
     let value = value_of(&file.value).filter(|value| input.takes(value));
     let value = value.ok_or("the value of a setting is none that it can have")?;
     Ok((input, value))
+}
+
+fn draft(file: DraftFile, fields: &[Titled], actions: &[KindAction]) -> Result<DraftOf, String> {
+    let is = |name: &String, of| {
+        let mut fields = fields.iter().map(|one| &one.field);
+        fields.any(|one| one.name == *name && one.of == of)
+    };
+    ensure(
+        is(&file.field, Type::YesNo) && is(&file.ever, Type::YesNo),
+        || "draft names a field that is not there, or that is no yes_no".into(),
+    )?;
+    ensure(file.ever != file.field, || {
+        "draft names the same field for now and for ever".into()
+    })?;
+    ensure(is(&file.again, Type::Number), || {
+        "draft.again names a field that is not there, or that is no number".into()
+    })?;
+    let ends = |one: &KindAction| one.name == file.ends && one.sets.contains(&file.field);
+    ensure(actions.iter().any(ends), || {
+        "draft names an action that is not there, or that does not set its field".into()
+    })?;
+    Ok(DraftOf {
+        field: file.field,
+        ever: file.ever,
+        again: file.again,
+        ends: file.ends,
+    })
 }
 
 /// Whoever turns off or gives a share has nothing else to say, so everything has to be here.

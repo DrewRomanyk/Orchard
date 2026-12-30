@@ -194,6 +194,7 @@ impl Screen {
             flags: &self.flags,
             usual: self.usual.as_ref().map(Option::as_ref),
             pause: self.pause,
+            drafts: None,
             optional,
         };
         store.accept_proposal(tap, accept, &today()).await
@@ -743,6 +744,7 @@ async fn only_the_newest_list_as_it_was_shown_counts() -> Result<()> {
         flags: &screen.flags,
         usual: None,
         pause: None,
+        drafts: None,
         optional: &BTreeMap::new(),
     };
     for workflows in [later, BTreeMap::new()] {

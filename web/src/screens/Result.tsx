@@ -266,7 +266,10 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const [tested, setTested, forgetTested] = useTested(phase, result);
   const own = tested.text.trim();
   // Only after the last one is there something to send.
-  const last = isLast(task, phase) && isSent(task) && project?.upstream !== undefined && task.phaseDetails.every((one) => one.id === phase.id || isFinished(one));
+  const draft = task.pullRequest;
+  // The draft has exactly this already, or gets it now, so the yes sends nothing.
+  const there = draft?.beforeYes === true && draft.work === result.commit && (draft.state === "sending" || draft.state === "opened" && draft.stands === "open" && !draft.changed);
+  const last = !there && isLast(task, phase) && isSent(task) && project?.upstream !== undefined && task.phaseDetails.every((one) => one.id === phase.id || isFinished(one));
   const one = useProposal(task, project, { accepting: result.id, on: last, tested: own });
   // After a no to a pull request nothing proposes one, until the owner chooses it again.
   const [chose, choose] = useState<{ about: string; only: boolean }>();
@@ -364,7 +367,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
       ...(isReady(one) && !one.of.sends.onto && one.always("draft") === undefined && { draft: "As a draft" }), only: "Only accept",
     };
     dock = (
-      <Decide about={exact} next={next}>
+      <Decide about={exact} next={next} above={there && <p className="text-sm text-muted-foreground">The draft on GitHub has this work already. Accepting sends nothing.</p>}>
         {!failed && changes}
         {last && !one.refusal ? (
           <Ways<Way> plain={failed} of={ways as Record<Way, string>} value={!sends ? "only" : isReady(one) && one.draft && ways.draft ? "draft" : "open"} onValue={(way) => {

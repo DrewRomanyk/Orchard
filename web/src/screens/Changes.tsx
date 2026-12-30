@@ -31,9 +31,9 @@ export const CHANGES = "changes";
 /**
  * All that this task made, oldest first: what each step says about it, what Orchard ran on it and what a review found, and above
  * that the pull request. `bar` is the result that the bar at the bottom is about, `merges` is once only its merge is left, `named` the
- * step in the address, and `asked` the one whose questions stand above.
+ * step in the address, `free` says that nothing has that bar, and `asked` the one whose questions stand above.
  */
-export function Changes({ view, artifacts, bar, merges, named, asked }: { view: TaskView; artifacts: Opens; bar: Phase | undefined; merges: boolean; named: Phase | undefined; asked: Phase | undefined }) {
+export function Changes({ view, artifacts, bar, merges, free, named, asked }: { view: TaskView; artifacts: Opens; bar: Phase | undefined; merges: boolean; free: boolean; named: Phase | undefined; asked: Phase | undefined }) {
   const { task } = view;
   const { pullRequest } = task;
   const sent = pullRequest?.state === "opened" ? pullRequest : undefined;
@@ -45,7 +45,7 @@ export function Changes({ view, artifacts, bar, merges, named, asked }: { view: 
       {task.review && <Reviews of={task.review} projectId={task.projectId} />}
       {sent && <There sent={sent} view={view} artifacts={artifacts} />}
       {/* While it is what the task is at, it stands above with the next tap. Later it only says what became of it. */}
-      {pullRequest && (task.stage !== "on_its_way" || delivered(task) !== undefined && task.plan.merged.includes(delivered(task)!)) && <PullRequestPart task={task} project={view.project} quiet looking={undefined} look={() => undefined} next={undefined} asked={undefined} />}
+      {pullRequest && (task.stage !== "on_its_way" || delivered(task) !== undefined && task.plan.merged.includes(delivered(task)!)) && <PullRequestPart task={task} project={view.project} quiet free={free} looking={undefined} look={() => undefined} next={undefined} asked={undefined} />}
       {pullsOf(task).map((one) => <OutsideCard key={one.linkId} of={one} {...artifacts} />)}
       {merges && <MergedYet key={task.id} task={task} />}
       {listed.length === 0 && <p className="text-muted-foreground">{task.design.publication ? "What an agent makes stands here from its first save on." : "Work begins after you approve the brief."}</p>}
@@ -142,7 +142,7 @@ function There({ sent, view, artifacts: { open } }: { sent: SentPullRequest; vie
         {address && <a href={address} target="_blank" rel="noreferrer" className="inline-flex min-h-8 items-center gap-2 px-1 text-sm font-semibold text-foreground no-underline hover:underline touch:min-h-touch">GitHub <Outside className="size-3.5" /></a>}
         {artifact && <Button variant="ghost" size="icon" aria-label="All about this pull request" onClick={() => open(artifact.id)}><ChevronRight /></Button>}
       </div>
-      {sent.allowedBy && <p className="px-4 pb-2 text-sm text-muted-foreground">Opened by rule</p>}
+      {sent.allowedBy && <p className="px-4 pb-2 text-sm text-muted-foreground">{sent.beforeYes ? "Opened by itself. You have not accepted this work yet." : "Opened by rule"}</p>}
       {artifact && <div className="px-4 pb-3"><StepBar of={artifact} /></div>}
       <ul className={`${ROWS} border-b-0 [&_a]:px-4`}>
         {fields.map((field) => <li key={field.name} className="flex min-h-11 items-center justify-between gap-3 px-4 py-2"><span className="min-w-0"><Inert text={field.title} /></span><span className="min-w-0 text-sm"><FieldValue field={field} /></span></li>)}

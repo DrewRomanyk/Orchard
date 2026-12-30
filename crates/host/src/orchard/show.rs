@@ -670,6 +670,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         wish: None,
         said_no: None,
         rules_rest: None,
+        drafts: None,
         pull_request: view
             .sending
             .as_ref()
@@ -732,6 +733,19 @@ fn ended(why: &str) -> String {
         "."
     };
     format!("{why}{end}")
+}
+
+/// Whether this is the accepted result of the whole task.
+pub(super) fn is_whole(view: &store::TaskView, result: &str) -> bool {
+    let phases = view.summary.phases.iter();
+    let mut counts = phases.filter(|phase| phase.status != orchard_core::phase::Status::LeftOut);
+    let accepted = |phase: &store::PhaseSummary| {
+        let own = phase.result.as_ref();
+        own.is_some_and(|own| own.decision.as_ref().is_some_and(|said| said.accepted))
+    };
+    counts.clone().all(accepted)
+        && (counts.next_back())
+            .is_some_and(|last| last.result.as_ref().is_some_and(|own| own.id == result))
 }
 
 pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullRequest {
@@ -833,6 +847,9 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
         number: number.or(what.onto),
         onto: what.onto.is_some(),
         draft: what.draft,
+        // Only who knows the whole task can tell.
+        before_yes: false,
+        work: what.files.clone(),
         // Only who knows the kinds can tell.
         not_linked: false,
         artifact_id: one.artifact.clone(),
@@ -3264,6 +3281,7 @@ mod tests {
             place: orchard_core::effective::Where::default(),
             asks: 0,
             links: vec![],
+            draft: orchard_core::artifact::DraftKept::default(),
             contains: None,
         }
     }

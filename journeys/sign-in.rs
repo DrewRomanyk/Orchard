@@ -819,6 +819,10 @@ const DOES: &[(&str, &str)] = &[
     ("POST /api/artifacts/:id/seen", "Drew see_news x 1"),
     ("POST /api/artifacts/:id/look", "Drew look_again x 1"),
     ("POST /api/artifacts/:id/place", "Drew confirm_place x 1"),
+    (
+        "POST /api/artifacts/:id/after-draft",
+        "Drew yes_after_draft x 1",
+    ),
     ("POST /api/artifacts/:id/act", "Drew act x 1"),
     ("POST /api/links/:id", "Drew change_link x 1"),
     ("POST /api/links/:id/unlink", "Drew unlink x 1"),
@@ -1048,6 +1052,9 @@ const DOES: &[(&str, &str)] = &[
         "Drew start_by_itself x 1",
     ),
     ("POST /api/tasks/:id/ask-first", "Drew ask_first x 1"),
+    ("GET /api/tasks/:id/may-draft", "may_draft x"),
+    ("GET /api/projects/:id/may-draft", "may_draft_list x"),
+    ("POST /api/tasks/:id/end-drafts", "Drew end_drafts x 1"),
     ("POST /api/phases/:id/ask-at-limit", "Drew ask_at_limit x 1"),
     ("POST /api/phases/:id/checks/stop", "Drew stop_check x 1"),
     ("POST /api/requests/:id/answer", "Drew answer x 1"),
@@ -1161,6 +1168,7 @@ fn sample_of(answer: &str) -> Value {
         "WhoAccepts" => json!(samples::who_accepts(orchard_host::types::OnlyByTap::Plan)),
         "Rules" => json!(samples::rules()),
         "MayCreate" => json!(samples::may_create()),
+        "MayDraft" => json!(samples::may_draft()),
         "FoundTask" => json!(orchard_host::types::FoundTask {
             task_id: "t1".into()
         }),

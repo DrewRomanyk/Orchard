@@ -13,6 +13,8 @@ mod commands;
 mod contained;
 mod conversations;
 mod copy;
+mod draft_rights;
+mod drafted;
 mod drafts;
 mod drops;
 mod events;
@@ -88,6 +90,8 @@ pub use copy::{
     NotStopped, RunThere, copy_data, data_number, end_what_was_allowed, not_stopped,
     now_on_the_clock, on_the_clock, runs_there,
 };
+pub use draft_rights::{DraftRight, DraftRightView};
+pub use drafted::DraftYes;
 pub use drafts::{
     DRAFTS_FOR_LEAD, DraftForLead, DraftView, GivenDraft, Left, MOST_DRAFTS, NewDraft, WithDraft,
 };
@@ -155,7 +159,7 @@ pub use who_accepts::{
     Accepts, InForce, SeenSetting, SetNow, SetPhase, SetWhoAccepts, WhoAcceptsView,
 };
 pub use wishes::{
-    CreateRule, NewWish, NoView, Old, Stops, ToCreate, WishBy, WishState, WishView, Wished,
+    CreateRule, Gives, NewWish, NoView, Old, Stops, ToCreate, WishBy, WishState, WishView, Wished,
 };
 pub use words::{AcceptedCommit, Report, Says, Taken};
 pub use workers::{
@@ -220,7 +224,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 76; // no plugins that start agents
+pub const VERSION: i64 = 78; // nothing-acts-at-a-draft
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -517,6 +521,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         tx.execute("DROP INDEX IF EXISTS sent_once").await?;
     }
     let mut never_said_where_undone = false;
+    let mut never_said_what_was_found = false;
     // What the owner asks a tool for, what a review says, and which accounts are paid by use. These
     // came without a number of their own.
     let mut older_waits = false;
@@ -625,6 +630,18 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("artifacts", "parts", "TEXT CHECK (json_valid(parts))"),
         ("artifacts", "contains", "TEXT CHECK (json_valid(contains))"),
+        (
+            "artifacts",
+            "was_draft",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (was_draft IN (0, 1))",
+        ),
+        ("artifacts", "drafted_again", "INTEGER NOT NULL DEFAULT 0"),
+        ("artifacts", "newest_sent", "TEXT"),
+        (
+            "artifacts",
+            "addresses",
+            "TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(addresses))",
+        ),
         ("sendings", "merge", "INTEGER"),
         (
             "artifact_actions",
@@ -712,6 +729,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "TEXT CHECK (json_valid(how_to_try))",
         ),
         ("sendings", "stopped", "INTEGER NOT NULL DEFAULT 0"),
+        ("sendings", "by_design", "INTEGER"),
         ("runs", "conversation", "INTEGER"),
         ("runs", "new_agent", "TEXT"),
         ("deliveries", "given", "TEXT"),
@@ -776,6 +794,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             }
             older_waits |= column == "paused_since_start";
             never_said_where_undone |= (table, column) == ("workers", "undone_after");
+            never_said_what_was_found |= (table, column) == ("artifacts", "newest_sent");
             if (table, column) == ("sendings", "merge") {
                 // The repository told about each merge once, and that stayed.
                 tx.execute(MERGES_SO_FAR).await?;
@@ -852,6 +871,20 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
+    // What was opened as a draft before Orchard kept that.
+    tx.execute(
+        "UPDATE artifacts SET was_draft=1 WHERE was_draft=0 AND (space,id) IN
+            (SELECT space, id FROM artifacts_sent_as_drafts)",
+    )
+    .await?;
+    if never_said_what_was_found {
+        // One that did not get to the end can have been read before its last try.
+        tx.execute(
+            "UPDATE artifacts SET newest_sent=(SELECT s.id FROM sendings s WHERE s.space=artifacts.space
+                AND s.commit_id=artifacts.version AND s.state='opened' ORDER BY s.rowid DESC LIMIT 1)",
+        )
+        .await?;
+    }
     identities::fill(&mut tx).await?;
     if older_waits {
         // Older Hosts refreshed started_at while waiting. No time proves whether the tap preceded

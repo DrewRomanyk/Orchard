@@ -73,6 +73,11 @@ export type AcceptProposal = {
   pause?: number,
   /** As in `ByItself`, for each task of `starts`. Absent without one. */
   tries?: number,
+  /**
+   * With the same tap: Orchard may open the work of each task as a draft whose design this
+   * approves.
+   */
+  drafts?: YesToDrafts,
   /** Each line whose design this approves and that has `optional`. */
   optional?: Array<LineOptional>,
 };
@@ -178,6 +183,8 @@ export type ActOnArtifact = {
   proposal?: string,
   /** An unsure one that is tried again, or a request without an answer. The question has to name the risk of doing it twice. */
   againOf?: string,
+  /** `AfterDraft.by_itself` as on screen, for the action with `KindAction.onlyYou`. */
+  byItself?: Array<ActsThen>,
   /** The unsuccessful action whose text was brought back for a new attempt. */
   retryOf?: string,
 };
@@ -229,12 +236,14 @@ export type ActionRule = {
  */
 export type ActionState = "asks" | "declined" | "outdated" | "running" | "asked" | "did" | "refused" | "unsure" | "did_not";
 
-/** What a rule of the owner lets happen by itself. */
+/** What a rule of the owner lets happen without asking them. */
 export type ActsThen = {
   action: string,
   title: string,
   /** Stands for exactly what it does there, so a yes is one to that. */
   shown: string,
+  /** The Lead or the worker, if one of them may do it. Absent if it happens by itself. */
+  who?: WhoMay,
 };
 
 /** Adds one accepted result to the owner's repository. */
@@ -243,6 +252,18 @@ export type AddBranch = {
   resultId: string,
   /** The name on the button: `branch` or `otherName` of the `Delivery` on screen. */
   branch: string,
+};
+
+export type AfterDraft = {
+  /** It is one now. The action with `KindAction.onlyYou` is the yes. Otherwise `YesAfterDraft` is. */
+  still: boolean,
+  /** How often it was made a draft again, as far as Orchard knows. */
+  again: number,
+  /**
+   * What the owner's rules let happen after that yes, for every task that it belongs to. With what
+   * the Lead and the worker may do then.
+   */
+  byItself: Array<ActsThen>,
 };
 
 /** The newest run of a phase ended at a limit for which the owner had chosen what follows. */
@@ -356,6 +377,19 @@ export type Allowing = {
   later: boolean,
 };
 
+/**
+ * Orchard opens a draft of the work by itself, and puts later work of the task onto it. It ends with
+ * another version of the design, with a pause, and with a no.
+ */
+export type AllowsDrafts = {
+  /** Send it back to end it. */
+  number: number,
+  /** What the owner said yes to. */
+  says: string,
+  by: string,
+  at: string,
+};
+
 /** Goes to who is shown. Refused if someone else would get the owner's words now. */
 export type Answer = {
   requestId: string,
@@ -427,6 +461,8 @@ export type Approval = {
    * owner agreed to for its flags stays.
    */
   rollouts?: Array<ReadPlan>,
+  /** With the same tap: Orchard may open the work of this task as a draft. */
+  drafts?: YesToDrafts,
 };
 
 /**
@@ -521,6 +557,11 @@ export type Artifact = {
    * belongs to. Absent if that is nothing.
    */
   byItself?: Array<ActsThen>,
+  /**
+   * It is a draft, or was one and the owner did not say yes to what is there now. No rule acts
+   * until then.
+   */
+  afterDraft?: AfterDraft,
   id: string,
   kindId: string,
   /** The kind's own ID of it. */
@@ -1535,6 +1576,13 @@ export type EarlierReview = {
   version: string,
 };
 
+/** Nothing more of the task goes to its place without a tap. */
+export type EndDrafts = {
+  requestId: string,
+  /** `AllowsDrafts.number` on screen. */
+  number: number,
+};
+
 export type EndRules = {
   requestId: string,
 };
@@ -2309,6 +2357,8 @@ export type KindAction = {
   unsure?: string,
   /** Why nobody can do it, such as that the kind lost what it needs. */
   rests?: string,
+  /** It ends a draft, so it is always the owner's own tap. Offer no rule for it. */
+  onlyYou?: boolean,
   /** What it cannot protect. Show it with each question and each rule. */
   risk?: string,
   /** It can only ask for the change, and what comes of that is known later. */
@@ -2819,6 +2869,17 @@ export type MayCreateNow = {
   at: string,
   /** Why it does nothing now. */
   rests?: string,
+};
+
+/** What the owner can allow with the approval of a design. Empty if no pull request comes of it. */
+export type MayDraft = {
+  /** What Orchard would do. Send it and `shown` back to allow it. */
+  says?: string,
+  shown?: string,
+  /** Why nobody can allow it here. */
+  why?: string,
+  /** Orchard opens one by itself in this project anyway, once the owner accepted the work. */
+  afterYes?: boolean,
 };
 
 export type Measured = {
@@ -4599,6 +4660,13 @@ export type SentPullRequest = {
   onto: boolean,
   /** It was opened as a draft, or should be. */
   draft: boolean,
+  /**
+   * The approved design let Orchard send it, and nobody accepted this work as it is there yet.
+   * `result_id` can then be one that waits for its checks, or that was sent back.
+   */
+  beforeYes: boolean,
+  /** The save whose files it has, as in `PhaseResult.commit`. */
+  work: string,
   /** It is open, and a kind that the owner allowed did not find it yet. Orchard tries again. */
   notLinked: boolean,
   /** The right of the owner that sent it without a tap, in the words that they said yes to. */
@@ -5234,6 +5302,8 @@ export type Task = {
   offSteps?: Array<OffStep>,
   /** What the newest version of the design says about flags, as long as Orchard has no right for it. */
   rolloutPlans?: RolloutPlans,
+  /** The owner allowed it with the design, and it counts now. */
+  drafts?: AllowsDrafts,
   id: string,
   /**
    * The key of its project and its number there, such as `RGW-14`. The number never changes. An
@@ -5965,21 +6035,43 @@ export type WriteToLead = {
   steer?: boolean,
 };
 
+/** Only without `AfterDraft.still`. */
+export type YesAfterDraft = {
+  requestId: string,
+  /** `ArtifactSummary.version` on screen. The yes is for that one alone. */
+  version: string,
+  /** `AfterDraft.again` on screen. The yes ends once it was a draft more often. */
+  again: number,
+  /**
+   * `AfterDraft.by_itself` as on screen. If something else can happen by itself then, the Host
+   * refuses. Absent like an empty list.
+   */
+  byItself?: Array<ActsThen>,
+};
+
+/** Both from `MayDraft`, as they were on screen. If one is another one now, the tap is outdated. */
+export type YesToDrafts = {
+  says: string,
+  shown: string,
+};
+
 /** The words of each state, and what holds one. For `known.ts`. */
 export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [field: string]: string } } = {
   About: { kind: "AboutKind" },
   AboutKind: ["task", "question", "result", "artifact"],
   AcceptBy: { who: "AcceptWho", needs: "AcceptNeed" },
   AcceptNeed: ["checks_passed", "independent_review"],
-  AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent", optional: "LineOptional" },
+  AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent", drafts: "YesToDrafts", optional: "LineOptional" },
   AcceptSetting: { phases: "AcceptBy", since: "SinceSet", changes: "WorkflowChange" },
   AcceptWho: ["owner", "lead_when_sure"],
   Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", cannot: "Cannot", kept: "KeptAnswer", limit: "UsageLimit", atLimit: "LimitChoice", keeps: "KeepsRest", byUse: "PaidByUse" },
   AccountKind: ["stand_in", "codex", "antigravity", "claude"],
-  ActOnArtifact: { input: "InputValue" },
+  ActOnArtifact: { input: "InputValue", byItself: "ActsThen" },
   ActionBy: ["owner", "agent", "lead", "kind", "rule"],
   ActionRule: { who: "WhoMay", conditions: "Condition", input: "InputLimit", again: "Again" },
   ActionState: ["asks", "declined", "outdated", "running", "asked", "did", "refused", "unsure", "did_not"],
+  ActsThen: { who: "WhoMay" },
+  AfterDraft: { byItself: "ActsThen" },
   AfterLimit: { next: "NextAtLimit", step: "LimitStep", asks: "Asks" },
   Agent: { asks: "Asks" },
   AgentDoes: ["command", "read", "edit", "search", "call", "plan", "helper", "thought", "other"],
@@ -5990,11 +6082,11 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Answer: { continues: "Continues", more: "MoreAnswer" },
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
-  Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself", optional: "ChosenOptional", rollouts: "ReadPlan" },
+  Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself", optional: "ChosenOptional", rollouts: "ReadPlan", drafts: "YesToDrafts" },
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   ArchivedProject: { identity: "ProjectIdentity" },
   Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "TaskTitle" },
-  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", rulesRest: "RulesRest", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
+  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", rulesRest: "RulesRest", panel: "PanelAt", byItself: "ActsThen", afterDraft: "AfterDraft", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
   ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", madeBy: "MadeBy" },
@@ -6231,7 +6323,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SuggestedWho: ["lead_when_sure", "lead"],
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
-  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", rulesRest: "RulesRest", optional: "Optional", offSteps: "OffStep", rolloutPlans: "RolloutPlans", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", rulesRest: "RulesRest", optional: "Optional", offSteps: "OffStep", rolloutPlans: "RolloutPlans", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
   TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
   TaskStage: ["open", "on_its_way", "done", "dropped"],
@@ -6269,4 +6361,5 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   WouldAct: { byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
   WriteInThread: { asks: "Asks" },
   WriteToLead: { thread: "UpTo", about: "About", newInitiative: "NewAim" },
+  YesAfterDraft: { byItself: "ActsThen" },
 };

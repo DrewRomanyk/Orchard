@@ -353,6 +353,7 @@ async fn a_dropped_task_stops_keeps_its_work_and_can_be_taken_up() -> Result<()>
         outdates: &[],
         left_out: None,
         starts: None,
+        drafts: None,
         optional: &[],
         rollouts: &[],
     };
@@ -1033,6 +1034,10 @@ const STILL: &[(&str, &str)] = &[
         "only asks the owner, and not for a dropped task",
     ),
     ("rule_ended", "only takes a right away"),
+    (
+        "found_elsewhere",
+        "only takes a right away, and remembers a draft that is open already",
+    ),
     ("decline_wish", "only says no"),
     ("put_wish_away", "only takes one off the page"),
     ("let_rule_count", "about a right, which opens nothing here"),
@@ -1202,6 +1207,10 @@ const STILL: &[(&str, &str)] = &[
     ("next_try_waits", "only says that a rule waits"),
     ("set_override", "about a kind of artifact"),
     ("confirm_place", "about a thing outside, which has no task"),
+    (
+        "say_yes_after_draft",
+        "about a thing outside, which has no task",
+    ),
     ("choose_person", "about people"),
     ("begin_look", "about a thing outside, which has no task"),
     ("keep_look", "what is new there waits, and nobody gets it"),
@@ -1453,6 +1462,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         outdates: std::slice::from_ref(&result),
         left_out: None,
         starts: None,
+        drafts: None,
         optional: &[],
         rollouts: &[],
     };
@@ -1512,6 +1522,8 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("start_by_itself", said == Tapped::Refused(NO)).await?;
     let said = store.ask_first(tap(), &undecided, 1).await?;
     check("ask_first", said == Tapped::Refused(NO)).await?;
+    let said = store.end_drafts(tap(), &undecided, 1).await?;
+    check("end_drafts", said == Tapped::Refused(NO)).await?;
     let shown = Shown {
         generation: 1,
         base: "base",

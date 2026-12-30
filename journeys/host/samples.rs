@@ -774,6 +774,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         wish: None,
         said_no: None,
         rules_rest: None,
+        drafts: None,
         left_out: None,
         rest: None,
         drafted_by: None,
@@ -1791,6 +1792,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "ConfirmPlace",
             json!({"requestId": "1", "place": "shop/new", "byItself": [acts_then()]}),
         ),
+        (
+            "YesAfterDraft",
+            json!({"requestId": "1", "version": "9c1d", "again": 1, "byItself": [acts_then()]}),
+        ),
         ("TakeBackKind", json!({"requestId": "1", "at": AT})),
         (
             "ChoosePerson",
@@ -1813,7 +1818,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "ActOnArtifact",
             json!({"requestId": "1", "action": "set_percent", "input": [{"name": "percent", "value": 25}],
-            "version": "9c1d", "reading": 3, "shown": "f1", "proposal": "action-1", "againOf": "action-0", "retryOf": "action-2"}),
+            "version": "9c1d", "reading": 3, "shown": "f1", "proposal": "action-1", "againOf": "action-0", "retryOf": "action-2",
+            "byItself": [acts_then()]}),
         ),
         (
             "SetRule",
@@ -1827,6 +1833,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "SetMayCreate",
             json!({"requestId": "1", "number": 0, "who": "worker", "draft": true, "words": false, "says": "s", "shown": "mark"}),
         ),
+        ("EndDrafts", json!({"requestId": "1", "number": 1})),
         ("DeclineWish", json!({"requestId": "1", "wish": "w"})),
         ("PutWishAway", json!({"requestId": "1", "wish": "w"})),
         (
@@ -1985,6 +1992,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "leftOut": "l",
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
             "asks": asks(), "startsFrom": "main", "tries": 3},
+            "drafts": {"says": "s", "shown": "mark"},
             "optional": [{"part": "phase", "name": "Rollout", "on": true}],
             "rollouts": [{"says": "Orchard moves “menu” by itself.", "shown": "k1 k2"}]}),
         ),
@@ -2008,6 +2016,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "MoveRollout",
             json!({"requestId": "1", "does": "yes", "asks": "again 10% 1800000000000", "shown": "[4,2,0.0,true]"}),
         ),
+        ("YesToDrafts", json!({"says": "s", "shown": "mark"})),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
         ("SeenSetting", json!({"number": 2, "ended": true})),
         ("SeenTask", json!({"taskId": "t", "state": "[3]"})),
@@ -2255,7 +2264,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "proposal": 4, "leaves": ["button"], "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
             "startsFrom": "main", "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}],
             "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3,
-            "optional": [{"key": "format", "chosen": [{"part": "phase", "name": "Rollout", "on": true}]}]}),
+            "optional": [{"key": "format", "chosen": [{"part": "phase", "name": "Rollout", "on": true}]}],
+            "drafts": {"says": "s", "shown": "mark"}}),
         ),
         (
             "UsualAgent",
@@ -2601,6 +2611,8 @@ pub fn sent(state: SendingState) -> SentPullRequest {
         changed: false,
         onto: false,
         draft: open,
+        before_yes: open,
+        work: s("c1"),
         not_linked: false,
         allowed_by: open.then(|| s("Orchard opens a pull request by itself.")),
         wish: open.then(|| s("w1")),
@@ -2660,6 +2672,12 @@ pub fn full_task() -> Task {
             at: s(AT),
             rule: Some(1),
             says: Some(s("Orchard opens a pull request by itself.")),
+        }),
+        drafts: Some(AllowsDrafts {
+            number: 1,
+            says: s("As soon as the work of this task is handed in, Orchard opens it."),
+            by: s("Drew"),
+            at: s(AT),
         }),
         left_out: Some(LeftOut {
             id: s("l-1"),
@@ -2950,6 +2968,7 @@ pub fn kind_action() -> KindAction {
             "“Turn it up” then happens with whatever is there when it runs.",
         )),
         rests: Some(s("The kind has no action `set_percent`.")),
+        only_you: Some(true),
         risk: Some(s("If another program writes the file, one change is lost.")),
         later: Some(KindLater {
             minutes: 60,
@@ -3074,6 +3093,7 @@ fn merges() -> ActsThen {
         action: s("merge"),
         title: s("Merge"),
         shown: s("c04d"),
+        who: None,
     }
 }
 
@@ -3082,6 +3102,7 @@ pub fn acts_then() -> ActsThen {
         action: s("set_percent"),
         title: s("Change the switch"),
         shown: s("3f9a"),
+        who: None,
     }
 }
 
@@ -3173,6 +3194,17 @@ pub fn artifact() -> Artifact {
         began_again_at: Some(s(AT)),
         place_before: Some(s("shop/old")),
         by_itself: Some(vec![acts_then()]),
+        after_draft: Some(AfterDraft {
+            still: true,
+            again: 1,
+            by_itself: vec![
+                acts_then(),
+                ActsThen {
+                    who: Some(WhoMay::Lead),
+                    ..merges()
+                },
+            ],
+        }),
     }
 }
 
@@ -3292,6 +3324,17 @@ pub fn may_create() -> MayCreate {
             rests: Some(s("This project is paused.")),
         }),
         why: Some(s("Nobody opens anything there.")),
+    }
+}
+
+pub fn may_draft() -> MayDraft {
+    MayDraft {
+        says: Some(s(
+            "As soon as the work of this task is handed in, Orchard opens it.",
+        )),
+        shown: Some(s("mark")),
+        why: Some(s("GitHub does not answer.")),
+        after_yes: Some(true),
     }
 }
 

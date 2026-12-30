@@ -19,6 +19,7 @@ use crate::{
     board::{Board, Look, New, settle},
     checks::ProjectCheck,
     commands::{Refusal, Tap, Tapped, Touches},
+    draft_rights::{self, DraftRight},
     drafts::{self, GivenDraft, design_of, given_for},
     home::rank,
     initiatives::Found,
@@ -266,6 +267,8 @@ pub struct Accept<'a> {
     /// The number of the pause on screen. Without one the page saw none. It counts only if something
     /// starts.
     pub pause: Option<i64>,
+    /// As in [`crate::Approve::drafts`], for each task whose design this approves.
+    pub drafts: Option<DraftRight<'a>>,
     /// For each line whose design the tap approves and whose workflow has any: one for each optional
     /// part, by the key of the line.
     pub optional: &'a BTreeMap<&'a str, Vec<Choice>>,
@@ -490,6 +493,7 @@ impl Store {
             usual,
             pause,
             tries,
+            drafts,
             optional,
         } = accept;
         let kinds = accounts.iter().map(|(id, on)| (id, kind_name(on.kind)));
@@ -509,7 +513,7 @@ impl Store {
             true => what,
             false => json(&(what, "leaves", leaves)),
         };
-        let what = with_tries(what, tries);
+        let what = with_tries(what, tries) + &draft_rights::told(drafts);
         let chosen: BTreeMap<_, _> = (optional.iter())
             .map(|(key, chosen)| (*key, optional::chosen(chosen)))
             .collect();
@@ -614,6 +618,9 @@ impl Store {
         }
         for line in list.tasks.iter().filter(|line| line.accept) {
             publish(&mut tx, tap, &tasks[&line.key], 1, 1, chosen(line)).await?;
+            if let Some(right) = drafts {
+                draft_rights::give(&mut tx, tap, &tasks[&line.key], right).await?;
+            }
         }
         let all: Vec<_> = (list.tasks.iter()).map(|line| &*tasks[&line.key]).collect();
         settle(&mut tx, space, &all, New::default()).await?;

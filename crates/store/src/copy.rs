@@ -187,7 +187,7 @@ struct Allowed {
 /// All of them. Whoever adds a table or a column with such a yes adds it here too, or going back brings
 /// it back after the owner took it away. The end is the one that the owner's own tap has, so the older
 /// Orchard knows it.
-const ALLOWED: [Allowed; 18] = [
+const ALLOWED: [Allowed; 21] = [
     // Before the accounts, which would end it for another reason.
     Allowed {
         table: "limit_choices",
@@ -289,6 +289,25 @@ const ALLOWED: [Allowed; 18] = [
         columns: &["allowed_by", "rule_ended"],
         ends: "UPDATE sendings SET rule_ended=1 WHERE allowed_by IS NOT NULL
             AND state IN ('half','sending')",
+    },
+    // A draft before the yes to the work. It can be open already, and this copy knows nothing of it.
+    Allowed {
+        table: "draft_rights",
+        columns: &["ended_by", "ended_at"],
+        ends: "UPDATE draft_rights SET ended_by='Orchard',
+            ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended_at IS NULL",
+    },
+    Allowed {
+        table: "sendings",
+        columns: &["by_design", "rule_ended"],
+        ends: "UPDATE sendings SET rule_ended=1 WHERE by_design IS NOT NULL
+            AND state IN ('half','sending')",
+    },
+    // Something else can be there since, and this copy never read it.
+    Allowed {
+        table: "draft_yeses",
+        columns: &["ended"],
+        ends: "UPDATE draft_yeses SET ended='older_copy' WHERE ended IS NULL",
     },
     // Later runs of the newer data went on in them, and nobody can take that out again.
     Allowed {
@@ -469,7 +488,7 @@ mod tests {
     use crate::Store;
 
     /// One row of each, and what says that it still counts.
-    const COUNTS: [(&str, &str); 17] = [
+    const COUNTS: [(&str, &str); 20] = [
         // Its accounts have nothing that could end, so nothing else ends it.
         (
             "INSERT INTO limit_choices(space,account,step,onto,at,by)
@@ -552,7 +571,24 @@ mod tests {
             "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
                 files,author,title,text,credit,at,sent_by,commit_id,state,allowed_by)
             VALUES ('s','w','t','r','github','','',0,'','','','','','','','',1,'Drew','','half',1)",
-            "SELECT count(*) FROM sendings WHERE rule_ended=0",
+            "SELECT count(*) FROM sendings WHERE rule_ended=0 AND allowed_by IS NOT NULL",
+        ),
+        (
+            "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
+                files,author,title,text,credit,at,sent_by,commit_id,state,by_design)
+            VALUES ('s','d','u','r','github','','',0,'','','','','','','','',1,'Drew','','half',1)",
+            "SELECT count(*) FROM sendings WHERE rule_ended=0 AND by_design IS NOT NULL",
+        ),
+        (
+            "INSERT INTO draft_rights(space,task,publication,revision,pause,kind,digest,binds,says,
+                set_by,set_at)
+            VALUES ('s','t',1,1,0,'k','','{}','','Drew',1)",
+            "SELECT count(*) FROM draft_rights WHERE ended_at IS NULL",
+        ),
+        (
+            "INSERT INTO draft_yeses(space,artifact,version,again,by,who,names,at)
+            VALUES ('s','a','v',0,'owner','Drew','[]',1)",
+            "SELECT count(*) FROM draft_yeses WHERE ended IS NULL",
         ),
     ];
 

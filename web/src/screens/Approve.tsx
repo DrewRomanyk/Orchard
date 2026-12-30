@@ -9,6 +9,7 @@ import { Act } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { chosenOf, everyStep, isLapsed, isOn, switchingOf, type Switched, type Switching } from "../ui/optional.ts";
 import { useChange, useDraft } from "../ui/use.ts";
+import { isSent } from "../ui/way.ts";
 import { accountName, count, list, stillTemplate } from "../ui/words.ts";
 import { Plan } from "./Begin.tsx";
 import { Starting, starting, startingFacts, startingNames, unfinished, useStarting, whyNotStarting } from "./ByItself.tsx";
@@ -16,6 +17,7 @@ import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
 import { approved as approvedOf, designChanged, isHeld, LEFT_OUT, leftOut, olderOf, undecided } from "./facts.ts";
 import { OPTIONAL_CHANGED, Switches } from "./Optional.tsx";
 import { isOver, isReady, Plans, readPlans } from "./MovedFlag.tsx";
+import { draftsChanged, OpensDraft, useDrafts, yesTo } from "./OpensDraft.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
 
@@ -54,6 +56,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   const on = steps.filter((step) => isOn(optional, step));
   const itself = useStarting(view, unfinished(task).filter(({ id }) => on.some((step) => step.id === id)));
   const known = commandsOf({ task, project, projectUnread });
+  const drafts = useDrafts(project?.upstream && isSent(task) ? paths.read.mayDraft(task.id) : undefined);
   const { publication, edit, latest, untouched } = task.design;
   const asks = new Map(task.requests.map((r) => [r.id, r]));
   const now = {
@@ -66,7 +69,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
     closes: (edit?.closes ?? task.requests.filter((r) => r.state === "open").map((r) => r.id)).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
     running: publication ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: p.name, accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
-    leftOut: leftOut(task), optional: task.optional,
+    leftOut: leftOut(task), optional: task.optional, drafts: drafts.facts,
     rollouts: plans.map(({ says, shown, before, missing }) => ({ says, shown, before, missing })), wrong,
   };
   const { chosen, agent: { draft, picked, keeps, receipt } } = itself;
@@ -79,12 +82,13 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   // What they switched rests on the brief of that moment. If that is another one now, they read this first, also after they were on another page.
   const before = kept && (lapsed || kept.revision !== now.newest) ? { ...now, revision: kept.revision, publication: kept.approval } : undefined;
   // The agent beside the tap is there at once, and does not take the place of a list under the finger.
-  const shown = useShown(known && (itself.sure || !begins) ? now : undefined, {
+  const shown = useShown(known && !drafts.loads && (itself.sure || !begins) ? now : undefined, {
     revision: (was) => `the revision, which was r${was} when you switched something here`, newest: "the newest revision", text: "the text",
     publication: (was, now) => `${designChanged(was, now)}${lapsed ? ", so what you had switched here does not count any more" : ""}`, plan: "what this task waits for", sections: "which sections differ",
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
     checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked), ...(!begins && { agent: () => undefined, takes: () => undefined }),
     closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT, optional: OPTIONAL_CHANGED,
+    drafts: draftsChanged,
     rollouts: "what Orchard would do with a flag", wrong: "what Orchard reads of the flags in it",
   }, before);
   const hasRead = before !== undefined && shown.facts !== undefined && !shown.changed.length;
@@ -106,7 +110,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
     void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
       revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
       stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id), ...(was.leftOut && { leftOut: was.leftOut.id }),
-      ...(startsItself && { startsItself }), ...(was.optional && { optional: chosenFor(was.optional) }), ...(moves && { rollouts: readPlans(was.rollouts) }),
+      ...(startsItself && { startsItself }), ...(was.optional && { optional: chosenFor(was.optional) }), ...(moves && { rollouts: readPlans(was.rollouts) }), ...yesTo(was.drafts),
     }, {
       say: (now) => `Approved r${was.revision}. ${startsItself ? (now.startsItself?.says ?? "It has started.") + receipt(agent?.name ?? "") : "Nothing has started."}`,
       shows: paths.read.task(task.id), sent: draft, done: () => setSwitched(undefined), next: () => view.open(), refused: () => setRefused(startsItself !== undefined),
@@ -151,6 +155,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
       {projectUnread && <Unread />}
       <OlderChecks task={task} project={project} focus="approve" taken={setTaken} />
       {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} all={on} of={itself} />}
+      <OpensDraft of={drafts} busy={change.busy} />
       {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched)} /></p>}
       <Decide about={<span>Brief r{revision}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={!again && <Follows view={view} />}
         // The list above can be out of sight, and what is stopped does not come back.

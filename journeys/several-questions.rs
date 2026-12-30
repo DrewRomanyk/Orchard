@@ -496,6 +496,7 @@ async fn a_new_design_closes_what_is_open_and_keeps_what_was_answered() -> Resul
         outdates: &[],
         left_out: None,
         starts: None,
+        drafts: None,
         optional: &[],
         rollouts: &[],
     };
