@@ -532,3 +532,52 @@ fn the_inner_leash_can_still_end_a_detached_check_after_a_crash() {
     host.died();
     wait_for("the inner leash ends it", || escaped(&name).is_empty());
 }
+
+#[test]
+fn a_failed_completion_write_neither_repeats_the_check_nor_strands_the_next() {
+    let checks = json!([
+        {"name": "First", "command": ["echo", "Original output"]},
+        {"name": "Second", "command": ["true"]},
+    ]);
+    let place = Place::new();
+    place.script("implement", FINISH);
+    let (program, log) = place.program_that_writes_down_what_it_says();
+    let (at, hold) = Hold::at(&place, "check ended");
+    let host = Orchard::start_with(&program, &place, &[("ORCHARD_HOLD_AT", &at)]);
+    let project = host.add_project_with(&place, &checks);
+    let task = host.add_task(&project, "Quiet hours");
+    hold.on();
+    host.start_phase(&task, BUILD);
+    hold.until_there();
+    host.until_status(&task, BUILD, "result");
+    place.rows(
+        "CREATE TRIGGER refuse_completion BEFORE UPDATE OF state ON checks
+         WHEN old.name='First' AND new.state='pass'
+         BEGIN SELECT RAISE(ABORT, 'cannot store the finished check'); END",
+    );
+    hold.go_on();
+    wait_for("the completion write failed", || {
+        fs::read_to_string(&log)
+            .unwrap()
+            .contains("cannot store the finished check")
+    });
+    place.rows("DROP TRIGGER refuse_completion");
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let done = host.until(&task, BUILD, |phase| {
+        let checks = &phase["checks"];
+        assert!(
+            Instant::now() < deadline,
+            "after restoring writes: {checks:#}"
+        );
+        checks[1]["state"] == "pass"
+    });
+    let first = &phase(&done, BUILD)["checks"][0];
+    assert_eq!(first["state"], "pass");
+    assert_eq!(first["attempt"], 1);
+    assert_eq!(text(&first["output"]).trim(), "Original output");
+    assert_eq!(
+        place.number("SELECT count(*) FROM events WHERE kind='check_changed' AND key='First'"),
+        Some(1)
+    );
+}
