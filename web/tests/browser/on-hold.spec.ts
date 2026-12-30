@@ -99,6 +99,22 @@ test("a hold on another artifact with the same change says on which one, and can
   await expect(held(page)).toHaveCount(0);
 });
 
+test("a hold in a project that is deleted now still counts, and ends here", async ({ page, orchard }) => {
+  const pull = orchard.mock.artifacts.all.get("art-pull")!;
+  pull.held = { number: 5, by: "drew", at: "2026-12-28T10:00:00Z", on: "" };
+  await orchard.open(PULL);
+  await expect(held(page)).toContainText("On hold in Orchard. drew set this");
+  await expect(held(page)).toContainText("for the same change, in a project that is deleted now. Until it is taken away");
+  await expect(held(page)).toContainText("Taking it away merges nothing. What is there now");
+  await audit(page);
+  // The one that the owner sets here is another hold, and the button is for that one at once.
+  await menu(page).click();
+  await page.getByRole("menuitem", { name: "Hold the merge" }).click();
+  await expect(held(page)).not.toContainText("deleted now");
+  await held(page).getByRole("button", { name: "Take the hold away" }).click();
+  await expect(held(page)).toHaveCount(0);
+});
+
 test("a page from before a new hold does not end that one", async ({ page, orchard }) => {
   const pull = orchard.mock.artifacts.all.get("art-pull")!;
   pull.held = { number: 3, by: "drew", at: "2026-12-28T10:00:00Z" };

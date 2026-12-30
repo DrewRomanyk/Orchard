@@ -44,7 +44,11 @@ fn stops(
                 "{} put this on hold in Orchard, at {at}. {TAKE_AWAY}",
                 own.by
             ),
-            Some((_, title)) => format!(
+            Some((_, None)) => format!(
+                "{} put this change on hold in Orchard, at {at}, in a project that is deleted now. {TAKE_AWAY}",
+                own.by
+            ),
+            Some((_, Some(title))) => format!(
                 "{} put “{title}” on hold in Orchard, at {at}, and that is the same change. {TAKE_AWAY}",
                 own.by
             ),
@@ -153,7 +157,10 @@ impl Orchard {
             number: own.number,
             by: own.by.clone(),
             at: moment(own.at),
-            on: own.on.as_ref().map(|(_, title)| title.clone()),
+            on: own
+                .on
+                .as_ref()
+                .map(|(_, title)| title.clone().unwrap_or_default()),
         });
         let Some(known) = known else {
             let only_own = shown.map(|own| MergeHold {

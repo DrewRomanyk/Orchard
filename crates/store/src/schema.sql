@@ -559,9 +559,8 @@ SELECT e.space, e.seq FROM events e WHERE trim(e.author, ' ' || char(9, 10, 13))
 -- whether it has the change of a task in it, with an answer for each that was asked. `was_draft` is 1 as
 -- soon as Orchard knows that it is or was a draft, and never 0 again: `draft_yeses` says when rules act
 -- there. `hold` is what the last reading said about a hold on its merge at its source, or NULL if none said
--- something since Orchard asks for it. `held_versions` are all that were held there or in Orchard, so
--- nothing merges them by itself. `held_until` is there if a version can have come while it was held, and
--- the first look with a higher number than that is the last one to add its version. `drafted_again` is
+-- something since Orchard asks for it. `held_until` is there if a version can have come while it was held,
+-- and the first look with a higher number than that is the last one to add its version. `drafted_again` is
 -- the highest number that its kind ever said for how often it was made a draft again. All times are Unix
 -- milliseconds.
 CREATE TABLE IF NOT EXISTS artifacts (
@@ -598,7 +597,6 @@ CREATE TABLE IF NOT EXISTS artifacts (
     contains TEXT CHECK (json_valid(contains)),
     was_draft INTEGER NOT NULL DEFAULT 0 CHECK (was_draft IN (0, 1)),
     hold TEXT CHECK (hold IN ('none', 'no', 'yes', 'unknown')),
-    held_versions TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(held_versions)),
     held_until INTEGER,
     drafted_again INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (space, id),
@@ -607,31 +605,41 @@ CREATE TABLE IF NOT EXISTS artifacts (
     CHECK (gone = 0 OR why IS NOT NULL)
 ) STRICT;
 
--- Every address that this one ever had, as a hash like in `holds_known`. Two of different kinds that ever had the
--- same one are the same change. That stays so, because nobody can tell which of the two went elsewhere since.
+-- Every address that this one ever had. `address` and `kind` are hashes. **A deleted one can still be in here,**
+-- and in `held_versions` and `needs_person` too: `artifact` is a hash of its kind and ID then, so nobody can read
+-- what that was, and it counts for others as if it was still there. If it comes back, it gets its new ID.
 CREATE TABLE IF NOT EXISTS artifact_addresses (
     space TEXT NOT NULL,
     artifact TEXT NOT NULL,
+    kind TEXT NOT NULL,
     address TEXT NOT NULL,
-    PRIMARY KEY (space, artifact, address),
-    FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id)
+    -- With the kind in it, SQLite needs no more than this index. Each has one kind only.
+    PRIMARY KEY (space, artifact, kind, address)
 ) STRICT;
 
-CREATE INDEX IF NOT EXISTS artifacts_at_address ON artifact_addresses (space, address, artifact);
+CREATE INDEX IF NOT EXISTS artifacts_at_address ON artifact_addresses (space, address, kind, artifact);
 
 -- What is the same change: two of different kinds that ever had the same address, or that each had one with
--- a third. **Two of one kind never are,** because their kind gave them two IDs. A pair can be in it more than
--- once. `y` is `x` itself if nothing is between them. Without statistics SQLite would begin with every address of
--- the space, and `CROSS JOIN` keeps this order. A `UNION` would be read as a whole for each row outside of it.
+-- a third. That stays so, because nobody can tell which of them went elsewhere since. **Two of one kind never
+-- are,** because their kind gave them two IDs. A pair can be in it more than once. `b` is `a` itself if nothing is
+-- between them. Without statistics SQLite would begin with every address of the space, and `CROSS JOIN` keeps
+-- this order. A `UNION` would be read as a whole for each row outside of it.
 CREATE VIEW IF NOT EXISTS same_changes AS
-SELECT x.space, x.id AS artifact, z.id AS other FROM artifacts x
-CROSS JOIN artifact_addresses a ON a.space = x.space AND a.artifact = x.id
+SELECT a.space, a.artifact, d.artifact AS other FROM artifact_addresses a
 CROSS JOIN artifact_addresses b ON b.space = a.space AND b.address = a.address
-CROSS JOIN artifacts y ON y.space = b.space AND y.id = b.artifact
-CROSS JOIN artifact_addresses c ON c.space = y.space AND c.artifact = y.id
+    AND (b.artifact = a.artifact OR b.kind <> a.kind)
+CROSS JOIN artifact_addresses c ON c.space = b.space AND c.artifact = b.artifact
 CROSS JOIN artifact_addresses d ON d.space = c.space AND d.address = c.address
-CROSS JOIN artifacts z ON z.space = d.space AND z.id = d.artifact
-WHERE z.kind <> x.kind AND (y.id = x.id OR (y.kind <> x.kind AND y.kind <> z.kind));
+    AND d.kind <> a.kind AND (b.artifact = a.artifact OR d.kind <> b.kind);
+
+-- What was there while it was on hold, there or in Orchard, so nothing merges that by itself. `version` can be
+-- a hash that begins with `deleted `. An empty one says that this one was held before anybody read it, or since.
+CREATE TABLE IF NOT EXISTS held_versions (
+    space TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    version TEXT NOT NULL,
+    PRIMARY KEY (space, artifact, version)
+) STRICT;
 
 -- Every entry that was ever read. `here` is 0 once its source does not have it any more.
 CREATE TABLE IF NOT EXISTS artifact_entries (
@@ -921,20 +929,6 @@ CREATE TABLE IF NOT EXISTS drafts_known (
     PRIMARY KEY (space, mark)
 ) STRICT;
 
--- What was on hold when its project was deleted. `id`, `kind`, `addresses` and `versions` are hashes, so nobody
--- can read from them what that was. `by` is who holds it in Orchard, since `at`, and it is empty if that is over
--- or stood at its source.
-CREATE TABLE IF NOT EXISTS holds_known (
-    space TEXT NOT NULL,
-    id TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    by TEXT,
-    at INTEGER NOT NULL,
-    versions TEXT NOT NULL CHECK (json_valid(versions)),
-    addresses TEXT NOT NULL CHECK (json_valid(addresses)),
-    PRIMARY KEY (space, id)
-) STRICT;
-
 -- The same version later is not the one that the owner saw, because something else was there meanwhile.
 CREATE TRIGGER IF NOT EXISTS draft_yes_of_other_version AFTER UPDATE OF version ON artifacts
 WHEN new.version <> old.version BEGIN
@@ -1019,9 +1013,9 @@ SELECT x.space, x.id, x.artifact FROM open_actions x WHERE x.state IN ('asks', '
 AND NOT (x.state = 'asks' AND EXISTS (SELECT 1 FROM artifact_actions w, json_each(w.does) d
         WHERE w.space = x.space AND w.id = x.id AND d.value = 'merge')
     AND EXISTS (SELECT 1 FROM artifacts a WHERE a.space = x.space AND a.id = x.artifact AND (a.hold IS 'yes'
-        OR EXISTS (SELECT 1 FROM needs_person n JOIN artifacts o ON o.space = n.space AND o.id = n.artifact
-            WHERE n.space = a.space AND n.ended_at IS NULL AND (o.id = a.id
-                OR o.id IN (SELECT s.other FROM same_changes s WHERE s.space = a.space AND s.artifact = a.id)))
+        OR EXISTS (SELECT 1 FROM needs_person n
+            WHERE n.space = a.space AND n.ended_at IS NULL AND (n.artifact = a.id
+                OR n.artifact IN (SELECT s.other FROM same_changes s WHERE s.space = a.space AND s.artifact = a.id)))
         -- The same as `STILL_READ` in `holds.rs`.
         OR EXISTS (SELECT 1 FROM artifacts o JOIN artifact_links l ON l.space = o.space AND l.artifact = o.id
             JOIN tasks t ON t.space = l.space AND t.id = l.task

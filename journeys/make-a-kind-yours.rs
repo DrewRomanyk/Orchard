@@ -1560,7 +1560,14 @@ fn a_label_that_another_kind_sees_says_who_set_it() {
     let board = all.find(|one| one["id"] == "acme/board").unwrap();
     let agree = json!({"shown": board["shown"]});
     desk.host.tap("/api/kinds/acme%2Fboard/agree", &agree);
-    let board = json!({"kindId": "acme/board", "theirs": desk.file("menu"), "taskId": desk.task,
+    desk.place.git(&["branch", "next"]);
+    let repo = desk.place.repo();
+    let boards = json!({"name": "Boards", "repo": repo, "git": repo.join(".git"), "base": "next",
+        "checks": []});
+    let boards = desk.host.tap("/api/projects", &boards);
+    let boards = boards["id"].as_str().unwrap();
+    let task = desk.host.add_task(boards, "A board");
+    let board = json!({"kindId": "acme/board", "theirs": desk.file("menu"), "taskId": task,
         "role": "Its board", "wants": [], "place": "acme/shop", "byItself": []});
     let board = desk.host.tap("/api/artifacts", &board);
     // Nothing of Orchard merges it here, and still the owner can hold it.
@@ -1578,7 +1585,33 @@ fn a_label_that_another_kind_sees_says_who_set_it() {
     let now = desk.host.get(&at(&ticket, ""));
     assert_eq!(now["hold"]["own"]["on"], "menu", "{now}");
     let (code, why) = desk.host.refused(&at(&ticket, "/act"), &tap);
-    let words = format!("{} put “menu” on hold", own["by"].as_str().unwrap());
+    let by = own["by"].as_str().unwrap();
+    let words = format!("{by} put “menu” on hold");
     assert!(code == 422 && why.contains(&words), "{code} {why}");
+
+    // The project of that one is deleted. The hold is still there, and nobody can say on what it was.
+    let path = format!("/api/projects/{boards}/archive");
+    let card = desk.host.get(&path);
+    let seen = json!({"newest": card["newest"], "openTasks": card["openTasks"], "stops": [],
+        "pullRequests": [], "waitedForBy": []});
+    let archived = desk.host.tap(&path, &seen);
+    let mut archived = archived.as_array().unwrap().iter();
+    let archived = archived.find(|one| one["id"] == boards).unwrap();
+    let delete = json!({"pause": archived["pause"], "name": archived["name"],
+        "onlyHere": archived["onlyHere"]});
+    let path = format!("/api/projects/{boards}/delete");
+    desk.host.tap(&path, &delete);
+    let now = desk.host.get(&at(&ticket, ""));
+    let own = &now["hold"]["own"];
+    assert_eq!(own["on"], "", "{now}");
+    let (code, why) = desk.host.refused(&at(&ticket, "/act"), &tap);
+    let words = format!("{by} put this change on hold in Orchard, at ");
+    assert!(
+        code == 422 && why.contains(&words) && why.contains("in a project that is deleted now"),
+        "{code} {why}"
+    );
+    let end = json!({"number": own["number"]});
+    let free = desk.host.tap(&at(&ticket, "/hold/end"), &end);
+    assert!(free["hold"].get("own").is_none(), "{free}");
     desk.host.stop();
 }

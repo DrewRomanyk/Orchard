@@ -3287,7 +3287,7 @@ export type OwnHold = {
   at: string,
   /**
    * The title of the other artifact on which the owner set it, if that is not this one. It is the same
-   * change, and the hold ends there.
+   * change, and the hold ends there. Empty if the project of that one is deleted.
    */
   on?: string,
 };

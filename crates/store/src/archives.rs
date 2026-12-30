@@ -556,7 +556,7 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
             .execute(&mut *tx)
             .await?;
     }
-    holds::hand_over(tx, space, &artifacts).await?;
+    holds::forget(tx, space, &artifacts).await?;
     for (statement, which) in [
         ("DELETE FROM drafts WHERE space=? AND project IN ", &ids),
         // Its keys stay taken, or an old name could lead to a task of another project.
@@ -568,11 +568,6 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
         // One that no worker took names none.
         ("DELETE FROM deliveries WHERE space=? AND phase IN ", &ids),
         ("DELETE FROM artifacts WHERE space=? AND id IN ", &artifacts),
-        // No key leads from a hold to its artifact, because the column came later.
-        (
-            "DELETE FROM needs_person WHERE space=? AND artifact IN ",
-            &artifacts,
-        ),
     ] {
         sqlx::query(&format!("{statement}(SELECT value FROM json_each(?))"))
             .bind(space)
