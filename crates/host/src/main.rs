@@ -320,7 +320,7 @@ fn serve(mut serve: Serve) -> Result<(), Stop> {
         Stop::Usage("There is no home folder, so say where to keep data with --data.".into())
     })?;
     let data = DataFolder::open(place)?;
-    orchard_runner::guard::own::in_folder(&data.path().join("programs.lock"));
+    data.guards_programs()?;
     orchard_packs::guard_programs(
         orchard_runner::guard::own::named,
         orchard_runner::guard::own::spawn,
@@ -328,9 +328,16 @@ fn serve(mut serve: Serve) -> Result<(), Stop> {
     );
     let runtime = tokio::runtime::Runtime::new()?;
     let outcome = runtime.block_on(host(&serve, &data, path, demo.as_ref()));
-    // Before the folder is given back, so nothing of this Host can still write to it.
     runtime.shutdown_timeout(Duration::from_secs(1));
-    drop(data);
+    match data.end_programs() {
+        Ok(None) => {}
+        Ok(Some(who)) => eprintln!(
+            "Something that Orchard started has not ended yet ({who}). It was told to, and the next \
+             start waits for it."
+        ),
+        Err(error) => eprintln!("{error}"),
+    }
+    data.keep_until_exit();
     outcome
 }
 
