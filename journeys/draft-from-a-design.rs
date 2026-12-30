@@ -781,3 +781,85 @@ fn a_link_while_the_draft_ends_names_what_acts() {
     });
     until("the rule that they read acts", || desk.merges() == 1);
 }
+
+fn only_accept(orchard: &Orchard, task: &str) {
+    let now = orchard.until(task, "Implement", checks_ended);
+    let (path, body) = decide(&now, "Implement", "only_accept");
+    orchard.tap(&path, &body);
+}
+
+fn only_accept_at(point: &str) {
+    let (desk, orchard, project, hold) = held(point);
+    let task = drafts(&orchard, &project, "Alarms");
+    hold.on();
+    hands_in(&orchard, &task);
+    hold.until_there();
+    only_accept(&orchard, &task);
+    hold.go_on();
+    if point != "create chosen" {
+        assert_eq!(ended(&orchard, &task, 1)["state"], "half", "{point}");
+    }
+    stays_so(&orchard, &desk, &task);
+    if point != "create opens" {
+        nothing_left(&desk);
+    }
+    assert!(orchard.task(&task)["drafts"].is_null(), "{point}");
+}
+
+#[test]
+fn only_accept_stops_a_draft_before_recording_it() {
+    only_accept_at("create chosen");
+}
+
+#[test]
+fn only_accept_stops_a_recorded_draft_before_pushing() {
+    only_accept_at("create pushes");
+}
+
+#[test]
+fn only_accept_stops_a_pushed_draft_before_opening() {
+    only_accept_at("create opens");
+}
+
+#[test]
+fn only_accept_ends_a_draft_right_given_during_a_pause() {
+    let (desk, orchard, project) = begun(Orchard::start);
+    pause(&orchard, &project);
+    let task = drafts(&orchard, &project, "Alarms");
+    let now = orchard.until(&task, "Implement", |phase| phase["baseCommit"].is_string());
+    let (path, mut body) = start(&now, "Implement");
+    body["pause"] = orchard.get(&format!("/api/projects/{project}/pause"))["newest"].clone();
+    body["pace"] = now["pace"].clone();
+    orchard.tap(&path, &body);
+    result(&orchard, &task);
+    only_accept(&orchard, &task);
+    go_on(&orchard, &project);
+    stays_so(&orchard, &desk, &task);
+    nothing_left(&desk);
+    assert!(orchard.task(&task)["drafts"].is_null());
+}
+
+#[test]
+fn a_draft_after_a_design_retries_from_where_building_began() {
+    let (desk, orchard, project) = begun(Orchard::start);
+    let task = orchard.draft_task(&project, "Alarms", BUILD_A_CHANGE, "Quiet at night.");
+    let (path, body) = accepting(&orchard.task(&task));
+    orchard.tap(&path, &body);
+    let mine = json!({ "after": 1, "text": DESIGN, "isDesign": true, "accepted": 1 });
+    orchard.tap(&format!("/api/tasks/{task}/design"), &mine);
+    let mut body = yes(&orchard, &task);
+    body["withoutReview"] = true.into();
+    orchard.tap(&approve(&task), &body);
+    orchard.stop();
+    let orchard = Orchard::start_and_die_at(&desk.place, Some("create recorded"));
+    orchard.start_phase(&task, "Implement");
+    orchard.died();
+    desk.set("waited", true);
+    let waited = desk.github.join("waited");
+    let orchard = Orchard::start_as(
+        &desk.place,
+        Some(("ORCHARD_WAITED", waited.to_str().unwrap())),
+    );
+    has(&desk, &orchard, &task, &result(&orchard, &task));
+    assert_eq!(desk.read("opened"), "7\n");
+}

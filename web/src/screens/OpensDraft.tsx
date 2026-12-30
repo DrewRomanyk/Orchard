@@ -24,7 +24,8 @@ export function useDrafts(path: Read<MayDraft> | undefined) {
   const { value: may, refusal } = useRead(path);
   const [chosen, choose] = useState<boolean>();
   const can: YesToDrafts | undefined = may?.says !== undefined && may.shown !== undefined ? { says: may.says, shown: may.shown } : undefined;
-  // Where Orchard opens each one after the owner's yes anyway, they chose already when that is.
+  // Removing a project rule on another page must never tick an open approval.
+  if (chosen === undefined && may?.afterYes) choose(false);
   const on = chosen ?? may?.afterYes !== true;
   return { can, on, choose, why: may?.why ?? refusal?.message, loads: path !== undefined && !may && !refusal, facts: { on, can } satisfies Chosen };
 }
@@ -50,7 +51,7 @@ export function MayStillDraft({ task, of: { number, says, at } }: { task: Task; 
     <More title="Opens a draft by itself">{() => (
       <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2">
         <p className="text-sm"><Inert text={says} /></p>
-        <p className="text-sm text-muted-foreground">You said so <When at={at} />. A new version of the brief or a pause ends it.</p>
+        <p className="text-sm text-muted-foreground">You said so <When at={at} />. {task.designing ? "A new brief, a new design or a pause ends it." : "A new version of the brief or a pause ends it."}</p>
         <Act change={change} shown={shown} onAct={(was) => void change.send<Task, EndDrafts>(`${paths.task(task.id)}/end-drafts`, { number: was.number }, {
           say: "Nothing of it goes to GitHub before you accept it", shows: paths.read.task(task.id), focus: "title",
         })}>Stop this</Act>
