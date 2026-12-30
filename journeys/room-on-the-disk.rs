@@ -596,7 +596,6 @@ fn what_was_approved_waits_for_room_and_starts_once() {
     stays("one start", || world.runs() == 1);
 }
 
-/// A thread has half an hour. The wait is no part of it.
 #[test]
 fn a_message_can_end_an_overdue_wait_before_the_regular_pass() {
     let mut world = World::new(LITTLE);
@@ -612,7 +611,10 @@ fn a_message_can_end_an_overdue_wait_before_the_regular_pass() {
     let thread = host.tap("/api/threads", &begin);
     let path = format!("/api/threads/{}", text(&thread["id"]));
     hold.until_there();
-    world.place.sql("UPDATE run_deadlines SET at=unixepoch()-1");
+    // Until the agent reads its first message, the deadline is 15 minutes from the start.
+    world
+        .place
+        .sql("UPDATE runs SET started_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-16 minutes')");
     let mut again = begin;
     again["generation"] = 1.into();
     again["working"] = true.into();
@@ -626,8 +628,12 @@ fn a_message_can_end_an_overdue_wait_before_the_regular_pass() {
         Some(1)
     );
     hold.go_on();
-    until("the thread ends", || host.get(&path)["status"] == "stopped");
+    until("the thread ends", || {
+        host.get(&path)["run"]["ending"].is_string()
+    });
     let ended = host.get(&path);
+    assert_eq!(ended["status"], "stopped");
+    assert_eq!(ended["run"]["ending"], "stopped");
     assert!(
         text(&ended["run"]["detail"]).contains("its time was up"),
         "{ended}"
@@ -635,6 +641,7 @@ fn a_message_can_end_an_overdue_wait_before_the_regular_pass() {
     assert!(world.made().is_empty());
 }
 
+/// A thread has half an hour. The wait is no part of it.
 #[test]
 fn a_thread_waits_without_losing_its_time() {
     let world = World::new(LITTLE);
@@ -1917,7 +1924,10 @@ fn a_wait_keeps_the_reason_between_recording_the_pause_and_telling_the_worker() 
         hold.go_on();
         pause.join().unwrap();
     });
-    let ended = host.until_status(&task, BUILD, "stopped");
+    // The fence changes the phase before the worker records the end of its run.
+    let ended = host.until(&task, BUILD, |one| one["run"]["ending"].is_string());
+    assert_eq!(phase(&ended, BUILD)["status"], "stopped");
+    assert_eq!(phase(&ended, BUILD)["run"]["ending"], "stopped");
     assert_eq!(
         phase(&ended, BUILD)["run"]["detail"],
         "Stopped because you paused its project."
