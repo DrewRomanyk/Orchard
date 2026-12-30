@@ -1631,7 +1631,7 @@ fn a_tap_from_an_old_screen_changes_nothing() {
     let (place, orchard, _, task) = a_task("call get_brief {}\nhang\n");
     let task = &task;
     let approve = format!("/api/tasks/{task}/approve");
-    let edit = json!({ "text": "## Scope\n\nBells only.\n", "after": 1 });
+    let edit = json!({ "text": DESIGN.replace("New cases live beside the code.", "Bells only."), "after": 1 });
     orchard.tap(&format!("/api/tasks/{task}/design"), &edit);
 
     // The page showed no worker that approving would stop.
@@ -1735,8 +1735,14 @@ fn an_approval_names_the_newest_revision_that_was_on_screen() {
         let edit = json!({ "text": text, "after": after });
         orchard.tap(&format!("/api/tasks/{task}/design"), &edit)
     };
-    let seen = edit("## Scope\n\nSpeak.\n", 1);
-    let now = edit("## Scope\n\nStay silent.\n", 2);
+    let seen = edit(
+        &DESIGN.replace("New cases live beside the code.", "Speak."),
+        1,
+    );
+    let now = edit(
+        &DESIGN.replace("New cases live beside the code.", "Stay silent."),
+        2,
+    );
     let late = approval(&seen);
     assert_eq!(late["revision"], 2);
     assert_eq!(orchard.refused(&approve, &late).0, 409);
@@ -3538,7 +3544,8 @@ finish
     let task = taps.tap("POST /api/projects/:id/tasks", &path, &task);
     let id = text(&task["id"]).to_owned();
     let path = format!("/api/tasks/{id}/design");
-    let edit = json!({ "text": "## Scope\n\nBells.\n", "after": 1 });
+    let edit =
+        json!({ "text": DESIGN.replace("New cases live beside the code.", "Bells."), "after": 1 });
     // What a design is compared with is only there where an agent designs.
     tap_a_design(&mut taps.left);
     let task = taps.tap("POST /api/tasks/:id/design", &path, &edit);
@@ -4106,6 +4113,9 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
         assert_eq!(status, 409);
         assert!(said.starts_with("This has changed"), "{said}");
     };
+    let mut stale = yes(Some(STAND_IN));
+    stale["proposal"] = first["proposal"].clone();
+    is_old(&stale);
     let mut other_tool = yes(Some(STAND_IN));
     other_tool["starts"][0]["kind"] = "codex".into();
     is_old(&other_tool);
@@ -4144,7 +4154,10 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
     orchard.tap(&settings, &change(&json!([]), &checks));
     assert_eq!(count("tasks"), ["2"]);
 
-    let done = orchard.tap(&accept, &yes(Some(STAND_IN)))[0].clone();
+    let mut tap = yes(Some(STAND_IN));
+    tap["requestId"] = new_id().into();
+    let done = orchard.tap(&accept, &tap)[0].clone();
+    assert_eq!(orchard.tap(&accept, &tap)[0]["tasks"], done["tasks"]);
     assert_eq!(done["state"], "accepted");
     let decision = &done["decision"];
     assert_eq!(
@@ -4159,7 +4172,14 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
         (vec!["4".into()], vec!["4".into()])
     );
     let [format, button] = [0, 1].map(|line| text(&done["tasks"][line]["taskId"]));
-    orchard.until_status(format, BUILD, "working");
+    let task = orchard.until_status(format, BUILD, "working");
+    assert_eq!(
+        task["design"]["latest"]["text"],
+        list["tasks"][0]["design"]["text"]
+    );
+    assert_eq!(task["design"]["publication"]["revision"], 1);
+    assert_eq!(task["phaseDetails"].as_array().unwrap().len(), 3);
+    assert!(task.get("designing").is_none());
     let button = orchard.task(button);
     assert_eq!(phase(&button, BUILD)["status"], "blocked");
     assert!(button["publication"].is_null(), "its design is a draft");
@@ -5425,7 +5445,7 @@ esac
         sleep(Duration::from_millis(100));
     }
     let design = format!(
-        "# Quiet hours\n\nfirst-code\n\n{}\n\nmiddle-code\n\n{}\n\nlast-code",
+        "# Quiet hours\n\n{DESIGN}\nfirst-code\n\n{}\n\nmiddle-code\n\n{}\n\nlast-code",
         "\u{591c}\u{95f4}\u{9759}\u{97f3}".repeat(1_500),
         "\u{1f319}x".repeat(3_000)
     );
@@ -5648,4 +5668,22 @@ fn a_description_alone_cannot_start_a_small_change() {
     let approved = orchard.tap(&path, &yes);
     assert_eq!(approved["design"]["publication"]["revision"], 2);
     assert_eq!(phase(&approved, BUILD)["status"], "ready");
+}
+
+#[test]
+fn an_older_small_change_keeps_its_workflow_and_its_words() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let text = "Only the alarm rings.";
+    let id = orchard.draft_task(&project, "Quiet hours", SMALL_CHANGE, text);
+    place.sql("UPDATE tasks SET snapshot=json_set(snapshot, '$.workflow.version', '0.1.0')");
+    assert!(orchard.stop().success());
+    let orchard = Orchard::start(&place);
+    let old = orchard.task(&id);
+    assert_eq!(old["design"]["latest"]["text"], text);
+    let path = format!("/api/tasks/{id}/approve");
+    let approved = orchard.tap(&path, &approval(&old));
+    assert_eq!(phase(&approved, BUILD)["status"], "ready");
+    assert_eq!(approved["design"]["latest"]["text"], text);
 }

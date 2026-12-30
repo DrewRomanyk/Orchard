@@ -167,6 +167,25 @@ pub(super) fn origin(tool: &str) -> String {
     )
 }
 
+pub const SMALL_CHANGE: &str = "engineering/small-change";
+
+/// The same plan goes to Build whether approved on the list or on the task.
+pub fn check_plan(template: &str, text: &str, imported: bool) -> Result<(), String> {
+    if imported {
+        return Err(
+            "A connected tool’s draft needs a plan of your own before you can approve it.".into(),
+        );
+    }
+    let missing = orchard_core::document::missing_plan_parts(template, text);
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "Complete the short plan under {}. If a decision is open, ask or use Build a change.",
+        missing.join(", ")
+    ))
+}
+
 /// The headings of a Markdown text with the lines below each, up to the next heading.
 fn sections(text: &str) -> Vec<(&str, Vec<&str>)> {
     let mut sections: Vec<(&str, Vec<&str>)> = Vec::new();

@@ -132,6 +132,42 @@ fn guard<'a>(path: &'a [String], cited: &BTreeSet<String>) -> Option<&'a str> {
     path.iter().find(protects).map(String::as_str)
 }
 
+/// A short plan needs the four answers, once each. The owner judges what the answers say.
+pub fn missing_plan_parts(template: &str, text: &str) -> Vec<&'static str> {
+    let hints = sections(template);
+    let written = sections(text);
+    let answer = |part: &Section| {
+        words(part)
+            .iter()
+            .flat_map(|line| line.split_whitespace())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let missing = |name: &&str| {
+        let named = |part: &&Section| {
+            part.path
+                .last()
+                .is_some_and(|h| h.trim().eq_ignore_ascii_case(name))
+        };
+        let mut found = written.iter().filter(named);
+        let Some(part) = found.next() else {
+            return true;
+        };
+        let body = answer(part);
+        let plain = body.trim_matches(|c: char| !c.is_alphanumeric());
+        found.next().is_some()
+            || plain.is_empty()
+            || ["todo", "tbd", "unknown"]
+                .iter()
+                .any(|word| plain.eq_ignore_ascii_case(word))
+            || hints.iter().filter(named).any(|hint| answer(hint) == body)
+    };
+    ["Outcome", "Approach", "Scope", "Acceptance"]
+        .into_iter()
+        .filter(missing)
+        .collect()
+}
+
 /// What still says exactly what the template says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Untouched {
@@ -561,6 +597,28 @@ mod tests {
 
     const DESIGN: &str = "# Quiet hours\n\nWhy.\n\n## Scope\n\nInbox only.\n\n## Approach\n\nA timer.\n\n\
         ## Acceptance\n\n- Snoozed stays snoozed.\n\n### Later\n\nNothing.\n";
+
+    #[test]
+    fn a_short_plan_needs_four_answers() {
+        let template =
+            "## Outcome\nWhat?\n## Approach\nHow?\n## Scope\nWhere?\n## Acceptance\n- Check?";
+        let plan = "## Outcome\nQuiet nights.\n## Approach\nCheck the clock.\n## Scope\nBells.\n## Acceptance\n- No ring at midnight.";
+        let missing = |text| missing_plan_parts(template, text);
+        assert!(missing(plan).is_empty());
+        for (answer, hint, name) in [
+            ("Quiet nights.", "What?", "Outcome"),
+            ("Check the clock.", "How?", "Approach"),
+            ("Bells.", "Where?", "Scope"),
+            ("- No ring at midnight.", "- Check?", "Acceptance"),
+        ] {
+            for empty in ["", "  -  ", "TBD", hint] {
+                assert_eq!(missing(&plan.replace(answer, empty)), [name]);
+            }
+            assert_eq!(missing(&plan.replace(name, "Other")), [name]);
+            assert_eq!(missing(&format!("{plan}\n## {name}\nOther.")), [name]);
+        }
+        assert_eq!(missing(&format!("~~~\n{plan}\n~~~")).len(), 4);
+    }
 
     fn edit(old: &str, new: &str) -> (Vec<String>, Vec<String>) {
         let Edit { protected, other } = compare(old, new, &[]);

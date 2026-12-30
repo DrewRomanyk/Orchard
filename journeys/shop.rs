@@ -62,7 +62,9 @@ impl Shop {
     pub fn design(&self) -> String {
         let at = |name| self.path(name).display().to_string();
         format!(
-            "# A new menu\n\n```rollout\nflag: {}#menu\nwith: variant = new\nneeds: this change\n\
+            "# A new menu\n\n## Outcome\n\nPeople see the new menu.\n\n\
+             ## Approach\n\nShow it behind the menu flag.\n\n## Scope\n\nNavigation only.\n\n\
+             ## Acceptance\n\n- The old menu returns with the flag off.\n\n## Rollout\n\n```rollout\nflag: {}#menu\nwith: variant = new\nneeds: this change\n\
              runs in: {}\nsteps: 10% for 24 hours, 100% for 24 hours\n\
              watch: {}, good up to 0.1, off from 0.2, at least 500\n\
              if a number turns bad: turn it off\noff is enough: yes\n\

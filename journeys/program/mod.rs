@@ -56,7 +56,8 @@ pub const SMALL_CHANGE: &str = "engineering/small-change";
 pub const BUILD_A_CHANGE: &str = "engineering/build-a-change";
 
 pub const DESIGN: &str = "## Outcome\n\nAt night nothing rings.\n\n## Acceptance\n\n- Between 22 \
-    and 7 nothing rings.\n- An alarm still does.\n\n## Scope\n\nNew cases live beside the code.\n";
+    and 7 nothing rings.\n- An alarm still does.\n\n## Approach\n\nCheck the clock before ringing unless it is an alarm.\n\n\
+    ## Scope\n\nNew cases live beside the code.\n";
 
 /// A review that found nothing.
 pub const CLEAR: &str = r#"

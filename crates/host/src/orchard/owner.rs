@@ -2231,6 +2231,14 @@ impl OwnerDesk for Orchard {
         }
         let leaves = accept.leaves.iter().flatten().map(String::as_str);
         let leaves: BTreeSet<_> = leaves.collect();
+        if !made {
+            for line in &view.list.tasks {
+                if !leaves.contains(line.key.as_str()) {
+                    lists::check_plan(line, &view.workflows, &view.drafts)
+                        .map_err(|why| Refusal::new(Problem::Blocked, why))?;
+                }
+            }
+        }
         let mut chosen = Vec::new();
         for one in &accept.starts {
             let mut lines = view.list.tasks.iter();
@@ -2464,6 +2472,28 @@ impl OwnerDesk for Orchard {
         self.look_who_has(tap, RolloutsOf::Task(task)).await?;
         let made = self.store.was_made(tap).await?;
         let view = self.task_view(task).await?;
+        if !made {
+            let workflow = brief::snapshot(&view)?.workflow;
+            if workflow.id == brief::SMALL_CHANGE && workflow.version != "0.1.0" {
+                let older;
+                let text = if approval.revision == view.summary.revision {
+                    &view.text
+                } else {
+                    older = self
+                        .store
+                        .revision(SPACE, task, approval.revision)
+                        .await?
+                        .ok_or_else(|| refused(store::Refusal::Outdated))?;
+                    &older
+                };
+                let imported = view
+                    .draft_text
+                    .as_ref()
+                    .is_some_and(|draft| draft.trim() == text.trim());
+                brief::check_plan(&workflow.design_template, text, imported)
+                    .map_err(|why| Refusal::new(Problem::Blocked, why))?;
+            }
+        }
         let about = (&*view.summary.project, Some(&view));
         // This asks GitHub, so it comes before the turn.
         let (drafts, _turn) = (self.drafts_of(made, about, approval.drafts.as_ref())).await?;

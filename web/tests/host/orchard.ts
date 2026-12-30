@@ -13,6 +13,23 @@ const PROGRAM = fileURLToPath(new URL("../../../target/debug/orchard", import.me
 /** The page's build. A test can take another one with `test.use`. */
 const DIST = fileURLToPath(new URL("../../dist", import.meta.url));
 
+export const QUIET_PLAN = `## Outcome
+
+At night nothing rings.
+
+## Approach
+
+Check the time before ringing.
+
+## Scope
+
+The bell only. Alarms stay as they are.
+
+## Acceptance
+
+- At midnight the bell stays quiet and an alarm rings.
+`;
+
 const SCRIPT = `
 call get_brief {}
 write quiet.txt At night nothing rings.
@@ -226,5 +243,5 @@ export async function toTask(page: Page, orchard: Orchard, workflow: string, che
   await page.getByLabel("Command of check 1").fill("sh check.sh");
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Bells" })).toBeVisible();
-  await newTask(page, page.url().split("/projects/")[1]!, { title: "Quiet hours", outcome: "At night nothing rings.", workflow });
+  await newTask(page, page.url().split("/projects/")[1]!, { title: "Quiet hours", outcome: "At night nothing rings.", workflow, ...(workflow === "Small change" && { design: QUIET_PLAN }) });
 }

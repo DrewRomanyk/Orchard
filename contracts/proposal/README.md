@@ -24,6 +24,7 @@ The Host refuses the whole list, and says which line and why, if
 - it does not say which message it is for, or no Lead of the project has read that one,
 - something it names does not exist, was dropped, or is not open to this project or this run, such as a draft that the owner gave to no Lead of it, or one without a design,
 - the waits break a rule of [waits](../waits/README.md), for example with a circle,
+- a Small change asks to approve a tool’s draft, or lacks a written Outcome, Approach, Scope or Acceptance check. Ask what is missing or offer Build a change,
 - `design.accept` is `true` and designing still waits for something that the same tap does not settle,
 - `design.optional` names something that the workflow does not have or does not mark as optional, names one twice, or leaves one out,
 - `starts` names a step that `design.optional` leaves off, or with a `brief` one that comes after the design,

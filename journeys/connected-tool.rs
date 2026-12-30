@@ -992,9 +992,9 @@ fn only_the_owner_makes_a_task_of_a_draft() {
     let reader = connect(&orchard, "Claude Code");
     let_draft(&orchard, &reader, true);
     let mut client = Client::start(&reader);
-    client
-        .call("draft_task", &draft(&project, "Sirens"))
-        .unwrap();
+    let mut imported = draft(&project, "Sirens");
+    imported["design"] = DESIGN.into();
+    client.call("draft_task", &imported).unwrap();
     assert!(orchard.stop().success());
 
     let orchard = Orchard::start(&place);
@@ -1041,7 +1041,12 @@ fn only_the_owner_makes_a_task_of_a_draft() {
     assert_eq!(new["title"], json!({ "by": "tool", "text": "Sirens" }));
 
     let id = text(&made["id"]);
-    orchard.tap(&format!("/api/tasks/{id}/approve"), &approval(&made));
+    let approve = format!("/api/tasks/{id}/approve");
+    let (_, why) = orchard.refused(&approve, &approval(&made));
+    assert!(why.contains("draft"), "{why}");
+    let edit = json!({ "text": format!("{DESIGN}\nSirens only."), "after": 1 });
+    let changed = orchard.tap(&format!("/api/tasks/{id}/design"), &edit);
+    orchard.tap(&approve, &approval(&changed));
     orchard.start_phase(id, BUILD);
     let began = Instant::now();
     loop {
