@@ -1,6 +1,6 @@
 //! What a worker reads first.
 
-use orchard_core::{AccountKind, RunFor, delivery::NOTE, tries::No};
+use orchard_core::{AccountKind, RunFor, tries::No};
 use std::{collections::BTreeMap, path::Path};
 
 use orchard_packs::{Pack, Skill, Snapshot, Workflow, load_packs};
@@ -85,20 +85,24 @@ fn in_a_thread(reads: Option<(&FolderRead, String)>) -> Brief {
 /// What a worker has to know before everything else: this phase had a result, and the owner wants
 /// it changed. Nothing is said if a new approval or the reopening of earlier work overtook that.
 fn returned(phase: &PhaseView) -> Option<String> {
-    let did = match phase.returned? {
+    let (decision, note) = phase.returned?;
+    let did = match decision {
         Returned::SentBack => "The owner sent the last result of this phase back.",
         Returned::Reopened => {
             "The owner had accepted the last result of this phase, and opened the phase again."
         }
     };
-    let order = if phase.waiting.iter().any(|one| one.kind == NOTE) {
-        "Their note is in take_messages and is the order for this run, within the approved design. \
+    let id = show::message_id(note);
+    let order = if phase.waiting.iter().any(|one| one.id == note) {
+        format!(
+            "Their note is in take_messages (message {id}) and is the order for this run, within the approved design. \
          Read it before you do anything else. If it goes against the design, ask."
-    } else if (phase.taken_up.iter()).any(|one| one.kind == NOTE && !one.outdated) {
-        "Their note is in `takenUp`, because an earlier worker or you marked it as handled. This \
-         run is still about it: check that your result meets it."
+        )
     } else {
-        return None;
+        format!(
+            "Their note is in `takenUp` (message {id}), because an earlier worker or you marked it as handled. \
+         This run is still about it. Check that your result meets it."
+        )
     };
     Some(format!("{did} {order}"))
 }

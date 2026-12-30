@@ -340,6 +340,24 @@ fn what_an_agent_heard_itself_is_not_told_again_with_its_result() {
     orchard.stop();
 }
 
+#[test]
+fn a_new_agent_does_not_inherit_an_unhandled_note_for_undone_work() {
+    let (story, orchard) = Story::with_the_first_step();
+    story.does(&orchard, NEXT);
+    story.sends_back(&orchard, NEXT, "Also in the barn.");
+    story
+        .place
+        .script("fix", &GOES_ON.replace(r#""$ids""#, "[]"));
+    story.goes_on(&orchard, NEXT);
+    let (_, log) = story.after(&orchard, NEXT, "result");
+    assert!(log.contains("Also in the barn."), "{log}");
+    orchard.accept(&story.task, NEXT, true);
+    story.reopen(&orchard, FIRST);
+    story.goes_on(&orchard, FIRST);
+    let (_, log) = story.after(&orchard, FIRST, "result");
+    assert!(!log.contains("Also in the barn."), "{log}");
+}
+
 /// The agent would still believe in work that is gone, so the opened step and the ones after it get a
 /// new one.
 #[test]
