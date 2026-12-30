@@ -2061,7 +2061,13 @@ fn new_readers_or_another_account_on_the_held_token_stop_the_push() {
 
 #[test]
 fn archiving_a_pending_wish_keeps_the_other_projects_inbox_open() {
-    let (desk, orchard, project) = begun(None);
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", Some(&wish(TITLE)));
+    let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, "wishes read");
+    agree(&orchard);
+    let project = project(&orchard, &desk, PASSES);
+    let readers = orchard.tap("/api/readers", &json!({ "name": "Inbox" }));
     let asked = orchard.add_task(&project, "Alarms");
     accept_all(&orchard, &asked);
     assert_eq!(says(&orchard, &asked), ["needs_you wish"]);
@@ -2086,8 +2092,22 @@ finish
     let card = orchard.get(&path);
     let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"],
         "stops": [], "pullRequests": [], "waitedForBy": [] });
-    let archived = orchard.tap(&path, &seen);
+    hold.on();
+    let archived = std::thread::scope(|scope| {
+        let reading = scope.spawn(|| orchard.get("/api/inbox"));
+        hold.until_there();
+        let archived = orchard.tap(&path, &seen);
+        hold.go_on();
+        let inbox = reading.join().unwrap();
+        assert_eq!(lines(&inbox, &question), before);
+        assert!(!lines(&inbox, &asked).contains(&"needs_you wish".into()));
+        archived
+    });
     let during = orchard.try_get("/api/inbox").unwrap();
+    let needs = reader_needs(&readers[0]);
+    let items = needs["needsYou"].as_array().unwrap();
+    assert!(items.iter().any(|one| one["task"]["id"] == question));
+    assert!(items.iter().all(|one| one["task"]["id"] != asked));
     let back = json!({ "pause": archived[0]["pause"] });
     orchard.tap(&format!("/api/projects/{project}/bring-back"), &back);
     assert_eq!(orchard.task(&asked)["wish"]["id"], wish);

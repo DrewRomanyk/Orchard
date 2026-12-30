@@ -409,6 +409,7 @@ impl Orchard {
         }
         let due = self.store.to_create(SPACE).await?;
         all.retain(|wish| !due.iter().any(|one| one.task == wish.task));
+        fault::point("wishes read");
         let mut fresh = Vec::new();
         let mut projects = BTreeMap::new();
         for wish in all {
