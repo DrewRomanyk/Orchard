@@ -508,3 +508,22 @@ test("that a tool may leave drafts is a tap of its own, and taking it back says 
   await expect(page.getByText("No tools connected.")).toBeVisible();
   await expect(page.getByRole("region", { name: /drafts for you/ })).toHaveCount(0);
 });
+
+test("taking a draft away keeps its context when New task already has a model", async ({ page, orchard }) => {
+  leave(orchard.mock);
+  await orchard.open("new");
+  await takes(page, /^Codex/);
+  await page.goto(`${orchard.url}#/new?draft=1`);
+  await expect(chip(page)).toBeVisible();
+  await wish(page).fill("Build a clock.");
+  await page.getByText("More details", { exact: true }).click();
+  await page.getByLabel("Context for the Lead").fill("Keep the bell.");
+  await page.getByRole("button", { name: "Do not send the draft" }).click();
+  await expect(chip(page)).toHaveCount(0);
+  await expect(wish(page)).toHaveValue("Build a clock.\n\nKeep the bell.");
+  await page.reload();
+  await expect(wish(page)).toHaveValue("Build a clock.\n\nKeep the bell.");
+  await page.getByLabel("Name", { exact: true }).fill("Clock");
+  await page.getByRole("button", { name: "Create and send" }).click();
+  await expect.poll(() => sentTo(orchard, "/api/beginnings")).toEqual([expect.objectContaining({ accountId: "acc-codex", text: "Build a clock.\n\nKeep the bell." })]);
+});

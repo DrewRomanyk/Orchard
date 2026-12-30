@@ -71,7 +71,9 @@ export function moveWords(host: ReturnType<typeof useHost>, from: string, to: st
   if (words.trim()) seenWith(from, to, !host.draft<string>(to)?.trim());
   addWords(host, to, words);
   const start = host.draft<Start>(startOf(from));
-  if (start && !host.draft<Start>(startOf(to))) host.setDraft(startOf(to), start);
+  const there = host.draft<Start>(startOf(to));
+  if (start && !there) host.setDraft(startOf(to), start);
+  else if (start?.context?.trim() && !hasLines(there?.context ?? "", start.context)) addWords(host, to, start.context);
   for (const one of [from, startOf(from)]) host.setDraft(one, undefined);
 }
 export function addWords(host: ReturnType<typeof useHost>, to: string, words: string): void {
