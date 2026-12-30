@@ -105,6 +105,18 @@ fn a_place_says_whether_the_merge_of_a_task_is_there() {
     runs("v2", &[&merged]);
     assert_eq!(contains(&look()), of_task("yes"));
     // The task is finished, so this waits beside it and asks nobody for anything.
+    let on_home = |host: &Orchard| {
+        let inbox = host.get("/api/inbox");
+        inbox["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|one| {
+                one["taskId"] == task && one["kind"] == "news" && one["section"] == "needs_you"
+            })
+            .count()
+    };
+    assert_eq!(on_home(&orchard), 0);
     let done = orchard.task(&task);
     assert_eq!(news(&done, "waiting"), ["change.arrived"], "{done:#}");
     assert_eq!(news(&orchard.task(&task), "held"), [""; 0]);
@@ -120,6 +132,26 @@ fn a_place_says_whether_the_merge_of_a_task_is_there() {
     assert_eq!(contains(&back), of_task("no"));
     assert_eq!(news(&orchard.task(&task), "held"), ["change.left"]);
     assert_eq!(news(&orchard.task(&other), "held"), [""; 0]);
+    let before_restart = on_home(&orchard);
+    orchard.stop();
+    let orchard = Orchard::start_as(&desk.place, Some(seldom));
+    let done = orchard.task(&task);
+    assert_eq!(news(&done, "held"), ["change.left"]);
+    let after_restart = on_home(&orchard);
+    let mut links = done["artifacts"].as_array().unwrap().iter();
+    let link = links
+        .find(|one| one["artifact"]["kindId"] == PLACE)
+        .unwrap();
+    let path = format!("/api/links/{}/news", text(&link["linkId"]));
+    orchard.tap(
+        &path,
+        &json!({"news": [link["held"][0]["id"]], "send": false}),
+    );
+    assert!(news(&orchard.task(&task), "held").is_empty());
+    assert_eq!(
+        (before_restart, after_restart, on_home(&orchard)),
+        (1, 1, 0)
+    );
     orchard.stop();
 }
 
