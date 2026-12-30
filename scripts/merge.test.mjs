@@ -1189,7 +1189,7 @@ test("queue admission and both reads of the group enforce the review, origin and
   review(head, { kind: "Strict review" });
   assert.equal(gate("admit", admission).status, 0);
   assert.match(gate("admit", { ...admission, head: { sha: group.base_sha } }).said, /moved/);
-  assert.equal(gate("before", group).output, "mac=no\n");
+  assert.equal(gate("before", group).output, "mac=no\ndivision=group\n");
   assert.match(works("status"), /Queue: #1 \(QUEUED\)/);
   const before = hub();
   for (const [how, why] of [
@@ -1226,7 +1226,7 @@ test("queue checks exactly the merge tree and refuses a second change, an older 
 test("queue requires all guards, an explicit pass on the group and a Mac for start, also on a Mac", () => {
   const head = pull(DATA, { check: "" }), group = groupOf(head), commit = group.head_sha;
   review(head, { kind: "Strict review", strict: "Strict: start" });
-  assert.equal(gate("before", group).output, "mac=yes\n");
+  assert.equal(gate("before", group).output, "mac=yes\ndivision=group\n");
   const jobs = passed(commit);
   jobs.review.outputs.mac = "yes";
   jobs.mac = structuredClone(jobs.linux);

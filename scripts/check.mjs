@@ -24,12 +24,12 @@
 //   --known <file>    the tests that did so before. Without it none may.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, constants, homedir, loadavg, release } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { ALWAYS, CHANGED, costsOfRust, fitting, GUARD, keepTimes, keyOfPage, listPages, NEAREST, secondsLeft, shortestFirst, testList, testsInReport, timesOfPages, timesOfRust, UNTIMED } from "./budget.mjs";
+import { ALWAYS, CHANGED, costsOfRust, fitting, GUARD, keepTimes, keyOfPage, listPages, NEAREST, secondsLeft, shortestFirst, staysInOneWorker, testList, testsInReport, timesOfPages, timesOfRust, UNTIMED } from "./budget.mjs";
 import { isDivided, kindOf, readPart, secondsOfRust, secondsOfStep, share, WEIGHTS } from "./divide.mjs";
 import { heldBy, judge as judgeFailures, keyOf, LIMITS, MOST_TRIED, ROW_TRIES, touches, TRIES, verdict } from "./chance.mjs";
 import { brief, firstWrong } from "./first-wrong.mjs";
@@ -572,9 +572,12 @@ function itemsOf(one) {
     .map(test => ({ step: one, test, rank: budget.rankOf(test), seconds: (pages.pages[keyOfPage(test)] ?? UNTIMED[folder]) * often / playAtOnce }))
     .filter(item => item.rank !== undefined);
   if (!part) return one.items = all;
-  const keyOf = item => keyOfPage(item.test);
+  const read = file => readFileSync(join(cwd, file), "utf8"), shared = [...globSync("web/tests/{browser,host}/**/*.ts", { cwd }).filter(file => !file.endsWith(".spec.ts")), ...globSync("web/playwright*.ts", { cwd })].map(read).join("\n");
+  const keyOf = item => keyOfPage(item.test), together = new Set([...new Set(all.map(item => item.test.file))].filter(file => staysInOneWorker(read(file), shared)));
   Object.assign(one, { whole: all, all: all.map(keyOf) });
-  return one.items = share(all, part, { keyOf, secondsOf: item => item.seconds });
+  // The budget for repeats charges each case the same, so only the first play uses measured times.
+  const secondsOf = item => one.repeats ? item.seconds : WEIGHTS.pages[keyOf(item)] ?? 1;
+  return one.items = share(all, part, { keyOf, secondsOf, groupOf: item => together.has(item.test.file) ? `[${item.test.project}] ${item.test.file}` : keyOf(item) });
 }
 
 const sum = some => some.reduce((all, one) => all + one, 0);

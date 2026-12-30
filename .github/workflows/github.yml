@@ -10,6 +10,8 @@ on:
 # Only the jobs `announce`, `result` and `chance` may write, and only a status or, the last one, what failed by chance on `main`. GitHub takes that from a fork, whatever stands here.
   workflow_call:
     inputs:
+      division:
+        type: string
       round:
         required: true
         type: string
@@ -36,6 +38,7 @@ defaults:
   run:
     shell: bash
 env:
+  DIVISION: ${{ inputs.division }}
   BASE: ${{ github.event.merge_group.base_sha }}
   SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   # A name of its own for `main`, or it would replace what the owner's computer says of the same commit.

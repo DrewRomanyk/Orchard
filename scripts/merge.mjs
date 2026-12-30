@@ -405,7 +405,7 @@ function gate(when) {
     if (when === "after") sayStatus(head, "Mac", "failure", red.description);
     refuse(red.description);
   }
-  if (when === "before") return appendFileSync(process.env.GITHUB_OUTPUT, `mac=${needsMac ? "yes" : "no"}\n`);
+  if (when === "before") return appendFileSync(process.env.GITHUB_OUTPUT, `mac=${needsMac ? "yes" : "no"}\ndivision=group\n`);
   const jobs = JSON.parse(process.env.JOBS);
   if (jobs.review.result !== "success") refuse("The review did not pass.");
   const played = (first, next) => {

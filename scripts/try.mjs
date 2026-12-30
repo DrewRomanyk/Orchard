@@ -25,6 +25,7 @@ import { parseArgs } from "node:util";
 import { askerOf, patientOf } from "./github/asks.mjs";
 import { logOf, plain } from "./github/logs.mjs";
 import { outside } from "./lane.mjs";
+import { MACS, SINGLES } from "./places.mjs";
 import { TRUNK } from "./trunk.mjs";
 import { count, failedTests, last, whyFailed } from "./what-ran.mjs";
 
@@ -161,9 +162,9 @@ export function sayEnd(end, commit) {
 }
 
 // The first is GitHub's number for everybody, the second how many a check had at once at most on 2026-12-28.
-export const PLACES = 20, OF_A_CHECK = 11, MOST = 4;
-/** GitHub gives at most five Macs at once for everybody, and they are among those places. The Mac's part of one change takes four. */
-export const MOST_MACS = 5, OF_A_MACS_PART = 4;
+export const PLACES = 20, OF_A_CHECK = 11, MOST = SINGLES;
+/** GitHub gives at most five Macs at once for everybody, and they are among those places. One change uses all five. */
+export const MOST_MACS = MACS, OF_A_MACS_PART = MACS;
 /** After so many minutes GitHub cuts a try, as try.yml says. */
 export const LIMIT = 20;
 const isOf = name => run => run.path === `.github/workflows/${name}.yml` && run.status !== "completed";
