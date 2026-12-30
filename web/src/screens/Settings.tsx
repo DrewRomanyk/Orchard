@@ -25,9 +25,10 @@ import { ConnectedToolsSection } from "./ConnectedTools.tsx";
 import { Size } from "./Files.tsx";
 import { KindsSection } from "./Kinds.tsx";
 import { PacksSection } from "./Packs.tsx";
+import { StorageSection } from "./Storage.tsx";
 import { Wrong } from "./Wrong.tsx";
 
-export type Section = "appearance" | "notifications" | "accounts" | "connected-tools" | "packs" | "kinds" | "projects";
+export type Section = "appearance" | "notifications" | "accounts" | "connected-tools" | "packs" | "kinds" | "projects" | "storage";
 
 const SECTIONS: { label: string; to: string; section: Section }[] = [
   { label: "Appearance", to: href(["settings", "appearance"]), section: "appearance" },
@@ -37,6 +38,7 @@ const SECTIONS: { label: string; to: string; section: Section }[] = [
   { label: "Workflows", to: href(["packs"]), section: "packs" },
   { label: "Artifact types", to: href(["kinds"]), section: "kinds" },
   { label: "Projects", to: href(["settings", "projects"]), section: "projects" },
+  { label: "Storage", to: href(["settings", "storage"]), section: "storage" },
 ];
 
 const SCHEMES = { system: "System", light: "Light", dark: "Dark" };
@@ -274,6 +276,7 @@ const PAGES: Record<Section, [title: string, page: (of: { params: URLSearchParam
   appearance: ["Appearance", Appearance], notifications: ["Notifications", Notifications],
   accounts: ["Agents and plans", AccountsSection], packs: ["Workflows", PacksSection],
   "connected-tools": ["Connected tools", ConnectedToolsSection], kinds: ["Artifact types", KindsSection], projects: ["Projects", Projects],
+  storage: ["Storage", StorageSection],
 };
 
 const HEADING = "font-sans text-xl font-bold tracking-tight";

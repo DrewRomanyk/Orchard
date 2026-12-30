@@ -1208,6 +1208,51 @@ export type ChosenPerson = {
   name: string,
 };
 
+export type ClearStorage = {
+  requestId: string,
+  /** `Measured.clearable` as it was on screen. If any of it changed since, nothing goes. */
+  of: Array<ClearThis>,
+};
+
+export type ClearThis = {
+  is: Clears,
+  id: string,
+  version: number,
+};
+
+export type Clearable = {
+  is: Clears,
+  id: string,
+  /** The project, or the path of the folder that threads read. Not Orchard's words, so inert text. */
+  of: string,
+  /** What the disk has again without it, at most: a copy can share its blocks with another file. */
+  bytes: number,
+  /** Another one once something in it changed. */
+  version: number,
+};
+
+export type Cleared = {
+  /** The time of the tap. */
+  at: string,
+  /** How many went. */
+  gone: number,
+  /** At most, as `Clearable.bytes`. */
+  bytes: number,
+  /**
+   * How many are cleared and still take room, because the system did not remove them. Orchard
+   * tries that again by itself.
+   */
+  later: number,
+  /** How many stayed, because somebody uses them, they changed or they may be the only copy. */
+  stayed: number,
+};
+
+/**
+ * What a tap can clear, because it can be made again. The owner's command brings `downloads` back, and
+ * Orchard a `copy` by itself.
+ */
+export type Clears = "downloads" | "copy";
+
 /** What Orchard puts around an agent that works through a plugin, and all that is in there. */
 export type ClosedRoom = {
   /** What runs in it, with its arguments. */
@@ -1457,6 +1502,14 @@ export type DesignRevision = {
   number: number,
   /** Markdown. Show it as inert text: no HTML, images or remote content. */
   text: string,
+};
+
+/** In bytes, as everything about storage. */
+export type DiskNow = {
+  free: number,
+  whole: number,
+  /** Nothing starts if less than this would stay free. */
+  reserve: number,
 };
 
 /** What the owner runs so that checks find their downloads. Orchard never does. */
@@ -2722,6 +2775,16 @@ export type MayCreateNow = {
   at: string,
   /** Why it does nothing now. */
   rests?: string,
+};
+
+export type Measured = {
+  at: string,
+  /** One for each use, also with nothing. */
+  uses: Array<StorageUse>,
+  /** Something could not be read, so it is more than this. */
+  isShort: boolean,
+  /** The largest first. */
+  clearable: Array<Clearable>,
 };
 
 /**
@@ -5075,6 +5138,43 @@ export type StopTrial = {
   trialId: string,
 };
 
+/** What takes room on the disk of this computer. */
+export type Storage = {
+  /** Where all of it lies. */
+  folder: string,
+  /** The next answer says something newer. */
+  isMeasuring: boolean,
+  isClearing: boolean,
+  /** It could not be read the last time. Orchard tries again when somebody looks some minutes later. */
+  couldNotMeasure: boolean,
+  /** Absent if the system does not say. */
+  disk?: DiskNow,
+  /** Absent until all of it was read, and once that failed or a tap found that it is not true any more. */
+  measured?: Measured,
+  /** What the last tap cleared since Orchard started. */
+  cleared?: Cleared,
+};
+
+/**
+ * What something on the disk is for. They come in this order.
+ * - `projects`: Orchard's own copies of the projects with every save, the Lead's notes and the edits
+ * of threads. It can be the only copy.
+ * - `working`: the folders of agents and checks, what a tool keeps so that the same agent can go on,
+ * and what tools wrote about bad ends. All of it goes by itself.
+ * - `record`: tasks, conversations, logs and evidence.
+ * - `kept`: folders with something that no save can hold. The owner decides about them.
+ * - `downloads`: what the owner prepared for checks.
+ * - `copies`: Orchard's copies of folders that threads read.
+ * - `before`: the way back from an update, and what going back left.
+ * - `other`: everything else in Orchard's folder, also what the owner put there.
+ */
+export type StorageOf = "projects" | "working" | "record" | "kept" | "downloads" | "copies" | "before" | "other";
+
+export type StorageUse = {
+  is: StorageOf,
+  bytes: number,
+};
+
 export type SuggestedAccept = {
   by: SuggestedWho,
   /** What has to hold for exactly the commit of the result. */
@@ -5989,6 +6089,10 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   CheckThen: { state: "CheckState" },
   ChosenBefore: { asks: "Asks" },
   ChosenOptional: { part: "OptionalPart" },
+  ClearStorage: { of: "ClearThis" },
+  ClearThis: { is: "Clears" },
+  Clearable: { is: "Clears" },
+  Clears: ["downloads", "copy"],
   ClosedRoom: { readable: "RoomPath", servers: "RoomServer" },
   Complete: { open: "SeenTask", unchecked: "SeenTask" },
   CompletionWarning: { open: "WarnedTask", unchecked: "WarnedTask" },
@@ -6067,6 +6171,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   MarkKind: ["refreshed", "changed"],
   MayCreate: { choices: "CreateChoice", now: "MayCreateNow" },
   MayCreateNow: { who: "WhoMay" },
+  Measured: { uses: "StorageUse", clearable: "Clearable" },
   Message: { kind: "MessageKind", check: "CheckNews", fate: "Fate" },
   MessageKind: ["decision", "interpretation", "note", "check", "design", "question", "artifact"],
   Models: { models: "OfferedModel" },
@@ -6181,6 +6286,9 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SteeredWord: ["yes", "unknown", "not_yet"],
   StepIs: ["over", "now", "next"],
   StepKind: ["designing", "phase", "merging"],
+  Storage: { disk: "DiskNow", measured: "Measured", cleared: "Cleared" },
+  StorageOf: ["projects", "working", "record", "kept", "downloads", "copies", "before", "other"],
+  StorageUse: { is: "StorageOf" },
   SuggestedAccept: { by: "SuggestedWho", needs: "AcceptNeed" },
   SuggestedWho: ["lead_when_sure", "lead"],
   TakeBackYes: { stops: "SeenWorker" },

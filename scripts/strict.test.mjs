@@ -16,7 +16,7 @@ const ALL = AREAS.join(",");
 
 test("the files that hold the rules make a change strict, by what they decide", () => {
   for (const [file, is] of [
-    ["crates/store/src/schema.sql", "data"], ["crates/store/src/host.sql", "data"], ["crates/store/src/lib.rs", "data"], ["crates/host/src/orchard/go_back.rs", "data"], ["crates/host/src/data.rs", "data"],
+    ["crates/store/src/schema.sql", "data"], ["crates/store/src/host.sql", "data"], ["crates/store/src/lib.rs", "data"], ["crates/host/src/orchard/go_back.rs", "data"], ["crates/host/src/orchard/storage.rs", "data,rights"], ["crates/host/src/data.rs", "data"],
     ["crates/host/src/guard.rs", "rights"], ["crates/host/src/server.rs", "rights"], ["crates/host/src/panel.rs", "rights"], ["crates/host/src/tools.rs", "rights"], ["crates/host/src/orchard/who_may.rs", "rights"], ["crates/store/src/action_rules.rs", "rights"], ["crates/core/src/may_create.rs", "rights"],
     ["web/src/ui/parts.tsx", "rights"], ["web/src/ui/moved.ts", "rights"], ["scripts/strict.mjs", "rights"], ["scripts/strict.test.mjs", "rights"], ["scripts/merge.mjs", "rights"], [".github/workflows/check.yml", "rights"],
     ["crates/host/src/orchard/runs.rs", "start"], ["crates/host/src/orchard/held_room.rs", "start"], ["crates/runner/src/sandbox/mac.rs", "start"], ["contracts/runner/plan.json", "start"], ["runners/t3-code/t3.mjs", "start"],

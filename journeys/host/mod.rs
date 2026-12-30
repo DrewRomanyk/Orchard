@@ -286,6 +286,7 @@ impl OwnerDesk for Desk {
         show artifacts() -> Vec<ArtifactSummary> = vec![samples::artifact_summary(ArtifactState::Known)];
         show archived_projects() -> Vec<ArchivedProject> = vec![samples::archived_project()];
         show previews() -> Vec<Preview> = vec![samples::preview(PreviewState::Open)];
+        show storage() -> Storage = samples::storage();
 
         read repository(folder: &str) -> Repository = samples::repository(Some("main"));
         read new_folder(name: &str) -> NewFolder = NewFolder { path: "/home/owner/garden".into() };
@@ -462,6 +463,13 @@ impl OwnerDesk for Desk {
             start.request_id.as_str()
         ));
         Ok(samples::thread(LeadStatus::Idle))
+    }
+
+    async fn clear_storage(&self, owner: &str, clear: ClearStorage) -> Reply<Storage> {
+        let (tap, all) = (clear.request_id.as_str(), clear.of.iter());
+        let all: Vec<_> = all.map(|one| format!("{:?} {}", one.is, one.id)).collect();
+        self.note(format!("{owner} clear_storage {} {tap}", all.join(" ")));
+        Ok(samples::storage())
     }
 
     async fn stop_preview(&self, owner: &str, stop: StopPreview) -> Reply<Vec<Preview>> {

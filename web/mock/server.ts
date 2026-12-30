@@ -15,6 +15,7 @@ import { Parts } from "./optional.ts";
 import { evidenceFile } from "./proof.ts";
 import { Limits } from "./limits.ts";
 import { Names } from "./names.ts";
+import { Stored } from "./storage.ts";
 import { Threads, type KeptThread } from "./threads.ts";
 import * as fates from "./fates.ts";
 import { NEWEST, SIGN_IN, alone, connected, editOf, newTasks, offered, preparedAt, story, untouchedOf, usual, type SaidToLead, type World } from "./story.ts";
@@ -118,6 +119,8 @@ export class Mock {
   endsSlowly = false;
   /** What the owner chose for the limits of the accounts. */
   readonly limits = new Limits();
+  /** Holds the answer after the change was made and a repeat would find it. */
+  holdAnswers?: Promise<void>;
   /** Drops every connection after its change was made, so the answer never arrives. */
   loseAnswers = false;
   /**
@@ -147,6 +150,9 @@ export class Mock {
   noBranch: string | undefined;
   /** What differs in what would be sent to GitHub, or why nothing can be. */
   wouldSend: Partial<T.PullRequest> | string = {};
+  readonly storage = new Stored();
+  /** The Host does not get done with clearing up. */
+  clearsForEver = false;
   /** Why GitHub takes nothing right after a result was accepted. */
   sendingFails: string | undefined;
   /** What differs in the pull request that somebody opened, or why GitHub names none. */
@@ -1212,6 +1218,7 @@ export class Mock {
       const answer = this.#change(path, body as never, this.#seen.get(body.requestId));
       const { projectId, initiativeId } = answer as Partial<T.Begun>;
       this.#seen.set(body.requestId, (answer as { id?: string }).id ?? ([projectId, initiativeId].filter(Boolean).join(" ") || "done"));
+      if (this.holdAnswers) await this.holdAnswers;
       if (this.loseAnswers) return void req.socket.destroy();
       return reply(200, answer);
     } catch (error) {
@@ -1264,6 +1271,7 @@ export class Mock {
     if (kind === "drafts") return id ? found([...w.drafts, ...this.given].find((one) => one.number === Number(id))) : w.drafts;
     if (kind === "initiatives") return id ? this.#initiative(this.initiative(id)) : this.initiatives.map((one) => ({ ...one, priority: this.home.ofInitiative(one) }));
     if (kind === "news") return [];
+    if (kind === "storage") return this.storage.now(iso());
     if (kind === "previews") return this.previews.list();
     if (kind === "threads") {
       if (!id) return this.threads.list();
@@ -1440,6 +1448,15 @@ export class Mock {
       phase.waiting = phase.waiting.filter(({ fate }) => fate?.state !== "taken_back");
       if (!repeat && text !== undefined) phase.waiting = phase.waiting.map((one) => (one.id === message ? { ...one, id: randomUUID(), first: one.first ?? one.id } : one));
       return this.#full(task);
+    }
+    if (kind === "storage") {
+      const no = repeat ? undefined : this.storage.begin(body as unknown as T.ClearStorage);
+      if (no) {
+        if (no[0] === "outdated") this.changed();
+        throw new Refused(...no);
+      }
+      if (!repeat && !this.clearsForEver) setTimeout(() => { this.storage.end(iso()); this.changed(); }, 400);
+      return this.storage.now(iso());
     }
     if (kind === "previews" || kind === "phases" && part === "preview") return this.#preview(kind === "phases" ? id : undefined, body);
     if (kind === "accounts" && part === "favorite") {

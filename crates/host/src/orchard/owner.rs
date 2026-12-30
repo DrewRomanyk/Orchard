@@ -1875,6 +1875,15 @@ impl OwnerDesk for Orchard {
         Ok(self.trials_of(project))
     }
 
+    async fn storage(&self) -> Reply<Storage> {
+        Ok(self.storage_now())
+    }
+
+    async fn clear_storage(&self, _: &str, clear: ClearStorage) -> Reply<Storage> {
+        self.begin_to_clear(clear).await?;
+        Ok(self.storage_now())
+    }
+
     async fn previews(&self) -> Reply<Vec<Preview>> {
         let archived = self.store.archived_projects(SPACE).await?;
         let mut all = self.all_previews();
