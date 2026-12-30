@@ -649,8 +649,14 @@ test("one question hangs on the button before another Lead, says all that it end
   const ways = [
     () => asks(page).getByRole("button", { name: "Cancel" }).click(),
     () => page.keyboard.press("Escape"),
-    // A tap beside it, on something that takes no focus.
-    () => page.mouse.click(3, 3),
+    // A tap beside it, on the page, whose box takes the focus right after the button had it back.
+    async () => {
+      const [x, y] = await page.evaluate(() => {
+        for (let y = 60; y < innerHeight; y += 8) for (let x = 4; x < innerWidth; x += 8) if (document.elementFromPoint(x, y)?.closest("[tabindex], a, button, input, textarea, label, summary")?.id === "main") return [x, y] as const;
+        throw new Error("Everything here takes the focus itself");
+      });
+      await page.mouse.click(x, y);
+    },
   ];
   for (const leave of ways) {
     await takes(page, "Claude Code");
