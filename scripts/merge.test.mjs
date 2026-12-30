@@ -1179,8 +1179,8 @@ function chainOf() {
   return JSON.stringify({ judge: queue[0].baseCommit.oid, links: queue.map(one => ({ id: one.id, number: one.pullRequest.number, head: one.pullRequest.headRefOid, commit: one.headCommit.oid, base: one.baseCommit.oid })) });
 }
 const outputs = mac => `mac=${mac}\ndivision=group\njudge=${hub().queue[0].baseCommit.oid}\nparent=${hub().queue.at(-1).baseCommit.oid}\nchain=${chainOf()}\n`;
-const passed = (commit, failures = []) => ({
-  review: { result: "success", outputs: { mac: "no", chain: chainOf() } },
+const passed = (commit, failures = [], chain = chainOf()) => ({
+  review: { result: "success", outputs: { mac: "no", chain } },
   linux: { result: "success", outputs: { state: "success", commit, passed: "500", guarded: "data,rights,start", failures: encoded(failures) } },
   retry: { result: "skipped", outputs: {} }, mac: { result: "skipped", outputs: {} }, second: { result: "skipped", outputs: {} },
 });
@@ -1360,7 +1360,10 @@ test("two groups check data numbers against each link, including the parent", ()
 test("two groups keep the evidence about tests that failed by chance", () => {
   const { group, parent } = two(), commit = group.head_sha;
   const one = { commit: parent.head_sha, file: "journeys/go-back.rs", name: "goes back", step: "Rust: the tests", is: "held", tries: { of: 20, passed: 20 }, load: { then: 3, again: 2 }, said: "first" };
-  change(now => now.checks.push({ sha: one.commit, output: { text: `<!-- again ${JSON.stringify([one])} -->` } }));
+  const before = gate("before", parent);
+  assert.equal(before.status, 0, before.said);
+  const first = gate("after", parent, passed(one.commit, [one], /^chain=(.+)$/m.exec(before.output)[1]));
+  assert.equal(first.status, 0, first.said);
   assert.match(gate("after", group, passed(commit, [{ ...one, commit }])).said, /failed in both/);
   works("chance", commit);
   assert.match(gate("after", group, passed(commit)).said, /failed again. See #100/);
