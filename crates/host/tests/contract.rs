@@ -404,7 +404,19 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Allowing", vec![json(&allowing())]);
     add("Archiving", vec![json(&archiving())]);
     add("OpenRequest", vec![json(&archiving().pull_requests[0])]);
-    add("TaskTitle", vec![json(&archiving().half_sent[0])]);
+    add("TaskTitle", vec![json(&archiving().waited_for_by[0])]);
+    add("UnfinishedRequest", vec![json(&archiving().half_sent[0])]);
+    let mut unknown = archiving().flags.remove(0);
+    unknown.share = None;
+    add(
+        "WatchedFlag",
+        vec![json(&archiving().flags[0]), json(&unknown)],
+    );
+    let blocked = ArchiveBlocked {
+        half_sent: archiving().half_sent,
+        flags: archiving().flags,
+    };
+    add("ArchiveBlocked", vec![json(&blocked)]);
     add("ArchivedProject", vec![json(&archived_project())]);
     let asked = Storage {
         is_measuring: true,
@@ -665,6 +677,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
             all(Problem::ALL, |error| json(&Refusal::new(error, "No."))),
             vec![json(&Refusal {
                 archived_project: Some(s("tide")),
+                archive_blocked: Some(blocked),
                 ..Refusal::new(Problem::Blocked, "No.")
             })],
         ]

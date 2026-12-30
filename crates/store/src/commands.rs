@@ -108,8 +108,11 @@ pub enum Refusal {
         /// It has it now.
         now: bool,
     },
-    /// Half of a pull request is outside already. This is the title of its task.
-    HalfSent(String),
+    /// Everything still in the way at the instant the owner tried to archive.
+    ArchiveBlocked {
+        half_sent: Vec<crate::UnfinishedRequest>,
+        flags: Vec<crate::WatchedFlag>,
+    },
 }
 
 impl From<Held> for Refusal {

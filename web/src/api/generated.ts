@@ -461,6 +461,11 @@ export type Approval = {
   rollouts?: Array<ReadPlan>,
 };
 
+export type ArchiveBlocked = {
+  halfSent: Array<UnfinishedRequest>,
+  flags: Array<WatchedFlag>,
+};
+
 /**
  * Archives the project, with all of `Archiving` as it was on screen. Its workers
  * stop, and it is paused when it comes back.
@@ -509,7 +514,9 @@ export type Archiving = {
    * The tasks with a pull request that did not get to its end. The project cannot be archived
    * before the owner finishes or leaves each of them.
    */
-  halfSent: Array<TaskTitle>,
+  halfSent: Array<UnfinishedRequest>,
+  /** All live rollouts that may still expose somebody to the flag. */
+  flags: Array<WatchedFlag>,
 };
 
 export type Artifact = {
@@ -3998,6 +4005,8 @@ export type Refusal = {
   message: string,
   /** It is in the way that the owner archived this project. It can be brought back. */
   archivedProject?: string,
+  /** From the transaction that refused an archive, even when its preflight was clear. */
+  archiveBlocked?: ArchiveBlocked,
 };
 
 /** A folder that the owner gave, of which nothing counts. */
@@ -5667,6 +5676,13 @@ export type TryCheck = {
  */
 export type TryStep = "later" | "again" | "interrupted" | "owner";
 
+export type UnfinishedRequest = {
+  taskId: string,
+  title: string,
+  shown: SendingShown,
+  state: SendingState,
+};
+
 export type Unlink = {
   requestId: string,
   number: number,
@@ -5814,6 +5830,20 @@ export type WarnedTask = {
   state: string,
   /** What stays as it is, or when it was last checked. */
   says: string,
+};
+
+export type WatchedFlag = {
+  taskId: string,
+  title: string,
+  /** The rollout ID. Its artifact can be used by another rollout later. */
+  id: string,
+  artifactId: string,
+  flag: string,
+  turn: number,
+  /** As on Rollout. An action still needs the rights on that task. */
+  shown: string,
+  /** Who had it at the last look. Missing when that is unknown. */
+  share?: string,
 };
 
 /**
@@ -6145,9 +6175,10 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
   Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself", optional: "ChosenOptional", rollouts: "ReadPlan" },
+  ArchiveBlocked: { halfSent: "UnfinishedRequest", flags: "WatchedFlag" },
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   ArchivedProject: { identity: "ProjectIdentity" },
-  Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "TaskTitle" },
+  Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "UnfinishedRequest", flags: "WatchedFlag" },
   Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", rulesRest: "RulesRest", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
@@ -6318,7 +6349,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PullRequest: { sends: "Sends", changes: "Changes", leaves: "LeftBranch", stays: "StaysThere", create: "KindAction", wish: "WishToSend", instead: "SendingShown" },
   Ran: { asks: "Asks", models: "Model" },
   Ranked: { level: "Priority", from: "PriorityFrom" },
-  Refusal: { error: "Problem" },
+  Refusal: { error: "Problem", archiveBlocked: "ArchiveBlocked" },
   Refused: { what: "FolderKind" },
   RenewChecks: { checks: "CheckCommand", was: "CheckCommand" },
   Reopen: { closes: "SeenRequest", saves: "SeenSave", opens: "SeenInitiative" },
@@ -6407,6 +6438,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Try: { failed: "FailedCheck" },
   TryCheck: { check: "CheckCommand" },
   TryStep: ["later", "again", "interrupted", "owner"],
+  UnfinishedRequest: { shown: "SendingShown", state: "SendingState" },
   UsualAgent: { agent: "Agent" },
   Verdict: ["accept", "only_accept", "send_back"],
   Wait: { step: "StepKind", until: "Point", reads: "PointRead" },

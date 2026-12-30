@@ -437,7 +437,36 @@ sent! {
         waited_for_by: Vec<TaskTitle>,
         /// The tasks with a pull request that did not get to its end. The project cannot be archived
         /// before the owner finishes or leaves each of them.
-        half_sent: Vec<TaskTitle>,
+        half_sent: Vec<UnfinishedRequest>,
+        /// All live rollouts that may still expose somebody to the flag.
+        flags: Vec<WatchedFlag>,
+    }
+
+    struct ArchiveBlocked {
+        half_sent: Vec<UnfinishedRequest>,
+        flags: Vec<WatchedFlag>,
+    }
+
+    struct UnfinishedRequest {
+        task_id: Id,
+        title: String,
+        shown: SendingShown,
+        state: SendingState,
+    }
+
+    struct WatchedFlag {
+        task_id: Id,
+        title: String,
+        /// The rollout ID. Its artifact can be used by another rollout later.
+        id: Id,
+        artifact_id: Id,
+        flag: String,
+        turn: i64,
+        /// As on Rollout. An action still needs the rights on that task.
+        shown: String,
+        ;
+        /// Who had it at the last look. Missing when that is unknown.
+        share: String,
     }
 
     struct OpenRequest { task_id: Id, title: String, number: i64, url: String, }
@@ -2984,6 +3013,8 @@ sent! {
         ;
         /// It is in the way that the owner archived this project. It can be brought back.
         archived_project: Id,
+        /// From the transaction that refused an archive, even when its preflight was clear.
+        archive_blocked: ArchiveBlocked,
     }
 
     #[derive(Default)]

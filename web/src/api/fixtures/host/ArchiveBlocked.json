@@ -1,0 +1,27 @@
+[
+  {
+    "flags": [
+      {
+        "artifactId": "a1",
+        "flag": "loud",
+        "id": "r1",
+        "share": "20%",
+        "shown": "shown",
+        "taskId": "t-3",
+        "title": "Ringing",
+        "turn": 4
+      }
+    ],
+    "halfSent": [
+      {
+        "shown": {
+          "id": "s1",
+          "tries": 2
+        },
+        "state": "half",
+        "taskId": "t-2",
+        "title": "Bells"
+      }
+    ]
+  }
+]

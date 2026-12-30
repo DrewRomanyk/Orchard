@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import * as paths from "../api/paths.ts";
-import type { ArchivedProject, ArchiveProject, Archiving, BringProjectBack, DeleteProject, Project } from "../api/types.ts";
+import type { ArchivedProject, ArchiveProject, Archiving, BringProjectBack, DeleteProject, Project, WatchedFlag } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { DialogFooter, DialogHeader } from "../components/dialog.tsx";
@@ -12,9 +12,11 @@ import { Inert } from "../text/Text.tsx";
 import { Act, Field, Missing, Place, Title, Wait, When } from "../ui/parts.tsx";
 import { ProjectLine, ProjectName } from "../ui/project.tsx";
 import { go, href } from "../ui/route.ts";
+import { artifactPanel } from "../ui/tabs.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHost, useRead } from "../ui/use.ts";
 import { count } from "../ui/words.ts";
+import { LEAVES, NotEnough, ResolveFlag } from "./MovedFlag.tsx";
 import { oneWorker, Worker } from "./Pause.tsx";
 
 // An archived project is in no list, nothing in it runs, and nothing of it is deleted. It comes back paused.
@@ -44,10 +46,18 @@ const bodyOf = ({ newest, running, openTasks, pullRequests, waitedForBy }: Archi
   waitedForBy: waitedForBy.map(({ taskId }) => taskId),
 });
 
-function useArchive(project: Project, near = PLACE) {
+function useArchive(project: Project, blocked: () => void, near = PLACE) {
+  const host = useHost();
   const change = useChange(near);
   const send = (now: Archiving) => void change.send<ArchivedProject[], ArchiveProject>(at(project.id, "archive"), bodyOf(now), {
     say: `${project.name} is archived`, shows: paths.read.archived,
+    refused: ({ archiveBlocked }) => {
+      if (!archiveBlocked) return;
+      const path = paths.read.archiving(project.id);
+      host.renew(path, (was) => ({ ...was, ...archiveBlocked }));
+      blocked();
+      void host.again(path);
+    },
     done: (all) => offer(all.find(({ id }) => id === project.id)),
     next: () => go(href(["home"])),
   });
@@ -64,14 +74,18 @@ export function useArchiving(project: Project, near?: string) {
   const host = useHost();
   const path = paths.read.archiving(project.id);
   const now = useRead(path).value;
-  const { send } = useArchive(project, near);
+  const { send } = useArchive(project, () => {
+    if (here.current !== path) return;
+    setStep("asks");
+    focusOn("archiving");
+  }, near);
   // Whoever left the page while it waits archives nothing any more.
   const here = useRef<string>(undefined);
   useEffect(() => { here.current = path; return () => { here.current = undefined; }; }, [path]);
   // Each tap waits for itself, and one that was taken back for nothing.
   const tap = useRef(0);
   const decide = (now: Archiving) => {
-    const asks = now.running.length || now.waitedForBy.length || now.halfSent.length;
+    const asks = now.running.length || now.waitedForBy.length || now.halfSent.length || now.flags.length;
     setStep(asks ? "asks" : undefined);
     if (asks) focusOn("archiving");
     else send(now);
@@ -111,27 +125,61 @@ export function ArchiveArea({ project, step, archive, cancel, back, inQuestion =
   );
 }
 
-const tasks = (list: Archiving["halfSent"]) => (
+const tasks = (list: Archiving["waitedForBy"]) => (
   <ul className="pl-4.5">{list.map(({ taskId, title }) => <li key={taskId}><a className="text-primary" href={href(["tasks", taskId])}><Inert text={title} /></a></li>)}</ul>
 );
+
+function FlagInTheWay({ flag }: { flag: WatchedFlag }) {
+  const { taskId, title, artifactId, share } = flag;
+  const task = useRead(paths.read.task(taskId)).value;
+  const of = task?.rollouts.find((one) => one.id === flag.id && one.artifactId === artifactId && one.shown === flag.shown);
+  const name = `archive-flag-${flag.id}`;
+  return (
+    <li className="grid min-w-0 gap-2 wrap-anywhere">
+      <div role="group" aria-labelledby={name} className="grid gap-2">
+        <p id={name}>
+          <a className="font-semibold text-primary" href={href(["tasks", taskId], { panel: artifactPanel(taskId, artifactId) })}><Inert text={flag.flag} /></a>
+          {" · "}<a className="text-primary" href={href(["tasks", taskId])}><Inert text={title} /></a>
+        </p>
+        <p>{share === undefined ? "Not known who has it." : share === "0%" ? "Last seen off. It may still open." : <><Inert text={share} /> have it.</>}</p>
+        {of && <>
+          {of.notEnough && <NotEnough why={of.notEnough} />}
+          {(of.state === "asks" || of.state === "off") && <p><Inert text={of.now} /></p>}
+          {of.can.includes("leave") && <p className="text-sm text-muted-foreground">{LEAVES}</p>}
+        </>}
+        <div className="flex flex-wrap items-start gap-2 empty:hidden">
+          <ResolveFlag taskId={taskId} of={{ id: flag.id, shown: flag.shown, can: of?.can ?? [] }} focus="archiving" />
+        </div>
+      </div>
+    </li>
+  );
+}
 
 function ArchiveIt({ project, cancel, inQuestion }: { project: Project; cancel: () => void; inQuestion: boolean }) {
   const Heading = inQuestion ? QuestionTitle : "h2";
   const read = useRead(paths.read.archiving(project.id));
-  const { change, send } = useArchive(project);
+  const { change, send } = useArchive(project, () => focusOn("archiving"));
   const shown = useShown(read.value, {
     newest: "whether this project was paused",
     // One that ended takes nothing from what the owner read.
     running: (was, now) => (now.some((worker) => !was.some((seen) => oneWorker(seen) === oneWorker(worker))) ? "who is at work" : undefined),
     openTasks: "how many tasks are open", pullRequests: "which pull requests are open", waitedForBy: "what waits for it",
+    flags: () => undefined,
     halfSent: (was, now) => (now.length > was.length ? "a pull request that did not get to its end" : undefined),
   });
+  const blocked = !!read.value?.flags.length;
   return (
     <section className={inQuestion ? "grid grid-cols-[minmax(0,1fr)] gap-3" : cardVariants()} aria-labelledby="archiving">
       <Heading id="archiving" tabIndex={-1} className="font-sans text-lg font-semibold">Archive <ProjectName of={project} />?</Heading>
       <Wait of={read} what="what is under way in it">
-        {({ running, waitedForBy, halfSent }) => (
+        {({ running, waitedForBy, halfSent, flags }) => (
           <>
+            {flags.length > 0 && (
+              <div className="grid gap-3">
+                <p><b>{flags.length === 1 ? "This flag may still be on." : "These flags may still be on."}</b></p>
+                <ul className="grid list-none gap-4">{flags.map((flag) => <FlagInTheWay key={flag.id} flag={flag} />)}</ul>
+              </div>
+            )}
             {running.length > 0 && (
               <div>
                 <p><b>{running.length === 1 ? "One is at work, and stops:" : `${running.length} are at work, and stop:`}</b></p>
@@ -145,8 +193,8 @@ function ArchiveIt({ project, cancel, inQuestion }: { project: Project; cancel: 
         )}
       </Wait>
       <div className="btns">
-        <Act look="stop" change={change} shown={shown} off={read.value?.halfSent.length ? "First the pull requests above." : undefined} onAct={send}>Archive</Act>
-        <Button variant="outline" onClick={cancel}>Not now</Button>
+        {blocked ? <Place id={change.place} /> : <Act look="stop" change={change} shown={shown} off={read.value?.halfSent.length ? "First the pull requests above." : undefined} onAct={send}>Archive</Act>}
+        <Button variant="outline" onClick={cancel}>{blocked || read.value?.halfSent.length ? "Cancel" : "Not now"}</Button>
       </div>
     </section>
   );
