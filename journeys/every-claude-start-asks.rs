@@ -615,6 +615,8 @@ fn claude_rights(world: &World) -> (Vec<String>, Value) {
             "--session-id" | "--resume" | "--mcp-config" => {
                 args.next().unwrap();
             }
+            // On the next start Orchard names the model that the first run reported.
+            "--model" => assert_eq!(args.next(), Some("claude-opus-5-6")),
             "--settings" => {
                 let file = fs::read_to_string(args.next().unwrap()).unwrap();
                 let same = file.replace(folder, "WORK").replace(scratch, "TEMP");
@@ -656,7 +658,9 @@ fn an_answer_gives_claude_the_owners_words_and_no_more_access() {
     host.tap(&path, &body);
 
     world.until_began(&[CLAUDE, CLAUDE]);
-    assert_eq!(claude_rights(&world), before);
+    let after = claude_rights(&world);
+    assert!(after.0 == before.0, "Claude’s access flags changed");
+    assert!(after.1 == before.1, "Claude’s sandbox settings changed");
     world.asks(&task, BUILD, "get_brief", &json!({}));
     let heard = world.asks(&task, BUILD, "take_messages", &json!({}));
     assert_eq!(heard["messages"][0]["chosen"]["label"], grant, "{heard}");
