@@ -592,6 +592,33 @@ test("the owner chooses the model of the Lead with its account, and it counts fr
   expect(orchard.sent().at(-1)!.body).toMatchObject({ accountId: "acc-codex", asks: { model: "gpt-large" }, was: { accountId: "acc-codex", startsItself: false } });
 });
 
+test("in the settings the right to start by itself stays with its account, and another one needs a tick of its own", async ({ page, orchard }) => {
+  const project = orchard.mock.project("prj-pack");
+  Object.assign(orchard.mock.world.accounts.find((one) => one.id === "acc-demo")!, { starts: "balanced", budget: "no_limit" });
+  project.lead = { accountId: "acc-codex", startsItself: true, status: "idle", isEnding: false, had: 0, waiting: [] };
+  await orchard.open("projects/prj-pack/settings/lead");
+  await page.getByRole("button", { name: "Change the Lead" }).click();
+  const panel = page.locator(".panel").filter({ hasText: "Who sees questions first?" });
+  const may = panel.getByRole("checkbox", { name: "A worker’s question may start the Lead" });
+  await expect(may).toBeChecked();
+  await takes(panel, "Stand-in");
+  await expect(may).not.toBeChecked();
+  // Neither does a tick go along, and back on the first account it is as it was.
+  await may.check();
+  await takes(panel, "Codex");
+  await expect(may).toBeChecked();
+  await may.uncheck();
+  await takes(panel, "Stand-in");
+  await expect(may).not.toBeChecked();
+  await may.check();
+  await takes(panel, "Codex");
+  await takes(panel, "Stand-in");
+  await expect(may).not.toBeChecked();
+  await panel.getByRole("button", { name: "Save this Lead" }).click();
+  await expect(panel).toHaveCount(0);
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ accountId: "acc-demo", startsItself: false, was: { accountId: "acc-codex", startsItself: true } });
+});
+
 test("what the owner chose for the Lead is there when they come back, and goes along as what they saw", async ({ page, orchard }) => {
   orchard.mock.project("prj-pack").lead = {
     accountId: "acc-codex", asks: { model: "gpt-large" }, startsItself: false, status: "working", isEnding: false, had: 0, waiting: [],

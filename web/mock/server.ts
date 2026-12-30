@@ -3011,6 +3011,7 @@ export class Mock {
     const stops = lead?.status === "working" && lead.accountId !== body.accountId ? lead.run?.generation : undefined;
     if (stops !== undefined) this.#stopLead(project, { generation: stops });
     const [was, now] = [as(lead), as(body)];
+    if (JSON.stringify(was) !== JSON.stringify(now)) fates.goesNotOn(lead?.run, "The Lead of the project was changed.");
     if (JSON.stringify(was) !== JSON.stringify(now)) this.#mark(project.id, { what: "changed", ...(was && { was }), ...(now && { now }), ...(stops !== undefined && { ended: stops }) });
     if (!body.accountId) delete project.lead;
     else {

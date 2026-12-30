@@ -2,7 +2,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { amid } from "./typing.ts";
 import { CANNOT_GO_ON } from "../../mock/fates.ts";
-import { audit, expect, more, NOTHING_SENT, type Orchard, presses, rested, sidebar, slowly, test } from "./orchard.ts";
+import { asksFor, audit, expect, more, NOTHING_SENT, type Orchard, presses, rested, sidebar, slowly, test } from "./orchard.ts";
 
 // What the owner can do with their words while an agent works: one choice, wherever they write to one.
 
@@ -650,7 +650,7 @@ test("whoever starts fresh instead of an interrupted Lead reads first that it do
   await expect(asks).not.toContainText("about to go on");
   await expect(asks.getByRole("button", { name: "Start fresh", exact: true })).toHaveAttribute("aria-disabled", "true");
   expect(taps(orchard)).toHaveLength(1);
-  await asks.getByRole("button", { name: "Keep this Lead" }).click();
+  await asks.getByRole("button", { name: "Cancel" }).click();
 
   await box.fill("No, the test first");
   await page.getByRole("radio", { name: "Interrupt" }).check();
@@ -661,6 +661,25 @@ test("whoever starts fresh instead of an interrupted Lead reads first that it do
   await expect(asks).toHaveCount(0);
   await expect(log).toContainText("It did not go on. You refreshed the Lead.");
   await expect(mine(page, "No, the test first")).toBeVisible();
+});
+
+test("another model for an interrupted Lead is asked about first, because that Lead then does not go on", async ({ page, orchard }) => {
+  await interrupts(page, orchard, "the Lead");
+  await send(page).click();
+  const log = page.getByRole("log"), had = orchard.sent().length;
+  await expect(log.getByText(SOON)).toBeVisible();
+  await asksFor(page, "GPT Large");
+  const asks = page.getByRole("dialog", { name: "Change the model of the Lead?" });
+  await expect(asks).toContainText("You interrupted the Lead, and it is about to go on with your words. This keeps it from that. Your words go to it with your next tap on Send.");
+  await audit(page);
+  expect(orchard.sent()).toHaveLength(had);
+  // It went on while they read, and then this stops nothing.
+  orchard.mock.goesOnIn(IDS["the Lead"]);
+  await expect(asks).not.toContainText("about to go on");
+  await expect(asks.getByRole("button", { name: "Change the model" })).toHaveAttribute("aria-disabled", "true");
+  await asks.getByRole("button", { name: "Cancel" }).click();
+  await expect(asks).toHaveCount(0);
+  expect(orchard.sent()).toHaveLength(had);
 });
 
 test("the page of a task asks for no start while an interrupted agent is about to go on", async ({ page, orchard }) => {

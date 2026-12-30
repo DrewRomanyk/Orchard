@@ -118,21 +118,16 @@ function Notes({ id }: { id: string }) {
   );
 }
 
-/**
- * Who the Lead is, for the whole project. `asked` is one that the owner took from the list where they write to the Lead. Then this
- * only asks what is new with it: who pays, and what may start by itself there.
- */
-export function Settings({ project, accounts, close, asked, place = "lead" }: { project: Project; accounts: Account[]; close: () => void; asked?: Agent | null; place?: string }) {
-  const host = useHost();
-  const change = useChange(place);
+/** Who the Lead is, for the whole project, and whether a question may start it. */
+export function Settings({ project, accounts, close }: { project: Project; accounts: Account[]; close: () => void }) {
+  const change = useChange("lead");
   const now = project.lead;
-  // An unfinished choice in the settings stays there. What is asked beside the Lead is for this once and leaves that one alone.
-  const settings = useDraft<boolean>(leadDrafts(project.id)[1]), once = useState<boolean>();
-  const [ticked, tick] = asked === undefined ? settings : once;
-  const itself = ticked ?? now?.startsItself ?? false;
-  const { agent: kept, pick, drop, draft } = useChosen<Agent | null>(`lead ${project.id}`, now ? { accountId: now.accountId, ...sentAsks(now) } : null);
-  const agent = asked === undefined ? kept : asked;
+  const [ticked, tick] = useDraft<boolean>(leadDrafts(project.id)[1]);
+  const { agent, pick, drop, draft } = useChosen<Agent | null>(`lead ${project.id}`, now ? { accountId: now.accountId, ...sentAsks(now) } : null);
   const chosen = agent?.accountId ?? "";
+  // That right is for one account. Another one only gets it by a tick of its own.
+  const had = now?.accountId === chosen && now.startsItself;
+  const itself = ticked ?? had;
   // The setting keeps what the owner chose. What that means now is news all the same, if it changes while they look at it.
   const takes = useTakes(agent, accounts);
   const shown = useShown({
@@ -148,23 +143,12 @@ export function Settings({ project, accounts, close, asked, place = "lead" }: { 
   const startsItself = Boolean(account) && !never && itself;
   return (
     <div className="panel">
-      {asked !== undefined ? (
-        <>
-          <h2 className="text-base font-semibold">{!account ? "Go on without a Lead?" : account.id === now?.accountId ? "Save this for the Lead?" : <>Make <Inert text={account.name} /> the Lead?</>}</h2>
-          {!account && <p>Every question then comes straight to you.</p>}
-          {account && <p><Shown account={account} of={nextAs(asked?.asks)} listed /> <span className="text-sm text-muted-foreground"><PaidBy account={account} /></span></p>}
-          {account && account.id === now?.accountId && now.asks?.effort !== undefined && asked?.asks?.effort === undefined && (
-            <p>The effort <Inert text={now.asks.effort} /> does not go along. <Inert text={account.name} /> then chooses how much, and that can cost more.</p>
-          )}
-        </>
-      ) : <>
       <h4 className="font-semibold">Who sees questions first?</h4>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <ModelPicker setting called="Agent for the Lead" accounts={accounts} chosen={agent ?? undefined} onPick={pick} whyNot={notReady} alone={startsItself}
+        <ModelPicker setting called="Agent for the Lead" accounts={accounts} chosen={agent ?? undefined} onPick={(next) => { if (next.accountId !== chosen) tick(undefined); pick(next); }} whyNot={notReady} alone={startsItself}
           others={[{ title: "Nobody", says: "Every question comes straight to you.", chosen: !agent, onPick: () => pick(null) }]} />
         {account && <span className="text-sm text-muted-foreground"><PaidBy account={account} /></span>}
       </div>
-      </>}
       {account && <NotListed account={account} asks={agent?.asks} alone={startsItself} />}
       {account && startsItself && agent?.asks?.model !== undefined && <MayGo name={account.name} />}
       {account && <Kept account={account} />}
@@ -179,7 +163,7 @@ export function Settings({ project, accounts, close, asked, place = "lead" }: { 
       {account && !never && (
         <>
           <label className="tick">
-            <input type="checkbox" checked={itself} onChange={(e) => tick(e.target.checked === (now?.startsItself ?? false) ? undefined : e.target.checked)} />
+            <input type="checkbox" checked={itself} onChange={(e) => tick(e.target.checked === had ? undefined : e.target.checked)} />
             <span>A worker’s question may start the Lead</span>
           </label>
           <p className="note">
@@ -205,15 +189,13 @@ export function Settings({ project, accounts, close, asked, place = "lead" }: { 
       {account && <RunsAs account={account} />}
       {account && <Through account={account} who="Lead" />}
       <div className="flex flex-wrap items-start justify-end gap-2">
-        <Button variant="outline" onClick={() => { if (asked === undefined) drop(); tick(undefined); close(); }}>Cancel</Button>
+        <Button variant="outline" onClick={() => { drop(); tick(undefined); close(); }}>Cancel</Button>
         <Act look="go" change={change} shown={shown} off={account && notReady(account)} onAct={(was) => {
           const next = was.accounts.find((a) => a.id === chosen);
           void change.send<Project, SetLead>(paths.project(project.id) + "/lead", {
             ...(next ? { accountId: next.id } : {}), startsItself, ...(next && sentAsks(was.chose)), ...(was.lead ? { was: was.lead } : {}),
             ...(was.working === undefined ? {} : { working: was.working }),
-          }, { say: next ? "Lead saved" : "Lead turned off", ...(asked === undefined && { sent: draft }), done: (answer) => {
-            // The list beside it is there again at once, and would still take the one before for the one that is there.
-            if (asked !== undefined) host.renew(paths.read.projects, (all) => all.map((one) => (one.id === answer.id ? answer : one)));
+          }, { say: next ? "Lead saved" : "Lead turned off", sent: draft, done: () => {
             tick(undefined);
             close();
           } });
