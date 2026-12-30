@@ -8,22 +8,31 @@ const SETTLES = 500;
 const NEAR = 8;
 
 /** Where a button stands, on the screen and in what scrolls around it, and what it says. */
-interface Stand { x: number; y: number; left: number; top: number; says: string | null }
+interface Stand { x: number; y: number; left: number; top: number; scrolled: (readonly [Element, number])[]; says: string | null }
 
 function standOf(el: HTMLElement): Stand | undefined {
   const { x, y, width } = el.getBoundingClientRect();
   if (!width) return undefined;
   let [left, top] = [x, y];
+  const scrolled: Stand["scrolled"] = [];
   for (let around = el.parentElement; around; around = around.parentElement) {
     left += around.scrollLeft;
     top += around.scrollTop;
+    scrolled.push([around, around.scrollTop]);
   }
-  return { x, y, left, top, says: el.textContent };
+  return { x, y, left, top, scrolled, says: el.textContent };
 }
+
+/** The page got too short to stay where it was scrolled to. So the browser scrolled, and not the owner. */
+const isShorter = ({ scrolled }: Stand) => scrolled.some(([around, top]) => {
+  // A phone can hide its address bar. Then more of the page is in sight than the page itself says.
+  const sees = around === document.documentElement ? Math.max(around.clientHeight, innerHeight) : around.clientHeight;
+  return top > around.scrollHeight - sees + 1;
+});
 
 /** Scrolling changes only where it is on the screen. What the browser scrolls to keep the view still changes only the other. */
 const hasMoved = (was: Stand, now: Stand) =>
-  Math.hypot(was.x - now.x, was.y - now.y) > NEAR && Math.hypot(was.left - now.left, was.top - now.top) > NEAR;
+  Math.hypot(was.x - now.x, was.y - now.y) > NEAR && (Math.hypot(was.left - now.left, was.top - now.top) > NEAR || isShorter(was));
 
 /** Whether the owner's own tap or key is being handled. What follows from it at once is no surprise. It ends as soon as news comes, because then nobody can tell the two apart. */
 let owns = false;
@@ -131,6 +140,16 @@ export const comesNew = () => {
 /** For whatever holds buttons and goes as one, such as the bar at the bottom. Call it while the page draws that. */
 export const goes = () => { if (!owns) went = performance.now(); };
 
+/** Each button that sends, by what looks where it stands. What that gives looks once more and lets it rest if it moved. */
+const standing = new Set<() => () => void>();
+
+/** For whatever moves the page without news of the Host, such as a panel that gets another height. `draws` has to draw it at once. */
+export function shifts(draws: () => void): void {
+  const looks = [...standing].map((look) => look());
+  draws();
+  for (const again of looks) again();
+}
+
 /**
  * Whether this button came a moment ago, or does something else or for somebody else since then. A key asks only this: it is
  * aimed at no place, but nobody has read yet who gets the words now.
@@ -173,9 +192,9 @@ export function useMoved(button: RefObject<HTMLElement | null>, who?: string): M
   const before = useRef<Stand>(undefined);
   const rest = useRef<Rest>({});
   const reaches = useRef(who);
-  const look = useRef(() => {
+  const look = useRef((ends = true) => {
     const [was, el] = [before.current, button.current];
-    before.current = undefined;
+    if (ends) before.current = undefined;
     const now = was && el && standOf(el);
     if (!now) return;
     // In the bar at the bottom a button can also stay where it is and do something else from now on.
@@ -192,21 +211,37 @@ export function useMoved(button: RefObject<HTMLElement | null>, who?: string): M
     looks.set(el, { look: look.current, rest: rest.current });
     if (was?.dataset.moved !== undefined) rests(el, rest.current, was.dataset.new !== undefined);
   });
+  const checks = useRef(() => {
+    const was = button.current && standOf(button.current);
+    return () => {
+      const now = was && button.current && standOf(button.current);
+      // However little it is: many small steps lead as far as a large one. And the owner cannot scroll meanwhile, but a page that gets shorter does so by itself.
+      if (!now || was.says === now.says && was.x === now.x && was.y === now.y) return;
+      rests(button.current!, rest.current, false);
+    };
+  });
   useLayoutEffect(() => {
     if (reaches.current !== who && !owns && button.current) rests(button.current, rest.current, true);
     reaches.current = who;
   }, [who, button]);
   useLayoutEffect(() => {
     if (button.current && (letsGo || !owns && (performance.now() - went < SETTLES || button.current.closest("[data-slot=decide], [data-slot=words], [data-slot=tray]")))) rests(button.current, rest.current, true);
-    return goes;
+    const its = checks.current;
+    standing.add(its);
+    return () => {
+      standing.delete(its);
+      goes();
+    };
   }, [button]);
   useEffect(() => {
     let frame = 0;
     const leave = host.subscribe(() => {
+      // More news can come before that frame, and hide what the first did: a page that got shorter can get longer again.
+      if (before.current) look.current(false);
       if (owns || before.current || !button.current) return;
       before.current = standOf(button.current);
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(look.current);
+      frame = requestAnimationFrame(() => look.current());
     });
     return () => {
       leave();

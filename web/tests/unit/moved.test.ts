@@ -25,7 +25,7 @@ const fires = (kind: string, event: object = {}) => {
   const all = { isTrusted: true, timeStamp: ++stamps, ...event };
   listeners[kind]?.forEach((hears) => hears(all));
 };
-const button = { y: 100, scrolled: 0, says: "Accept", inBar: false, dataset: {} as Record<string, string> };
+const button = { x: 0, y: 100, scrolled: 0, most: 1000, says: "Accept", inBar: false, dataset: {} as Record<string, string> };
 /** Two buttons are drawn one after the other: this ends the one there is, and another one comes in its place. */
 let replace = () => {};
 /** One is drawn where nothing went. */
@@ -34,8 +34,8 @@ const element = {
   dataset: button.dataset,
   get textContent() { return button.says; },
   closest: () => (button.inBar ? {} : null),
-  getBoundingClientRect: () => ({ x: 0, y: button.y, width: 80 }),
-  parentElement: { scrollLeft: 0, get scrollTop() { return button.scrolled; }, parentElement: null },
+  getBoundingClientRect: () => ({ x: button.x, y: button.y, width: 80 }),
+  parentElement: { scrollLeft: 0, get scrollTop() { return button.scrolled; }, get scrollHeight() { return button.most + 600; }, clientHeight: 600, parentElement: null },
 };
 
 /** Another answer to the same question, which stands and says the same here. */
@@ -45,6 +45,7 @@ let vite: ViteDevServer;
 let isNew: typeof import("../../src/ui/moved.ts").isNew;
 /** For a button that is no answer by itself. */
 let isOn: () => boolean;
+let shifts: typeof import("../../src/ui/moved.ts")["shifts"];
 let meant: ReturnType<typeof import("../../src/ui/moved.ts")["useMoved"]>;
 /** Something goes down on the button, or on something else, and what it does then. */
 const down = (by: "finger" | "key", means: string | null = "accept", on: object = element, which: { pointerId?: number; key?: string } = {}) => {
@@ -82,6 +83,8 @@ before(async () => {
     addEventListener: (kind: string, hears: () => void) => (listeners[kind] ??= []).push(hears),
     requestAnimationFrame: (draws: () => void) => ((page.drawn = draws), 1),
     cancelAnimationFrame: () => {},
+    document: { documentElement: element.parentElement },
+    innerHeight: 600,
     Node: class {},
   });
   vite = await pageLoader({
@@ -90,16 +93,17 @@ before(async () => {
     transform: (code, file) => (!file.endsWith("/moved.ts") ? undefined
       : `const { useRef, useEffect, useLayoutEffect, useHost } = globalThis.standIns;\n${code.replace(/^import .* from "(react|\.\/use\.ts)";$/gm, "")}`),
   });
-  const { useMoved, isNew: asks, followPresses, beganOn } = (await vite.ssrLoadModule("/src/ui/moved.ts")) as typeof import("../../src/ui/moved.ts");
-  isNew = asks;
+  const { useMoved, followPresses, beganOn, ...others } = (await vite.ssrLoadModule("/src/ui/moved.ts")) as typeof import("../../src/ui/moved.ts");
+  isNew = others.isNew;
   followPresses(host);
+  shifts = others.shifts;
   isOn = () => beganOn(element as unknown as HTMLElement);
   meant = useMoved({ current: element as unknown as HTMLElement });
 });
 before(() => { performance.now = () => time; });
 after(() => vite.close());
 beforeEach(() => {
-  Object.assign(button, { y: 100, scrolled: 0, says: "Accept", inBar: false });
+  Object.assign(button, { x: 0, y: 100, scrolled: 0, most: 1000, says: "Accept", inBar: false });
   time += 10_000;
   delete button.dataset.moved;
   delete button.dataset.new;
@@ -127,6 +131,72 @@ test("a button that the page moved takes no tap for half a second", (t) => {
   assert.equal(isMoved(), true);
   t.mock.timers.tick(1);
   assert.equal(isMoved(), false);
+});
+
+test("a button that a panel moved rests as after news, and one that stayed does not", (t) => {
+  still(t);
+  shifts(() => {});
+  assert.equal(isMoved(), false, "it stayed");
+  shifts(() => { button.scrolled = 40; });
+  assert.equal(isMoved(), false, "the browser kept it where the owner sees it");
+  for (const [to, why] of [[{ y: button.y + 1 }, "many steps as small as this lead far"], [{ x: 1 }, "also to the side"], [{ y: 60, scrolled: 81 }, "the page got shorter and scrolled"], [{ says: "Stop" }, "it says something else"]] as const) {
+    shifts(() => { Object.assign(button, to); });
+    assert.equal(isMoved(), true, why);
+    t.mock.timers.tick(500);
+    assert.equal(isMoved(), false);
+  }
+  // The owner's own tap a moment before is no reason for it.
+  page.own();
+  shifts(() => { button.y = 80; });
+  assert.equal(isMoved(), true);
+  t.mock.timers.tick(400);
+  shifts(() => { button.y = 100; });
+  t.mock.timers.tick(499);
+  assert.equal(isMoved(), true, "it moved once more, so it begins again");
+  t.mock.timers.tick(1);
+  assert.equal(isMoved(), false);
+});
+
+test("a button rests if news made the page so short that the browser had to scroll, and not if the owner scrolled", (t) => {
+  still(t);
+  Object.assign(button, { y: 60, scrolled: 400, most: 400 });
+  page.news();
+  Object.assign(button, { y: 160, scrolled: 300, most: 300 });
+  page.drawn();
+  assert.equal(isMoved(), true, "it stands at the same place of the page, and somewhere else on the screen");
+  t.mock.timers.tick(500);
+  page.news();
+  Object.assign(button, { y: 180, scrolled: 280 });
+  page.drawn();
+  assert.equal(isMoved(), false, "the owner scrolled up from the end");
+  Object.assign(button, { y: 60, scrolled: 400, most: 400 });
+  page.news();
+  Object.assign(button, { y: 160, scrolled: 300, most: 300 });
+  page.news();
+  button.most = 500;
+  page.drawn();
+  assert.equal(isMoved(), true, "more news made it longer again before the next frame");
+  t.mock.timers.tick(500);
+  // Without its address bar a phone shows 56 more than the page says, and so the page scrolls less far.
+  Object.assign(globalThis, { innerHeight: 656 });
+  Object.assign(button, { y: 60, scrolled: 344, most: 400 });
+  page.news();
+  Object.assign(button, { y: 100, scrolled: 304, most: 360 });
+  page.drawn();
+  assert.equal(isMoved(), true, "it got shorter by less than the bar");
+  t.mock.timers.tick(500);
+  Object.assign(globalThis, { innerHeight: 600 });
+});
+
+test("two steps before the next frame count as one, if each comes with news of its own", (t) => {
+  still(t);
+  page.news();
+  button.y += 5;
+  page.news();
+  button.y += 5;
+  page.drawn();
+  assert.equal(isMoved(), true);
+  t.mock.timers.tick(500);
 });
 
 test("a tap that comes before the next frame counts for what stood there too", (t) => {
