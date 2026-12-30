@@ -129,6 +129,27 @@ test("a newer commit takes the start and the word about its code away until the 
   expect(orchard.sent().map(({ body }) => [body.version, body.checks])).toEqual([["f".repeat(40), []]]);
 });
 
+test("returning to the same pull request after a lost reply retries the original review", async ({ page, orchard }) => {
+  place(orchard);
+  const { mock } = orchard;
+  await orchard.open(address());
+  mock.loseAnswers = true;
+  await start(page).click();
+  await expect(page.getByText("It is not known whether this review was created.")).toBeVisible();
+  mock.loseAnswers = false;
+  await page.getByRole("link", { name: "Orchard", exact: true }).last().click();
+  await expect(page).toHaveURL(/projects\/prj-orchard$/);
+  await page.goBack();
+  await expect(card(page)).toContainText("This commit already has a review");
+  await start(page).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Review #12 from somebody else's copy");
+  const reviews = mock.world.tasks.filter((task) => task.review);
+  expect(reviews.map((task) => task.review!.version)).toHaveLength(1);
+  expect(reviews[0]!.phaseDetails[0]!.run!.generation).toBe(1);
+  const [first, second] = orchard.sent();
+  expect(second).toEqual(first);
+});
+
 test("a tap whose answer was lost is sent again as it was, and makes one review", async ({ page, orchard }) => {
   place(orchard);
   const { mock } = orchard;
