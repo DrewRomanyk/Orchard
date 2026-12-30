@@ -122,10 +122,10 @@ async function play(share) {
 /** Seconds before each further try to write the status. */
 const LATER = [5, 20, 60];
 /** Hands GitHub the status, and says whether it took it. A red one that got lost would let somebody play the same commit again until it is green. */
-async function write() {
+async function write(at = commit) {
   for (const wait of [...LATER, 0]) {
     try {
-      execFileSync("gh", ["api", `repos/${repository}/statuses/${commit}`, "--silent", "--method", "POST", "--input", VERDICT], { stdio: "inherit", timeout: 60_000 });
+      execFileSync("gh", ["api", `repos/${repository}/statuses/${at}`, "--silent", "--method", "POST", "--input", VERDICT], { stdio: "inherit", timeout: 60_000 });
       return true;
     } catch (error) {
       console.log(`GitHub did not take the status: ${error.message}`);
@@ -148,7 +148,15 @@ async function say() {
   // Not thrown, or the end of the log would be lost, and then it is the only place that has this.
   if (!await write()) return process.exitCode = 1;
   appendFileSync(process.env.GITHUB_OUTPUT, "said=yes\n");
-  if (process.env.GITHUB_EVENT_NAME === "merge_group") appendFileSync(process.env.GITHUB_OUTPUT, `state=${state}\ncommit=${commit}\n`);
+  if (process.env.GITHUB_EVENT_NAME === "merge_group") {
+    appendFileSync(process.env.GITHUB_OUTPUT, `state=${state}\ncommit=${commit}\n`);
+    // A review can change or the group disappear before the decision. A red belongs to the branch even then.
+    if (state === "failure") {
+      const { parents } = JSON.parse(execFileSync("gh", ["api", `repos/${repository}/git/commits/${commit}`], { encoding: "utf8", timeout: 60_000 }));
+      if (parents.length !== 2 || parents[0].sha !== process.env.BASE || !/^[0-9a-f]{40}$/.test(parents[1].sha)) throw new Error("No reviewed head in this group.");
+      await write(parents[1].sha);
+    }
+  }
   // merge.mjs also wants that the run itself ended well.
   if (state !== "success") process.exitCode = 1;
 }

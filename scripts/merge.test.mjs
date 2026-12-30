@@ -1277,3 +1277,24 @@ test("queue refuses auto-merge before both rules and pins it to a reviewed head"
   edit(one => one.autoMergeRequest = {});
   refuses(/auto-merge before the queue/);
 });
+
+test("queue evidence on the commit that landed proves the Mac's part only with both completed jobs, also on a Mac", () => {
+  const head = pull(), group = groupOf(head), commit = group.head_sha;
+  const jobs = passed(commit);
+  jobs.review.outputs.mac = "yes";
+  jobs.mac = structuredClone(jobs.linux);
+  says(commit, "success", "Passed the Mac's part: 5 tests", { context: "Mac", target_url: queueRun, creator: { type: "Bot" } });
+  const ready = gate("after", group, jobs);
+  assert.equal(ready.status, 0, ready.said);
+  git("push", "--quiet", "origin", `${commit}:refs/heads/trunk`);
+  edit(one => one.state = "MERGED");
+  const proof = { id: 8, status: "completed", path: ".github/workflows/queue.yml", event: "merge_group", head_sha: commit,
+    jobs: ["Mac again / Result", "Orchard queue"].map(name => ({ name, conclusion: "success" })) };
+  const newest = () => /passed everything, also the Mac's part: (\w+)/.exec(works("status"))?.[1];
+  for (const bad of [{ head_sha: head }, { event: "pull_request" }, { status: "in_progress" }, { jobs: proof.jobs.slice(1) }, { jobs: proof.jobs.slice(0, 1) }]) {
+    change(now => now.runs = [{ ...proof, ...bad }]);
+    assert.equal(newest(), undefined);
+  }
+  change(now => now.runs = [proof]);
+  assert.equal(newest(), commit);
+});

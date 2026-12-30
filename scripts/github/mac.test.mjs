@@ -242,6 +242,12 @@ test("the last job writes one status to exactly this commit, with its own addres
     { context: "Mac", state: "success", description: "Passed the Mac's part: 28 tests, 3 skipped, in 12 min, on GitHub's Macs", target_url: "https://github.test/a/b/actions/runs/100" }]);
   const red = good();
   Object.assign(stepOf(red, "rust:1/3"), FAILED);
+  const base = "b".repeat(40), branch = "c".repeat(40), env = { GITHUB_EVENT_NAME: "merge_group", BASE: base };
+  const group = runs(["say"], { told: red, env, gh: `case "$2" in */git/commits/*) echo '{"parents":[{"sha":"${base}"},{"sha":"${branch}"}]}' ;; esac` });
+  assert.deepEqual(group.asked.filter(one => one.includes("/statuses/")), [`repos/a/b/statuses/${SHA}`, `repos/a/b/statuses/${branch}`]);
+  assert.deepEqual([group.status, group.output], [1, `said=yes\nstate=failure\ncommit=${SHA}\n`]);
+  const yes = runs(["say"], { told: good(), env });
+  assert.deepEqual([yes.asked.length, yes.output], [8, `said=yes\nstate=success\ncommit=${SHA}\n`]);
   // merge.mjs believes no run that did not end well.
   for (const [told, state] of [[red, "failure"], [good().slice(1), "error"], [[], "error"]]) {
     const ended = runs(["say"], { told });

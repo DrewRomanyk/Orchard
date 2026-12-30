@@ -729,3 +729,26 @@ test("the queue gates both systems, retries only broken runs and always decides 
   assert.match(flow, /echo KIND=nothing >> "\$GITHUB_ENV"/);
   for (const file of [flow, readFileSync(new URL("../../.github/workflows/check.yml", import.meta.url), "utf8")]) assert.match(file, /rules\/branches\/main.*merge_queue/);
 });
+
+test("the queue stops the automatic checks only after the switch and with evidence on the pushed commit", () => {
+  const step = /name: Say what happens[^]*?run: \|\n((?: {10}.*\n)+)/.exec(jobs.plan)[1];
+  const ask = (event, active, passed) => {
+    const gh = `gh() {
+      case "$2" in
+        */rules/branches/main) echo "$ACTIVE" ;;
+        */commits/"$SHA"/status) echo "$PASSED" ;;
+        */statuses/"$SHA") echo pending >&2 ;;
+        *) exit 1 ;;
+      esac
+    }`;
+    const { status, stdout, stderr } = spawnSync("bash", ["-ec", `${gh}\n${step.replaceAll('>> "$GITHUB_OUTPUT"', "")}`], { encoding: "utf8", env: { GITHUB_EVENT_NAME: event, ACTIVE: active, PASSED: passed,
+      SHA, GITHUB_REPOSITORY: "a/b", IS_FORK: "false", KIND: "check", GITHUB_ENV: "/dev/null" } });
+    assert.equal(status, 0, stderr);
+    return [stdout.trim(), stderr.trim()];
+  };
+  for (const event of ["pull_request", "push"]) assert.deepEqual(ask(event, "false", "true"), ["kind=check", "pending"]);
+  assert.deepEqual(ask("pull_request", "true", "false"), ["kind=nothing", ""]);
+  assert.deepEqual(ask("push", "true", "true"), ["kind=nothing", ""]);
+  assert.deepEqual(ask("push", "true", "false"), ["kind=check", "pending"]);
+  assert.deepEqual(ask("merge_group", "true", "true"), ["kind=check", ""]);
+});
