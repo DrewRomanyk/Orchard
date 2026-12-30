@@ -1,5 +1,5 @@
 // Guards tap: what the owner reads before their yes to a design is about that design, and every way to what its agent needs leads there
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { DesignVersion, HelpRequest, Phase, Run, Task } from "../../src/api/types.ts";
 import { audit, dock, expect, part, tapRow, test, type Orchard } from "./orchard.ts";
 
@@ -197,4 +197,71 @@ test("another brief is saved alone only if the owner says so, and then the page 
   await expect(region).toContainText("Saving alone starts nothing. The design goes on with the brief that you sent.");
   await dock(page).getByRole("button", { name: "Save as a new revision" }).click();
   await expect.poll(() => orchard.sent().map(({ path }) => path)).toEqual(["/api/tasks/t-guide/design"]);
+});
+
+/** The owner edits the brief of a design that goes on, and taps a button whose request never comes back. */
+async function losesTap(page: Page, orchard: Orchard, only: boolean): Promise<{ box: Locator; saves: (text: string, sent?: boolean) => void }> {
+  const working = { status: "working", run: { ...run, endedAt: undefined, ending: undefined }, result: undefined } as unknown as Partial<Phase>;
+  const task = designed(orchard, [BRIEF], [], { draft: working });
+  await orchard.open("tasks/t-guide?show=brief");
+  await part(page, "Brief").getByRole("button", { name: "Edit the brief" }).click();
+  const box = page.getByRole("textbox", { name: "Brief" });
+  await box.fill(FILM);
+  await page.route(only ? "**/api/tasks/t-guide/design" : "**/api/tasks/t-guide/accept-brief", (route) => route.abort());
+  if (only) {
+    await dock(page).getByRole("button", { name: "Other ways" }).click();
+    await tapRow(page.getByRole("menuitemradio", { name: "Save only" }));
+  }
+  await dock(page).getByRole("button", { name: only ? "Save as a new revision" : AGAIN }).click();
+  await expect(page.getByText("it is not known whether this happened")).toBeVisible();
+  return {
+    box,
+    saves: (text, sent = false) => {
+      const number = task.design.latest.number + 1;
+      orchard.mock.world.texts.get(task.id)!.set(number, text);
+      task.design.revisions.push({ number, author: "Drew", at: AT });
+      task.design.latest = task.designing!.brief = { number, text };
+      if (sent) task.designing!.accepted = yes(task.designing!.accepted!.number + 1, number);
+    },
+  };
+}
+const FILM = "# Guide\n\nWith a film.\n";
+const OTHER = "# Guide\n\nWith a map.\n";
+const AGAIN = "Save and start the design again";
+
+test("after a lost save the design cannot start again over what another window saved since", async ({ page, orchard }) => {
+  const { box, saves } = await losesTap(page, orchard, true);
+  saves(FILM);
+  saves(OTHER);
+  orchard.mock.changed(["t-guide"]);
+  await expect(part(page, "Brief")).toContainText("r3 was saved while you were editing.");
+  await dock(page).getByRole("button", { name: "Other ways" }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: AGAIN }));
+  const again = dock(page).getByRole("button", { name: AGAIN });
+  await expect(again).toHaveAccessibleDescription(/First look at the newer revision above\./);
+  await expect(box).toHaveValue(FILM);
+  await page.getByRole("button", { name: "I included what I need. Save mine after r3" }).click();
+  await expect(again).not.toHaveAccessibleDescription(/First look/);
+});
+
+test("the same words that another window only saved are no yes of this one", async ({ page, orchard }) => {
+  const { box, saves } = await losesTap(page, orchard, false);
+  saves(FILM);
+  orchard.mock.changed(["t-guide"]);
+  await expect(part(page, "Brief")).toContainText("r2 was saved while you were editing.");
+  await expect(box).toHaveValue(FILM);
+  await expect(page.getByText("it is not known whether this happened")).toBeVisible();
+});
+
+for (const typesOn of [true, false]) test(`a lost yes is recognized under a newer brief, ${typesOn ? "and what the owner typed since goes on from its own" : "and its edit is over"}`, async ({ page, orchard }) => {
+  const { box, saves } = await losesTap(page, orchard, false);
+  if (typesOn) await box.fill(`${FILM}And a song.\n`);
+  saves(FILM, true);
+  saves(OTHER);
+  orchard.mock.changed(["t-guide"]);
+  await expect(page.getByText("it is not known whether this happened")).toHaveCount(0);
+  if (!typesOn) return expect(box).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Editing r2" })).toBeVisible();
+  await expect(part(page, "Brief")).toContainText("r3 was saved while you were editing.");
+  await expect(box).toHaveValue(`${FILM}And a song.\n`);
 });
