@@ -85,6 +85,8 @@ export function useProjectForm(key: string, fresh: boolean, start: ProjectDraft,
     howToTry: (was, now) => was && now ? "how a result can be tried" : undefined,
   });
   const [confirmed, setConfirmed] = useConfirmed(shown);
+  // Losing the preview breaks the chain of changes that useShown compares.
+  if (confirmed && !value) setConfirmed(false);
   const [open, expand] = useState(!!(takes || start.folder || start.aim || start.context || sent));
   const details = useRef<HTMLDetailsElement>(null);
   const reveal = () => expand(true);

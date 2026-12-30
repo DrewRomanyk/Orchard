@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { Agent, BeginWithLead, Begun, LeadMessage, Project, WriteToLead } from "../api/types.ts";
@@ -127,6 +127,16 @@ interface Goes {
 export function ToTheLead(goes: Goes) {
   const { where, written, id = WISH } = goes;
   const begun = useBegunIn(written.key);
+  const host = useHost();
+  // When the project form goes away, put its context where the owner can still edit it.
+  useLayoutEffect(() => {
+    if (!where || where === NEW || begun || written.told) return;
+    const key = startOf(written.key);
+    const { context, ...rest } = host.draft<Start>(key) ?? {};
+    if (!context?.trim()) return;
+    written.set(beside(written.text, context));
+    host.setDraft(key, Object.keys(rest).length ? rest : undefined);
+  }, [where, begun, written, host]);
   const lead = where !== undefined && where !== NEW && begun === undefined ? where.project.lead : undefined;
   return lead ? <HasLead {...goes} project={(where as { project: Project }).project} /> : <Hands to={id}><FirstWords {...goes} /></Hands>;
 }
@@ -222,7 +232,7 @@ function useLeftOver(project: Project | undefined, { key, told, tell }: Written,
   const known = !useRenewing() && !busy && said !== undefined;
   const done = () => {
     tell(undefined);
-    putAway(host, key, told?.text);
+    putAway(host, key, told?.prompt ?? told?.text);
     host.setDraft(startOf(key), undefined);
   };
   const free = () => {
@@ -236,7 +246,7 @@ function useLeftOver(project: Project | undefined, { key, told, tell }: Written,
     else if (told.requestId === undefined) free();
   }, [host, key, told, known, said]);
   if (!told) return undefined;
-  const { requestId, ...sent } = told;
+  const { requestId, prompt: _, ...sent } = told;
   return {
     change: { ...change, busy },
     undo: () => { host.forget(at); free(); },
@@ -273,7 +283,11 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
   const sending = useSending(at) || sends.busy;
   const sendingChange = leftOver?.change ?? { ...sends, busy: sending };
   const held = tapped !== undefined || leftOver !== undefined || sendingChange.busy;
-  const form = useProjectForm(startOf(key), fresh, start, set, tapped?.body.project, held, take);
+  const choose = take && ((project: string) => {
+    if (start.agent && !host.draft(startOf(key))) set({ agent: start.agent });
+    take(project);
+  });
+  const form = useProjectForm(startOf(key), fresh, start, set, tapped?.body.project, held, choose);
   const change = { ...sendingChange, busy: sendingChange.busy || form.busy };
   const locked = held || form.busy;
   const words = tapped ? original(tapped).text ?? "" : written.text;

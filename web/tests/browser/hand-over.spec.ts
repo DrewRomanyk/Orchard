@@ -500,3 +500,15 @@ test("a task that came of a thread and the thread name each other", async ({ pag
   await page.getByText(/^Became/).getByRole("link", { name: "Measure the first run" }).click();
   await expect(page.locator("h1")).toHaveText("Measure the first run");
 });
+
+test("a refused handoff without words leaves the field empty", async ({ page, orchard }) => {
+  await orchard.open("threads/h1");
+  await turnIntoTask(page);
+  await pickProject(page, "Engineering pack");
+  await page.route(`**${PACK}`, (route) => route.request().method() === "POST"
+    ? route.fulfill({ status: 409, json: { error: "outdated", message: "Read the thread again." } })
+    : route.continue());
+  await panel(page).getByRole("button", { name: "Send thread" }).click();
+  await expect(page.getByRole("alert")).toContainText("Read the thread again.");
+  await expect(wish(page)).toHaveValue("");
+});

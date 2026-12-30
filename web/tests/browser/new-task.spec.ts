@@ -1,6 +1,6 @@
 // Guards tap, data: one tap makes a project, its Lead and its task once
 import type { Page } from "@playwright/test";
-import { addProject, asBefore, audit, expect, pickProject, projectChoice, takes, tapRow, test, type Orchard } from "./orchard.ts";
+import { addProject, asBefore, audit, expect, pickProject, projectChoice, takes, tapRow, SEND, test, type Orchard } from "./orchard.ts";
 
 // A new project begins with the words for its first task. One tap makes its folder, its Lead and the message, or nothing.
 
@@ -324,4 +324,30 @@ test("a task about an artifact begins in the field, below what stands there alre
   await expect(page).toHaveURL(/#\/projects\/prj-orchard\/new$/);
   await expect(wish(page)).toHaveValue(/^Ring only by day\n\nAbout “[^]+”, https:\/\/[^]+:\n$/);
   expect(orchard.sent()).toEqual([]);
+});
+
+test("context stays visible and goes once when choosing another project", async ({ page, orchard }) => {
+  await orchard.open("new");
+  await wish(page).fill("Build a clock.");
+  await page.getByText("More details", { exact: true }).click();
+  await page.getByLabel("Context for the Lead").fill("Keep the bell.");
+  await pickProject(page, "Engineering pack");
+  const all = "Build a clock.\n\nKeep the bell.";
+  await expect(wish(page)).toHaveValue(all);
+  await addProject(page);
+  await pickProject(page, "Engineering pack");
+  await expect(wish(page)).toHaveValue(all);
+  await page.getByRole("button", { name: SEND }).click();
+  await expect.poll(() => orchard.sent().map(({ body }) => body.text)).toEqual([all]);
+});
+
+test("creating a project alone keeps the model for the unsent task", async ({ page, orchard }) => {
+  await orchard.open("new");
+  await begins(page);
+  await page.getByRole("button", { name: "Create project", exact: true }).click();
+  await expect(projectChoice(page)).toHaveAccessibleName("Project: Recipe box");
+  await expect(wish(page)).toHaveValue("Build me a recipe box");
+  expect(taps(orchard)).toEqual([]);
+  await page.getByRole("button", { name: SEND }).click();
+  await expect.poll(() => taps(orchard)).toEqual([expect.objectContaining({ accountId: "acc-codex", text: "Build me a recipe box" })]);
 });

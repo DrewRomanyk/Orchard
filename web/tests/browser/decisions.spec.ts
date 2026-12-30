@@ -2290,3 +2290,26 @@ test("a state that the page does not know shows no button for a decision, and sa
   await expect(accept).toBeVisible();
   expect(orchard.sent()).toEqual([]);
 });
+
+test("a repository confirmation does not cross a gap in the preview", async ({ page, orchard }) => {
+  const folder = "/work/linked";
+  orchard.mock.elsewhere.set(folder, "/work/one/.git");
+  await orchard.open("projects/new");
+  await useRepository(page);
+  await page.getByLabel("Name", { exact: true }).fill("Linked");
+  await page.getByLabel("Repository folder").fill(folder);
+  await page.getByRole("checkbox", { name: /Connect the repository at .*one/ }).check();
+  const add = page.getByRole("button", { name: "Add project" });
+  await expect(add).toBeEnabled();
+  await page.route("**/api/repository?*", (route) => route.fulfill({ status: 422, json: { error: "invalid", message: "Folder unavailable." } }));
+  orchard.mock.changed();
+  await expect(page.getByRole("alert")).toContainText("Folder unavailable.");
+  await page.unroute("**/api/repository?*");
+  orchard.mock.elsewhere.set(folder, "/work/two/.git");
+  orchard.mock.changed();
+  const other = page.getByRole("checkbox", { name: /Connect the repository at .*two/ });
+  await expect(other).not.toBeChecked();
+  await expect(add).toBeDisabled();
+  await other.check();
+  await expect(add).toBeEnabled();
+});
