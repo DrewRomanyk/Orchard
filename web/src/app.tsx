@@ -6,7 +6,7 @@ import { Ended, Notices } from "./frame/Notices.tsx";
 import { Search, useCommandKey } from "./frame/Search.tsx";
 import { useWalk } from "./frame/lines.ts";
 import { newTaskIn, Rail, Sidebar, useFolds, useWork, type Here } from "./frame/Sidebar.tsx";
-import { SidePanel, usePanelFocus, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
+import { Body, SidePanel, usePanelFocus, type Panel } from "./frame/SidePanel.tsx";
 import { TopBar, Where } from "./frame/TopBar.tsx";
 import { Walk } from "./frame/Walk.tsx";
 import { wayComes, whereIs } from "./frame/where.ts";
@@ -46,7 +46,7 @@ function Gate({ pages }: { pages: ReactNode }) {
 }
 
 /** What stands around every page. `panel` is open at its right, or in its place where there is no room. */
-export function Shell({ panel, children }: { panel: Panel | undefined; children: ReactNode }) {
+export function Shell({ panel, room, children }: { panel: Panel | undefined; room: boolean; children: ReactNode }) {
   const [said, setSaid] = useState({ text: "", n: 0 });
   const voice = useMemo<Voice>(() => ({ say: (text) => setSaid((last) => ({ text, n: last.n + 1 })), troubles: new Troubles() }), []);
   const { hash, path } = usePlace();
@@ -65,7 +65,6 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
   useEffect(() => setSearching(false), [hash]);
   useCommandKey("k", search);
   useNewTaskKey(target, place);
-  const room = useRoomForPanel();
   const { sidebar, text } = useSettings();
   // The browser measures the window without the larger text, which needs more of it.
   const usual = !useWide(text === "large" ? "(min-width: 101.25rem)" : "(min-width: 90rem)");
@@ -112,6 +111,7 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
           <main id="main" tabIndex={-1} className="flex grow flex-col *:shrink-0">{children}</main>
         </div>
         {panel && room && <SidePanel panel={panel} walk={walk} above={full && <><Offline /><Old /></>} />}
+        {panel && <Body panel={panel} room={room} />}
       </div></MenuArea>
       <Search open={searching} setOpen={setSearching} work={work} target={target} />
       <JustArchived />

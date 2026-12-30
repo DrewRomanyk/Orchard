@@ -2,19 +2,19 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { EACH, isGroup, LINUX, MACS, PLACES, SINGLES, WHOLES } from "../places.mjs";
+import { ALONE, BEHIND, EACH, isGroup, LINUX, MACS, PLACES, slots, WHOLES } from "../places.mjs";
 import { TRUNK } from "../trunk.mjs";
 
 export const FLOW = ".github/workflows/whole.yml";
 const live = (runs, name) => runs.filter(one => one.path === name && one.status !== "completed");
 export function placeFor(runs, mac, requested) {
-  const whole = live(runs, FLOW), slots = Array.from({ length: WHOLES }, (_, i) => String(i + 1));
+  const whole = live(runs, FLOW), places = slots(WHOLES);
   // All Mac tries take the same slot. Two requests sent together cannot both occupy Macs.
-  if (!mac) slots.reverse();
-  const free = slots.find(slot => (!requested || requested === slot) && (!mac || slot === "1") && !whole.some(run => run.display_title.endsWith("place " + slot)));
+  if (!mac) places.reverse();
+  const free = places.find(slot => (!requested || requested === slot) && (!mac || slot === "1") && !whole.some(run => run.display_title.endsWith("place " + slot)));
   if (!free || whole.length >= WHOLES || mac && live(runs, ".github/workflows/mac.yml").length) return;
-  // All the single tries can still begin. The reservation covers a group even before its jobs appear.
-  const spare = PLACES - MACS - Math.max(1, runs.filter(isGroup).length) * LINUX - SINGLES - (whole.length + 1) * EACH;
+  // Count a group at full size even before its jobs appear.
+  const spare = PLACES - MACS - runs.filter(isGroup).length * LINUX - live(runs, ".github/workflows/try.yml").length - (whole.length + 1) * EACH;
   if (spare < 0 || live(runs, ".github/workflows/github.yml").some(run => run.event !== "merge_group")) return;
   return free;
 }
@@ -83,7 +83,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     case "joined": {
       const runs = api("actions/runs?per_page=100&exclude_pull_requests=true").workflow_runs.filter(run => String(run.id) !== GITHUB_RUN_ID);
       if (!placeFor(runs, MAC === "true", PLACE) || MAC === "true" && macBusy(api)) throw new Error("The places are taken.");
-      appendFileSync(GITHUB_OUTPUT, "parallel=" + (EACH - 1) + "\nsha=" + joined(NUMBER, HEAD, GITHUB_SHA, api) + "\n");
+      appendFileSync(GITHUB_OUTPUT, "aloneLimit=" + ALONE + "\nbehindLimit=" + BEHIND + "\nsha=" + joined(NUMBER, HEAD, GITHUB_SHA, api) + "\n");
       break;
     }
     case "copy":

@@ -47,7 +47,7 @@ pub use adapter::{
     told_to_stop, tool_log_says_why,
 };
 pub use agent_room::{AgentRoom, Needs, end_room};
-pub use attempt::Attempt;
+pub use attempt::{Attempt, is_a_try};
 pub use error::{Error, Result};
 pub use git::{
     Account, Apart, Aside, Becomes, Branch, ChangedName, Changes, Chosen, Commit, FileChange,

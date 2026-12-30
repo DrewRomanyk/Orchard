@@ -8,7 +8,8 @@ import { Tick } from "../components/choice.tsx";
 import { Outside } from "../components/icons.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { seen } from "../text/inert.ts";
-import { Doc, Inert, OneName, Prose } from "../text/Text.tsx";
+import { useColors } from "../text/colors.ts";
+import { ChangedLine, Doc, Inert, OneName, Prose } from "../text/Text.tsx";
 import { useCopy } from "../ui/copy.ts";
 import { Field, Wait } from "../ui/parts.tsx";
 import { useDraft, useRead } from "../ui/use.ts";
@@ -60,7 +61,7 @@ export function FindingCard({ finding, changes, action, body }: {
         </div>
         {action && <div className="shrink-0">{action}</div>}
       </div>
-      {snippet && <CodeSnippet lines={snippet} />}
+      {snippet && <CodeSnippet lines={snippet} path={place!.file} />}
       <div className="grid gap-1.5 px-3 py-2.5 text-base">
         {body ?? (
           <>
@@ -73,16 +74,20 @@ export function FindingCard({ finding, changes, action, body }: {
   );
 }
 
-function CodeSnippet({ lines }: { lines: SnippetLine[] }) {
+const SIGNS = { add: "+", del: "-", ctx: " " };
+
+function CodeSnippet({ lines, path }: { lines: SnippetLine[]; path: string }) {
+  const signed = lines.map((line) => SIGNS[line.kind] + line.text);
+  const { box, parts } = useColors(path, signed.join("\n"));
   return (
-    <div className="overflow-x-auto border-b border-border py-1 font-mono text-xs leading-5" aria-label="Code context">
+    <div ref={box} className="overflow-x-auto border-b border-border py-1 font-mono text-xs leading-5" aria-label="Code context">
       {lines.map((line, i) => (
         <div key={i} className={cn(
           "grid grid-cols-[2.75rem_minmax(0,1fr)] px-2",
           line.target ? "bg-accent font-semibold" : line.kind === "add" ? "bg-done-soft" : line.kind === "del" ? "bg-destructive-soft" : undefined,
         )}>
           <span className="select-none pr-2 text-right text-muted-foreground">{line.newNum ?? line.oldNum ?? ""}</span>
-          <span className="whitespace-pre"><Inert text={`${line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "}${line.text}`} /></span>
+          <span className="whitespace-pre"><ChangedLine text={signed[i]!} parts={parts[i]} /></span>
         </div>
       ))}
     </div>
