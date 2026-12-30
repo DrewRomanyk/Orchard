@@ -2212,13 +2212,14 @@ async fn what_orchard_looks_at_itself_is_no_news_for_the_owner() -> Result<()> {
     menu.look_at_place().await?;
     assert_eq!(many(&menu).await?, before, "the change is there");
     // The same arrival can instead be the event that wakes a wait.
-    let wake = "UPDATE link_news SET wakes=? WHERE seq IN
-        (SELECT seq FROM artifact_news WHERE event='change.arrived')";
+    let wake = "UPDATE link_news SET wakes=? WHERE seq=
+        (SELECT max(seq) FROM artifact_news WHERE event='change.arrived')";
     for wakes in [true, false] {
-        sqlx::query(wake)
+        let changed = sqlx::query(wake)
             .bind(wakes)
             .execute(&menu.desk.raw)
             .await?;
+        assert_eq!(changed.rows_affected(), 1);
         assert_eq!(many(&menu).await?, before + i64::from(wakes));
     }
     menu.runs = Contains::No;
