@@ -183,7 +183,9 @@ export function queueResult({ plan, told, commit, base, seconds }) {
 
 const { SHA: commit, RUNNER_TEMP: temporary = "", GITHUB_REPOSITORY: repository } = process.env;
 const TOLD = path(temporary, "told"), PLAN = path(TOLD, "plan.json"), PACKED = path(temporary, "built", "built.tar.zst"), BUILT = path(root, "target/check/built.json");
-const event = () => JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+// A whole try plays the same steps on the test merge. It has its own read-only report.
+const event = () => process.env.GITHUB_EVENT_NAME === "workflow_dispatch" && process.env.BASE
+  ? { merge_group: { base_sha: process.env.BASE } } : JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
 /** What checks.mjs chooses on the own computers too. */
 const chosen = () => choose(event());
 /** What check.mjs gets. No test may have the job's token, nor words such as CI, which change what tools do. check.mjs needs to know that GitHub throws the computer away, and hands that on to nobody. */

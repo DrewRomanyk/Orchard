@@ -1265,7 +1265,29 @@ test("queue records the first twenty passes for the keeper and stops at an open 
 });
 
 const queueRule = { type: "merge_queue" }, requiredGate = { type: "required_status_checks", parameters: { required_status_checks: [{ context: "Orchard queue", integration_id: 15368 }] } };
+const publishMerge = commit => git("push", "--quiet", "origin", commit + ":refs/pull/1/merge");
+
+test("queue notices a stale test merge before adding the label or asking for auto-merge", () => {
+  const head = pull(), old = groupOf(head);
+  change(now => now.rules = [queueRule, requiredGate]);
+  refuses(/no test merge/, "queue", "1");
+  publishMerge(old.head_sha);
+  trunk({ ".github/workflows/queue.yml": "name: New queue\n" });
+  refuses(/lacks the workflows.*Update the branch/, "queue", "1");
+  assert.equal(hub().auto, undefined);
+  assert.equal(hub().edited, undefined);
+  git("push", "--quiet", "origin", ":refs/pull/1/merge");
+  publishMerge(groupOf(head).head_sha);
+  trunk({ ".github/workflows/github.yml": "name: New checks\n" });
+  refuses(/lacks the workflows/, "queue", "1");
+  assert.equal(hub().edited, undefined);
+  git("push", "--quiet", "origin", ":refs/pull/1/merge");
+  publishMerge(groupOf(head).head_sha);
+  works("queue", "1");
+});
+
 test("queue refuses auto-merge before both rules and pins it to a reviewed head", () => {
+  trunk({ ".github/workflows/queue.yml": "name: Queue\n" });
   const head = pull();
   for (const rules of [[], [queueRule], [requiredGate]]) {
     change(now => now.rules = rules);
@@ -1273,6 +1295,7 @@ test("queue refuses auto-merge before both rules and pins it to a reviewed head"
   }
   assert.equal(hub().auto, undefined);
   change(now => now.rules = [queueRule, requiredGate]);
+  publishMerge(groupOf(head).head_sha);
   works("queue", "1");
   assert.deepEqual(hub().auto, ["pr", "merge", "1", "--auto", "--match-head-commit", head]);
   refuses(/Use queue 1/);
@@ -1303,6 +1326,7 @@ test("queue evidence on the commit that landed proves the Mac's part only with b
 });
 
 test("queue repairs require a writer's explanation for this exact reviewed head and every red commit", () => {
+  trunk({ ".github/workflows/queue.yml": "name: Queue\n" });
   change(now => now.rules = [queueRule, requiredGate]);
   const before = git("rev-parse", "origin/trunk"), red = trunk({ "bad.txt": "bad\n" });
   says(red, "failure", "Red, and real: Web", { minutes: 90, context: "Linux at GitHub" });
@@ -1313,6 +1337,7 @@ test("queue repairs require a writer's explanation for this exact reviewed head 
   const head = pull(undefined, { onto: red }), group = groupOf(head), admission = { number: 1, head: { sha: head } };
   for (const args of [["--repairs", " "], ["--force", "Fix"], ["--repairs", "Fix", "more"]]) refuses(/Name one/, "queue", "1", ...args);
   assert.equal(hub().auto, undefined);
+  publishMerge(group.head_sha);
   works("queue", "1", "--repairs", "Restore the missing page.");
   const [body] = hub().said;
   assert.equal(body, `Answer: ${head} repairs trunk at ${red}. Restore the missing page.`);

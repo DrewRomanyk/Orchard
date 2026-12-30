@@ -8,6 +8,9 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { FLOW, joined, macBusy, placeFor, request, summary } from "./github/whole.mjs";
+import { available, issue } from "./nightly.mjs";
+import { EACH, MACS, WHOLES } from "./places.mjs";
 import { askerOf } from "./github/asks.mjs";
 import { commandsOf, endOf, freePlace, LIMIT, makesRoom, MOST, MOST_MACS, OF_A_CHECK, OF_A_MACS_PART, ofMacs, readWhat, sayEnd, sayWaits, unmetOf, wants } from "./try.mjs";
 
@@ -242,7 +245,11 @@ function gitHub(file) {
   if (bad) { put(); console.error(`gh: ${bad === "/logs" ? "Not Found (HTTP 404)" : bad.endsWith("/jobs") ? "API rate limit exceeded (HTTP 403)" : "Bad Gateway (HTTP 502)"}`); process.exit(1); }
   const run = id => hub.runs.find(one => one.id === Number(id));
   const [, id, what] = /\/actions\/runs\/(\d+)(?:\/(\w+))?/.exec(path) ?? [];
-  if (/\/git\/commits\//.test(path)) { if (hub.isUnknown) { console.error("gh: Not Found (HTTP 404)"); process.exitCode = 1; } }
+  if (path.includes("/pulls/")) said.push(hub.pull);
+  else if (path.includes("/collaborators/")) said.push({ permission: hub.permission ?? "write" });
+  else if (path.includes("/rules/")) said.push([{ type: "merge_queue" }]);
+  else if (path.includes("/queue.yml/runs")) said.push({ workflow_runs: hub.runs.filter(one => one.event === "merge_group") });
+  else if (/\/git\/commits\//.test(path)) { if (hub.isUnknown) { console.error("gh: Not Found (HTTP 404)"); process.exitCode = 1; } }
   else if (/dispatches$/.test(path)) {
     const place = args.find(one => one.startsWith("inputs[place]=")).at(-1), id = 100 + hub.runs.length;
     hub.runs.push({ id, status: "in_progress", path: ".github/workflows/try.yml", display_title: `Try, which is no check, in place ${place}`, repository: { full_name: "a/b" }, ...hub.next.shift() });
@@ -607,4 +614,158 @@ test("nothing is started for a wrong name, a file that is not there or a commit 
     assert.match(said, words);
     assert(!asked.some(one => one.includes("dispatches")));
   }
+});
+
+const pull = { state: "open", user: { login: "author" }, head: { repo: { id: 1 }, sha: SHA }, base: { repo: { id: 1 }, ref: "main" } };
+test("a whole try uses the exact clean tree of this head and main, in this order", () => {
+  const base = git("rev-parse", "HEAD");
+  writeFileSync(join(repo, "journeys/a.rs"), "a change");
+  git("commit", "-qam", "Change");
+  const head = git("rev-parse", "HEAD");
+  const get = path => path === "pulls/12" ? { ...pull, head: { ...pull.head, sha: head } } : path === "commits/main" ? { sha: base }
+    : path === "rules/branches/main" ? [{ type: "merge_queue" }] : { permission: "write" };
+  const right = joined("12", head, base, get, repo);
+  assert.equal(git("show", "-s", "--format=%T %P", right), [git("merge-tree", "--write-tree", base, head), base, head].join(" "));
+  const copy = sha => spawnSync(process.execPath, ["scripts/github/whole.mjs", "copy"], { cwd: repo, env: { ...process.env, GITHUB_SHA: base, HEAD: head, SHA: sha } });
+  assert.equal(copy(right).status, 0);
+  assert.equal(copy(head).status, 1);
+  assert.throws(() => joined("12", SHA, base, get, repo), /moved/);
+  assert.throws(() => joined("12", head, SHA, get, repo), /moved/);
+  assert.throws(() => request("12", path => path.startsWith("rules/") ? [] : get(path)), /queue is off/);
+});
+
+test("a whole try never starts on a fork, a closed or conflicting change, another base or without write access", async () => {
+  for (const other of [{ head: { ...pull.head, repo: { id: 2 } } }, { head: { repo: null } }, { state: "closed" }, { base: { ...pull.base, ref: "next" } }, { mergeable: false }])
+    assert.throws(() => request("12", path => path === "pulls/12" ? { ...pull, ...other } : { permission: "write" }), /open pull|conflicts/);
+  for (const args of [["--mac"], ["--whole", "-1"], ["--whole", "12", "journeys/a.rs"], ["--whole", "12", "--times", "2"], ["--whole", "12"]]) {
+    const { code, asked } = await tries({ pull, permission: "read" }, ...args);
+    assert.equal(code, 2);
+    assert(!asked.some(line => line.includes("dispatches")));
+  }
+});
+
+test("a whole try reserves room for the queue and yields every Mac, including on a second attempt", () => {
+  const runs = ["1", "2"].map(slot => ({ path: FLOW, display_title: "Whole try of 12 in place " + slot }));
+  assert.equal(placeFor(runs, false), undefined);
+  assert.equal(placeFor(runs.slice(0, 1), false), "2");
+  assert.equal(placeFor(runs.slice(0, 1), true), undefined);
+  assert.equal(placeFor(runs.slice(1), true), "1");
+  assert.equal(placeFor([], true, "2"), undefined);
+  assert.equal(placeFor([], false, "3"), undefined);
+  assert.equal(placeFor([{ path: ".github/workflows/github.yml", event: "push" }], false), undefined);
+  assert.equal(placeFor([{ path: ".github/workflows/mac.yml" }], true), undefined);
+  for (const name of ["Group on Mac / others", "Group on Mac again / rust:1/3", "Group on Mac"]) {
+    const busy = (status, job = name) => macBusy(path => path.includes("/jobs") ? { jobs: [{ name: job, status }] } : { workflow_runs: [{ id: 1 }] });
+    assert(busy("queued") && busy("in_progress"));
+    assert(!busy("completed") && !busy("queued", "Group on Linux / others"));
+  }
+});
+
+test("a whole try starts once, reports the joined commit and failure, and writes no result for a merge", async () => {
+  const next = [{ ...DONE, conclusion: "failure", html_url: "run", jobs: [{ name: "Whole report", id: 9, conclusion: "failure" }] }];
+  const report = summary({ state: "failure", title: "Failed: journeys/a.rs x" }, { state: "success", says: "Mac passed" });
+  const log = "2026-12-29T00:00:00Z WHOLE " + JSON.stringify({ ...report, commit: SHA }) + "\n";
+  const args = ["--whole", "12", "--mac"];
+  const { code, asked, said } = await tries({ pull, next, log }, ...args);
+  assert.equal(code, 1, said);
+  assert.match(said, /no merge[^]*Joined commit a{40}\nFailed: journeys\/a.rs x\nMac passed/);
+  const posts = asked.filter(line => line.includes("POST"));
+  assert.equal(posts.length, 1);
+  assert.match(posts[0], /whole.yml\/dispatches .*ref=main .*inputs\[number\]=12 .*inputs\[head\]=a{40} .*inputs\[place\]=1 .*inputs\[mac\]=true/);
+  assert.doesNotMatch(asked.join("\n"), /statuses|check-runs|issues/);
+  assert.equal((await tries({ pull, next }, ...args)).code, 3);
+  const lost = await tries({ pull, lost: 1 }, ...args);
+  assert.equal(lost.code, 3, lost.said);
+  assert.equal(lost.asked.filter(line => line.includes("POST")).length, 1);
+  const busy = await tries({ pull, runs: [{ id: 2, event: "merge_group", jobs: [{ name: "Group on Mac / lint", status: "queued" }] }] }, ...args);
+  assert.equal(busy.code, 3);
+  assert(!busy.asked.some(line => line.includes("POST")));
+  assert.equal(summary({ state: "success", title: "Linux" }).code, 0);
+  assert.equal(summary({ state: "success" }, { state: "error" }).code, 3);
+  assert.equal(summary({ state: "success" }, { state: "failure" }).code, 1);
+});
+
+test("a whole try has two places, cannot publish and only runs Macs on request", () => {
+  const file = readFileSync(join(ROOT, FLOW), "utf8");
+  assert.match(file, /^on:\n  workflow_dispatch:/m);
+  assert.doesNotMatch(file, /push:|pull_request|merge_group:|: write|secrets\.|statuses|checks:|mac\.mjs" say|parts\.mjs join/);
+  assert.match(file, /^cache-mode: none$/m);
+  assert.match(file, /^  group: whole-\$\{\{ inputs.place \}\}$/m);
+  assert.match(file, /if: github.ref == 'refs\/heads\/main' && \(inputs.place == '1' \|\| inputs.place == '2'\)/);
+  assert.equal(JSON.parse(/options: (.*)/.exec(file)[1]).length, WHOLES);
+  assert.equal(EACH, 3);
+  assert.match(file, /max-parallel: 1\n/);
+  assert.match(file, /max-parallel: \$\{\{ fromJSON\(needs.plan.outputs.parallel\) \}\}/);
+  assert.equal(/share: \[(.*)\]/.exec(file)[1].split(", ").length, MACS);
+  assert.match(file, /apples:\n    needs: plan\n    if: inputs.mac/);
+  assert.match(file, /env -u GH_TOKEN .*mac.mjs" play/);
+  assert.match(file, /while kill -0[^]*free \|\| \{ kill "\$pid"/);
+  assert.doesNotMatch(file, /refs\/pull/);
+  assert.match(file, /whole.mjs" copy\n +git checkout --quiet --detach "\$SHA"/);
+  assert.match(file, /whole.mjs joined[^]*git checkout --quiet --detach "\$SHA"/);
+  assert.match(file, /name: Whole report[^]*- \*base[^]*whole.mjs report/);
+});
+
+test("the nightly check stays inside the window, takes the heavy lock and defers to the pause file", () => {
+  for (const [hour, minute, yes] of [[4, 59, false], [5, 0, true], [6, 58, true], [6, 59, false], [7, 0, false]]) {
+    const at = new Date(2026, 1, 1, hour, minute);
+    assert.equal(available(at, false), yes);
+    assert(!available(at, true));
+  }
+  const service = readFileSync(join(ROOT, "scripts/orchard-nightly.service"), "utf8");
+  assert.match(service, /flock --nonblock .*heavy\.lock mise exec -- node scripts\/nightly.mjs/);
+  assert.match(service, /RuntimeMaxSec=1h59min\nTimeoutStopSec=45s/);
+  assert.match(readFileSync(join(ROOT, "scripts/orchard-nightly.timer"), "utf8"), /^OnCalendar=\*-\*-\* 05:00:00$/m);
+});
+
+test("the nightly issue is created once and renewed without publishing local output", () => {
+  const sent = [], gh = (...args) => { sent.push(args); return "[]"; };
+  issue(SHA, gh);
+  const [, create] = sent;
+  assert.equal(create[1], "create");
+  assert.match(create.at(-1), /a{40}/);
+  const found = { number: 7, title: create[3], body: create.at(-1) };
+  for (const state of ["OPEN", "CLOSED"]) {
+    sent.length = 0;
+    issue("b".repeat(40), (...args) => args[1] === "list" ? JSON.stringify([{ ...found, state }]) : gh(...args));
+    assert.deepEqual(sent.map(args => args[1]), state === "OPEN" ? ["edit"] : ["reopen", "edit"]);
+    assert.match(sent.at(-1).at(-1), /b{40}/);
+  }
+  assert.throws(() => issue("not a commit", gh));
+});
+
+test("the nightly check fetches main, cleans its private copy and reports only a completed failure", () => {
+  const signal = join(root, "stop"), calls = join(root, "calls");
+  const atFive = "data:text/javascript,globalThis.Date = class extends Date { getHours() { return 5 } }";
+  const run = () => spawnSync(process.execPath, ["--import", atFive, "scripts/nightly.mjs"], { cwd: repo, encoding: "utf8", timeout: 15_000,
+    env: { ...process.env, PATH: join(root, "bin") + delimiter + process.env.PATH, STATE_DIRECTORY: root, ORCHARD_PAUSE_FILE: signal } });
+  git("branch", "-M", "control");
+  git("branch", "main");
+  git("remote", "add", "origin", repo);
+  program("gh", `#!/bin/sh
+echo "$@" >> "${calls}"
+echo '[]'
+`);
+  const lane = (text) => {
+    git("switch", "-q", "main");
+    writeFileSync(join(repo, "scripts/lane.mjs"), text);
+    git("commit", "-qam", "Play the lane");
+    // Only the temporary checkout gets the stand-in.
+    git("switch", "-q", "control");
+  };
+  lane('console.log("private output"); process.exit(1)');
+  const red = run();
+  assert.equal(red.status, 1, red.stderr);
+  assert.match(red.stdout, /failure/);
+  const sent = readFileSync(calls, "utf8");
+  assert.match(sent, /issue create/);
+  assert.doesNotMatch(sent, /private output/);
+  assert.equal(git("worktree", "list", "--porcelain").split("worktree ").length, 2);
+  lane(`import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(signal)}, ""); setInterval(() => {}, 1000);`);
+  const cut = run();
+  assert.equal(cut.status, 0, cut.stderr);
+  assert.equal(readFileSync(calls, "utf8"), sent);
+  git("remote", "remove", "origin");
+  const paused = run();
+  assert.equal(paused.status, 0, paused.stderr);
 });

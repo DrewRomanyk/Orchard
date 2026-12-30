@@ -339,21 +339,21 @@ test("the only actions are GitHub's own, each by its full commit, and nothing is
 });
 
 /** Runs one command of parts.mjs as a job does, with a played `gh`, and says what that was asked. */
-function asJob(command, { event, told = [], previous, its = plan, here = new URL(".", import.meta.url), programs = {} }) {
+function asJob(command, { event, mac = false, told = [], previous, its = plan, here = new URL(".", import.meta.url), programs = {} }) {
   const folder = mkdtempSync(path(tmpdir(), "parts-")), at = name => path(folder, name), read = name => existsSync(at(name)) ? readFileSync(at(name), "utf8") : "";
   try {
     mkdirSync(at("told"));
     writeFileSync(at("gh"), `#!/bin/sh\nprintf '%s\\n' "$@" >> "${at("asked")}"\n`, { mode: 0o755 });
     for (const [name, text] of Object.entries(programs)) writeFileSync(at(name), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
     writeFileSync(at("event.json"), JSON.stringify(event));
-    if (command === "join" && its) writeFileSync(at("told/plan.json"), JSON.stringify({ ...its, began: Date.now() }));
+    if (["join", "report"].includes(command) && its) writeFileSync(at("told/plan.json"), JSON.stringify({ ...its, began: Date.now() }));
     if (previous) {
       mkdirSync(at("previous"));
       previous.forEach((one, number) => writeFileSync(at(`previous/${number}.json`), JSON.stringify(one)));
     }
     told.forEach((one, number) => writeFileSync(at(`told/${number}.json`), JSON.stringify(one)));
-    const { status, stdout, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL("parts.mjs", here)), command], { encoding: "utf8", env: { PATH: `${folder}:/usr/bin:/bin`, HOME: folder, SHA,
-      RUNNER_TEMP: folder, GITHUB_REPOSITORY: "a/b", GITHUB_EVENT_PATH: at("event.json"), GITHUB_OUTPUT: at("output"), GITHUB_STEP_SUMMARY: at("summary"), GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1" } });
+    const { status, stdout, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL(command === "report" ? "whole.mjs" : "parts.mjs", here)), command], { encoding: "utf8", env: { PATH: `${folder}:/usr/bin:/bin`, HOME: folder, SHA,
+      ...(command === "report" && { BASE: OLD, MAC: String(mac), COMMIT: SHA }), RUNNER_TEMP: folder, GITHUB_REPOSITORY: "a/b", GITHUB_EVENT_PATH: at("event.json"), GITHUB_OUTPUT: at("output"), GITHUB_STEP_SUMMARY: at("summary"), GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1" } });
     return { status, said: stdout + stderr, asked: read("asked").split("\n"), output: read("output"), summary: read("summary") };
   } finally {
     rmSync(folder, { recursive: true });
@@ -839,6 +839,9 @@ test("another copy never counts for a missing one, within a step or across parts
     assert.match(check()[0], /twice/);
     for (const step of reports.map(report => report.steps[0])) step.share.all = TESTS;
     const ran = reports[0].steps[0].share.ran;
+    reports[0].steps[0].share.late.push(ran[0]);
+    assert.match(check()[0], /how often/);
+    reports[0].steps[0].share.late.pop();
     ran.push("foreign");
     assert.match(check()[0], /outside the list/);
     ran.pop();
@@ -872,4 +875,25 @@ test("each demo gets a different computer before the other tests fill them", () 
   const items = ["large", "demo1", "demo2", "tiny"];
   const by = { keyOf: one => one, secondsOf: one => one === "large" ? 100 : 1, alone: one => one.startsWith("demo") };
   for (const at of [1, 2]) assert.deepEqual(share(items, { at, of: 2 }, by).filter(by.alone), ["demo" + at]);
+});
+
+test("a whole try reads only its own reports and asks GitHub for nothing, even on failure", () => {
+  const all = good().map(one => ({ ...one, what: "the whole", failures: [], unnamed: [] }));
+  const report = (told, mac = false) => {
+    const { status, said, asked, output } = asJob("report", { event: {}, told, mac });
+    assert.deepEqual([asked, output], [[""], ""]);
+    assert.match(said, /^WHOLE /);
+    const end = JSON.parse(said.slice(6));
+    assert.equal(end.commit, SHA);
+    assert.equal(end.code, status);
+    return end;
+  };
+  assert.equal(report(all).code, 0);
+  assert.equal(report(all, true).code, 3, "the Mac is missing");
+  assert.equal(report(all.slice(1)).code, 3);
+  stepOf(all, "rust:1/3", RUST).is = "FAIL";
+  all.find(one => one.part === "rust:1/3").failures.push(failed("a_guard", { is: "real" }));
+  const red = report(all);
+  assert.equal(red.code, 1);
+  assert.match(red.lines[0], /a_guard/);
 });
