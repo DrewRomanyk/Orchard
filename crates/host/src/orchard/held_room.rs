@@ -189,6 +189,7 @@ impl Orchard {
                         | Event::Conversation(_)
                         | Event::AsksFor(_)
                         | Event::Heard(_)
+                        | Event::Steered(_)
                         | Event::Shortened => {}
                     }
                 }

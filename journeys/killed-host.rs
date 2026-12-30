@@ -1259,6 +1259,59 @@ fn a_project_with_edits_that_could_not_be_kept_is_not_deleted() {
     assert_eq!(folders_of(&place, &project), Vec::<PathBuf>::new());
 }
 
+/// The worker fails to keep its edits and leaves the live list between the folder check and deletion.
+#[test]
+fn a_run_that_leaves_during_deletion_does_not_hide_a_failed_save() {
+    let place = Place::new();
+    place.script("implement", "write quiet.txt Hush.\nhang\n");
+    let (at, hold) = Hold::at(&place, "run stopped|deletion checked edits|run released");
+    let fail = place.path("fail");
+    let failing = format!("edits kept={}", fail.display());
+    let program = PathBuf::from(env!("CARGO_BIN_EXE_orchard"));
+    let host = Orchard::start_with(
+        &program,
+        &place,
+        &[("ORCHARD_HOLD_AT", &at), ("ORCHARD_FAIL_AT", &failing)],
+    );
+    let project = host.add_project_with(&place, &json!([]));
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, "Implement");
+    until("its edit", || !folders_of(&place, "quiet.txt").is_empty());
+    fs::write(&fail, "").unwrap();
+    hold.on();
+    let archived = archive(&host, &project);
+    hold.until_there();
+    let waiting = || {
+        fs::read_dir(place.path("hold.here"))
+            .unwrap()
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+    let worker = waiting()[0].path();
+    let path = format!("/api/projects/{project}/delete");
+    let (status, why) = std::thread::scope(|scope| {
+        hold.on();
+        let tap = scope.spawn(|| host.refused(&path, &deleting(&archived)));
+        until("deletion left the edits to the worker", || {
+            waiting().len() == 2
+        });
+        hold.on();
+        fs::remove_file(worker).unwrap();
+        until("the worker left", || waiting().len() == 2);
+        assert!(!fail.exists());
+        hold.go_on();
+        tap.join().unwrap()
+    });
+    assert_eq!(status, 503, "{why}");
+    assert!(why.contains("is still stopping"), "{why}");
+    fs::write(&fail, "").unwrap();
+    let (status, why) = delete(&host, &archived).unwrap();
+    assert_eq!(status, 422, "{why}");
+    assert!(why.contains("A test wants this to fail."), "{why}");
+    assert_eq!(delete(&host, &archived).unwrap().0, 409);
+    assert_eq!(host.get("/api/archived-projects")[0]["onlyHere"], 1);
+}
+
 /// Orchard tries it again by itself, and the owner reads why no new worker can start, but not each time.
 #[test]
 fn what_orchard_itself_cannot_finish_is_in_the_log_once() {
@@ -1982,4 +2035,112 @@ fn what_only_one_host_saw_is_named_before_it_closes() {
         phase["run"]["endedAt"].is_string()
     });
     host.stop();
+}
+
+#[test]
+fn deleting_checks_that_delivered_work_is_still_on_a_local_branch() {
+    let place = Place::new();
+    git(
+        place.repo().parent().unwrap(),
+        &["clone", "--no-local", "repo", "fresh"],
+    );
+    place.script(
+        "implement",
+        "write quiet.txt Hush.\ncall finish_phase {\"summary\": \"Quiet\", \"gaps\": []}\nfinish\n",
+    );
+    let host = Orchard::start(&place);
+    let project = host.add_project_with(&place, &json!([]));
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, "Implement");
+    host.until_status(&task, "Implement", "result");
+    host.accept(&task, "Implement", false);
+    let view = host.until(&task, "Implement", |p| {
+        p["delivery"]["state"] == "delivered"
+    });
+    let branch = text(&phase(&view, "Implement")["branch"]);
+    assert_eq!(
+        place.git(&["show", &format!("{branch}:quiet.txt")]),
+        "Hush."
+    );
+    let shown = archive(&host, &project);
+    assert_eq!(shown["onlyHere"], 0);
+    place.git(&["branch", "-m", branch, "renamed"]);
+    let read = || host.get("/api/archived-projects")[0].clone();
+    assert_eq!(read()["onlyHere"], 0);
+
+    fs::rename(place.repo(), place.path("away")).unwrap();
+    let missing = read();
+    assert_eq!(missing["onlyHere"], 1);
+    fs::rename(place.path("away"), place.repo()).unwrap();
+    assert_eq!(delete(&host, &missing).unwrap().0, 409);
+    assert_eq!(read()["onlyHere"], 0);
+
+    fs::remove_dir_all(place.repo()).unwrap();
+    fs::rename(place.path("fresh"), place.repo()).unwrap();
+    let now = read();
+    let stale = delete(&host, &shown).map(|(status, _)| status);
+    assert_eq!((&now["onlyHere"], stale), (&json!(1), Some(409)));
+    assert_eq!(delete(&host, &now), None);
+}
+
+#[test]
+fn looking_at_a_slow_archive_leaves_other_owner_taps_free() {
+    let place = Place::new();
+    let other = Place::new();
+    let active = Place::new();
+    let asked = place.path("asked");
+    let slow = place.path("slow");
+    place.before_git(&format!(
+        r#"case "$*" in "init --quiet --bare"*)
+            if [ -f '{}' ]; then
+                touch '{}'
+                sleep 15
+            fi;;
+        esac"#,
+        slow.display(),
+        asked.display()
+    ));
+    place.script(
+        "implement",
+        "write quiet.txt Hush.\ncall finish_phase {\"summary\": \"Quiet\", \"gaps\": []}\nfinish\n",
+    );
+    let host = Orchard::start(&place);
+    let first = host.add_project_with(&place, &json!([]));
+    let second = host.add_project_with(&other, &json!([]));
+    let third = host.add_project_with(&active, &json!([]));
+    let task = host.add_task(&first, "Quiet hours");
+    host.start_phase(&task, "Implement");
+    host.until_status(&task, "Implement", "result");
+    host.accept(&task, "Implement", false);
+    host.until(&task, "Implement", |p| {
+        p["delivery"]["state"] == "delivered"
+    });
+    assert_eq!(archive(&host, &first)["onlyHere"], 0);
+
+    let path = format!("/api/projects/{second}/archive");
+    let card = host.get(&path);
+    let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"],
+        "stops": [], "pullRequests": [], "waitedForBy": [] });
+    let pause = format!("/api/projects/{third}/pause");
+    let newest = host.get(&pause)["newest"].clone();
+    fs::write(&slow, "").unwrap();
+    std::thread::scope(|scope| {
+        let listing = scope.spawn(|| host.tap(&path, &seen));
+        until("the first project's repository is being read", || {
+            asked.exists()
+        });
+        host.tap(&pause, &json!({ "newest": newest }));
+        assert!(
+            !listing.is_finished(),
+            "the pause waited for an unrelated repository"
+        );
+        let listed = listing.join().unwrap();
+        assert_eq!(listed[1]["id"], first);
+        assert_eq!(
+            listed[1]["onlyHere"], 1,
+            "a timeout leaves the warning in place"
+        );
+    });
+    fs::remove_file(slow).unwrap();
+    assert_eq!(host.get("/api/archived-projects")[1]["onlyHere"], 0);
 }

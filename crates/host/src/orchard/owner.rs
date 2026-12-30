@@ -9,6 +9,7 @@ use std::{
     time::Instant,
 };
 
+use futures_util::{StreamExt, stream};
 use orchard_core::{
     Budget as Spending, RunFor, identity, limit::counts_the_rest, phase::Blocker, question::Refused,
 };
@@ -38,6 +39,7 @@ use super::{
     reviews, runner,
     runs::{Why, now},
     show::{self, Around, Copied},
+    steering::steers,
 };
 use crate::{
     desk::{LogPart, OwnerDesk, ShownFile},
@@ -447,6 +449,7 @@ impl Orchard {
                 .collect(),
             kept: self.kept_folders().await?,
             last_signs: self.live.last_signs(),
+            hears: self.live.all_hear(),
             products: self.products(),
             unseen: self.live.out_of_sight(),
             no_room: self.live.waiting(),
@@ -576,7 +579,14 @@ impl Orchard {
         let prepared = self.places.prepared(&view.id);
         let (unseen, running) = (self.never_seen(view), self.running_check(&view.id));
         let asked = self.asked(view);
-        show::project(view, &asked, &prepared, unseen, running)
+        let mut shown = show::project(view, &asked, &prepared, unseen, running);
+        if let (Some(lead), Some(shown)) = (&view.lead, &mut shown.lead)
+            && let Some(run) = &mut shown.run
+            && run.ending.is_none()
+        {
+            run.hears = self.live.hears(&lead.phase, run.generation);
+        }
+        shown
     }
 
     async fn rank(&self, owner: &str, of: Ranks<'_>, set: SetPriority) -> Reply<()> {
@@ -1139,7 +1149,13 @@ impl OwnerDesk for Orchard {
 
     async fn archived_projects(&self) -> Reply<Vec<ArchivedProject>> {
         let archived = self.store.archived_projects(SPACE).await?;
-        Ok(archived.into_iter().map(show::archived_project).collect())
+        let looks = stream::iter(archived).map(|one| async move {
+            let only_here = one.only_here(&self.on_branches(&one).await);
+            show::archived_project(one, only_here)
+        });
+        let mut listed: Vec<_> = looks.buffer_unordered(4).collect().await;
+        listed.sort_by_key(|one| std::cmp::Reverse(one.pause));
+        Ok(listed)
     }
 
     async fn project_tasks(&self, project: &str) -> Reply<Vec<TaskSummary>> {
@@ -1725,12 +1741,15 @@ impl OwnerDesk for Orchard {
             }
             done => did(done)?,
         };
+        if matches!(done, Did::Now(_)) {
+            self.archive_preview(project);
+        }
         self.end_cut_off(done, "archive recorded", Why::Archived)
             .await?;
         // A check notices it by itself, and starts over when the project is back.
         self.stop_trials(project);
-        self.stop_preview_of(project);
         self.changed();
+        drop(_turn);
         self.archived_projects().await
     }
 
@@ -1773,11 +1792,29 @@ impl OwnerDesk for Orchard {
         if self.uses_its_folders(project) {
             return Err(refused(No::StillRuns));
         }
-        self.keep_what_is_left(project).await?;
-        let name = delete.name.trim();
+        // A worker can fail to keep its edits and leave the live list between here and the
+        // transaction. Every phase we leave to a worker must still block this deletion.
         let ending = self.live.phases();
-        let lost = delete.only_here;
-        let done = (self.store).delete_project(tap, project, delete.pause, name, lost, &ending);
+        self.keep_what_is_left(project, &ending).await?;
+        fault::point("deletion checked edits");
+        let name = delete.name.trim();
+        let archived = self.store.archived_projects(SPACE).await?;
+        let on_branches = match archived.iter().find(|one| one.id == project) {
+            Some(one) => self.on_branches(one).await,
+            None => BTreeSet::new(),
+        };
+        let deleting = store::Deleting {
+            on_branches,
+            ending: &ending,
+        };
+        let done = (self.store).delete_project(
+            tap,
+            project,
+            delete.pause,
+            name,
+            delete.only_here,
+            deleting,
+        );
         match done.await? {
             Tapped::Refused(No::Outdated) => {
                 return Err(outdated(
@@ -1800,6 +1837,8 @@ impl OwnerDesk for Orchard {
         self.changed();
         // What cannot be removed now is tried again when Orchard starts. The project is gone anyway.
         self.remove_deleted().await;
+        drop(_alone);
+        drop(_turn);
         self.archived_projects().await
     }
 
@@ -1885,10 +1924,7 @@ impl OwnerDesk for Orchard {
     }
 
     async fn previews(&self) -> Reply<Vec<Preview>> {
-        let archived = self.store.archived_projects(SPACE).await?;
-        let mut all = self.all_previews();
-        all.retain(|one| archived.iter().all(|gone| gone.id != one.project_id));
-        Ok(all)
+        Ok(self.all_previews())
     }
 
     async fn start_preview(
@@ -2013,13 +2049,22 @@ impl OwnerDesk for Orchard {
         if interrupts && says.is_none() {
             return Err(interrupts::without_words());
         }
+        let steers = steers(write.steer, write.interrupt, write.working, says.is_some())?;
         // One that was made gets its answer, also if the project has no Lead since.
-        let interrupted = match interrupts && !self.store.was_made(tap).await? {
+        let is_new = !self.store.was_made(tap).await?;
+        let interrupted = match interrupts && is_new {
             true => Some(self.lead_phase(project).await?),
             false => None,
         };
         if let Some(phase) = &interrupted {
             self.can_interrupt(tap, phase).await?;
+        }
+        let steered = match steers && is_new {
+            true => Some(self.lead_phase(project).await?),
+            false => None,
+        };
+        if let Some(phase) = &steered {
+            self.can_steer(tap, phase, write.generation).await?;
         }
         // A Lead at work gets the message whatever its tool says now. Nothing starts.
         if !write.working && !self.store.was_made(tap).await? {
@@ -2074,7 +2119,11 @@ impl OwnerDesk for Orchard {
             self.end_interrupted(did(done.await?)?).await?;
         } else {
             let wrote = (self.store).write_to_lead(tap, project, word, shown, &base, order);
-            if let Did::Now(Some(handed)) = did(wrote.await?)? {
+            let wrote = did(wrote.await?)?;
+            if let (Some(phase), Did::Now(None)) = (&steered, &wrote) {
+                self.tell_agent(tap, phase, write.generation);
+            }
+            if let Did::Now(Some(handed)) = wrote {
                 fault::point("lead started");
                 self.launch(handed.worker, account.id, write.signed_in);
             }
@@ -2546,6 +2595,10 @@ impl OwnerDesk for Orchard {
         if interrupts {
             self.can_interrupt(tap, phase).await?;
         }
+        let steered = steers(note.steer, note.interrupt, note.working, true)?;
+        if steered {
+            self.can_steer(tap, phase, note.generation).await?;
+        }
         let _turn = self.owner_turn.lock().await;
         let task = self.task_of(phase).await?;
         let receiver = Receiver {
@@ -2567,7 +2620,9 @@ impl OwnerDesk for Orchard {
             self.end_interrupted(did(done.await?)?).await?;
         } else {
             let done = self.store.note(tap, phase, text, publication, receiver);
-            did(done.await?)?;
+            if let (true, Did::Now(_)) = (steered, did(done.await?)?) {
+                self.tell_agent(tap, phase, note.generation);
+            }
         }
         self.changed();
         self.full_task(&task).await

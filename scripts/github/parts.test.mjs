@@ -708,7 +708,7 @@ test("the queue accepts only a whole group with every guard reported and twenty 
   const less = all();
   stepOf(less, "rust:2/3", RUST).share.untried.push("sandbox a_run_stays_inside");
   assert.deepEqual(decide(less).guarded, ["data", "rights"]);
-  for (const missing of ["claude_commands a_guard", "long_answers a_long_brief", "conversations reads"]) {
+  for (const missing of ["claude_commands a_guard", "long_answers a_long_brief", "conversations reads", "words_to_codex a_word"]) {
     const skipped = all();
     stepOf(skipped, "rust:2/3", RUST).share.untried.push(missing);
     assert.equal(decide(skipped).state, "error");

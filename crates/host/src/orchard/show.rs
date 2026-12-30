@@ -61,6 +61,8 @@ pub struct Around {
     pub kept: BTreeMap<(String, i64), String>,
     /// When the tool of each worker last wrote anything, by phase and generation.
     pub last_signs: BTreeMap<(String, i64), i64>,
+    /// What the runs of now hear of the owner.
+    pub hears: BTreeMap<(String, i64), Hears>,
     /// The name that each attached plugin gives its product, by ID.
     pub products: BTreeMap<String, String>,
     /// The runs of now whose agents Orchard cannot see.
@@ -890,6 +892,9 @@ fn phase(
         last_sign: (around.last_signs.get(&(line.id.clone(), one.generation)))
             .filter(|_| one.ending.is_none())
             .map(|at| moment(*at)),
+        hears: (around.hears.get(&(line.id.clone(), one.generation)))
+            .filter(|_| one.ending.is_none())
+            .cloned(),
         ..run(one)
     });
     let base_commit = base(view, position, around);
@@ -1129,6 +1134,7 @@ pub fn run(run: &store::RunView) -> Run {
         started_at: run.started_at.clone(),
         own_logins: run.own_logins,
         last_sign: None,
+        hears: None,
         ended_at: run.ended_at.clone(),
         ending: run.ending.map(|ending| match ending {
             store::Ending::Finished => Ending::Finished,
@@ -1825,7 +1831,7 @@ pub fn archiving(now: store::Archiving, tasks: &[store::TaskLine]) -> Archiving 
     }
 }
 
-pub fn archived_project(one: store::ArchivedProject) -> ArchivedProject {
+pub fn archived_project(one: store::ArchivedProject, only_here: i64) -> ArchivedProject {
     ArchivedProject {
         id: one.id,
         name: one.name,
@@ -1835,7 +1841,7 @@ pub fn archived_project(one: store::ArchivedProject) -> ArchivedProject {
         base: one.base,
         open_tasks: one.open_tasks,
         tasks: one.tasks,
-        only_here: one.only_here,
+        only_here,
         pause: one.pause,
         at: moment(one.at),
         by: one.by,

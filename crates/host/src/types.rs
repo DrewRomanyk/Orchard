@@ -456,7 +456,7 @@ sent! {
         open_tasks: i64,
         /// All of its tasks. Deleting the project takes them along.
         tasks: i64,
-        /// Its tasks with work that is in no branch of the owner's repository. Deleting loses that.
+        /// Tasks with work Orchard could not confirm on a local branch. Deleting may lose it.
         only_here: i64,
         /// The pause that began with it. It goes on when the project is back.
         pause: i64,
@@ -1573,9 +1573,23 @@ sent! {
         closing: bool,
         /// Present if the owner interrupted it and nothing goes on because of that yet.
         interrupted: Interrupted,
+        /// Only of a run at work that Orchard looks after itself. Without it nobody can steer the agent.
+        hears: Hears,
         /// Those that the tool or a plugin named, in that order. None if a plugin named none. Absent
         /// if Orchard looked after the run itself, and the tool named none.
         models: Vec<Model>,
+    }
+
+    /// The owner steers an agent: their words are kept like all others, and Orchard tells the agent that
+    /// something waits. It then takes all that waits.
+    struct Hears {
+        ;
+        /// One sentence: why this run cannot be told while it works. Absent if it can.
+        why_not: String,
+        /// When it was told last. Whatever of the owner's was written before that and waits is on its way.
+        told_at: String,
+        /// One sentence: why that did not reach it. Then the words wait as with Queue.
+        not_told: String,
     }
 
     /// The owner's words stand among the others in any case, and the next run gets them.
@@ -2331,9 +2345,10 @@ sent! {
     /// Why the owner cannot do these with their words while an agent on this account works. The words can
     /// always wait until it has finished what it does then, and the owner can always stop it.
     struct Cannot {
-        /// The agent reads them at its next step and goes on with its work.
-        steer: String,
         ;
+        /// The agent reads them at its next step and goes on with its work. Absent if a run can do that. Then
+        /// `Run.hears` says whether the one at work does.
+        steer: String,
         /// It ends what it does and goes on with them, in the same conversation. Absent if that can be
         /// done, although the Host can still refuse it for one agent.
         interrupt: String,
@@ -3740,6 +3755,9 @@ received! {
         /// True if the worker at work ends now and goes on with this first. Refused if it cannot, and then it
         /// works on and nothing is written down.
         interrupt: Option<bool>,
+        /// True if the worker at work is told that this waits, and goes on. Refused if it cannot be told, and
+        /// then nothing is written down. Not together with `interrupt`.
+        steer: Option<bool>,
     }
 
     /// The owner changes what they wrote to an agent, or takes it back. It starts nothing. Refused from
@@ -4097,8 +4115,9 @@ received! {
         mark: Option<i64>,
         /// As in `AskLead`.
         pause: Option<i64>,
-        /// As in `Note`. Only with a text or a draft, and to a Lead at work.
+        /// Both as in `Note`. Only with a text or a draft, and to a Lead at work.
         interrupt: Option<bool>,
+        steer: Option<bool>,
     }
 
     /// The first words to the Lead of a project that had none on screen, or that the same tap makes.
@@ -4231,8 +4250,9 @@ received! {
         working: bool,
         /// `Thread.newest` on screen.
         newest: i64,
-        /// As in `Note`. Only with a text and to an agent at work.
+        /// Both as in `Note`. Only with a text and to an agent at work.
         interrupt: Option<bool>,
+        steer: Option<bool>,
     }
 
     /// The page showed the thread. It starts nothing and approves nothing.

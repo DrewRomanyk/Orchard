@@ -332,13 +332,21 @@ const enterAfter = (page: Page, brings: { sends: string } | { tap: string } | { 
   }));
 }, { brings, longer });
 
-/** Where an agent is at work, and none of them can be steered. */
+/** Where an agent is at work. None of them can be steered until `hears` says so. */
 const AT_WORK = { "a thread": "threads/h3", "the Lead": "projects/prj-orchard/lead", "a worker": "tasks/t-pays?panel=talk.t-pays.t-pays-review" };
+/** Its tool takes words while it works, and `whyNot` says why this run does not. */
+const hears = (mock: Mock, who: string, whyNot?: string) => {
+  for (const one of mock.world.accounts) one.cannot = {};
+  const run = who === "a thread" ? mock.thread("h3").run : who === "the Lead" ? mock.project("prj-orchard").lead!.run! : mock.phase("t-pays-review")[0].run!;
+  run.hears = whyNot === undefined ? {} : { whyNot };
+  mock.changed(["t-pays"], ["prj-orchard"], ["h3"]);
+};
 for (const [who, at] of Object.entries(AT_WORK)) {
   // With the first one the button looks the same, and the key would interrupt now.
-  for (const [key, sends, says, longer] of [["the longer key", "steer", "Queue", true], ["Enter", "interrupt", "Interrupt", false]] as const)
-    test(`${key} to ${who} right after another window changed what it does sends nothing`, async ({ page, orchard }) => {
+  for (const [key, sends, says, longer, steers] of [["the longer key", "steer", "Queue", true, false], ["Enter", "interrupt", "Interrupt", false, false], ["Enter", "steer", "Steer", false, true]] as const)
+    test(`${key} to ${who} right after another window changed what it does${steers ? " to Steer" : ""} sends nothing`, async ({ page, orchard }) => {
       orchard.mock.threads.start({ text: "Think long about this", accountId: "acc-codex" });
+      if (steers) hears(orchard.mock, who);
       await usually(page, "queue");
       await orchard.open(at);
       await page.locator("[data-slot=words] textarea").fill("Ring by day");
@@ -349,9 +357,28 @@ for (const [who, at] of Object.entries(AT_WORK)) {
       await heldBack(page, orchard.sent);
     });
 
-  test(`Enter to ${who} right after words that got lost can be sent in another way sends nothing`, async ({ page, orchard }) => {
+  for (const now of ["Steer", "Queue"] as const)
+    test(`Enter to ${who} right after its agent ${now === "Steer" ? "began" : "stopped"} taking words while it works sends nothing, and the next one sends as the button says`, async ({ page, orchard }) => {
+      const { mock } = orchard, whyNot = "It takes none right now.";
+      mock.threads.start({ text: "Think long about this", accountId: "acc-codex" });
+      hears(mock, who, now === "Steer" ? whyNot : undefined);
+      await orchard.open(at);
+      const field = page.locator("[data-slot=words] textarea");
+      await field.fill("Ring by day");
+      await expect(send(page)).toHaveText(now === "Steer" ? "Queue" : "Steer");
+      await rested(send(page));
+      await sendAtOnce(page, now);
+      hears(mock, who, now === "Steer" ? undefined : whyNot);
+      await heldBack(page, orchard.sent);
+      await rested(send(page));
+      await field.press("Enter");
+      await expect.poll(() => orchard.sent().map(({ body }) => [body.text, body.steer])).toEqual([["Ring by day", now === "Steer" ? true : undefined]]);
+    });
+
+  for (const usual of ["Interrupt", "Steer"] as const) test(`Enter to ${who} right after words that got lost can be sent in another way${usual === "Steer" ? ", which steers," : ""} sends nothing`, async ({ page, orchard }) => {
     orchard.mock.threads.start({ text: "Think long about this", accountId: "acc-codex" });
-    await usually(page, "interrupt");
+    if (usual === "Steer") hears(orchard.mock, who);
+    await usually(page, usual === "Steer" ? "steer" : "interrupt");
     await orchard.open(at);
     const field = page.locator("[data-slot=words] textarea"), posts = /\/(messages|notes)$/;
     await field.fill(who === "a worker" ? "Ring by da" : "Ring by day");
@@ -364,7 +391,7 @@ for (const [who, at] of Object.entries(AT_WORK)) {
     await rested(send(page));
     // A worker's field stays open, and one more letter makes it another note.
     await enterAfter(page, who === "a worker" ? { types: "Ring by day" } : { tap: "Change it" });
-    await expect(page.locator("body")).toHaveAttribute("data-does", "Interrupt");
+    await expect(page.locator("body")).toHaveAttribute("data-does", usual);
     await heldBack(page, () => orchard.sent().slice(tried));
   });
 }

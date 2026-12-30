@@ -116,7 +116,7 @@ test("an archived project is deleted only after its name is written", async ({ p
   await open.click();
   const dialog = page.getByRole("dialog", { name: `Delete ${name}?` });
   await expect(dialog).toContainText("Only a copy from before an upgrade still has them. Your repository stays as it is.");
-  await expect(dialog).toContainText("2 tasks have work that is not in your repository. That work is lost.");
+  await expect(dialog).toContainText("2 tasks have work that Orchard couldn’t verify on a local branch. Deleting this project may erase the only copy.");
   await audit(page);
   const sure = dialog.getByRole("button", { name: "Delete", exact: true });
   await dialog.getByRole("textbox").fill(name.slice(0, -1));

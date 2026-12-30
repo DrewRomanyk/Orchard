@@ -17,11 +17,15 @@ import { Time } from "./Time.tsx";
 
 // What became of the owner's words to an agent, and what the owner can still do with them. The Host says both.
 
+/** An agent is told once for all that waits then, whatever way each of them was sent. */
+const wasTold = (run: Run | undefined, written: string) => run?.hears?.toldAt !== undefined && Date.parse(written) <= Date.parse(run.hears.toldAt);
+
 /** Completes the line that says when the owner wrote it. `run` is the newest one. `over`: nobody gets it again, because the step is done. */
 export function Became({ fate, written, run, atWork, over = false }: { fate: Fate; written: string; run: Run | undefined; atWork: boolean; over?: boolean | undefined }) {
   const { state, at } = fate;
   switch (state) {
-    case "waits": return atWork || isGoingOn(run) ? "Waits in line" : run?.endedAt && run.endedAt > written ? `Not read. The agent ${howItEnded(run)}` : "Not read yet";
+    case "waits": return atWork && wasTold(run, written) ? run?.hears?.notTold === undefined ? "On its way. The agent reads it at its next step" : <><b className="font-semibold text-foreground">Not delivered.</b> <Inert text={run.hears.notTold} /> It waits in line</>
+      : atWork || isGoingOn(run) ? "Waits in line" : run?.endedAt && run.endedAt > written ? `Not read. The agent ${howItEnded(run)}` : "Not read yet";
     case "got": return <>The agent got it{at && <> at <Time at={at} /></>}</>;
     case "read": return <>Read{at && <> <Time at={at} /></>}</>;
     case "unsure": case "may_work": return <>An agent got it{at && <> at <Time at={at} /></>}. Nobody knows whether it read it{state === "may_work" && ", and it is not certain yet that it has ended"}{over ? ". This step is done" : ". Your words wait for whoever works next"}</>;
