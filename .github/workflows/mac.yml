@@ -14,6 +14,8 @@ on:
         type: string
   workflow_call:
     inputs:
+      division:
+        type: string
       round:
         required: true
         type: string
@@ -50,7 +52,8 @@ jobs:
       fail-fast: false
       matrix:
         # As SHARES in scripts/github/mac.mjs.
-        share: ["rust:1/3", "rust:2/3", "rust:3/3", others]
+        # Until the new scripts reach main, its fourth share also plays lint.
+        share: ${{ fromJSON(github.event_name == 'merge_group' && !inputs.division && '["rust:1/3","rust:2/3","rust:3/3","others"]' || '["rust:1/3","rust:2/3","rust:3/3","others","lint"]') }}
     steps:
       - name: Fetch
         env:
