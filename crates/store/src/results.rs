@@ -12,7 +12,7 @@ use crate::{
     Store,
     beforehand::add_answer,
     board::{New, settle, tick},
-    briefs::open_reviews,
+    briefs::{open_reviews, sees_reviewed},
     checks::{CheckState, required_checks},
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
@@ -132,6 +132,8 @@ pub struct Undoes<'a> {
     pub opens: Option<(&'a str, i64)>,
     /// What the owner went on without, see [`crate::LeftOut`]. It ends with this.
     pub left_out: Option<&'a str>,
+    /// The newest design, and the result of the review that they read of it. Only for a step that designs.
+    pub design: Option<(i64, Option<&'a str>)>,
 }
 
 /// What a worker claims about its last save.
@@ -522,7 +524,8 @@ impl Store {
             ("reopen", result, undoes.publication),
             (&results, &closes, &saves, undoes.opens),
             note,
-        )) + &ends(undoes.left_out);
+        )) + &ends(undoes.left_out)
+            + &(undoes.design).map_or_else(String::new, |seen| json(&("design", seen)));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap
             .earlier(&mut tx, &what, Touches::Accepted(result))
@@ -551,6 +554,19 @@ impl Store {
         .fetch_one(&mut *tx)
         .await?;
         if is_behind {
+            return Ok(Refusal::Outdated.into());
+        }
+        let designs: bool = sqlx::query_scalar("SELECT designs FROM phases WHERE space=? AND id=?")
+            .bind(space)
+            .bind(&found.phase)
+            .fetch_one(&mut *tx)
+            .await?;
+        // What the owner sends back is about what they read.
+        let same = match undoes.design {
+            Some(seen) if designs => sees_reviewed(&mut tx, space, found.task(), seen).await?,
+            seen => seen.is_none() && !designs,
+        };
+        if !same {
             return Ok(Refusal::Outdated.into());
         }
         if note.is_empty() {

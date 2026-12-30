@@ -215,6 +215,7 @@ impl Trial {
             waiting: &waiting,
             newer: None,
             joins: None,
+            design: None,
         };
         let order = Order {
             pause: self.sees(task).await?,

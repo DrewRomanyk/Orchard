@@ -511,6 +511,7 @@ async fn begins(desk: &Desk, task: &str, name: &str) -> Result<(Handed, String)>
                 waiting: &waiting,
                 newer: None,
                 joins: None,
+                design: None,
             };
             let handed = done(desk.store.resume(tap(), &phase.id, shown, order).await?);
             let from = handed.files.clone();

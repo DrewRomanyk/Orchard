@@ -1743,7 +1743,7 @@ impl TaskSummary {
         };
         now.current().is_some_and(|(_, newest)| {
             let was = |one: &DesignVersion| one.reviewed && one.publication == newest.publication;
-            newest.reviews.is_empty() && now.versions.iter().any(was)
+            !newest.reviewed && now.versions.iter().any(was)
         })
     }
 

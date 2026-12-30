@@ -482,8 +482,9 @@ pub(crate) async fn reviews(
     Ok(all)
 }
 
-/// The newest review of exactly this design, by its result.
-pub(crate) async fn review_of(
+/// The review that says the most about this design, by its result: its own, or else the newest one before
+/// it for the same brief. The page shows this one.
+pub(crate) async fn review_for(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
@@ -492,7 +493,10 @@ pub(crate) async fn review_of(
     sqlx::query_scalar(
         "SELECT r.id FROM design_reviews v
         JOIN results r ON r.space=v.space AND r.phase=v.phase AND r.generation=v.generation
-        WHERE v.space=? AND v.task=? AND v.revision=? ORDER BY v.rowid DESC LIMIT 1",
+        JOIN design_versions d ON d.space=v.space AND d.task=v.task AND d.revision=v.revision
+        JOIN design_versions n ON n.space=d.space AND n.task=d.task AND n.accepted=d.accepted
+        WHERE v.space=?1 AND v.task=?2 AND n.revision=?3 AND d.revision<=n.revision
+        ORDER BY v.revision DESC, v.rowid DESC LIMIT 1",
     )
     .bind(space)
     .bind(task)
@@ -501,29 +505,50 @@ pub(crate) async fn review_of(
     .await
 }
 
-/// The workflow of this task has a review of its design, and none is complete for the brief that this
-/// version was written for. Only the owner's own word lets an approval do without. One that repairs what
-/// a review found needs no other one, and once a design was approved nobody reviews any more.
-pub(crate) async fn needs_review(
+/// Whether this is the newest design, with this review of it, see [`review_for`].
+pub(crate) async fn sees_reviewed(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
-    revision: i64,
+    (revision, review): (i64, Option<&str>),
+) -> Result<bool> {
+    let newest: Option<i64> =
+        sqlx::query_scalar("SELECT max(revision) FROM design_versions WHERE space=? AND task=?")
+            .bind(space)
+            .bind(task)
+            .fetch_one(&mut *tx)
+            .await?;
+    let known = review_for(tx, space, task, revision).await?;
+    Ok(newest == Some(revision) && known.as_deref() == review)
+}
+
+/// The workflow of this task has a review of its design. If none is complete, see [`review_for`], only the
+/// owner's own word lets an approval do without. Once a design was approved nobody reviews any more.
+pub(crate) async fn is_reviewed_first(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
 ) -> Result<bool> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM phases WHERE space=?1 AND task=?2 AND designs=1 AND review=1)
-        AND NOT EXISTS (SELECT 1 FROM publications WHERE space=?1 AND task=?2)
-        AND NOT EXISTS (SELECT 1 FROM design_reviews v
-            JOIN results r ON r.space=v.space AND r.phase=v.phase AND r.generation=v.generation
-            JOIN design_versions d ON d.space=v.space AND d.task=v.task AND d.revision=v.revision
-            JOIN design_versions n ON n.space=d.space AND n.task=d.task AND n.accepted=d.accepted
-            WHERE v.space=?1 AND v.task=?2 AND n.revision=?3 AND d.revision<=n.revision)",
+        AND NOT EXISTS (SELECT 1 FROM publications WHERE space=?1 AND task=?2)",
     )
     .bind(space)
     .bind(task)
-    .bind(revision)
     .fetch_one(tx)
     .await
+}
+
+/// The Orchard before this one left the step of a review done, whatever was written since.
+pub(crate) async fn open_older_reviews(tx: &mut SqliteConnection) -> Result<()> {
+    let tasks: Vec<(String, String)> =
+        sqlx::query_as("SELECT DISTINCT space, task FROM design_reviews")
+            .fetch_all(&mut *tx)
+            .await?;
+    for (space, task) in tasks {
+        open_reviews(&mut *tx, &space, &task).await?;
+    }
+    Ok(())
 }
 
 /// A review is over only for the version that it read. Once there is a newer one, its step is open
@@ -580,13 +605,24 @@ async fn unknown(
     }))
 }
 
-/// Whether each of these stands with this version already, word for word.
+/// Whether exactly these stand with this version already, word for word.
 async fn has_said(
     tx: &mut SqliteConnection,
     (space, task): (&str, &str),
     revision: i64,
     answered: &[FindingAnswer],
 ) -> Result<bool> {
+    let many: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM finding_answers WHERE space=? AND task=? AND revision=?",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(revision)
+    .fetch_one(&mut *tx)
+    .await?;
+    if usize::try_from(many) != Ok(answered.len()) {
+        return Ok(false);
+    }
     for one in answered {
         let same: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM finding_answers WHERE space=? AND task=? AND revision=?

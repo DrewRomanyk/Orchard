@@ -2215,6 +2215,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("SeenRequest", json!({"id": "q", "version": 2})),
         ("SeenWorker", json!({"phaseId": "p", "generation": 3})),
         ("SeenSave", json!({"phaseId": "p", "number": 3})),
+        ("SeenDesign", json!({"revision": 3, "review": "r2"})),
         (
             "PauseProject",
             json!({"requestId": "1", "newest": 0, "stops": [{"phaseId": "p", "generation": 3}]}),
@@ -2240,19 +2241,20 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "Start",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1, "generation": 0,
             "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "pause": 1, "pace": 2,
-            "asks": {"model": "big", "effort": "high"}, "keep": true}),
+            "asks": {"model": "big", "effort": "high"}, "keep": true, "design": 3}),
         ),
         (
             "Continue",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1,
-            "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "save": 1, "setAside": "refs/x", "newerBase": "c9",
+            "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "save": 1, "setAside": "refs/x", "newerBase": "c9", "design": 3,
             "pause": 1, "pace": 2, "asks": {"model": "big", "effort": "high"}}),
         ),
         (
             "Reopen",
             json!({"requestId": "1", "resultId": "r", "publication": 1, "undoes": ["r2"],
             "closes": [{"id": "q", "version": 2}], "saves": [{"phaseId": "p", "number": 3}],
-            "opens": {"id": "i", "version": 2}, "leftOut": "l", "note": "n"}),
+            "opens": {"id": "i", "version": 2}, "leftOut": "l",
+            "design": {"revision": 3, "review": "r2"}, "note": "n"}),
         ),
         (
             "ResultDecision",

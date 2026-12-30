@@ -95,11 +95,14 @@ pub struct Order<'a> {
 
 /// The rest of what the owner saw at a first start.
 #[derive(Clone, Copy)]
-struct First<'a> {
-    base: &'a str,
-    earlier: &'a [String],
-    waiting: &'a [i64],
-    keep: bool,
+pub struct First<'a> {
+    pub base: &'a str,
+    pub earlier: &'a [String],
+    pub waiting: &'a [i64],
+    /// The project has this account and these choices from now on, unless it has some already.
+    pub keep: bool,
+    /// See [`Shown::design`].
+    pub design: Option<i64>,
 }
 
 /// What the owner saw of the last worker when they tapped Continue.
@@ -121,6 +124,8 @@ pub struct Shown<'a> {
     pub newer: Option<&'a str>,
     /// What the Host made of both. Only a tap that comes again can do without it.
     pub joins: Option<Joins<'a>>,
+    /// The version that a reviewer of the design would read. `None` for any other step.
+    pub design: Option<i64>,
 }
 
 /// The work so far and the newer commit of the base branch, which the Host joined already.
@@ -235,31 +240,13 @@ impl Store {
             earlier,
             waiting,
             keep: false,
+            design: None,
         };
         self.start_first(tap, phase, first, order).await
     }
 
-    /// The same, and the project has this account and these choices from now on, unless it has some
-    /// already.
-    pub async fn start_and_keep(
-        &self,
-        tap: Tap<'_>,
-        phase: &str,
-        base: &str,
-        earlier: &[String],
-        waiting: &[i64],
-        order: Order<'_>,
-    ) -> Result<Tapped<Handed>> {
-        let first = First {
-            base,
-            earlier,
-            waiting,
-            keep: true,
-        };
-        self.start_first(tap, phase, first, order).await
-    }
-
-    async fn start_first(
+    /// The same as [`Store::start`], with all that the owner saw.
+    pub async fn start_first(
         &self,
         tap: Tap<'_>,
         phase: &str,
@@ -279,7 +266,7 @@ impl Store {
             Some(open) if first.keep => format!("{open},\"keep\"]"),
             _ => what,
         };
-        let what = order.asks.with(what);
+        let what = order.asks.with(with_design(what, first.design));
         // RETURNING answers before the commit, so commit here. Otherwise a worker whose commit
         // failed would look real.
         let mut tx = self.write().await?;
@@ -295,6 +282,7 @@ impl Store {
             Err(refusal) => return Ok(refusal.into()),
         };
         let seen = knew
+            && sees_design(&mut tx, tap.space, phase, first.design).await?
             && sees_waiting(&mut tx, tap.space, phase, &waiting).await?
             && still_stand(&mut tx, tap.space, phase, &earlier).await?;
         if !seen {
@@ -344,7 +332,8 @@ impl Store {
             None => json(&seen),
             Some(newer) => json(&(&seen.0, &seen.1, newer)),
         };
-        let what = order.asks.with(with_pause(what, order.pause));
+        let what = with_design(with_pause(what, order.pause), shown.design);
+        let what = order.asks.with(what);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Phase(phase)).await? {
             return Ok(earlier.into());
@@ -370,6 +359,7 @@ impl Store {
         let current = facts.save == shown.save
             && facts.started_from.as_deref() == Some(shown.base)
             && aside.flatten().as_deref() == shown.set_aside
+            && sees_design(&mut tx, tap.space, phase, shown.design).await?
             && sees_waiting(&mut tx, tap.space, phase, &waiting).await?
             && still_stand(&mut tx, tap.space, phase, &earlier).await?
             && knew_the_pause(&mut tx, tap.space, phase, order.pause).await?;
@@ -790,6 +780,32 @@ pub(crate) fn with_pause(what: String, pause: PauseShown) -> String {
         Some(open) if pause.number != 0 => format!("{open},{}]", json(&pause)),
         _ => what,
     }
+}
+
+fn with_design(what: String, design: Option<i64>) -> String {
+    match (what.strip_suffix(']'), design) {
+        (Some(open), Some(_)) => format!("{open},{}]", json(&("design", design))),
+        _ => what,
+    }
+}
+
+/// Whether this is the version that a reviewer who starts now would read. Any other step reads none.
+async fn sees_design(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+    design: Option<i64>,
+) -> Result<bool> {
+    let newest: Option<i64> = sqlx::query_scalar(
+        "SELECT max(d.revision) FROM phases p
+        JOIN design_versions d ON d.space=p.space AND d.task=p.task
+        WHERE p.space=? AND p.id=? AND p.designs=1 AND p.review=1",
+    )
+    .bind(space)
+    .bind(phase)
+    .fetch_one(tx)
+    .await?;
+    Ok(newest == design)
 }
 
 /// Whether each of these is still the accepted result of a phase before this one.

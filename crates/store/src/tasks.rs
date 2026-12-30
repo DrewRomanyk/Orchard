@@ -7,7 +7,7 @@ use crate::{
     Store, Worker,
     beforehand::{ByItself, Had, Seen, add, is_as_seen, is_as_shown, keep_agent, told},
     board::{New, settle},
-    briefs::{designs, is_a_design, is_design, needs_review, open_reviews, review_of},
+    briefs::{designs, is_a_design, is_design, is_reviewed_first, open_reviews, review_for},
     commands::{Refusal, Tap, Tapped, Touches},
     drafts::{End, end},
     events::HostEvent,
@@ -98,8 +98,7 @@ pub struct Approve<'a> {
     pub outdates: &'a [String],
     /// What the owner went on without, see [`crate::LeftOut`]. It ends with this.
     pub left_out: Option<&'a str>,
-    /// What the owner knows of a review of exactly this design. `None` if nobody reviewed this version, as
-    /// after a repair, and where no step of the workflow reviews a design.
+    /// What the owner knows of a review. `None` where no step of the workflow reviews a design.
     pub review: Option<Reviewed<'a>>,
     /// The phases that start by themselves from now on, if the owner says so with the same tap.
     pub starts: Option<ByItself<'a>>,
@@ -112,7 +111,8 @@ pub struct Approve<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reviewed<'a> {
-    /// The newest one that they saw, by its result.
+    /// The one that says the most about this version, by its result. If the design changed since, it is one of
+    /// a version before, and the owner approves this one knowing that.
     Saw(&'a str),
     /// The workflow has a review, none is complete, and the owner says that they want none.
     Without,
@@ -387,14 +387,12 @@ impl Store {
             Some(Reviewed::Saw(id)) => (Some(id), false),
             Some(Reviewed::Without) => (None, true),
         };
-        let needs = needs_review(&mut tx, space, task, shown.revision).await?;
+        let known = review_for(&mut tx, space, task, shown.revision).await?;
+        let needs = known.is_none() && is_reviewed_first(&mut tx, space, task).await?;
         if !same
             || shown.accepted != newest_yes(&mut tx, space, task).await?
             || !comes_back(&mut tx, space, task, shown.left_out).await?
-            || review_of(&mut tx, space, task, shown.revision)
-                .await?
-                .as_deref()
-                != saw
+            || known.as_deref() != saw
             // One is complete since, so the owner has something to read first.
             || without && !needs
             || !optional::fits(&mut tx, space, task, shown.optional).await?

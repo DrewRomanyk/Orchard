@@ -471,7 +471,10 @@ export type Approval = {
   outdates: Array<string>,
   /** `Task.leftOut.id`, which this ends. */
   leftOut?: string,
-  /** `review.resultId` of exactly this version in `Task.designing`, as it was on screen. */
+  /**
+   * `review.resultId` of this version in `Task.designing`, or of the newest one before it that has one for
+   * the same `accepted`. Then this one changed since, and the owner approves it all the same.
+   */
   review?: string,
   /**
    * The owner wants no review. Only with `Designing.needsReview` on screen, and without this it is
@@ -1340,6 +1343,8 @@ export type Continue = {
    * `baseCommit` is this one.
    */
   newerBase?: string,
+  /** As in `Start`. */
+  design?: number,
 };
 
 /**
@@ -4087,6 +4092,8 @@ export type Reopen = {
   opens?: SeenInitiative,
   /** `Task.leftOut.id`, which this ends. */
   leftOut?: string,
+  /** The newest design on screen. Only for a step that designs. */
+  design?: SeenDesign,
   note: string,
 };
 
@@ -4572,6 +4579,12 @@ export type SeenCheck = {
   attempt: number,
 };
 
+/** `review` is as in `Approval`. */
+export type SeenDesign = {
+  revision: number,
+  review?: string,
+};
+
 /** An initiative exactly as it was on screen. */
 export type SeenInitiative = {
   id: string,
@@ -5042,6 +5055,11 @@ export type Start = {
   asks?: Asks,
   /** As in `ByItself`. */
   keep?: boolean,
+  /**
+   * `revision` of the newest version in `Task.designing`, which this worker would read. Only for a step
+   * that reviews the design.
+   */
+  design?: number,
 };
 
 /**
@@ -6304,7 +6322,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Refusal: { error: "Problem" },
   Refused: { what: "FolderKind" },
   RenewChecks: { checks: "CheckCommand", was: "CheckCommand" },
-  Reopen: { closes: "SeenRequest", saves: "SeenSave", opens: "SeenInitiative" },
+  Reopen: { closes: "SeenRequest", saves: "SeenSave", opens: "SeenInitiative", design: "SeenDesign" },
   Repository: { checks: "CheckCommand", howToTry: "HowToTry" },
   ResultDecision: { checks: "SeenCheck", decision: "Verdict", continues: "Continues", sends: "SendsThen" },
   ResultVerdict: ["accepted", "sent_back"],

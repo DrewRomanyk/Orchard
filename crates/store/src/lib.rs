@@ -161,7 +161,8 @@ pub use wishes::{
 };
 pub use words::{AcceptedCommit, Report, Says, Taken};
 pub use workers::{
-    Asks, Batch, Handed, Joins, Order, Progress, Reach, Replaced, Saving, Shown, StartTap, Worker,
+    Asks, Batch, First, Handed, Joins, Order, Progress, Reach, Replaced, Saving, Shown, StartTap,
+    Worker,
 };
 
 use std::{
@@ -238,6 +239,9 @@ const ROOMS: i64 = 34;
 
 /// The version that brought artifacts, in the place of a design that no Host ever used.
 const ARTIFACTS: i64 = 41;
+
+/// The version whose reviews of a design open again once the design changes.
+const DESIGN_REVIEW: i64 = 74;
 
 /// The version that brought the right to open something new.
 const CREATING: i64 = 45;
@@ -850,6 +854,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
     identities::fill(&mut tx).await?;
+    if version < DESIGN_REVIEW {
+        briefs::open_older_reviews(&mut tx).await?;
+    }
     if never_said_where_undone {
         // Of several times only the last one is known. The oldest data had no phases before the schema.
         tx.execute(

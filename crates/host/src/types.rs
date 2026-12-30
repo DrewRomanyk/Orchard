@@ -3545,7 +3545,8 @@ received! {
         outdates: Vec<Id>,
         /// `Task.leftOut.id`, which this ends.
         left_out: Option<Id>,
-        /// `review.resultId` of exactly this version in `Task.designing`, as it was on screen.
+        /// `review.resultId` of this version in `Task.designing`, or of the newest one before it that has one for
+        /// the same `accepted`. Then this one changed since, and the owner approves it all the same.
         review: Option<Id>,
         /// The owner wants no review. Only with `Designing.needsReview` on screen, and without this it is
         /// refused then.
@@ -3714,6 +3715,9 @@ received! {
         asks: Option<Asks>,
         /// As in `ByItself`.
         keep: Option<bool>,
+        /// `revision` of the newest version in `Task.designing`, which this worker would read. Only for a step
+        /// that reviews the design.
+        design: Option<i64>,
     }
 
     struct Continue {
@@ -3742,6 +3746,8 @@ received! {
         /// Orchard merges it. Where files conflict, the worker gets both sides and solves that. Then
         /// `baseCommit` is this one.
         newer_base: Option<String>,
+        /// As in `Start`.
+        design: Option<i64>,
     }
 
     struct Stop { request_id: RequestId, generation: i64, }
@@ -3852,8 +3858,13 @@ received! {
         opens: Option<SeenInitiative>,
         /// `Task.leftOut.id`, which this ends.
         left_out: Option<Id>,
+        /// The newest design on screen. Only for a step that designs.
+        design: Option<SeenDesign>,
         note: String,
     }
+
+    /// `review` is as in `Approval`.
+    struct SeenDesign { revision: i64, review: Option<Id>, }
 
     /// An initiative exactly as it was on screen.
     struct SeenInitiative { id: Id, version: i64, }

@@ -204,7 +204,7 @@ fn sends_back(orchard: &Orchard, read: &Value) {
     let undoes: Vec<_> = undoes.into_iter().collect();
     let back = json!({
         "requestId": new_id(), "resultId": draft["result"]["id"], "publication": 1,
-        "undoes": undoes, "closes": [], "saves": saves,
+        "undoes": undoes, "closes": [], "saves": saves, "design": seen_design(read),
         "note": "Repair findings 1 and 2 of the review of v1.",
     });
     let path = format!("/api/phases/{}/reopen", text(&draft["id"]));
@@ -310,6 +310,9 @@ fn a_review_finds_and_the_same_agent_repairs_or_says_why_not() {
         second["resultId"]
     );
     assert_eq!(orchard.refused(&path, &blind).0, 409);
+    let mut both = approval(&task);
+    both["withoutReview"] = true.into();
+    assert_eq!(orchard.refused(&path, &both).0, 400, "it says two things");
     orchard.tap(&path, &approval(&task));
     orchard.stop();
 }

@@ -269,6 +269,7 @@ impl Screen {
             saves: &self.saves,
             opens: None,
             left_out: None,
+            design: None,
         }
     }
 }
@@ -480,6 +481,7 @@ impl Team {
             waiting: &waiting,
             newer: None,
             joins: None,
+            design: None,
         };
         let order = on("codex", publication);
         self.one.resume(tap, phase, shown, order).await
@@ -1118,6 +1120,7 @@ async fn an_approval_stops_work_and_outdates_results_and_leaves_finished_phases(
         waiting: &[],
         newer: None,
         joins: None,
+        design: None,
     };
     let old = team
         .one
@@ -1998,6 +2001,7 @@ async fn a_process_is_recorded_stopped_and_its_edits_kept_before_another_follows
         waiting: &[],
         newer: None,
         joins: None,
+        design: None,
     };
     for stale in [
         Shown {
@@ -2058,6 +2062,7 @@ async fn a_worker_with_its_own_logins_says_so_and_is_continued_all_the_same() ->
         waiting: &waiting,
         newer: None,
         joins: None,
+        design: None,
     };
     let next = team.one.resume(tap(), build, shown, on("codex", 1));
     assert_eq!(done(next.await?).after, 1);
@@ -2353,6 +2358,7 @@ async fn a_crash_during_a_tap_leaves_the_whole_change_or_none_of_it() -> Result<
                 waiting: &[],
                 newer: None,
                 joins: None,
+                design: None,
             };
             let request = format!("resume {phase}");
             let order = on("codex", 1);
@@ -5143,6 +5149,7 @@ async fn continue_names_the_commit_it_starts_from() -> Result<()> {
         waiting: &[],
         newer: None,
         joins: None,
+        design: None,
     };
     done(team.reopen(&built, "Ramps").await?);
     let next = team.resume(build).await?;
@@ -5483,6 +5490,7 @@ async fn a_start_names_every_message_the_worker_will_get() -> Result<()> {
                 waiting,
                 newer: None,
                 joins: None,
+                design: None,
             };
             assert!(save == 0 || team.phase(phase).await?.save.unwrap().commit == files);
             let order = on("codex", publication);
@@ -5529,6 +5537,7 @@ async fn a_check_result_that_arrives_late_does_not_refuse_a_continue() -> Result
         waiting: &seen,
         newer: None,
         joins: None,
+        design: None,
     };
     done(team.one.note_now(tap(), build, "Hm", 1, None).await?);
     let order = on("codex", 1);

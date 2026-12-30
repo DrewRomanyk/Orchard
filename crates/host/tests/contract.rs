@@ -1055,6 +1055,7 @@ fn the_host_reads_what_the_client_sends() {
             "SeenRequest" => reads::<SeenRequest>(name, &body, required),
             "SeenWorker" => reads::<SeenWorker>(name, &body, required),
             "SeenSave" => reads::<SeenSave>(name, &body, required),
+            "SeenDesign" => reads::<SeenDesign>(name, &body, required),
             "PauseProject" => reads::<PauseProject>(name, &body, required),
             "ArchiveProject" => reads::<ArchiveProject>(name, &body, required),
             "SeenPullRequest" => reads::<SeenPullRequest>(name, &body, required),

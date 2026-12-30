@@ -724,6 +724,7 @@ impl Visitor {
                 pace: None,
                 asks: asks.clone(),
                 keep: None,
+                design: None,
             };
             begun = self.orchard.start(&self.owner, &phase.id, start).await;
             match &begun {
@@ -759,6 +760,7 @@ impl Visitor {
             pace: None,
             asks: asks.clone(),
             newer_base: None,
+            design: None,
         };
         self.orchard.resume(&self.owner, &phase.id, resume).await?;
         Ok(())

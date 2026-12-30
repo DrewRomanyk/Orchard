@@ -1195,7 +1195,7 @@ pub fn note(task: &Value, name: &str, words: &str) -> (String, Value) {
 /// How a tap on Start would look, with everything that is on screen.
 pub fn start(task: &Value, name: &str) -> (String, Value) {
     let phase = phase(task, name);
-    let body = json!({
+    let mut body = json!({
         "accountId": STAND_IN,
         "signedIn": STAND_IN,
         "publication": yes(task, phase),
@@ -1205,6 +1205,9 @@ pub fn start(task: &Value, name: &str) -> (String, Value) {
         "earlier": phase["earlier"],
         "waiting": waiting(phase),
     });
+    if phase["designs"] == true && phase["review"] == true {
+        body["design"] = seen_design(task)["revision"].clone();
+    }
     (format!("/api/phases/{}/start", text(&phase["id"])), body)
 }
 
@@ -1250,6 +1253,22 @@ pub fn waiting(phase: &Value) -> Vec<&Value> {
     waiting.map(|message| &message["id"]).collect()
 }
 
+/// The newest design on screen, with the review that says the most about it.
+pub fn seen_design(task: &Value) -> Value {
+    let versions = task["designing"]["versions"].as_array();
+    let Some((newest, all)) = versions.and_then(|all| Some((all.last()?, all))) else {
+        return Value::Null;
+    };
+    let mut seen = json!({ "revision": newest["revision"] });
+    let mut before = all.iter().rev();
+    if let Some(one) =
+        before.find(|one| one.get("review").is_some() && one["accepted"] == newest["accepted"])
+    {
+        seen["review"] = one["review"]["resultId"].clone();
+    }
+    seen
+}
+
 /// The approval of the newest revision, with everything on screen that it ends.
 pub fn approval(task: &Value) -> Value {
     let phases = task["phaseDetails"].as_array().unwrap();
@@ -1272,9 +1291,8 @@ pub fn approval(task: &Value) -> Value {
     if task.get("leftOut").is_some() {
         body["leftOut"] = task["leftOut"]["id"].clone();
     }
-    let versions = task["designing"]["versions"].as_array();
-    if let Some(review) = versions.and_then(|all| all.last()?.get("review")) {
-        body["review"] = review["resultId"].clone();
+    if let Some(review) = seen_design(task)["review"].as_str() {
+        body["review"] = review.into();
     }
     if let Some(accepted) = task["designing"]["accepted"]["number"].as_i64() {
         body["accepted"] = accepted.into();
