@@ -1653,7 +1653,7 @@ async fn an_account_from_before_keeps_nothing() -> Result<()> {
     Ok(())
 }
 
-async fn after_news(desk: &Desk, worker: &Worker, order: Order<'_>) -> Result<Handed> {
+async fn news_arrives(desk: &Desk, worker: &Worker) -> Result<()> {
     use orchard_store::{Waiting, WaitsFor};
     use outside::Letter;
     let store = &desk.store;
@@ -1685,10 +1685,10 @@ async fn after_news(desk: &Desk, worker: &Worker, order: Order<'_>) -> Result<Ha
     store
         .end_waits("home", &["letter".into()].into(), &|| 60_000)
         .await?;
-    Ok(store.continue_awaited(worker, order).await?.unwrap())
+    Ok(())
 }
 
-async fn after_answer(desk: &Desk, worker: &Worker, order: Order<'_>) -> Result<Handed> {
+async fn owner_answers(desk: &Desk, worker: &Worker, order: Order<'_>) -> Result<()> {
     use orchard_store::{Choice, GoesOn, PauseShown};
     let question = desk.asks(worker).await?;
     let choice = Choice {
@@ -1717,15 +1717,11 @@ async fn after_answer(desk: &Desk, worker: &Worker, order: Order<'_>) -> Result<
             .answer_and_go_on(tap(), &[choice], receiver, on)
             .await?,
     );
-    Ok(desk
-        .store
-        .start_approved("home", &worker.phase, "base", order, Some("drew"))
-        .await?
-        .unwrap())
+    Ok(())
 }
 
-async fn at_the_backup(news: bool) -> Result<()> {
-    let desk = desk().await?;
+async fn at_the_backup(news: bool, manual: bool) -> Result<()> {
+    let mut desk = desk().await?;
     done(desk.choose(Some(backup("google"))).await?);
     done(
         desk.store
@@ -1746,16 +1742,43 @@ async fn at_the_backup(news: bool) -> Result<()> {
         ..order()
     };
     there.policy.route = AccountKind::Antigravity.route();
-    let next = if news {
-        after_news(&desk, &second, there).await?
+    if news {
+        news_arrives(&desk, &second).await?;
     } else {
-        after_answer(&desk, &second, there).await?
+        owner_answers(&desk, &second, there).await?;
+    }
+    let next = if manual {
+        done(desk.start_on(&task, 0, "google", &Asks::NOTHING).await?)
+    } else if news {
+        desk.store.continue_awaited(&second, there).await?.unwrap()
+    } else {
+        desk.store
+            .start_approved("home", &second.phase, "base", there, Some("drew"))
+            .await?
+            .unwrap()
     };
     desk.store.runs_for(&next.worker, "drew").await?;
     desk.time_goes_by().await?;
     desk.hits(&next.worker, desk.soon().await?).await?;
+    if manual {
+        assert_eq!(desk.next(&task).await?, Some(NOW));
+        return Ok(());
+    }
     assert_eq!(desk.next(&task).await?, rule(Rule::Stepped));
     assert_eq!(desk.go_on().await?, []);
+    // An older Host left the return to the first account ready to start.
+    sqlx::raw_sql(
+        "UPDATE after_limits SET asks=NULL,
+        choice=(SELECT number FROM limit_choices WHERE account='google') WHERE generation=3;
+        DROP TABLE plan_limits;
+        PRAGMA user_version=75;",
+    )
+    .execute(&desk.raw)
+    .await?;
+    desk.restart().await?;
+    assert_eq!(desk.next(&task).await?, rule(Rule::Stepped));
+    assert_eq!(desk.go_on().await?, []);
+
     let again = done(desk.start_on(&task, 0, "google", &Asks::NOTHING).await?).worker;
     desk.store.runs_for(&again, "drew").await?;
     desk.hits(&again, desk.soon().await?).await?;
@@ -1765,10 +1788,18 @@ async fn at_the_backup(news: bool) -> Result<()> {
 
 #[tokio::test]
 async fn news_does_not_let_it_step_aside_again() -> Result<()> {
-    at_the_backup(true).await
+    at_the_backup(true, false).await
 }
 
 #[tokio::test]
 async fn an_answer_does_not_let_it_step_aside_again() -> Result<()> {
-    at_the_backup(false).await
+    at_the_backup(false, false).await
+}
+
+#[tokio::test]
+async fn a_manual_start_before_news_or_an_answer_can_start_work_is_a_new_beginning() -> Result<()> {
+    for news in [true, false] {
+        at_the_backup(news, true).await?;
+    }
+    Ok(())
 }
