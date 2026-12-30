@@ -79,9 +79,6 @@ export function useWays(key: string, tap: RefObject<HTMLButtonElement | null>, a
   // A draft can go out without a word of the owner's.
   const wordless = text.trim() === "";
   useEffect(() => { if (empty || wordless && !seen.has(key)) seen.set(key, run); }, [empty, wordless, key, run]);
-  // Words that were here before the page was loaded: whoever steers, and finds nobody at work, reads "Send" from the first moment
-  // and starts one with it. Whoever interrupts is asked, because their words were to stop somebody.
-  useEffect(() => { if (sends === "steer" && run === undefined && !seen.has(key)) seen.set(key, undefined); }, [key]);
   const once = useRef<Way>(undefined);
   // Whoever does the same twice in a hurry has not read yet why nothing happened.
   const refused = useRef<{ chosen: Way | undefined; at: number }>(undefined);
@@ -92,7 +89,8 @@ export function useWays(key: string, tap: RefObject<HTMLButtonElement | null>, a
     const chosen = once.current;
     const last = refused.current;
     if (last !== undefined && last.chosen === chosen && performance.now() - last.at < 500) return undefined;
-    const way = chosen ?? usual;
+    // The button says "Send" then. Only words that were to stop somebody ask first whether they shall start somebody.
+    const way = chosen ?? (run === undefined && usual === "steer" ? "queue" : usual);
     // Only what tells the owner of the run makes it one that they know.
     const tell = (says: ReactNode) => { seen.set(key, run); return refuse(says); };
     if (run === undefined && way !== "queue" && !(seen.has(key) && seen.get(key) === undefined)) return tell(<>No agent is at work here now, so nothing was sent. Send it as a new message if you want to.</>);

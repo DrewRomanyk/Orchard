@@ -133,7 +133,7 @@ test("whoever usually interrupts steers with the longer key", async ({ page, orc
   expect(taps(orchard)).toEqual([expect.objectContaining({ text: WORDS, steer: true })]);
 });
 
-test("words from before the page was loaded again go out with one tap, unless their agent ended before the owner's eyes", async ({ page, orchard }) => {
+for (const again of [false, true]) test(`whoever usually steers starts an agent with one tap once theirs has ended${again ? ", also after the page was loaded again" : ""}`, async ({ page, orchard }) => {
   const lead = orchard.mock.project("prj-orchard").lead!;
   await atWork(page, orchard, "the Lead");
   await page.goto(`${orchard.url}#/projects/prj-orchard/new-initiative`);
@@ -145,10 +145,7 @@ test("words from before the page was loaded again go out with one tap, unless th
   lead.status = "idle";
   changed(orchard);
   await expect(send(page)).toHaveText("Send");
-  await send(page).click();
-  await expect(page.getByText("No agent is at work here now, so nothing was sent.")).toBeVisible();
-  expect(orchard.sent()).toEqual([]);
-  await page.reload();
+  if (again) await page.reload();
   await expect(box).toHaveValue("Calm nights");
   await send(page).click();
   await expect.poll(() => orchard.sent().map(({ body }) => body)).toEqual([expect.objectContaining({ text: "Calm nights", working: false })]);
