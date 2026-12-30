@@ -23,7 +23,7 @@ export const hasRepeated = (status) => status?.state === "success" && /^Passed (
 export const PASSED_THE_WHOLE = "Passed the whole";
 /** The status of a whole run of `main` on GitHub's computers. IT ALONE CLOSES AND OPENS MERGING. */
 export const AT_GITHUB = "Linux at GitHub";
-/** That of the owner's computer, which plays the whole of `main` too. It only tells what it found. At a pull request the same name is its quick check. */
+/** That of the owner's computer, which plays the whole of `main` once a night and when somebody asks. It only tells what it found. At a pull request the same name is its quick check. */
 export const AT_OWNERS = "Linux";
 /** The step of the tests that only a computer of GitHub plays, because they change the computer of whoever runs them. */
 export const ONLY_AT_GITHUB = "Rust: Orchard as a service";

@@ -285,7 +285,7 @@ Do not start a check to hand off, and do not wait for one in a shell. Push, then
 | A push to a pull request into `main` | [The quick check](#the-quick-check), on a computer with the label `orchard-quick`. A newer push stops the older one. |
 | A push to a draft | Nothing, and the status `Linux` stays open. The job `Not checked, because it is a draft` has a green mark all the same, so go by the status. `merge.mjs` refuses a head that nobody checked. With the label `check` it is treated like one that is finished: `gh pr edit <number> --add-label check`. Marking it as ready starts nothing, so set the label then too if nobody checked it yet. |
 | A merge into `main` | `check.mjs --browser`, on [GitHub's own computers](../decisions/005-join.md#githubs-own-computers-check-pull-requests), with the status `Linux at GitHub`. One goes on to its end, and of those that wait only the newest runs. **It alone closes and opens merging.** |
-| The same merge | The same run on the owner's one computer with the label `orchard-whole`, with the status `Linux`. Of those that wait, only the newest runs. `scripts/github/runner.sh whole <computer>` gives the label to another one. **It only tells.** |
+| Every night, or `gh workflow run check.yml -f commit=<the whole ID>` | The same run on the owner's one computer with the label `orchard-whole`, with the status `Linux`. Without a commit it is the newest. It has to be one that `main` itself was at. `scripts/github/runner.sh whole <computer>` gives the label to another computer. **It only tells.** Ask for it before a demo. |
 
 | The status `Linux` | Which means |
 |---|---|

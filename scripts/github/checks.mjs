@@ -23,7 +23,7 @@ const FULL = 73;
 
 /** With what a change is compared: the branch that it goes into, which can be another than the scripts of the change itself mean. The workflow starts for no other than these two. */
 const basisOf = event => ["next", "main"].includes(event.pull_request?.base?.ref) ? `refs/remotes/origin/${event.pull_request.base.ref}` : ORIGINS;
-/** What runs for a push of `main` and for a pull request, which gets the quick check. A name of a branch is only ever one argument of a program, and of the text only the known words of strict.mjs go into one. */
+/** What runs for `main`, whatever asked for it, and for a pull request, which gets the quick check. A name of a branch is only ever one argument of a program, and of the text only the known words of strict.mjs go into one. */
 export function choose(event) {
   const branch = event.pull_request?.head.ref ?? TRUNK, base = basisOf(event);
   if (!event.pull_request) return { branch, runs: "the whole", flags: ["--browser"], leaves: true };

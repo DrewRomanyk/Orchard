@@ -273,7 +273,7 @@ test("the result waits for every job in which something runs", () => {
   assert.deepEqual(/^ {4}needs: \[(.+)\]$/m.exec(jobs.result)[1].split(", ").sort(), parts.sort());
 });
 
-test("exactly one of the two workflows checks a pull request, and a push gets both once the repository is public", () => {
+test("exactly one of the two workflows checks a pull request, only GitHub's own computers play a push, and only the owner's what somebody asks for or what begins at night", () => {
   const own = readFileSync(new URL("../../.github/workflows/check.yml", import.meta.url), "utf8");
   const holds = (text, github) => new Function("github", "needs", "always", `return ${text.replace(/^\$\{\{ (.+) \}\}$/, "$1")}`)(github, { plan: { outputs: planned(github) } }, () => true);
   const kindOfEvent = /^ {2}KIND: \$\{\{ (.+) \}\}$/m.exec(flow)[1].replaceAll("github.event.pull_request.labels.*.name", "[]").replaceAll(/(?<=[a-z_])\.(?=[a-z])/g, "?.").replace("contains(", "((all, one) => all.includes(one))(");
@@ -281,10 +281,11 @@ test("exactly one of the two workflows checks a pull request, and a push gets bo
   const planned = github => holdsPlan(github) ? { kind: new Function("github", `return ${kindOfEvent}`)(github) } : {};
   const holdsPlan = github => new Function("github", `return ${ifOf("plan").replace(/^\$\{\{ (.+) \}\}$/, "$1")}`)(github);
   for (const isPrivate of [true, false]) {
-    for (const event_name of ["push", "pull_request"]) {
-      const github = { event_name, event: { repository: { private: isPrivate }, ...(event_name === "pull_request" && { action: "opened", pull_request: { draft: false } }) } };
-      const here = new RegExp(`^ {2}${event_name}:$`, "m").test(flow) && holds(ifOf("result"), github), there = Boolean(holds(/^ {4}if: (.+)$/m.exec(own)[1], github));
-      assert.deepEqual([here, there], isPrivate ? [false, true] : [true, event_name === "push"], `${event_name}, private: ${isPrivate}`);
+    for (const [event_name, ref] of [["push"], ["pull_request"], ["schedule", `refs/heads/${TRUNK}`], ["workflow_dispatch", `refs/heads/${TRUNK}`], ["workflow_dispatch", "refs/heads/x"], ["workflow_dispatch", `refs/tags/${TRUNK}`]]) {
+      const github = { event_name, ref, event: { repository: { private: isPrivate }, ...(event_name === "pull_request" && { action: "opened", pull_request: { draft: false } }) } };
+      const asks = text => new RegExp(`^ {2}${event_name}:$`, "m").test(text);
+      const here = asks(flow) && holds(ifOf("result"), github), there = asks(own) && Boolean(holds(/^ {4}if: (.+)$/m.exec(own)[1], github)), isWhole = ["schedule", "workflow_dispatch"].includes(event_name);
+      assert.deepEqual([here, there], isWhole ? [false, ref === `refs/heads/${TRUNK}`] : isPrivate ? [false, event_name === "pull_request"] : [true, false], `${event_name} ${ref}, private: ${isPrivate}`);
     }
   }
   // Groups count for the whole repository, and check.yml takes its own before GitHub skips its job.

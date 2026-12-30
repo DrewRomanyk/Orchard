@@ -22,7 +22,9 @@ trap end EXIT
 allowed=Zulbi-Labs/Orchard
 service=orchard-checks.service
 home=$HOME/.local/share/orchard-checks
-# The branch that every change merges into, as in scripts/trunk.mjs. A push of any other runs nothing where the list below is.
+# The branch that every change merges into, as in scripts/trunk.mjs. A push of any other runs nothing where the list below is, and a whole run
+# that somebody asks for or that begins at night runs nothing from any other. The workflow itself comes from the branch that it is started for.
+# No workflow asks for a push any more. It stays allowed, so that this can be installed before or after the workflow that changed that.
 trunk=main
 # Who may start something here, each in a line with the number and the name at GitHub. runner.sh writes it. While it is not there, a public
 # repository gets nothing at all, and stops the runner.
@@ -48,10 +50,10 @@ ask_github() {
 
 [ "${GITHUB_REPOSITORY:-}" = "$allowed" ] || refuse "this runner only works for $allowed."
 if [ -e "$may" ] || [ -L "$may" ]; then
-  # Then the repository may be public, and only these people start anything here. While it is public they start only pushes, because a pull request can be
+  # Then the repository may be public, and only these people start anything here. While it is public they start only pushes and whole runs, because a pull request can be
   # of anybody, and GitHub's own computers shall check it. Whoever wrote the event is GitHub, and a workflow cannot set these
   # variables. The number counts too, because somebody else can take a name that was given up. A rerun keeps the first person and names the second one.
-  says=$(jq -r --rawfile may "$may" --arg allowed "$allowed" --arg trunk "$trunk" --arg kind "${GITHUB_EVENT_NAME:-}" \
+  says=$(jq -r --rawfile may "$may" --arg allowed "$allowed" --arg trunk "$trunk" --arg kind "${GITHUB_EVENT_NAME:-}" --arg ref "${GITHUB_REF:-}" \
     --arg actor "${GITHUB_ACTOR_ID:-} ${GITHUB_ACTOR:-}" --arg again "${GITHUB_TRIGGERING_ACTOR:-}" '
     ($may | split("\n") | map(select(. != "") | ascii_downcase)) as $people
     | def known: ascii_downcase | IN($people[]);
@@ -60,8 +62,10 @@ if [ -e "$may" ] || [ -L "$may" ]; then
     elif $kind == "push" and (.ref != "refs/heads/" + $trunk or .deleted != false) then "of what is pushed, only \($trunk) runs here."
     elif $kind == "pull_request" and (.pull_request.head.repo.id != .repository.id or .pull_request.head.repo.full_name != $allowed) then "the pull request comes from a fork."
     elif $kind == "pull_request" and .repository.private != true then "\($allowed) is public, and then a pull request never runs here."
-    elif ($kind | IN("push", "pull_request") | not) then "it only works for a push and a pull request."
-    elif ("\(.sender.id) \(.sender.login)" | known | not) or ($actor | known | not) then "whoever started this may start nothing here."
+    elif ($kind | IN("schedule", "workflow_dispatch")) and $ref != "refs/heads/" + $trunk or $kind == "workflow_dispatch" and .ref != "refs/heads/" + $trunk then "a whole run starts only from \($trunk)."
+    elif ($kind | IN("push", "pull_request", "schedule", "workflow_dispatch") | not) then "it only works for a push, a pull request and a whole run."
+    # Nobody sends what begins at night, so GitHub may name no sender there. It names an actor all the same.
+    elif (($kind == "schedule" and .sender == null | not) and ("\(.sender.id) \(.sender.login)" | known | not)) or ($actor | known | not) then "whoever started this may start nothing here."
     elif ($again | ascii_downcase | IN($people[] | split(" ")[1]) | not) then "whoever started this again may start nothing here."
     else "fine" end' "${GITHUB_EVENT_PATH:-/nowhere}" 2>/dev/null) && [ -n "$says" ] || says="nobody can read what started this job."
   if [ "$says" != fine ]; then
@@ -87,7 +91,11 @@ else
     else "fine" end' "${GITHUB_EVENT_PATH:-/nowhere}" 2>/dev/null) || says="nobody can read what started this job."
   [ "$says" != public ] || refuse "$allowed is public. The runner stops, and starts no more by itself." stop
   [ "$says" = fine ] || refuse "$says"
-  case ${GITHUB_EVENT_NAME:-} in pull_request|push) ;; *) refuse "it only works for a push and a pull request." ;; esac
+  case ${GITHUB_EVENT_NAME:-} in
+    pull_request|push) ;;
+    schedule|workflow_dispatch) [ "${GITHUB_REF:-}" = "refs/heads/$trunk" ] || refuse "a whole run starts only from $trunk." ;;
+    *) refuse "it only works for a push, a pull request and a whole run." ;;
+  esac
 
   ask_github
   [ "$code" != 200 ] || refuse "$allowed is public. The runner stops, and starts no more by itself." stop

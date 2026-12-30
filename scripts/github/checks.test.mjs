@@ -235,9 +235,10 @@ test("next gets the whole and a pull request the quick check, with all of an are
 });
 
 test("only trunk.mjs says what every change merges into, and the workflow begins for that one", () => {
-  const text = readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8"), named = event => new RegExp(`^ {2}${event}:\\n {4}branches: \\[(.+)\\]$`, "m").exec(text)[1].split(", ");
+  const text = readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8");
   // `next` was the one of the repository before this.
-  for (const event of ["pull_request", "push"]) assert.deepEqual(named(event), ["next", TRUNK], event);
+  assert.deepEqual(/^ {2}pull_request:\n {4}branches: \[(.+)\]$/m.exec(text)[1].split(", "), ["next", TRUNK]);
+  assert.match(text, new RegExp(`^ {4}if: .* github\\.ref == 'refs/heads/${TRUNK}'$`, "m"), "what begins at night or by hand");
   assert(text.includes(` +refs/heads/${TRUNK}:${ORIGINS} `));
   const others = execFileSync("git", ["ls-files", "scripts/*.mjs"], { cwd: ROOT, encoding: "utf8" }).split("\n").filter(file => file && existsSync(join(ROOT, file)) && !/\.test\.mjs$|\/trunk\.mjs$/.test(file));
   assert(others.length > 20);
@@ -259,26 +260,39 @@ test("the workflow fetches the trunk where next is there, and where it is gone",
   }
 }));
 
+test("a whole run that somebody asks for plays only what trunk itself was at", () => inside(({ root, env }) => {
+  const line = /^ +(\[ "\$GITHUB_EVENT_NAME" = pull_request \] \|\| .+)$/m.exec(readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8"))[1], repo = join(root, "repo"), git = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=A", "-c", "user.email=a@example.com", ...args], { encoding: "utf8", env }).trim();
+  execFileSync("git", ["init", "--quiet", "-b", "branch", repo], { env });
+  const commit = text => (git("commit", "--quiet", "--allow-empty", "-m", text), git("rev-parse", "HEAD")), first = commit("Begin"), part = commit("Part");
+  git("checkout", "--quiet", "-B", TRUNK, first);
+  git("merge", "--quiet", "--no-ff", "-m", "Merge", part);
+  git("update-ref", ORIGINS, "HEAD");
+  const merge = git("rev-parse", "HEAD"), later = commit("Not pushed");
+  const does = (SHA, GITHUB_EVENT_NAME = "workflow_dispatch") => spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", line], { cwd: repo, env: { ...env, SHA, GITHUB_EVENT_NAME } }).status;
+  assert.deepEqual([first, merge, part, later, "0".repeat(40)].map(at => does(at)), [0, 0, 1, 1, 1]);
+  assert.deepEqual([does(merge, "schedule"), does(part, "schedule"), does(part, "pull_request")], [0, 1, 0]);
+}));
+
 test("the workflow has the least rights and puts nothing from outside into a command", () => {
   const text = readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8").replaceAll(/^ *#.*$/gm, "");
   assert.deepEqual(/^permissions:\n((?: .+\n)+)/m.exec(text)[1].trim().split(/\n */), ["contents: read", "statuses: write", "checks: write", "issues: read"]);
   assert.equal(text.match(/permissions:/g).length, 1);
   assert.doesNotMatch(text, /pull_request_target|workflow_run|issue_comment|secrets|\buses:|self-hosted/);
-  assert.deepEqual([...text.matchAll(/^ {2}(\w+):$/gm)].map(([, name]) => name), ["pull_request", "push", "check"]);
-  assert.deepEqual([...text.matchAll(/runs-on: (.+)/g)].map(([, name]) => name), ["${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || github.event_name == 'push' && 'orchard-whole' || 'orchard-quick' }}"]);
+  assert.deepEqual([...text.matchAll(/^ {2}(\w+):$/gm)].map(([, name]) => name), ["schedule", "workflow_dispatch", "pull_request", "check"]);
+  assert.deepEqual([...text.matchAll(/runs-on: (.+)/g)].map(([, name]) => name), ["${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || github.event_name != 'pull_request' && 'orchard-whole' || 'orchard-quick' }}"]);
   // Every `run`, in one line or in a block.
   const commands = [...text.matchAll(/^( *)(?:- )?run: (?:\|\n((?:\1 {2,}.*\n)+)|(.+)\n)/gm)].map(([, , block, line]) => block ?? line);
   assert.equal(commands.length, text.match(/\brun: /g).length);
   for (const one of commands) assert.doesNotMatch(one, /\$\{\{/);
-  // The variables that a step gets have only what GitHub makes itself, or one of four words.
+  // The variables that a step gets have only what GitHub makes itself, one of four words, or the commit that somebody asks for, which each step reads as one or ends.
   const given = [...text.matchAll(/^ +([A-Z_]+): (.+)$/gm)].map(([, name, value]) => `${name} ${value}`);
-  assert.deepEqual([...new Set(given)], ["SHA ${{ github.event.pull_request.head.sha || github.sha }}",
+  assert.deepEqual([...new Set(given)], ["SHA ${{ github.event.pull_request.head.sha || inputs.commit || github.sha }}",
     "KIND ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'fork' || github.event.action == 'labeled' && github.event.label.name != 'check' && 'nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}", "GH_TOKEN ${{ github.token }}"]);
   // GitHub and gh count a job that was skipped as good, so it may happen for one reason only. parts.test.mjs has both sides of it.
-  assert.deepEqual([...text.matchAll(/^ {4}if: (.+)$/gm)].map(([, one]) => one), ["github.event_name == 'push' || github.event.repository.private"]);
+  assert.deepEqual([...text.matchAll(/^ {4}if: (.+)$/gm)].map(([, one]) => one), [`github.event_name == 'pull_request' && github.event.repository.private || github.event_name != 'pull_request' && github.ref == 'refs/heads/${TRUNK}'`]);
 });
 
-test("each push and the label get one check, and nothing else gets or stops one", () => {
+test("each push of a pull request and the label get one check, and nothing else gets or stops one", () => {
   const text = readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8");
   assert.match(text, /^ {4}types: \[opened, reopened, synchronize, labeled\]$/m, "a draft that is ready starts no empty job before each merge");
   // Of what GitHub's expressions can do, these use only what JavaScript means by it too.
@@ -302,8 +316,14 @@ test("each push and the label get one check, and nothing else gets or stops one"
     // A fork that is gone has no repository.
     for (const fork of ["c/b", null]) assert.deepEqual([runsOn, name, kind].map(one => one(from(fork), ...given.slice(1))), ["ubuntu-latest", "Not checked, because it comes from a fork", "fork"], why);
   }
-  const push = [{ event_name: "push", repository: "a/b", ref_name: "next", run_id: "own", event: {} }, [], () => false];
-  assert.deepEqual([group(...push), name(...push), kind(...push), runsOn(...push)], ["next", "Check", "check", "orchard-whole"]);
+  // The whole of trunk begins at night and by hand. None stops or replaces another, also if two are asked for at once.
+  const cancels = new Function("github", `return ${/^ {2}cancel-in-progress: \$\{\{ (.+) \}\}$/m.exec(text)[1]}`);
+  for (const event_name of ["schedule", "workflow_dispatch"]) {
+    const whole = [{ event_name, repository: "a/b", ref_name: TRUNK, run_id: "own", event: {} }, [], () => false];
+    assert.deepEqual([group(...whole), name(...whole), kind(...whole), runsOn(...whole), cancels(...whole)], ["own", "Check", "check", "orchard-whole", false], event_name);
+  }
+  assert.equal(cancels({ event_name: "pull_request" }), true);
+  assert.match(text, /^ {2}schedule:\n {4}- cron: "\d+ \d+ \* \* \*"\n(?! {4}- )/m, "once a night");
 });
 
 test("a job that has nothing to check says so, and fails if it cannot tell", { skip: process.platform !== "linux" && "The runner is on Linux" }, () => inside(({ root, write, read, env }) => {
@@ -317,10 +337,18 @@ test("a job that has nothing to check says so, and fails if it cannot tell", { s
     write("said", "");
     write("bin/gh", `#!/bin/sh\ncase "$2" in */status) ${there === undefined ? "exit 1" : `echo ${there}`} ;; *) printf '%s\\n' "$@" > "${root}/said" ;; esac\n`);
     // As GitHub starts it.
-    const { status } = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", join(root, "step.sh")], { env: { ...env, KIND: kind, SHA: "a", GITHUB_REPOSITORY: "a/b" } });
+    const { status } = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", join(root, "step.sh")], { env: { ...env, KIND: kind, SHA: "a".repeat(40), GITHUB_REPOSITORY: "a/b" } });
     assert.equal(status, code, `${kind} ${there}`);
     assert.match(read("said"), said);
   }
+  // Whoever asks by hand writes the commit, and it becomes a part of what this asks GitHub.
+  for (const SHA of ["", "a", `${"a".repeat(40)}/../x`, `${"a".repeat(40)}\nx`, "A".repeat(40)]) {
+    write("said", "");
+    assert.equal(spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", join(root, "step.sh")], { env: { ...env, KIND: "check", SHA, GITHUB_REPOSITORY: "a/b" } }).status, 1, JSON.stringify(SHA));
+    assert.equal(read("said"), "", JSON.stringify(SHA));
+  }
+  const last = /name: Result\n[\s\S]*?run: \|\n((?: {10}.*\n)+)/.exec(text)[1];
+  assert.match(last, /^ {10}\[\[ \$SHA =~ \^\[0-9a-f\]\{40\}\$ \]\] \|\| exit 1\n/, "also where the first step ended");
 }));
 
 /** All of them, because a list lacks what one of them imports later. */
@@ -480,6 +508,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     { name: "another repository", code: 1, http: "404", repository: "somebody/Orchard" },
     { name: "an event of another repository", code: 1, http: "404", event: { repository: { full_name: "somebody/Orchard", private: true } } },
     { name: "another event", code: 1, http: "404", kind: "issue_comment" },
+    ...["schedule", "workflow_dispatch"].flatMap(kind => [{ name: `a whole run by "${kind}"`, code: 0, http: "404", kind, more: { GITHUB_REF: `refs/heads/${TRUNK}` } }, { name: `a whole run by "${kind}" of a branch`, code: 1, http: "404", kind, more: { GITHUB_REF: "refs/heads/x" } }]),
     { name: "an event that nobody can read", code: 1, http: "404", event: "{" },
     { name: "a full disk", code: 1, http: "404", more: { LIGHT_LEAST_FREE: "1000000" } },
     { name: "a disk that says nothing", code: 1, http: "404", df: "" },
@@ -490,6 +519,8 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
   const pushed = { repository: OPEN, sender: OWNER, ref: `refs/heads/${TRUNK}`, deleted: false };
   const asked = (more = {}, repo = OPEN) => ({ repository: OPEN, sender: OWNER, pull_request: { head: { ref: "x", repo } }, ...more });
   const by = ({ id, login }, again = login) => ({ GITHUB_ACTOR_ID: `${id}`, GITHUB_ACTOR: login, GITHUB_TRIGGERING_ACTOR: again });
+  // What begins at night names no sender. The runner says which branch it is of, and by hand the event says it too.
+  const night = { schedule: "23 10 * * *", repository: OPEN }, hand = { inputs: {}, ref: `refs/heads/${TRUNK}`, repository: OPEN, sender: OWNER }, ON_TRUNK = { GITHUB_REF: `refs/heads/${TRUNK}` };
   const FORK = { id: 2, full_name: "stranger/Orchard", private: false }, pull = { kind: "pull_request" };
   for (const one of [
     { name: "a push of the trunk by the owner", code: 0, event: pushed },
@@ -512,6 +543,21 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     { name: "a push of a tag with the name of the trunk", event: { ...pushed, ref: `refs/tags/${TRUNK}` } },
     { name: "the end of the trunk", event: { ...pushed, deleted: true } },
     { name: "a push of the trunk by somebody who is not on the list", event: { ...pushed, sender: STRANGER }, more: by(STRANGER) },
+    { name: "the whole at night", code: 0, kind: "schedule", event: night, more: ON_TRUNK },
+    { name: "the whole at night, with a sender", code: 0, kind: "schedule", event: { ...night, sender: OWNER }, more: ON_TRUNK },
+    { name: "the whole that the owner asks for", code: 0, kind: "workflow_dispatch", event: hand, more: ON_TRUNK },
+    { name: "the whole at night of a branch", kind: "schedule", event: night, more: { GITHUB_REF: "refs/heads/x" } },
+    { name: "the whole at night of nobody knows what", kind: "schedule", event: night },
+    { name: "the whole at night after somebody who is not on the list", kind: "schedule", event: night, more: { ...ON_TRUNK, ...by(STRANGER) } },
+    { name: "the whole at night, started again by somebody who is not on the list", kind: "schedule", event: night, more: { ...ON_TRUNK, ...by(OWNER, "stranger") } },
+    { name: "the whole at night with a sender who is not on the list", kind: "schedule", event: { ...night, sender: STRANGER }, more: ON_TRUNK },
+    { name: "the whole at night of another repository", kind: "schedule", event: { ...night, repository: { ...OPEN, full_name: "stranger/Orchard" } }, more: ON_TRUNK },
+    { name: "the whole by hand from a branch", kind: "workflow_dispatch", event: { ...hand, ref: "refs/heads/x" }, more: { GITHUB_REF: "refs/heads/x" } },
+    { name: "the whole by hand from a branch, which the event says alone", kind: "workflow_dispatch", event: { ...hand, ref: "refs/heads/x" }, more: ON_TRUNK },
+    { name: "the whole by hand from a tag with the name of the trunk", kind: "workflow_dispatch", event: { ...hand, ref: `refs/tags/${TRUNK}` }, more: { GITHUB_REF: `refs/tags/${TRUNK}` } },
+    { name: "the whole by hand, by somebody who is not on the list", kind: "workflow_dispatch", event: { ...hand, sender: STRANGER }, more: { ...ON_TRUNK, ...by(STRANGER) } },
+    { name: "the whole by hand, by nobody knows whom", kind: "workflow_dispatch", event: { ...hand, sender: undefined }, more: ON_TRUNK },
+    { name: "a push without a sender", event: { ...pushed, sender: undefined }, more: ON_TRUNK },
     ...["workflow_run", "pull_request_target", "issue_comment", "workflow_dispatch", "schedule", "repository_dispatch", ""].map(kind => ({ name: `the event "${kind}" of the owner`, kind, event: { ...pushed, ...asked() } })),
     { name: "a pull request that is called a push", event: asked() },
     { name: "a push that is called a pull request", ...pull, event: pushed },

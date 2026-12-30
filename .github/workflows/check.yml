@@ -1,51 +1,58 @@
 # Starts the checks on the owner's computer. docs/decisions/005-join.md says why this may do so little:
 # no action from elsewhere, no secret, and nothing that somebody else wrote is ever a part of a command.
 name: Linux
-# Every change merges into `main`, see scripts/trunk.mjs. It was `next` until the repository before this one ended, and its last state
-# was checked there with this file, so this still names `next` too. The first whole run is the one on `main` here. Where `next` is gone, its line fetches
-# nothing. All of it can go from here once this one has begun.
+# It plays the whole of `main` once a night, at 2 or 3 in the morning where that computer stands, and when somebody asks for it by hand,
+# such as before a demo: `gh workflow run check.yml -f commit=<the whole ID>`, or without one for the newest. It only tells what it found.
+# GitHub's own run in github.yml decides whether anything merges.
 on:
+  schedule:
+    - cron: "23 10 * * *"
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: The whole ID of a commit that main was at. Without one it is the newest
+        type: string
   pull_request:
     branches: [next, main]
     types: [opened, reopened, synchronize, labeled]
-  push:
-    branches: [next, main]
 # The issues only say which tests have failed by chance before. merge.mjs writes them, with the sign-in of whoever merges.
 permissions:
   contents: read
   statuses: write
   checks: write
   issues: read
-# A newer push of a pull request stops the check of the older one. On main one goes on to its end, and only the newest waits.
+# A newer push of a pull request stops the check of the older one. Nothing stops a whole one, and none takes the place of another.
 # Another label asks for nothing, so it stops none. A draft that is ready starts nothing either: it was checked by its label, and four
 # empty jobs held up the queue when several were merged (2026-12-28).
 concurrency:
-  group: ${{ github.event_name == 'push' && github.ref_name || github.event.action == 'labeled' && github.event.label.name != 'check' && github.run_id || github.event.number }}
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+  group: ${{ github.event_name != 'pull_request' && github.run_id || github.event.action == 'labeled' && github.event.label.name != 'check' && github.run_id || github.event.number }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
     # THE OTHER SIDE OF THE SWITCH in github.yml. Once the repository is public, that one checks pull requests on computers of GitHub, and
     # none reaches the owner's. GitHub counts this job as good then, because it was skipped. Nobody may go by that: only the status counts,
     # which a skipped job does not write. While the repository is private none is skipped, and each writes it.
-    if: github.event_name == 'push' || github.event.repository.private
+    # Whoever asks for the whole from a branch gets nothing. before-job.sh refuses that too, and the second time it stops the runner.
+    if: github.event_name == 'pull_request' && github.event.repository.private || github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'Not checked, because it comes from a fork' || github.event.action == 'labeled' && github.event.label.name != 'check' && 'Nothing new to check' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'Not checked, because it is a draft' || 'Check' }}
-    # The whole of main needs the computer that is fast at it, and takes it from no pull request that waits. Which one has that label
+    # The whole of main needs the computer that is fast at it. Which one has that label
     # can change at any time, see runner.sh. What comes from a fork gets a computer of GitHub, which only says that nothing is checked. A fork can change
     # this file too, so before-job.sh decides.
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || github.event_name == 'push' && 'orchard-whole' || 'orchard-quick' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || github.event_name != 'pull_request' && 'orchard-whole' || 'orchard-quick' }}
     # With the time it waits in the lane, where several checks of up to an hour can be before it.
     timeout-minutes: 360
     defaults:
       run:
         shell: bash
     env:
-      SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      SHA: ${{ github.event.pull_request.head.sha || inputs.commit || github.sha }}
       KIND: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'fork' || github.event.action == 'labeled' && github.event.label.name != 'check' && 'nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}
     steps:
       - name: Say what happens
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          [[ $SHA =~ ^[0-9a-f]{40}$ ]] || { echo 'This is no whole ID of a commit.'; exit 1; }
           case $KIND in
             fork) echo 'Nothing is checked, because this comes from a fork. Who may write to this repository can push the branch here.'; exit 1 ;;
             check) says='The check runs, or waits in the lane.' ;;
@@ -67,6 +74,8 @@ jobs:
           rm -f .git/*.lock
           git config remote.origin.url "https://github.com/$GITHUB_REPOSITORY.git"
           git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin '+refs/heads/next*:refs/remotes/origin/next*' +refs/heads/main:refs/remotes/origin/main "$SHA"
+          # Whoever asks by hand names a state of main itself, and no commit of a branch that came with a merge.
+          [ "$GITHUB_EVENT_NAME" = pull_request ] || git rev-list --first-parent refs/remotes/origin/main | grep -x "$SHA" > /dev/null || { echo "main was never at this commit."; exit 1; }
           git checkout --quiet --force --detach "$SHA"
           git clean -ffdxq -e /target -e /web/node_modules
           [ -f scripts/github/checks.mjs ] || { echo "This commit is older than the checks that GitHub starts. Merge main into the branch."; exit 1; }
@@ -80,6 +89,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          [[ $SHA =~ ^[0-9a-f]{40}$ ]] || exit 1
           if [ "$(git rev-parse HEAD)" = "$SHA" ] && [ -f scripts/github/checks.mjs ]; then exec mise exec -- node scripts/github/checks.mjs say; fi
           gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent -f context=Linux -f state=error -f description='No result: this commit was not there to check. The log says why.'
           exit 1
