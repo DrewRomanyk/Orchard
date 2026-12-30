@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { TabsList, TabsTab } from "../components/tabs.tsx";
+import { MenuArea } from "../screens/ThingMenu.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { neighbour } from "../ui/tabs.ts";
@@ -27,7 +28,7 @@ export interface OpenTabs {
   all: OpenTab[];
   at: string;
   show: (key: string) => void;
-  close: (key: string) => void;
+  close: (key: string, others?: boolean) => void;
 }
 
 /** One tab for each thing that is open, as in a browser. */
@@ -52,28 +53,31 @@ export function TabStrip({ tabs: { all, at, close }, className = "" }: { tabs: O
   }, [at, all.length]);
 
   // The keyboard goes on at the tab beside the one that is gone.
-  const closing = useRef<{ key: string; next: string | undefined }>(undefined);
+  const closing = useRef<{ count: number; next: string | undefined }>(undefined);
   useLayoutEffect(() => {
     const now = closing.current;
-    if (!now || all.some(({ key }) => key === now.key)) return;
+    if (!now || all.length >= now.count) return;
     closing.current = undefined;
     const next = [...list.current!.querySelectorAll<HTMLElement>("[role=tab]")][all.findIndex(({ key }) => key === now.next)];
     next?.focus({ preventScroll: true });
     if (now.next !== undefined) inSight(now.next);
   });
+  const dismiss = (key: string, others = false) => {
+    closing.current = { count: all.length, next: others ? key : neighbour(all.map((one) => one.key), key) };
+    close(key, others);
+  };
   const names = Map.groupBy(all, ({ name }) => name);
   const twin = ({ name, more }: OpenTab) => (names.get(name)!.length > 1 ? more : undefined);
   return (
-    <TabsList ref={list} aria-label="Open beside the page" className={className}>
-      {all.map((tab) => { const { key, name, whole, icon, sign, says } = tab, more = twin(tab); return (
-        <TabsTab key={key} value={key} label={plain(says ? `${whole}, ${says}` : whole)} closes={plain(["Close", name, more].filter(Boolean).join(" "))} onClose={() => {
-          closing.current = { key, next: neighbour(all.map((one) => one.key), key) };
-          close(key);
-        }}>
-          <span className="flex shrink-0 items-center gap-1" aria-hidden="true">{icon}{sign && <span data-sign="" className="[&_svg]:size-3.5">{sign}</span>}</span>
-          <span className="truncate"><Inert text={name} />{more && <span className="font-normal"> <Inert text={more} /></span>}</span>
-        </TabsTab>
-      ); })}
-    </TabsList>
+    <MenuArea tabs={{ all, close: dismiss }}>
+      <TabsList ref={list} aria-label="Open beside the page" className={className}>
+        {all.map((tab) => { const { key, name, whole, icon, sign, says } = tab, more = twin(tab); return (
+          <TabsTab key={key} value={key} about={`tab.${tab.link}`} label={plain(says ? `${whole}, ${says}` : whole)} closes={plain(["Close", name, more].filter(Boolean).join(" "))} onClose={() => dismiss(key)}>
+            <span className="flex shrink-0 items-center gap-1" aria-hidden="true">{icon}{sign && <span data-sign="" className="[&_svg]:size-3.5">{sign}</span>}</span>
+            <span className="truncate"><Inert text={name} />{more && <span className="font-normal"> <Inert text={more} /></span>}</span>
+          </TabsTab>
+        ); })}
+      </TabsList>
+    </MenuArea>
   );
 }

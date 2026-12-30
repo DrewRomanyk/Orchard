@@ -5,7 +5,9 @@ import type { LetMove, MoveRollout, NumberIs, ReadPlan, Rollout, RolloutDoes, Ro
 import { Check } from "../components/icons.tsx";
 import { Sign } from "../frame/Glyph.tsx";
 import { Inert } from "../text/Text.tsx";
+import { menuOf, MoreAbout } from "../ui/more.tsx";
 import { Act, More, Place, When } from "../ui/parts.tsx";
+import { artifactPanel } from "../ui/tabs.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
 import { KindIcon } from "./Artifact.tsx";
@@ -55,7 +57,8 @@ export function MovedFlag({ task, of, chosen, open, to }: { task: Task; of: Roll
     <section aria-labelledby={heading} className={CARD}>
       <div className="flex min-h-8 items-center gap-2.5">
         <KindIcon icon="flag" />
-        <h3 id={heading} tabIndex={-1} className="min-w-0 flex-1 truncate font-semibold outline-none"><a href={to(artifactId)} onClick={(event) => tapped(event, artifactId, open)} aria-current={artifactId === chosen || undefined} className="text-foreground no-underline hover:underline touch:-my-3.5 touch:py-3.5"><Inert text={flag} /></a></h3>
+        <h3 id={heading} tabIndex={-1} className="min-w-0 flex-1 truncate font-semibold outline-none"><a {...menuOf(artifactPanel(task.id, artifactId))} href={to(artifactId)} onClick={(event) => tapped(event, artifactId, open)} aria-current={artifactId === chosen || undefined} className="text-foreground no-underline hover:underline touch:-my-3.5 touch:py-3.5"><Inert text={flag} /></a></h3>
+        <MoreAbout about={artifactPanel(task.id, artifactId)} name={flag} className="size-touch shrink-0" />
         {!gone && <span className="shrink-0 text-sm">{state === "done" ? <span className="flex items-center gap-1"><Check className="size-4 text-done" />Done</span> : share === undefined ? "Not known who has it" : <>{share} have it{was && `, was ${was}`}</>}</span>}
       </div>
       {!gone && <Steps steps={steps} flag={flag} still={state !== "opens"} />}
@@ -64,7 +67,7 @@ export function MovedFlag({ task, of, chosen, open, to }: { task: Task; of: Roll
         <ul aria-label="Numbers" className="grid list-none gap-1 text-sm">
           {numbers.map((one) => (
             <li key={one.artifactId} className="flex flex-wrap items-baseline justify-between gap-x-4">
-              <span><a href={to(one.artifactId)} onClick={(event) => tapped(event, one.artifactId, open)} className="text-foreground"><Inert text={one.title} /></a> <span className="text-muted-foreground"><Inert text={one.limits} /></span></span>
+              <span><a {...menuOf(artifactPanel(task.id, one.artifactId))} href={to(one.artifactId)} onClick={(event) => tapped(event, one.artifactId, open)} className="text-foreground"><Inert text={one.title} /></a><MoreAbout about={artifactPanel(task.id, one.artifactId)} name={one.title} className="size-touch align-middle" /> <span className="text-muted-foreground"><Inert text={one.limits} /></span></span>
               {one.is && <span><b className="font-semibold">{NUMBER[one.is]}</b>{one.value && <span className="text-muted-foreground">, <Inert text={one.value} /></span>}</span>}
             </li>
           ))}

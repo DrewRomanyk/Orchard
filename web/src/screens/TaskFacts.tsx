@@ -14,6 +14,7 @@ import { InWords } from "./Asks.tsx";
 import { leftOut } from "./facts.ts";
 import { FromThread } from "./HandOver.tsx";
 import { useAccounts } from "./Limit.tsx";
+import { RowLink } from "./RowLink.tsx";
 import { OWN_LOGINS } from "./Shown.tsx";
 import type { TaskView } from "./Task.tsx";
 import { OthersWait, useOthers, WaitList } from "./Waits.tsx";
@@ -52,9 +53,12 @@ function About({ task, project, accounts }: { task: Task; project: Project | und
       <p><Inert text={task.outcome} /></p>
       <Facts rows={[
         ...row(run, "Agent", () => <Agent run={run!} accounts={accounts} />),
-        ...row(project, "Project", () => <a href={href(["projects", project!.id])}><ProjectName of={project!} /></a>),
-        ...row(initiative, "Initiative", () => <a href={href(["initiatives", initiative!.id])}><Inert text={initiative!.name} /></a>),
-        ["Waits for", task.plan.waits.length === 0 ? "Nothing" : holds.length === 0 ? <WaitList task={task} /> : <ul className="list-none">{[...new Set(holds.map(({ on }) => on))].map((on) => <li key={on}><a href={href(["tasks", on])}><Inert text={others?.find((one) => one.id === on)?.title ?? "Another task"} /></a></li>)}</ul>],
+        ...row(project, "Project", () => <RowLink of={project} href={href(["projects", project!.id])}><ProjectName of={project!} /></RowLink>),
+        ...row(initiative, "Initiative", () => <RowLink of={initiative} href={href(["initiatives", initiative!.id])}><Inert text={initiative!.name} /></RowLink>),
+        ["Waits for", task.plan.waits.length === 0 ? "Nothing" : holds.length === 0 ? <WaitList task={task} /> : <ul className="list-none">{[...new Set(holds.map(({ on }) => on))].map((on) => {
+          const other = others?.find((one) => one.id === on);
+          return <li key={on}><RowLink of={other} href={href(["tasks", on])}><Inert text={other?.title ?? "Another task"} /></RowLink></li>;
+        })}</ul>],
         ...row(task.waitedForBy.length > 0, "Waiting for it", () => <OthersWait task={task} />),
         ["Workflow", <Inert text={list(task.phaseDetails.map((one) => one.name))} />],
         ...row(task.plan.flag, "Flag", () => <code><Inert text={task.plan.flag!} /></code>),

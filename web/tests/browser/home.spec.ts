@@ -8,6 +8,7 @@ import { audit, expect, needsYou, NOTHING_SENT, rested, sidebar, slowly, tapRow,
 const phone = () => test.info().project.name === "phone";
 const needs = (page: Page) => page.getByRole("table", { name: "Needs you" });
 const row = (page: Page, title: string) => needs(page).getByRole("row").filter({ hasText: title });
+const choicesIn = (question: Locator) => question.getByRole("button").and(question.locator(':not([data-more="task.t-replay"][aria-haspopup="menu"])'));
 const titles = (table: Locator) => table.getByRole("link").allTextContents();
 const menu = async (page: Page, button: RegExp | string, item: RegExp | string) => {
   await page.getByRole("button", { name: button }).click();
@@ -73,13 +74,14 @@ test("a short question is answered in its row, which stays where it is and says 
   for (const words of ["“The design names five points. The code has a sixth, between the receipt and the message.”", "Yes, stop there too: The journey takes a little longer", "No, five are enough: The sixth point stays untested"]) await expect(question).toContainText(words);
   await expect(question).not.toContainText("If nobody answers");
   await expect(question.getByRole("button", { name: "No, five are enough" })).toHaveAccessibleDescription(REPLAY);
+  await expect(question.getByRole("button", { name: "More about Replay an approval after a restart" })).toHaveCount(phone() ? 1 : 0);
   // The suggested one is the first.
-  await expect(question.getByRole("button")).toHaveText(["Yes, stop there too, suggested", "No, five are enough"]);
+  await expect(choicesIn(question)).toHaveText(["Yes, stop there too, suggested", "No, five are enough"]);
   const before = await titles(needs(page));
   await question.getByRole("button", { name: "No, five are enough" }).click();
   await expect(question).toContainText(/Decided\s*ORC-\d+ Question/);
   await expect(question.getByRole("status")).toHaveText("“No, five are enough”. Build goes on.");
-  await expect(question.getByRole("button")).toHaveCount(0);
+  await expect(choicesIn(question)).toHaveCount(0);
   await expect(question.getByRole("link")).toBeFocused();
   expect((await titles(needs(page))).slice(0, before.length)).toEqual(before);
   expect(orchard.sent()).toEqual([expect.objectContaining({ path: "/api/requests/req-point/answer", body: expect.objectContaining({ version: 1, publication: 1, responseId: "point-2", working: false }) })]);
@@ -196,10 +198,10 @@ for (const [name, change] of Object.entries(UNUSUAL)) {
     await orchard.open();
     const question = row(page, REPLAY);
     await expect(question).toContainText(GOES_ON);
-    await expect(question.getByRole("button")).toHaveCount(2);
+    await expect(choicesIn(question)).toHaveCount(2);
     change(orchard.mock);
     orchard.mock.changed(["t-replay"], ["prj-orchard"]);
-    await expect(question.getByRole("button")).toHaveCount(0);
+    await expect(choicesIn(question)).toHaveCount(0);
     await expect(question).not.toContainText("Then Build goes on");
     await question.getByRole("link").click();
     await expect(page).toHaveURL(/panel=phase\.t-replay\.t-replay-build\.req-point$/);
@@ -216,9 +218,9 @@ for (const [what, path] of [["accounts", "accounts"], ["projects", "projects"], 
     await expect(question).toBeVisible();
     // The row has its task by then, because the words of the question on the page come from there.
     await expect.poll(() => page.evaluate(() => performance.getEntriesByType("resource").some(({ name }) => name.endsWith("/api/tasks/t-replay")))).toBe(true);
-    await expect(question.getByRole("button")).toHaveCount(0);
+    await expect(choicesIn(question)).toHaveCount(0);
     free();
-    await expect(question.getByRole("button")).toHaveCount(2);
+    await expect(choicesIn(question)).toHaveCount(2);
   });
 }
 
@@ -275,7 +277,7 @@ test("a tool that never says what is left gets its answer in the row too, once t
   const question = row(page, REPLAY);
   await expect(question).toBeVisible();
   await expect.poll(() => page.evaluate(() => performance.getEntriesByType("resource").some(({ name }) => name.endsWith("/accounts/acc-codex/left")))).toBe(true);
-  await expect(question.getByRole("button")).toHaveCount(0);
+  await expect(choicesIn(question)).toHaveCount(0);
   // It says who is signed in, so the row does not leave that open. The page knows that before what is left, because a row
   // whose facts change once it has buttons asks for another look.
   const codex = mock.world.accounts.find(({ id }) => id === "acc-codex")!;
@@ -286,7 +288,7 @@ test("a tool that never says what is left gets its answer in the row too, once t
   await Promise.all(known);
   mock.left.delete("acc-codex");
   mock.changed(["t-replay"], ["prj-orchard"]);
-  await expect(question.getByRole("button")).toHaveCount(2);
+  await expect(choicesIn(question)).toHaveCount(2);
   await expect(question).toContainText("Then Build goes on with Codex, which chooses the model, on your ChatGPT plan.");
   await expect(question).not.toContainText("does not know");
 });
@@ -295,7 +297,7 @@ test("what changes about the start under the finger is read first, and an answer
   const { mock } = orchard;
   await orchard.open();
   const question = row(page, REPLAY);
-  await expect(question.getByRole("button")).toHaveCount(2);
+  await expect(choicesIn(question)).toHaveCount(2);
   mock.world.accounts[0]!.reach = "Everything on this computer.";
   mock.changed();
   await expect(question).toContainText("Changed while you were here: what Codex costs or may do.");
@@ -305,7 +307,7 @@ test("what changes about the start under the finger is read first, and an answer
   // Another worker went on since. The next one gets the answer, and this tap starts none.
   mock.phase("t-replay-build")[0].run!.generation++;
   await page.reload();
-  await expect(question.getByRole("button")).toHaveCount(2);
+  await expect(choicesIn(question)).toHaveCount(2);
   await expect(question).not.toContainText("Then Build goes on");
   await question.getByRole("button", { name: "No, five are enough" }).click();
   await expect(question.getByRole("status")).toHaveText("“No, five are enough”");
@@ -333,10 +335,10 @@ test("a question with more to read than fits is only opened, and a suggestion th
   await orchard.open();
   const question = row(page, REPLAY);
   await expect(question).toContainText("The worker suggests: “No strong opinion”");
-  await expect(question.getByRole("button")).toHaveText(["Yes, stop there too", "No, five are enough"]);
+  await expect(choicesIn(question)).toHaveText(["Yes, stop there too", "No, five are enough"]);
   request.situation = "The code has a sixth point. ".repeat(12);
   orchard.mock.changed();
-  await expect(question.getByRole("button")).toHaveCount(0);
+  await expect(choicesIn(question)).toHaveCount(0);
   await question.getByRole("link").click();
   await expect(page).toHaveURL(/panel=phase\.t-replay\.t-replay-build\.req-point$/);
 });
@@ -350,7 +352,7 @@ test("an answer that lets the worker go on says once that a newer brief waits", 
     const question = row(page, REPLAY);
     await expect(question).toContainText(GOES_ON);
     await expect(question.getByText("r4 of the brief waits for you. This goes on with r3.")).toHaveCount(times);
-    await expect(question.getByRole("button")).toHaveCount(2);
+    await expect(choicesIn(question)).toHaveCount(2);
     await question.getByRole("link").click();
     await expect(panel.getByText(ON_PAGE)).toBeVisible();
     await expect(panel.getByText(waits)).toHaveCount(times);
@@ -403,7 +405,7 @@ test("what takes the place of a list, a result or a question is not decided by a
   await tapAsSoonAs(page, "Late saves are kept aside.", "Accept");
   await expect(row(page, "Late saves are kept aside.")).toContainText("Changed while you were here: the result.");
 
-  await expect(row(page, REPLAY).getByRole("button").first()).toBeEnabled();
+  await expect(choicesIn(row(page, REPLAY)).first()).toBeEnabled();
   const [request, task] = mock.request("req-point");
   task.requests = [{ ...structuredClone(request), id: "req-new", ask: "Is five enough?", askedAt: new Date().toISOString() }];
   mock.changed();
@@ -434,7 +436,7 @@ test("a decided row hides no new decision about the same thing", async ({ page, 
 test("Open stands at the end of every row, also beside its own buttons, and is no second link", async ({ page, orchard }) => {
   plainTasks(orchard.mock, "Ring by day");
   await orchard.open();
-  await expect(row(page, REPLAY).getByRole("button")).toHaveCount(2);
+  await expect(choicesIn(row(page, REPLAY))).toHaveCount(2);
   await expect(row(page, "Ring by day").getByRole("button", { name: "Accept", exact: true })).toBeVisible();
   const rows = needs(page).locator("tbody tr");
   const opens = rows.getByText("Open", { exact: true });

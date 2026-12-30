@@ -147,6 +147,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
 
   const beside = panel?.startsWith("artifact.") ? readOf(panel.slice("artifact.".length)) : undefined;
   const artifacts: Opens = {
+    taskId: task.id,
     chosen: beside?.[0] === task.id ? beside[1] : undefined,
     open: (one) => openPanel(artifactPanel(task.id, one)),
     to: (one) => address({ panel: artifactPanel(task.id, one), full: undefined }),

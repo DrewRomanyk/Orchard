@@ -11,6 +11,7 @@ import { useWish, type Written } from "../talk/Composer.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
 import { atBeginning } from "../talk/history.ts";
 import { Words } from "../talk/Steps.tsx";
+import { RowLink } from "./RowLink.tsx";
 import { Inert, OneLine, Said } from "../text/Text.tsx";
 import { More, Wait, When } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
@@ -182,7 +183,7 @@ function Handed({ thread, talk, project, written: { key, told }, accounts }: { t
   return (
     <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-1.5">
       <p className="text-sm font-semibold">Linked thread</p>
-      <p className="flex min-w-0 items-center gap-2 rounded-md border border-border px-3 py-1.5"><Talk className="size-4 shrink-0 text-muted-foreground" /><a className="flex min-h-7 min-w-0 flex-1 items-center text-foreground touch:min-h-touch" href={href(["threads", thread.id])}><OneLine text={thread.begins} /></a></p>
+      <p className="flex min-w-0 items-center gap-2 rounded-md border border-border px-3 py-1.5"><Talk className="size-4 shrink-0 text-muted-foreground" /><RowLink of={thread} className="flex min-h-7 min-w-0 flex-1 items-center text-foreground touch:min-h-touch" href={href(["threads", thread.id])}><OneLine text={thread.begins} /></RowLink></p>
       <p role="status" id={HANDED} className="text-sm text-muted-foreground">
         The Lead gets this thread to read{upTo && <>, up to <When at={upTo.at} /></>}.
         {newest !== last.n && " What came after that is not sent with this tap."}
@@ -208,4 +209,4 @@ export function Became({ thread: { became, handedTo, newest } }: { thread: Threa
 }
 
 /** Where a task or a line of a list comes from. */
-export const FromThread = ({ from: { threadId, begins } }: { from: { threadId: string; begins: string } }) => <a className={LINK} href={href(["threads", threadId])}><Inert text={begins} /></a>;
+export const FromThread = ({ from: { threadId, begins } }: { from: { threadId: string; begins: string } }) => <RowLink of={{ id: threadId, begins }} className={LINK} href={href(["threads", threadId])}><Inert text={begins} /></RowLink>;
