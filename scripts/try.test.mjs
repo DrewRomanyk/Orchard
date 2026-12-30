@@ -761,8 +761,9 @@ test("the nightly issue is created once and renewed without publishing local out
 test("the nightly check fetches main, cleans its private copy and reports only a completed failure", () => {
   const signal = join(root, "stop"), calls = join(root, "calls");
   const atFive = "data:text/javascript,globalThis.Date = class extends Date { getHours() { return 5 } }";
-  const run = () => spawnSync(process.execPath, ["--import", atFive, "scripts/nightly.mjs"], { cwd: repo, encoding: "utf8", timeout: 15_000,
-    env: { ...process.env, PATH: join(root, "bin") + delimiter + process.env.PATH, STATE_DIRECTORY: root, ORCHARD_PAUSE_FILE: signal } });
+  const home = join(root, "home");
+  const run = browsers => spawnSync(process.execPath, ["--import", atFive, "scripts/nightly.mjs"], { cwd: repo, encoding: "utf8", timeout: 15_000,
+    env: { ...process.env, HOME: home, PLAYWRIGHT_BROWSERS_PATH: browsers, PATH: join(root, "bin") + delimiter + process.env.PATH, STATE_DIRECTORY: root, ORCHARD_PAUSE_FILE: signal } });
   git("branch", "-M", "control");
   git("branch", "main");
   git("remote", "add", "origin", repo);
@@ -777,17 +778,20 @@ echo '[]'
     // Only the temporary checkout gets the stand-in.
     git("switch", "-q", "control");
   };
-  lane('console.log("private output"); process.exit(1)');
+  const browsersUsed = () => readFileSync(join(root, "last.log"), "utf8").trim();
+  lane('console.log("private output", process.env.PLAYWRIGHT_BROWSERS_PATH); process.exit(1)');
   const red = run();
   assert.equal(red.status, 1, red.stderr);
   assert.match(red.stdout, /failure/);
+  assert.equal(browsersUsed(), "private output " + join(home, ".cache/ms-playwright"));
   const sent = readFileSync(calls, "utf8");
   assert.match(sent, /issue create/);
   assert.doesNotMatch(sent, /private output/);
   assert.equal(git("worktree", "list", "--porcelain").split("worktree ").length, 2);
-  lane(`import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(signal)}, ""); setInterval(() => {}, 1000);`);
-  const cut = run();
+  lane(`import { writeFileSync } from "node:fs"; console.log(process.env.PLAYWRIGHT_BROWSERS_PATH); writeFileSync(${JSON.stringify(signal)}, ""); setInterval(() => {}, 1000);`);
+  const cut = run("0");
   assert.equal(cut.status, 0, cut.stderr);
+  assert.equal(browsersUsed(), "0");
   assert.equal(readFileSync(calls, "utf8"), sent);
   git("remote", "remove", "origin");
   const paused = run();
