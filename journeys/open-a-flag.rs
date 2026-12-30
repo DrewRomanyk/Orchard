@@ -557,6 +557,21 @@ fn an_open_flag_whose_kind_lost_its_yes_stays_in_the_inbox() {
     host.stop();
 }
 
+fn archives(host: &Orchard, project: &str) -> Value {
+    let path = format!("/api/projects/{project}/archive");
+    let card = host.get(&path);
+    let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"],
+        "stops": [], "pullRequests": [], "waitedForBy": [] });
+    host.tap(&path, &seen)[0].clone()
+}
+
+fn deletes(host: &Orchard, project: &str, archived: &Value) -> (u16, Value) {
+    let body = json!({ "pause": archived["pause"], "name": archived["name"],
+        "onlyHere": archived["onlyHere"] });
+    let path = format!("/api/projects/{project}/delete");
+    host.try_tap(&path, &body).unwrap()
+}
+
 /// It was off when its project was archived, and somebody opens it after that.
 #[test]
 fn an_open_flag_of_an_archived_project_is_told_and_holds_its_deletion() {
@@ -567,19 +582,8 @@ fn an_open_flag_of_an_archived_project_is_told_and_holds_its_deletion() {
     approve(&host, &task);
     let one = until_state(&host, &task, "waits");
     let project = text(&host.task(&task)["projectId"]).to_owned();
-    let archives = || {
-        let path = format!("/api/projects/{project}/archive");
-        let card = host.get(&path);
-        let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"],
-            "stops": [], "pullRequests": [], "waitedForBy": [] });
-        host.tap(&path, &seen)[0].clone()
-    };
-    let delete = |archived: &Value| {
-        let body = json!({ "pause": archived["pause"], "name": archived["name"],
-            "onlyHere": archived["onlyHere"] });
-        let path = format!("/api/projects/{project}/delete");
-        host.try_tap(&path, &body).unwrap()
-    };
+    let archives = || archives(&host, &project);
+    let delete = |archived: &Value| deletes(&host, &project, archived);
     let archived = archives();
     assert_eq!(waits_for_owner(&host), [""; 0], "nobody has it");
     opens_by_hand(&shop);
@@ -753,11 +757,7 @@ fn a_flag_left_behind_is_told_once_it_is_open_and_also_after_its_task_was_droppe
     assert_eq!(plan["missing"].as_array().unwrap().len(), 1, "{plan}");
     assert_eq!([&plan["shown"], &plan["before"]], [&Value::Null; 2]);
     let project = text(&shown["projectId"]).to_owned();
-    let path = format!("/api/projects/{project}/archive");
-    let card = host.get(&path);
-    let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"],
-        "stops": [], "pullRequests": [], "waitedForBy": [] });
-    let archived = host.tap(&path, &seen)[0].clone();
+    let archived = archives(&host, &project);
     let told = until_told(&host, 1);
     assert!(told[0].contains("Bring that back first."), "{told:?}");
     assert!(told[0].contains("Its task was dropped."), "{told:?}");
@@ -769,6 +769,41 @@ fn a_flag_left_behind_is_told_once_it_is_open_and_also_after_its_task_was_droppe
     assert_eq!(waits_for_owner(&host), [""; 0]);
     assert_eq!(shop.flag(), (true, 20));
     assert_eq!(shop.moves(), [""; 0]);
+    host.stop();
+}
+
+/// Somebody opens it after the last look, and nobody could ask about it once its project is deleted.
+#[test]
+fn a_project_with_an_open_flag_left_behind_is_not_deleted() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    until_state(&host, &task, "waits");
+    first_look_is_over(&shop);
+    host.stop();
+    goes_back(&shop);
+    let host = shop.host();
+    agrees_to_kinds_again(&shop, &host);
+    until_told(&host, 0);
+    let project = text(&host.task(&task)["projectId"]).to_owned();
+    let archived = archives(&host, &project);
+    opens_by_hand(&shop);
+    let (status, says) = deletes(&host, &project, &archived);
+    assert_eq!(status, 422, "{says}");
+    let says = text(&says["message"]);
+    assert!(says.contains("Bring the project back"), "{says}");
+    let told = until_told(&host, 1);
+    assert!(told[0].contains("Bring that back first."), "{told:?}");
+
+    let back = json!({ "pause": archived["pause"] });
+    host.tap(&format!("/api/projects/{project}/bring-back"), &back);
+    taps(&host, &rollout(&host, &task), "leave");
+    let archived = archives(&host, &project);
+    let (status, says) = deletes(&host, &project, &archived);
+    assert_eq!(status, 200, "{says}");
+    assert!(shop.flag().0, "the owner moves it now");
     host.stop();
 }
 
@@ -828,8 +863,9 @@ fn a_flag_left_behind_is_allowed_again_alone() {
     let after = host.tap(&format!("/api/tasks/{task}/rollouts"), &yes);
     assert_eq!(after["rolloutPlans"], Value::Null);
     let all = after["rollouts"].as_array().unwrap();
-    assert_eq!(all.len(), 3, "{all:?}");
-    assert_eq!(all[2]["artifactId"], left["artifactId"]);
+    assert_eq!(all.len(), 2, "only the newest one of each flag: {all:?}");
+    assert_eq!(all[1]["artifactId"], left["artifactId"]);
+    assert_ne!(all[1]["id"], left["id"]);
     assert_eq!(waits_for_owner(&host), [""; 0]);
     host.stop();
 }

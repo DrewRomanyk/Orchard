@@ -363,7 +363,7 @@ impl Menu {
     /// An older Orchard ran in between. As `copy.rs` does it.
     async fn went_back(&self) -> Result<()> {
         let ends = "UPDATE rollouts SET ended='over', ended_by='Orchard', ended_at=max(?1,asked_at)
-            WHERE ended IS NULL";
+            WHERE ended IS NULL OR (ended='over' AND ended_by='Orchard')";
         let ends = sqlx::query(ends).bind(self.now);
         ends.execute(&self.desk.raw).await?;
         Ok(())
@@ -1679,8 +1679,8 @@ async fn a_flag_that_an_older_orchard_left_behind_asks_until_the_owner_answers()
     Ok(())
 }
 
-/// Nobody had it when the right ended, and somebody else opened it since. What was measured before the next
-/// yes says nothing about whoever has it now, also after Orchard saw them.
+/// Nobody had it when the right ended, and somebody else opened it since. What was measured before Orchard
+/// saw them says nothing about them, and what was measured since does.
 #[tokio::test]
 async fn a_look_at_a_flag_left_behind_makes_no_old_number_count() -> Result<()> {
     for looks in 0..3 {
@@ -1690,12 +1690,125 @@ async fn a_look_at_a_flag_left_behind_makes_no_old_number_count() -> Result<()> 
         menu.went_back().await?;
         menu.now += HOUR;
         menu.by_hand(20.0);
+        let mut first = None;
         for _ in 0..looks {
             menu.now += HOUR;
             menu.sees_who_has().await?;
+            first.get_or_insert(menu.now);
         }
+        menu.now += HOUR;
         menu.approves_other_steps().await?;
-        assert_eq!(menu.view().await?.at.read_to, menu.now, "{looks}");
+        let read_to = menu.view().await?.at.read_to;
+        assert_eq!(read_to, first.unwrap_or(menu.now), "{looks}");
+    }
+    Ok(())
+}
+
+/// The clock was ahead while Orchard read the numbers, and somebody set it right. A limit that was crossed
+/// since still turns the flag off.
+#[tokio::test]
+async fn a_corrected_clock_hides_no_crossed_limit_of_a_flag_left_behind() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    menu.now -= 10 * DAY;
+    menu.went_back().await?;
+    menu.now += HOUR;
+    menu.sees_who_has().await?;
+    let looked = menu.now;
+    menu.now += HOUR;
+    menu.approves_other_steps().await?;
+    assert_eq!(menu.view().await?.at.read_to, looked);
+    menu.worst = 0.5;
+    assert_eq!(menu.tick().await?, Next::Asks(Ask::Again(10.0)));
+    assert_eq!(menu.wrote, [10.0, 0.0]);
+    Ok(())
+}
+
+/// Nobody could read it before either, so nothing about the flag itself is different.
+#[tokio::test]
+async fn an_open_page_hears_that_nobody_watches_a_flag() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    menu.outside.share = None;
+    menu.later(HOUR).await?;
+    menu.went_back().await?;
+    for hears in [true, false] {
+        menu.now += HOUR;
+        let store = &menu.desk.store;
+        let before = store.changes("home", None).await?.cursor;
+        assert_eq!(menu.sees_who_has().await?, hears);
+        let heard = store.changes("home", Some(before)).await?;
+        assert_eq!(heard.projects.contains(&menu.desk.project), hears);
+        assert_eq!(menu.left_behind().await?, (1, true));
+    }
+    Ok(())
+}
+
+/// The older Orchard can have run once more after a look, and what it did then nobody saw either.
+#[tokio::test]
+async fn going_back_once_more_makes_the_next_look_the_first_one() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    menu.went_back().await?;
+    menu.now += HOUR;
+    menu.sees_who_has().await?;
+    assert_eq!(menu.left_behind().await?, (1, true));
+    menu.went_back().await?;
+    assert_eq!(menu.left_behind().await?, (1, false), "nobody looked since");
+    menu.now += 1;
+    assert!(menu.sees_who_has().await?);
+    assert_eq!(menu.left_behind().await?, (1, true));
+    Ok(())
+}
+
+/// The page shows one right for a flag, and its question is gone with the yes.
+#[tokio::test]
+async fn once_it_is_allowed_again_only_the_new_right_is_shown() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    menu.went_back().await?;
+    menu.now += HOUR;
+    menu.sees_who_has().await?;
+    let old = menu.view().await?;
+    done(lets(&menu, (1, 1), &[(&menu.flag, &block(STEPS))]).await?);
+    let new = menu.view().await?;
+    assert_ne!(new.id, old.id);
+    assert_eq!((new.ended, new.publication), (None, old.publication));
+    Ok(())
+}
+
+/// Another task got the flag after this page was read, and then the owner took it over. The page still says
+/// what Orchard would do, but the owner did not say it to a flag that is theirs.
+#[tokio::test]
+async fn an_old_page_takes_no_flag_back_that_the_owner_took_from_another_task() -> Result<()> {
+    for had_one in [true, false] {
+        let mut menu = Menu::designed(&design(&block(STEPS))).await?;
+        let at = if had_one {
+            done(menu.approve(1, 1, 0, true).await?);
+            done(menu.leaves().await?);
+            let other = design(&block(OTHER_STEPS));
+            let store = &menu.desk.store;
+            done(store.revise(tap(), &menu.task, &other, 1).await?);
+            (2, 2, 1)
+        } else {
+            (1, 1, 0)
+        };
+        let old = menu.before().await?;
+        assert_eq!(old.is_some(), had_one);
+
+        let other = new_task(&menu.desk, &design(&block(STEPS))).await?;
+        for theirs in ["menu", "production", "errors"] {
+            link(&menu.desk.store, "home", linked(theirs, &other)).await?;
+        }
+        let first = std::mem::replace(&mut menu.task, other);
+        done(menu.approve(1, 1, 0, true).await?);
+        menu.now += HOUR;
+        let live = std::mem::replace(&mut menu.task, first.clone());
+        let while_it_opens = menu.before().await?;
+        menu.task = live;
+        done(menu.leaves().await?);
+        menu.task = first;
+        for page in [&old, &while_it_opens] {
+            let approved = menu.approve_from(page.as_deref(), at, true).await?;
+            assert_eq!(approved, Tapped::Refused(Refusal::Outdated), "{had_one}");
+        }
+        done(menu.approve(at.0, at.1, at.2, true).await?);
     }
     Ok(())
 }
@@ -2256,9 +2369,13 @@ async fn a_design_that_leaves_something_out_is_not_approved() -> Result<()> {
     assert_eq!(menu.tick().await?, Next::Stands(Why::NotMerged));
 
     // One flag has one schedule that moves it, whichever task it is.
-    let rights = [menu.may_move(&whole)];
     let store = &menu.desk.store;
     let other = new_task(&menu.desk, &design(&whole)).await?;
+    let before = store.flags_before("home", &other).await?.remove(0).shown;
+    let rights = [MayMove {
+        before: Some(&before),
+        ..menu.may_move(&whole)
+    }];
     for theirs in ["menu", "production", "errors"] {
         link(store, "home", linked(theirs, &other)).await?;
     }
@@ -2615,6 +2732,16 @@ async fn no_other_reason_hides_that_nobody_watches_an_open_flag() -> Result<()> 
 /// It was off when its project was archived, and is open when the project is deleted.
 #[tokio::test]
 async fn a_project_with_an_open_flag_is_not_deleted() -> Result<()> {
+    open_when_its_project_is_deleted(false).await
+}
+
+/// Nobody could ask about it any more.
+#[tokio::test]
+async fn a_project_with_an_open_flag_left_behind_is_not_deleted() -> Result<()> {
+    open_when_its_project_is_deleted(true).await
+}
+
+async fn open_when_its_project_is_deleted(left_behind: bool) -> Result<()> {
     let mut menu = Menu::designed(&design(&block(STEPS))).await?;
     done(menu.approve(1, 1, 0, true).await?);
     menu.tick().await?;
@@ -2628,9 +2755,24 @@ async fn a_project_with_an_open_flag_is_not_deleted() -> Result<()> {
         waited_for_by: &[],
     };
     done(store.archive_project(tap(), &project, seen).await?);
-    for (share, may) in [(30.0, false), (0.0, true)] {
-        menu.by_hand(share);
-        menu.sees_who_has().await?;
+    if left_behind {
+        menu.went_back().await?;
+    }
+    // Before the first look after going back nobody knows it.
+    let looks = [
+        (None, left_behind.then_some(false)),
+        (Some(Some(30.0)), Some(false)),
+        (Some(None), Some(false)),
+        (Some(Some(0.0)), Some(true)),
+    ];
+    for (look, may) in looks {
+        let Some(may) = may else { continue };
+        if let Some(share) = look {
+            menu.now += HOUR;
+            menu.outside.share = share;
+            menu.outside.version += 1;
+            menu.sees_who_has().await?;
+        }
         let store = &menu.desk.store;
         let one = store.archived_projects("home").await?.remove(0);
         let deleted = store

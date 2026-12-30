@@ -57,7 +57,8 @@ pub struct MayMove<'a> {
     pub now: i64,
 }
 
-/// The last right for a flag in the same task, and what the next one takes over from it.
+/// The last right for a flag in the same task, and what the next one takes over from it. If only another
+/// task had one, it is that one, and nothing is taken over.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FlagBefore {
     pub flag: String,
@@ -482,12 +483,21 @@ pub(crate) fn moves(rollouts: &[MayMove<'_>]) -> String {
     }
 }
 
-/// The last right for each flag of this task.
+/// The last right for each flag of this task, and for each other flag the last one that another task had.
 async fn flags_before(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
 ) -> Result<Vec<FlagBefore>> {
+    // An old page knows nothing of them, and the owner can have taken the flag over from one.
+    let mut elsewhere: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT artifact, id, ended FROM rollouts r WHERE space=?1 AND task<>?2 AND rowid=(SELECT
+            max(n.rowid) FROM rollouts n WHERE n.space=r.space AND n.artifact=r.artifact)",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
     let sql = format!(
         "{COLUMNS} WHERE r.space=?1 AND r.task=?2 AND r.rowid=(SELECT max(n.rowid) FROM rollouts n
             WHERE n.space=r.space AND n.task=r.task AND n.artifact=r.artifact)"
@@ -520,9 +530,12 @@ async fn flags_before(
             // Then what was measured since says nothing about whoever has it now.
             at.read_to = i64::MAX;
         }
+        let flag: String = row.try_get("artifact")?;
+        let other = elsewhere.iter().position(|(other, ..)| *other == flag);
+        let other = other.map(|at| elsewhere.swap_remove(at));
         all.push(FlagBefore {
-            flag: row.try_get("artifact")?,
-            shown: json(&(&id, &ended, on_screen(&row)?, stands)),
+            flag,
+            shown: json(&(&id, &ended, on_screen(&row)?, stands, other)),
             paused: !is_over && is_paused,
             off_by_owner: !is_over && row.try_get("off_by_owner")?,
             at: (!is_over).then_some(at),
@@ -530,6 +543,15 @@ async fn flags_before(
             rollout: id,
         });
     }
+    all.extend(elsewhere.into_iter().map(|(flag, id, ended)| FlagBefore {
+        flag,
+        shown: json(&("elsewhere", &id, &ended)),
+        paused: false,
+        off_by_owner: false,
+        at: None,
+        tried: None,
+        rollout: id,
+    }));
     Ok(all)
 }
 
@@ -780,31 +802,6 @@ async fn are_linked(
     .await
 }
 
-#[derive(Clone, Copy)]
-pub enum RolloutsOf<'a> {
-    Task(&'a str),
-    Project(&'a str),
-    Initiative(&'a str),
-}
-
-impl RolloutsOf<'_> {
-    /// The part of a query that picks them. `?2` is the ID.
-    fn sql(self) -> (&'static str, &'static str, String) {
-        let (sql, id) = match self {
-            Self::Task(id) => ("r.task=?2", id),
-            Self::Project(id) => (
-                "r.task IN (SELECT id FROM tasks WHERE space=?1 AND project=?2)",
-                id,
-            ),
-            Self::Initiative(id) => (
-                "r.task IN (SELECT task FROM members WHERE space=?1 AND initiative=?2)",
-                id,
-            ),
-        };
-        ("r.space=?1 AND r.ended IS NULL AND ", sql, id.to_owned())
-    }
-}
-
 /// Whether somebody can have the flag of `r`, whoever opened it. A move upwards that nobody saw yet can have
 /// happened, and what nobody can read can be open. **This is the one place that says so.**
 macro_rules! can_be_open {
@@ -833,9 +830,46 @@ macro_rules! looked_since {
         "(coalesce(r.ended_by,'')='Orchard' AND r.asked_at>r.ended_at)"
     };
 }
+const LOOKED_SINCE: &str = looked_since!();
 
-/// The title of a flag there that somebody gets while Orchard watches it. Whoever ends a task asks this
-/// first, because after that nobody would watch.
+#[derive(Clone, Copy)]
+pub enum RolloutsOf<'a> {
+    Task(&'a str),
+    Project(&'a str),
+    /// Of a project that is deleted, so also those [left behind](Store::rollouts_left_behind). Nobody could
+    /// ask about them any more.
+    Deleted(&'a str),
+    Initiative(&'a str),
+}
+
+impl RolloutsOf<'_> {
+    /// The part of a query that picks them. `?2` is the ID.
+    fn sql(self) -> (&'static str, &'static str, String) {
+        let (sql, id) = match self {
+            Self::Task(id) => ("r.task=?2", id),
+            Self::Project(id) | Self::Deleted(id) => (
+                "r.task IN (SELECT id FROM tasks WHERE space=?1 AND project=?2)",
+                id,
+            ),
+            Self::Initiative(id) => (
+                "r.task IN (SELECT task FROM members WHERE space=?1 AND initiative=?2)",
+                id,
+            ),
+        };
+        let open = match self {
+            Self::Deleted(_) => concat!(
+                "r.space=?1 AND (r.ended IS NULL OR ",
+                left_behind!(),
+                ") AND "
+            ),
+            _ => "r.space=?1 AND r.ended IS NULL AND ",
+        };
+        (open, sql, id.to_owned())
+    }
+}
+
+/// The title of a flag there that somebody can have, and that Orchard watches or asks about. Whoever ends a
+/// task asks this first, because after that nobody would.
 pub(crate) async fn watched(
     tx: &mut SqliteConnection,
     space: &str,
@@ -844,7 +878,8 @@ pub(crate) async fn watched(
     let (open, which, id) = of.sql();
     sqlx::query_scalar(&format!(
         "SELECT a.title FROM rollouts r JOIN artifacts a ON a.space=r.space AND a.id=r.artifact
-        WHERE {open}{which} AND {CAN_BE_OPEN} ORDER BY r.rowid LIMIT 1"
+        WHERE {open}{which} AND iif(r.ended IS NULL, {CAN_BE_OPEN},
+            NOT {LOOKED_SINCE} OR coalesce(r.seen,100)>0) ORDER BY r.rowid LIMIT 1"
     ))
     .bind(space)
     .bind(id)
@@ -1304,9 +1339,10 @@ impl Store {
         let before = before.iter().find(|one| one.rollout == rollout);
         let read_to = before.and_then(|before| before.at).map(|at| at.read_to);
         // Nobody has it, so as with a flag that Orchard moves, no number until now says anything about it.
+        // If somebody can have it, every number from now on does, also after the clock was set back.
         let read_to = match there.share {
-            Some(share) if share <= 0.0 => read_to.map(|read_to| read_to.max(now)),
-            _ => read_to,
+            Some(share) if share <= 0.0 => Some(now),
+            _ => read_to.map(|read_to| read_to.min(now)),
         };
         // An end in the future is from before the clock was set back.
         let saw = sqlx::query(&format!(
@@ -1320,15 +1356,29 @@ impl Store {
         .bind(read_to)
         .execute(&mut *tx)
         .await?;
+        let is_told = saw.rows_affected() > 0 && (is_news || is_first);
+        if is_told {
+            // An open page asks what changed, and the look itself can be the same as the one before.
+            sqlx::query(
+                "INSERT INTO changes (space, project) SELECT space, project FROM tasks
+                WHERE space=? AND id=?",
+            )
+            .bind(space)
+            .bind(row.try_get::<&str, _>("task")?)
+            .execute(&mut *tx)
+            .await?;
+        }
         tx.commit().await?;
-        Ok(saw.rows_affected() > 0 && (is_news || is_first))
+        Ok(is_told)
     }
 
-    /// Those of the newest approval that has one, also if they ended, and earlier ones that were left behind.
+    /// The last one for each flag, if it is of the newest approval that has one, also if it ended, or if it was
+    /// left behind.
     pub async fn rollouts_of(&self, space: &str, task: &str) -> Result<Vec<RolloutView>> {
         let which = format!(
             "r.task=?2 AND (r.publication=(SELECT max(publication) FROM rollouts
-            WHERE space=?1 AND task=?2) OR {LEFT_BEHIND})"
+            WHERE space=?1 AND task=?2) OR {LEFT_BEHIND}) AND NOT EXISTS (SELECT 1 FROM rollouts n
+            WHERE n.space=r.space AND n.task=r.task AND n.artifact=r.artifact AND n.rowid>r.rowid)"
         );
         self.rollouts_where(space, &which, Some(task)).await
     }

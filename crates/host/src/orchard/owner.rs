@@ -1774,7 +1774,7 @@ impl OwnerDesk for Orchard {
         delete: DeleteProject,
     ) -> Reply<Vec<ArchivedProject>> {
         let tap = tap(owner, &delete.request_id);
-        self.look_who_has(tap, RolloutsOf::Project(project)).await?;
+        self.look_who_has(tap, RolloutsOf::Deleted(project)).await?;
         let _turn = self.owner_turn.lock().await;
         // Until the folders are gone nobody looks there, and whoever comes later finds no project.
         let _alone = self.alone_with(project).await?;
@@ -1795,7 +1795,7 @@ impl OwnerDesk for Orchard {
             }
             Tapped::Refused(No::FlagIsOpen(title)) => {
                 let words = format!(
-                    "Orchard still watches the flag “{title}”, and somebody can have it. Bring the \
+                    "Somebody can have the flag “{title}”, and nobody would hear of it any more. Bring the \
                      project back, and turn the flag off or move it yourself, on the page of its task. \
                      Nothing was deleted."
                 );
