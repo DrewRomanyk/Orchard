@@ -45,7 +45,7 @@ impl Ear {
         match self {
             Self::Closed(why) => Some(why.clone()),
             // It can go on for a while, for example with words that came right before its result.
-            Self::Open(run) if run.upgrade().is_some_and(|run| !run.takes_words()) => {
+            Self::Open(run) if run.upgrade().is_none_or(|run| !run.takes_words()) => {
                 Some(HEARS_NO_MORE.into())
             }
             Self::Before | Self::Begins(_) | Self::Open(_) => None,
@@ -72,12 +72,13 @@ impl Hearing {
         }
     }
 
-    /// Returns whether that was the newest try.
+    /// Returns whether nothing newer is on its way. Refusals can come in any order, and the newest try counts.
     fn is_refused(&mut self, tap: &str, why: String) -> bool {
         let is_newest = self.out.last().is_some_and(|(_, one)| one == tap);
         let was = self.out.iter().position(|(_, one)| one == tap);
         if let Some((at, _)) = was.map(|i| self.out.remove(i))
             && is_newest
+            && self.not.as_ref().is_none_or(|(newer, _)| *newer < at)
         {
             self.not = Some((at, why));
         }
@@ -144,7 +145,10 @@ impl Live {
         let is_out = match &mut one.told.ear {
             Ear::Before => true,
             Ear::Begins(waits) => {
-                *waits = Some(words);
+                // The one before never went out. This one says the same, and later.
+                if let Some(before) = waits.replace(words) {
+                    one.told.out.retain(|(_, tap)| *tap != before.id);
+                }
                 true
             }
             Ear::Open(run) => run.upgrade().is_some_and(|run| run.steer(words)),
@@ -266,6 +270,7 @@ mod tests {
         assert!(hears.told_at.is_some());
         // Its run is gone, although nobody removed it here yet.
         live.ear(&one, Ear::Open(Weak::new()));
+        assert_eq!(live.is_deaf(&one).as_deref(), Some(HEARS_NO_MORE));
         live.tell(&one, "second", 2000);
         let hears = live.hears("a", 1).unwrap();
         assert_eq!(hears.not_told.as_deref(), Some(HEARS_NO_MORE));
@@ -308,6 +313,35 @@ mod tests {
         assert_eq!(hears.told_at, Some(moment(1000)));
         assert_eq!(hears.not_told_at, Some(moment(2000)));
         assert_eq!(hears.not_told.as_deref(), Some("It was over."));
+    }
+
+    #[test]
+    fn whichever_refusal_comes_last_both_messages_were_not_delivered() {
+        for order in [["first", "second"], ["second", "first"]] {
+            let (live, one) = (Live::default(), at_work("a", 1));
+            let _told = live.add(&one);
+            live.tell(&one, "first", 1000);
+            live.tell(&one, "second", 2000);
+            for tap in order {
+                live.heard(&one, told(tap, "It was over"));
+            }
+            let hears = live.hears("a", 1).unwrap();
+            assert_eq!(hears.told_at, None);
+            assert_eq!(hears.not_told_at, Some(moment(2000)), "{order:?}");
+        }
+    }
+
+    #[test]
+    fn what_never_went_out_is_not_on_its_way() {
+        let (live, one) = (Live::default(), at_work("a", 1));
+        let _told = live.add(&one);
+        live.ear(&one, Ear::Begins(None));
+        live.tell(&one, "first", 1000);
+        live.tell(&one, "second", 2000);
+        assert!(live.heard(&one, told("second", "It was over")));
+        let hears = live.hears("a", 1).unwrap();
+        assert_eq!(hears.told_at, None);
+        assert_eq!(hears.not_told_at, Some(moment(2000)));
     }
 
     #[test]

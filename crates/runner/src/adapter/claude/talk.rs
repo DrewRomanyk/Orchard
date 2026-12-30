@@ -24,6 +24,8 @@ pub(super) struct TalkReader {
     is_closed: Option<&'static str>,
     /// The last turn has its result. Words that came right before that begin another one.
     is_over: bool,
+    /// The line about a limit that came after the last result. It is for another turn, if one begins.
+    next_limit: Option<Vec<u8>>,
 }
 
 const FINISHED: &str = "The agent takes no more messages in this run";
@@ -40,6 +42,7 @@ impl TalkReader {
             steered: Vec::new(),
             is_closed: None,
             is_over: false,
+            next_limit: None,
         };
         all.say(task, None);
         all
@@ -85,12 +88,22 @@ impl TalkReader {
         self.reader.failed = None;
         self.reader.resets = None;
         self.reader.trouble.went_on();
+        if let Some(limit) = self.next_limit.take() {
+            self.reader.line(Stream::Out, &limit);
+        }
+    }
+
+    fn closes(&mut self, why: &'static str) {
+        self.is_closed.get_or_insert(why);
     }
 
     /// The line that is gone can have been its result, and it ends only once its input does. Whatever it
-    /// has begun it still finishes.
-    fn closes(&mut self, why: &'static str) {
-        self.is_closed.get_or_insert(why);
+    /// has begun it still finishes. If words are left that begin another turn, that one can have ended in it.
+    fn misses(&mut self) {
+        self.closes(MISSED);
+        if self.is_over && !self.open.is_empty() {
+            self.begins_another_turn();
+        }
     }
 
     fn refuse(&mut self, id: String, why: &str) {
@@ -103,8 +116,9 @@ impl Reader for TalkReader {
     fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine> {
         let event = match (stream, serde_json::from_slice::<Value>(line)) {
             (Stream::Out, Ok(event)) => event,
-            (Stream::Out, Err(_)) if line.trim_ascii_start().starts_with(b"{") => {
-                self.closes(MISSED);
+            // Something else can stand in front of it, without a line of its own.
+            (Stream::Out, Err(_)) if line.contains(&b'{') => {
+                self.misses();
                 Value::Null
             }
             _ => Value::Null,
@@ -112,9 +126,8 @@ impl Reader for TalkReader {
         let is_again = event["type"] == "user" && event["isReplay"] == true;
         let is_new = is_again && self.got(at(&event, "/uuid"));
         let begins = match (at(&event, "/type"), at(&event, "/subtype")) {
-            ("system", "init") | ("assistant" | "stream_event", _) => true,
-            // The limit comes before the words that tell of it.
-            ("rate_limit_event", _) => event["rate_limit_info"]["status"] == "rejected",
+            // A turn can also fail before anything else shows that it began.
+            ("system", "init") | ("assistant" | "stream_event" | "result", _) => true,
             _ => is_new,
         };
         if self.is_over && begins {
@@ -137,11 +150,16 @@ impl Reader for TalkReader {
                 self.got(id);
             }
         }
+        // The limit comes before the words that tell of it, and by itself it begins nothing.
+        if self.is_over && event["type"] == "rate_limit_event" {
+            self.next_limit = Some(line.into());
+            return Vec::new();
+        }
         self.reader.line(stream, line)
     }
 
     fn missed(&mut self) {
-        self.closes(MISSED);
+        self.misses();
     }
 
     fn answered(&mut self) -> Option<Answered> {
@@ -296,7 +314,6 @@ mod tests {
             json!({ "type": "user", "uuid": ID, "isReplay": true }),
             json!({ "type": "assistant", "message": { "content": [] } }),
             json!({ "type": "stream_event", "event": {} }),
-            json!({ "type": "rate_limit_event", "rate_limit_info": { "status": "rejected" } }),
         ];
         for sign in signs {
             let mut reader = TalkReader::new("The task");
@@ -314,6 +331,8 @@ mod tests {
             json!({ "type": "user", "uuid": ID, "isReplay": true }),
             json!({ "type": "system", "subtype": "task_notification" }),
             json!({ "type": "rate_limit_event", "rate_limit_info": { "status": "allowed" } }),
+            json!({ "type": "rate_limit_event",
+                "rate_limit_info": { "status": "rejected", "resetsAt": 1_800_000_000 } }),
         ] {
             let mut reader = TalkReader::new("The task");
             reader.steer(words(ID));
@@ -363,6 +382,19 @@ mod tests {
         );
         assert!(is_told, "{ending:?}");
 
+        // Also if nothing else says that another turn began.
+        let mut reader = TalkReader::new("The task");
+        reader.steer(words(ID));
+        for one in [&limit, &said, &over, &result(&error)] {
+            hears(&mut reader, one);
+        }
+        let ending = end(&mut reader);
+        let failure = Failure::SignedOut;
+        assert!(
+            matches!(&ending, Ending::Failed { failure: one, .. } if *one == failure),
+            "{ending:?}"
+        );
+
         // One that says nothing of its reset does not get the time of the one before.
         let mut reader = TalkReader::new("The task");
         reader.steer(words(ID));
@@ -397,13 +429,21 @@ mod tests {
             reader.line(Stream::Out, b"{\"type\":\"result\",\"res");
         };
         let too_long: fn(&mut TalkReader) = |reader| reader.missed();
+        let behind: fn(&mut TalkReader) = |reader| {
+            reader.line(Stream::Out, b"A warning{\"type\":\"result\"}");
+        };
         let asks: fn(&mut TalkReader) = |reader| {
             hears(
                 reader,
                 &json!({ "type": "control_request", "request_id": "1", "request": {} }),
             );
         };
-        for (misses, why) in [(cut, MISSED), (too_long, MISSED), (asks, ASKED)] {
+        for (misses, why) in [
+            (cut, MISSED),
+            (behind, MISSED),
+            (too_long, MISSED),
+            (asks, ASKED),
+        ] {
             let mut reader = TalkReader::new("The task");
             reader.line(Stream::Out, b"A warning");
             reader.line(Stream::Err, b"{");
@@ -421,6 +461,27 @@ mod tests {
                     became
                 }]
             );
+        }
+    }
+
+    #[test]
+    fn a_run_is_not_done_if_the_result_of_its_last_turn_is_lost() {
+        let cut: fn(&mut TalkReader) = |reader| {
+            reader.line(Stream::Out, b"{\"type\":\"result\",\"res");
+        };
+        for loses in [cut, |reader| reader.missed()] {
+            let after = |named: &Value| {
+                let mut reader = TalkReader::new("The task");
+                reader.steer(words(ID));
+                hears(&mut reader, &result(named));
+                loses(&mut reader);
+                end(&mut reader)
+            };
+            let ending = after(&json!({}));
+            assert!(matches!(ending, Ending::Failed { .. }), "{ending:?}");
+            // The first turn took the words, so there is no other one.
+            let took = json!({ "user_message_uuids": [ID] });
+            assert_eq!(after(&took), Ending::Finished);
         }
     }
 
