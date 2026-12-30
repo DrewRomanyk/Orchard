@@ -63,12 +63,13 @@ export function seenWith(from: string, to: string, alone: boolean): void {
 export const atWorkIn = (where: string, run: Run | undefined) => ({ name: `${where} ${run?.generation}`, hears: run?.hears });
 type AtWork = ReturnType<typeof atWorkIn>;
 
-/** What this agent cannot do with the owner's words. What holds for its tool comes first, and then what holds for this run. */
-function cannot(way: Way, account: Account | undefined, { hears }: AtWork): string | undefined {
+/** What this agent cannot do with the owner's words. What holds for its tool comes first, and then what holds for the run at work, if any is. */
+function cannot(way: Way, account: Account | undefined, atWork: AtWork | undefined): string | undefined {
   if (way === "queue") return undefined;
   if (!account) return "Off until it is known what this agent can do.";
   if (account.cannot[way] !== undefined || way === "interrupt") return account.cannot[way];
-  return hears ? hears.whyNot : "Orchard cannot tell this agent anything while it works.";
+  if (!atWork) return undefined;
+  return atWork.hears ? atWork.hears.whyNot : "Orchard cannot tell this agent anything while it works.";
 }
 
 /** `key` is that of the words, `atWork` is the run at work, if any is. `text` is what the owner wrote, and `empty` says that there is nothing to send. */
@@ -82,7 +83,7 @@ export function useWays(key: string, tap: RefObject<HTMLButtonElement | null>, a
   const once = useRef<Way>(undefined);
   // Whoever does the same twice in a hurry has not read yet why nothing happened.
   const refused = useRef<{ chosen: Way | undefined; at: number }>(undefined);
-  const off = (way: Way) => atWork && cannot(way, account, atWork);
+  const off = (way: Way) => cannot(way, account, atWork);
   const usual = usualWay(sends, (way) => off(way) === undefined);
   const refuse = (says: ReactNode) => { say({ text, says }); refused.current = { chosen: once.current, at: performance.now() }; return undefined; };
   const take = () => {
