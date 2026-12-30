@@ -941,6 +941,15 @@ export type Begun = {
   initiativeId?: string,
 };
 
+/**
+ * Who pays for a run, as far as the Host knows it now.
+ * - `plan`: the owner's own plan at the maker of the tool.
+ * - `by_use`: each run costs money.
+ * - `nobody`: a script, which asks no model.
+ * - `unknown`: nothing that the Host has says it.
+ */
+export type Billed = "plan" | "by_use" | "nobody" | "unknown";
+
 export type BringBack = {
   requestId: string,
   /** `Task.leftOut.id` as on screen. */
@@ -959,16 +968,6 @@ export type BringProjectBack = {
   /** `ArchivedProject.pause` on screen. */
   pause: number,
 };
-
-/**
- * Who pays for a run, as far as the Host knows it now.
- *
- * - `plan`: the owner's own plan at the maker of the tool.
- * - `by_use`: each run costs money.
- * - `nobody`: a script, which asks no model.
- * - `unknown`: nothing that the Host has says it.
- */
-export type Billed = "plan" | "by_use" | "nobody" | "unknown";
 
 export type Budget = "not_set" | "no_limit" | "left" | "spent";
 
