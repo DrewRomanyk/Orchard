@@ -55,14 +55,17 @@ fn sending(result: &str, files: &str) -> NewSending {
 /// The numbers before knew only tasks. This makes such data out of what a store of today wrote, with the
 /// indexes, views and triggers that knew nothing of a change. Another build can have left some of it: then
 /// only these tables have no `line`, the others say nothing in it, and the changes themselves are gone or not.
+/// The number right before this one knew them all, but no design with several.
 async fn without_lines(desk: &Desk, missing: &[&str], no_changes: bool) -> Result<()> {
     let options = SqliteConnectOptions::new().filename(&desk.file);
     let options = options
         .foreign_keys(false)
         .pragma("legacy_alter_table", "ON");
     let mut one = options.connect().await?;
+    let knew_all = knew_all(missing, no_changes);
     let mut gone: String = TABLES
         .iter()
+        .filter(|_| !knew_all)
         .map(|table| match missing.contains(table) {
             true => format!("ALTER TABLE {table} DROP COLUMN line;"),
             // This is no news of a task either.
@@ -74,6 +77,19 @@ async fn without_lines(desk: &Desk, missing: &[&str], no_changes: bool) -> Resul
     if no_changes {
         gone += "DROP TABLE lines;";
     }
+    if knew_all {
+        // These were already as they are now.
+        let same: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT type, name, sql FROM sqlite_master
+            WHERE name IN ('sent_once','one_wish','drafts_accepted','drafts_left_out','drafts_insert')",
+        )
+        .fetch_all(&mut one)
+        .await?;
+        gone.extend(
+            same.iter()
+                .map(|(what, name, sql)| format!("DROP {what} {name}; {sql};")),
+        );
+    }
     sqlx::raw_sql(&format!(
         "DROP TRIGGER a_step_builds_one_change; DROP TRIGGER a_pull_request_is_of_one_change;
         DROP TRIGGER a_wish_is_for_one_change; DROP TRIGGER a_step_stays_with_its_change;
@@ -82,11 +98,15 @@ async fn without_lines(desk: &Desk, missing: &[&str], no_changes: bool) -> Resul
         DROP INDEX sendings_by_task; DROP TRIGGER one_change_at_a_time; {} DROP VIEW parts_off;
         ALTER TABLE phases DROP COLUMN place; {gone} PRAGMA user_version = {};",
         include_str!("one-change-each.sql"),
-        orchard_store::VERSION - 2
+        orchard_store::VERSION - if knew_all { 1 } else { 2 }
     ))
     .execute(&mut one)
     .await?;
     one.close().await
+}
+
+fn knew_all(missing: &[&str], no_changes: bool) -> bool {
+    missing.is_empty() && !no_changes
 }
 
 /// What a page shows of these tasks, and what could happen by itself.
@@ -122,8 +142,8 @@ async fn data_that_knows_only_some_of_it_is_the_same_afterwards() -> Result<()> 
         let missing = (0..3).filter(|at| some & (1 << at) != 0);
         let missing: Vec<_> = missing.map(|at| TABLES[at]).collect();
         for no_changes in [true, false] {
-            // With nothing missing there is nothing to do, and with all of it that is the test above.
-            if (some, no_changes) != (0, false) && (some, no_changes) != (7, true) {
+            // With all of it missing that is the test above.
+            if (some, no_changes) != (7, true) {
                 println!("without {missing:?} and the changes: {no_changes}");
                 goes_on_without(&missing, no_changes).await?;
             }

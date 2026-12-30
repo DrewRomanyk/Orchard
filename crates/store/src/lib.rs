@@ -913,16 +913,18 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     }
     // Whatever build made these. One that is as the schema has it stays. An older one can be the beginning
     // of the one of now, so its end has to be the same too.
-    let made: Vec<(String, String)> = sqlx::query_as(
-        "SELECT name, substr(sql,length('CREATE VIEW ')+1)||';' FROM sqlite_master WHERE type='view'
-        AND name IN ('one_agent','parts_off','steps_off','step_yeses','phase_facts','task_results','left_out_now',
-            'link_phases','actions_for_owner','same_changes')",
+    let made: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT type, name, substr(sql,length('CREATE '||type)+2)||';' FROM sqlite_master
+        WHERE type='view' AND name IN ('one_agent','parts_off','steps_off','step_yeses','phase_facts',
+            'task_results','left_out_now','link_phases','actions_for_owner','same_changes',
+            'artifacts_of_tasks')
+        OR type='trigger' AND name IN ('draft_yes_sent_back','draft_yes_brought_back')",
     )
     .fetch_all(&mut *tx)
     .await?;
-    for (view, made) in made {
+    for (what, name, made) in made {
         if !include_str!("schema.sql").contains(&made) {
-            tx.execute(&*format!("DROP VIEW {view}")).await?;
+            tx.execute(&*format!("DROP {what} {name}")).await?;
         }
     }
     let old = "SELECT NOT EXISTS(SELECT 1 FROM sqlite_master WHERE name='artifact_addresses')";
