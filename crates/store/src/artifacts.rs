@@ -291,7 +291,7 @@ impl Store {
     /// long as that is, or a word from long ago would hold it.
     pub async fn to_look(&self, space: &str, now: i64) -> Result<Vec<ToLook>> {
         let rows = sqlx::query(&format!(
-            "WITH needed AS (SELECT a.id, lower(a.link) AS link FROM artifacts a
+            "WITH needed AS (SELECT a.id, a.same_as FROM artifacts a
             WHERE a.space=?1 AND (EXISTS (SELECT 1 FROM action_requests q
                 WHERE q.space=a.space AND q.artifact=a.id AND q.replaced=0
                 AND q.state IN ('asked','running'))
@@ -314,7 +314,7 @@ impl Store {
                     AND j.project=t.project))))
             SELECT o.id, o.kind, o.theirs, o.version, o.asked_at, o.not_before FROM artifacts o
             WHERE o.space=?1 AND (o.id IN (SELECT id FROM needed) OR o.hold IS NOT 'none'
-                AND lower(o.link) IN (SELECT link FROM needed) AND {STILL_READ})
+                AND o.same_as IN (SELECT same_as FROM needed) AND {STILL_READ})
             ORDER BY coalesce(o.asked_at,0), o.id"
         ))
         .bind(space)
@@ -574,9 +574,6 @@ async fn keep_reading(
         && row.try_get::<Option<String>, _>("contains")? == contains
         && before_this == place;
     let number = number + i64::from(!same);
-    if let Some(to) = link.filter(|to| was_at.is_none_or(|was| !was.eq_ignore_ascii_case(to))) {
-        holds::moves(tx, space, id, to).await?;
-    }
     sqlx::query(
         "UPDATE artifacts SET title=?1, link=?2, acts_as=?3, reading=?4, version=?5, fields=?6,
         known=?7, more=?8, data=?9, digest=?10, read_at=?11, not_before=NULL, gone=0, why=NULL,
@@ -617,7 +614,7 @@ async fn keep_reading(
     };
     keep_drafted(tx, (space, id), read).await?;
     let at = (space, id, before.look);
-    holds::read_hold(tx, at, kind, &reading.fields, first).await?;
+    holds::read_hold(tx, at, kind, &reading.fields).await?;
     requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;
     settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let own = new_actions(tx, space, id, kind).await?;

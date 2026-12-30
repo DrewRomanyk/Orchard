@@ -636,6 +636,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(held_versions))",
         ),
         ("artifacts", "held_until", "INTEGER"),
+        ("artifacts", "same_as", "TEXT"),
         (
             "needs_person",
             "artifact",
@@ -820,6 +821,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             }
             if column == "given" {
                 own_words::given_before(&mut tx, table).await?;
+            }
+            if (table, column) == ("artifacts", "same_as") {
+                tx.execute(holds::SAME_SO_FAR).await?;
             }
             never_said_where_undone |= (table, column) == ("workers", "undone_after");
             if (table, column) == ("sendings", "merge") {

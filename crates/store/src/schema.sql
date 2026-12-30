@@ -561,7 +561,8 @@ SELECT e.space, e.seq FROM events e WHERE trim(e.author, ' ' || char(9, 10, 13))
 -- there. `hold` is what the last reading said about a hold on its merge at its source, or NULL if none said
 -- something since Orchard asks for it. `held_versions` are all that were held there or in Orchard, so
 -- nothing merges them by itself. `held_until` is there if a version can have come while it was held, and
--- the first look with a higher number than that is the last one to add its version. `drafted_again` is
+-- the first look with a higher number than that is the last one to add its version. `same_as` is one name for
+-- all that are the same change, of which each kind has at most one, and it is empty if nothing else is. `drafted_again` is
 -- the highest number that its kind ever said for how often it was made a draft again. All times are Unix
 -- milliseconds.
 CREATE TABLE IF NOT EXISTS artifacts (
@@ -600,6 +601,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
     hold TEXT CHECK (hold IN ('none', 'no', 'yes', 'unknown')),
     held_versions TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(held_versions)),
     held_until INTEGER,
+    same_as TEXT,
     drafted_again INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (space, id),
     UNIQUE (space, kind, theirs),
@@ -896,12 +898,15 @@ CREATE TABLE IF NOT EXISTS drafts_known (
 ) STRICT;
 
 -- Changes that were on hold when their project was deleted, with the same `mark`. `by` is who holds it in
--- Orchard, on the clock of `at`, and it is empty if that was over or stood at its source.
+-- Orchard, on the clock of `at`, and it is empty if that was over or stood at its source. `versions` are hashes
+-- of those that were held, and `of_address` says that the mark is that of an address and not of an ID.
 CREATE TABLE IF NOT EXISTS holds_known (
     space TEXT NOT NULL,
     mark TEXT NOT NULL,
     by TEXT,
     at INTEGER NOT NULL,
+    versions TEXT NOT NULL CHECK (json_valid(versions)),
+    of_address INTEGER NOT NULL CHECK (of_address IN (0, 1)),
     PRIMARY KEY (space, mark)
 ) STRICT;
 
@@ -986,19 +991,16 @@ OR (x.state = 'asked' AND EXISTS (SELECT 1 FROM action_requests r WHERE r.space 
 -- Those that only the owner can bring on. A merge that somebody holds asks for nothing until that ends.
 CREATE VIEW IF NOT EXISTS actions_for_owner AS
 SELECT x.space, x.id, x.artifact FROM open_actions x WHERE x.state IN ('asks', 'unsure')
-AND NOT (x.state = 'asks' AND EXISTS (SELECT 1 FROM artifact_actions w WHERE w.space = x.space AND w.id = x.id
-        -- One from before `does` tells only by its name and its words.
-        AND iif(w.does IS NULL, lower(w.action) LIKE '%merge%'
-                OR lower(w.runs) LIKE '%merge%' OR lower(w.input) LIKE '%/merge%',
-            EXISTS (SELECT 1 FROM json_each(w.does) d WHERE d.value = 'merge')))
+AND NOT (x.state = 'asks' AND EXISTS (SELECT 1 FROM artifact_actions w, json_each(w.does) d
+        WHERE w.space = x.space AND w.id = x.id AND d.value = 'merge')
     AND EXISTS (SELECT 1 FROM artifacts a WHERE a.space = x.space AND a.id = x.artifact AND (a.hold IS 'yes'
         OR EXISTS (SELECT 1 FROM needs_person n JOIN artifacts o ON o.space = n.space AND o.id = n.artifact
             WHERE n.space = a.space AND n.ended_at IS NULL
-            AND (o.id = a.id OR lower(o.link) = lower(a.link)))
+            AND (o.id = a.id OR o.same_as = a.same_as))
         -- The same as `STILL_READ` in `holds.rs`.
         OR EXISTS (SELECT 1 FROM artifacts o JOIN artifact_links l ON l.space = o.space AND l.artifact = o.id
             JOIN tasks t ON t.space = l.space AND t.id = l.task
-            WHERE o.space = a.space AND lower(o.link) = lower(a.link) AND o.hold = 'yes' AND o.gone = 0
+            WHERE o.space = a.space AND o.same_as = a.same_as AND o.hold = 'yes' AND o.gone = 0
             AND l.ended IS NULL
             AND NOT EXISTS (SELECT 1 FROM archived_projects p
                 WHERE p.space = t.space AND p.project = t.project)

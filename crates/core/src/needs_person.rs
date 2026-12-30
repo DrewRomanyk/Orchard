@@ -164,6 +164,21 @@ impl Does<'_> {
     }
 }
 
+/// Whether a bot is told here to merge, and not that it should be this version. Then it takes whatever is
+/// there once it gets to it.
+pub fn orders_any_merge(said: &Values, version: &str) -> bool {
+    let names = |text: &str| {
+        let ends = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+        !version.is_empty()
+            && text.match_indices(version).any(|(at, _)| {
+                ends(text[..at].chars().next_back())
+                    && ends(text[at + version.len()..].chars().next())
+            })
+    };
+    said.values()
+        .any(|one| matches!(one, Value::Text(text) if tells_a_bot_to_merge(text) && !names(text)))
+}
+
 fn merge(text: &str) -> bool {
     text.to_lowercase().contains("merge")
 }
@@ -309,6 +324,17 @@ mod tests {
             share: None,
             said: [none, none],
         }
+    }
+
+    #[test]
+    fn a_bot_that_is_not_told_which_version_merges_any() {
+        let said = |text: &str| Values::from([("text".to_owned(), Value::Text(text.into()))]);
+        let any = |text: &str| orders_any_merge(&said(text), "a1b2");
+        assert!(any("/merge"));
+        assert!(any("/merge a1b2c3"), "that is another one");
+        assert!(!any("/merge a1b2") && !any("/merge (a1b2)."));
+        assert!(!any("Thanks"));
+        assert!(orders_any_merge(&said("/merge"), ""));
     }
 
     #[test]

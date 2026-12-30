@@ -1205,6 +1205,7 @@ pub(crate) async fn link(
             .bind(now)
             .execute(&mut *tx)
             .await?;
+            holds::meet(tx, space, &id).await?;
             id
         }
     };

@@ -13,12 +13,12 @@ use sqlx::{Result, SqliteConnection};
 
 use crate::{
     OfKind, Store,
-    action_rules::what_it_is,
+    action_rules::{name_older, what_it_is},
     artifacts::values,
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
     drafted::{mark_of_id, mark_of_link},
-    values::json,
+    values::{json, new_id},
 };
 
 /// What the owner said in Orchard.
@@ -31,9 +31,9 @@ pub struct HoldView {
 }
 
 /// With this in a query, `?1` is the space and `?2` an artifact. Two kinds can know the same thing, and a
-/// hold on one of them is one on the other.
+/// hold on one of them is one on the other. See [`meet`].
 const SAME: &str = "(SELECT o.id FROM artifacts o WHERE o.space=?1 AND (o.id=?2
-    OR lower(o.link)=(SELECT lower(l.link) FROM artifacts l WHERE l.space=?1 AND l.id=?2)))";
+    OR o.same_as=(SELECT l.same_as FROM artifacts l WHERE l.space=?1 AND l.id=?2)))";
 
 /// With this in a query, `o` is an artifact that still says something about a hold. Nobody looks any more
 /// at one without a link, of dropped work, or in an archived project, so its last word is from another
@@ -163,43 +163,141 @@ pub(crate) async fn mark_work(
     Ok(())
 }
 
-/// Its source gives another address for this one, such as after its repository moved. **Everything that knew
-/// the change by the old one goes along,** also what hears of that later or never, so whatever held this one
-/// still does. Call this before anything asks what else is at the new address.
-pub(crate) async fn moves(
-    tx: &mut SqliteConnection,
-    space: &str,
-    artifact: &str,
-    to: &str,
-) -> Result<()> {
-    let meets: bool = sqlx::query_scalar(&format!(
-        "SELECT EXISTS (SELECT 1 FROM artifacts WHERE space=?1 AND lower(link)=lower(?3) AND id NOT IN {SAME})"
-    ))
+/// The same as [`meet`] for all that was there before Orchard kept it. If an address has two of one kind, the
+/// oldest is the same as the oldest of each other kind.
+pub(crate) const SAME_SO_FAR: &str = "WITH each AS (SELECT space, id, lower(link) AS link, row_number() OVER
+        (PARTITION BY space, lower(link), kind ORDER BY rowid) AS which FROM artifacts WHERE link IS NOT NULL),
+    named AS (SELECT space, id, min(id) OVER (PARTITION BY space, link, which) AS name FROM each)
+    UPDATE artifacts SET same_as=n.name FROM named n WHERE n.space=artifacts.space AND n.id=artifacts.id";
+
+/// Finds what else is the same change: something of another kind that names the same address now. **They stay
+/// together from then on,** also if one of them gets another address, such as after its repository moved, and
+/// the other hears of that later or never. Two of one kind are never the same, because their kind says so.
+/// So if this one begins to name the address of another change, it goes over to that one, unless something that
+/// it is with still names the address as well.
+pub(crate) async fn meet(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<()> {
+    // Whoever was asked last knows best what is there now.
+    let there: Vec<String> = sqlx::query_scalar(
+        "SELECT o.id FROM artifacts a JOIN artifacts o ON o.space=a.space AND o.id<>a.id
+            AND lower(o.link)=lower(a.link) AND (a.same_as IS NULL OR o.same_as IS NOT a.same_as)
+        WHERE a.space=? AND a.id=? ORDER BY o.read_at DESC, o.rowid",
+    )
     .bind(space)
     .bind(artifact)
-    .bind(to)
-    .fetch_one(&mut *tx)
+    .fetch_all(&mut *tx)
     .await?;
-    sqlx::query(&format!(
-        "UPDATE artifacts SET link=?3 WHERE space=?1 AND id IN {SAME}"
-    ))
-    .bind(space)
-    .bind(artifact)
-    .bind(to)
-    .execute(&mut *tx)
-    .await?;
-    if meets {
-        // What one of the two groups does not know yet about the end of a hold, the other does not either.
-        sqlx::query(&format!(
-            "UPDATE artifacts SET held_until=looks WHERE space=?1 AND id IN {SAME} AND held_until IS NULL
-            AND EXISTS (SELECT 1 FROM artifacts g WHERE g.space=?1 AND g.id IN {SAME} AND {EVER_HELD})"
-        ))
+    for other in there {
+        let theirs = same(tx, space, &other).await?;
+        let mut ours = same(tx, space, artifact).await?;
+        if ours.contains(&other) {
+            continue;
+        }
+        let (contradict, stays): (bool, bool) = sqlx::query_as(
+            "WITH mine AS (SELECT * FROM artifacts WHERE space=?1 AND id IN (SELECT value FROM json_each(?3))),
+                theirs AS (SELECT * FROM artifacts WHERE space=?1 AND id IN (SELECT value FROM json_each(?4)))
+            SELECT EXISTS (SELECT 1 FROM mine m JOIN theirs t ON t.kind=m.kind),
+                EXISTS (SELECT 1 FROM artifacts a WHERE a.space=?1 AND a.id=?2 AND (
+                    EXISTS (SELECT 1 FROM theirs t WHERE t.kind=a.kind)
+                    OR EXISTS (SELECT 1 FROM mine m WHERE m.id<>a.id AND lower(m.link)=lower(a.link))))",
+        )
         .bind(space)
         .bind(artifact)
-        .execute(tx)
+        .bind(json(&ours))
+        .bind(json(&theirs))
+        .fetch_one(&mut *tx)
+        .await?;
+        if stays && contradict {
+            continue;
+        }
+        if contradict {
+            part(tx, space, artifact).await?;
+            ours = vec![artifact.to_owned()];
+        }
+        // What one side does not know yet about the end of a hold, the other does not either.
+        for (knows, hears) in [(&ours, &theirs), (&theirs, &ours)] {
+            sqlx::query(&format!(
+                "UPDATE artifacts SET held_until=looks WHERE space=?1 AND held_until IS NULL
+                AND id IN (SELECT value FROM json_each(?2)) AND EXISTS (SELECT 1 FROM artifacts g
+                    WHERE g.space=?1 AND g.id IN (SELECT value FROM json_each(?3)) AND {EVER_HELD})"
+            ))
+            .bind(space)
+            .bind(json(hears))
+            .bind(json(knows))
+            .execute(&mut *tx)
+            .await?;
+        }
+        let all: Vec<_> = ours.iter().chain(&theirs).collect();
+        let together = new_id(&mut *tx, "same").await?;
+        sqlx::query(
+            "UPDATE artifacts SET same_as=? WHERE space=? AND id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(together)
+        .bind(space)
+        .bind(json(&all))
+        .execute(&mut *tx)
         .await?;
     }
     Ok(())
+}
+
+/// This one and everything that is the same change.
+async fn same(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<Vec<String>> {
+    sqlx::query_scalar(&format!(
+        "SELECT id FROM artifacts WHERE space=?1 AND id IN {SAME} ORDER BY id"
+    ))
+    .bind(space)
+    .bind(artifact)
+    .fetch_all(tx)
+    .await
+}
+
+/// This one is about another change than the others from here on. **Whatever was on hold stays so on both
+/// sides,** each with a hold of its own: one tap too many takes that away, and one too few would merge.
+async fn part(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<()> {
+    let hold = hold_on(tx, space, artifact).await?;
+    let others = same(tx, space, artifact).await?;
+    let others: Vec<_> = others.iter().filter(|one| *one != artifact).collect();
+    sqlx::query(&format!(
+        "UPDATE artifacts SET held_versions=(SELECT json_group_array(value) FROM (SELECT DISTINCT v.value
+            FROM artifacts g, json_each(g.held_versions) v WHERE g.space=?1 AND g.id IN {SAME}))
+        WHERE space=?1 AND id IN {SAME}"
+    ))
+    .bind(space)
+    .bind(artifact)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE artifacts SET same_as=NULL WHERE space=? AND id=?")
+        .bind(space)
+        .bind(artifact)
+        .execute(&mut *tx)
+        .await?;
+    let (Some(hold), Some(other)) = (hold, others.first()) else {
+        return Ok(());
+    };
+    for side in [artifact, other] {
+        if hold_on(tx, space, side).await?.is_none() {
+            keep_hold(tx, space, side, (&hold.by, hold.at)).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn keep_hold(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    (by, at): (&str, i64),
+) -> Result<i64> {
+    sqlx::query_scalar(
+        "INSERT INTO needs_person(space,artifact,action,at,by) VALUES (?,?,?,?,?) RETURNING number",
+    )
+    .bind(space)
+    .bind(artifact)
+    .bind(Action::Merge.name())
+    .bind(at)
+    .bind(by)
+    .fetch_one(tx)
+    .await
 }
 
 /// These go with their project. What else knows the same change keeps the hold of the owner, and what was
@@ -207,7 +305,7 @@ pub(crate) async fn moves(
 pub(crate) async fn hand_over(tx: &mut SqliteConnection, space: &str, leaving: &str) -> Result<()> {
     // Each one that leaves, with each that stays and knows the same change.
     const PAIRS: &str = "(SELECT g.id AS gone, s.id AS stays FROM artifacts g JOIN artifacts s
-        ON s.space=g.space AND lower(s.link)=lower(g.link)
+        ON s.space=g.space AND s.same_as=g.same_as
         WHERE g.space=?1 AND g.id IN (SELECT value FROM json_each(?2))
         AND s.id NOT IN (SELECT value FROM json_each(?2)))";
     for statement in [
@@ -245,7 +343,7 @@ async fn keep_known(tx: &mut SqliteConnection, space: &str, leaving: &str) -> Re
     let gone: Vec<(String, String, String, Option<String>, bool)> = sqlx::query_as(&format!(
         "SELECT g.id, g.kind, g.theirs, g.link, g.hold IS 'yes' OR {EVER_HELD} FROM artifacts g
         WHERE g.space=?1 AND g.id IN (SELECT value FROM json_each(?2)) AND NOT EXISTS (SELECT 1
-            FROM artifacts s WHERE s.space=g.space AND lower(s.link)=lower(g.link)
+            FROM artifacts s WHERE s.space=g.space AND s.same_as=g.same_as
             AND s.id NOT IN (SELECT value FROM json_each(?2)))"
     ))
     .bind(space)
@@ -258,29 +356,50 @@ async fn keep_known(tx: &mut SqliteConnection, space: &str, leaving: &str) -> Re
             None if held => (None, tick(tx).await?),
             None => continue,
         };
+        let versions: Vec<String> = sqlx::query_scalar(&format!(
+            "SELECT DISTINCT v.value FROM artifacts g, json_each(g.held_versions) v
+            WHERE g.space=?1 AND g.id IN {SAME}"
+        ))
+        .bind(space)
+        .bind(&id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let versions: Vec<_> = versions.iter().map(|one| mark_of_version(one)).collect();
         let marks = marks_of(&kind, &theirs, link.as_deref());
         sqlx::query(
-            "INSERT OR REPLACE INTO holds_known(space,mark,by,at)
-            SELECT ?1, value, ?2, ?3 FROM json_each(?4)",
+            "INSERT OR REPLACE INTO holds_known(space,mark,by,at,versions,of_address)
+            SELECT ?1, value, ?2, ?3, ?5, key>0 FROM json_each(?4)",
         )
         .bind(space)
         .bind(by)
         .bind(at)
         .bind(marks)
+        .bind(json(&versions))
         .execute(&mut *tx)
         .await?;
     }
     Ok(())
 }
 
+/// That of its ID, and then that of its address.
 fn marks_of(kind: &str, theirs: &str, link: Option<&str>) -> String {
     let mut marks = vec![mark_of_id(kind, theirs)];
     marks.extend(link.map(mark_of_link));
     json(&marks)
 }
 
+/// A version that was held in a project that is deleted. It stands among the others, and nobody can read what
+/// it was. One that is a hash already stays as it is.
+fn mark_of_version(version: &str) -> String {
+    const BEGINS: &str = "deleted ";
+    match version.starts_with(BEGINS) {
+        true => version.into(),
+        false => format!("{BEGINS}{}", mark_of_id("version", version)),
+    }
+}
+
 /// The same change is here again after its project was deleted. The hold of the owner that nobody ended still
-/// counts, and what was held waits for a tap.
+/// counts, and what was held waits for a tap. Its first look can name no address yet, so each one asks this.
 async fn restore(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<()> {
     let (kind, theirs, link): (String, String, Option<String>) =
         sqlx::query_as("SELECT kind, theirs, link FROM artifacts WHERE space=? AND id=?")
@@ -288,49 +407,64 @@ async fn restore(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Resu
             .bind(artifact)
             .fetch_one(&mut *tx)
             .await?;
-    let known: Vec<(Option<String>, i64)> = sqlx::query_as(
-        "SELECT DISTINCT by, at FROM holds_known
+    let marks = marks_of(&kind, &theirs, link.as_deref());
+    let known: Vec<(Option<String>, i64, String)> = sqlx::query_as(
+        "SELECT by, at, versions FROM holds_known
         WHERE space=? AND mark IN (SELECT value FROM json_each(?)) ORDER BY at",
     )
     .bind(space)
-    .bind(marks_of(&kind, &theirs, link.as_deref()))
+    .bind(&marks)
     .fetch_all(&mut *tx)
     .await?;
     if known.is_empty() {
         return Ok(());
     }
-    let own = known.iter().find_map(|(by, at)| Some((by.as_ref()?, at)));
+    let own = known
+        .iter()
+        .find_map(|(by, at, _)| Some((by.as_ref()?, *at)));
     if let Some((by, at)) = own
         && hold_on(tx, space, artifact).await?.is_none()
     {
-        sqlx::query("INSERT INTO needs_person(space,artifact,action,at,by) VALUES (?,?,?,?,?)")
-            .bind(space)
-            .bind(artifact)
-            .bind(Action::Merge.name())
-            .bind(at)
-            .bind(by)
-            .execute(&mut *tx)
-            .await?;
+        keep_hold(tx, space, artifact, (by, at)).await?;
     }
-    sqlx::query("UPDATE artifacts SET held_until=looks WHERE space=? AND id=?")
-        .bind(space)
-        .bind(artifact)
-        .execute(&mut *tx)
-        .await?;
-    // From here on this one says it, so an end of the hold is one for good.
-    let at: Vec<_> = known.iter().map(|(_, at)| at).collect();
-    sqlx::query("DELETE FROM holds_known WHERE space=? AND at IN (SELECT value FROM json_each(?))")
-        .bind(space)
-        .bind(json(&at))
-        .execute(tx)
-        .await?;
+    let versions: Vec<_> = known.iter().map(|(_, _, versions)| versions).collect();
+    sqlx::query(
+        "UPDATE artifacts SET held_versions=(SELECT json_group_array(value) FROM (
+            SELECT value FROM json_each(artifacts.held_versions)
+            UNION SELECT v.value FROM json_each(?3) k, json_each(k.value) v))
+        WHERE space=?1 AND id=?2",
+    )
+    .bind(space)
+    .bind(artifact)
+    .bind(json(&versions))
+    .execute(&mut *tx)
+    .await?;
+    mark(tx, space, artifact).await?;
+    // From here on this one says it, so an end of the hold is one for good. Something else can have the
+    // address of the change by now, so what only knows it by its ID stays.
+    let at: Vec<_> = known.iter().map(|(_, at, _)| at).collect();
+    sqlx::query(
+        "DELETE FROM holds_known WHERE space=?1 AND at IN (SELECT value FROM json_each(?2))
+        AND (of_address=1 OR mark IN (SELECT value FROM json_each(?3)))",
+    )
+    .bind(space)
+    .bind(json(&at))
+    .bind(marks)
+    .execute(tx)
+    .await?;
     Ok(())
 }
 
 impl Store {
-    /// Its program found a hold at its source that no look has seen.
+    /// Its program found a hold at its source that no look has seen. That is its last word until the next look,
+    /// also for whatever else knows the same change.
     pub async fn held_there(&self, space: &str, artifact: &str) -> Result<()> {
         let mut tx = self.write().await?;
+        sqlx::query("UPDATE artifacts SET hold='yes' WHERE space=? AND id=?")
+            .bind(space)
+            .bind(artifact)
+            .execute(&mut *tx)
+            .await?;
         mark(&mut tx, space, artifact).await?;
         tx.commit().await
     }
@@ -370,17 +504,7 @@ impl Store {
             Some(hold) => hold.number,
             None => {
                 let now = tick(&mut tx).await?;
-                sqlx::query_scalar(
-                    "INSERT INTO needs_person(space,artifact,action,at,by) VALUES (?,?,?,?,?)
-                    RETURNING number",
-                )
-                .bind(tap.space)
-                .bind(artifact)
-                .bind(Action::Merge.name())
-                .bind(now)
-                .bind(tap.owner)
-                .fetch_one(&mut *tx)
-                .await?
+                keep_hold(&mut tx, tap.space, artifact, (tap.owner, now)).await?
             }
         };
         mark(&mut tx, tap.space, artifact).await?;
@@ -422,26 +546,16 @@ impl Store {
 }
 
 /// What the look with this number says about a hold at its source. While nobody can tell, a hold from
-/// before still counts. `first` is the first look at it.
+/// before still counts.
 pub(crate) async fn read_hold(
     tx: &mut SqliteConnection,
     (space, artifact, look): (&str, &str, i64),
     kind: &OfKind,
     now: &Values,
-    first: bool,
 ) -> Result<()> {
-    if first {
-        restore(tx, space, artifact).await?;
-        // A hold that ended before Orchard knew this one can have been there when its version came.
-        sqlx::query(&format!(
-            "UPDATE artifacts SET held_until=looks WHERE space=?1 AND id=?2 AND held_until IS NULL
-            AND EXISTS (SELECT 1 FROM artifacts g WHERE g.space=?1 AND g.id IN {SAME} AND {EVER_HELD})"
-        ))
-        .bind(space)
-        .bind(artifact)
-        .execute(&mut *tx)
-        .await?;
-    }
+    meet(tx, space, artifact).await?;
+    restore(tx, space, artifact).await?;
+    name_older(tx, space, artifact, kind).await?;
     let says = match held_there(kind.merge.as_ref(), now) {
         HeldThere::NoSuch => "none",
         HeldThere::No => "no",
@@ -496,11 +610,12 @@ pub(crate) async fn was_held(
 ) -> Result<bool> {
     sqlx::query_scalar(&format!(
         "SELECT EXISTS (SELECT 1 FROM artifacts a, json_each(a.held_versions) v
-            WHERE a.space=?1 AND a.id IN {SAME} AND v.value=?3)"
+            WHERE a.space=?1 AND a.id IN {SAME} AND v.value IN (?3,?4))"
     ))
     .bind(space)
     .bind(artifact)
     .bind(version)
+    .bind(mark_of_version(version))
     .fetch_one(tx)
     .await
 }

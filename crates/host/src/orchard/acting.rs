@@ -8,7 +8,7 @@ use orchard_core::{
     effective::Effective,
     request::{State, Why},
 };
-use orchard_packs::{Act, Acted};
+use orchard_packs::{Act, Acted, Ask};
 use orchard_store::{
     self as store, ActionEnd, ActionView, ActionWords, AskedView, MadeArtifact, NewAction, SentYes,
     Stopped,
@@ -303,19 +303,26 @@ impl Orchard {
         let ran = self.ask_kind(known, move |kind, ask| {
             let mut id = asked.id.clone();
             let mut decision = Decision::NotAsked;
-            // It asks nothing itself, and a token or a line of others can have taken a while.
-            if asked.merges && !kind.asks_before.contains(&asked.runs) {
-                let may = match (&asked.last, id.as_deref()) {
+            let asks_nothing = asked.merges && !kind.asks_before.contains(&asked.runs);
+            let begun = id.clone();
+            // The last thing before it starts, because a token, a line of others and its files can take a while.
+            let may_start = || {
+                (ask.may_start)()?;
+                if !asks_nothing {
+                    return Ok(());
+                }
+                fault::point("a merge starts");
+                let may = match (&asked.last, begun.as_deref()) {
                     (Last::Began(of_kind) | Last::Tap(of_kind), Some(id)) => host.block_on(
                         orchard.store.may_still_merge(SPACE, id, &asked.operation, of_kind),
                     ),
                     _ => Ok(false),
                 };
-                if !may.unwrap_or(false) {
-                    let why = "Somebody set a hold, or something else changed before it could begin.";
-                    return (id, Acted::Refused(why.into()), decision);
+                match may {
+                    Ok(true) => Ok(()),
+                    _ => Err("Somebody set a hold, or something else changed before it could begin".into()),
                 }
-            }
+            };
             let mut decide = || {
                 decision = Decision::Failed;
                 fault::point("action asks");
@@ -366,7 +373,15 @@ impl Orchard {
                 Ok(())
             };
             let (acted, _) =
-                kind.act_checked(ask, &asked.of(), asked.account.as_deref(), &mut decide);
+                kind.act_checked(
+                Ask {
+                    may_start: &may_start,
+                    ..ask
+                },
+                &asked.of(),
+                asked.account.as_deref(),
+                &mut decide,
+            );
             let end = match acted {
                 Acted::Unsure(why) if asked.did_it => {
                     let (known, _) = kind.did_it(ask, &asked.of());
