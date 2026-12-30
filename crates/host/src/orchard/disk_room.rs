@@ -51,7 +51,7 @@ pub struct DiskRoom {
     /// Finished runs whose folders could not go yet.
     untidy: Mutex<Vec<Worker>>,
     /// A check that copies downloads holds this, and whoever clears some holds it alone.
-    downloads: RwLock<()>,
+    pub(super) downloads: RwLock<()>,
     /// When a thread asked last for the copy of a folder, by where the branches of that are.
     asked: Mutex<HashMap<String, Instant>>,
 }
@@ -423,6 +423,8 @@ impl Orchard {
     /// Everything that has a limit, and what a crash or a failure left. What is in use, not saved or
     /// the only one of its kind has no limit, so nothing here looks at it.
     pub(super) async fn clean_up(self) {
+        fault::point("clean-up begins");
+        let _alone = self.storage.clears_alone().await;
         let places = self.places.clone();
         let unnamed = fault::limit("half packs", room::HALF_PACKS);
         let swept = blocking(move || {
@@ -438,6 +440,7 @@ impl Orchard {
         if let Err(why) = swept.await {
             eprintln!("Leftovers were not looked for: {}", why.message);
         }
+        self.look_for_what_was_left();
         fault::point("halves swept");
         let Some(disk) = self.disk() else { return };
         let orchard = self.clone();
@@ -467,7 +470,8 @@ impl Orchard {
             let one = &mut all[at];
             // Whatever comes of it, it is looked at once.
             one.kept.stays = true;
-            if self.forget_read_copy(&one.folder, &one.copy).await? {
+            fault::point("read copy is to go");
+            if self.forget_read_copy(&one.folder, &one.copy).await? != Went::No {
                 all.remove(at);
             }
         }
@@ -475,7 +479,7 @@ impl Orchard {
 
     /// Those of which somebody knows what they are copies of: a thread, or only the copy itself. Such a
     /// one is there after a first message that was refused, and after going back to older data.
-    async fn read_copies(&self) -> Reply<Vec<ReadCopy>> {
+    pub(super) async fn read_copies(&self) -> Reply<Vec<ReadCopy>> {
         let used = self.store.folders_used(SPACE).await?;
         let places = self.places.clone();
         let mut known: Vec<_> = (used.into_iter())
@@ -493,8 +497,10 @@ impl Orchard {
             if !self.places.is_inside(&copy) || !is_folder(&copy) {
                 continue;
             }
-            let there = copy.clone();
-            let size = blocking(move || Size::of(&there)).await?;
+            let (orchard, there) = (self.clone(), copy.clone());
+            let goes_on = move || !orchard.is_closing();
+            let size = blocking(move || Size::of_while(&there, goes_on)).await?;
+            let size = size.ok();
             let (bytes, unused) = size.map_or((0, Duration::ZERO), |size| {
                 (size.bytes, ago(size.touched, SystemTime::now()))
             });
@@ -503,7 +509,12 @@ impl Orchard {
                 unused,
                 stays: in_use || self.was_just_asked(&folder.git),
             };
-            all.push(ReadCopy { folder, copy, kept });
+            all.push(ReadCopy {
+                folder,
+                copy,
+                size,
+                kept,
+            });
         }
         Ok(all)
     }
@@ -513,8 +524,15 @@ impl Orchard {
         asked.is_some_and(|at| at.elapsed() < fault::limit("just asked", JUST_ASKED))
     }
 
-    /// False if it has to stay.
-    async fn forget_read_copy(&self, folder: &orchard_store::Folder, copy: &Path) -> Reply<bool> {
+    pub(super) async fn forget_read_copy(
+        &self,
+        folder: &orchard_store::Folder,
+        copy: &Path,
+    ) -> Reply<Went> {
+        // Opening makes one where none is.
+        if !self.places.is_inside(copy) || !is_folder(copy) {
+            return Ok(Went::No);
+        }
         let project = self.open_copy(copy.to_owned(), None).await?;
         let (path, git) = (PathBuf::from(&folder.path), PathBuf::from(&folder.git));
         let is_there = blocking(move || {
@@ -525,36 +543,72 @@ impl Orchard {
         });
         // Also if the owner moved the repository or their disk is not there now.
         if !matches!(is_there.await?, Ok(true)) {
-            return Ok(false);
+            return Ok(Went::No);
         }
         fault::point("read copy compared");
         // Nobody gets this copy as long as this is held. Whoever waited here could be too late: the
         // owner's git asks nobody. It is looked at again the next time.
         let Ok(mut copies) = self.copies.try_lock() else {
-            return Ok(false);
+            return Ok(Went::No);
         };
         let used = self.store.folders_used(SPACE).await?;
         let in_use = |one: &orchard_store::FolderUsed| one.folder.git == folder.git && one.in_use;
         if used.iter().any(in_use) || self.was_just_asked(&folder.git) {
-            return Ok(false);
+            return Ok(Went::No);
         }
         copies.remove(copy);
-        let place = copy.to_owned();
-        let old = blocking(move || move_away(&place)).await??;
+        let (places, place) = (self.places.clone(), copy.to_owned());
+        // Comparing can take minutes, and a link can stand there since.
+        let old = blocking(
+            move || match places.is_inside(&place) && is_folder(&place) {
+                true => move_away(&place),
+                false => Ok(None),
+            },
+        );
+        let old = old.await??;
         drop(copies);
         fault::point("read copy moved away");
-        if let Some(old) = old {
-            blocking(move || orchard_runner::remove(&old)).await??;
+        match old {
+            Some(old) => blocking(move || Went::once_removed(&old)).await,
+            None => Ok(Went::No),
         }
-        Ok(true)
+    }
+}
+
+/// What came of clearing something.
+#[derive(PartialEq, Eq)]
+pub(super) enum Went {
+    Yes,
+    /// Nobody finds it any more, but it still takes room in these places until a later clean-up removes
+    /// them.
+    Later(Vec<PathBuf>),
+    No,
+}
+
+impl Went {
+    /// `old` was moved away to be removed. Blocks.
+    pub fn once_removed(old: &Path) -> Self {
+        let removed = match fault::fails("old removed") {
+            true => Err("It was to fail.".into()),
+            false => orchard_runner::remove(old).map_err(|error| error.to_string()),
+        };
+        match removed {
+            Ok(()) => Self::Yes,
+            Err(why) => {
+                eprintln!("Something that was cleared still takes room: {why}");
+                Self::Later(vec![old.to_owned()])
+            }
+        }
     }
 }
 
 /// One copy of a folder that threads read or once could.
-struct ReadCopy {
-    folder: orchard_store::Folder,
-    copy: PathBuf,
-    kept: Kept,
+pub(super) struct ReadCopy {
+    pub folder: orchard_store::Folder,
+    pub copy: PathBuf,
+    /// `None` if a part of it cannot be read.
+    pub size: Option<Size>,
+    pub kept: Kept,
 }
 
 /// In such a copy, what it is a copy of. Its own name is only a hash of that.
