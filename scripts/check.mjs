@@ -331,7 +331,7 @@ if (need.callers) step("Script: callers", [process.execPath, "--test", "scripts/
 else leftOut.push("The tests of scripts/callers.mjs");
 if (need.tidy) step("Script: tidy", [process.execPath, "--test", "scripts/tidy.test.mjs"]);
 else leftOut.push("The tests of scripts/tidy.mjs");
-if (need.join) step("Script: merge", [process.execPath, "--test", ...(withMac && !isJoinTouched ? [] : ["scripts/merge.test.mjs"]), "scripts/lane.test.mjs", "scripts/github/parts.test.mjs", ...(isMac ? [] : ["scripts/github/checks.test.mjs"])]);
+if (need.join) step("Script: merge", [process.execPath, "--test", ...(withMac && !isJoinTouched ? [] : ["scripts/merge.test.mjs"]), "scripts/lane.test.mjs", "scripts/github/parts.test.mjs", ...(isMac ? [] : ["scripts/github/checks.test.mjs", "scripts/github/mac.test.mjs"])]);
 else leftOut.push("The tests of scripts/merge.mjs, lane.mjs and github");
 if (need.join && isMac) leftOut.push("The tests of scripts/github, which Linux runs");
 if (withMac) {

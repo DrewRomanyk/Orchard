@@ -1,7 +1,6 @@
 // Guards rights, tap, leaves: work goes only to the repository that the owner saw
 //! A folder can say that it belongs to any repository on this computer. The owner sees which one
 //! before they connect it, and Orchard never uses another one after that.
-#![cfg_attr(on_a_mac_too, doc = "Folders behind links, and names in two spellings")]
 
 mod program;
 
@@ -54,6 +53,7 @@ fn private_one(place: &Place) -> std::path::PathBuf {
     other
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Links, and folders with two names")]
 #[test]
 fn a_folder_that_belongs_elsewhere_needs_exactly_the_path_the_owner_saw() {
     let place = Place::new();
@@ -122,6 +122,7 @@ fn a_folder_that_belongs_elsewhere_needs_exactly_the_path_the_owner_saw() {
 }
 
 /// The owner finds a repository from the page, and gets it with what fits to it.
+#[cfg_attr(on_a_mac_too, doc = "Links, and folders with two names")]
 #[test]
 fn a_repository_is_chosen_from_the_folders_and_brings_its_checks() {
     let place = Place::new();
@@ -175,6 +176,7 @@ fn a_repository_is_chosen_from_the_folders_and_brings_its_checks() {
 }
 
 /// The folder is swapped while a result waits for the owner.
+#[cfg_attr(on_a_mac_too, doc = "Links, and folders with two names")]
 #[test]
 fn a_folder_that_leads_elsewhere_now_gets_and_gives_nothing() {
     let place = Place::new();
@@ -297,6 +299,7 @@ fn paste(command: &str) -> String {
     String::from_utf8(said).unwrap()
 }
 
+#[cfg_attr(on_a_mac_too, doc = "It has its own git and its own sh")]
 #[test]
 fn the_owner_tests_exactly_the_result_they_see_and_that_decides_nothing() {
     let place = Place::new();

@@ -76,17 +76,26 @@ fn the_example_fits() {
     assert_eq!(check(&example()).unwrap(), (6, 20));
 }
 
-/// Their recorded cases go stale unnoticed otherwise, as when a reading gets another field.
-#[test]
-#[cfg_attr(on_a_mac_too, doc = "One of them locks and replaces a file")]
-fn the_kinds_of_orchard_fit() {
+/// Its recorded cases go stale unnoticed otherwise, as when a reading gets another field.
+fn fits(kind: &str) {
     let path = std::env::var("PATH").unwrap();
-    for kind in ["flag-file", "number-file", "pull-request"] {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds");
-        let work = TempDir::new().unwrap();
-        let fits = check_kind_of_artifact(&folder.join(kind), work.path(), &path);
-        let fits = fits.unwrap_or_else(|all| panic!("{kind}: {all:?}"));
-        assert!(fits.cases > 0, "{kind}");
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds");
+    let work = TempDir::new().unwrap();
+    let fits = check_kind_of_artifact(&folder.join(kind), work.path(), &path);
+    let fits = fits.unwrap_or_else(|all| panic!("{kind}: {all:?}"));
+    assert!(fits.cases > 0, "{kind}");
+}
+
+#[test]
+#[cfg_attr(on_a_mac_too, doc = "It locks and replaces a file")]
+fn the_kind_of_a_flag_in_a_file_fits() {
+    fits("flag-file");
+}
+
+#[test]
+fn the_other_kinds_of_orchard_fit() {
+    for kind in ["number-file", "pull-request"] {
+        fits(kind);
     }
 }
 

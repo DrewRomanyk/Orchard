@@ -553,8 +553,9 @@ test("only a computer that GitHub throws away is called one, and check.mjs gets 
 test("a computer that reaches nothing for a while tries each download again for two minutes, and then gives up", () => {
   const ready = readFileSync(new URL("ready.sh", import.meta.url), "utf8"), [patiently] = /^patiently\(\) \{\n[^]*?^\}\n/m.exec(ready);
   // `after` is how often it fails before it works.
+  // Each line goes out in one piece: `cat` passes on what it has, so "ready" could land in the middle of a line written in two.
   const plays = (after) => {
-    const { status, stdout } = spawnSync("bash", ["-euo", "pipefail", "-c", `n=0; sleep() { echo "pause $1"; }; load() { n=$((n + 1)); printf "<%s>" "$@"; echo; [ "$n" -gt ${after} ]; }\n${patiently}patiently load "a b" c > >(cat) || exit 7; echo ready`], { encoding: "utf8" });
+    const { status, stdout } = spawnSync("bash", ["-euo", "pipefail", "-c", `n=0; sleep() { echo "pause $1"; }; load() { n=$((n + 1)); local said; printf -v said "<%s>" "$@"; echo "$said"; [ "$n" -gt ${after} ]; }\n${patiently}patiently load "a b" c > >(cat) || exit 7; echo ready`], { encoding: "utf8" });
     return { status, asked: stdout.match(/^<a b><c>$/gm).length, pauses: [...stdout.matchAll(/^pause (\d+)$/gm)].map(([, one]) => Number(one)) };
   };
   assert.deepEqual([plays(0), plays(2), plays(4)], [{ status: 0, asked: 1, pauses: [] }, { status: 0, asked: 3, pauses: [5, 15] }, { status: 0, asked: 5, pauses: [5, 15, 40, 60] }]);
@@ -566,7 +567,7 @@ test("a computer that reaches nothing for a while tries each download again for 
  * The whole ready.sh, in which every program is a stand-in that writes down how it was asked. PATH has nothing else, so nothing here can
  * change this computer. `fails` is what never works, `waits` what ends only after something else began.
  */
-function makesReady(words, { fails, waits = [], free = 85e6 } = {}) {
+function makesReady(words, { fails, waits = [], free = 85e6, computer = "Linux x86_64" } = {}) {
   const home = mkdtempSync(path(tmpdir(), "ready-")), bin = path(home, "stand-ins"), asked = path(home, "asked");
   try {
     mkdirSync(bin);
@@ -582,7 +583,7 @@ if [ -n "$AFTER" ] && [[ $says =~ $ONE ]]; then
 fi
 [ -z "$FAILS" ] || ! [[ $says =~ $FAILS ]] || exit 1
 case $name in
-  uname) [ "$1" = -s ] && echo Linux || echo x86_64 ;;
+  uname) [ "$1" = -s ] && echo "\${COMPUTER% *}" || echo "\${COMPUTER#* }" ;;
   df) echo "Filesystem 1024-blocks Used Available Capacity Mounted on"; echo "/dev/root 150000000 1 $FREE 42% /" ;;
   shasum) cat > /dev/null ;;
   curl) while [ "$1" != -o ]; do shift; done; cat "$0" > "$2" ;;
@@ -590,9 +591,9 @@ esac
 `;
     for (const name of ["uname", "df", "shasum", "curl", "sudo", "sleep", "loginctl", "id", "timeout"]) writeFileSync(path(bin, name), stands, { mode: 0o755 });
     const env = { PATH: bin, HOME: home, USER: "somebody", RUNNER_ENVIRONMENT: "github-hosted", GITHUB_TOKEN: "secret", GITHUB_PATH: path(home, "path"), GITHUB_ENV: path(home, "env"),
-      ASKED: asked, FAILS: fails ?? "", ONE: waits[0] ?? "", AFTER: waits[1] ?? "", FREE: String(free) };
-    const { status, stderr } = spawnSync("/bin/bash", [fileURLToPath(new URL("ready.sh", import.meta.url)), ...words], { cwd: home, env, encoding: "utf8", timeout: 60_000 });
-    return { status, stderr, asked: readFileSync(asked, "utf8").trimEnd().split("\n"), env: existsSync(env.GITHUB_ENV) ? readFileSync(env.GITHUB_ENV, "utf8") : "" };
+      ASKED: asked, FAILS: fails ?? "", ONE: waits[0] ?? "", AFTER: waits[1] ?? "", FREE: String(free), COMPUTER: computer };
+    const { status, stdout: said, stderr } = spawnSync("/bin/bash", [fileURLToPath(new URL("ready.sh", import.meta.url)), ...words], { cwd: home, env, encoding: "utf8", timeout: 60_000 });
+    return { status, said, stderr, asked: readFileSync(asked, "utf8").trimEnd().split("\n"), env: existsSync(env.GITHUB_ENV) ? readFileSync(env.GITHUB_ENV, "utf8") : "" };
   } finally {
     rmSync(home, { recursive: true });
   }
@@ -621,6 +622,20 @@ test("each job gets the tools that it needs, and only mise has the token", () =>
     assert.equal(asked.includes("token mise install"), words[0] !== "web");
     assert.match(env, words[0] === "web" ? /^MISE_EXEC_AUTO_INSTALL=false\n$/ : words[1] === "service" ? /^XDG_RUNTIME_DIR=\/run\/user\/\d*\n$/ : /^$/);
     assert.deepEqual(asked.filter(line => line.startsWith("token ") !== /^(token )?mise install\b/.test(line)), []);
+  }
+});
+
+test("a Mac of GitHub gets its own mise and nothing of Linux, and any other computer nothing", () => {
+  const { status, asked, stderr } = makesReady(["room"], { computer: "Darwin arm64" });
+  assert.equal(status, 0, stderr);
+  for (const one of [TOOLCHAIN, `${NODE} uv`, CODEX, CRATES]) assert(has(asked, one), one);
+  assert(!has(asked, "sudo"));
+  const loaded = some => some.find(line => line.startsWith("curl ")).split("/").at(-1);
+  assert.match(loaded(asked), /-macos-arm64$/);
+  assert.match(loaded(makesReady(["room"]).asked), /-linux-x64$/);
+  for (const computer of ["Darwin x86_64", "Linux aarch64"]) {
+    const other = makesReady(["room"], { computer });
+    assert.deepEqual([other.status, has(other.asked, "curl"), other.said], [1, false, "Nobody wrote down the sum of mise for this computer.\n"], computer);
   }
 });
 

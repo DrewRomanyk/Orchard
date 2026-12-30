@@ -56,10 +56,10 @@ const isSame = (one, other) => JSON.stringify(one) === JSON.stringify(other);
 
 /**
  * What is wrong with the parts themselves, whatever their tests say. Each entry is one sentence. `told` is what each part
- * put down, see `tell` in check.mjs.
+ * put down, see `tell` in check.mjs, and `wanted` has all that there have to be.
  */
-export function gaps({ plan, told, commit }) {
-  const wrong = [], { build, behind, alone } = partsOf(plan), wanted = [...build, ...behind, ...alone];
+export function gaps({ plan, told, commit, wanted = Object.values(partsOf(plan)).flat() }) {
+  const wrong = [];
   if (plan.commit !== commit) return [`the plan belongs to ${plan.commit?.slice(0, 7)}`];
   for (const name of wanted) {
     const its = told.filter(one => one.part === name);
@@ -163,7 +163,7 @@ export const forCheck = env => ({ ...outside(env), ...(env.RUNNER_ENVIRONMENT ==
 const env = { ...forCheck(process.env), ORCHARD_IN_LANE: "1", PLAYWRIGHT_BROWSERS_PATH: path(homedir(), process.platform === "darwin" ? "Library/Caches/ms-playwright" : ".cache/ms-playwright") };
 
 /** What a test says could look like an order to the runner. Until it hears this word, it takes none. */
-function quietly(what) {
+export function quietly(what) {
   const word = crypto.randomUUID();
   console.log(`::stop-commands::${word}`);
   return Promise.resolve(what()).finally(() => console.log(`\n::${word}::`));
@@ -213,7 +213,7 @@ function unpack() {
   if (its !== commit) throw new Error(`These programs were built from ${its}, and not from ${commit}.`);
 }
 
-const cut = (text, most) => text.length <= most ? text : `${text.slice(0, most)}…`;
+export const cut = (text, most) => text.length <= most ? text : `${text.slice(0, most)}…`;
 async function join() {
   const read = name => JSON.parse(readFileSync(path(TOLD, name), "utf8")), names = existsSync(TOLD) ? readdirSync(TOLD).filter(one => one.endsWith(".json") && one !== "plan.json") : [];
   const its = existsSync(PLAN) ? read("plan.json") : undefined, { runs } = chosen();
