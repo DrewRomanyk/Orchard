@@ -535,6 +535,18 @@ async fn one_that_runs_later_and_fails_stops_the_next_step() -> Result<()> {
     trial.nothing_starts().await
 }
 
+/// The draft has the work of the last step that changes files, so its checks say nothing about one before.
+#[tokio::test]
+async fn a_step_before_the_last_change_waits_for_none() -> Result<()> {
+    let (mut trial, task) = sent(0).await?;
+    trial.sees("sent one", FAILED, MINUTE).await?;
+    sqlx::query("UPDATE phases SET read_only=0 WHERE name='Verify'")
+        .execute(&trial.desk.raw)
+        .await?;
+    assert_eq!(trial.looks(&task, 0).await?, None);
+    Ok(())
+}
+
 /// Without checks of its own the project has nothing that could decide.
 #[tokio::test]
 async fn nothing_goes_on_without_a_passed_check_of_the_project() -> Result<()> {
@@ -755,6 +767,8 @@ async fn one_that_failed_without_a_try_ends_the_wait() -> Result<()> {
     trial.waited(LONGEST - MINUTE).await?;
     trial.sees("sent one", FAILED, MINUTE).await?;
     assert_eq!(trial.counts().await?, 1, "the owner has it now");
+    let id = trial.artifact().await?;
+    assert!(!trial.store().asks_why("home", &id).await?, "for nobody");
     trial.sees("sent one", RUNNING, MINUTE).await?;
     trial.counts().await?;
     trial.now += MINUTE;
@@ -822,7 +836,8 @@ async fn what_was_left_to_the_owner_does_not_go_back_by_itself() -> Result<()> {
 /// A check of the project fails while the first draft is on its way, so the repair waits for that one.
 #[tokio::test]
 async fn a_repair_waits_for_the_draft_before_it() -> Result<()> {
-    for is_unsure in [false, true] {
+    // Orchard is at it, goes on with it by itself, or did that already and only looks for it.
+    for (is_unsure, tried) in [(false, 1), (true, 1), (true, 2)] {
         let mut trial = Trial::open().await?;
         let task = trial.task(true, true, 3).await?;
         let (_, _, handed) = trial.starts().await?;
@@ -839,14 +854,24 @@ async fn a_repair_waits_for_the_draft_before_it() -> Result<()> {
             };
             trial.store().sent("home", (&id, 1), &half, there).await?;
         }
+        let tries = async |trial: &Trial, tries: i64| {
+            let set = sqlx::query("UPDATE sendings SET tries=?").bind(tries);
+            set.execute(&trial.desk.raw).await
+        };
+        tries(&trial, tried).await?;
         trial.check(CheckState::Fail).await?;
         trial.does("Implement", "two").await?;
         trial.counts().await?;
         trial.waits("it goes there after the first one").await?;
+        tries(&trial, 1).await?;
         trial.arrives(&id).await?;
         trial.waits("it is due now").await?;
         trial.is_sent(&task, "two").await?;
         trial.counts().await?;
+        // GitHub still shows the one before.
+        trial.sees("sent one", FAILED, 0).await?;
+        let of = trial.artifact().await?;
+        assert!(!trial.store().asks_why("home", &of).await?, "it is over");
         let why = Some("no");
         (trial.sees_with("sent two", FAILED, MINUTE, why, &kind())).await?;
         let (name, again, _) = trial.starts().await?;
@@ -922,6 +947,16 @@ async fn the_lead_accepts_nothing_past_them() -> Result<()> {
         trial.sees("sent one", first, QUIET).await?;
         let one = new(&trial).await?.remove(0);
         let nothing = Touched::default();
+        // One ran again between the list and the offer.
+        trial.sees("sent one", RUNNING, MINUTE).await?;
+        if !ended {
+            let early = (trial.store()).offer_result("home", &one, Some(&nothing), policy);
+            assert!(!early.await?);
+            let offer = trial.store().result_offer("home", &one.result).await?;
+            assert!(offer.is_none(), "it still comes");
+        }
+        trial.sees("sent one", first, MINUTE).await?;
+        trial.sees("sent one", first, QUIET).await?;
         let given = trial
             .store()
             .offer_result("home", &one, Some(&nothing), policy);
@@ -964,6 +999,10 @@ async fn a_commit_that_is_not_there_asks_the_owner() -> Result<()> {
     trial.counts().await?;
     trial.sees("somebody else's", PASSED, MINUTE).await?;
     trial.waits("the look can be older than the push").await?;
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM request_checks")
+        .fetch_one(&trial.desk.raw)
+        .await?;
+    assert_eq!(kept, 0, "nothing here is about a commit of somebody else");
     trial.sees("somebody else's", PASSED, QUIET).await?;
     assert_eq!(trial.looks(&task, 0).await?.as_deref(), Some(NOT_SENT));
 
