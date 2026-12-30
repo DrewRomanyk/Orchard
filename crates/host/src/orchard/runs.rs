@@ -210,7 +210,7 @@ impl Why {
             Self::NewDesign => "Stopped because a new brief was approved.",
             Self::LeadChanged => "Stopped because you turned the Lead off or changed its account.",
             Self::Dropped => "Stopped because you dropped its task.",
-            Self::Paused => "Stopped because you paused its project.",
+            Self::Paused => orchard_store::ENDED_BY_PAUSE,
             Self::Archived => "Stopped because you archived its project.",
             // The plugin may not answer, so this must not say that the agent has stopped.
             Self::YesTakenBack => {
