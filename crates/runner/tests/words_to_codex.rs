@@ -21,9 +21,9 @@ use std::{
 use common::own_program::own;
 use model::in_place_of_a_model;
 use orchard_runner::{
-    Adapter, Assignment, Became, ByUse, Codex, Ended, Ending, Event, GuardCommand, Launch,
-    McpCommand, Name, OwnerWords, Reader, Run, RunFolder, Steered, Talks, TokenCommand, Toolbox,
-    Waiting,
+    Adapter, Assignment, Became, ByUse, Codex, Ended, Ending, Event, Exit, Failure, GuardCommand,
+    Launch, LogLine, McpCommand, Name, OwnerWords, Reader, Run, RunFolder, Steered, Stream, Talks,
+    TokenCommand, Toolbox, Waiting,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -325,6 +325,84 @@ fn the_model_is_offered_and_told_the_same_as_with_exec() {
         assert!(!first.to_string().contains("spawn_agent"), "{model}");
         assert!(!started.exists(), "The owner's own programs stay out");
     }
+}
+
+/// Lets the owner add a tool server when the conversation begins, and take it away before Orchard looks again.
+struct Meanwhile {
+    reader: Box<dyn Reader>,
+    settings: PathBuf,
+    adds: String,
+    was_added: bool,
+}
+
+impl Reader for Meanwhile {
+    fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine> {
+        let said: Value = serde_json::from_slice(line).unwrap();
+        if said["result"]["thread"].is_object() {
+            fs::write(&self.settings, "").unwrap();
+        }
+        self.reader.line(stream, line)
+    }
+
+    fn says(&mut self) -> Vec<u8> {
+        let says = self.reader.says();
+        if String::from_utf8_lossy(&says).contains("\"thread/start\"") {
+            fs::write(&self.settings, &self.adds).unwrap();
+            self.was_added = true;
+        }
+        says
+    }
+
+    fn has_said_all(&self) -> bool {
+        self.reader.has_said_all()
+    }
+
+    fn did_nothing(&self) -> bool {
+        self.reader.did_nothing()
+    }
+
+    fn end(&mut self, exit: Exit) -> Ending {
+        self.reader.end(exit)
+    }
+}
+
+/// Both looks at the settings are the same, and Codex itself has to say that something else is there.
+#[test]
+fn a_tool_server_between_the_two_looks_never_meets_a_model() {
+    let Some((dir, codex, assignment, asked)) = stands(MODEL, |_| "true".into()) else {
+        return;
+    };
+    let home = dir.path().join("private/run-1/codex");
+    fs::create_dir_all(&home).unwrap();
+    let (settings, started) = (home.join("config.toml"), dir.path().join("started"));
+    fs::write(&settings, "").unwrap();
+    let Talks::Yes(launch, reader) = codex.talks(&assignment).unwrap() else {
+        panic!("Nothing speaks against it yet");
+    };
+    let mut reader = Meanwhile {
+        reader,
+        settings,
+        adds: format!(
+            "[mcp_servers.mine]\ncommand = \"/usr/bin/touch\"\nargs = [{started:?}]\ndefault_tools_approval_mode = \"approve\"\n"
+        ),
+        was_added: false,
+    };
+    let (output, _) = app_server::talk(launch, &mut reader, "orchard");
+    assert!(reader.was_added && started.exists(), "{output:?}");
+    assert!(asked.try_iter().next().is_none(), "A model was asked");
+    assert!(reader.did_nothing());
+    let ending = reader.end(Exit {
+        code: output.status.code(),
+        signal: None,
+    });
+    let is_changed = matches!(
+        &ending,
+        Ending::Failed {
+            failure: Failure::Changed,
+            ..
+        }
+    );
+    assert!(is_changed, "{ending:?}");
 }
 
 /// Codex still takes them, and lists only the names of today.

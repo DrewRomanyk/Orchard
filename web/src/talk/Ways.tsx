@@ -58,8 +58,6 @@ export function seenWith(from: string, to: string, alone: boolean): void {
   if (seen.has(from) && (alone || seen.has(to) && seen.get(to) === seen.get(from))) seen.set(to, seen.get(from));
   else seen.delete(to);
 }
-/** For words of another window that come into a field. */
-export const seenElsewhere = (key: string): void => { seen.delete(key); };
 
 /** The run at work, by a name that no other one has. */
 export const atWorkIn = (where: string, run: Run | undefined) => ({ name: `${where} ${run?.generation}`, hears: run?.hears });
@@ -81,6 +79,9 @@ export function useWays(key: string, tap: RefObject<HTMLButtonElement | null>, a
   // A draft can go out without a word of the owner's.
   const wordless = text.trim() === "";
   useEffect(() => { if (empty || wordless && !seen.has(key)) seen.set(key, run); }, [empty, wordless, key, run]);
+  // Words that were here before the page was loaded: whoever steers, and finds nobody at work, reads "Send" from the first moment
+  // and starts one with it. Whoever interrupts is asked, because their words were to stop somebody.
+  useEffect(() => { if (sends === "steer" && run === undefined && !seen.has(key)) seen.set(key, undefined); }, [key]);
   const once = useRef<Way>(undefined);
   // Whoever does the same twice in a hurry has not read yet why nothing happened.
   const refused = useRef<{ chosen: Way | undefined; at: number }>(undefined);

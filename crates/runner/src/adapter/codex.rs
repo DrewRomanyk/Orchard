@@ -182,7 +182,11 @@ impl Codex {
                 match (at(one, "/source"), at(one, "/originator")) {
                     (_, talk::NAME) => {}
                     // Nothing says whose this is. The owner put it there, so it is theirs to keep.
-                    ("exec", _) if archived => continue,
+                    ("exec", _) if archived => {
+                        // It can have gone there since the first look.
+                        ours.retain(|id| id != at(one, "/id"));
+                        continue;
+                    }
                     ("exec", _) => {}
                     (_, "") => {
                         return refused("Codex did not say who began a conversation there");

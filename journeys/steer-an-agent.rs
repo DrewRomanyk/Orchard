@@ -125,6 +125,38 @@ fn the_same_run_gets_the_words_once_and_goes_on_with_its_work() {
     orchard.stop();
 }
 
+/// It has taken its messages before Orchard could tell it anything, and waits for more.
+#[test]
+fn an_agent_that_begins_faster_than_orchard_looks_hears_the_owner_too() {
+    let place = Place::new();
+    let there = place.path("took-its-messages");
+    let took = format!("run touch {}\nhear", there.display());
+    place.script("implement", &HEARS.replacen("hear", &took, 1));
+    let (orchard, hold) = Orchard::start_and_hold_at(&place, "agent runs");
+    orchard.allow_spending();
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Quiet hours");
+    hold.on();
+    orchard.start_phase(&task, PART);
+    hold.until_there();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !there.exists() {
+        assert!(Instant::now() < deadline, "it never took its messages");
+        sleep(Duration::from_millis(20));
+    }
+    let story = Story { place, task };
+    let (path, body) = story.tap(&orchard);
+    orchard.tap(&path, &body);
+    hold.go_on();
+    let task = orchard.until_status(&story.task, PART, "result");
+    let part = phase(&task, PART);
+    let log = orchard.log_text(part);
+    assert_eq!(times(TOLD, &log), 1, "{log}");
+    assert_eq!(times(WORDS, &log), 1, "{log}");
+    assert_eq!(part["run"]["generation"], 1, "{part:#}");
+    orchard.stop();
+}
+
 /// The words are on their way, and the owner thinks again.
 #[test]
 fn words_taken_back_on_the_way_reach_nobody() {
