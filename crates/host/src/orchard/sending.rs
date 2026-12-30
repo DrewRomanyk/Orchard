@@ -1934,7 +1934,12 @@ impl Orchard {
             }
             Ok(Ok(Acted::Unsure(why))) => Said::Unsure(why),
             // Without an answer its program did not start.
-            Ok(Ok(Acted::Refused(why) | Acted::AccountChanged(why) | Acted::DidNot(why)))
+            Ok(Ok(
+                Acted::Refused(why)
+                | Acted::AccountChanged(why)
+                | Acted::Held(why)
+                | Acted::DidNot(why),
+            ))
             | Err(why) => Said::Refused(format!("{why} {OR_GH}")),
             Ok(Err(changed)) => Said::Refused(changed),
         }

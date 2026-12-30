@@ -1,3 +1,4 @@
+// Guards tap: a hold says who set it, and taking it away merges nothing
 import type { Page } from "@playwright/test";
 import type { ArtifactField } from "../../src/api/types.ts";
 import { audit, expect, test, type Orchard } from "./orchard.ts";
@@ -28,6 +29,7 @@ test("the owner holds a merge with one tap, sees who did, and takes it away agai
   await menu(page).click();
   await page.getByRole("menuitem", { name: "Hold the merge" }).click();
   await expect(held(page)).toContainText("On hold in Orchard. drew set this");
+  await expect(page.getByText("On hold. Nothing merges it now.")).toBeAttached();
   await expect(held(page)).toContainText("your own tap does not either");
   await expect(held(page)).toBeFocused();
   await expect(overview(page).getByRole("status")).toContainText("On hold");
@@ -77,6 +79,7 @@ test("what nobody can tell is no yes, and a merge under way is not stopped by a 
   await menu(page).click();
   await page.getByRole("menuitem", { name: "Hold the merge" }).click();
   await expect(held(page)).toContainText("A hold in Orchard does not stop that. Stop it there.");
+  await expect(page.getByText("What goes on already can still merge it.")).toBeAttached();
   await audit(page);
 });
 
@@ -86,8 +89,11 @@ test("a page from before a new hold does not end that one", async ({ page, orcha
   await orchard.open(PULL);
   const end = held(page).getByRole("button", { name: "Take the hold away" });
   await expect(end).toBeVisible();
-  // The owner took it away and set another one elsewhere, and this page has not heard of it.
-  pull.held = { ...pull.held, number: 4 };
+  // The owner took it away and set another one elsewhere, and the tap is on its way before this page hears of it.
+  await page.route("**/hold/end", async (route) => {
+    pull.held = { ...pull.held!, number: 4 };
+    await route.continue();
+  });
   await end.click();
   await expect(page.getByText("This has changed since the page showed it.")).toBeVisible();
   expect(pull.held.number).toBe(4);

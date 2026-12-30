@@ -112,7 +112,7 @@ function Shown({ artifact, kind, task }: { artifact: Artifact; kind: Kind | unde
   const holding = useChange("artifact");
   const { hold } = artifact;
   // This only takes away, so nothing on screen has to be right for it.
-  const holdIt = () => void holding.send<Artifact, HoldMerge>(`${paths.artifact(artifact.id)}/hold`, {}, { say: "On hold. Nothing merges it now.", shows: paths.read.artifact(artifact.id), focus: "on-hold" });
+  const holdIt = () => void holding.send<Artifact, HoldMerge>(`${paths.artifact(artifact.id)}/hold`, {}, { say: ({ hold: now }) => now?.underWay ? "On hold in Orchard. What goes on already can still merge it." : "On hold. Nothing merges it now.", shows: paths.read.artifact(artifact.id), focus: "on-hold" });
   const busy = question !== undefined || link !== undefined || choosing !== undefined;
   const of = (name: string) => can.find((one) => one.name === name);
   const asks: Asks = {
