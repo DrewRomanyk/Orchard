@@ -242,6 +242,17 @@ struct World {
     project: String,
 }
 
+/// On a Mac a Host that is stopped in the middle of a run leaves the short link to its scratch folder.
+impl Drop for World {
+    fn drop(&mut self) {
+        drop(self.host.take());
+        let runs = fs::read_dir(self.place().data().join("scratch"));
+        for run in runs.into_iter().flatten().flatten() {
+            let _ = orchard_runner::remove_short_way(&run.path());
+        }
+    }
+}
+
 impl World {
     fn new() -> Self {
         let outside = Outside::at(Place::lasting());
@@ -626,6 +637,9 @@ fn received(world: &World, task: &str, start: u32) -> Received {
     if cfg!(target_os = "linux") {
         assert_eq!(temporary, scratch);
     } else {
+        // Claude Code passes over a longer one.
+        let name = temporary.strip_prefix("/private/tmp/orch-");
+        assert_eq!(name.map(str::len), Some(8), "{temporary}");
         assert_eq!(fs::read_link(temporary).unwrap(), Path::new(&scratch));
         names.push((temporary, "ITS LINK"));
     }
@@ -642,7 +656,10 @@ fn received(world: &World, task: &str, start: u32) -> Received {
                 let mut file = fs::read_to_string(args.next().unwrap()).unwrap();
                 for (path, name) in &names {
                     assert!(!file.contains(name));
-                    file = file.replace(path, name);
+                    // Not in the name of another run that begins the same, such as `p3-10`.
+                    for end in ["\"", "/"] {
+                        file = file.replace(&format!("{path}{end}"), &format!("{name}{end}"));
+                    }
                 }
                 let given: Value = serde_json::from_str(&file).unwrap();
                 let files = &given["sandbox"]["filesystem"];
