@@ -16,9 +16,9 @@ import { otherWay, usualWay, type Way } from "./way.ts";
 
 export const NAMES: Record<Way, string> = { queue: "Queue", steer: "Steer", interrupt: "Interrupt" };
 const DOES: Record<Way, string> = {
-  queue: "It gets this when it has finished what it does now. If it ends before that, this waits for the next one and does not start it.",
-  steer: "It reads this at its next step and goes on with its work.",
-  interrupt: "It stops what it does now and goes on with these words, in the same thread.",
+  queue: "It gets this when it has finished.",
+  steer: "It reads this and works on.",
+  interrupt: "It stops and goes on with this.",
 };
 const SIGNS: Record<Way, ReactNode> = { queue: <List />, steer: <ArrowUp className="rotate-45" />, interrupt: <Bolt /> };
 /** What stops work looks like what stops work. */

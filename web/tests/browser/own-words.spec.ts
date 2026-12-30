@@ -39,12 +39,12 @@ for (const [who, { at, field }] of Object.entries(PLACES)) {
 
     await box.fill("Look at the flag first");
     await others(page).click();
-    await expect(menu.getByRole("menuitem", { name: /^Queue/ })).toContainText(/^QueueInstead of Steer.*It gets this when it has finished what it does now\./);
+    await expect(menu.getByRole("menuitem", { name: /^Queue/ })).toContainText(/^QueueInstead of Steer.*It gets this when it has finished\./);
     const [steer, interrupt] = [/^Steer/, /^Interrupt/].map((name) => menu.getByRole("menuitem", { name }));
     await expect(steer!).toContainText("SteerUsual");
     await expect(steer!).toHaveAttribute("aria-disabled", "true");
-    await expect(steer!).toContainText("It reads this at its next step and goes on with its work.Not possible now. The way Orchard runs this tool today, it takes no words while it works.");
-    await expect(interrupt!).toContainText("It stops what it does now and goes on with these words, in the same thread.");
+    await expect(steer!).toContainText("It reads this and works on.Not possible now. The way Orchard runs this tool today, it takes no words while it works.");
+    await expect(interrupt!).toContainText("It stops and goes on with this.");
     await expect(interrupt!).not.toHaveAttribute("aria-disabled", "true");
     await expect(menu.locator("kbd").first()).toBeVisible({ visible: !isPhone });
     await audit(page);
