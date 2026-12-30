@@ -359,6 +359,133 @@ async fn what_a_rule_would_do_is_given_to_the_owner_where_it_needs_a_person() ->
     Ok(())
 }
 
+/// The same artifact is linked twice. While the owner reads the question, lifting the
+/// setting is not a yes for the other task to do that very thing.
+#[tokio::test]
+async fn a_second_task_cannot_send_what_a_person_still_has_to_decide() -> Result<()> {
+    let mut post = Post::open().await?;
+    post.let_act(Who::ByItself).await?;
+    let other = post.desk.ready("Read the letter").await?;
+    let store = &post.desk.store;
+    link(store, "home", outside::letter("one", &other)).await?;
+    let here = NeedsAt::Project(&post.desk.project);
+    let number = done(
+        store
+            .always_needs_person(tap(), here, Action::Outside)
+            .await?,
+    );
+    assert!(matches!(
+        post.by_rule(None, 1).await?,
+        Allowed::No(NotNow::NeedsPerson(_))
+    ));
+    let question = post.drafts().await?;
+    assert_eq!(question.len(), 1);
+    done(
+        store
+            .needs_no_person(tap(), here, number, (&[], &[]))
+            .await?,
+    );
+    post.task = other;
+    assert_eq!(
+        post.by_rule(None, 2).await?,
+        Allowed::No(NotNow::AskedOwner)
+    );
+    assert_eq!(post.drafts().await?, question);
+    done(store.decline_action(tap(), &question[0].0, 3).await?);
+    assert_eq!(
+        post.by_rule(None, 4).await?,
+        Allowed::No(NotNow::AskedOwner)
+    );
+    post.see(&signed(2)).await?;
+    began(post.by_rule(None, 5).await?);
+    Ok(())
+}
+
+/// A revised reading of the same version can change the words of a rule. The old
+/// question is no permission for either set of words.
+#[tokio::test]
+async fn a_new_reading_does_not_answer_the_owner_question_after_the_setting_ends() -> Result<()> {
+    let post = Post::open().await?;
+    let mut more = if_signed(Who::ByItself);
+    more.input.insert(
+        "pages".into(),
+        Limit::Step {
+            from: "pages".into(),
+            step: 1.0,
+            at_least: None,
+            at_most: None,
+        },
+    );
+    post.see(&Letter {
+        pages: 2,
+        ..signed(1)
+    })
+    .await?;
+    post.set_rule(Some(&more), "One page more").await?;
+    let store = &post.desk.store;
+    let here = NeedsAt::Project(&post.desk.project);
+    let number = done(
+        store
+            .always_needs_person(tap(), here, Action::Outside)
+            .await?,
+    );
+    assert!(matches!(
+        post.by_rule(None, 1).await?,
+        Allowed::No(NotNow::NeedsPerson(_))
+    ));
+    assert_eq!(post.question().await?.unwrap().input, pages(3));
+    done(
+        store
+            .needs_no_person(tap(), here, number, (&[], &[]))
+            .await?,
+    );
+    post.see(&Letter {
+        pages: 5,
+        ..signed(1)
+    })
+    .await?;
+    assert_eq!(
+        post.by_rule(None, 2).await?,
+        Allowed::No(NotNow::AskedOwner)
+    );
+    assert_eq!(post.question().await?.unwrap().input, pages(6));
+    Ok(())
+}
+
+/// When both protections apply to an action, another task still cannot do it while
+/// the owner reads the question.
+#[tokio::test]
+async fn a_rule_that_rests_for_two_reasons_keeps_both() -> Result<()> {
+    let mut post = Post::open().await?;
+    post.let_act(Who::ByItself).await?;
+    let other = post.desk.ready("Read the letter").await?;
+    let store = &post.desk.store;
+    link(store, "home", outside::letter("one", &other)).await?;
+    post.desk.drop(&post.task).await?;
+    post.desk.take_up(&post.task).await?;
+    let here = NeedsAt::Project(&post.desk.project);
+    let number = done(
+        store
+            .always_needs_person(tap(), here, Action::Outside)
+            .await?,
+    );
+    assert_eq!(
+        post.by_rule(None, 1).await?,
+        Allowed::No(NotNow::CameBack(CameBack::TakenUp))
+    );
+    done(
+        store
+            .needs_no_person(tap(), here, number, (&[], &[]))
+            .await?,
+    );
+    post.task = other;
+    assert_eq!(
+        post.by_rule(None, 2).await?,
+        Allowed::No(NotNow::AskedOwner)
+    );
+    Ok(())
+}
+
 /// A no counts for this version. And a draft that no rule wants any more goes away by itself.
 #[tokio::test]
 async fn a_no_to_a_rule_that_asked_stays_and_what_it_wants_no_more_goes() -> Result<()> {

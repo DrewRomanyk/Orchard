@@ -1423,21 +1423,25 @@ async fn allowed(
             return Ok(Err(NotNow::AskedOwner.into()));
         }
     }
-    // Last, so that only what would really happen now goes to the owner.
+    // A task that came back can be the first to ask about an action shared with other
+    // tasks. Keep both reasons so that a task that never went away cannot send it either.
+    let of_kind = (&*there.kind, wanted.kind);
+    let needs = needs(tx, here, (place.task, &input), of_kind).await?;
+    let kept = asked.iter().any(|one| one.kept)
+        || (wanted.what.draft.is_none() && took_it_back(tx, here, &there.reading.version).await?);
     if let Some(because) = because {
         return Ok(Err(Not {
             why: NotNow::CameBack(because),
             instead: Some(Instead {
                 why: because.says().into(),
-                kept: false,
+                kept: needs.is_some() || kept,
                 rule: rule.says,
                 version: there.reading.version,
                 input,
             }),
         }));
     }
-    let of_kind = (&*there.kind, wanted.kind);
-    if let Some(needs) = needs(tx, here, (place.task, &input), of_kind).await? {
+    if let Some(needs) = needs {
         return Ok(Err(Not {
             instead: Some(Instead {
                 why: needs.says(),
@@ -1449,7 +1453,7 @@ async fn allowed(
             why: NotNow::NeedsPerson(Box::new(needs)),
         }));
     }
-    if wanted.what.draft.is_none() && took_it_back(tx, here, &there.reading.version).await? {
+    if kept {
         return Ok(Err(Not {
             instead: Some(Instead {
                 rule: rule.says,
@@ -1537,6 +1541,8 @@ struct AskedOnce {
     is_fresh: bool,
     /// The owner did not answer it so far.
     is_open: bool,
+    /// A personal setting applies across every task that shares the artifact.
+    kept: bool,
 }
 
 /// Whether they say all about what the rule wants now. Beside a newer no, a question from before can still be there.
@@ -1552,13 +1558,14 @@ async fn asked_owner(
     version: &str,
     (task, rule): (&str, &str),
 ) -> Result<Vec<AskedOnce>> {
-    let asked: Vec<(String, String, bool, bool)> = sqlx::query_as(
-        "SELECT x.id, x.input, x.reading IS a.reading, x.state='asks' FROM artifact_actions x
+    let asked: Vec<(String, String, bool, bool, bool)> = sqlx::query_as(
+        "SELECT x.id, x.input, x.reading IS a.reading, x.state='asks', x.kept FROM artifact_actions x
             JOIN tasks t ON t.space=x.space AND t.id=x.task
             JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
-            WHERE x.space=? AND x.artifact=? AND x.action=? AND x.version=? AND x.by='rule' AND x.rests=?
-            AND (x.state='asks' AND x.task=?6 OR x.state='declined'
-                AND t.project=(SELECT project FROM tasks WHERE space=x.space AND id=?6))",
+            WHERE x.space=? AND x.artifact=? AND x.action=? AND x.version=? AND x.by='rule'
+            AND (x.kept=1 AND x.state IN ('asks','declined')
+                OR x.rests=?5 AND (x.state='asks' AND x.task=?6 OR x.state='declined'
+                    AND t.project=(SELECT project FROM tasks WHERE space=x.space AND id=?6)))",
     )
     .bind(space)
     .bind(artifact)
@@ -1570,11 +1577,12 @@ async fn asked_owner(
     .await?;
     Ok(asked
         .into_iter()
-        .map(|(id, input, is_fresh, is_open)| AskedOnce {
+        .map(|(id, input, is_fresh, is_open, kept)| AskedOnce {
             id,
             input,
             is_fresh,
             is_open,
+            kept,
         })
         .collect())
 }
