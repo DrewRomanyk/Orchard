@@ -461,7 +461,8 @@ sent! {
         id: Id,
         artifact_id: Id,
         flag: String,
-        turn: i64,
+        /// The store increments this revision once per rollout update.
+        revision: i64,
         /// As on Rollout. An action still needs the rights on that task.
         shown: String,
         ;

@@ -974,7 +974,7 @@ pub fn archiving() -> Archiving {
             id: s("r1"),
             artifact_id: s("a1"),
             flag: s("loud"),
-            turn: 4,
+            revision: 4,
             shown: s("shown"),
             share: Some(s("20%")),
         }],

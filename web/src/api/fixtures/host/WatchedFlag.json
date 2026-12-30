@@ -3,19 +3,19 @@
     "artifactId": "a1",
     "flag": "loud",
     "id": "r1",
+    "revision": 4,
     "share": "20%",
     "shown": "shown",
     "taskId": "t-3",
-    "title": "Ringing",
-    "turn": 4
+    "title": "Ringing"
   },
   {
     "artifactId": "a1",
     "flag": "loud",
     "id": "r1",
+    "revision": 4,
     "shown": "shown",
     "taskId": "t-3",
-    "title": "Ringing",
-    "turn": 4
+    "title": "Ringing"
   }
 ]

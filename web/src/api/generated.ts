@@ -5839,7 +5839,8 @@ export type WatchedFlag = {
   id: string,
   artifactId: string,
   flag: string,
-  turn: number,
+  /** The store increments this revision once per rollout update. */
+  revision: number,
   /** As on Rollout. An action still needs the rights on that task. */
   shown: string,
   /** Who had it at the last look. Missing when that is unknown. */

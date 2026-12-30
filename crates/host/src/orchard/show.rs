@@ -1835,7 +1835,7 @@ pub fn archive_blocked(
                 id: one.id,
                 artifact_id: one.artifact,
                 flag: one.flag,
-                turn: one.turn,
+                revision: one.turn,
                 shown: one.shown,
                 share: one.share,
             })

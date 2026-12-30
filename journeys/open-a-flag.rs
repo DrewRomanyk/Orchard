@@ -514,9 +514,9 @@ fn nothing_ends_the_right_for_a_flag_that_was_opened_since_the_last_look() {
             let blocked = &says["archiveBlocked"];
             let mut current = fresh["flags"].clone();
             // The watcher can record why it stopped between the refusal and this read.
-            let turn = &blocked["flags"][0]["turn"];
-            assert!(current[0]["turn"].as_i64().unwrap() >= turn.as_i64().unwrap());
-            current[0]["turn"] = turn.clone();
+            let turn = &blocked["flags"][0]["revision"];
+            assert!(current[0]["revision"].as_i64().unwrap() >= turn.as_i64().unwrap());
+            current[0]["revision"] = turn.clone();
             assert_eq!(blocked["flags"], current);
             assert_eq!(blocked["halfSent"], json!([]));
             let flag = &blocked["flags"][0];
@@ -525,7 +525,7 @@ fn nothing_ends_the_right_for_a_flag_that_was_opened_since_the_last_look() {
             for key in ["id", "artifactId", "flag", "shown", "share"] {
                 assert_eq!(flag[key], actual[key], "{key}");
             }
-            assert!(flag["turn"].is_number());
+            assert!(flag["revision"].is_number());
         }
         taps(&host, &rollout(&host, &task), "leave");
         let (status, says) = tapped();
