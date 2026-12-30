@@ -1,5 +1,5 @@
 // Guards nothing
-import type { Page } from "@playwright/test";
+import type { Page, Response } from "@playwright/test";
 import { asksFor, needsYou, pick, pickProject, sidebar, tapRow, turning, turnIntoTask } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
@@ -146,15 +146,32 @@ test("Only accept leaves the pull request for a separate tap", async ({ page, st
   await expect(page.getByRole("button", { name: "Accept and open the pull request" })).toBeVisible();
   await tap(page, "Other ways");
   await tapRow(page.getByRole("menuitemradio", { name: "Only accept" }));
-  const choice = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/result"));
+  const choice = page.waitForResponse((one) => one.request().method() === "POST" && one.url().endsWith("/result"));
   await decide(page, "Accept");
-  expect((await choice).postDataJSON()).toMatchObject({ decision: "only_accept" });
+  const accepted = await choice;
+  expect(accepted.request().postDataJSON()).toMatchObject({ decision: "only_accept" });
+  expect(accepted.ok()).toBe(true);
+  const { id, pullRequest } = await accepted.json();
+  expect(pullRequest).toBeUndefined();
   const manual = page.getByRole("button", { name: "Open pull request", exact: true });
   await expect(manual).toBeVisible();
   await page.reload();
   await expect(manual).toBeVisible();
+  const url = new URL(`/api/tasks/${id}/pull-request`, page.url()).href;
+  // Once the owner sends, a last preview can find the work on its way or already sent.
+  const previews: Response[] = [];
+  page.on("response", (one) => {
+    if (one.url() === url && one.request().method() === "GET" && one.status() === 422) previews.push(one);
+  });
+  const sent = page.waitForResponse((one) => one.request().method() === "POST" && one.url() === url);
   await manual.click();
+  expect((await sent).ok()).toBe(true);
   await expect(page.getByRole("main").getByRole("heading", { name: /#213$/ })).toBeVisible();
+  for (const preview of previews) {
+    expect(["Orchard is sending this task's work right now.", "Pull request #213 was opened for this result already."]).toContain((await preview.json()).message);
+    const index = wrong.indexOf(`422 ${url}`);
+    if (index >= 0) wrong.splice(index, 1);
+  }
   wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^409 .*\/pull-request\?result=\w+$/.test(what)));
 });
 
