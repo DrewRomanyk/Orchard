@@ -6,7 +6,7 @@ This is the plan agreed on December 29, 2026. See [where Orchard stands](handoff
 
 ## [Version 6](https://github.com/Zulbi-Labs/Orchard/labels/v6) · Take a task from design to merge
 
-Keep the [agreed work](handoff.md#open). Test a whole review loop, check that the change stayed within the design and prove the built-in runner on a real task with the plan that requires a tap for each start. Only Orchard starts agents. A plugin cannot start one.
+Keep the [agreed work](handoff.md#open). Test a whole review loop, check that the change stayed within the design and [prove the built-in runner on a real task](https://github.com/Zulbi-Labs/Orchard/issues/228) with your approval for that exact work. Only Orchard starts agents. A plugin cannot start one.
 
 ## [Version 7](https://github.com/Zulbi-Labs/Orchard/labels/v7) · Get back to a working state
 
