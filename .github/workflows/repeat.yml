@@ -1,0 +1,74 @@
+# Repeats a guarding test that failed once on `main` 20 times on a computer of GitHub that does nothing else. scripts/repeat-at-rest.mjs
+# starts it, and scripts/failed-once.mjs reads from the run itself, by this file, the title and the names of the steps, whether
+# merging stays open. ANYBODY WHO CHANGES ONE OF THESE CHANGES WHAT MAY MERGE. docs/decisions/005-join.md has the reasons.
+name: Repeat
+run-name: "Repeat at ${{ inputs.commit }}, ${{ inputs.how }}: ${{ inputs.test }}"
+# GitHub lets only somebody start this who may write to the repository.
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: The whole ID of the commit of main where it failed
+        required: true
+        type: string
+      test:
+        description: The test, as merge.mjs names it
+        required: true
+        type: string
+      how:
+        description: Its whole file, or the test alone if a round of the file takes too long
+        required: true
+        type: choice
+        options: ["whole file", "test alone"]
+permissions:
+  contents: read
+# This runs for main, so without this line the code of a commit could write what a later run of main reads.
+cache-mode: none
+defaults:
+  run:
+    shell: bash
+jobs:
+  repeat:
+    # The scripts that decide what counts as a pass are always those of main.
+    if: github.ref == 'refs/heads/main'
+    name: Repeat
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      COMMIT: ${{ inputs.commit }}
+      TEST: ${{ inputs.test }}
+      HOW: ${{ inputs.how }}
+      # As in github.yml, so that a test meets the same here as in a check.
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      RUST_TEST_THREADS: "2"
+    steps:
+      - name: Fetch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo "This is no whole ID of a commit."; exit 1; }
+          git init --quiet
+          git config remote.origin.url "https://github.com/$GITHUB_REPOSITORY.git"
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main "$GITHUB_SHA"
+          git rev-list --first-parent refs/remotes/origin/main > "$RUNNER_TEMP/states"
+          grep -qx "$COMMIT" "$RUNNER_TEMP/states" || { echo "main was never at this commit."; exit 1; }
+          git worktree add --quiet --detach "$RUNNER_TEMP/own" "$GITHUB_SHA"
+          git checkout --quiet --force --detach "$COMMIT"
+      - name: Tools
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          # Only the tests of a page against its stand-in need nothing of the room, which takes half a minute.
+          case $TEST in *.rs*|*tests/host/*) room=room ;; *) room= ;; esac
+          exec "$RUNNER_TEMP/own/scripts/github/ready.sh" $room
+      - name: Measure
+        id: measure
+        run: exec mise exec -- node "$RUNNER_TEMP/own/scripts/repeat-at-rest.mjs" --measure
+      - name: Play
+        run: exec mise exec -- node "$RUNNER_TEMP/own/scripts/repeat-at-rest.mjs" --play
+      # Also after somebody stopped it, because they may have done that when they saw a failure. Before anything was played it would only
+      # fail itself, and that counts like a failed test.
+      - name: What came out
+        if: always() && steps.measure.outcome != 'skipped'
+        run: exec mise exec -- node "$RUNNER_TEMP/own/scripts/repeat-at-rest.mjs" --say

@@ -3,7 +3,8 @@
 //   node scripts/merge.mjs status            how main stands, and each open pull request: what it conflicts with, how its check ended, what makes it strict
 //   node scripts/merge.mjs status <number>   only that one. Whoever wrote a review sees there if its second line asks for more than the files do
 //   node scripts/merge.mjs merge <number>    merges it if its quick check is green on exactly its last commit, a review says that nothing is open,
-//                                            and it does not conflict. If main was red for more than an hour, only with --repairs "<how this repairs it>"
+//                                            and it does not conflict. If main is red for more than an hour, or a guarding test failed there and
+//                                            failed-once.mjs does not let that pass, only with --repairs "<how this repairs it>"
 //   node scripts/merge.mjs mac <number>      on a Mac: runs the Mac's part of its last commit and writes that down there. `mac main` does it for main,
 //                                            and `mac <commit>` for an older state of main, so that a demo need not be the newest one
 //   node scripts/merge.mjs mac <number> --at-github   the same on GitHub's Macs, from any computer. It only starts it, and the result counts as well
@@ -31,6 +32,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHANCE, overdue, putDown, readIssues } from "./chance-issues.mjs";
+import { lookAt, unremembered, whatCloses } from "./failed-once.mjs";
 import { hasRoom, MACS, macsVerdict } from "./macs-part.mjs";
 import { AREAS, changesOf, saidStrict, strictLines, toGuard, whyStrict } from "./strict.mjs";
 import { ORIGINS, TRUNK } from "./trunk.mjs";
@@ -124,7 +126,29 @@ function redTrunk({ commits, wholesOf } = trunkSoFar()) {
   if (!isKnown) console.log(`Nobody knows whether ${TRUNK} is red: none of its last 50 commits has a result.`);
   return reds.filter(Boolean).toSorted((one, other) => other.minutes - one.minutes);
 }
+/** What a file said at a commit, or nothing if it was not there. */
+function textAt(commit, file) {
+  try {
+    return git("show", `${commit}:${file}`);
+  } catch {
+    return undefined;
+  }
+}
+/** The strict reviews of a merged pull request that found nothing open and counted when it merged. */
+function strictYes(number) {
+  const { comments, reviews, mergedAt, headRefOid: head } = JSON.parse(gh("pr", "view", String(number), "--json", "comments,reviews,mergedAt,headRefOid"));
+  // An edited one can say something else than it did then.
+  const before = some => some.filter(one => !one.includesCreatedEdit && Date.parse(one.createdAt ?? one.submittedAt) <= Date.parse(mergedAt));
+  return reviewsIn({ comments: before(comments), reviews: before(reviews) }).filter(one => one.isGood && one.isStrict && isOnlyMerged(one.commit, head)).map(one => one.body);
+}
+const isLate = red => red.minutes > PATIENCE;
+/** The guarding tests that failed in a whole run of `main` and close it, see failed-once.mjs. */
+const split = all => ({ closed: all.filter(one => !one.isOpen), todo: all.filter(one => one.isOpen) }), lookFor = ({ all }) => lookAt({ gh, git, isBefore, statusesOf: all, strictYes, textAt }), closedBy = so => split(whatCloses(lookFor(so)));
 const sayRed = reds => reds.map(red => `${TRUNK} is red for ${red.minutes} minutes, since ${short(red.at)}${red.context === "Linux" ? "" : ", on GitHub's computers"}: ${red.says}`).join("\n");
+const sayClosed = closed => closed.map(({ key, at, why }) => !at ? `${TRUNK} is closed, because ${why}` : `${TRUNK} is closed, because ${key ? `this test guards something and failed at ${short(at)}: ${harmless(key)}` : `nobody can read which test failed once at ${short(at)}`}. ${why[0].toUpperCase()}${harmless(why.slice(1))}`).join("\n");
+/** Of a failure that closes nothing as long as its repeats pass. */
+const sayToDo = todo => todo.map(({ key, at, why }) => `To do, although ${TRUNK} stays open: this test guards something and failed once at ${short(at)}, and passed on the other computer: ${harmless(key)}. ${why[0].toUpperCase()}${harmless(why.slice(1))}`).join("\n");
+const sayBoth = (reds, closed) => [sayRed(reds), sayClosed(closed)].filter(Boolean).join("\n");
 
 const FIRST = /^(strict )?review at ([0-9a-f]{40}) by ([^:]+): *(.+?)[ .]*$/i;
 /** All that was said at a pull request by those who may write to the repository, the oldest first. Nobody else can say yes. */
@@ -145,7 +169,7 @@ const reviewsIn = pull => saidAt(pull).filter(one => one.state !== "DISMISSED").
   const no = others.map(line => asReview(line, text)).filter(one => one && !one.isGood);
   if (begins && !(begins.isGood && /^(\s*(```|~~~)| {4}|\t)/.test(raw[0]))) return [begins, ...no];
   if (no.length > 0) return no;
-  return raw.length > 0 && !new RegExp(`^(answer(s|ed)?|${TRUNK} is red for)\\b`, "i").test(first) ? [{ line: first || raw[0] }] : [];
+  return raw.length > 0 && !new RegExp(`^(answer(s|ed)?|${TRUNK} is (red for|closed, because))\\b`, "i").test(first) ? [{ line: first || raw[0] }] : [];
 });
 /** Those with something open that nobody took back: only the same reader does, of the same commit or a later one, and as strictly. */
 const openIn = (reviews, head) => reviews.filter((bad, at) => !bad.isGood && !reviews.slice(at + 1).some(one => one.isGood && one.by.toLowerCase() === bad.by.toLowerCase() && (one.isStrict || !bad.isStrict)
@@ -298,14 +322,14 @@ function merge(number, flag, how) {
   if (areas.includes("start") && !(mac.state === "success" && mac.description.startsWith(`Passed ${MACS}:`))) refuse(`#${number} can alter how an agent starts, and ${mac.state ? `the Mac's part did not pass at ${short(mac.at)}: ${mac.description}` : `no Mac ran its part at ${short(head)}`}.${sayUnclear(said.filter(one => one.more.includes("start")))} ${howToPlay(number)}`);
   if (mac.canMiss) refuse(`Somebody took commits out of #${number}, or GitHub does not answer whether they did, so the Mac's part may be red at one that nobody sees here. If trying again does not help, a pass at ${short(head)} does. ${howToPlay(number)}`);
 
-  const reds = redTrunk(), isRed = reds.length > 0, isLate = isRed && reds[0].minutes > PATIENCE;
-  if (isLate && !how) refuse(`${sayRed(reds)}. After ${PATIENCE} only a repair merges. If this is one: merge ${number} --repairs "<how>"`);
-  const without = how && reds.find(red => !isBefore(red.at, head));
+  const so = trunkSoFar(), reds = redTrunk(so), { closed, todo } = closedBy(so), isRed = reds.length + closed.length > 0, says = sayBoth(reds, closed);
+  if (!how && (closed.length > 0 || reds.some(isLate))) refuse(`${says}. ${closed.length === 0 ? `After ${PATIENCE} only` : "Until that is over only"} a repair merges. If this is one: merge ${number} --repairs "<how>"`);
+  const without = how && [...reds, ...closed].find(red => red.at && !isBefore(red.at, head));
   if (without) refuse(`#${number} does not contain ${short(without.at)}, where ${TRUNK} became red, so its check says nothing about that. Take in ${TRUNK}.`);
 
   const since = git("rev-list", "--count", "--no-merges", `${head}..${ORIGINS}`);
-  console.log(`${check.description}\nReview by ${review.by} at ${short(review.commit)}${areas.length > 0 ? `, strict for ${and(areas)}` : ""}.${mac.state === "success" && mac.at !== head ? ` The Mac's part passed at ${short(mac.at)}, and only ${TRUNK} came after that.` : ""}${since === "0" ? "" : ` ${TRUNK} got ${since} commits meanwhile, which nobody tested together with this.`}${mac.state ? `\nThe Mac's part: ${mac.description}` : ""}${isRed ? `\n${sayRed(reds)}` : ""}`);
-  if (isRed && how) gh("pr", "comment", number, "--body", `${sayRed(reds)}. This merges all the same, because it repairs that, says whoever merges: ${how}`);
+  console.log(`${check.description}\nReview by ${review.by} at ${short(review.commit)}${areas.length > 0 ? `, strict for ${and(areas)}` : ""}.${mac.state === "success" && mac.at !== head ? ` The Mac's part passed at ${short(mac.at)}, and only ${TRUNK} came after that.` : ""}${since === "0" ? "" : ` ${TRUNK} got ${since} commits meanwhile, which nobody tested together with this.`}${mac.state ? `\nThe Mac's part: ${mac.description}` : ""}${isRed ? `\n${says}` : ""}${todo.length > 0 ? `\n${sayToDo(todo)}` : ""}`);
+  if (isRed && how) gh("pr", "comment", number, "--body", `${says}. This merges all the same, because it repairs that, says whoever merges: ${how}`);
   gh("pr", "merge", number, "--merge", "--match-head-commit", head);
   if (look().state !== "MERGED") refuse(`GitHub took the order, but #${number} is not merged yet. Look there.`);
   console.log(`#${number} is merged at ${short(head)}. GitHub now checks the whole of ${TRUNK}.`);
@@ -313,10 +337,10 @@ function merge(number, flag, how) {
 
 /** How `main` stands. */
 function sayTrunk() {
-  const { commits, all, wholesOf } = trunkSoFar();
+  const so = trunkSoFar(), { commits, all, wholesOf } = so;
   const played = commits.find(at => ["success", "failure"].includes(macOf(all(at), at)?.state)), itsMac = played && macOf(all(played), played);
   if (itsMac?.state === "failure") console.log(`${TRUNK} IS RED ON A MAC since ${short(played)} or before: ${itsMac.description}\nThat stops no merge by itself. If one of these tests guards something, let nothing merge but its repair.\n`);
-  const reds = redTrunk({ commits, wholesOf });
+  const reds = redTrunk(so), its = lookFor(so), { closed, todo } = split(whatCloses(its));
   const good = commits.find((at, nth) => {
     // One of both is enough, but not beside a red of the other. That can be from an earlier commit, if the other has not passed since.
     const has = WHOLES.some(context => lastLinux(wholesOf(at), context)?.state === "success"), isRed = (context) => {
@@ -325,7 +349,10 @@ function sayTrunk() {
     };
     return has && !WHOLES.some(isRed) && macOf(all(at), at)?.state === "success";
   });
-  console.log(reds.length > 0 ? sayRed(reds) : `${TRUNK} is not red.`);
+  console.log(sayBoth(reds, closed) || `${TRUNK} is not red.`);
+  if (closed.length > 0 || reds.some(isLate)) console.log("Only a repair merges now.");
+  if (todo.length > 0) console.log(sayToDo(todo));
+  for (const [at, some] of Map.groupBy(unremembered(its), one => one.commit)) console.log(`No issue remembers yet what failed by chance at ${short(at)}: ${some.map(one => harmless(one.name)).join(", ")}. This opens or renews it: node scripts/merge.mjs chance ${at}`);
   console.log(good ? `The newest commit of ${TRUNK} that passed everything, also the Mac's part: ${good}` : `None of the last 50 commits of ${TRUNK} has passed everything, with the Mac's part.`);
 }
 
