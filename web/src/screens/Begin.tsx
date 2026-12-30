@@ -212,8 +212,9 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const remembers = goer && isSameAgent(goer, chosen, agent.takes?.asks);
   const aside = last?.setAside;
   const verb = last ? "Continue" : "Start";
-  // It read a version before, and nothing of that goes on.
-  const anew = phase.id === task.designing?.reviewAgain ? nameOf(task, task.designing.versions.at(-1)!.revision) : undefined;
+  const reviews = phase.id === task.designing?.reviewAgain ? nameOf(task, task.designing.versions.at(-1)!.revision) : undefined;
+  // Whoever finished has said all about what they read. If one ended before that, the owner reads how.
+  const anew = last && last.ending !== "finished" ? undefined : reviews;
   const off =
     phase.handoffBlocked ? "Not possible yet. The reason is above."
     : phase.yes === 0 ? phase.designs ? "Send the brief first." : `Approve the ${task.designing ? "design" : "brief"} first.`
@@ -282,7 +283,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {phase.limitIsOver && <p className="note">The limit has reset. You can continue now.</p>}
       {after?.next === "taps" && <p className="note">You chose <Inert text={accountName(accounts, after.accountId)} /> as the backup for this limit. It starts only when you tap.</p>}
       {after?.stuck && <><p className="note"><b>Orchard could not go on yet with <NextAfterLimit phase={phase} task={task} accounts={accounts} />: </b><Inert text={after.stuck} /> It tries again by itself.</p><AskMeInstead phase={phase} task={task} /></>}
-      {anew && <p>An agent reads {anew} from the beginning. You can also <button type="button" className="link" onClick={() => view.design({ at: "design" })}>approve it as it is</button>.</p>}
+      {reviews && <p>{anew && `An agent reads ${anew} from the beginning. `}You can also <button type="button" className="link" onClick={() => view.design({ at: "design" })}>approve {reviews} as it is</button>.</p>}
       {last && (
         <>
           {!anew && (last.endedAt || last.detail) && <p>{last.detail && <Inert text={last.detail} />} {last.interrupted && <Inert text={afterInterrupt(last)!} />} {last.endedAt && <span className="text-muted-foreground"><When at={last.endedAt} /></span>}</p>}

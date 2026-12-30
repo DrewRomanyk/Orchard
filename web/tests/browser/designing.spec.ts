@@ -88,7 +88,7 @@ for (const [what, taps] of [["goes back", "/reopen"], ["is reviewed again", "/co
     await text.getByRole("link", { name: "Have v2 reviewed" }).click();
     await expect(page.getByRole("heading", { name: "Have v2 reviewed" })).toBeVisible();
     await audit(page);
-    await page.getByRole("button", { name: "approve it as it is" }).click();
+    await page.getByRole("button", { name: "approve v2 as it is" }).click();
     await expect(approve(page, "v2")).toBeVisible();
     await page.goBack();
     await dock(page).getByRole("button", { name: /^Review v2 with/ }).click();
@@ -129,6 +129,23 @@ test("while no review is complete the page offers one, and to go without is a ch
   await expect.poll(() => sentApproval(orchard).length).toBe(1);
   expect(sentApproval(orchard)[0]).toMatchObject({ withoutReview: true, startsItself: { phases: [{ phaseId: "t-guide-build" }] } });
   expect(sentApproval(orchard)[0]).not.toHaveProperty("review");
+});
+
+test("a second review that failed says why, and the design can still be approved", async ({ page, orchard }) => {
+  const task = designed(orchard, [BRIEF, V1, V2], [2, 3], { reads: { status: "stopped", baseCommit: "a1b2c3d", run: { ...run, generation: 2, ending: "lost", detail: "Its tool ended." }, result: undefined } as unknown as Partial<Phase> });
+  Object.assign(task.designing!.versions[0]!, { reviews: [{ phaseId: READS, generation: 1 }], review: REVIEW });
+  Object.assign(task.designing!.versions[1]!, { reviews: [{ phaseId: READS, generation: 2 }] });
+  task.designing!.reviewAgain = READS;
+  orchard.mock.changed([task.id]);
+  await orchard.open("tasks/t-guide");
+  await part(page, "Design").getByRole("link", { name: "Have v2 reviewed" }).click();
+  await expect(page.getByRole("heading", { name: /^The last worker/ })).toBeVisible();
+  await expect(page.getByText("Its tool ended.").first()).toBeVisible();
+  await expect(page.getByText("An agent reads v2")).toHaveCount(0);
+  await expect(dock(page).getByRole("button", { name: /^Continue with/ })).toBeVisible();
+  await audit(page);
+  await page.getByRole("button", { name: "approve v2 as it is" }).click();
+  await expect(approve(page, "v2")).toBeVisible();
 });
 
 for (const between of [80, 450]) test(`two taps in one place, ${between} ms apart, are no choice to go without a review`, async ({ page, orchard }) => {
