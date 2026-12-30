@@ -219,11 +219,21 @@ impl Post {
         draft: Option<Draft<'_>>,
         now: i64,
     ) -> Result<Allowed> {
+        self.act_after(SEND, look, draft, now).await
+    }
+
+    async fn act_after(
+        &self,
+        action: &str,
+        look: i64,
+        draft: Option<Draft<'_>>,
+        now: i64,
+    ) -> Result<Allowed> {
         let wanted = ByRule {
             look,
             what: ToActFor {
                 artifact: &self.ids.artifact,
-                action: SEND,
+                action,
                 task: &self.task,
                 draft,
             },
@@ -1442,6 +1452,69 @@ async fn what_a_rule_could_do_at_the_tap_and_was_not_listed_still_asks() -> Resu
             desk.lets_rules_act_as_listed(task).await?;
         }
         began(post.by_rule(None, 4).await?);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_old_answer_and_the_return_from_it_let_no_unlisted_rule_act() -> Result<()> {
+    for unread in [false, true] {
+        let post = Post::open().await?;
+        let Post {
+            desk, task, ids, ..
+        } = &post;
+        let read = async |now, draft, at| {
+            let letter = Letter {
+                at: Some(at),
+                ..signed(draft)
+            };
+            see(&desk.store, "home", &ids.artifact, now, &letter).await
+        };
+        read(1, 1, 20).await?;
+        post.comes_back_with_two_rules().await?;
+        if unread {
+            sqlx::query("UPDATE artifacts SET why='Nobody answers.', why_since=1")
+                .execute(&desk.raw)
+                .await?;
+        }
+        desk.lets_rules_act_as_listed(task).await?;
+        read(2, 2, 10).await?;
+        let hour = 3_600_002;
+        read(hour, 2, 10).await?;
+        let there = desk.store.artifact("home", &ids.artifact).await?.unwrap();
+        assert_eq!(there.artifact.version, "draft-2");
+        assert_eq!(there.artifact.why, None);
+        assert!(post.question().await?.is_none());
+        for (now, draft, at) in [(hour, 2, 10), (hour + 1, 1, 20)] {
+            read(now, draft, at).await?;
+            let rules = desk
+                .store
+                .rules_here("home", &ids.artifact, &post.kind, now)
+                .await?;
+            assert_eq!(rules.len(), 2);
+            assert!(rules.iter().all(|r| r.came_back == Some(CameBack::TakenUp)));
+        }
+        let held = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+        assert_eq!(post.by_rule(None, hour + 2).await?, held);
+        assert!(post.question().await?.is_some());
+        desk.lets_rules_act_as_listed(task).await?;
+        let id = began(post.by_rule(None, hour + 3).await?);
+        post.ends(&id, ActionState::Did).await?;
+        assert_eq!(
+            post.asks_first(&ids.artifact).await?,
+            asks_first(true, false)
+        );
+        let look = sqlx::query_scalar("SELECT kept FROM artifacts WHERE id=?")
+            .bind(&ids.artifact)
+            .fetch_one(&desk.raw)
+            .await?;
+        assert_eq!(post.act_after("print", look, None, hour + 4).await?, held);
+        desk.lets_rules_act_as_listed(task).await?;
+        read(hour + 5, 3, 30).await?;
+        assert_eq!(
+            post.asks_first(&ids.artifact).await?,
+            asks_first(false, false)
+        );
     }
     Ok(())
 }

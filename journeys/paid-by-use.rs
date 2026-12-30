@@ -396,7 +396,9 @@ fn holding(folder: &Path, text: &str) -> Vec<String> {
         let path = entry.path();
         if path.is_dir() && !path.is_symlink() {
             found.extend(holding(&path, text));
-        } else if let Ok(bytes) = fs::read(&path)
+        } else if path.is_file()
+            // A pipe keeps nothing, and whoever opens one waits for its other end.
+            && let Ok(bytes) = fs::read(&path)
             && bytes
                 .windows(text.len())
                 .any(|part| part == text.as_bytes())

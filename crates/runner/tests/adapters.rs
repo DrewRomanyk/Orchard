@@ -108,7 +108,6 @@ fn claude() -> Claude {
     Claude {
         program: "/usr/bin/true".into(),
         by_use: None,
-        hears: false,
     }
 }
 
@@ -358,7 +357,6 @@ fn claude_code_that_cannot_start_itself_in_its_sandbox_is_refused() {
         Claude {
             program,
             by_use: None,
-            hears: false,
         }
         .prepare(&assignment(&dir))
     };
@@ -2125,7 +2123,6 @@ fn a_tool_that_the_owner_sends_through_a_gateway_is_not_used() {
         let why = Claude {
             program,
             by_use: None,
-            hears: false,
         }
         .available()
         .why_not;
@@ -2223,7 +2220,6 @@ fn a_tool_says_which_models_it_offers() {
         names(&Claude {
             program,
             by_use: None,
-            hears: false,
         })
     };
     let answer = r#"{"type":"control_response","response":{"response":{"models":[
@@ -2416,7 +2412,6 @@ fn asks_both_tools() {
     Claude {
         program: program.clone(),
         by_use: None,
-        hears: false,
     }
     .available();
     Codex {
@@ -2443,7 +2438,6 @@ fn a_tool_says_whether_its_answer_is_definite() {
         why(&Claude {
             program,
             by_use: None,
-            hears: false,
         })
     };
     let agy = |rest: &str| {
@@ -2467,7 +2461,6 @@ fn a_tool_says_whether_its_answer_is_definite() {
         Claude {
             program,
             by_use: None,
-            hears: false,
         }
         .available()
         .who

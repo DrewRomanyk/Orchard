@@ -2925,7 +2925,9 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
                 store::ActionState::Unsure => {
                     format!("Nobody knows whether this happened: {title}")
                 }
-                store::ActionState::Asked => {
+                store::ActionState::Asked
+                | store::ActionState::Refused
+                | store::ActionState::DidNot => {
                     use orchard_core::request::{State, Why};
                     let request = one.request.as_ref();
                     let is = request.and_then(|request| request.state);

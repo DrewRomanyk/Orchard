@@ -1,5 +1,5 @@
 // A review service in the folder that `where` names. `all` has its changes in GitHub's words, because the stand-in for `gh` reads it too.
-// `reviews.json` has what people and checks said: `checks` and `approvals` by commit, and `comments`. With `stale`, which is a commit, a look answers as it did while that one was the newest, as a service with several copies of its data can.
+// `reviews.json` has what people and checks said: `checks` and `approvals` by commit, and `comments`. With `stale`, which is a commit, a look answers as it did while that one was the newest, as a service with several copies of its data can. It says when that state was new: one minute for each commit up to it.
 // Its repository takes a merge only of the newest commit, once its checks passed and somebody approved exactly that one. Each question is a line in `questions`.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -22,7 +22,9 @@ function reading(one, version) {
   const its = { checks: checks[version] ?? "waiting", approvals: (approvals[version] ?? []).length };
   const state = one.merged_at ? "merged" : "open";
   const merge = state === "open" && !one.draft && its.checks === "passed" && its.approvals > 0 ? "ready" : "not_allowed_yet";
-  return { title: one.title, link: link(one), place, version, fields: { state, draft: one.draft, was_draft: one.was_draft, drafts_again: 0, ...its, merge }, entries, data: {} };
+  const commits = execFileSync("git", ["--git-dir", read("reviews.json").repository, "rev-list", "--count", version], { encoding: "utf8" });
+  const changedAt = new Date(Number(commits) * 60_000).toISOString();
+  return { title: one.title, link: link(one), place, version, changedAt, fields: { state, draft: one.draft, was_draft: one.was_draft, drafts_again: 0, ...its, merge }, entries, data: {} };
 }
 
 function act({ artifact, action }) {

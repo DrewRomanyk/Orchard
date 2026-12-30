@@ -22,6 +22,7 @@
                 "readied": { "filteredCount": 0 },
                 "redrafted": { "filteredCount": 0 },
                 "createdAt": "2026-12-01T08:00:00Z",
+                "updatedAt": "2026-12-01T08:00:00Z",
                 "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
                 "headRefName": "new-menu",
                 "baseRefName": "main",
@@ -222,6 +223,7 @@
             "title": "New menu",
             "link": "https://github.com/cafe/shop/pull/12",
             "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "changedAt": "2026-12-01T08:00:00Z",
             "actsAs": "sam",
             "fields": {
               "state": "open",
@@ -358,6 +360,7 @@
                 "readied": { "filteredCount": 0 },
                 "redrafted": { "filteredCount": 0 },
                 "createdAt": "2026-12-01T08:00:00Z",
+                "updatedAt": "2026-12-01T08:01:00Z",
                 "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
                 "headRefName": "new-menu",
                 "baseRefName": "main",
@@ -558,6 +561,7 @@
             "title": "New menu",
             "link": "https://github.com/cafe/shop/pull/12",
             "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "changedAt": "2026-12-01T08:01:00Z",
             "actsAs": "sam",
             "fields": {
               "state": "open",
@@ -694,6 +698,7 @@
                 "readied": { "filteredCount": 0 },
                 "redrafted": { "filteredCount": 0 },
                 "createdAt": "2026-12-01T08:00:00Z",
+                "updatedAt": "2026-12-01T08:02:00Z",
                 "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
                 "headRefName": "new-menu",
                 "baseRefName": "main",
@@ -906,6 +911,7 @@
             "title": "New menu",
             "link": "https://github.com/cafe/shop/pull/12",
             "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "changedAt": "2026-12-01T08:02:00Z",
             "actsAs": "sam",
             "fields": {
               "state": "open",
