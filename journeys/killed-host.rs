@@ -1875,7 +1875,7 @@ fn what_hides_from_a_dead_host_is_found_by_the_next_one() {
     };
     assert!(lives(&marked) && lives(&near));
     let host = Orchard::start(&place);
-    let named = format!("left from this run: sleep ({near}). They began after it started");
+    let named = format!("left from this run: sleep ({near}). They began when it did or later");
     loop {
         let log = host.log_text(phase(&host.task(&task), "Implement"));
         if log.contains(&named) {
@@ -1887,5 +1887,99 @@ fn what_hides_from_a_dead_host_is_found_by_the_next_one() {
     let alive = (lives(&marked), lives(&near));
     Command::new("/bin/kill").arg(&near).status().unwrap();
     assert_eq!(alive, (false, true));
+    host.stop();
+}
+
+/// A Host sees a program that may be the run's while others of the run still come. Then that one hides, and
+/// the Host closes before all has ended. No later Host can see it, so this one names it.
+#[cfg(target_os = "macos")]
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
+#[test]
+fn what_only_one_host_saw_is_named_before_it_closes() {
+    let place = Place::new();
+    let at = |name: &str| place.path(name).display().to_string();
+    let hide = |name: &str, env: &str| {
+        let (file, program) = (at(name), at(&format!("{name}.js")));
+        format!(
+            "perl -MPOSIX -e 'exit if fork; setsid; exit if fork; open F, \">\", \"{file}.new\"; \
+             print F $$; close F; rename \"{file}.new\", \"{file}\"; chdir \"/\"; {env}; \
+             exec \"node\", \"{program}\"' >/dev/null 2>&1 </dev/null\n"
+        )
+    };
+    let changes = format!(
+        r#"const {{ existsSync }} = require("node:fs");
+        setInterval(() => existsSync("{}") && process.execve("/bin/sleep", ["sleep", "60"], {{}}), 5);
+        setTimeout(() => process.exit(), 60000);"#,
+        at("flip")
+    );
+    let starts = format!(
+        r#"const {{ existsSync }} = require("node:fs");
+        const {{ ITS, ...env }} = process.env;
+        setInterval(() => {{
+            if (existsSync("{}")) process.exit();
+            require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {{}}, 30000)"],
+                {{ detached: true, stdio: "ignore", env: {{ ...env, TMPDIR: ITS }} }});
+        }}, 60);
+        setTimeout(() => process.exit(), 60000);"#,
+        at("enough")
+    );
+    fs::write(place.path("changes.js"), changes).unwrap();
+    fs::write(place.path("starts.js"), starts).unwrap();
+    // The system has a name like this for its own, and what comes behind is not read.
+    let unsure = "$its = delete $ENV{TMPDIR}; $ENV{main_stack} = 1; $ENV{TMPDIR} = $its";
+    let script = hide("changes", unsure) + &hide("starts", "$ENV{ITS} = delete $ENV{TMPDIR}");
+    fs::write(place.path("hide.sh"), script).unwrap();
+    place.script(
+        "implement",
+        &format!("call get_brief {{}}\nrun sh {}\nhang\n", at("hide.sh")),
+    );
+
+    let host = Orchard::start(&place);
+    let task = host.add_task(&host.add_project(&place), "Quiet hours");
+    host.start_phase(&task, "Implement");
+    let deadline = Instant::now() + LONG;
+    let until = |what: &str, done: &dyn Fn() -> bool| {
+        while !done() {
+            assert!(Instant::now() < deadline, "{what}");
+            sleep(SOON);
+        }
+    };
+    let is = |id: &str, name: &str| {
+        let output = Command::new("/bin/ps")
+            .args(["-p", id, "-o", "comm="])
+            .output();
+        let said = String::from_utf8(output.unwrap().stdout).unwrap();
+        Path::new(said.trim()).ends_with(name)
+    };
+    let [changes, starts] = ["changes", "starts"].map(|name| {
+        until("it never hid", &|| place.path(name).exists());
+        let id = fs::read_to_string(place.path(name)).unwrap();
+        until("it is no program yet", &|| is(&id, "node"));
+        id
+    });
+    host.signal("-KILL");
+    host.died();
+    let log = |host: &Orchard| host.log_text(phase(&host.task(&task), "Implement"));
+    let host = Orchard::start(&place);
+    until("it ended all", &|| {
+        log(&host).contains("Something of this agent is still running")
+    });
+    fs::write(place.path("flip"), "").unwrap();
+    until("it does not change", &|| is(&changes, "sleep"));
+    // Time for one more try, which no longer sees it.
+    sleep(Duration::from_secs(5));
+    host.stop();
+    fs::write(place.path("enough"), "").unwrap();
+    until("new ones still come", &|| !is(&starts, "node"));
+    let host = Orchard::start(&place);
+    let said = log(&host);
+    let is_there = is(&changes, "sleep");
+    Command::new("/bin/kill").arg(&changes).status().unwrap();
+    assert!(is_there);
+    let named = format!("left from this run: sleep ({changes}). They began");
+    assert!(said.contains(&named), "{said}");
+    host.until(&task, "Implement", |phase| {
+        phase["run"]["endedAt"].is_string()
+    });
     host.stop();
 }
