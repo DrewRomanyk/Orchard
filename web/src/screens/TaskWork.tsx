@@ -5,6 +5,7 @@ import { cn } from "cn";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { Square } from "../components/icons.tsx";
 import { Decide } from "../frame/Bar.tsx";
+import { useRoomForPanel } from "../frame/SidePanel.tsx";
 import { Agent } from "../talk/Agent.tsx";
 import { beside, Field, hasLines, ROUND } from "../talk/Composer.tsx";
 import { useIsLate } from "../talk/Own.tsx";
@@ -134,6 +135,7 @@ function nowTakes(phase: Phase, task: Task): Now {
 function Later({ phase, task, account, now }: { phase: Phase; task: Task; account: Account | undefined; now: Now }) {
   const { words, set, change, shown, send, again, waits, reaches } = useNote(phase, task);
   const host = useHost();
+  const room = useRoomForPanel();
   const tap = useRef<HTMLButtonElement>(null);
   const id = `tell-${phase.id}`;
   const text = words.text.trim();
@@ -148,7 +150,10 @@ function Later({ phase, task, account, now }: { phase: Phase; task: Task; accoun
     set({ text: "" });
   };
   const plain = (name: string, why: string | undefined, onTap: () => void) => (
-    <Button ref={tap} aria-disabled={why !== undefined} title={why} onClick={() => { if (why === undefined) onTap(); }}>{name}{why && <span className="sr-only">. {why}</span>}</Button>
+    <>
+      <Button ref={tap} aria-disabled={why !== undefined} aria-describedby={why && `${id}-why`} title={why} onClick={() => { if (why === undefined) onTap(); }}>{name}</Button>
+      {why && <span id={`${id}-why`} className="sr-only">{why}</span>}
+    </>
   );
   const link = (to: string, name: string) => <a className={cn(buttonVariants({ variant: "outline" }), "no-underline")} href={to}>{name}</a>;
   // There is nothing to write here, but what stands here stays.
@@ -169,7 +174,8 @@ function Later({ phase, task, account, now }: { phase: Phase; task: Task; accoun
             // What the Lead would ask for stands in that field already.
             takeAlong(backKey(phase), now.resultId, phase.result?.offer?.repair);
             host.setDraft(asksKey(phase), now.resultId);
-            go(href(["tasks", task.id], { phase: phase.id }), { opened: true });
+            // Without room for both, this thread would cover it.
+            go(href(["tasks", task.id], { phase: phase.id }), { opened: true, closes: !room });
           })
           : now.is === "first" ? link(now.at, now.name)
           : now.is === "done" ? plain("Reopen…", off, () => { takeAlong(reopenKey(phase), now.resultId); openPanel(reopenPanel(task, phase)); })

@@ -191,13 +191,16 @@ for (const [who, { at, field }] of Object.entries(PLACES)) {
     const box = page.getByRole("textbox", { name: field });
     await box.fill("Look at the flag first");
     if (who === "the agent of a task") {
-      // Between two runs the field of a task goes away by itself.
+      // Between two runs the field of a task stays, with another button.
       const [phase, task] = orchard.mock.phase(IDS[who]);
       Object.assign(phase.run!, { endedAt: new Date().toISOString(), ending: "stopped" });
       phase.status = "stopped";
       orchard.mock.changed([task.id]);
-    } else await page.goto(`${orchard.url}#/`);
-    await expect(box).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Leave a note" })).toBeVisible();
+    } else {
+      await page.goto(`${orchard.url}#/`);
+      await expect(box).toHaveCount(0);
+    }
     orchard.mock.nextIn(IDS[who as keyof typeof IDS]);
     if (who !== "the agent of a task") await page.goto(`${orchard.url}#/${at}`);
     await expect(box).toHaveValue("Look at the flag first");

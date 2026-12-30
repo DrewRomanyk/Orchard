@@ -121,6 +121,16 @@ test("words that wait interrupt with one tap in the tray, and the agent gets the
   const tray = page.getByRole("region", { name: "Not read yet" });
   await send(page, "Look at the import first");
   await expect(tray).toContainText("Look at the import first");
+  // Nothing can steer this tool. The menu says so, and what one writes stays where it is.
+  const box = page.getByRole("textbox", { name: "Write back" });
+  await box.fill("And then the export");
+  await page.getByRole("button", { name: "Other ways to send" }).click();
+  const steer = page.getByRole("menuitem", { name: /^Steer/ });
+  await expect(steer).toContainText("Not possible now.");
+  await expect(steer).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: SEND })).toHaveText("Queue");
+  await expect(box).toHaveValue("And then the export");
   await tray.getByRole("button", { name: "Interrupt now" }).click();
   await expect(talk.getByText("The import, then.")).toBeVisible();
   await expect(tray).toHaveCount(0);

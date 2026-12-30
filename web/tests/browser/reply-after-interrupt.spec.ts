@@ -42,8 +42,9 @@ for (const at of ["once", "last"]) test(`a worker that is interrupted and has a 
   // They go on writing meanwhile, and nothing is sent by itself.
   await field(page).fill(WORDS);
   await expect(button(page, SEND)).toHaveAttribute("aria-disabled", "true");
-  await expect(button(page, SEND)).toHaveAccessibleName(/You can send this once it goes on\./);
-  await field(page).press("Enter");
+  await expect(button(page, SEND)).toHaveAccessibleDescription(/You can send this once it goes on\./);
+  // On a phone that is a new line.
+  if (test.info().project.name === "desktop") await field(page).press("Enter");
   if (at === "last") {
     orchard.mock.goesOnIn(ID);
     await expect(button(page, SEND)).toHaveText("Queue");
@@ -153,7 +154,7 @@ test("words to a task that was dropped can still be read, and go nowhere", async
   await field(page).fill(WORDS);
   task.stage = "dropped";
   ends("stopped");
-  await expect(button(page, SEND)).toHaveAccessibleName(/This task is dropped, so nobody gets this\./);
+  await expect(button(page, SEND)).toHaveAccessibleDescription(/This task is dropped, so nobody gets this\./);
   await expect(field(page)).toHaveValue(WORDS);
   await field(page).press("Enter");
   expect(taps(orchard)).toEqual([]);
