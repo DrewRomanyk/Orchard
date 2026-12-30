@@ -1,7 +1,7 @@
 // Guards tap, leaves, data: a double tap on Send stops nothing, a stranger's text stays text, and no words are lost
 import type { Locator, Page } from "@playwright/test";
 import type { AgentStep, LogLine } from "../../src/api/types.ts";
-import { audit, expect, test, type Orchard } from "./orchard.ts";
+import { audit, expect, test, type Orchard, SEND, tray } from "./orchard.ts";
 
 const field = (page: Page) => page.getByRole("textbox", { name: "Write back" });
 const latest = (page: Page) => page.getByRole("button", { name: "Latest" });
@@ -181,7 +181,7 @@ test("an agent is the sign of its tool, its model and its effort, and its accoun
   await expect(page.getByRole("log")).toContainText(/\w/);
   for (const elsewhere of [page.getByRole("log"), page.locator("#main header")]) await expect(elsewhere.locator('span[title="Claude Code"]')).toHaveCount(0);
   // It cannot be another one in the middle of its work, and says why.
-  await expect(field.getByRole("button")).toHaveText(["Stop", "Send"]);
+  await expect(field.getByRole("button")).toHaveText(["Stop", "Queue", ""]);
   await expect(field.getByTitle("To take another agent, stop this one first.")).toBeVisible();
   // What was chosen by a short name is said in full, if the tool's list knows it.
   Object.assign(phase.run!, { asks: { model: "opus" }, models: [] });
@@ -244,8 +244,7 @@ test("the field of a task at work sends, says when that is read, and Stop stands
   await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
   const bar = page.locator("[data-slot=decide]");
   const box = bar.getByLabel("Tell the worker something");
-  const [send, stop] = ["Send", "Stop"].map((name) => bar.getByRole("button", { name, exact: true }));
-  await expect(bar).toContainText("It gets this when it has finished what it does now.");
+  const [send, stop] = [SEND, /^Stop$/].map((name) => bar.getByRole("button", { name }));
   await expect(stop!).toBeVisible();
   await expect(send!).toHaveAccessibleDescription("Write your message first.");
   await box.fill("Look at the flag first");
@@ -265,7 +264,7 @@ test("whoever wrote to a task at work finds Send at its place also when the desi
   const { mock } = orchard;
   await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
   const bar = page.locator("[data-slot=decide]");
-  const send = bar.getByRole("button", { name: "Send", exact: true });
+  const send = bar.getByRole("button", { name: SEND });
   await bar.getByLabel("Tell the worker something").fill("Look at the flag first");
   mock.approvedAgain(mock.task("t-pays"));
   mock.changed(["t-pays"]);
@@ -298,7 +297,7 @@ test("words whose end nobody knows can be changed, and another session promises 
   const lost = async (text: string) => {
     await field(page).fill(text);
     await page.route("**/h2/messages", (route) => (route.request().method() === "POST" ? route.abort() : route.fallback()));
-    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await page.getByRole("button", { name: SEND }).click();
     await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
     await expect(field(page)).toBeDisabled();
     await page.unroute("**/h2/messages");
@@ -321,7 +320,7 @@ test("words whose end nobody knows can be changed, and another session promises 
 test("a message that is written while the agent works waits in line until the agent has it, and Stop stands beside it all the time", async ({ page, orchard }) => {
   const { one } = atWork(orchard, [did(1, "npm test", { state: "running" })]);
   await orchard.open(`threads/${one.id}`);
-  const [send, stop] = ["Send", "Stop"].map((name) => page.getByRole("button", { name, exact: true }));
+  const [send, stop] = [SEND, /^Stop$/].map((name) => page.getByRole("button", { name }));
   await expect(stop!).toBeVisible();
   await field(page).fill("And the list?");
   await expect(stop!).toBeVisible();
@@ -339,31 +338,33 @@ test("a message that is written while the agent works waits in line until the ag
   await expect(mine).toContainText(/An agent got it at \d\d:\d\d\. Nobody knows whether it read it/);
 });
 
-test("a note to a worker waits below all that it said, and has its own time once the worker has it", async ({ page, orchard }) => {
+test("a note to a worker waits beside all that it said, and has its own time there once the worker has it", async ({ page, orchard }) => {
   const [review, task] = orchard.mock.phase("t-pays-review");
   await orchard.open("tasks/t-pays?panel=talk.t-pays.t-pays-review");
   const words = page.getByRole("textbox", { name: "Tell the worker something" });
   await words.fill("Read the fourth place too");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: SEND }).click();
   const note = page.getByRole("group", { name: "You", exact: true }).filter({ hasText: "Read the fourth place too" });
   await expect(note).toContainText("Waits in line");
   const log = page.getByRole("log", { name: "What the worker did" });
   const order = async () => (await log.innerText()).split("\n").filter((line) => /^(Three places|Read the fourth|Then the last)/.test(line)).map((line) => line.split(" ")[0]);
-  await expect.poll(order).toEqual(["Three", "Read"]);
+  await expect(tray(page)).toContainText("Read the fourth place too");
+  await expect.poll(order).toEqual(["Three"]);
   const later = new Date(Date.now() + 60_000).toISOString();
   orchard.mock.world.logs.get(review.id)!.push({ n: 900, run: review.run!.generation, at: later, kind: "said", text: "Then the last one." });
   orchard.mock.changed([task.id]);
-  await expect.poll(order, "it still waits").toEqual(["Three", "Then", "Read"]);
+  await expect.poll(order, "it still waits").toEqual(["Three", "Then"]);
   // Also one that was there before the worker said a word, for as long as it waits.
   const { at } = review.waiting[0]!;
   review.waiting[0]!.at = new Date(0).toISOString();
   orchard.mock.changed([task.id]);
   await expect(note).toContainText("Waits in line");
-  await expect.poll(order).toEqual(["Three", "Then", "Read"]);
+  await expect.poll(order).toEqual(["Three", "Then"]);
   const [mine] = review.waiting.splice(0);
   review.takenUp.push({ ...mine!, at, fate: { ...mine!.fate!, state: "got", at: new Date().toISOString() } as NonNullable<typeof mine>["fate"] & object });
   orchard.mock.changed([task.id]);
   await expect.poll(order).toEqual(["Three", "Read", "Then"]);
+  await expect(tray(page)).toHaveCount(0);
 });
 
 test("Enter sends where one has keys, and makes a line where a finger types", async ({ page, orchard }) => {
@@ -428,13 +429,13 @@ for (const width of [360, 480, 600]) {
     await expect(page.getByRole("group", { name: "At work beside it" }).getByRole("button")).toHaveCount(2);
     await field(page).fill("One line\nand another");
     await audit(page);
-    await expect(page.getByRole("button", { name: "Send", exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("button", { name: SEND })).toBeInViewport({ ratio: 1 });
     // However much there is to say about the account, the button stays at the right end.
     await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
     await page.getByRole("textbox", { name: "Write to the Lead" }).fill("And the list?");
     await expect(page.getByText(/^Orchard cannot tell who is signed in/)).toBeVisible();
     const right = (one: Locator) => one.evaluate((it) => it.getBoundingClientRect().right);
-    expect(await right(page.getByRole("region", { name: "Write to the Lead" })) - await right(page.getByRole("button", { name: "Send", exact: true }))).toBeLessThan(12);
+    expect(await right(page.getByRole("region", { name: "Write to the Lead" })) - await right(page.getByRole("button", { name: "Other ways to send" }))).toBeLessThan(12);
   });
 }
 

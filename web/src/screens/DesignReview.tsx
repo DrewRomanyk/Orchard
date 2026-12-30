@@ -76,7 +76,7 @@ export function ReviewPart({ view, revision, ticks }: { view: TaskView; revision
       <div>
         <h3 id={HEAD} tabIndex={-1} className="font-semibold">Review of {name}</h3>
         <p className="text-sm text-muted-foreground">
-          By <Inert text={accountName(accounts, review.accountId)} />, <When at={review.at} />. {review.word === "clear" ? "It says that this can be built as it stands." : "It says that something has to be repaired or could not be checked."} It approves nothing.
+          By <Inert text={accountName(accounts, review.accountId)} />, <When at={review.at} />. {review.word === "clear" && "It says that this can be built as it stands. "}You still decide.
           {of.revision !== revision && <> {nameOf(task, revision)} changed after it.</>}
         </p>
       </div>

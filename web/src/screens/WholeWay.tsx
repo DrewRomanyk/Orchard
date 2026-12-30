@@ -19,10 +19,12 @@ const OFF = { optional: ". Off until you switch it on", "left out": ". Left out"
  * All that a yes is about, before the tap: the workflow with every phase and step in one line, and unfolded what each step may do and
  * who does it. Without an `agent` the owner chooses one at each start.
  */
-export function WholeWay({ workflow, steps, agent, children }: { workflow: string; steps: StepAhead[]; agent?: Doer | undefined; children?: ReactNode }) {
+export function WholeWay({ workflow, steps, agent, runs = 1, children }: {
+  workflow: string; steps: StepAhead[]; agent?: Doer | undefined; /** How many this yes allows at most, with every try. */ runs?: number | undefined; children?: ReactNode;
+}) {
   const who = (inSentence: boolean) => agent && <Is account={agent.account} {...(!agent.any && { of: nextAs(agent.asks) })} listed exact inSentence={inSentence} />;
   return (
-    <More title={<><Inert text={wayInShort(workflow, steps)} />{agent && <span className="font-normal text-muted-foreground"> · {who(false)}</span>}</>}>{() => (
+    <More title={<><Inert text={wayInShort(workflow, steps)} />{agent && <span className="font-normal text-muted-foreground"> · {who(false)}{runs > 1 && ` · up to ${runs} runs`}</span>}</>}>{() => (
       <>
         <ol aria-label="Phases" className="grid list-none gap-2">
           {byPhase(steps).map((group, i) => (

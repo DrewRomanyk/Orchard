@@ -861,6 +861,10 @@ const DOES: &[(&str, &str)] = &[
         "POST /api/threads/:id/messages/change",
         "Drew change_words_in_thread x 1",
     ),
+    (
+        "POST /api/threads/:id/messages/interrupt",
+        "Drew interrupt_thread x 1",
+    ),
     ("POST /api/threads/:id/stop", "Drew stop_thread x 1"),
     ("POST /api/threads/:id/seen", "Drew see_thread x 1"),
     ("POST /api/threads/:id/away", "Drew put_away x 1"),
@@ -980,6 +984,10 @@ const DOES: &[(&str, &str)] = &[
         "POST /api/projects/:id/lead/messages/change",
         "Drew change_words_to_lead x 1",
     ),
+    (
+        "POST /api/projects/:id/lead/messages/interrupt",
+        "Drew interrupt_lead x 1",
+    ),
     ("POST /api/tasks/:id/design", "Drew edit_design x 1"),
     ("POST /api/tasks/:id/accept-brief", "Drew accept_brief x 1"),
     ("POST /api/tasks/:id/approve", "Drew approve x 1"),
@@ -990,6 +998,10 @@ const DOES: &[(&str, &str)] = &[
     ("POST /api/phases/:id/stop", "Drew stop x 1"),
     ("POST /api/phases/:id/notes", "Drew add_note x 1"),
     ("POST /api/phases/:id/notes/change", "Drew change_note x 1"),
+    (
+        "POST /api/phases/:id/notes/interrupt",
+        "Drew interrupt_phase x 1",
+    ),
     ("POST /api/phases/:id/result", "Drew decide_result x 1"),
     ("POST /api/phases/:id/reopen", "Drew reopen x 1"),
     ("POST /api/phases/:id/branch", "Drew add_branch x 1"),

@@ -143,7 +143,17 @@ fn one_agent_asks_and_designs_and_another_one_builds() {
     let task = orchard.task(&id);
     assert_eq!(phase(&task, DESIGNS)["status"], "blocked");
     let (path, body) = accept(&orchard, &task, true);
+    for (words, says) in [
+        (" \n", "The brief is empty."),
+        (&*"x".repeat(200_001), "The brief has"),
+    ] {
+        let mut wrong = body.clone();
+        wrong["text"] = words.into();
+        let (_, why) = orchard.refused(&path, &wrong);
+        assert!(why.starts_with(says), "{why}");
+    }
     let task = orchard.tap(&path, &body);
+    assert_eq!(task["designing"]["brief"]["number"], 1);
     assert!(task["design"]["publication"].is_null(), "{task:#}");
     let asks = orchard.until_status(&id, DESIGNS, "asks");
     assert_eq!(phase(&asks, BUILDS)["status"], "blocked");

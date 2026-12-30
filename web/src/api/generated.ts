@@ -2220,6 +2220,29 @@ export type InputValue = {
   value: string | number | boolean,
 };
 
+/**
+ * The agent at work ends now and goes on with this message of the owner first, which waits already.
+ * Refused if it got the message, if another agent is at work, or if it cannot go on. Then it works on.
+ */
+export type InterruptWith = {
+  requestId: string,
+  /** As in `ChangeWords`. */
+  message: string,
+  /** Its text on screen. */
+  was: string,
+  /** Of the run at work on screen. */
+  generation: number,
+};
+
+/** The same with a note to a phase. */
+export type InterruptWithNote = {
+  requestId: string,
+  message: string,
+  was: string,
+  generation: number,
+  publication: number,
+};
+
 /** The owner's words stand among the others in any case, and the next run gets them. */
 export type Interrupted = {
   /** The same agent goes on with them by itself, as soon as the end of this run is certain. */

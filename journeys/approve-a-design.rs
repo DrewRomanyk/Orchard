@@ -584,6 +584,19 @@ async fn new_words_and_the_yes_to_them_are_one_step() -> Result<()> {
         let sent = taps(&work, name, old).await?;
         assert_eq!(sent, no(Refusal::Outdated), "{name}");
     }
+    // This is found only once the words are written, and they go again with everything else.
+    let many = ByItself {
+        tries: i64::MAX,
+        ..by_itself(&design, &from)
+    };
+    let many = AcceptBrief {
+        starts: Some(many),
+        ..shown
+    };
+    let sent = taps(&work, "too many", many).await?;
+    assert_eq!(sent, no(Refusal::TooManyTries));
+    assert_eq!(work.status(DESIGN).await?, Status::Working);
+    assert_eq!(yes_to_brief(&work.view().await?), 1);
     assert_eq!(work.view().await?.revisions.len(), 3);
 
     let published = done(taps(&work, "again", shown).await?);

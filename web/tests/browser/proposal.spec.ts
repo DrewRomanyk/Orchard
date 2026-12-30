@@ -571,12 +571,12 @@ test("the yes to several briefs names each task and lets an agent only design", 
   await expect(format.getByRole("list", { name: "Phases" }).getByRole("listitem").filter({ hasText: /^(Draft|Build may|Review)/ })).toHaveText([/^Draft the design reads only, changes no files, with .*Codex/, /^Build may change files, with .*Codex/, /^Review reads only, changes no files, with .*Codex/]);
   await expect(format).toContainText("You approve the design before anything is built. The agent and the model stand there again, and you can change them.");
   await takes(format, "Claude");
-  await expect(way(format), "another agent is another choice").toHaveText(/Claude chooses the model/);
+  await expect(way(format), "another agent is another choice").toHaveText(/Claude Code chooses the model/);
   await details(decide(page));
   await expect(decide(page).getByRole("listitem").filter({ hasText: "right after" })).toHaveText(["Write a month as CSV", "Name the kept edits in the export"].map((name) => `“${name}”: Draft the design starts right after your tap. Building starts only after you approve the design.`));
   await expect(decide(page)).toContainText("Nothing. They read the repository and write only a design.");
   await audit(page);
   await accept(page).click();
   await expect.poll(() => lists(orchard).length).toBe(1);
-  expect(lists(orchard)[0]!.body).toMatchObject({ starts: [{ key: "format", accountId: "acc-codex" }, { key: "kept", accountId: "acc-codex" }] });
+  expect(lists(orchard)[0]!.body).toMatchObject({ starts: [{ key: "format", accountId: "acc-claude" }, { key: "kept", accountId: "acc-codex" }] });
 });

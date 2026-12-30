@@ -176,13 +176,7 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
           <button type="button" className="link" onClick={() => read(latest.number)}>Read {named(latest.number)}</button>
         </p>
       )}
-      {draft && over && (
-        <div className="note">
-          <p>You approved design {named(design.publication!.revision)} since, so this edit of the brief cannot be saved any more. Its text is here to copy.</p>
-          <textarea aria-label="Your edit that was not saved" className="design-text" rows={12} readOnly value={draft.text} />
-          <Button variant="outline" onClick={() => setDraft(undefined)}>Throw my edit away</Button>
-        </div>
-      )}
+      {draft && over && <Unsaved text={draft.text} design={named(design.publication!.revision)} drop={() => { setDraft(undefined); leadTo(part); }} />}
       {draft && !over && (
         <p className="note">
           You have an edit of {named(draft.after)} that is not saved. <button type="button" className="link" onClick={write}>Go on with my edit</button>
@@ -253,6 +247,18 @@ function FromAgent({ phase, view }: { phase: Phase; view: TaskView }) {
   );
 }
 
+/** The only copy of an edit that came too late, so it goes with a second tap. */
+function Unsaved({ text, design, drop }: { text: string; design: string; drop: () => void }) {
+  const [leaving, setLeaving] = useState(false);
+  return (
+    <div className="note grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
+      <p>You approved design {design} since, so this edit of the brief cannot be saved any more. Its text is here to copy.</p>
+      <textarea aria-label="Your edit that was not saved" className="design-text" rows={12} readOnly value={text} />
+      <Button variant="outline" onClick={() => (leaving ? drop() : setLeaving(true))}>{leaving ? "Yes, throw my edit away" : "Throw my edit away"}</Button>
+    </div>
+  );
+}
+
 /** What was taken out and what came, line by line. */
 export function Compared({ rows }: { rows: Row[] }) {
   return (
@@ -317,17 +323,22 @@ function Editor({ view, at, draft, setDraft, saved }: {
   // The same for a tap that also sent it. It can show here before its answer comes, or without one.
   const sending = sendsBrief(task);
   const lost = useSent<Sending>(sending), sentNow = useTapped<Sending>(sending);
-  const isThat = (one: Omit<Sending, "requestId"> | undefined) => one?.text !== undefined && latest.number === one.newest + 1 && latest.text === one.text;
-  const begun = at === "brief" && isThat(lost);
+  // Another window can have saved the same words without a yes, or something newer since. So the yes itself has to be the one of this tap.
+  const isYesOf = (one: Omit<Sending, "requestId"> | undefined) => at === "brief" && one?.text !== undefined && yes?.number === one.accepted + 1 && yes.revision === one.newest + 1;
+  const older = useRead(isYesOf(lost) && yes!.revision !== latest.number ? paths.read.revision(task.id, yes!.revision) : undefined);
+  const yesText = yes?.revision === latest.number ? latest.text : older.value?.text;
+  const begun = isYesOf(lost) && yesText === lost!.text ? yes!.revision : undefined;
   useEffect(() => {
-    if (!begun) return;
+    if (begun === undefined) return;
     host.forget(sending);
     troubles.drop(sending);
-    if (draft.text !== latest.text) return setDraft({ ...draft, after: latest.number });
+    if (draft.text !== yesText) return setDraft({ ...draft, after: begun });
     setDraft(undefined);
     view.open();
   });
-  const behind = latest.number > draft.after && !again && !arrived && !(at === "brief" && isThat(sentNow));
+  // Their own save is no news, but what somebody saved after that is, also while nobody knows what became of theirs.
+  const isOwn = isNow(fromHere) || begun === latest.number || isYesOf(sentNow) && yes!.revision === latest.number && latest.text === sentNow!.text;
+  const behind = latest.number > draft.after && !isOwn;
   const before = useRead(behind && draft.after > 0 ? paths.read.revision(task.id, draft.after) : undefined);
   const start = !behind ? latest.text : draft.after === 0 ? designing?.template : before.value?.text;
   // It stays the owner's text, but Orchard would keep it as a design for the other brief.
