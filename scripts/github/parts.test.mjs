@@ -250,7 +250,7 @@ test("a test that this computer could not try takes away the word of its area, a
 test("a step that nobody placed stops the check, and so does an unknown part", () => {
   assert.throws(() => kindOf("Something new"), /Name it in scripts\/divide\.mjs/);
   for (const text of ["", "rust:0/3", "rust:4/3", "rust:1", "all", "Rust"]) assert.throws(() => readPart(text), /There is no part/);
-  assert.equal(PARTS.length, 7);
+  assert.equal(PARTS.length, 8);
 });
 
 const flow = readFileSync(new URL("../../.github/workflows/github.yml", import.meta.url), "utf8").replaceAll(/^ *#.*$/gm, "");
@@ -865,7 +865,7 @@ test("a group divides the whole check within its reservation, including when it 
   assert.deepEqual(build, ["build"]);
   assert.equal(behind.length + alone.length, LINUX);
   assert.equal(GROUPS, 2);
-  assert.deepEqual(GROUP, { rust: 12, host: 5, pages: 10 });
+  assert.deepEqual(GROUP, { rust: 12, host: 5, pages: 9 });
   assert.deepEqual([PLACES, MACS, LINUX], [56, 5, 30]);
   assert(LINUX + MACS + TRIES * EACH <= PLACES);
   assert(SINGLES + MACS + TRIES * EACH + OF_A_CHECK <= PLACES);

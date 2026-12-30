@@ -1059,7 +1059,7 @@ test("the parts of all of trunk run together exactly what one computer runs, and
     assert.deepEqual([planned.status, planned.began.filter(Boolean), plan.since, plan.guarded], [0, [], head(), []], planned.said);
     for (const one of plan.steps) one.seconds = one.kind === "rust" ? 2000 : one.name === "Browser: test:browser" ? 1000 : 0;
     const parts = Object.values(partsOf(plan)).flat(), began = [];
-    assert.deepEqual(parts, ["build", "host", "rust:1/2", "rust:2/2", "service", "pages:1/2", "pages:2/2", "small", "lint"]);
+    assert.deepEqual(parts, ["build", "host", "rust:1/2", "rust:2/2", "service", "pages:1/2", "pages:2/2", "small", "lint", "plugins"]);
     const told = parts.map((part) => {
       const its = partOf(part);
       assert.equal(its.status, 0, its.said);
