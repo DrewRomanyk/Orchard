@@ -377,7 +377,7 @@ test("a tap that arrived leaves alone what another window began meanwhile", asyn
   await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
   await page.evaluate(() => {
     const place = Object.keys(localStorage).find((key) => key.endsWith(" new initiative"))!;
-    localStorage.setItem(place, JSON.stringify({ ...JSON.parse(localStorage.getItem(place)!), value: { goal: "Fewer bells" } }));
+    localStorage.setItem(place, JSON.stringify({ ...JSON.parse(localStorage.getItem(place)!), value: { goal: "Fewer bells" }, mark: "of another window" }));
   });
   mock.loseAnswers = mock.loseNews = false;
   mock.changed([], ["prj-orchard"]);
@@ -399,7 +399,7 @@ for (const lead of ["the Lead", "a new Lead"]) test(`a tap to ${lead} that arriv
   await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
   await page.evaluate(() => {
     const place = Object.keys(localStorage).find((key) => key.endsWith(" new initiative"))!;
-    localStorage.setItem(place, JSON.stringify({ ...JSON.parse(localStorage.getItem(place)!), value: { goal: "Fewer bells" } }));
+    localStorage.setItem(place, JSON.stringify({ ...JSON.parse(localStorage.getItem(place)!), value: { goal: "Fewer bells" }, mark: "of another window" }));
   });
   // Else the page could hear that it arrived and go on by itself, in the middle of being loaded again.
   await page.goto("about:blank");

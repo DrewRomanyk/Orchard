@@ -1,7 +1,7 @@
 // Guards tap, leaves, data: a double tap on Send stops nothing, a stranger's text stays text, and no words are lost
 import type { Locator, Page } from "@playwright/test";
 import type { AgentStep, LogLine } from "../../src/api/types.ts";
-import { audit, beside, expect, test, type Orchard, SEND, tray } from "./orchard.ts";
+import { audit, beside, expect, holdRequest, reads, test, type Orchard, SEND, tray } from "./orchard.ts";
 
 const field = (page: Page) => page.getByRole("textbox", { name: "Write back" });
 const latest = (page: Page) => page.getByRole("button", { name: "Latest" });
@@ -317,6 +317,24 @@ test("words whose end nobody knows can be changed, and another session promises 
   await expect(field(page)).toHaveValue("The folder and the file");
   await expect(page.getByText("It is not known whether this arrived.")).toHaveCount(0);
   expect(mock.thread("h2").talk.filter(({ text }) => text.startsWith("The folder"))).toEqual([]);
+});
+
+test("Change it leaves the focus where the owner moved it before Orchard came back", async ({ page, orchard }) => {
+  await orchard.open("threads/h2");
+  await field(page).fill("The folder");
+  const reconnect = holdRequest(orchard.mock, "GET", "/api/session");
+  await page.route("**/h2/messages", (route) => route.request().method() === "POST" ? route.abort() : route.fallback());
+  const send = page.getByRole("button", { name: SEND });
+  await send.click();
+  await reconnect.asked;
+  await page.getByRole("button", { name: "Change it" }).click();
+  await expect(field(page)).toBeDisabled();
+  await send.focus();
+  await expect(send).toBeFocused();
+  await reads(page, "/api/session", reconnect.release);
+  await expect(field(page)).toBeEnabled();
+  await expect(field(page)).toHaveValue("The folder");
+  await expect(send).toBeFocused();
 });
 
 test("a message that is written while the agent works waits in line until the agent has it, and Stop stands beside it all the time", async ({ page, orchard }) => {
