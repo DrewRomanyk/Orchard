@@ -284,6 +284,66 @@ fn an_agent_does_what_it_may_and_the_rest_is_a_draft() {
     desk.host.stop();
 }
 
+/// The owner lets a rule do it, and says that such a thing always needs a person. So the rule asks them, for
+/// exactly what it would have done, and says why.
+#[test]
+fn what_needs_a_person_waits_for_the_tap_and_the_page_says_why() {
+    let desk = Desk::open(Outside::new(), Orchard::start);
+    let host = &desk.host;
+    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    desk.let_act("by_itself", if_passed(50));
+    let here = format!("/api/projects/{}/needs-person", desk.project);
+    let of = |all: &Value| {
+        let mut all = all.as_array().unwrap().iter();
+        all.find(|one| one["action"] == "outside").unwrap().clone()
+    };
+    let kept = host.tap(&here, &json!({"action": "outside"}));
+    let number = of(&kept)["here"]["number"].clone();
+    assert_eq!(of(&host.get("/api/needs-person")).get("here"), None);
+    let name = host.get("/api/projects")[0]["name"].clone();
+    let says = format!("Changing this always needs a person in “{}”.", text(&name));
+    let rule = &host.get(&desk.at(""))["rules"][0];
+    assert_eq!(rule["kept"]["says"], says, "{rule}");
+
+    desk.passes(&artifact);
+    let shown = desk.until_acted(&artifact, 1);
+    let asks = &shown["actions"][0];
+    assert_eq!(
+        (&asks["state"], &asks["by"], &asks["why"]),
+        (&json!("asks"), &json!("rule"), &json!(says))
+    );
+    assert_eq!(shown["kept"][0]["says"], says);
+    assert_eq!(desk.acts(), 0);
+    let inbox = host.get("/api/inbox").to_string();
+    assert!(inbox.contains(text(&artifact["id"])), "{inbox}");
+
+    // An old page ends nothing, and the end sends nothing.
+    let end = format!("{here}/end");
+    let old = json!({"number": 99, "shown": [], "lets": []});
+    assert_eq!(host.refused(&end, &old).0, 409);
+    let goes_on = format!("/api/needs-person/{number}/goes-on");
+    assert_eq!(host.get(&goes_on), json!([]));
+    host.tap(&end, &json!({"number": number, "shown": [], "lets": []}));
+    look(host, &artifact);
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    let shown = host.get(&at(&artifact, ""));
+    assert_eq!(shown["actions"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        (&shown["actions"][0]["state"], desk.acts()),
+        (&json!("asks"), 0)
+    );
+
+    // What the rule wants no more is no question any more.
+    desk.outside
+        .change("new-menu", |switch| switch["owner"] = "Lee".into());
+    look(host, &artifact);
+    until("nothing is asked", || {
+        let shown = host.get(&at(&artifact, ""));
+        (shown["actions"][0]["state"] == "outdated").then_some(())
+    });
+    desk.host.stop();
+}
+
 /// What a rule waits for can be there since the last look, and the next one by itself is a minute away.
 #[test]
 fn a_new_rule_and_each_look_of_an_agent_count_at_once() {

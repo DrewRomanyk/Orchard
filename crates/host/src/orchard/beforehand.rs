@@ -158,6 +158,9 @@ impl Orchard {
     }
 
     async fn start_one(&self, one: &ToStart) -> Reply<()> {
+        if let Some(needs) = &one.needs {
+            return Err(Refusal::new(Problem::Blocked, needs.says()));
+        }
         let account = self.account(&one.account).await?;
         may_use(one, &account)?;
         let (view, position) = self.phase_in_task(&one.phase).await?;
@@ -287,10 +290,13 @@ impl Orchard {
             {
                 return Ok(());
             }
-            // The owner paused the project since this was found, or a worker ended a moment ago. It
-            // waits, and the next look says if that takes long.
+            // The owner paused the project since this was found or keeps every start for a person now, or
+            // a worker ended a moment ago. It waits, and the next look says why.
             Err(store::Refusal::Handoff(
-                Blocked::Paused | Blocked::NotStopped | Blocked::EditsNotKept,
+                Blocked::Paused
+                | Blocked::NeedsPerson
+                | Blocked::NotStopped
+                | Blocked::EditsNotKept,
             )) => return Ok(()),
             Err(why) => return Err(refused(why)),
         };
@@ -304,6 +310,9 @@ impl Orchard {
     /// The news came that the agent of a phase waited for. Its account goes on, if work may start by
     /// itself there.
     async fn continue_one(&self, one: &ToContinue) -> Reply<()> {
+        if let Some(needs) = &one.needs {
+            return Err(Refusal::new(Problem::Blocked, needs.says()));
+        }
         let account = self.usable(&one.account).await?;
         may_spend(&account)?;
         let project = self.task_view(&one.task).await?.summary.project;
@@ -335,7 +344,10 @@ impl Orchard {
             // It goes on once these are over, or somebody else was faster. Nothing is wrong.
             Err(store::Refusal::Outdated)
             | Err(store::Refusal::Handoff(
-                Blocked::Paused | Blocked::NotStopped | Blocked::EditsNotKept,
+                Blocked::Paused
+                | Blocked::NeedsPerson
+                | Blocked::NotStopped
+                | Blocked::EditsNotKept,
             )) => return Ok(()),
             Err(store::Refusal::Handoff(Blocked::AskOwner)) => {
                 let why = format!("Nothing starts by itself on {}.", account.name);

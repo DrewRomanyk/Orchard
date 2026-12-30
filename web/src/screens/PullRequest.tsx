@@ -21,6 +21,7 @@ import { PrBadge } from "./PullState.tsx";
 import { Files } from "./Files.tsx";
 import { Asked, Decline, Theirs } from "./Wish.tsx";
 import { Wrong } from "./Wrong.tsx";
+import { Why } from "./NeedsPerson.tsx";
 
 const HEAD = "pull-request";
 const Name = ({ of }: { of: string }) => <code><Inert text={of} /></code>;
@@ -386,7 +387,7 @@ export function standsOf(task: Task, sent: SentPullRequest): PrState | undefined
 function Sent({ task, project, sent, result, may, next: coming, quiet, free, asked, looking, look }: Looking & { next: ReactNode; quiet: boolean; free: boolean; asked: Asks; task: Task; project: Project | undefined; sent: SentPullRequest; result: string | undefined; may: boolean }) {
   // The Host puts it together from the place. Nothing else of an answer becomes a link.
   const address = addressOf(sent);
-  const problem = sent.problem && <p className={sent.state === "half" ? "note bad" : "note"}><Inert text={sent.problem} /></p>;
+  const problem = sent.problem && <p className={sent.state === "half" ? "note bad" : "note"}><Why text={sent.problem} kept={task.kept} /></p>;
   // Nobody accepted what a draft by itself has, so there is no other result that could take its place.
   const early = sent.beforeYes;
   const own = early || result === sent.resultId;

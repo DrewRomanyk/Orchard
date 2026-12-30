@@ -933,6 +933,7 @@ pub(crate) async fn hand_over(
         Asker::News => Trigger::Awaited,
         Asker::Limit => Trigger::AfterLimit,
         Asker::Answer => Trigger::Answered,
+        Asker::Interrupt => Trigger::Interrupted,
         Asker::Approval => Trigger::ApprovedStart,
     };
     let policy = dispatch(
@@ -961,7 +962,7 @@ pub(crate) async fn hand_over(
     ) {
         return Ok(Next::Refused(Refusal::Outdated));
     }
-    let automatic = !matches!(asker, Asker::Owner | Asker::Answer);
+    let automatic = !matches!(asker, Asker::Owner | Asker::Answer | Asker::Interrupt);
     let handed = follow(tx, old, facts, order, automatic).await?;
     Ok(Next::Handed(handed))
 }

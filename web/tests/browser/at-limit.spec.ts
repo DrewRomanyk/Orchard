@@ -158,6 +158,22 @@ test("what is in the way is said, and a backup on a Claude plan is ready for the
   await expect(page.getByRole("main")).toContainText("Codex is at its limit. Claude Code, your backup, waits for your tap.");
 });
 
+test("where a start needs a person, the agent that they chose for the limit is ready, with the way to the setting", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase, task] = mock.phase("t-drafts-build");
+  const says = "Starting an agent always needs a person in this space.";
+  phase.afterLimit = after({ next: "taps", step: "lighter", asks: { model: "gpt-small" }, says });
+  task.kept = [{ action: "start", says, level: "space" }];
+  await orchard.open("tasks/t-drafts");
+  const next = page.getByRole("region", { name: "Continue Build" });
+  await expect(next).toContainText(says);
+  await expect(next).not.toContainText("as the backup for this limit");
+  await expect(next.getByRole("button", { name: "Agent and model: Codex, GPT Small" })).toBeVisible();
+  await expect(next.getByRole("link", { name: "Change this setting" })).toHaveAttribute("href", /settings\/person/);
+  await orchard.open("needs-you");
+  await expect(page.getByRole("main")).toContainText(`Codex is at its limit. ${says}`);
+});
+
 test("who gets the bill for a backup stands below the one line about what happens next", async ({ page, orchard }) => {
   const pays = "By use, whoever gets the bill of gateway.example. Orchard does not count it.";
   orchard.mock.world.accounts.push({ ...orchard.mock.world.accounts[0]!, id: "acc-paid", name: "Paid", pays, byUse: { mark: "m", number: 1 } });

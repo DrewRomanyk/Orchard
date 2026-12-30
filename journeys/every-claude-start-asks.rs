@@ -123,6 +123,8 @@ const WAYS: &[(&str, Way)] = &[
     ("store/leads::start_no_lead", Helps),
     ("store/leads::withdraw_refused", Helps),
     ("store/limits::goes_on_after_pause", Helps),
+    ("store/needs_person::goes_on_then", Helps),
+    ("store/projects::dispatch", Helps),
     ("store/projects::choose_lead", Helps),
     ("store/read::phases", Helps),
     ("store/workers::first_worker", Helps),

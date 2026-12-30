@@ -7,11 +7,11 @@
 
 /** Programs of Rust tests by what they guard. */
 export const GUARDS = {
-  rights: ["a-right-to-open", "accept-a-list", "answer-once", "approve-a-design", "archive-a-project", "begin-a-project", "change-checks", "connected-tool", "contract", "end-an-initiative", "lead-accepts", "one-conversation", "optional-phases", "pause-a-project",
+  rights: ["a-right-to-open", "accept-a-list", "always-needs-a-person", "answer-once", "approve-a-design", "archive-a-project", "begin-a-project", "change-checks", "connected-tool", "contract", "end-an-initiative", "lead-accepts", "one-conversation", "optional-phases", "pause-a-project",
     "recover-approval", "review-a-pull-request", "show-proof", "sign-in", "survive-handoff", "talk-in-a-thread", "told-once", "who-accepts", "worker-tools"],
   room: ["agent_room", "checks", "claude_commands", "closed-room", "held-checks", "locks", "only_gateway", "port", "process", "programs", "project-settings", "room-on-the-disk", "sandbox", "sandbox_linux", "second_mount", "try-a-result", "way_in"],
   accounts: ["adapters", "conversations", "only_gateway", "paid-by-use", "private-tools"],
-  start: ["after-a-limit", "ask-then-design", "at-a-limit", "every-claude-start-asks", "first-things-first", "interrupt-an-agent", "interrupt-and-go-on", "left-by-a-plugin", "one-agent-per-phase", "one-tap", "pause-a-project", "same-agent", "start-a-thread", "steer-an-agent", "taken-up-again", "tries-again", "words_to_claude", "words_to_codex"],
+  start: ["after-a-limit", "always-needs-a-person", "ask-then-design", "at-a-limit", "every-claude-start-asks", "first-things-first", "interrupt-an-agent", "interrupt-and-go-on", "left-by-a-plugin", "one-agent-per-phase", "one-tap", "pause-a-project", "same-agent", "start-a-thread", "steer-an-agent", "taken-up-again", "tries-again", "words_to_claude", "words_to_codex"],
   data: ["as-a-service", "go-back", "killed-host", "left-by-a-plugin", "room-on-the-disk"],
   outside: ["act-on-an-artifact", "act-only-once", "act-without-asking", "ask-to-open", "git", "merged-is-live", "right-repository"],
   kinds: ["act-on-an-artifact", "bring-in-a-kind", "extensions", "kinds", "make-a-kind-yours", "merged-is-live", "overrides", "packs"],
@@ -36,7 +36,7 @@ const ROWS = [
   [/^extensions\/.*\//, ["kinds", "room"]],
   [/^crates\/core\/src\/room\.rs$/, ["rights", "room", "start", "outside"]],
   [/^crates\/core\//, ["rights", "start", "outside"]],
-  [/^crates\/store\/src\/artifact_links\.rs$/, ["rights", "outside", "start"]],
+  [/^crates\/store\/src\/(artifact_links|needs_person)\.rs$/, ["rights", "outside", "start"]],
   [/^crates\/store\/src\/(action_rules|artifact\w*|requests_outside|reviews|sendings|wishes)\.rs$/, ["rights", "outside"]],
   [/^crates\/store\/src\/(beforehand|begin|conversations|interrupts|leads|limits|pauses|read|threads|tries|waits)\.rs$/, ["rights", "start"]],
   [/^crates\/store\/src\/(board|comments|drafts|events|favorites|home|identities|lead_marks|values|words)\.rs$/, ["rights"]],
@@ -44,7 +44,7 @@ const ROWS = [
   [HOST(["bridge", "crowd", "door", "guard", "link", "owner", "proof", "reader", "readers", "room_tools", "run_file", "schema", "secret", "server", "tools", "turns", "types"]), ["rights", "room"]],
   [HOST(["accounts", "by_use"]), ["rights", "accounts", "start"]],
   [HOST(["checks", "downloads", "previews", "programs", "trials"]), ["rights", "room"]],
-  [HOST(["fits", "follow", "found", "incoming", "may_create", "merges", "newer", "review_text", "reviews", "sending", "upstream"]), ["rights", "outside"]],
+  [HOST(["fits", "follow", "found", "incoming", "may_create", "merges", "needs_person", "newer", "review_text", "reviews", "sending", "upstream"]), ["rights", "outside"]],
   [HOST(["acting", "agents_outside", "artifacts", "kinds", "kinds_copied", "kinds_different", "named_entries", "panel", "show", "who_may"]), ["rights", "outside", "kinds"]],
   [HOST(["runs"]), ALL],
   [HOST(["asks", "beforehand", "begin", "brief", "conversations", "first", "interrupts", "lead", "limits", "threads"]), ["rights", "accounts", "start", "data"]],

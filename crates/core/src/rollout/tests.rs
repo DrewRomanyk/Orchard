@@ -330,6 +330,7 @@ fn a_crossed_limit_turns_it_off_whatever_else_holds_it() {
         Some(Hold::TaskIsOver),
         Some(Hold::KindChanged),
         Some(Hold::LinkEnded),
+        Some(Hold::NeedsPerson),
     ];
     for hold in holds {
         for (share, live) in [
@@ -348,8 +349,9 @@ fn a_crossed_limit_turns_it_off_whatever_else_holds_it() {
             assert!(then.off);
         }
     }
-    // And however good everything is, none of them lets it go up.
-    for hold in holds.into_iter().flatten() {
+    // And however good everything is, none of them lets it go up. The last one asks instead.
+    let still = |hold: &Hold| *hold != Hold::NeedsPerson;
+    for hold in holds.into_iter().flatten().filter(still) {
         let numbers = [Some(good())];
         let given = Now {
             hold: Some(hold),
@@ -366,6 +368,52 @@ fn a_crossed_limit_turns_it_off_whatever_else_holds_it() {
         ..now(&numbers)
     };
     assert_eq!(next(&schedule(), &given).1, Next::Up(10.0));
+}
+
+#[test]
+fn where_a_person_opens_flags_each_step_asks_once() {
+    let numbers = [Some(good())];
+    let held = Now {
+        hold: Some(Hold::NeedsPerson),
+        ..now(&numbers)
+    };
+    let first = Now {
+        share: Some(0.0),
+        at: At { share: 0.0, ..at() },
+        ..held.clone()
+    };
+    for (given, step) in [(first, 10.0), (held.clone(), 50.0)] {
+        let (then, said) = next(&schedule(), &given);
+        assert_eq!(said, Next::Asks(Ask::NextStep(step)));
+        // The same question stays, and only a tap opens this step.
+        let given = Now { at: then, ..given };
+        assert_eq!(next(&schedule(), &given).1, said);
+        let yes = Now {
+            at: At { next: true, ..then },
+            ..given
+        };
+        assert_eq!(next(&schedule(), &yes).1, Next::Up(step));
+        // Once it is there, the next step is another question.
+        let there = Now {
+            share: Some(step),
+            tried: Some(tried(given.at.share, step, Ended::Did)),
+            ..yes
+        };
+        assert!(!next(&schedule(), &there).0.next);
+    }
+    // Something was not good since the tap.
+    let worse = [Some(Measured {
+        highest: 0.15,
+        ..good()
+    })];
+    let given = Now {
+        at: At { next: true, ..at() },
+        numbers: &worse,
+        ..held
+    };
+    let (then, said) = next(&schedule(), &given);
+    assert!(matches!(said, Next::Stands(Why::NotGood(_))), "{said:?}");
+    assert!(!then.next);
 }
 
 /// The owner agreed to what turned it off then. Another program can do anything.

@@ -95,6 +95,25 @@ pub use artifacts::*;
 pub use rollouts::*;
 
 words! {
+    /// What Orchard can do without a tap. `answer` is any words on a pull request, `flag` is more people for
+    /// a flag, and `outside` is whatever else a rule does there.
+    enum KeptAction {
+        Start,
+        Accept,
+        Push,
+        Open,
+        Answer,
+        Merge,
+        Flag,
+        Outside,
+    }
+
+    enum KeptAt {
+        Space,
+        Project,
+        Initiative,
+    }
+
     /// Shown in the Inbox and beside every phase. Worked out by the Host from facts.
     ///
     /// - `blocked`: its design is not approved, an earlier phase is not done, or it waits for
@@ -414,6 +433,47 @@ sent! {
         /// What goes on right after that without an approval, because the news came that its agent waited
         /// for, and work may start by itself on its account. Empty if the project is not paused.
         goes_on: Vec<GoesOnThen>,
+    }
+
+    /// One thing that Orchard can do without a tap, at the space, a project or an initiative.
+    struct NeedsPerson {
+        action: KeptAction,
+        /// Such as "Merge a pull request".
+        title: String,
+        ;
+        /// The owner said at this very place that it always needs a person.
+        here: KeptHere,
+        /// A wider place says so already, and this one cannot give it back.
+        above: KeptForPerson,
+    }
+
+    struct KeptHere {
+        /// Send it back to end it. Another one if the owner said it anew.
+        number: i64,
+        by: String,
+        at: String,
+    }
+
+    /// Why something waits for a tap although a rule, a Lead or an approval would let it go on.
+    struct KeptForPerson {
+        action: KeptAction,
+        /// One sentence.
+        says: String,
+        level: KeptAt,
+        ;
+        /// The project or the initiative. Absent for the space.
+        id: Id,
+    }
+
+    /// Something that waits only because a person has to do it. Without that it would go on by itself.
+    struct WouldGoOn {
+        /// These two go back as `ThenShown`.
+        id: Id,
+        about: String,
+        task_id: Id,
+        /// Of the task.
+        title: String,
+        says: String,
     }
 
     /// What allowing an account without a limit would let start now. Empty if its budget holds nothing.
@@ -873,6 +933,8 @@ sent! {
         /// The flags of the newest approval that has some.
         rollouts: Vec<Rollout>,
         plan: TaskPlan,
+        /// What always needs a person here.
+        kept: Vec<KeptForPerson>,
         /// Goes up whenever the owner lets the task go on in a paused project or holds it again,
         /// and whenever what they approved to start by itself is saved or ends.
         pace: i64,
@@ -1220,7 +1282,7 @@ sent! {
         asks: Asks,
         /// Not before this moment, only for `goes_on`. Absent if it waits for no time.
         at: String,
-        /// Only for `asks`, a sentence.
+        /// Only for `asks`, a sentence. For `taps` it is there if a setting in `Task.kept` is the reason.
         says: String,
         /// As in `StartsItself`.
         stuck: String,
@@ -2928,6 +2990,7 @@ sent! {
     #[derive(Default)]
     struct MayDraft {
         ;
+        kept: KeptForPerson,
         /// What Orchard would do. Send it and `shown` back to allow it.
         says: String,
         shown: String,
@@ -2960,6 +3023,7 @@ sent! {
         ;
         /// Why it does nothing now.
         rests: String,
+        kept: KeptForPerson,
     }
 
     /// What the owner can copy from an accepted review to its pull request. Orchard sends none of it.
@@ -3671,6 +3735,25 @@ received! {
         stops: Option<Vec<SeenWorker>>,
         /// Workers shown waiting for disk space. Absent when none were shown.
         waits: Option<Vec<SeenWorker>>,
+    }
+
+    /// From here on this always needs a person there, whatever a rule, a Lead or an approval says.
+    struct AlwaysNeedsPerson { request_id: RequestId, action: KeptAction, }
+
+    /// Ends it. What waits only for that goes on only if it is in `lets`, and the rest needs its own tap.
+    struct NeedsNoPerson {
+        request_id: RequestId,
+        /// `KeptHere.number`
+        number: i64,
+        /// Each `WouldGoOn` on screen.
+        shown: Vec<ThenShown>,
+        /// Those of them that the owner lets go on.
+        lets: Vec<ThenShown>,
+    }
+
+    struct ThenShown {
+        id: Id,
+        about: String,
     }
 
     /// Archives the project, with all of `Archiving` as it was on screen. Its workers

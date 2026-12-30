@@ -825,7 +825,9 @@ impl Orchard {
             let (end, remains) = (self.run_itself(&worker, &account, who.clone(), &mut told)).await;
             self.live.is_laid_out(&worker);
             // The disk can fill up while its folder is made. Nothing of it ran, so it waits after all.
-            let could_not = end.reason == Some(Because::NotStarted) && remains.is_none();
+            let could_not = end.reason == Some(Because::NotStarted)
+                && end.ending == Ending::Failed
+                && remains.is_none();
             if could_not && !self.live.has_begun(&worker) && self.lacks_room(&worker).await {
                 again = true;
                 continue;
@@ -873,6 +875,9 @@ impl Orchard {
                 (self.meaning(worker, ended.ending, why).await, left)
             }
             Err(refusal) => {
+                if let Some(end) = self.lead_was_kept(worker, &refusal).await {
+                    return (end, None);
+                }
                 let mut detail = format!("It could not start. {}", refusal.message);
                 // Its other phases still start by themselves.
                 let standing = self.standing(worker).await;
@@ -1101,6 +1106,7 @@ impl Orchard {
             Person::Unknown => self.store.person_is_unknown(worker).await?,
         }
         self.is_as_agreed_at_limit(worker, account).await?;
+        self.needs_no_tap(worker).await?;
         fault::point("asked again");
         self.live.can_hear_soon(worker);
         let last = told.clone();

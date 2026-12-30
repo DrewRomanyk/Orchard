@@ -21,12 +21,14 @@ use orchard_core::{
         Of, Reading, Test, Type, Value, Values, Who,
     },
     effective::{Again, Later, Part, PartState},
+    needs_person::Action,
     request::{State, Unmet, Why, in_the_way},
 };
 use orchard_store::{
     ActionEnd, ActionState, ActionView, ActionWords, Allowed, ArtifactNewsView, AskedView, ByRule,
-    CanAct, ChosenOver, ComesLater, Held, LinkIds, NewAction, NewRule, NewSending, NotNow, OfKind,
-    Refusal, RuleHere, RulePlace, Running, Seen, Stopped, Store, Tapped, ToActFor, UpstreamView,
+    CanAct, ChosenOver, ComesLater, Held, LinkIds, NeedsAt, NewAction, NewRule, NewSending, NotNow,
+    OfKind, Refusal, RuleHere, RulePlace, Running, Seen, Stopped, Store, Tapped, ToActFor,
+    UpstreamView,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -118,6 +120,7 @@ fn pulls(files: &str) -> OfKind {
         ]
         .into(),
         settings: Values::new(),
+        share: None,
         over: 0,
         draft: Some(DraftOf {
             field: "draft".into(),
@@ -1846,5 +1849,39 @@ async fn drops_what_is_prepared(taken_up: bool) -> Result<()> {
     let there = store.artifact("home", &world.ids.artifact).await?.unwrap();
     let all: Vec<_> = there.actions.iter().map(|one| one.state).collect();
     assert_eq!(all, [state]);
+    Ok(())
+}
+
+/// Its program was reading when the owner kept merging for a person. So the merge waits for their tap, with
+/// the words that were ready.
+#[tokio::test]
+async fn a_prepared_action_that_needs_a_person_by_now_waits_for_the_owner() -> Result<()> {
+    let world = World::by_itself().await?;
+    let wanted = || ByRule {
+        look: 0,
+        what: ToActFor {
+            artifact: &world.ids.artifact,
+            action: MERGE,
+            task: &world.task,
+            draft: None,
+        },
+        kind: &world.kind,
+        operation: "one",
+        words: &|given, _| Ok((given.clone(), words(MERGE))),
+    };
+    let look = world.look().await?;
+    let (store, now) = (&world.desk.store, world.now.get());
+    let plan = store.prepare_action("home", ByRule { look, ..wanted() }, now);
+    let plan = plan.await?.unwrap();
+    let kept = store.always_needs_person(tap(), NeedsAt::Space, Action::Merge);
+    done(kept.await?);
+    let said = store.send_prepared("home", &plan, now).await?;
+    assert_eq!(said, Err("You chose that this needs a person here."));
+    let there = store.artifact("home", &world.ids.artifact).await?.unwrap();
+    let states: Vec<_> = there.actions.iter().map(|one| one.state).collect();
+    assert_eq!(states, [ActionState::Asks]);
+    // It is asked once, and nothing is prepared for it any more.
+    let again = store.prepare_action("home", ByRule { look, ..wanted() }, now);
+    assert!(again.await?.is_none());
     Ok(())
 }

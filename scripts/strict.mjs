@@ -29,11 +29,11 @@ const core = names => new RegExp(`^crates/core/src/(${names})(\\.rs|/)`), store 
 const SCRIPTS = /^\.?mise(?:\.[\w-]+)*\.(?:toml|lock)$|^\.?mise\/|^\.config\/mise|^\.(?:miserc(?:\.local)?\.toml|tool-versions|npmrc)$|^\.github\/|^scripts\/(strict\.test\.mjs$|(?!(callers|first-wrong|near|tidy)\.mjs$|(light|measure\.py|try-linux-sandbox\.sh)$|.*\.test\.mjs$))/;
 const DECIDES = [
   ["data", /^crates\/store\/src\/(schema|host)\.sql$/, store("archives|copy|drops|lib|rebuild|without_plugins"), host("data|orchard/(before_upgrade|go_back|storage|unsaved)")],
-  ["rights", core("accept|artifact|comment|delivery|document|effective|initiative|limit|loose_words|may_create|own_work|phase|question|request|review|rollout|stack|touched"),
-    store(["action_rules|archives|artifact_actions|artifact_links|artifact_moments|artifacts|board|briefs|came_back|checks|commands|contained|draft_rights|drafted|drafts|events|home|host|identities|initiatives|interrupts|kinds|lead_accepts|lead_marks|left_out|limits|optional|overrides|own_words",
+  ["rights", core("accept|artifact|comment|delivery|document|effective|initiative|limit|loose_words|may_create|needs_person|own_work|phase|question|request|review|rollout|stack|touched"),
+    store(["action_rules|archives|artifact_actions|artifact_links|artifact_moments|artifacts|board|briefs|came_back|checks|commands|contained|draft_rights|drafted|drafts|events|home|host|identities|initiatives|interrupts|kinds|lead_accepts|lead_marks|left_out|limits|needs_person|optional|overrides|own_words",
       "projects|proposals|read|readers|requests|requests_outside|results|reviews|rollouts|sendings|sessions|talk|tasks|threads|who_accepts|wishes|words"].join("|")),
     host("bridge|crowd|door|evidence_file|feed|files|guard|lib|link|main|own_parts|owner|panel|proof|reader|room_tools|run_file|schema|secret|server|tools|turns"),
-    host(`orchard/(${["accepts|acting|agents_outside|artifacts|brief|bundles|came_back|downloads|drafts|evidence|fits|follow|found|incoming|interrupts|kinds|kinds_copied|kinds_different|left_by_plugins|limits|lists|may_create|merges|mod|moments|named_entries|newer|optional",
+    host(`orchard/(${["accepts|acting|agents_outside|artifacts|brief|bundles|came_back|downloads|drafts|evidence|fits|follow|found|incoming|interrupts|kinds|kinds_copied|kinds_different|left_by_plugins|limits|lists|may_create|merges|mod|moments|named_entries|needs_person|newer|optional",
       "owner|plans|projects|readers|reading|review_text|reviews|rollouts|sending|show|steering|storage|threads|tool_logs|trials|upstream|who_may"].join("|")})`),
     /^crates\/runner\/src\/git\//, /^crates\/packs\/src\//, /^extensions\/.+\.(mjs|json)$/,
     // What Orchard reads, sends and merges elsewhere. The panel of a kind stands in a closed frame and only suggests.
@@ -46,9 +46,9 @@ const DECIDES = [
     // Which tests of the page run at all, how often one may fail, and who says that they passed.
     /^web\/(playwright(\.\w+)?\.config\.ts|package\.json|scripts\/(?!(look|tailwind)\.ts$).+)$/,
     SCRIPTS],
-  ["start", core("beforehand|handoff|lead|lib|limit|phase|point|room|run_for|same_agent|tries|wait"),
-    store("artifact_links|beforehand|begin|board|briefs|checks|conversations|host|interrupts|leads|limits|optional|pauses|plugins|projects|proposals|read|runs|threads|tries|values|waits|without_plugins|workers"),
-    host("by_use|worker|orchard/(accounts|asks|beforehand|begin|checks|conversations|disk_room|fault|first|interrupts|lead|left_by_plugins|limits|merges|mod|optional|owner|places|previews|programs|repair|runs|steering|threads|trials|worker)"),
+  ["start", core("beforehand|handoff|lead|lib|limit|needs_person|phase|point|room|run_for|same_agent|tries|wait"),
+    store("artifact_links|beforehand|begin|board|briefs|checks|conversations|host|interrupts|leads|limits|needs_person|optional|pauses|plugins|projects|proposals|read|runs|threads|tries|values|waits|without_plugins|workers"),
+    host("by_use|worker|orchard/(accounts|asks|beforehand|begin|checks|conversations|disk_room|fault|first|interrupts|lead|left_by_plugins|limits|merges|mod|needs_person|optional|owner|places|previews|programs|repair|runs|steering|threads|trials|worker)"),
     /^crates\/runner\/src\/(?!git\/|(adapter\/)?stand_in\.rs$)/, /^crates\/runner\/src\/git\/command\.rs$/,
     // A release without a profile of its own has no points where it fails on purpose, and those can keep a closed room off.
     /^Cargo\.toml$/],

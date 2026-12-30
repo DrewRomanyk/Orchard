@@ -7,7 +7,7 @@ use sqlx::{Result, Row as _, SqliteConnection, sqlite::SqliteRow};
 use crate::{
     Store, Worker,
     artifact_links::{self, Clock, Over},
-    beforehand::{Because, end_because, held_by_budget},
+    beforehand::{Because, answered_at, end_because, held_by_budget},
     board::tick,
     checks::{ProjectCheck, expect_checks, keep_accepted},
     commands::{Refusal, Tap, Tapped, Touches},
@@ -932,7 +932,7 @@ pub(crate) async fn stored_policy(
 
 /// Dispatch policy's answer, from the Host's policy and the stored account together. Read in the
 /// transaction that starts the work, so a budget that just ran out counts, and so does a
-/// pause.
+/// pause, a yes that was just taken back, or that every start needs a person now.
 /// `None` means there is no such account.
 pub(crate) async fn dispatch(
     tx: &mut SqliteConnection,
@@ -943,7 +943,11 @@ pub(crate) async fn dispatch(
     start: For<'_>,
 ) -> Result<Option<Disposition>> {
     let stored = stored_policy(tx, space, account).await?;
-    let pace = pace(tx, space, start).await?;
+    let tapped = match (trigger, start) {
+        (Trigger::Answered, For::Phase(phase)) => answered_at(tx, space, phase).await?,
+        _ => None,
+    };
+    let pace = pace(tx, space, start, tapped).await?;
     let answer = |policy: RoutePolicy| policy.evaluate(trigger, pace);
     Ok(stored.map(|stored| answer(stored).min(answer(policy))))
 }

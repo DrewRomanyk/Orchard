@@ -78,6 +78,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | End work for good, and only for what I saw | [`end-an-initiative`](end-an-initiative.rs) |
 | Take up again what I had put aside, and start its agent myself | [`taken-up-again`](taken-up-again.rs), and with programs in [`act-on-an-artifact`](act-on-an-artifact.rs) |
 | Pause a project, and let only chosen tasks go on | [`pause-a-project`](pause-a-project.rs) |
+| Keep an action for a person, and choose what goes on once I end that | [`always-needs-a-person`](always-needs-a-person.rs), and [in a browser](../web/tests/host/needs-person.spec.ts) |
 | Write to an agent at work, and change my words or take them back until it has them | [`change-your-words`](change-your-words.rs), and [in a browser](../web/tests/host/own-words.spec.ts) |
 | Interrupt an agent at work, and have it go on once with my words first | [`interrupt-and-go-on`](interrupt-and-go-on.rs), with a Host that dies at each moment, and [`interrupt-an-agent`](interrupt-an-agent.rs) for each rule |
 | Talk with an agent about something that is no task yet | [`talk-in-a-thread`](talk-in-a-thread.rs) |

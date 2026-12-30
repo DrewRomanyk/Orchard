@@ -23,6 +23,11 @@
         "step": 10
       }
     ],
+    "kept": {
+      "action": "merge",
+      "level": "space",
+      "says": "Merging a pull request always needs a person in “Shop”."
+    },
     "kindId": "example/switch-file",
     "number": 1,
     "rests": "The files of its kind have changed.",

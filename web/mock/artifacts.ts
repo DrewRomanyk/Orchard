@@ -109,6 +109,7 @@ function pullRequest(): Kept {
   const comment = manifest("pull-request").actions!.find(({ name }) => name === "answer")!;
   const text = "Good catch. A long name now wraps cleanly at 360 px. See 9f31c2e.";
   return {
+    kept: [],
     id: "art-pull", kindId: PULL, theirs: "orchard/orchard#482", kind: "Pull request", icon: "pull_request", title: "Show who pays before every start", link: HERE, place: "github.example/orchard/orchard", state: "known", reading: 14, readAt: at(1), version: VERSION, actsAs: "drew", seen: 3, over: 3,
     fields: reading(PULL, {
       state: "open", draft: false, checks: "waiting", checks_ended_well: false, merge: "not_allowed_yet", review: "approved", approvals: 1, older_approvals: 0, changes_requested: 0, reviews_awaited: 1, asked_without_approval: 1, open_conversations: 2, conflicts: false, behind: 0, stacked: false,
@@ -157,6 +158,7 @@ const flagFields = (state: string, percent: number) => reading(FLAG, { state, de
 function flag(): Kept {
   const { title, protects, changes } = manifest("flag-file").actions!.find(({ name }) => name === "advance")!;
   return {
+    kept: [],
     id: "art-flag", kindId: FLAG, theirs: "/Users/you/shop/flags.json#who-pays", kind: manifest("flag-file").title, icon: "flag", title: "who-pays", place: "/Users/you/shop/flags.json", state: "known", reading: 7, readAt: at(1), version: "v7", seen: 9, over: 9,
     fields: flagFields("on", 15), data: JSON.stringify(shares(15)),
     links: [{ id: "link-flag", taskId: "t-pays", role: "Turns it on for people", wants: [{ event: "full", how: "wake" }], by: "owner", confirmed: true, number: 1 }],
@@ -175,6 +177,7 @@ const PLACES = "https://github.example/orchard/orchard";
 function deployment(): Kept {
   const one = (id: number, minutes: number, says: string, commit: string) => entry(`deployment-${id}`, "Deployment", "release-bot", minutes, `${says}: ${commit.slice(0, 7)}`, { link: `${PLACES}/commit/${commit}` });
   return {
+    kept: [],
     id: "art-place", kindId: PLACE, theirs: "github.example/orchard/orchard/production", kind: "Deployment", icon: "deployment", title: "production of orchard", link: `${PLACES}/deployments/production`, place: "github.example/orchard/orchard", state: "known", reading: 9, readAt: at(1), version: RUNS, seen: 0, over: 0,
     fields: reading(PLACE, { state: "runs", commit: RUNS, since: at(18), address: "https://orchard.example/", went_back: false, newest: "succeeded", environment: "production", repository: "orchard/orchard" }),
     links: [{ id: "link-place", taskId: "t-pays", role: "Where it runs", wants: [], by: "owner", confirmed: true, number: 1 }],

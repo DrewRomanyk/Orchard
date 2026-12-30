@@ -3,7 +3,7 @@ import { cn } from "cn";
 import { together } from "../api/host.ts";
 import { NEW_TASK } from "../api/kept.ts";
 import * as paths from "../api/paths.ts";
-import type { Artifact, ArtifactAction, ArtifactEntry, ArtifactField, ArtifactLink, ArtifactNews, ArtifactSummary, ChangeLink, ChoosePerson, ConfirmPlace, HandleNews, How, Kind, Kinds, KindAction, LookAgain, Phase, SeeNews, Task, TaskArtifact, Tone, Unlink, YesAfterDraft } from "../api/types.ts";
+import type { ActsThen as WillAct, KeptForPerson, Artifact, ArtifactAction, ArtifactEntry, ArtifactField, ArtifactLink, ArtifactNews, ArtifactSummary, ChangeLink, ChoosePerson, ConfirmPlace, HandleNews, How, Kind, Kinds, KindAction, LookAgain, Phase, SeeNews, Task, TaskArtifact, Tone, Unlink, YesAfterDraft } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
@@ -39,6 +39,7 @@ import { reopenPanel } from "./OnTask.tsx";
 import { RestingRules } from "./RulesRest.tsx";
 import { Wrong } from "./Wrong.tsx";
 import { ChooseWhoMay, WhoMayLine } from "./WhoMay.tsx";
+import { Why } from "./NeedsPerson.tsx";
 
 const ICONS: Record<string, typeof Thing> = { "pull-request": PullRequest, pull_request: PullRequest, switch: Switch, flag: Switch, ticket: Ticket, issue: Ticket, page: Page, document: Page, build: Build, check: Build, deployment: Deployed, chart: Chart, metric: Chart };
 
@@ -278,7 +279,7 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
           <div className="divide-y divide-border border-b border-border px-4">
             {activeRules.map(({ action, rule }) => (
               <div key={action.name} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5 text-sm">
-                <p className="min-w-0 flex-1 text-muted-foreground"><Inert text={[rule.says, alsoOrders(action, rule.who)].filter(Boolean).join(" ")} />{rule.rests !== undefined && <b className="font-semibold text-foreground"> It rests: <Inert text={rule.rests} /></b>}</p>
+                <p className="min-w-0 flex-1 text-muted-foreground"><Inert text={[rule.says, alsoOrders(action, rule.who)].filter(Boolean).join(" ")} />{rule.rests !== undefined && <b className="font-semibold text-foreground"> It rests: <Inert text={rule.rests} /></b>}{rule.kept && <> <b className="font-semibold text-foreground">It asks you first.</b> <Why text={rule.kept.says} kept={[rule.kept]} /></>}</p>
                 {!action.onlyYou && <button type="button" className="link shrink-0 text-xs touch:min-h-touch" onClick={() => choose(action)}>Change</button>}
               </div>
             ))}
@@ -735,14 +736,14 @@ function waitsNow(task: Task, id: string): ReactNode {
 }
 
 /** What a phase waits for, in the overview of its task. */
-export function PhaseWaits({ phase }: { phase: Phase }) {
+export function PhaseWaits({ phase, kept }: { phase: Phase; kept: KeptForPerson[] }) {
   const { waitsFor } = phase;
   if (!waitsFor) return null;
   const { on, until, endsAt, ended, needsTap } = waitsFor;
   return (
     <div className="note" role="status">
       <p>{ended ? <Inert text={ended} /> : <><b><Inert text={phase.name} /> waits for {list(on.map(({ title }) => `“${title}”`))}.</b> {endsAt ? <>An update came, and the wait ends <When at={endsAt} />.</> : <>It ends <When at={until} /> in any case.</>}</>}</p>
-      {needsTap && <p><Inert text={needsTap} /></p>}
+      {needsTap && <p><Why text={needsTap} kept={kept} /></p>}
     </div>
   );
 }

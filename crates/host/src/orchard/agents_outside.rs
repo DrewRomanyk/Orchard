@@ -398,6 +398,7 @@ impl Orchard {
             artifact: &wanted.artifact,
             action: &wanted.action,
             input: &input,
+            kind: &known.of_kind(&whole),
             reading: wanted.reading,
             digest: &known.digest,
             words: &words,

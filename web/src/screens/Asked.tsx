@@ -173,7 +173,7 @@ export function PhaseBody({ phase, view, except, result }: { phase: Phase; view:
     <div className="grid grid-cols-[minmax(0,1fr)] gap-5 empty:hidden">
       <Place id={`phase ${phase.id}`} />
       {first && <Questions key={`${first.generation}`} request={first} phase={phase} view={view} correcting={correcting} correct={(id, yes) => correct((was) => corrects(was, id, yes))} />}
-      {!dropped && <PhaseWaits phase={phase} />}
+      {!dropped && <PhaseWaits phase={phase} kept={task.kept} />}
       {phase.status === "blocked" && !dropped && <TaskWaits task={task} phase={phase} accounts={view.accounts} />}
       {!decided && phase.status !== "left_out" && <Tried phase={phase} view={view} />}
       {phase.status === "result" && result}

@@ -10,6 +10,7 @@ use orchard_core::{
         Account, Asks as AsksOwner, Ended, Over, RESETS, Starts, Step, after, backup, may_choose,
         starts,
     },
+    needs_person::Action,
     phase::Status,
 };
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
@@ -19,6 +20,7 @@ use crate::{
     beforehand::StartsShown,
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
+    needs_person::{About, NeedsPerson, held},
     pauses::{For, pace},
     projects::{budget_named, kind_named, stored_policy},
     read::limits,
@@ -115,6 +117,8 @@ pub struct AfterLimitView {
     pub account: String,
     pub asks: Asks,
     pub next: NextAfterLimit,
+    /// It would go on by itself, but the owner keeps every start for a person here.
+    pub needs: Option<NeedsPerson>,
     /// Nobody said when a limit resets that it waits for, so the moment in `next` is only the earliest one.
     pub guessed: bool,
 }
@@ -123,7 +127,7 @@ pub struct AfterLimitView {
 pub enum NextAfterLimit {
     /// By itself, not before this moment in Unix seconds. 0 is now.
     GoesOn(i64),
-    /// The owner taps there.
+    /// The owner taps there. See also [`AfterLimitView::needs`].
     Taps,
     Asks(WhyAsks),
 }
@@ -158,6 +162,10 @@ pub struct ToGoOn {
     pub at: i64,
     /// That moment is still to come.
     pub waits: bool,
+    /// Its project is paused.
+    pub paused: bool,
+    /// Something else has to happen first, such as an answer.
+    pub away: bool,
 }
 
 /// A tool can round its time down, so the first moments after it can still be too early.
@@ -316,7 +324,8 @@ impl Store {
     /// The moments after `since` at which a limit resets for work that ended there, or at which such work
     /// goes on by itself, each with its task. In Unix seconds, the first one first. Nobody else tells the
     /// Host of them. The limits of all runs on the account count, also of a thread, because the page waits for
-    /// the longest one. A pause changes nothing: an open page says what goes on once it ends.
+    /// the longest one. A pause or a start that needs a person changes nothing: an open page says what goes on
+    /// once that ends.
     pub async fn moments_after_limits(
         &self,
         space: &str,
@@ -338,9 +347,9 @@ impl Store {
         .fetch_all(&mut *tx)
         .await?;
         let all = read(&mut tx, space, None, None).await?.into_iter();
-        let goes_on = all.filter_map(|one| match one.next() {
-            NextAfterLimit::GoesOn(at) if at > since => Some((at, one.task)),
-            _ => None,
+        let goes_on = all.filter_map(|one| {
+            let at = one.may_go_on().filter(|at| *at > since)?;
+            Some((at, one.task))
         });
         let all: BTreeSet<_> = goes_on.chain(resets).collect();
         Ok(all.into_iter().collect())
@@ -424,8 +433,10 @@ impl Store {
         if !same {
             return Ok(Err(Refusal::Outdated));
         }
-        if pace(&mut tx, space, For::Phase(phase)).await? == Pace::Paused {
-            return Ok(Err(Refusal::Handoff(Blocked::Paused)));
+        match pace(&mut tx, space, For::Phase(phase), None).await? {
+            Pace::Paused => return Ok(Err(Refusal::Handoff(Blocked::Paused))),
+            Pace::NeedsPerson => return Ok(Err(Refusal::Handoff(Blocked::NeedsPerson))),
+            Pace::Runs => {}
         }
         let now = seconds(&mut tx).await?;
         match row.next() {
@@ -783,6 +794,7 @@ struct Waiting {
     changed: bool,
     /// It goes on at a Claude plan.
     taps: bool,
+    needs: Option<NeedsPerson>,
     at: i64,
     guessed: bool,
 }
@@ -795,9 +807,15 @@ impl Waiting {
             (_, Some(why)) => asks(WhyAsks::Rule(why)),
             (Some(why), _) => asks(WhyAsks::Over(why)),
             _ if self.changed => asks(WhyAsks::Changed),
-            _ if self.taps => NextAfterLimit::Taps,
+            _ if self.taps || self.needs.is_some() => NextAfterLimit::Taps,
             _ => NextAfterLimit::GoesOn(self.at),
         }
+    }
+
+    /// When it goes on by itself, whether a person has to start it here or not.
+    fn may_go_on(&self) -> Option<i64> {
+        let is_free = !self.asked && !self.changed && !self.taps;
+        (is_free && self.over.is_none() && self.rule.is_none()).then_some(self.at)
     }
 }
 
@@ -875,9 +893,11 @@ async fn read(
         let to = read_account(tx, space, &account).await?;
         let taps = to.is_none_or(|to| starts(to) == Starts::WithATap);
         let rule: Option<&str> = row.try_get("asks")?;
+        let phase: String = row.try_get("phase")?;
         all.push(Waiting {
+            needs: held(tx, space, Action::Start, About::Phase(&phase)).await?,
             task: row.try_get("task")?,
-            phase: row.try_get("phase")?,
+            phase,
             generation: row.try_get("generation")?,
             choice: row.try_get("choice")?,
             step,
@@ -906,13 +926,35 @@ async fn read(
 /// Everything that goes on by itself, now or later. With `paused` only what the pause of this project
 /// holds, else only what no pause does.
 async fn due(tx: &mut SqliteConnection, space: &str, paused: Option<&str>) -> Result<Vec<ToGoOn>> {
+    let mut all = follows(tx, space, false).await?;
+    all.retain(|one| one.open && one.pause_of.as_deref() == paused && !one.one.away);
+    Ok(all.into_iter().map(|one| one.one).collect())
+}
+
+/// What would go on by itself if nobody had to start it here. As with news, also if a pause is in its way
+/// too, its project is archived or something else has to happen first. A drop ends it for good.
+pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str) -> Result<Vec<ToGoOn>> {
+    let all = follows(tx, space, true).await?;
+    Ok(all.into_iter().map(|one| one.one).collect())
+}
+
+struct Follows {
+    one: ToGoOn,
+    /// The project whose pause holds it.
+    pause_of: Option<String>,
+    /// Whether anything can happen there now.
+    open: bool,
+}
+
+/// Those that need a person, or those that do not.
+async fn follows(tx: &mut SqliteConnection, space: &str, needs: bool) -> Result<Vec<Follows>> {
     let now = seconds(tx).await?;
     let mut all = vec![];
     for one in read(tx, space, None, None).await? {
-        let NextAfterLimit::GoesOn(at) = one.next() else {
+        let Some(at) = one.may_go_on().filter(|_| one.needs.is_some() == needs) else {
             continue;
         };
-        let held: Option<String> =
+        let pause_of: Option<String> =
             sqlx::query_scalar("SELECT project FROM held_tasks WHERE space=? AND task=?")
                 .bind(space)
                 .bind(&one.task)
@@ -920,11 +962,8 @@ async fn due(tx: &mut SqliteConnection, space: &str, paused: Option<&str>) -> Re
                 .await?;
         let facts = PhaseFacts::read(tx, space, &one.phase).await?;
         let rests = facts.is_some_and(|facts| can_follow(facts.status));
-        let touches = Touches::Phase(&one.phase);
-        if held.as_deref() != paused || !rests || touches.refused(tx, space).await?.is_some() {
-            continue;
-        }
-        all.push(ToGoOn {
+        let open = Touches::Phase(&one.phase).refused(tx, space).await?;
+        let one = ToGoOn {
             task: one.task,
             phase: one.phase,
             generation: one.generation,
@@ -936,9 +975,34 @@ async fn due(tx: &mut SqliteConnection, space: &str, paused: Option<&str>) -> Re
             known: one.known,
             at,
             waits: at > now,
+            paused: pause_of.is_some(),
+            away: !rests,
+        };
+        all.push(Follows {
+            one,
+            pause_of,
+            open: open.is_none(),
         });
     }
     Ok(all)
+}
+
+/// The owner is asked about this one, as with [`Store::ask_after_limit`].
+pub(crate) async fn asks_instead(
+    tx: &mut SqliteConnection,
+    space: &str,
+    one: &ToGoOn,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE after_limits SET asked_by=(SELECT by FROM limit_choices WHERE number=choice)
+        WHERE space=? AND phase=? AND generation=? AND next IS NULL AND asks IS NULL",
+    )
+    .bind(space)
+    .bind(&one.phase)
+    .bind(one.generation)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 fn can_follow(status: Status) -> bool {
@@ -958,6 +1022,7 @@ pub(crate) async fn views(
             step: one.step,
             next: one.next(),
             guessed: one.guessed,
+            needs: one.may_go_on().and(one.needs),
             account: one.account,
             asks: one.asks,
         };

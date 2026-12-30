@@ -1,5 +1,6 @@
 {
   "rollouts": [],
+  "kept": [],
   "artifacts": [],
   "id": "t-guide",
   "shortName": "ORC-8",

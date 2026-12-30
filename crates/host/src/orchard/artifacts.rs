@@ -807,6 +807,9 @@ impl Orchard {
             panel: known.and_then(|known| self.panel_at(known)),
             began_again_at: whole.artifact.began_again.map(moment),
             rules_rest: self.rules_rest(store::RestsAt::Artifact(id)).await?,
+            kept: (self.store.kept_at_artifact(SPACE, id).await?.iter())
+                .map(super::needs_person::kept)
+                .collect(),
         })
     }
 

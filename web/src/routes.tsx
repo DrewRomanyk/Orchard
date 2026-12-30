@@ -71,7 +71,7 @@ const ROUTES = [
   route("projects/:project/accepts", ({ project }, query) => <AcceptsPage key={project} id={project} params={query} />),
   route("tasks/:task", ({ task }, query) => (taskName(task) ? <NamedTask key={task} name={task} params={query} /> : <TaskPage key={task} id={task} params={query} />)),
   route("initiatives/:initiative", ({ initiative }) => <InitiativePage key={initiative} id={initiative} />),
-  route("initiatives/:initiative/change", ({ initiative }) => <ChangeInitiativePage key={initiative} id={initiative} />),
+  route("initiatives/:initiative/change", ({ initiative }, query) => <ChangeInitiativePage key={initiative} id={initiative} at={query.get("at")} />),
   // All threads stand in the sidebar.
   route("threads", () => <NewThreadPage />),
   route("threads/new", () => <NewThreadPage />),
@@ -88,6 +88,7 @@ const ROUTES = [
   route("settings/notifications", () => <SettingsPage section="notifications" />),
   route("settings/connected-tools", () => <SettingsPage section="connected-tools" />),
   route("settings/kinds", () => <SettingsPage section="kinds" />),
+  route("settings/person", (_, query) => <SettingsPage section="person" params={query} />),
   route("settings/projects", () => <SettingsPage section="projects" />),
   route("settings/storage", () => <SettingsPage section="storage" />),
 ];

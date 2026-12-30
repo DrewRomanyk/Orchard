@@ -38,6 +38,7 @@ Agents reviewed and tested all of it, and an agent clicked through the older par
 - A deployment as an artifact that says which changes it contains
 - [A flag that opens step by step](decisions/020-rollout.md) by the schedule in the design. So far only with files as the flag and its numbers.
 - [Optional phases and steps](decisions/003-dispatch.md#optional-phases-and-steps): a workflow can mark a part that only some tasks need. The design recommends yes or no, and the owner switches each one on or off at the approval. No workflow that comes with Orchard marks one yet.
+- "Always needs a person" for the space, a project or an initiative, by action. Whatever was allowed before then waits for a tap ([021](decisions/021-needs-a-person.md)).
 
 ## Not proven
 

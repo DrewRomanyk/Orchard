@@ -832,6 +832,15 @@ pub enum No {
 }
 
 impl Choice {
+    /// What the owner said for it already, whoever does it and whatever is known by then.
+    pub fn says_already(&self) -> Values {
+        let is = |(name, limit): (&String, &Limit)| match limit {
+            Limit::Is(value) => Some((name.clone(), value.clone())),
+            _ => None,
+        };
+        self.input.iter().filter_map(is).collect()
+    }
+
     /// The exact input that may go now. `wants` is what an agent asked for. By itself there is none.
     /// `part` is the one that tells how its request went.
     pub fn allows(

@@ -488,6 +488,8 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
             Why::Hold(Hold::LinkEnded) => {
                 "The flag, its place or a number is not linked to this task any more.".into()
             }
+            // It never stands still for this, but goes on measuring and then asks.
+            Why::Hold(Hold::NeedsPerson) => "Its next step needs your tap.".into(),
             Why::NotMerged => "It waits until this change is merged.".into(),
             Why::NotLive(says) => format!("The change does not run there yet. There it says: {}", quoted(says)),
             Why::CannotTellLive(says) => {
@@ -499,7 +501,7 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
             Why::Watching { over, of } => {
                 let then = match one.schedule.after(one.at.share) {
                     None => "Then all of its steps are over.".into(),
-                    Some(step) if one.schedule.watch.is_empty() => {
+                    Some(step) if one.schedule.watch.is_empty() || one.needs.is_some() => {
                         format!("Then it asks you about {}.", percent(step.share))
                     }
                     Some(step) => format!("Then it goes to {}.", percent(step.share)),
@@ -538,6 +540,10 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
                     false => String::new(),
                 };
                 format!("The change is merged{commit}. Say when it runs where people use it.")
+            }
+            Ask::NextStep(to) if goes_without(one) => {
+                let why = one.needs.as_ref().map(|needs| needs.says() + " ");
+                format!("{}Shall it go to {}?", why.unwrap_or_default(), percent(*to))
             }
             Ask::NextStep(to) => format!(
                 "The time of this step is over, and no number says how it went. Shall it go to {}?",
@@ -578,6 +584,11 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
             ),
         },
     }
+}
+
+/// Whether the design lets it take the next step without a tap, so only the owner's setting asks.
+fn goes_without(one: &RolloutView) -> bool {
+    !one.schedule.watch.is_empty() || one.at.share <= 0.0
 }
 
 /// The last tries to turn it off, the newest one first.
@@ -756,6 +767,9 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
             })
         }),
         not_enough: one.schedule.not_enough.clone(),
+        kept: (one.needs.as_ref())
+            .filter(|_| one.ended.is_none())
+            .map(super::needs_person::kept),
     }
 }
 
@@ -1287,6 +1301,7 @@ mod tests {
             seen: Some(share),
             may_be_open: share > 0.0,
             paused: false,
+            needs: None,
             shown: String::new(),
             stands: Some((said, 0)),
             measured: vec![None],
@@ -1492,6 +1507,7 @@ mod tests {
             at: Some(At::given(10.0, 0)),
             tried: None,
             rollout: "o1".into(),
+            waited: false,
         };
         let again = "The time of its step begins again.";
         assert_eq!(says(&good, 10.0, true), again);

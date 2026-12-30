@@ -31,6 +31,7 @@ mod lead_marks;
 mod leads;
 mod left_out;
 mod limits;
+mod needs_person;
 mod optional;
 mod overrides;
 mod own_words;
@@ -116,6 +117,7 @@ pub use limits::{
     AfterLimitView, AgreedAtLimit, AtEnd, KnownAs, LimitChoiceView, NewLimitChoice, NextAfterLimit,
     ReachedLimit, ToGoOn, WhyAsks,
 };
+pub use needs_person::{GoesOnThen, NeedsAt, NeedsPerson, NeedsView, ThenShown};
 pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalView, Part, is_on};
 pub use overrides::OverrideView;
 pub use own_words::{Fate, FateState, NewWords, OwnWords, WaitingWords};
@@ -137,7 +139,7 @@ pub use results::{
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use rollouts::{
     AtPlace, FlagBefore, FlagMove, Looked, MayMove, MoveView, RolloutEnd, RolloutTap, RolloutView,
-    RolloutsOf, Way, asks,
+    RolloutsOf, WaitingFlag, Way, asks,
 };
 pub use runs::{AtWork, Ending, LogKind, NO_RESET, NewLine, Process, Reason, SetAside};
 pub use sendings::{
@@ -227,7 +229,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 80; // design review
+pub const VERSION: i64 = 81; // always needs a person
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -770,6 +772,20 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 CHECK (designs = 0 OR (designs = 1 AND read_only = 1 AND part_of IS NOT NULL))",
         ),
         ("tasks", "number", "INTEGER"),
+        (
+            "artifact_actions",
+            "kept",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (kept IN (0, 1))",
+        ),
+        ("artifact_actions", "does", "TEXT CHECK (json_valid(does))"),
+        (
+            "beforehand_phases",
+            "rested",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (rested IN (0, 1))",
+        ),
+        ("rollouts", "next_turn", "INTEGER"),
+        ("rollouts", "waited_for", "REAL"),
+        ("interrupts", "turn", "INTEGER"),
         (
             "workers",
             "undone_after",

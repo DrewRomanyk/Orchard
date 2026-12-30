@@ -7,6 +7,7 @@ import { Inert } from "../text/Text.tsx";
 import { Act, More, When } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
+import { Why } from "./NeedsPerson.tsx";
 
 interface Chosen { on: boolean; can: YesToDrafts | undefined }
 
@@ -26,13 +27,14 @@ export function useDrafts(path: Read<MayDraft> | undefined) {
   const can: YesToDrafts | undefined = may?.says !== undefined && may.shown !== undefined ? { says: may.says, shown: may.shown } : undefined;
   // Where Orchard opens each one after the owner's yes anyway, they chose already when that is.
   const on = chosen ?? may?.afterYes !== true;
-  return { can, on, choose, why: may?.why ?? refusal?.message, loads: path !== undefined && !may && !refusal, facts: { on, can } satisfies Chosen };
+  return { can, on, choose, kept: may?.kept, why: may?.why ?? refusal?.message, loads: path !== undefined && !may && !refusal, facts: { on, can } satisfies Chosen };
 }
 
 /** It stands beside the tap that gives it. */
-export function OpensDraft({ of: { can, on, choose, why, loads }, busy }: { of: ReturnType<typeof useDrafts>; busy: boolean }) {
+export function OpensDraft({ of: { can, on, choose, why, loads, kept }, busy }: { of: ReturnType<typeof useDrafts>; busy: boolean }) {
   const terms = useId();
   if (loads) return <p role="status" className="text-sm text-muted-foreground">Asking GitHub who can read a pull request there. Nothing is sent.</p>;
+  if (kept) return <p><Why text={kept.says} kept={[kept]} /></p>;
   if (!can) return why ? <p className="text-sm text-muted-foreground">No draft opens by itself. <Inert text={why} /></p> : null;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)]">
@@ -45,11 +47,12 @@ export function OpensDraft({ of: { can, on, choose, why, loads }, busy }: { of: 
 /** That the right counts now, and how to end it. */
 export function MayStillDraft({ task, of: { number, says, at } }: { task: Task; of: AllowsDrafts }) {
   const change = useChange();
+  const kept = task.kept.find(({ action }) => action === "push" || action === "open");
   const shown = useShown({ number }, { number: "what you allowed" });
   return (
-    <More title="Opens a draft by itself">{() => (
+    <More title={kept ? "Draft on hold" : "Opens a draft by itself"}>{() => (
       <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2">
-        <p className="text-sm"><Inert text={says} /></p>
+        {kept ? <p><Why text={kept.says} kept={[kept]} /></p> : <p className="text-sm"><Inert text={says} /></p>}
         <p className="text-sm text-muted-foreground">You said so <When at={at} />. A new version of the brief or a pause ends it.</p>
         <Act change={change} shown={shown} onAct={(was) => void change.send<Task, EndDrafts>(`${paths.task(task.id)}/end-drafts`, { number: was.number }, {
           say: "Nothing of it goes to GitHub before you accept it", shows: paths.read.task(task.id), focus: "title",

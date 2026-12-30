@@ -829,6 +829,34 @@ const DOES: &[(&str, &str)] = &[
     ("POST /api/links/:id/news", "Drew handle_news x 1"),
     ("POST /api/actions/:id/decline", "Drew decline_action x 1"),
     ("POST /api/actions/:id/settle", "Drew settle_action x 1"),
+    ("GET /api/needs-person", ""),
+    (
+        "GET /api/projects/:id/needs-person",
+        "needs_person_in_project x",
+    ),
+    (
+        "GET /api/initiatives/:id/needs-person",
+        "needs_person_in_initiative x",
+    ),
+    ("GET /api/needs-person/:id/goes-on", "would_go_on x"),
+    ("POST /api/needs-person", "Drew keep_in_space 1"),
+    ("POST /api/needs-person/end", "Drew end_keep_in_space 1"),
+    (
+        "POST /api/projects/:id/needs-person",
+        "Drew keep_in_project x 1",
+    ),
+    (
+        "POST /api/projects/:id/needs-person/end",
+        "Drew end_keep_in_project x 1",
+    ),
+    (
+        "POST /api/initiatives/:id/needs-person",
+        "Drew keep_in_initiative x 1",
+    ),
+    (
+        "POST /api/initiatives/:id/needs-person/end",
+        "Drew end_keep_in_initiative x 1",
+    ),
     ("GET /api/readers", ""),
     ("POST /api/readers", "Drew allow_reader 1"),
     (
@@ -1160,6 +1188,10 @@ fn sample_of(answer: &str) -> Value {
         }
         "OverrideLook" => json!(samples::override_look()),
         "Reader" => json!(samples::reader()),
+        "NeedsPerson" => json!(samples::needs_person(
+            orchard_host::types::KeptAction::Start
+        )),
+        "WouldGoOn" => json!(samples::would_go_on()),
         "Thread" => json!(samples::thread(orchard_host::types::LeadStatus::Idle)),
         "ThreadMessage" => json!(samples::thread_message(None)),
         "Draft" => json!(samples::draft()),
@@ -1285,6 +1317,10 @@ fn every_tap_says_what_it_is_compared_with() {
             // Neither decides anything about the work, and an answer that was looked at stays so.
             "POST /api/inbox/sorted",
             "POST /api/inbox/looked-at",
+            // It only takes away, so it counts from an old page too.
+            "POST /api/needs-person",
+            "POST /api/projects/:id/needs-person",
+            "POST /api/initiatives/:id/needs-person",
         ];
         assert_eq!(tap.compared.is_empty(), alone.contains(&&*route), "{route}");
         let named = tap.compared.iter().chain(&tap.own).cloned();

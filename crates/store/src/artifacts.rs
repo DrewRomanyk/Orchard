@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
     artifact::{
-        Choice, Contained, DraftKept, DraftOf, Event, Field, GAP, GONE, How, Known, Look, News,
-        OF_CHANGES, Value, Values,
+        ByShare, Choice, Contained, DraftKept, DraftOf, Event, Field, GAP, GONE, How, Known, Look,
+        News, OF_CHANGES, Value, Values,
     },
     delivery::NEWS,
     effective::Where,
@@ -48,6 +48,8 @@ pub struct OfKind {
     pub acts: BTreeMap<String, CanAct>,
     /// What its program is told besides an input.
     pub settings: Values,
+    /// How it gives something to a share of the people, if it does.
+    pub share: Option<ByShare>,
     /// The number of the override that is in all of this, and 0 without one.
     pub over: i64,
 }
@@ -60,7 +62,7 @@ pub struct CanAct {
     /// The action of the kind that its program gets.
     pub runs: String,
     /// The inputs that nobody says, because the owner fixed them.
-    pub fixed: Vec<String>,
+    pub fixed: Values,
     /// What the owner chose for everywhere or for this place, in an override.
     pub who: Option<ChosenOver>,
     /// If it can only ask for something.

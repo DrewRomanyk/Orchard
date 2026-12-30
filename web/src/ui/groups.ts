@@ -1,7 +1,7 @@
 import { href } from "./route.ts";
 
 /** The settings of a project, one group at a time. A group's key stands in its address, so none may get another one. */
-export const GROUPS = { general: "General", lead: "Lead", work: "Work", connections: "Connections" } as const;
+export const GROUPS = { general: "General", lead: "Lead", work: "Work", person: "Always needs a person", connections: "Connections" } as const;
 export type SettingsGroup = keyof typeof GROUPS;
 
 export const isGroup = (key: string): key is SettingsGroup => Object.hasOwn(GROUPS, key);
