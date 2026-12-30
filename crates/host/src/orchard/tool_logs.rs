@@ -105,11 +105,15 @@ impl Orchard {
     pub(super) async fn strange_tool_logs(&self, not_removed: &[Worker]) -> Vec<PathBuf> {
         let (folder, places) = (self.places.tool_logs(), self.places.clone());
         let found = blocking(move || {
-            let mut all = places.inside(&folder);
-            let mut halves = halves(&folder);
-            halves.retain(|half| log_worker(&half.of).is_some());
-            all.retain(|one| halves.iter().all(|half| half.place != *one));
-            logs(&folder).map(|logs| (all, logs))
+            let all = places.inside(&folder);
+            let mut logs = logs(&folder)?;
+            logs.extend(halves(&folder).into_iter().filter_map(|half| {
+                Some(Log {
+                    worker: log_worker(&half.of)?,
+                    file: half.place,
+                })
+            }));
+            Some((all, logs))
         });
         let Some((all, logs)) = found.await.ok().flatten() else {
             return vec![];

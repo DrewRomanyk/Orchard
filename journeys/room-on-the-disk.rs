@@ -1506,6 +1506,7 @@ fn what_the_owner_puts_into_orchards_own_folders_stays_and_is_named() {
         "private/runs/.photos.12-0.old",
         "private/tool-logs/.photos.12-0.old",
         "private/tool-logs/.photos-1.log.12-0.old",
+        "private/tool-logs/.p9999-1.log.12-0.old",
         "private/tool-logs/p1-0.new",
         "private/tool-logs/p1-0.log",
         "scratch/photos-2026",
