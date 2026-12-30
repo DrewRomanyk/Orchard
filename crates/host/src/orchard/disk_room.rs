@@ -203,7 +203,14 @@ impl Orchard {
             let own = self.folder_needs(worker).await.unwrap_or(0);
             let line = match self.take_room(own) {
                 Ok(taken) => {
-                    let begins = if said || again {
+                    // Pause and Hold read the live list under this same lock. No waiter may
+                    // disappear between that snapshot and the transaction that uses it.
+                    let turn = if said || again {
+                        Some(self.owner_turn.lock().await)
+                    } else {
+                        None
+                    };
+                    let begins = if turn.is_some() {
                         self.check_wait(worker).await
                     } else {
                         Some(Begins::Now)
@@ -213,7 +220,9 @@ impl Orchard {
                             self.live.holds(worker, taken);
                             // A crash after this is one of a start, as if it had never waited.
                             self.forget_wait(worker);
-                            if self.live.waits(worker, None) {
+                            let changed = self.live.waits(worker, None);
+                            drop(turn);
+                            if changed {
                                 self.tell_of(worker).await;
                             }
                             fault::point("room found");
@@ -221,7 +230,7 @@ impl Orchard {
                         }
                         Some(Begins::Paused) => return Door::Shut(Why::Paused),
                         Some(Begins::No) => {
-                            return Door::Shut(told.borrow().unwrap_or(Why::SaidAll));
+                            return Door::Shut(told.borrow().unwrap_or(Why::Owner));
                         }
                         None => {
                             drop(taken);
@@ -257,9 +266,11 @@ impl Orchard {
             fault::point("waits for room");
             // After it is known that this one waits, so that no pause in between misses it.
             if anew.is_none_or(|at| at.elapsed() >= ANEW) {
+                // A stop records the fence and then tells this run why, in one owner turn.
+                let _turn = self.owner_turn.lock().await;
                 match self.check_wait(worker).await {
                     Some(Begins::Paused) => return Door::Shut(Why::Paused),
-                    Some(Begins::No) => return Door::Shut(told.borrow().unwrap_or(Why::SaidAll)),
+                    Some(Begins::No) => return Door::Shut(told.borrow().unwrap_or(Why::Owner)),
                     Some(Begins::Now) => anew = Some(Instant::now()),
                     None => anew = None,
                 }

@@ -1820,3 +1820,40 @@ fn a_wait_written_before_a_pause_stays_over_after_resume_and_restart() {
     let done = world.host().until_status(&task, BUILD, "result");
     assert_eq!(phase(&done, BUILD)["run"]["generation"], 2);
 }
+
+#[test]
+fn a_wait_keeps_the_reason_between_recording_the_pause_and_telling_the_worker() {
+    let mut world = World::new(LITTLE);
+    world.stop();
+    let (at, hold) = Hold::at(&world.place, "pause recorded");
+    world.start(&[("ORCHARD_HOLD_AT", &at)]);
+    let host = world.host();
+    let project = world.project();
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, BUILD);
+    until("it waits", || waits(&host.task(&task)).is_some());
+    hold.on();
+    std::thread::scope(|scope| {
+        let pause = scope.spawn(|| {
+            host.tap(
+                &format!("/api/projects/{project}/pause"),
+                &json!({ "newest": 0 }),
+            )
+        });
+        hold.until_there();
+        world.free(PLENTY);
+        stays("the run still awaits the reason", || {
+            world
+                .place
+                .number("SELECT count(*) FROM runs WHERE ending IS NULL")
+                == Some(1)
+        });
+        hold.go_on();
+        pause.join().unwrap();
+    });
+    let ended = host.until_status(&task, BUILD, "stopped");
+    assert_eq!(
+        phase(&ended, BUILD)["run"]["detail"],
+        "Stopped because you paused its project."
+    );
+}
