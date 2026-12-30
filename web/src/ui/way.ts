@@ -79,6 +79,8 @@ export function wayOf(task: Task, project: Project | undefined): WayStep[] {
     const phase = typeof at === "string" ? undefined : task.phaseDetails.find(({ id }) => id === at.phase);
     // The owner wrote the design themselves, so no agent did this step.
     const byHand = phase?.designs === true && !phase.run && i < place;
+    // Nobody said yet that the design does without its review.
+    if (byHand && phase.id === task.designing?.needsReview) return { at, word, key: keyOf(at), is: "later" };
     return { at, word, key: keyOf(at), is: phase?.status === "left_out" || byHand ? "left" : i < place || (i === place && over) ? "past" : i === place ? "now" : "later" };
   });
 }

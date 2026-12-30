@@ -1,7 +1,7 @@
 // Guards tap: what the owner reads before their yes to a design is about that design, and every way to what its agent needs leads there
 import type { Locator, Page } from "@playwright/test";
 import type { Approval, DesignReview, DesignVersion, HelpRequest, Phase, Run, Task } from "../../src/api/types.ts";
-import { audit, dock, expect, part, tapRow, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, type Orchard, part, step, tapRow, test } from "./orchard.ts";
 
 const AT = "2026-12-28T09:00:00Z";
 const run: Run = { generation: 1, accountId: "acc-codex", startedAt: AT, ownLogins: false, publication: 1, revision: 1, endedAt: AT, ending: "finished" };
@@ -132,9 +132,13 @@ test("where nobody can review yet the page says why, and only offers to go witho
   Object.assign(draft!, { status: "ready", run: undefined, result: undefined });
   Object.assign(reads!, { status: "blocked", run: undefined, blockedBy: "Draft the design is not done yet." });
   delete task.designing!.versions[0]!.wrote;
+  // The owner let the review start by itself, and not the agent before it.
+  task.startsItself = { number: 1, accountId: "acc-claude", phaseIds: [reads!.id], by: "Drew", at: AT, holds: true, tries: 0, triesUsed: 0, says: "It starts after the step before it." };
   orchard.mock.changed([task.id]);
   await orchard.open("tasks/t-guide");
   await expect(page.getByRole("region", { name: "Review v1" })).toContainText("Read the design cannot begin yet, because the step before it is not done.");
+  await expect(asked(page).getByText("Waits for you too"), "nobody waits for the agent that the owner did without").toHaveCount(0);
+  await expect(step(page, "Read the design"), "nobody left it out yet").toHaveText(/, later$/);
   await expect(dock(page).getByRole("link", { name: /review/i })).toHaveCount(0);
   await expect(dock(page).getByRole("button", { name: "Approve without a review", exact: true })).toBeVisible();
 });

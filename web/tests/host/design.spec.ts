@@ -146,7 +146,7 @@ test("what a review found goes back to the same agent, which repairs it as v2 or
   // One tap is left, whether or not somebody reads it again.
   await page.goto(`${orchard.url}#/needs-you`);
   await needsYou(page, 1);
-  await expect(page.getByRole("table", { name: "Needs you" })).toContainText("Ready to approve. Changed since the review");
+  await expect(page.getByRole("table", { name: "Needs you" })).toContainText("Design to approve. Changed since the review");
   await page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: "Quiet hours" }).getByRole("link", { name: /Quiet hours/ }).click();
   await part(page, "Design").getByRole("link", { name: "Have v2 reviewed" }).click();
   await button(page, "Continue with Stand-in").click();
@@ -176,12 +176,14 @@ test("without an agent that finishes, the owner writes the design and it is buil
   await expect(page.getByText("Waits for you too"), "nobody waits for the agent that stopped").toHaveCount(0);
   await page.goto(`${orchard.url}#/needs-you`);
   await needsYou(page, 1);
-  await expect(page.getByRole("table", { name: "Needs you" })).toContainText("Ready to approve. No review is complete");
+  await expect(page.getByRole("table", { name: "Needs you" })).toContainText("Design to approve. No review is complete");
   await page.goto(task);
   await expect(step(page, "Align")).toHaveText(/Left out|left out|done/);
+  await expect(step(page, "Review the design"), "nobody said yet that they do without it").toHaveText(/, later$/);
   await button(page, "Approve without a review").click();
   await button(page, WITHOUT).click();
   await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
+  await expect(step(page, "Review the design")).toHaveText(/, left out$/);
 });
 
 test("a design whose review failed waits for another one, or is approved without one, and that once", async ({ page, orchard }) => {
@@ -205,7 +207,7 @@ test("a design whose review failed waits for another one, or is approved without
   await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
   expect(taps(orchard, "/approve").map(({ body }) => (body as { withoutReview?: boolean }).withoutReview)).toEqual([true]);
   await page.getByRole("link", { name: "About this task" }).click();
-  await expect(page.getByText(/^3 workers so far$/)).toBeVisible();
+  await expect(page.getByText(/^1 worker so far$/), "two taps start one who builds").toBeVisible();
 });
 
 test("a brief is sent once, whatever becomes of the answer and in however many windows", async ({ page, context, orchard }) => {
