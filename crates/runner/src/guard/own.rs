@@ -408,8 +408,13 @@ fn run() -> io::Result<u8> {
             #[cfg(not(target_os = "linux"))]
             {
                 // Standing still, it can neither start another one after this look nor end by itself.
+                // Once it has ended, nothing leads to what has a session of its own. So it stands until
+                // a look has worked, and whoever waits for the lock can name this guard.
                 let _ = kill_process_group(group, Signal::STOP);
-                found = tree.look().is_ok();
+                while tree.look().is_err() {
+                    thread::sleep(Duration::from_millis(100));
+                }
+                found = true;
                 tree.signal_outside(Signal::KILL);
             }
             break;

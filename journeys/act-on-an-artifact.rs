@@ -1236,6 +1236,153 @@ fn only_a_guard_of_the_same_data_is_named() {
     }
 }
 
+/// Only a list of all processes leads to a helper in a session of its own, and only while the command that
+/// started it is there (412). On Linux the system gives the guard such a helper.
+#[cfg(target_os = "macos")]
+mod a_look_that_fails {
+    use std::{
+        fs::File,
+        io::{BufRead, BufReader},
+        process::{Child, Command, Stdio},
+        time::{Duration, Instant},
+    };
+
+    use orchard_host::data::DataFolder;
+    use orchard_runner::guard::own;
+
+    use super::program::*;
+
+    const HELPED: &str = "$| = 1; if (!fork) { setsid; print getppid, \" $$\\n\"; \
+                          exec \"/bin/sleep\", \"60\" } sleep 60";
+    /// Ends the first program that this guard starts from then on.
+    const CATCH: &str = r#"
+import ctypes, os, signal, sys
+lib, all_ = ctypes.CDLL("/usr/lib/libproc.dylib"), (ctypes.c_int * 64)()
+guard = int(sys.argv[1])
+def children():
+    return {one for one in all_[:max(lib.proc_listchildpids(guard, all_, ctypes.sizeof(all_)), 0)] if one > 0}
+before = children()
+print("ready", flush=True)
+try:
+    while not (new := children() - before):
+        os.kill(guard, 0)
+    os.kill(new.pop(), signal.SIGKILL)
+    print("caught")
+except ProcessLookupError:
+    print("missed")
+"#;
+
+    struct Helped {
+        guard: Child,
+        command: String,
+        helper: String,
+    }
+
+    impl Helped {
+        fn new(folder: &DataFolder, around: &[&str]) -> Self {
+            let guard = [env!("CARGO_BIN_EXE_orchard"), "guard-own"];
+            let mut words = around.iter().chain(&guard);
+            let mut guard = Command::new(words.next().unwrap())
+                .args(words)
+                .arg(super::word_of(folder.path()))
+                .arg(folder.path().join("programs.lock"))
+                .args(["/usr/bin/perl", "perl", "-MPOSIX", "-e", HELPED])
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut line = String::new();
+            let mut says = BufReader::new(guard.stdout.take().unwrap());
+            says.read_line(&mut line).unwrap();
+            let (command, helper) = line.trim().split_once(' ').expect("both numbers");
+            Self {
+                command: command.into(),
+                helper: helper.into(),
+                guard,
+            }
+        }
+
+        fn ends(&mut self) {
+            let began = Instant::now();
+            while self.guard.try_wait().unwrap().is_none() {
+                assert!(began.elapsed().as_secs() < 30, "the guard never ends");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+
+    /// One that stands still would never end by itself. The helper does.
+    impl Drop for Helped {
+        fn drop(&mut self) {
+            if self.guard.try_wait().unwrap().is_none() {
+                let command = Command::new("/bin/kill")
+                    .args(["-9", &self.command])
+                    .status();
+                self.guard.kill().unwrap();
+                self.guard.wait().unwrap();
+                command.unwrap();
+            }
+        }
+    }
+
+    /// Its parent and its state. Empty if it has ended.
+    fn about(id: &str) -> String {
+        let ps = Command::new("/bin/ps")
+            .args(["-p", id, "-o", "ppid=,stat="])
+            .output();
+        let said = String::from_utf8(ps.unwrap().stdout).unwrap();
+        let words: Vec<_> = said.split_whitespace().collect();
+        words.join(" ")
+    }
+
+    #[cfg_attr(on_a_mac_too, doc = "Only a Mac has to look")]
+    #[test]
+    fn is_done_again_before_the_command_ends() {
+        let place = Place::new();
+        let folder = DataFolder::open(&place.data()).unwrap();
+        let lock = File::options()
+            .read(true)
+            .write(true)
+            .open(folder.path().join("programs.lock"))
+            .unwrap();
+        // On a busy computer the first look can be over before anybody caught it.
+        let caught = (0..10).any(|_| {
+            let word = own::begin(&lock).unwrap();
+            let mut helped = Helped::new(&folder, &[]);
+            let mut catch = Command::new("python3")
+                .args(["-c", CATCH, &helped.guard.id().to_string()])
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut says = BufReader::new(catch.stdout.take().unwrap()).lines();
+            assert_eq!(says.next().unwrap().unwrap(), "ready");
+            own::close(&lock, &word).unwrap();
+            helped.ends();
+            let left = about(&helped.helper);
+            assert_eq!(left, "", "the helper goes on");
+            catch.wait().unwrap();
+            says.next().unwrap().unwrap() == "caught"
+        });
+        assert!(caught, "no look ever failed");
+    }
+
+    /// Nobody may take its command for ended then, and nothing may begin beside it.
+    #[cfg_attr(on_a_mac_too, doc = "Only a Mac has to look")]
+    #[test]
+    fn and_never_works_keeps_the_command_and_the_lock() {
+        let place = Place::new();
+        let folder = DataFolder::open(&place.data()).unwrap();
+        let blind = "(version 1)(allow default)(deny process-exec (literal \"/bin/ps\"))";
+        let mut helped = Helped::new(&folder, &["/usr/bin/sandbox-exec", "-p", blind]);
+        let who = folder.end_programs().unwrap().expect("a guard is left");
+        assert!(who.contains(&helped.guard.id().to_string()), "{who}");
+        assert_eq!(helped.guard.try_wait().unwrap(), None);
+        let command = about(&helped.command);
+        assert!(command.contains(" T"), "it stands still: {command:?}");
+        let helper = about(&helped.helper);
+        assert!(helper.starts_with(&helped.command), "{helper:?}");
+    }
+}
+
 #[cfg_attr(on_a_mac_too, doc = "What a program leaves is found in another way")]
 #[test]
 fn the_browser_of_a_finished_token_command_can_go_on() {
