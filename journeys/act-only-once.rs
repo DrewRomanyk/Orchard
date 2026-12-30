@@ -1248,7 +1248,19 @@ async fn to_let_rules_act_is_late_once_something_else_counts() -> Result<()> {
     assert_eq!(post.by_rule(None, 2).await?, rests);
     let at = RestsAt::Task(task);
     let rest = store.resting_rules("home", at).await?.remove(0);
-    for what in ["rule", "pause", "yes", "different", "count", "link"] {
+    let two = &other.artifact;
+    for what in [
+        "rule",
+        "pause",
+        "yes",
+        "different",
+        "count",
+        "link",
+        "place",
+        "place before",
+        "flag",
+        "action",
+    ] {
         let before = desk.as_shown(rest.clone()).await?;
         let sql = match what {
             "rule" => {
@@ -1272,11 +1284,26 @@ async fn to_let_rules_act_is_late_once_something_else_counts() -> Result<()> {
                 "INSERT INTO kind_overrides(space,kind,number,text,files,set_by,set_at)
                 VALUES ('home','else',1,'{}','files','owner',1)"
             }
-            "count" => "UPDATE artifacts SET in_a_row=in_a_row+1",
-            _ => "UPDATE artifact_links SET confirmed=1-confirmed",
+            "count" => "UPDATE artifacts SET in_a_row=in_a_row+1 WHERE id=?1",
+            "link" => "UPDATE artifact_links SET confirmed=1-confirmed WHERE artifact=?1",
+            "place" => "UPDATE artifacts SET place='elsewhere' WHERE id=?1",
+            "place before" => "UPDATE artifacts SET place_before='here' WHERE id=?1",
+            "flag" => {
+                "INSERT INTO rollouts(space,id,task,publication,newest,artifact,numbers,schedule,says,digest,set_by,
+                    set_at,share,since,read_to,asked_at)
+                SELECT 'home','r',task,1,1,artifact,'[]','','','','owner',1,10,1,0,1
+                FROM artifact_links WHERE artifact=?1"
+            }
+            _ => {
+                "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,operation,state,by,at,
+                    decided_by)
+                SELECT space,'mine',?1,action,input,version,digest,words,'mine','running','owner',1,'owner'
+                FROM artifact_actions LIMIT 1"
+            }
         };
         if !sql.is_empty() {
-            sqlx::query(sql).execute(&desk.raw).await?;
+            let changed = sqlx::query(sql).bind(two).execute(&desk.raw).await?;
+            assert_eq!(changed.rows_affected(), 1, "{what}");
         }
         let now = store.resting_rules("home", at).await?.remove(0);
         assert_eq!(now, rest, "the list is the same: {what}");

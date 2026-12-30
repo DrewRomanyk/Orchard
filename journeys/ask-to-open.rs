@@ -982,6 +982,47 @@ fn opens_only_while_somebody_can(agent_asked: bool, taps_while_hidden: bool) {
     orchard.stop();
 }
 
+/// The worker asked before anybody accepted its work, so there was nothing to ask the owner yet when they let their rules
+/// act. The page does not say that it opens by itself, and it does not.
+#[test]
+fn what_a_worker_asked_for_too_early_to_be_on_the_list_waits_for_the_owner() {
+    let (desk, orchard, project) = begun(None);
+    allow(&orchard, &project, ("by_itself", true, false));
+    let task = orchard.add_task(&project, "Alarms");
+    orchard.start_phase(&task, "Implement");
+    orchard.until_status(&task, "Implement", "result");
+    let says = || {
+        let wish = orchard.task(&task)["wish"].clone();
+        (wish["state"].clone(), wish["allowed"].clone())
+    };
+    assert_eq!(says(), (json!("waits"), json!(true)));
+    let path = format!("/api/tasks/{task}");
+    let shown = orchard.task(&task);
+    orchard.tap(&format!("{path}/drop"), &dropping(&shown));
+    let up = json!({"publication": approval(&shown)["publication"]});
+    orchard.tap(&format!("{path}/take-up"), &up);
+    assert_eq!(says(), (json!("waits"), Value::Null));
+    // Something else of the task would be on the list, so the owner taps.
+    let since = desk
+        .place
+        .rows("SELECT CAST(at AS TEXT) FROM resting_rules");
+    let since: i64 = since[0].parse().unwrap();
+    let tap = json!({"tasks": [{"taskId": task, "since": since, "then": []}]});
+    orchard.tap(&format!("{path}/let-rules-act"), &tap);
+    assert_eq!(says(), (json!("waits"), Value::Null));
+
+    orchard.accept(&task, "Implement", true);
+    let phases = orchard.task(&task)["phases"].as_array().unwrap().clone();
+    for name in phases.iter().skip(1).map(|phase| text(&phase["name"])) {
+        orchard.start_phase(&task, name);
+        orchard.until_status(&task, name, "result");
+        orchard.accept(&task, name, true);
+    }
+    waits(&orchard, &task, "it waits for you");
+    nothing_left(&desk);
+    orchard.stop();
+}
+
 #[test]
 fn what_is_opened_another_way_since_is_out_of_date_and_nobody_can_send_it() {
     let (desk, orchard, project) = begun(None);
