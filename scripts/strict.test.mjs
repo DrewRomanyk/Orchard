@@ -414,3 +414,11 @@ for (const file of ["crates/host/src/types/artifacts.rs", "crates/host/src/types
   ...[41, 42, 43, 44].map(n => `journeys/from-${n}.sql`)]) {
   test(`Owner commands and shared test inputs in ${file} count`, () => assert.equal(of(file), ALL));
 }
+
+test("The approval buttons count a helper behind a module binding", () => {
+  const parts = "web/src/ui/parts.tsx", original = "const allowed = mayAct;\nfunction mayAct() { return false; }\nexport function Act() { return allowed(); }\n";
+  folder({ [parts]: original }, ({ write, now }) => {
+    write(parts, original.replace("false", "true"));
+    assert.equal(now(), "rights");
+  });
+});

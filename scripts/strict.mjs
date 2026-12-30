@@ -93,11 +93,13 @@ function withoutNew(file, before, now, others) {
 
 /** Keep module bindings and the functions reachable from a decision. Unrelated components can change how the page looks. */
 function withHelpers(text, names) {
-  const functions = Map.groupBy(text.matchAll(FUNCTIONS), match => match[2]), used = new Set(names);
+  const functions = [...text.matchAll(FUNCTIONS)], byName = Map.groupBy(functions, match => match[2]);
+  const bindings = text.replaceAll(FUNCTIONS, "\0").split("\0").filter(part => /\b(import|export|const|let|var|class|enum|namespace)\b|=/.test(part));
+  const used = new Set([...names, ...bindings.flatMap(part => part.match(/\w+/g) ?? [])]);
   for (const name of used) {
-    for (const [body] of functions.get(name) ?? []) for (const word of body.match(/\w+/g)) used.add(word);
+    for (const [body] of byName.get(name) ?? []) for (const word of body.match(/\w+/g)) used.add(word);
   }
-  return text.replaceAll(FUNCTIONS, (body, _, name) => used.has(name) ? body : "");
+  return [...bindings, ...functions.filter(([, , name]) => used.has(name)).map(([body]) => body)].join("\n");
 }
 
 /** What of a file decides something. Two versions with the same are no change of it. Module declarations, comments and its own tests are none of that: `testsGone` counts what is missing of those. */
