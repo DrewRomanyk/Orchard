@@ -678,7 +678,8 @@ finish
     let again = |accepted: &Value| {
         let done = phase(accepted, BUILD);
         let reopen = json!({
-            "resultId": done["result"]["id"], "publication": 1, "undoes": [], "closes": [],
+            "resultId": done["result"]["id"], "publication": view["design"]["publication"]["number"],
+        "undoes": [], "closes": [],
             "saves": [], "note": "Say please.",
         });
         orchard.tap(
@@ -1157,6 +1158,46 @@ fn a_returned_review_is_history_after_another_approval() {
         text(&told["messages"][0]["text"])
             .starts_with("Check the bell.\n\nSaid before the current approval")
     );
+    let (path, fresh) = note(&view, EVIDENCE, "Count the lights.");
+    orchard.tap(&path, &fresh);
+    let read = || call(&place, reviewer, "get_brief", &json!({})).unwrap();
+    assert!(read().get("returned").is_none());
+    let all = call(&place, reviewer, "take_messages", &json!({})).unwrap();
+    let messages = all["messages"].as_array().unwrap();
+    assert_eq!(messages.last().unwrap()["text"], fresh["text"]);
+    let ids: Vec<_> = messages.iter().map(|m| &m["id"]).collect();
+    let saved = json!({ "note": "Read both notes.", "handled": ids });
+    call(&place, reviewer, "save_progress", &saved).unwrap();
+    let after = read();
+    assert!(after.get("returned").is_none());
+    assert_eq!(after["takenUp"][0]["text"], told["messages"][0]["text"]);
+    assert_eq!(after["takenUp"][1]["text"], fresh["text"]);
+}
+
+#[test]
+fn reopening_an_older_review_gives_a_new_order() {
+    let (place, orchard, task) = a_review(&[reviews(&[]), "hang".into()]);
+    orchard.start_phase(&task, EVIDENCE);
+    orchard.until_status(&task, EVIDENCE, "result");
+    orchard.accept(&task, EVIDENCE, false);
+    let edit = json!({ "text": "## Scope\n\nOnly the lights.\n", "after": 1 });
+    let next = orchard.tap(&format!("/api/tasks/{task}/design"), &edit);
+    let approved = orchard.tap(&format!("/api/tasks/{task}/approve"), &approval(&next));
+    let opened = reopen(&orchard, &approved, EVIDENCE);
+    let (path, fresh) = note(&opened, EVIDENCE, "Count the lights.");
+    orchard.tap(&path, &fresh);
+    let view = orchard.resume(&task, EVIDENCE);
+    let reviewer = phase(&view, EVIDENCE);
+    let read = || call(&place, reviewer, "get_brief", &json!({})).unwrap();
+    let brief = read();
+    let told = call(&place, reviewer, "take_messages", &json!({})).unwrap();
+    let reason = &told["messages"][0];
+    assert_eq!(reason["text"], "That was wrong. Look again.");
+    let id = text(&reason["id"]);
+    assert!(text(&brief["returned"]).contains(&format!("take_messages (message {id})")));
+    let saved = json!({ "note": "Read the reason.", "handled": [id] });
+    call(&place, reviewer, "save_progress", &saved).unwrap();
+    assert!(text(&read()["returned"]).contains(&format!("`takenUp` (message {id})")));
 }
 
 /// The next worker starts from other work then, so a note on the old result is not its order.

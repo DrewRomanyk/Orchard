@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use orchard_core::{
     AccountKind, Budget, Disposition, RoutePolicy, RunFor,
+    delivery::NOTE,
     document::{Edit, compare},
     handoff::{Asker, Blocked, Fenced, may_replace},
     lead::{LastRun, Skip},
@@ -29,7 +30,7 @@ use crate::{
     left_out::{LeftOut, Rest, left_out, rest},
     limits::{AfterLimitView, LimitChoiceView, choices, view, views},
     optional::{self, OffStep, OptionalView},
-    own_words::{Fate, note_fate, place},
+    own_words::{DECIDED, Fate, note_fate, place},
     pauses::{self, For, PauseView},
     plugins::steered,
     projects::{Agent, budget_named, kind_named},
@@ -511,8 +512,8 @@ pub struct PhaseView {
     /// The project's checks on that save.
     pub checks: Vec<CheckView>,
     pub evidence: Vec<EvidenceView>,
-    /// Why the phase needs another worker although it had a result, if the owner said so.
-    pub returned: Option<Returned>,
+    /// Why the owner returned the last result, with the delivery of that decision under this approval.
+    pub returned: Option<(Returned, i64)>,
     /// What the current or next worker has not handled. What somebody said comes before the
     /// results of checks, each oldest first.
     pub waiting: Vec<MessageView>,
@@ -625,8 +626,7 @@ pub struct MessageView {
     pub commit: String,
     /// The end of what that run printed, as long as no later run on that commit replaced it.
     pub output: String,
-    /// A note from before the current approval, or before earlier work was reopened, that a worker
-    /// already marked as handled.
+    /// A note from before the current approval, or handled before earlier work was reopened.
     pub outdated: bool,
     pub author: String,
     pub at: String,
@@ -2133,11 +2133,18 @@ const EVIDENCE: &str = "SELECT e.*, s.files, f.files IS s.files AND EXISTS (
     JOIN workers w ON w.space=s.space AND w.phase=s.phase AND w.generation=s.generation
     WHERE e.space=?1 AND f.task=?2 ORDER BY e.id";
 
+macro_rules! old_note {
+    () => {
+        "e.kind='note' AND (coalesce(d.generation<=p.redo_after,0) OR e.revision<>(SELECT max(b.number)
+        FROM publications b WHERE b.space=p.space AND b.task=p.task)) AS outdated"
+    };
+}
+
 /// A check's result says nothing once the same check ended again for this phase. What a check
 /// printed is left out if another command ran under its name since.
 const WAITING: &str = concat!("SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e.at, ", note_fate!(), ",
     coalesce(o.consequence,'') AS consequence, coalesce(k.output,'') AS output,
-    iif(e.kind='check_changed',e.revision,'') AS ran_on, 0 AS outdated
+    iif(e.kind='check_changed',e.revision,'') AS ran_on, ", old_note!(), "
     FROM deliveries d JOIN events e ON e.space=d.space AND e.seq=d.seq
     LEFT JOIN answers a ON a.space=d.space AND a.request=e.artifact AND a.kind=e.kind
     LEFT JOIN responses o ON o.space=a.space AND o.id=a.response
@@ -2171,8 +2178,9 @@ macro_rules! said {
             note_fate!(),
             ",
     coalesce(o.consequence,'') AS consequence, '' AS output, '' AS ran_on,
-    e.kind='note' AND (d.generation<=p.redo_after OR e.revision<>(SELECT max(b.number)
-        FROM publications b WHERE b.space=p.space AND b.task=p.task)) AS outdated
+    ",
+            old_note!(),
+            "
     FROM deliveries d JOIN events e ON e.space=d.space AND e.seq=d.seq
     JOIN phases p ON p.space=d.space AND p.id=d.phase
     LEFT JOIN requests q ON q.space=d.space AND q.id=e.artifact
@@ -2302,6 +2310,21 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             can_follow.push((id.clone(), row.try_get("publication")?));
         }
         let other_runs = may_start && row.try_get("other_runs")?;
+        let waiting = waiting.remove(&id).unwrap_or_default();
+        let taken_up = taken_up.remove(&id).unwrap_or_default();
+        // Each send-back or reopening writes its own note. A reopening can be under a
+        // newer approval than the accepted result, so it is the note's approval that counts.
+        let reason = waiting
+            .iter()
+            .chain(&taken_up)
+            .filter(|one| one.kind == NOTE && one.about == DECIDED)
+            .max_by_key(|one| one.id)
+            .filter(|one| !one.outdated);
+        let returned = match row.try_get("returned")? {
+            Some("sent_back") => Some(Returned::SentBack),
+            Some(_) => Some(Returned::Reopened),
+            None => None,
+        };
         Ok(PhaseView {
             purpose: row.try_get("purpose")?,
             proof: row.try_get("proof")?,
@@ -2328,13 +2351,9 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             },
             checks: checks.remove(&id).unwrap_or_default(),
             evidence: evidence.remove(&id).unwrap_or_default(),
-            returned: match row.try_get("returned")? {
-                Some("sent_back") => Some(Returned::SentBack),
-                Some(_) => Some(Returned::Reopened),
-                None => None,
-            },
-            waiting: waiting.remove(&id).unwrap_or_default(),
-            taken_up: taken_up.remove(&id).unwrap_or_default(),
+            returned: returned.zip(reason.map(|one| one.id)),
+            waiting,
+            taken_up,
             went_ahead: facts.went_ahead,
             joined: joined.remove(&id).and_then(|mut all| all.pop()),
             id,
