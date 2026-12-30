@@ -1364,3 +1364,24 @@ async fn a_task_that_is_taken_up_again_does_not_hear_its_own_words() -> Result<(
     assert_eq!(heard().await?, before);
     Ok(())
 }
+
+#[tokio::test]
+async fn fifty_newer_declines_leave_the_older_decision_on_the_artifact() -> Result<()> {
+    let post = Post::open().await?;
+    let store = &post.desk.store;
+    let worker = done(post.desk.start(&post.task, 0).await?).worker;
+    let id = done(post.taps(post.reading().await?, None).await?);
+    post.ends(&id, ActionState::Unsure).await?;
+    for _ in 0..50 {
+        let draft = post.wants(&worker).await?;
+        done(store.decline_action(tap(), &draft, 2).await?);
+    }
+    assert_eq!(store.open_actions("home").await?[0].id, id);
+    let page = store.artifact("home", &post.ids.artifact).await?.unwrap();
+    assert!(
+        page.actions.iter().any(|one| one.id == id),
+        "Home asks about {id} but the action is missing"
+    );
+    done(store.settle_action(tap(), &id, true, 3).await?);
+    Ok(())
+}
