@@ -168,6 +168,8 @@ export function AgentLine({ does, accounts, of, whyNot, phase, alone = false, sh
     chosen: accountId === was.id && (keepsUnknown || (goesOn!.model !== undefined && agent?.asks?.model === goesOn!.model)),
     onPick: () => pick({ accountId: was.id, ...(accountId === was.id && agent?.asks?.effort !== undefined && { asks: { effort: agent.asks.effort } }) }),
   };
+  // What costs money for each use stands before the tap everywhere.
+  const named = short && account !== undefined && isOnPlan(account);
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -175,7 +177,7 @@ export function AgentLine({ does, accounts, of, whyNot, phase, alone = false, sh
         <span className="font-semibold max-sm:order-1">{does}<span className="max-sm:hidden">:</span></span>
         <ModelPicker accounts={accounts} chosen={agent} onPick={pick} whyNot={whyNot} alone={alone} keeps={keepsUnknown} {...(same && { others: [same] })} {...(before.length > 0 && { before: { title: "Chosen before", agents: before } })} />
         {/* The model button names it itself where two accounts have the same tool, and for the stand-in. */}
-        {account && !(short && (account.kind === "stand_in" || accounts.some(({ id, kind }) => id !== account.id && kind === account.kind))) && <span className="text-sm text-muted-foreground max-sm:order-2">{short ? <Inert text={account.name} /> : <PaidBy account={account} />}</span>}
+        {account && !(named && (account.kind === "stand_in" || accounts.some(({ id, kind }) => id !== account.id && kind === account.kind))) && <span className="text-sm text-muted-foreground max-sm:order-2">{named ? <Inert text={account.name} /> : <PaidBy account={account} />}</span>}
       </div>
       {account && <NotListed account={account} asks={agent?.asks} alone={alone} />}
       {account && takes && <IfNew account={account} asks={takes.asks} goesOn={goesOn} />}

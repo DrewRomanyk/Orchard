@@ -113,12 +113,12 @@ export function AcceptBrief({ view, off, write, edit }: { view: TaskView; off: s
       {now.undoes.length > 0 && !(edit && later) && <p>This is another brief, so <Inert text={list(now.undoes.map(({ name }) => name))} /> {now.undoes.length === 1 ? "is" : "are"} done again.{task.designing?.versions.length ? ` ${nameOf(task, task.designing.versions.at(-1)!.revision)} of the design stays to read.` : ""}</p>}
       <Plan task={task} />
       {projectUnread && <Unread />}
-      <WholeWay workflow={task.workflow} steps={stepsAhead(task)} agent={agent && begins ? { account: agent, asks: takes?.asks } : undefined}>
+      <WholeWay workflow={task.workflow} steps={stepsAhead(task)} agent={agent && begins ? { account: agent, asks: takes?.asks } : undefined} runs={begins ? chosen.phaseIds.length + chosen.tries : undefined}>
         {begins && <HowOften tries={chosen.tries} set={itself.setTries} runs={chosen.phaseIds.length + chosen.tries} change={[]} />}
       </WholeWay>
       {begins && <AgentLine short alone does="Designs it" accounts={accounts} of={itself.agent} whyNot={(a) => whyNotItself(a)} />}
       {begins && <HeldBack task={task} held={isHeld(task, project)} chosen={chosen} />}
-      <p className="text-muted-foreground">{edit && later ? "Saving alone starts nothing. The design goes on with the brief that you sent." : "It only designs. You approve the design before anything is built."}</p>
+      <p className="text-muted-foreground">{edit && later ? "Saving alone starts nothing. An agent at work goes on with the brief that you sent. Whatever comes after that asks you first." : "It only designs. You approve the design before anything is built."}</p>
       {isUntouched && <p id="untouched" className="note"><Inert text={stillTemplate(isUntouched)} /></p>}
       <Decide about={<span>{edit ? "Your edit" : "Brief"} {edit && "of "}r{brief.number}</span>} next={begins && <Follows view={view} begins={steps[0]?.name} />} above={!(edit && later) && <Stops running={running} />}>
         {edit?.leave}

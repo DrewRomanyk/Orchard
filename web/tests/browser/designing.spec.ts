@@ -168,7 +168,7 @@ test("a brief that waits shows the whole choice before the tap, in a few words",
   orchard.mock.changed([task.id]);
   await orchard.open("tasks/t-guide");
   const send = page.getByRole("region", { name: "Send brief r1" });
-  await expect(send.locator("summary").first()).toHaveText(/^.+: Design \(Draft the design\), then Build · .*large/i);
+  await expect(send.locator("summary").first()).toHaveText(/^.+: Design \(Draft the design\), then Build · .*large.* · up to 4 runs$/i);
   await expect(send).not.toContainText(/plan|pays|by itself|accept/i);
   await expect(dock(page).getByRole("button", { name: "Send", exact: true })).toBeVisible();
   await audit(page);
@@ -176,6 +176,12 @@ test("a brief that waits shows the whole choice before the tap, in a few words",
   await expect(send.getByRole("list", { name: "Phases" })).toHaveText(/Draft the design reads only, changes no files, with .*large.*Build may change files, with .*large/i);
   await expect(send).toContainText("You approve the design before anything is built.");
   await audit(page);
+
+  // What costs money for each use is no small print.
+  const account = orchard.mock.world.accounts.find(({ id }) => id === "acc-codex")!;
+  Object.assign(account, { pays: "Your own key. About $3 for an hour.", byUse: { mark: "m", number: 1 } });
+  await page.reload();
+  await expect(send).toContainText("Your own key. About $3 for an hour.");
 });
 
 test("another brief is saved alone only if the owner says so, and then the page names nobody that it stops", async ({ page, orchard }) => {
@@ -194,7 +200,7 @@ test("another brief is saved alone only if the owner says so, and then the page 
   await dock(page).getByRole("button", { name: "Other ways" }).click();
   await tapRow(page.getByRole("menuitemradio", { name: "Save only" }));
   await expect(region).not.toContainText("stops work");
-  await expect(region).toContainText("Saving alone starts nothing. The design goes on with the brief that you sent.");
+  await expect(region).toContainText("Saving alone starts nothing. An agent at work goes on with the brief that you sent. Whatever comes after that asks you first.");
   await dock(page).getByRole("button", { name: "Save as a new revision" }).click();
   await expect.poll(() => orchard.sent().map(({ path }) => path)).toEqual(["/api/tasks/t-guide/design"]);
 });
