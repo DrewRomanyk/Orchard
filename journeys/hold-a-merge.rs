@@ -1737,12 +1737,23 @@ async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<
     let card = change.by_another_kind(OTHER).await?;
     change.at(&card, OTHER, unread.clone()).await?;
     change.at(&change.id, MOVED, unread.clone()).await?;
-    let own = std::mem::replace(&mut change.id, card);
+    let own = std::mem::replace(&mut change.id, card.clone());
     change
         .rests_as(Merging::Unreviewed, "a yes to another change, elsewhere")
         .await?;
     change.id = own;
-    change.at(&change.id, OTHER, unread).await?;
+    change.at(&change.id, OTHER, unread.clone()).await?;
+    // Then the other kind names the first pull request, which Orchard has not linked. So it stays with this one
+    // for now, and this one is none of the first change for that.
+    let not_there = format!(
+        "UPDATE sendings SET artifact=NULL WHERE id='s-1';
+        UPDATE artifacts SET link=NULL WHERE link='{ADDRESS}'"
+    );
+    change.sql(&not_there).await?;
+    change.at(&card, ADDRESS, unread).await?;
+    change
+        .rests_as(Merging::Unreviewed, "a yes to where the other kind is now")
+        .await?;
     // Its address says of which change it is, also before Orchard links what it sent.
     change
         .sql("UPDATE sendings SET artifact=NULL WHERE id='s-2'")

@@ -3367,13 +3367,15 @@ UNION SELECT t.space, t.task, b.id FROM linked_or_sent t
     JOIN artifacts a ON a.space = t.space AND a.id = t.artifact AND a.link IS NOT NULL
     JOIN artifacts b ON b.space = a.space AND lower(b.link) = lower(a.link);
 
--- Of which changes an artifact is the pull request, also under another kind. As long as Orchard has not
--- linked what it sent, the address says it, because somebody else can have linked that.
+-- Of which changes an artifact is the pull request, also under another kind. `same_as` knows it after one of
+-- them moved, and the address before anybody linked or read it again. Never one after the other: the address
+-- can lead to an entry that is still the same as another pull request.
 CREATE VIEW IF NOT EXISTS changes_of_artifacts AS
 SELECT s.space, s.task, s.line, b.id AS artifact FROM sendings s
-JOIN artifacts a ON a.space = s.space AND (a.id = s.artifact OR s.artifact IS NULL AND lower(a.link) =
-    lower('https://' || s.host || '/' || s.repository || '/pull/' || coalesce(s.number, s.onto)))
-JOIN artifacts b ON b.space = a.space AND (b.id = a.id OR b.same_as = a.same_as);
+LEFT JOIN artifacts a ON a.space = s.space AND a.id = s.artifact
+JOIN artifacts b ON b.space = s.space AND (b.id = a.id OR b.same_as = a.same_as
+    OR lower(b.link) = coalesce(lower(a.link),
+        lower('https://' || s.host || '/' || s.repository || '/pull/' || coalesce(s.number, s.onto))));
 
 -- The owner opened the work again, so their yes was to something else than what comes now. The pull
 -- request of another change of this task is still what they saw. Another task that has it says nothing
