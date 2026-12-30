@@ -120,7 +120,7 @@ A source with several copies of its data can answer with an older state after a 
 | The same time and the same version | It is the state now. **Nobody notices an older state here,** such as checks that passed before they were started again, if the source does not move its time with them. |
 | Never given | Each answer is the state now, and an old one is news like any other. It can end a wait. |
 
-**A refusal lasts an hour at most if nothing better comes.** Then the clock of the source went back or it lost its time, and Orchard takes the state as a first reading, which wakes nobody. A wait on it ends before that with “could not be read for an hour”. As long as something was [asked for here](#an-action-whose-outcome-comes-later) and nobody knows how it went, the last state stays for longer, because an old one never says that. The owner can say it instead.
+**A refusal lasts an hour at most if nothing better comes.** Then the clock of the source went back or it lost its time, and Orchard takes the state as a first reading, which wakes nobody. A wait on it ends before that with “could not be read for an hour”. As long as something was [asked for here](#an-action-whose-outcome-comes-later) and nobody knows how it went, the last state stays for longer, because an old one never says that. The owner can say it instead. If it failed and another try was still to come, there is none any more, and the news says so.
 
 **So give `changedAt` if a field is `perVersion` and the source has it.**
 

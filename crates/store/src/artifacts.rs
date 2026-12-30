@@ -618,6 +618,9 @@ async fn keep_reading(
     .bind(next.source_at)
     .execute(&mut *tx)
     .await?;
+    if older {
+        requests_outside::end_tries(tx, (space, id), now).await?;
+    }
     requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;
     settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let own = new_actions(tx, space, id, kind).await?;

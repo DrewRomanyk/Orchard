@@ -606,6 +606,22 @@ pub(crate) async fn read_on(
     Ok(())
 }
 
+/// A state is taken that may be from before, so it can have another version without a new one being there.
+/// Then no try that was still to come goes on by itself, and somebody has to hear of that.
+pub(crate) async fn end_tries(
+    tx: &mut SqliteConnection,
+    here: (&str, &str),
+    now: i64,
+) -> Result<()> {
+    for one in newest(tx, here.0, here.1, None).await? {
+        if one.next_at.is_some() {
+            stop(tx, here.0, &one.action, Stopped::LastTry).await?;
+            tell_failed(tx, here, &one, Stopped::LastTry, now).await?;
+        }
+    }
+    Ok(())
+}
+
 /// The same for a look that could not read the artifact. Then nobody can answer in time.
 pub(crate) async fn unread(
     tx: &mut SqliteConnection,

@@ -1283,6 +1283,40 @@ async fn an_older_answer_never_says_how_a_request_went() -> Result<()> {
     Ok(())
 }
 
+/// Another version is there only in the old state, so the count does not begin anew. The owner hears of it
+/// and decides.
+#[tokio::test]
+async fn a_try_that_an_older_state_ends_is_no_secret() -> Result<()> {
+    let world = World::by_itself().await?;
+    let says = |version, changed| {
+        world.version.set(version);
+        world.changed.set(Some(changed));
+    };
+    says(2, 20);
+    let id = world.asks(MERGE).await?.unwrap();
+    world.job("1", PartState::Failed, Some("timed_out")).await?;
+    assert!(world.request(&id).await?.next_at.is_some());
+    says(1, 10);
+    world.look().await?;
+    world.wait(59);
+    world.look().await?;
+    assert!(world.request(&id).await?.next_at.is_some());
+    assert_eq!(world.told().await?, []);
+    world.wait(1);
+    world.look().await?;
+    let request = world.request(&id).await?;
+    assert_eq!(
+        (request.next_at, request.stopped),
+        (None, Some(Stopped::LastTry))
+    );
+    assert_eq!(world.told().await?, [told(FAILED, Some("last_try"))]);
+    says(2, 20);
+    assert_eq!(world.holds(MERGE).await?, NotNow::Rule(No::NoMoreTries));
+    assert_eq!(world.needs_owner().await?, [&*id]);
+    assert_eq!(world.told().await?.len(), 1);
+    Ok(())
+}
+
 /// A job ran, and at the deadline nobody could tell what became of it.
 #[tokio::test]
 async fn the_last_known_run_stays_when_the_source_cannot_tell() -> Result<()> {
