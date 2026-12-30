@@ -624,18 +624,33 @@ impl Store {
         Ok(true)
     }
 
-    /// Those that ran when Orchard ended. From now on they are unsure.
+    /// An interrupted action is uncertain unless Orchard never let its program write.
     pub async fn cut_off_actions(&self, space: &str, says: &str, now: i64) -> Result<usize> {
-        let done = self.change(
-            sqlx::query(
-                "UPDATE artifact_actions SET state='unsure', says=?, ended_at=?
-                WHERE space=? AND state='running'",
-            )
-            .bind(says)
-            .bind(now)
-            .bind(space),
-        );
-        Ok(usize::try_from(done.await?.rows_affected()).unwrap_or(usize::MAX))
+        let mut tx = self.write().await?;
+        // Older Hosts filled decided_at even before dispatch. Those moves stay uncertain.
+        let never_sent = sqlx::query(
+            "UPDATE artifact_actions SET state='did_not', ended_at=?,
+                says='Orchard stopped before it allowed this move.'
+            WHERE space=? AND state='running' AND decided_at IS NULL
+            AND EXISTS (SELECT 1 FROM rollout_moves m
+                WHERE m.space=artifact_actions.space AND m.action=artifact_actions.id)",
+        )
+        .bind(now)
+        .bind(space)
+        .execute(&mut *tx)
+        .await?;
+        let unsure = sqlx::query(
+            "UPDATE artifact_actions SET state='unsure', says=?, ended_at=?
+            WHERE space=? AND state='running'",
+        )
+        .bind(says)
+        .bind(now)
+        .bind(space)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let count = never_sent.rows_affected() + unsure.rows_affected();
+        Ok(usize::try_from(count).unwrap_or(usize::MAX))
     }
 
     /// The owner found out whether an unsure one happened, or what became of a request without an
