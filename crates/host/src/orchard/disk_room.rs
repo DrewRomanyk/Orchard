@@ -611,7 +611,7 @@ fn with_age(name: &str, limit: room::Limit) -> room::Limit {
 impl places::Places {
     /// Every folder of git that is Orchard's own, by the names that it gives. The owner can have put
     /// others beside them.
-    fn copies(&self) -> Vec<PathBuf> {
+    pub(super) fn copies(&self) -> Vec<PathBuf> {
         let named = |folder: &str, is_own: fn(&str) -> bool| {
             let folder = self.private().join(folder);
             let entries = is_folder(&folder).then(|| fs::read_dir(folder));

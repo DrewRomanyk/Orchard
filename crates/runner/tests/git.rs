@@ -15,7 +15,7 @@ use common::{Desk, branch, fingerprint, git, phase, written_program::write_progr
 use orchard_runner::{
     Apart, Becomes, Chosen, Commit, Error, Found, Got, Known, Misplaced, Name, NotRead, OneCommit,
     Onto, Opened, Project, Reason, Repository, Request, Said, Sent, SignIn, Stood, Toolbox,
-    Upstream, author, begin_repository, park, read_file, remove, take_back_repository,
+    Upstream, author, begin_repository, park, read_file, remove, sweep_locks, take_back_repository,
 };
 
 /// How long GitHub gets to show what was sent, before nobody knows whether it is there. Tests of the whole
@@ -3006,6 +3006,53 @@ fn what_a_crash_left_in_the_copy_goes_at_the_next_start() {
     assert!(theirs.exists() && !dead.iter().any(|dead| dead.exists()));
     other.kill().unwrap();
     other.wait().unwrap();
+}
+
+/// Such a lock says that a git is at work, and nobody else takes it away.
+#[test]
+fn what_a_killed_git_held_is_let_go_and_nothing_else() {
+    let desk = Desk::new();
+    let bare = desk.root().join("private/project.git");
+    desk.write("b.txt", "not saved\n");
+    let (phase, run) = (Name::new("p4").unwrap(), 1);
+    let set_aside = || {
+        desk.project
+            .set_aside(&desk.folder, &desk.base, &phase, run)
+    };
+
+    let held = [
+        "refs/orchard/aside/p4/1.lock",
+        "config.lock",
+        "packed-refs.lock",
+        "shallow.lock",
+    ];
+    fs::create_dir_all(bare.join("refs/orchard/aside/p4")).unwrap();
+    for lock in held {
+        fs::write(bare.join(lock), "half").unwrap();
+    }
+    // Neither is what a git leaves. What is behind the link is not in this copy.
+    let other = desk.root().join("other");
+    fs::create_dir_all(bare.join("refs/orchard/folder.lock")).unwrap();
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("1.lock"), "").unwrap();
+    symlink(&other, bare.join("refs/orchard/linked")).unwrap();
+    symlink(other.join("1.lock"), bare.join("linked.lock")).unwrap();
+    let refs = git(&bare, &["for-each-ref"]);
+
+    assert!(set_aside().is_err() && Project::open(&bare).is_err());
+    assert_eq!(sweep_locks(&bare), held.len());
+    for stays in ["refs/orchard/folder.lock", "refs/orchard/linked/1.lock"] {
+        assert!(bare.join(stays).exists(), "{stays}");
+    }
+    assert!(bare.join("linked.lock").is_symlink());
+    assert_eq!(git(&bare, &["for-each-ref"]), refs);
+    Project::open(&bare).unwrap();
+    let kept = set_aside().unwrap().kept.unwrap();
+    assert_eq!(desk.text(&kept.commit, "b.txt"), "not saved\n");
+
+    fs::write(bare.join("config.lock"), "").unwrap();
+    symlink(&bare, desk.root().join("linked.git")).unwrap();
+    assert_eq!(sweep_locks(&desk.root().join("linked.git")), 0);
 }
 
 #[test]
