@@ -2,10 +2,6 @@
 //! Orchard never fills the owner's disk, and never ends work badly because there is no room. The real
 //! `orchard` program with real processes. Only the disk is played: a file says how much of it is free.
 #![cfg(unix)]
-#![cfg_attr(
-    on_a_mac_too,
-    doc = "Another sandbox for checks, and files are removed in another way"
-)]
 
 mod program;
 
@@ -733,7 +729,33 @@ fn a_check_waits_for_room_and_costs_no_attempt() {
     assert_eq!(check()["attempt"], 1);
 }
 
+/// Prepared downloads are copied into a check, so they need room too. A Mac copies none.
+#[cfg_attr(on_a_mac_too, doc = "A check copies no downloads there")]
+#[test]
+fn a_check_needs_room_for_the_downloads_that_it_copies() {
+    let world = World::new(PLENTY);
+    world
+        .place
+        .script("implement", &(world.until_go() + FINISH));
+    let (project, _, check) = with_check(&world);
+    let large = world.data("prepared").join(project).join("large");
+    fs::write(large, vec![1; 200_000_000]).unwrap();
+    until("the worker runs", || !all(&world.data("work")).is_empty());
+    world.free(LITTLE);
+    world.go();
+    let needs = if cfg!(target_os = "macos") {
+        "10.1 GB"
+    } else {
+        "10.3 GB"
+    };
+    let says = format!(
+        "The disk has 5 GB free, and this needs {needs}, so it runs by itself once there is room."
+    );
+    until("it says why", || check()["output"] == says);
+}
+
 /// What the disk did says nothing about the work. The second time the owner has to know.
+#[cfg_attr(on_a_mac_too, doc = "Its leash ends a check in another way")]
 #[test]
 fn a_check_that_the_disk_ended_runs_again_and_never_fails_for_that() {
     let world = World::new(PLENTY);
@@ -815,6 +837,7 @@ fn a_trial_that_is_stopped_before_it_begins_never_runs() {
     assert_eq!(trial()["output"], "You stopped it.");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Its leash ends a check in another way")]
 #[test]
 fn a_trial_waits_and_a_stop_ends_that_too() {
     let world = World::new(LITTLE);
@@ -979,6 +1002,7 @@ fn a_run_that_filled_the_disk_frees_it_by_itself() {
 }
 
 /// Its folder stays, because no save can hold the repository in it. What was built there does not.
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn a_kept_folder_has_nothing_that_was_only_built() {
     let world = World::new(PLENTY);
@@ -1094,6 +1118,7 @@ const ANSWERS: &str = "call take_messages {}\n\
     call reply_to_owner {\"answers\": 1, \"text\": \"Bells.\"}\n\
     call finish {\"note\": \"Said it\"}\nfinish\n";
 
+#[cfg_attr(on_a_mac_too, doc = "A check copies no downloads there")]
 #[test]
 fn what_only_makes_orchard_faster_goes_and_comes_back() {
     let mut world = World::new(PLENTY);
@@ -1512,6 +1537,7 @@ fn nothing_goes_that_is_in_use() {
 }
 
 /// Only what Orchard made there goes by itself. The rest can be the only copy, whatever its name looks like.
+#[cfg_attr(on_a_mac_too, doc = "Rights and links of what is removed")]
 #[test]
 fn what_the_owner_puts_into_orchards_own_folders_stays_and_is_named() {
     let mut world = World::new(PLENTY);
@@ -1613,6 +1639,7 @@ fn what_the_owner_puts_into_orchards_own_folders_stays_and_is_named() {
 }
 
 /// To name what is strange is only a word to the owner, so what goes wrong there stops nothing and names nothing.
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn a_log_that_nobody_can_look_up_is_not_taken_for_the_owners() {
     let mut world = World::new(PLENTY);
@@ -1697,6 +1724,7 @@ fn what_is_left_of_a_deleted_project_is_not_taken_for_the_owners() {
 }
 
 /// Leftovers have exact names, and only the data folder itself counts, whatever a link says.
+#[cfg_attr(on_a_mac_too, doc = "Rights and links of what is removed")]
 #[test]
 fn a_new_orchard_finishes_what_a_crash_left_and_follows_no_link() {
     let mut world = World::new(PLENTY);
