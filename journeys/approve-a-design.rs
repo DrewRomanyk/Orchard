@@ -537,9 +537,9 @@ async fn new_words_and_the_yes_to_them_are_one_step() -> Result<()> {
     };
     assert_eq!(taps(&work, "again", other).await?, no(Refusal::Conflict));
     assert_eq!(work.view().await?.revisions.len(), 4);
-    let started = work.starts(1).await?;
+    let started = work.starts(2).await?;
     assert_eq!((started.len(), started[0].generation), (1, 2));
-    assert_eq!(work.starts(1).await?, []);
+    assert_eq!(work.starts(2).await?, []);
     Ok(())
 }
 
