@@ -362,7 +362,7 @@ async fn a_pause_that_ends_gives_nothing_back() -> Result<()> {
     done(desk.store.choose_task(tap(), &task, shown).await?);
     assert_eq!(desk.starts(&task, 0).await?, Some(HELD));
     let shown = desk.sees(&task).await?;
-    done(desk.store.hold_task(tap(), &task, shown, &[]).await?);
+    done(desk.store.hold_task(tap(), &task, shown, &[], &[]).await?);
     let held = desk.store.starts_when_it_goes_on("home", &desk.project);
     assert_eq!(held.await?, [], "going on starts nothing");
     let go_on = desk.store.go_on(tap(), &desk.project, shown.number, &[]);
@@ -1159,7 +1159,20 @@ async fn allowing_an_account_names_nothing_that_a_person_starts() -> Result<()> 
     assert_eq!(store.starts_when_allowed("home", "codex").await?.len(), 1);
     let number = desk.keeps(desk.here(), Action::Start).await?;
     assert_eq!(store.starts_when_allowed("home", "codex").await?, []);
-    done(store.allow(tap(), "codex", Budget::NotSet, &[]).await?);
+    done(
+        store
+            .allow(
+                tap(),
+                "codex",
+                Budget::NotSet,
+                orchard_store::Allows {
+                    later: true,
+                    ..Default::default()
+                },
+                &|| 1,
+            )
+            .await?,
+    );
     assert_eq!(desk.free().await?, [""; 0]);
     assert_eq!(desk.starts(&task, 0).await?, Some(HELD));
     let shown = desk.then(number).await?;

@@ -2709,7 +2709,7 @@ impl NewsRests {
         let number = done(kept.await?);
         see(store, "home", &link.artifact, 1, &signed(1)).await?;
         let usable = BTreeSet::from(["letter".into()]);
-        let ended = store.end_waits("home", &usable, 60_000).await?;
+        let ended = store.end_waits("home", &usable, &|| 60_000).await?;
         assert_eq!(ended, [&*phase]);
         assert!(store.to_continue("home").await?[0].needs.is_some());
         Ok(Self {
@@ -2830,17 +2830,31 @@ async fn news_that_rested_is_named_also_if_its_account_may_spend_nothing() -> Re
         if away {
             rests.turn_goes_away(desk).await?;
         }
-        let allowed = async || store.continues_when_allowed("home", "codex").await;
-        assert_eq!(allowed().await?, [], "{how}");
+        let allowed = async || store.continues_when_allowed("home", "codex", &|| 1).await;
+        assert_eq!(allowed().await?.unwrap(), [], "{how}");
         assert_eq!(rests.setting_ends(desk, chosen).await?.len(), 1, "{how}");
-        let then = allowed().await?.len();
-        assert_eq!(then, usize::from(chosen && !away), "{how}");
-        done(store.allow(tap(), "codex", Budget::NotSet, &[]).await?);
+        let then = allowed().await?.unwrap();
+        assert_eq!(then.len(), usize::from(chosen && !away), "{how}");
+        let named: Vec<_> = then
+            .into_iter()
+            .map(|one| (one.phase, one.generation))
+            .collect();
+        let allows = orchard_store::Allows {
+            starts: &[],
+            goes_on: &named,
+            later: true,
+        };
+        done(
+            store
+                .allow(tap(), "codex", Budget::NotSet, allows, &|| 1)
+                .await?,
+        );
         if away {
             desk.accept(&rests.task, 0).await?;
         }
         let goes = store.to_continue("home").await?.len();
-        assert_eq!(goes, usize::from(chosen), "{how}");
+        // The later budget tap names nothing whose turn is away, so that agent asks again.
+        assert_eq!(goes, usize::from(chosen && !away), "{how}");
     }
     Ok(())
 }

@@ -2756,10 +2756,14 @@ async fn deleting_the_project_that_kept_a_flag_opens_it_for_nobody() -> Result<(
     done(menu.desk.store.archive_project(tap(), &other, seen).await?);
     assert_eq!(menu.later(DAY).await?, asks, "archived, it still counts");
     let one = menu.desk.store.archived_projects("home").await?.remove(0);
-    let gone =
-        menu.desk
-            .store
-            .delete_project(tap(), &other, one.pause, &one.name, one.only_here, &[]);
+    let gone = menu.desk.store.delete_project(
+        tap(),
+        &other,
+        one.pause,
+        &one.name,
+        one.only_here(&Default::default()),
+        Default::default(),
+    );
     done(gone.await?);
     menu.later(DAY).await?;
     assert_eq!(menu.wrote, [0.0; 0]);
