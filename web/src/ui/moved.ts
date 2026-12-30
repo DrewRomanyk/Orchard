@@ -4,7 +4,7 @@ import { TAKES } from "./takes.ts";
 import { useHost } from "./use.ts";
 
 /** How long a button that the page moved takes no tap, in milliseconds. A finger on its way arrives by then. */
-const SETTLES = 500;
+export const SETTLES = 500;
 /** Less than this, in pixels, puts no other button under a finger. */
 const NEAR = 8;
 
@@ -52,7 +52,7 @@ interface Was { stand?: Stand | undefined; means?: string | undefined; early?: b
  * What a finger, the mouse or a key went down on. `button` is there only if that was one that sends, and `beside` only if
  * it was nothing that takes a tap itself: then a browser can give the tap to one of these.
  */
-interface Press extends Was { on: EventTarget | null; nth?: number; x?: number; y?: number; button?: HTMLElement; beside?: Map<HTMLElement, Near> | undefined }
+interface Press extends Was { on: EventTarget | null; at: number; nth?: number; x?: number; y?: number; button?: HTMLElement; beside?: Map<HTMLElement, Near> | undefined }
 /** How far something is from the finger, and what lies on top there, a little within its edge and right at it. */
 interface Near extends Was { far: number; tops: (Element | null)[] }
 /** Farther from a finger than this, in pixels, no browser looks for something that takes its tap. Safari on a phone looks 7, and not 12. */
@@ -81,6 +81,8 @@ function around(x: number, y: number): Map<HTMLElement, Near> {
   }
   return near;
 }
+/** One whose start the page did not see. It was before everything that the page knows. */
+const unseen = (): Press => ({ on: null, at: -Infinity });
 /** What is down now, a finger or the mouse. Each by itself, because one can rest somewhere while another one taps. */
 const fingers = new Map<number, Press>();
 /**
@@ -103,8 +105,17 @@ let last: Press | undefined;
 let began: Press | undefined;
 /** The same for a click of a key. The browser makes that while it handles the key. */
 let key: Press | undefined;
-/** How long Enter counts, in milliseconds, if the page never hears that it went up. It clicks as it goes down. */
+/** What went up or clicked last. The click that a menu makes for its row, while the browser handles one of these, is this one's. Later ones have no press, such as those of software that taps by voice. */
+let going: Press | undefined;
+/** When the click began that is handled now, whichever it is. */
+let since: number | undefined;
+/** How long Enter counts, in milliseconds, if the page never hears that it went up. It clicks as it goes down. What `going` has counts as long. */
 const ENDS = 1000;
+
+const goesOn = (press: Press | undefined) => {
+  going = press;
+  setTimeout(() => { if (going === press) going = undefined; }, ENDS);
+};
 
 /** Enter clicks as it goes down, and the space bar as it goes up. That it went up, the page may never hear, for example if another window comes. */
 const clicks = (name: string, within?: number) => {
@@ -118,20 +129,22 @@ const clicks = (name: string, within?: number) => {
  */
 export function followPresses(host: Pick<Host, "subscribe">): void {
   for (const kind of ["click", "keydown", "input"]) addEventListener(kind, own, true);
-  addEventListener("pointerdown", ({ target, pointerId, clientX: x, clientY: y }) => {
+  addEventListener("pointerdown", ({ target, pointerId, timeStamp: at, clientX: x, clientY: y }) => {
     const on = target instanceof Element ? target : undefined;
-    fingers.set(pointerId, last = { on: target, nth: ++count, x, y, early: on && isResting(on), beside: on?.closest(TAKES) ? undefined : around(x, y) });
+    fingers.set(pointerId, last = { on: target, at, nth: ++count, x, y, early: on && isResting(on), beside: on?.closest(TAKES) ? undefined : around(x, y) });
   }, true);
   addEventListener("pointercancel", ({ pointerId }) => { fingers.delete(pointerId); }, true);
   addEventListener("pointerup", ({ pointerId, timeStamp, clientX: x, clientY: y }) => {
     // One that went down where the page could not see it, such as in a closed frame, meant nothing here.
-    lifted.push({ press: fingers.get(pointerId) ?? { on: null }, at: timeStamp, pointer: pointerId, nth: ++count, x, y });
+    const press = fingers.get(pointerId) ?? unseen();
+    goesOn(press);
+    lifted.push({ press, at: timeStamp, pointer: pointerId, nth: ++count, x, y });
     lifted = lifted.slice(-WAIT);
     fingers.delete(pointerId);
   }, true);
-  addEventListener("keydown", ({ target, key: name, repeat }) => {
+  addEventListener("keydown", ({ target, key: name, repeat, timeStamp: at }) => {
     last = undefined;
-    if (!repeat && (name === " " || name === "Enter")) keys.set(name, last = { on: target });
+    if (!repeat && (name === " " || name === "Enter")) keys.set(name, last = { on: target, at });
     clicks(name, ENDS);
   }, true);
   addEventListener("keyup", ({ key: name }) => {
@@ -140,6 +153,7 @@ export function followPresses(host: Pick<Host, "subscribe">): void {
   }, true);
   addEventListener("click", ({ detail, isTrusted, timeStamp, pointerId, clientX: x, clientY: y }) => {
     began = undefined;
+    since = (isTrusted ? key : key ?? going)?.at;
     if (detail === 0) return;
     const surely = lifted.findLast(({ at, pointer }) => at === timeStamp && pointer === pointerId);
     const named = !surely && pointerId !== MOUSE;
@@ -149,7 +163,7 @@ export function followPresses(host: Pick<Host, "subscribe">): void {
     const its = known ?? lifted.findLast(({ clicked }) => !clicked);
     // What went down after that and is still down can be meant as well, and then nobody knows.
     const unsure = !known && [...fingers.values()].some(({ nth }) => nth! > (its?.nth ?? 0));
-    began = down ?? (unsure ? { on: null } : its?.press);
+    began = down ?? (unsure ? unseen() : its?.press);
     // It can be the click of another one that went up. A tap beside a button needs to be sure, so only this one may have ended there.
     const waiting = lifted.filter(({ clicked }) => !clicked);
     if (began && !down && !known && waiting.length > 1) {
@@ -158,6 +172,8 @@ export function followPresses(host: Pick<Host, "subscribe">): void {
     }
     // One that the page makes itself leaves the browser's own to come.
     if (!isTrusted) return;
+    goesOn(began);
+    since = began?.at;
     if (down) return void fingers.delete(pointerId);
     // That one went up and nobody heard of it, or it goes up as one that nobody saw go down.
     if (!its) return fingers.clear();
@@ -365,3 +381,9 @@ export function missOf(el: HTMLElement, means?: string): Miss | undefined {
 
 /** For a button that is no answer by itself: whether the click began on it, or without any press. */
 export const beganOn = (el: Element): boolean => !began || began.on instanceof Node && el.contains(began.on);
+
+/**
+ * For what follows from a tap on any button: whether it began before this moment, by `performance.now()`. A tap without any press,
+ * such as one of a screen reader, has no time before it.
+ */
+export const beganBefore = (moment: number): boolean => since !== undefined && since < moment;

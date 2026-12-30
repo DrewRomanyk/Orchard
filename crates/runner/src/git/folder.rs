@@ -253,9 +253,7 @@ fn sweep_named(parent: &Path, start: &str, ends: &[&str]) {
             .to_str()
             .and_then(|file| file.strip_prefix(start))
             .and_then(|rest| ends.iter().find_map(|end| rest.strip_suffix(end)))
-            .and_then(|rest| rest.split_once('-'))
-            .filter(|(_, count)| count.parse::<u64>().is_ok())
-            .and_then(|(maker, _)| maker.parse().ok());
+            .and_then(super::maker_of);
         if maker.is_some_and(|maker| !crate::group::runs(maker)) {
             let _ = clear(&entry.path());
         }

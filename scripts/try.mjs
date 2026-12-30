@@ -12,7 +12,7 @@
 //
 // Start it in the background and go on. It waits for a place, starts the try, waits for its end and then says in a few lines what failed.
 // It ends with 0 if nothing failed, 1 if something did, 2 if it was asked for something wrong and 3 without a result, also if only one of
-// several names fits no test. At most four run at once for everybody, and none begins or goes on where a check needs the computer.
+// several names fits no test. Checks have first claim on the computers, even after a try begins.
 // docs/decisions/005-join.md has the reasons.
 //
 //   node scripts/try.mjs --waits    how many tries of this computer had to wait for checks, and how long
@@ -27,7 +27,7 @@ import { askerOf, patientOf } from "./github/asks.mjs";
 import { macBusy, placeFor, request } from "./github/whole.mjs";
 import { logOf, plain } from "./github/logs.mjs";
 import { outside } from "./lane.mjs";
-import { isGroup, LINUX, MACS, PLACES, SINGLES } from "./places.mjs";
+import { EACH, isGroup, LINUX, MACS, OF_A_CHECK, PLACES, SINGLES, slots } from "./places.mjs";
 import { TRUNK } from "./trunk.mjs";
 import { count, failedTests, last, whyFailed } from "./what-ran.mjs";
 
@@ -163,18 +163,18 @@ export function sayEnd(end, commit) {
   return { code: 0, text: `Nothing failed ${at}: ${all} tried${skipped > 0 ? `, ${skipped} skipped` : ""}. ${NO_CHECK}${left}` };
 }
 
-// Peak of a quick check on 2026-12-28.
-export const OF_A_CHECK = 11, MOST = SINGLES;
+export { OF_A_CHECK };
+export const MOST = SINGLES;
 /** GitHub gives at most five Macs at once for everybody, and they are among those places. One change uses all five. */
 export const MOST_MACS = MACS, OF_A_MACS_PART = MACS;
 /** After so many minutes GitHub cuts a try, as try.yml says. */
 export const LIMIT = 20;
 const isOf = name => run => run.path === `.github/workflows/${name}.yml` && run.status !== "completed";
 /** How many computers a check may still want. Which parts come after its build shows only once they are there. One without a build lists it as skipped. */
-export function wants(all) {
+export function wants(all, mergeGroup = false) {
   const jobs = all.filter(one => one.conclusion !== "skipped");
   const group = /^Group on Linux( again)? \/ /;
-  if (jobs.some(one => group.test(one.name) || one.name === "Review")) {
+  if (mergeGroup || jobs.some(one => group.test(one.name) || one.name === "Review")) {
     const count = jobs.filter(one => one.status !== "completed").length;
     const building = jobs.some(one => group.test(one.name) && one.name.endsWith(" / Build") && one.status !== "completed");
     return !building && jobs.some(one => /^Group on Linux( again)? \/ (rust|host)/.test(one.name)) ? count : Math.max(count, LINUX);
@@ -183,26 +183,44 @@ export function wants(all) {
   const isKnown = parts.some(one => /^(rust|host)/.test(one.name)) || !build && parts.length > 0;
   return isKnown ? jobs.filter(one => one.status !== "completed").length : OF_A_CHECK;
 }
-const placeOf = run => /in place ([1-4])$/.exec(run.display_title)?.[1];
+const placeOf = run => isOf("try")(run) && /in place (\d+)$/.exec(run.display_title)?.[1];
 const isPlaying = job => job.status === "in_progress";
-/** Whether a job of a check waits for a computer, longer than each one does at first. */
-const isShort = (checks, now) => checks.flat().some(job => job.status === "queued" && now - Date.parse(job.created_at) > 20_000);
-/** How many of the places Macs have or get next. More of their jobs wait for a Mac and take no other computer. The last job of each needs seconds. */
-export const ofMacs = runs => Math.min(MOST_MACS, OF_A_MACS_PART * runs.filter(isOf("mac")).length);
-/** Which place a new try may take, or why there is none. `checks` has the jobs of each check that runs, and `ofMain` how many computers a whole run of `main` has. */
+const isLinux = job => !job.labels?.some(label => label.startsWith("macos-"));
+const isCheck = run => isGroup(run) || isOf("github")(run);
+const waiting = (checks, now) => checks.flat().filter(job => job.status === "queued" && now - Date.parse(job.created_at) > 20_000).length;
+/** A group can start its Macs after review. They share the same five places with all other Mac jobs. */
+export const ofMacs = runs => runs.some(run => isGroup(run) || isOf("mac")(run) || isOf("whole")(run) && run.display_title?.includes(" with Mac in place ")) ? MOST_MACS : 0;
+/** Which place a new try may take, or why there is none. `checks` has the Linux jobs of each check in run order. */
 export function freePlace(runs, checks, ofMain = 0, now = Date.now()) {
-  if (isShort(checks, now)) return { by: "checks", isFull: true, why: "a job of a check waits for a computer" };
-  const tries = runs.filter(isOf("try")), taken = tries.map(placeOf), place = ["1", "2", "3", "4"].find(one => !taken.includes(one));
+  if (waiting(checks, now)) return { by: "checks", isFull: true, why: "a job of a check waits for a computer" };
+  const tries = runs.filter(isOf("try")), taken = tries.map(placeOf), place = slots(MOST).find(one => !taken.includes(one));
   if (tries.length >= MOST || !place) return { by: "tries", why: `all ${MOST} places for tries are taken` };
-  const macs = ofMacs(runs), need = checks.reduce((sum, jobs) => sum + wants(jobs), ofMain + macs);
-  return need + tries.length < PLACES ? { place } : { by: "checks", isFull: checks.flat().filter(isPlaying).length + ofMain + macs + tries.length >= PLACES, why: `${checks.length} check${checks.length === 1 ? "" : "s"}${ofMain > 0 ? ` and a whole run of ${TRUNK}` : ""}${macs > 0 ? ` and ${macs} Macs` : ""} may want ${need} of GitHub's ${PLACES} computers` };
+  const macs = ofMacs(runs), whole = runs.filter(isOf("whole")).length * EACH, open = runs.filter(run => isCheck(run) && run.event !== "push");
+  const need = checks.reduce((sum, jobs, at) => sum + wants(jobs, !!open[at] && isGroup(open[at])), ofMain + macs + whole);
+  if (need + tries.length < PLACES) return { place };
+  // A whole try's limit is not evidence that it has that many computers.
+  const isFull = checks.flat().filter(isPlaying).length + ofMain + (runs.some(isOf("mac")) ? MOST_MACS : 0) + tries.length >= PLACES;
+  return { by: "checks", isFull, why: `${checks.length} check${checks.length === 1 ? "" : "s"}${ofMain > 0 ? ` and a whole run of ${TRUNK}` : ""}${whole > 0 ? " and whole tries" : ""}${macs > 0 ? ` and ${macs} Macs` : ""} may want ${need} of GitHub's ${PLACES} computers` };
 }
-/** The youngest try, if it has to make room because a job of a check waits. After one that just went, that job needs a moment to take its place. */
-export function makesRoom(runs, checks, ofMain = 0, now = Date.now()) {
-  // One quick check leaves room for every try. A group can share the computers with whole tries.
-  if (!isShort(checks, now) || !runs.some(isGroup) && checks.length + (ofMain > 0 ? 1 : 0) < 2) return undefined;
-  if (runs.some(run => run.path === ".github/workflows/try.yml" && run.conclusion === "cancelled" && now - Date.parse(run.updated_at) < 60_000)) return undefined;
-  return runs.filter(isOf("try")).toSorted((a, b) => b.id - a.id)[0]?.id;
+/** Yield one batch, youngest singles first. Give GitHub a moment to reassign places already released, without holding up the rest. */
+export function makesRoom(runs, checks, ofMain = 0, now = Date.now(), occupied = () => EACH) {
+  if (!runs.some(isGroup) && checks.length + (ofMain > 0 ? 1 : 0) < 2) return [];
+  let short = waiting(checks, now);
+  if (!short) return [];
+  for (const run of runs) {
+    if (run.conclusion !== "cancelled" || !run.updated_at || now - Date.parse(run.updated_at) >= EVERY) continue;
+    if (run.path === ".github/workflows/try.yml") short--;
+    if (run.path === ".github/workflows/whole.yml") short -= EACH;
+  }
+  const youngest = name => runs.filter(isOf(name)).filter(isPlaying).sort((a, b) => b.id - a.id);
+  const chosen = youngest("try").slice(0, Math.max(0, short));
+  short -= chosen.length;
+  if (short <= 0) return chosen.map(run => run.id);
+  const [first, second] = youngest("whole");
+  if (first) chosen.push(first);
+  // The younger whole try might still be building. Ask only when its actual size decides whether both must go.
+  if (second && (short > EACH || occupied(first.id) < short)) chosen.push(second);
+  return chosen.map(run => run.id);
 }
 
 const root = fileURLToPath(new URL("../", import.meta.url)), cache = join(homedir(), ".cache/orchard/tries");
@@ -222,6 +240,8 @@ function hereAt() {
 const hub = () => asker ??= patientOf(askerOf(words => ask("gh", words), join(cache, "asked"), hereAt()), { every: EVERY, meanwhile: () => leaves?.stays() });
 const get = path => hub().answered(its => its.get(path));
 const A = "repos/{owner}/{repo}/actions", RUNS = `${A}/runs?per_page=100&exclude_pull_requests=true`;
+const jobsOf = id => `${A}/runs/${id}/jobs?per_page=100`;
+const toStop = (its, { runs, checks, ofMain }) => makesRoom(runs, checks, ofMain, Date.now(), id => its.get(jobsOf(id)).jobs.filter(isLinux).filter(isPlaying).length);
 /**
  * Who runs now, asked in one question of `answered`, and with `isWhole` the jobs of the checks too, which costs one more question for each.
  * `isTight` says whether somebody may have stopped a try to make room. A branch that is older than the rule about
@@ -229,15 +249,15 @@ const A = "repos/{owner}/{repo}/actions", RUNS = `${A}/runs?per_page=100&exclude
  */
 function look(its, isRunning, isWhole = true) {
   // Whoever wants a place or stops a try asks GitHub. For those that only wait for their end it is enough what one of them heard a moment ago.
-  const get = path => its.get(path, { maxAge: isRunning ? EVERY : 0 });
+  const get = (path, maxAge = EVERY) => its.get(path, { maxAge: isRunning ? maxAge : 0 });
   // The whole of `main` holds its own jobs back, so one that is "queued" lacks no computer. One that is "pending" waits for the run before it.
   const isMain = run => run.event === "push", isHeld = run => run.status === "pending";
-  const { workflow_runs: runs } = get(RUNS), open = runs.filter(run => isOf("github")(run) || isGroup(run));
+  const { workflow_runs: runs } = get(RUNS), open = runs.filter(isCheck);
   const ofChecks = open.filter(run => !(isMain(run) && isHeld(run))), group = open.some(isGroup);
   const all = !isWhole || isRunning && !group && ofChecks.length < 2 ? [] : ofChecks.map(run => {
-    const jobs = isHeld(run) ? [] : get(`${A}/runs/${run.id}/jobs?per_page=100`).jobs;
-    // Giving up Linux cannot free a Mac. Count the running Macs, too.
-    return { run, jobs: isGroup(run) ? jobs.filter(job => job.status !== "queued" || !job.labels?.some(label => label.startsWith("macos-"))) : jobs };
+    const jobs = isHeld(run) ? [] : get(jobsOf(run.id), 2 * EVERY).jobs;
+    // Giving up Linux cannot free a Mac. ofMacs reserves those places separately.
+    return { run, jobs: isGroup(run) ? jobs.filter(isLinux) : jobs };
   });
   return { runs, checks: all.filter(({ run }) => !isMain(run)).map(one => one.jobs), ofMain: all.filter(({ run }) => isMain(run)).flatMap(one => one.jobs).filter(isPlaying).length, isTight: group || open.length > 1 };
 }
@@ -276,23 +296,23 @@ export function sayWaits(notes) {
 }
 
 /** Only one of a computer asks GitHub for a place, because all of them share the same number of questions in an hour. */
-async function door() {
+async function door(file = DOOR) {
   for (;;) {
     try {
-      const at = openSync(DOOR, "wx");
+      const at = openSync(file, "wx");
       writeFileSync(at, String(process.pid));
       closeSync(at);
-      const isOurs = () => readOr(DOOR).split(" ")[0] === String(process.pid);
-      return Object.assign(() => { if (isOurs()) rmSync(DOOR, { force: true }); }, { stays: () => { if (isOurs()) utimesSync(DOOR, new Date(), new Date()); } });
+      const isOurs = () => readOr(file).split(" ")[0] === String(process.pid);
+      return Object.assign(() => { if (isOurs()) rmSync(file, { force: true }); }, { stays: () => { if (isOurs()) utimesSync(file, new Date(), new Date()); } });
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
     }
-    const [pid, by] = readOr(DOOR).split(" ");
+    const [pid, by] = readOr(file).split(" ");
     // Whoever asks writes there at each look. A number can belong to another program by now, or never have come.
-    if (Number(pid) > 0 && !isAlive(Number(pid)) || Date.now() - lastWritten(DOOR) > 5 * 60_000) rmSync(DOOR, { force: true });
+    if (Number(pid) > 0 && !isAlive(Number(pid)) || Date.now() - lastWritten(file) > 5 * 60_000) rmSync(file, { force: true });
     // Whoever stands behind one that waits for checks waits for them too.
     else if (["checks", "full"].includes(by)) putOff(by === "full");
-    await pause(3000);
+    await pause(file === DOOR ? 3000 : 200);
   }
 }
 const readOr = (file) => {
@@ -332,8 +352,9 @@ async function start(commit, what) {
       await hub().questions();
       // If GitHub refuses the order, others can have the place by the next time, so it looks again as well.
       const { place, why, by, isFull, id } = await hub().answered(async (its) => {
-        const { runs, checks, ofMain } = look(its, false), free = freePlace(perhaps ? runs.filter(run => placeOf(run) !== perhaps) : runs, checks, ofMain), inTheWay = makesRoom(runs, checks, ofMain);
-        if (inTheWay) await stop(inTheWay);
+        const seen = look(its, false), { runs, checks, ofMain } = seen;
+        const free = freePlace(perhaps ? runs.filter(run => placeOf(run) !== perhaps) : runs, checks, ofMain);
+        await Promise.all(toStop(its, seen).map(stop));
         if (!free.place) return free;
         const place = perhaps ?? free.place;
         let said;
@@ -363,32 +384,44 @@ async function start(commit, what) {
   }
 }
 
+/** Share a poll even when several scripts wake together. GitHub can still list a run as playing just after it accepted a cancellation. */
+export async function watch(its, id, withJobs, folder, cancel) {
+  const release = await door(join(folder, "watch")), last = join(folder, "stopped");
+  try {
+    const { runs, checks, ofMain, isTight } = look(its, true, withJobs);
+    const mine = runs.find(run => run.id === id) ?? its.get(`${A}/runs/${id}`);
+    const [at, ...ids] = readOr(last).split(" ").map(Number);
+    const pending = Date.now() - at < EVERY ? ids : [];
+    if (mine.status === "completed" || !makesRoom(runs, checks, ofMain).some(one => !pending.includes(one))) return { mine, isTight, stopped: [] };
+    const stopped = toStop(its, look(its, false)).filter(one => !pending.includes(one));
+    if (stopped.length) {
+      await Promise.all(stopped.map(cancel));
+      writeFileSync(last, [Date.now(), ...stopped].join(" "));
+    }
+    return { mine, isTight, stopped };
+  } finally {
+    release();
+  }
+}
+
 /**
  * Waits for its end. `undefined` if it lost its place: to a check, or to another try before it began. Whichever script sees first that
- * a check needs a computer stops the youngest try, because the own script of that one can be gone.
+ * a check needs computers makes room, because the scripts of the tries in its way can be gone.
  */
-async function wait(id) {
+async function wait(id, whole = false) {
   let wasTight = false, gaveWay = false;
   for (let at = 0; ; at++) {
     await hub().untilNext();
-    const { runs, checks, ofMain, isTight, mine } = await hub().answered((its) => {
-      const seen = look(its, true, at % 2 === 0);
-      return { ...seen, mine: seen.runs.find(run => run.id === id) ?? its.get(`${A}/runs/${id}`) };
-    });
+    const { isTight, mine, stopped } = await hub().answered(its => watch(its, id, at % 2 === 0, cache, stop));
+    gaveWay ||= stopped.includes(id);
     wasTight ||= isTight;
     if (mine.status === "completed") {
-      if (mine.conclusion !== "cancelled") return mine;
+      if (whole || mine.conclusion !== "cancelled") return mine;
       const { jobs: [job] } = await get(`${A}/runs/${id}/jobs`), hasBegun = job?.steps?.length > 0;
       // GitHub calls it cancelled too if it cut one at its limit, or somebody did by hand.
       if (hasBegun && !gaveWay && (!wasTight || Date.parse(job.completed_at) - Date.parse(job.started_at) > (LIMIT - 1) * 60_000)) return mine;
       if (hasBegun) note("made room");
       return started = undefined;
-    }
-    if (!makesRoom(runs, checks, ofMain)) continue;
-    const now = await hub().answered(its => look(its, false)), youngest = makesRoom(now.runs, now.checks, now.ofMain);
-    if (youngest) {
-      await stop(youngest);
-      gaveWay ||= youngest === id;
     }
   }
 }
@@ -419,10 +452,8 @@ async function whole(number, mac) {
   const url = A + "/runs/" + id;
   let run = await get(url);
   console.log(`Whole try of #${number} at ${head.slice(0, 7)}: ${run.html_url}. ${NO_CHECK}`);
-  while (run.status !== "completed") {
-    await hub().untilNext();
-    run = await get(url);
-  }
+  if (run.status !== "completed") run = await wait(id, true);
+  if (run.conclusion === "cancelled") return end(3, "NO RESULT. The whole try was cancelled. Ask again later.");
   const { jobs } = await get(url + "/jobs?per_page=100"), report = jobs.find(job => job.name === "Whole report");
   const log = report && report.conclusion !== "skipped" ? await hub().answered(() => logOf(words => ask("gh", words), report.id), true) : "";
   const record = log.split("\n").map(one => one.replace(/\r$/, "").replace(/^\S+Z /, "")).findLast(one => one.startsWith("WHOLE {") && one.endsWith("}"));

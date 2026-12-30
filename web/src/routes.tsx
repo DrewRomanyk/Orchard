@@ -1,5 +1,6 @@
-import { Activity, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { Activity, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Shell } from "./app.tsx";
+import { panelBox } from "./frame/PanelBody.tsx";
 import { Walk } from "./frame/Walk.tsx";
 import { PanelPage, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
 import { leadPanel, readLeadPanel } from "./screens/about.ts";
@@ -117,7 +118,7 @@ const partsOf = (at: string) => { const [, kind = "", of = ""] = /^([a-z-]+)\.(.
 /** Whether this names a panel. One that was kept can be from another version of the page. */
 const isPanel = (at: string): boolean => Object.hasOwn(PANELS, partsOf(at).kind);
 
-function panelIn(place: Place): Omit<Panel, "tabs"> | undefined {
+function panelIn(place: Place): Omit<Panel, "tabs" | "box"> | undefined {
   const { hash, query } = place;
   const at = query.get("panel");
   if (at === null || hash.length > LONGEST || !isPanel(at)) return undefined;
@@ -152,8 +153,9 @@ export function Pages() {
   const place = usePlace();
   const [beside, room] = [panelIn(place), useRoomForPanel()];
   const tabs = useOpenTabs(place, beside?.link, isPanel);
+  const [box] = useState(panelBox);
   // It has a tab also where the page shows it itself, for the row of tabs over whatever opens next.
-  const panel = beside && tabs && (room || !unfolds(place)) ? { ...beside, tabs } : undefined;
+  const panel = beside && tabs && (room || !unfolds(place)) ? { ...beside, tabs, box } : undefined;
   useLayoutEffect(() => showsItself((at) => !room && unfolds(at)), [room]);
   const [last, seen] = [useRef<{ page: string; instead: boolean }>(undefined), useRef<string>(undefined)];
   const instead = panel !== undefined && !room;
@@ -170,8 +172,9 @@ export function Pages() {
   useEffect(() => { if (!instead) seen.current = task; });
   // A task that was there stays behind it, unseen. What the owner decides there rests on what they read before they looked something up, and would
   // begin again with a new page. The panel stands first, so that whatever looks for the title finds the one that is seen.
+  // The frame hears of the room from here. Heard by itself it came first, and for a moment a panel that goes had the title of the page.
   return (
-    <Shell panel={panel}>
+    <Shell panel={panel} room={room}>
       {task !== undefined && <KeepsTask key={task} id={task} />}
       {instead && <PanelPage panel={panel} walk={<Walk brief />} />}
       {(!instead || task !== undefined && seen.current === task) && <Activity mode={instead ? "hidden" : "visible"}>{draw(place)}</Activity>}

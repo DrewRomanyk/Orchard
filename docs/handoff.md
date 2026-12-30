@@ -15,7 +15,7 @@ As of December 29, 2026, in the middle of version 6. For whoever goes on here ne
 
 | Part | State |
 |---|---|
-| A task from the design to an accepted branch | With real agents: Codex and Antigravity. Orchard opened and repaired pull requests of its own. |
+| A task from the design to an accepted branch | With real agents: Codex and Antigravity, and one small task with Claude Code. Orchard opened and repaired pull requests of its own. |
 | A failed check | Goes back to its builder by itself, three times at most, if the owner approved that with the design |
 | Who decides, initiatives, threads, reviews of a pull request of somebody else | Built, with their pages. A review is copied by hand, nothing is sent. |
 | [Artifacts](decisions/018-artifacts.md): pull requests, deployments, flags, tickets, Slack threads | Built. Jira and Slack were only tried against stand-ins. |
@@ -41,7 +41,7 @@ Agents reviewed and tested all of it, and an agent clicked through the older par
 
 ## Not proven
 
-- Claude Code through Orchard beyond [a few small tasks with Haiku on a Mac](https://github.com/Zulbi-Labs/Orchard/issues/228)
+- Claude Code at real work. In [five short runs with Haiku](https://github.com/Zulbi-Labs/Orchard/issues/228#issuecomment-8203722234) on a Mac it answered as a Lead, built a small task with a question in between, and tried its sandbox. In [a sixth](https://github.com/Zulbi-Labs/Orchard/issues/557#issuecomment-8226282678) it got the owner's words while it worked. Its steps after Implement never ran, and neither did a plan at its limit.
 - A built-in agent at real work on Linux, a real gateway, a real company proxy
 - An older Orchard with real data, brought to version 6
 

@@ -2281,14 +2281,22 @@ fn two_hosts_do_not_remove_each_others_copies() {
     let mut other = Command::new("/bin/sleep").arg("60").spawn().unwrap();
     let theirs = work.join(format!(".phase.{}-0.new", other.id()));
     let removed = work.join(".phase.99999999-0.old");
-    let strange = work.join(".phase.notes.new");
-    for path in [&theirs, &removed, &strange] {
+    let strange = [
+        "notes.new",
+        "099999999-0.old",
+        "+99999999-+3.new",
+        "99999999-00.old",
+    ]
+    .map(|end| work.join(format!(".phase.{end}")));
+    for path in [&theirs, &removed].into_iter().chain(&strange) {
         fs::create_dir(path).unwrap();
     }
     fs::remove_dir_all(&desk.folder).unwrap();
     desk.project.copy(&desk.base, &desk.folder).unwrap();
     assert!(theirs.exists(), "The other Host was still filling this");
-    assert!(strange.exists(), "Orchard did not make this");
+    for path in strange {
+        assert!(path.exists(), "Orchard did not make {}", path.display());
+    }
     assert!(!removed.exists());
     other.kill().unwrap();
     other.wait().unwrap();
