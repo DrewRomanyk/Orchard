@@ -8,6 +8,8 @@ import { expect, test, toApprove } from "./orchard.ts";
 const mine = (page: Page, text: string) => page.getByRole("group", { name: "You", exact: true }).filter({ hasText: text });
 const send = async (page: Page, text: string) => {
   await page.getByRole("textbox", { name: "Write back" }).fill(text);
+  // Only once its agent has begun does the page know that it takes no words while it works. Before that a tap is refused.
+  await expect(page.getByRole("button", { name: SEND })).toHaveText("Queue");
   await page.getByRole("button", { name: SEND }).click();
   await expect(mine(page, text)).toContainText("Waits in line");
 };
@@ -52,6 +54,7 @@ test("a note is not on its way any more once the worker has it, also while that 
   await page.getByRole("link", { name: /Thread$/ }).first().click();
   const main = page.getByRole("main");
   await page.getByRole("textbox", { name: "Tell the worker something" }).fill("Which command was the first?");
+  await expect(page.getByRole("button", { name: SEND })).toHaveText("Queue");
   await page.getByRole("button", { name: SEND }).click();
   await expect(mine(page, "Which command")).toContainText(/The agent got it at/);
   await expect(page.getByText("The first command was pwd.")).toBeVisible();
