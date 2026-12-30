@@ -21,7 +21,7 @@ use serde_json::{Map, Value as Json, json};
 use crate::{
     Invalid, ensure,
     kind::{
-        Acted, Ask, CREATE, Find, Follow, Kind, Line, MOST_ASKED, MOST_CHANGES, MOST_FOLLOWED,
+        Acted, Ask, CREATE, END, Find, Follow, Kind, Line, MOST_ASKED, MOST_CHANGES, MOST_FOLLOWED,
         Moment, Seen, ToLook, values_of,
     },
     outside::{Exchange, Outside},
@@ -84,6 +84,13 @@ enum Question {
     },
     Act(Action),
     DidIt(Action),
+    End {
+        #[allow(dead_code, reason = "only has to be there")]
+        artifact: At,
+        #[allow(dead_code, reason = "only has to be there")]
+        operation: String,
+        settings: Option<Json>,
+    },
     Create {
         place: String,
         #[allow(dead_code, reason = "only has to be there")]
@@ -320,6 +327,15 @@ impl Shown {
             let refused = "that `create` is refused for a place that is not there";
             need(self.refused.contains(CREATE), refused.into());
         }
+        if kind.ends.is_some() {
+            need(self.did.contains(END), "that `end` did it".into());
+            let refused = "that `end` is refused for an older version";
+            need(self.refused.contains(END), refused.into());
+            let did = "`did_it` for `end` after it happened";
+            need(self.did_it.contains(END), did.into());
+            let did_not = "`did_it` for `end` without a trace of it";
+            need(self.did_not.contains(END), did_not.into());
+        }
         for moment in &kind.moments {
             need(
                 self.moments.contains(moment),
@@ -520,7 +536,11 @@ impl<'a> Play<'a> {
             }
             Question::Act(act) | Question::DidIt(act) => {
                 self.has_settings(act.settings.as_ref())?;
-                let action = self.kind.action(&act.action);
+                // Only the question whether it happened names it as an action.
+                let ends = self.kind.ends.as_ref().map(|one| &one.action);
+                let ends = ends
+                    .filter(|one| matches!(question, Question::DidIt(_)) && one.name == act.action);
+                let action = self.kind.action(&act.action).or(ends);
                 let action = action.ok_or("ask has an action that kind.json does not have")?;
                 let can = !matches!(question, Question::DidIt(_)) || action.did_it;
                 ensure(can, || {
@@ -538,6 +558,10 @@ impl<'a> Play<'a> {
                     // By then it can be gone.
                     _ => Ok(()),
                 }
+            }
+            Question::End { settings, .. } => {
+                self.has_settings(settings.as_ref())?;
+                ensure(self.kind.ends.is_some(), || "kind.json has no ends".into())
             }
             Question::Create {
                 input, settings, ..
@@ -606,6 +630,13 @@ impl<'a> Play<'a> {
                     // Without proof an unsure one is the right answer.
                     Acted::DidNot(_) | Acted::Unsure(_) => shown.did_not.insert(name),
                     Acted::AccountChanged(_) | Acted::Refused(_) => false,
+                };
+            }
+            Question::End { .. } => {
+                match self.kind.acted_as(END, "act", lines).map_err(refused)? {
+                    Acted::Did { .. } => shown.did.insert(END.into()),
+                    Acted::Refused(_) => shown.refused.insert(END.into()),
+                    Acted::AccountChanged(_) | Acted::Unsure(_) | Acted::DidNot(_) => false,
                 };
             }
             Question::Create { place, .. } => {

@@ -459,6 +459,7 @@ impl Orchard {
             news: self.store.news_for_owner(SPACE).await?,
             actions: self.store.open_actions(SPACE).await?,
             rollouts: self.store.rollouts(SPACE).await?,
+            ends: self.ends_for_owner().await?,
             outside: self.titles_of_artifacts().await?,
             chosen: Vec::new(),
             by_lead: BTreeMap::new(),
@@ -938,6 +939,10 @@ impl OwnerDesk for Orchard {
 
     async fn move_rollout(&self, owner: &str, rollout: &str, new: MoveRollout) -> Reply<Task> {
         self.move_by_owner(owner, rollout, new).await
+    }
+
+    async fn end_flag(&self, owner: &str, rollout: &str, new: EndFlag) -> Reply<Task> {
+        self.end_by_owner(owner, rollout, new).await
     }
 
     async fn act(&self, owner: &str, artifact: &str, new: ActOnArtifact) -> Reply<ArtifactAction> {

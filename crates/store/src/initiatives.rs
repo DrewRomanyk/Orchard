@@ -712,7 +712,7 @@ fn on_for<'a>(known: &'a Known, task: &point::Task<'_>) -> Option<&'a str> {
     let words = known.heard.iter().map(|heard| &heard.view).filter(|word| {
         word.point == Point::FlagSome
             && word.flag == known.flag
-            && Some(&*word.result) == known.result()
+            && Some(&*word.result) == known.counted()
     });
     // Only the newest word of each counts, and of those the one that was read last.
     let newest = words.clone().filter(|word| {
@@ -731,7 +731,7 @@ fn last_read(known: &Known) -> i64 {
         let yes = words.filter(|word| {
             word.point == point
                 && word.reached
-                && Some(&*word.result) == known.result()
+                && Some(&*word.result) == known.counted()
                 && (point == Point::Merged || word.flag == known.flag)
         });
         let yes: Vec<_> = yes.collect();

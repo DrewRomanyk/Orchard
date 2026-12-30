@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "orchard/flag-file",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "title": "Local flagd flag",
   "icon": "flag",
   "description": "Read and edit one feature flag in a flagd file on this computer.",
@@ -125,6 +125,13 @@
       "canBeUndone": false
     }
   ],
+  "ends": {
+    "title": "Delete the flag",
+    "says": "Takes the flag and its rule out of the file. Shared rules stay, because another flag may use them.",
+    "changes": "The flag is no longer in the file. An app that still asks for it gets its own default.",
+    "protects": "Orchard checks that nobody changed this flag, or a shared rule that it uses, since you looked.",
+    "risk": "If another program saves at the same time, an edit may be lost before Orchard can detect it and keep a copy."
+  },
   "moments": ["task_done"],
   "reaches": [
     "Reads and saves the file you choose, following links when you add it. Creates temporary files in the same folder and may keep a copy if edits overlap. Nothing leaves this computer."

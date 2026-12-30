@@ -20,6 +20,7 @@ use crate::{
     artifact_actions::{ActionBy, ActionView, ActionWords, actions_of},
     artifact_links::{self, Link, LinkView, UNREADABLE},
     contained::{self, STILL_WANTED},
+    flag_ends,
     overrides::BY_ITSELF,
     requests_outside::{self, AskedNews, ComesLater, parts_json},
     values::{from_json, json},
@@ -411,6 +412,7 @@ impl Store {
                     false => vec![News::own(GONE)],
                 };
                 let reading = before.number + i64::from(!before.gone);
+                flag_ends::was_gone(&mut tx, (space, id)).await?;
                 sqlx::query(
                     "UPDATE artifacts SET why=?1, why_since=iif(gone=1,why_since,?2), gone=1,
                     not_before=NULL, reading=?3, changed_at=iif(gone=1,changed_at,?2)
@@ -553,6 +555,9 @@ async fn keep_reading(
         && row.try_get::<Option<String>, _>("contains")? == contains
         && before_this == place;
     let number = number + i64::from(!same);
+    if row.try_get::<&str, _>("fields")? != fields {
+        flag_ends::was_read(tx, (space, id), &fields).await?;
+    }
     sqlx::query(
         "UPDATE artifacts SET title=?1, link=?2, acts_as=?3, reading=?4, version=?5, fields=?6,
         known=?7, more=?8, data=?9, digest=?10, read_at=?11, not_before=NULL, gone=0, why=NULL,

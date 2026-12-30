@@ -17,6 +17,7 @@ mod drafts;
 mod drops;
 mod events;
 mod favorites;
+mod flag_ends;
 mod home;
 mod host;
 mod identities;
@@ -92,6 +93,9 @@ pub use drafts::{
 };
 pub use drops::{Dropping, TakingUp};
 pub use favorites::Favorite;
+pub use flag_ends::{
+    DeleteNow, EndLooked, EndPlace, EndTap, EndView, FlagOver, NewDelete, ReadsIn, TriedToDelete,
+};
 pub use home::{Ranks, Step};
 pub use host::{
     Begun, Call, FeedbackView, Given, Handling, MOST_FEEDBACK, Made, NextCheck, Owed, Reported,
@@ -222,7 +226,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 73; // rules rest
+pub const VERSION: i64 = 74; // end-of-a-flag
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -731,6 +735,18 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "undone_after",
             "INTEGER CHECK (undone_after >= generation)",
         ),
+        // Nobody looks at one again that ended, so what counted for it goes on counting.
+        (
+            "rollouts",
+            "as_agreed",
+            "INTEGER NOT NULL DEFAULT 1 CHECK (as_agreed IN (0, 1))",
+        ),
+        (
+            "flag_ends",
+            "readings",
+            "TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(readings))",
+        ),
+        ("flag_ends", "noes", "INTEGER NOT NULL DEFAULT 0"),
     ];
     // Read each table once under the same write lock as the changes. Even data with today's
     // version can lack individual columns.
@@ -835,10 +851,17 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             tx.execute(&*format!("DROP VIEW {view}")).await?;
         }
     }
+    // Asked by the table and not by the version, so the number of this change can be any.
+    let knows_ends =
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='flag_ends')";
+    let knows_ends: bool = sqlx::query_scalar(knows_ends).fetch_one(&mut *tx).await?;
     // Also for this version. One from before there were numbers can have used the data since.
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
+    if !knows_ends {
+        flag_ends::from_before(&mut tx).await?;
+    }
     identities::fill(&mut tx).await?;
     if never_said_where_undone {
         // Of several times only the last one is known. The oldest data had no phases before the schema.

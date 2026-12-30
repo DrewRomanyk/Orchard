@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use orchard_core::{
     artifact::{ByShare, Contains, Measured, Value, Values},
+    flag_end,
     point::{Point, Reading, Source},
     rollout::{
         Ask, At, Crossed, Ended, Hold, Live, Next, Now, Off, Schedule, Tried, Why, is, may_be_open,
@@ -21,11 +22,11 @@ use crate::{
     artifacts::{OfKind, values, values_json},
     board::Board,
     commands::{Refusal, Tap, Tapped, Touches},
-    contained,
+    contained, flag_ends,
     tasks::project_of,
     values::{from_json, json, new_id},
     waits::{By, NewWait, Plan, set},
-    words::Report,
+    words::{self, Report},
 };
 
 const MOST_MOVES: i64 = 30;
@@ -655,9 +656,10 @@ pub(crate) async fn begin(
         let id = new_id(tx, "o").await?;
         sqlx::query(
             "INSERT INTO rollouts(space,id,task,publication,newest,artifact,place,numbers,schedule,
-                says,digest,set_by,set_at,seen,share,since,read_to,asked_at,is_off,off_by_owner,paused)
+                says,digest,set_by,set_at,seen,share,since,read_to,asked_at,is_off,off_by_owner,paused,
+                as_agreed)
             SELECT ?1,?2,?3,?4,max(number),?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,
-                iif(?20,0,NULL) FROM revisions WHERE space=?1 AND task=?3",
+                iif(?20,0,NULL),0 FROM revisions WHERE space=?1 AND task=?3",
         )
         .bind(space)
         .bind(&id)
@@ -684,6 +686,7 @@ pub(crate) async fn begin(
         if let Some(before) = before.filter(|before| before.tried.is_some()) {
             take_over(tx, space, &before.rollout, &id).await?;
         }
+        flag_ends::begin(tx, space, (task, one.flag), &id, &schedule.clean_up).await?;
     }
     if let Some(first) = rights.first() {
         name_flag(tx, space, task, first.name).await?;
@@ -735,7 +738,7 @@ async fn name_flag(
     Ok(())
 }
 
-async fn are_linked(
+pub(crate) async fn are_linked(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
@@ -833,10 +836,12 @@ pub(crate) async fn end(
     Ok(())
 }
 
-/// Whether Orchard moves this one, so that no rule and no agent does.
+/// Whether Orchard moves this one, or waits for its end, so that no rule and no agent changes it.
 pub(crate) async fn is_moved(tx: &mut SqliteConnection, space: &str, flag: &str) -> Result<bool> {
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM rollouts WHERE space=? AND artifact=? AND ended IS NULL)",
+        "SELECT EXISTS (SELECT 1 FROM rollouts r WHERE r.space=? AND r.artifact=? AND (r.ended IS NULL
+            OR r.ended='done' AND EXISTS (SELECT 1 FROM flag_ends e WHERE e.space=r.space
+                AND e.rollout=r.id AND e.over IS NULL)))",
     )
     .bind(space)
     .bind(flag)
@@ -845,7 +850,7 @@ pub(crate) async fn is_moved(tx: &mut SqliteConnection, space: &str, flag: &str)
 }
 
 /// How the change of a task got into its repository.
-enum Merged {
+pub(crate) enum Merged {
     /// As this commit.
     As(String),
     /// On a way that Orchard did not see, so nobody can ask a place about its commit. This is its result.
@@ -854,7 +859,11 @@ enum Merged {
 
 /// Only a merge of work that is still accepted counts. If the owner reopened it, such as for a design that
 /// brings the flag, the change is still to be made.
-async fn merged(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Option<Merged>> {
+pub(crate) async fn merged(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<Option<Merged>> {
     let commit: Option<String> = sqlx::query_scalar(
         "SELECT merged_as FROM sendings s WHERE space=? AND task=? AND merged_as IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM results r WHERE r.space=s.space AND r.id=s.result
@@ -869,10 +878,15 @@ async fn merged(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Op
         return Ok(Some(Merged::As(commit)));
     }
     let board = Board::read(tx, space).await?;
-    let words = board.words();
-    let task = board.look(&words).find(task);
-    let task = task.filter(|task| task.reads(Point::Merged) == Reading::Reached);
-    Ok(task.map(|task| Merged::Elsewhere(task.result.unwrap_or_default().to_owned())))
+    let Some(known) = board.find(task) else {
+        return Ok(None);
+    };
+    // The work that it has now, also if that takes a flag out and its points are about the one before.
+    let words = known.words();
+    let task = known.task(&words);
+    let is_merged = task.reads(Point::Merged) == Reading::Reached;
+    let result = task.result.filter(|_| is_merged);
+    Ok(result.map(|result| Merged::Elsewhere(result.to_owned())))
 }
 
 /// The change of the task that has to run, and whether it does.
@@ -1120,6 +1134,60 @@ async fn there(
     }))
 }
 
+/// Who gets the flags of the task of this one, for whoever waits for that. It counts as long as
+/// Orchard watches them. Who has something else than the design says does not have it, and nobody knows then
+/// who does. Of a flag that no code asks for any more everyone has the new way, also if
+/// somebody turned it off at its source since.
+pub(crate) async fn report_flags(
+    tx: &mut SqliteConnection,
+    space: &str,
+    rollout: &str,
+) -> Result<()> {
+    let Some(of) = row(tx, space, rollout).await? else {
+        return Ok(());
+    };
+    let (task, project): (String, String) = (of.try_get("task")?, of.try_get("project")?);
+    let all: Vec<(Option<f64>, bool)> = sqlx::query_as(
+        "SELECT iif(e.is_out IS 1,100.0,iif(r.as_agreed OR r.seen<=0,r.seen,NULL)), r.ended IS NULL OR r.ended='done' FROM rollouts r
+        LEFT JOIN flag_ends e ON e.space=r.space AND e.rollout=r.id
+        WHERE r.space=?1 AND r.task=?2 AND r.publication=(SELECT max(publication) FROM rollouts
+            WHERE space=?1 AND task=?2)",
+    )
+    .bind(space)
+    .bind(&task)
+    .fetch_all(&mut *tx)
+    .await?;
+    let board = Board::read(tx, space).await?;
+    let known = board.find(&task).ok_or(Error::RowNotFound)?;
+    let (flag, result) = (known.flag.clone(), known.counted().map(str::to_owned));
+    let source = Source::Connector(CONNECTOR);
+    let seen = all.iter().map(|(seen, watched)| seen.filter(|_| *watched));
+    let Some(seen) = seen.collect::<Option<Vec<_>>>() else {
+        return words::cannot_read(tx, space, source, (&project, Some(&task))).await;
+    };
+    let least = seen.into_iter().fold(100.0, f64::min);
+    let (Some(flag), Some(result)) = (flag, result) else {
+        return Ok(());
+    };
+    let on_for = percent(least);
+    let says = Report {
+        space,
+        task: &task,
+        source,
+        result: &result,
+        flag: Some(&flag),
+        points: &[
+            (Point::FlagSome, least > 0.0),
+            (Point::FlagEveryone, is(least, 100.0)),
+        ],
+        on_for: Some(&on_for),
+        proof: rollout,
+        first: false,
+    };
+    words::report(tx, says).await?;
+    Ok(())
+}
+
 impl Store {
     /// Whether the change that a flag of this task waits for is merged.
     pub async fn is_merged(&self, space: &str, task: &str) -> Result<bool> {
@@ -1132,53 +1200,11 @@ impl Store {
         Ok(all.into_iter().next())
     }
 
-    /// Who gets the flags of the task of this one, for whoever waits for that. It counts as long as
-    /// Orchard watches them.
+    /// See the function of the same name.
     pub async fn report_flags(&self, space: &str, rollout: &str) -> Result<()> {
-        let mut tx = self.0.begin().await?;
-        let Some(of) = row(&mut tx, space, rollout).await? else {
-            return Ok(());
-        };
-        let (task, project): (String, String) = (of.try_get("task")?, of.try_get("project")?);
-        let all: Vec<(Option<f64>, bool)> = sqlx::query_as(
-            "SELECT seen, ended IS NULL OR ended='done' FROM rollouts
-            WHERE space=?1 AND task=?2 AND publication=(SELECT max(publication) FROM rollouts
-                WHERE space=?1 AND task=?2)",
-        )
-        .bind(space)
-        .bind(&task)
-        .fetch_all(&mut *tx)
-        .await?;
-        let board = Board::read(&mut tx, space).await?;
-        let known = board.find(&task).ok_or(Error::RowNotFound)?;
-        let (flag, result) = (known.flag.clone(), known.result().map(str::to_owned));
-        drop(tx);
-        let source = Source::Connector(CONNECTOR);
-        let seen = all.iter().map(|(seen, watched)| seen.filter(|_| *watched));
-        let Some(seen) = seen.collect::<Option<Vec<_>>>() else {
-            return self.cannot_read(space, source, &project, Some(&task)).await;
-        };
-        let least = seen.into_iter().fold(100.0, f64::min);
-        let (Some(flag), Some(result)) = (flag, result) else {
-            return Ok(());
-        };
-        let on_for = percent(least);
-        self.report(Report {
-            space,
-            task: &task,
-            source,
-            result: &result,
-            flag: Some(&flag),
-            points: &[
-                (Point::FlagSome, least > 0.0),
-                (Point::FlagEveryone, is(least, 100.0)),
-            ],
-            on_for: Some(&on_for),
-            proof: rollout,
-            first: false,
-        })
-        .await?;
-        Ok(())
+        let mut tx = self.write().await?;
+        self::report_flags(&mut tx, space, rollout).await?;
+        tx.commit().await
     }
 
     /// What another yes for a flag of this task rests on.
@@ -1221,22 +1247,31 @@ impl Store {
         let Some(there) = there(&mut tx, space, flag, (look, way)).await? else {
             return Ok(false);
         };
-        let saw = sqlx::query(
-            "UPDATE rollouts SET seen=?3 WHERE space=?1 AND id=?2 AND ended IS NULL AND seen IS NOT ?3",
-        )
-        .bind(space)
-        .bind(rollout)
-        .bind(there.share)
-        .execute(&mut *tx)
-        .await?;
+        if row.try_get::<Option<&str>, _>("ended")?.is_some() {
+            return Ok(false);
+        }
+        sqlx::query("UPDATE rollouts SET seen=?3, as_agreed=?4 WHERE space=?1 AND id=?2")
+            .bind(space)
+            .bind(rollout)
+            .bind(there.share)
+            .bind(there.as_agreed)
+            .execute(&mut *tx)
+            .await?;
+        let is_other = row.try_get::<Option<f64>, _>("seen")? != there.share;
+        if is_other || row.try_get::<bool, _>("as_agreed")? != there.as_agreed {
+            // In the same step, or whoever waits for the flag could still begin.
+            report_flags(&mut tx, space, rollout).await?;
+        }
         tx.commit().await?;
-        Ok(saw.rows_affected() > 0)
+        Ok(is_other)
     }
 
-    /// Those of the newest approval that has one, also if they ended.
+    /// Those of the newest approval that has one, also if they ended, and each whose flag still has to
+    /// go.
     pub async fn rollouts_of(&self, space: &str, task: &str) -> Result<Vec<RolloutView>> {
-        let which = "r.task=?2 AND r.publication=(SELECT max(publication) FROM rollouts
-            WHERE space=?1 AND task=?2)";
+        let which = "r.task=?2 AND (r.publication=(SELECT max(publication) FROM rollouts
+            WHERE space=?1 AND task=?2) OR r.ended='done' AND EXISTS (SELECT 1 FROM flag_ends e
+                WHERE e.space=r.space AND e.rollout=r.id AND e.over IS NULL))";
         self.rollouts_where(space, which, Some(task)).await
     }
 
@@ -1327,7 +1362,7 @@ impl Store {
         sqlx::query(
             "UPDATE rollouts SET share=?3, since=?4, read_to=?5, is_off=?6, next=?7, asked_at=?8,
             stands=?9, stands_since=?10, measured=?11, turn=turn+1, ended=?12,
-            ended_at=iif(?12 IS NULL,NULL,?8), seen=?13 WHERE space=?1 AND id=?2",
+            ended_at=iif(?12 IS NULL,NULL,?8), seen=?13, as_agreed=?14 WHERE space=?1 AND id=?2",
         )
         .bind(space)
         .bind(looked.rollout)
@@ -1342,8 +1377,19 @@ impl Store {
         .bind(measured_json(looked.measured.unwrap_or_default()))
         .bind(done)
         .bind(there.share)
+        .bind(there.as_agreed)
         .execute(&mut *tx)
         .await?;
+        let seen = match there.share {
+            None if there.as_agreed => flag_end::Flag::Unknown,
+            share => flag_end::Flag::There {
+                share,
+                as_agreed: there.as_agreed,
+            },
+        };
+        let over = done.map(|_| at.since);
+        let rollout = (space, looked.rollout);
+        flag_ends::was_seen(&mut tx, rollout, (looked.way, seen), over, now).await?;
         let moved = match &said {
             Next::Up(to) => {
                 begin_move(&mut tx, &row, &looked, &there, (at, *to, &said), now).await?

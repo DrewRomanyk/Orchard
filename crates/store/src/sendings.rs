@@ -1119,7 +1119,8 @@ impl Store {
     }
 
     /// The opened ones of a project that can still change, or whose merge nobody can find yet, each
-    /// with its task. What became of a dropped task or of one that counts as merged changes nothing.
+    /// with its task. What became of a dropped task or of one that counts as merged changes nothing, unless a
+    /// flag waits for the commit.
     pub async fn open_sendings(
         &self,
         space: &str,
@@ -1142,12 +1143,25 @@ impl Store {
         }
         let board = Board::read(&mut tx, space).await?;
         let words = board.words();
-        let look = board.look(&words);
+        // Git showed the merge of what takes a flag out, and no place can be asked before its commit is
+        // known.
+        let without_commit: Vec<String> = sqlx::query_scalar(
+            "SELECT r.task FROM flag_ends e JOIN rollouts r ON r.space=e.space AND r.id=e.rollout
+            WHERE e.space=? AND e.merged='' AND e.over IS NULL",
+        )
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
         for task in tasks {
             let over = |known: point::Task<'_>| {
-                known.dropped || known.reads(Point::Merged) == Reading::Reached
+                known.dropped
+                    || known.reads(Point::Merged) == Reading::Reached
+                        && !without_commit.contains(&task)
             };
-            if !look.find(&task).is_some_and(over) {
+            // About the work of now. That can be the change that takes a flag out, long after the first one
+            // was merged.
+            let known = board.find(&task).zip(words.get(&*task));
+            if !known.is_some_and(|(known, words)| over(known.task(words))) {
                 let one = sending(&mut tx, space, &task).await?;
                 all.extend(one.map(|one| (task, one)));
             }

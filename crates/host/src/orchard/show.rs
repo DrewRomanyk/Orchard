@@ -29,8 +29,8 @@ use orchard_packs as packs;
 use orchard_store::{self as store, NextAfterLimit};
 
 use super::{
-    Reply, asks, attached::quoted, brief, checks::Now, limits, merges::StartsWithout, newer,
-    optional, rollouts, runs::OutOfSight, upstream::Asked,
+    Reply, asks, attached::quoted, brief, checks::Now, flag_ends::EndAsks, limits,
+    merges::StartsWithout, newer, optional, rollouts, runs::OutOfSight, upstream::Asked,
 };
 use crate::{
     desk::{HandedThread, TalkLine},
@@ -79,6 +79,8 @@ pub struct Around {
     pub actions: Vec<store::ActionView>,
     /// The flags that Orchard moves.
     pub rollouts: Vec<store::RolloutView>,
+    /// Those that everyone has and that still have to go.
+    pub ends: Vec<EndAsks>,
     /// The title of each artifact, by ID.
     pub outside: BTreeMap<String, String>,
     /// What a phase would start without, by phase.
@@ -650,6 +652,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         artifacts: vec![],
         rollouts: vec![],
         rollout_plans: None,
+        takes_out: vec![],
         phase_details: (0..view.phases.len())
             .map(|position| phase(view, position, snapshot.as_ref().ok(), around))
             .collect(),
@@ -2628,6 +2631,19 @@ fn flag_asks(task: &store::TaskSummary, one: &store::RolloutView, detail: String
     }
 }
 
+fn flag_ends(task: &store::TaskSummary, one: &EndAsks) -> InboxItem {
+    let title = &one.rollout.flag_title;
+    let ended = one.rollout.ended.as_ref();
+    InboxItem {
+        title: match *title == task.title {
+            true => "The end of its flag waits for you".into(),
+            false => format!("The end of the flag {title} waits for you"),
+        },
+        at: moment(ended.map_or(one.rollout.set_at, |(.., at)| *at)),
+        ..flag_asks(task, &one.rollout, one.detail.clone())
+    }
+}
+
 fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around) -> Vec<InboxItem> {
     let approved = task.publication.as_ref().map(|p| p.revision);
     let mut items = Vec::new();
@@ -2653,7 +2669,9 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
     for position in 0..task.phases.len() {
         items.extend(phase_item(task, position, all, around));
     }
-    let moves = rollouts::own_actions(&around.rollouts);
+    let mut moves = rollouts::own_actions(&around.rollouts);
+    let ends = around.ends.iter().filter(|one| one.rollout.task == task.id);
+    moves.extend(ends.clone().filter_map(|one| one.own_action.as_deref()));
     let mine = |one: &&store::ActionView| {
         one.for_task.as_ref() == Some(&task.id) && !moves.contains(&*one.id)
     };
@@ -2709,6 +2727,7 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
             rollouts::asks_owner(one, &around.outside).map(|detail| flag_asks(task, one, detail)),
         );
     }
+    items.extend(ends.filter(|one| one.asks).map(|one| flag_ends(task, one)));
     for news in around.news.iter().filter(|news| news.task == task.id) {
         let Some((many, since)) = asks_for(news, task.plan.stage) else {
             continue;

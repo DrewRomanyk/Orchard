@@ -97,6 +97,7 @@
     "rollouts": [],
     "shortName": "RGW-14",
     "stage": "open",
+    "takesOut": [],
     "title": "Quiet hours",
     "updatedAt": "2026-12-21T22:20:00Z",
     "waitedForBy": [
@@ -1107,6 +1108,43 @@
           "leave"
         ],
         "cleanUp": "14 days after everyone has it",
+        "end": {
+          "asks": true,
+          "at": "2026-12-21T22:20:00Z",
+          "can": [
+            "take_out",
+            "keep",
+            "is_live",
+            "delete"
+          ],
+          "delete": {
+            "changes": "The flag is no longer in the file.",
+            "protects": "Other flags stay.",
+            "risk": "An edit of another program may be lost.",
+            "title": "Delete the flag"
+          },
+          "deleted": "next",
+          "kept": false,
+          "names": [
+            "src/menu.rs"
+          ],
+          "now": "No code that runs asks for the flag any more. Delete it?",
+          "outOfCode": "next",
+          "over": false,
+          "places": [
+            {
+              "artifactId": "a-4",
+              "is": "taken_back",
+              "says": "It runs release 7.",
+              "title": "production"
+            }
+          ],
+          "reads": "No, says its source.",
+          "shown": "[4,2]",
+          "tells": "Take the flag “menu” out of the code.",
+          "until": "2026-12-21T22:20:00Z",
+          "wrong": false
+        },
         "flag": "menu",
         "id": "o-1",
         "moves": [
@@ -1192,6 +1230,9 @@
       "tries": 3,
       "triesUsed": 1
     },
+    "takesOut": [
+      "This takes the flag “menu” out of the code. From then on the flag turns nothing off any more, and going back takes a new change."
+    ],
     "title": "Quiet hours",
     "updatedAt": "2026-12-21T22:20:00Z",
     "waitedForBy": [

@@ -157,6 +157,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         since: None,
         asks: None,
         not_enough: None,
+        end: None,
         ..rollout(RolloutState::Waits)
     };
     let states = all(RolloutState::ALL, |state| json(&rollout(state)));
@@ -202,6 +203,27 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "RolloutAsks",
         vec![json(&rollout_asks()), json(&only_there)],
     );
+    let end_waits = FlagEnd {
+        until: None,
+        at: None,
+        tells: None,
+        reads: None,
+        names: None,
+        delete: None,
+        ..flag_end(StepIs::Now, PlaceIs::Unknown)
+    };
+    let end_steps = all(StepIs::ALL, |is| json(&flag_end(is, PlaceIs::Runs)));
+    add("FlagEnd", [vec![json(&end_waits)], end_steps].concat());
+    let end_places = all(PlaceIs::ALL, |is| {
+        json(&flag_end(StepIs::Now, is).places.remove(0))
+    });
+    add("EndPlace", end_places);
+    let deletes = flag_end(StepIs::Now, PlaceIs::Runs).delete.unwrap();
+    let harmless = DeleteFlag {
+        risk: None,
+        ..flag_end(StepIs::Now, PlaceIs::Runs).delete.unwrap()
+    };
+    add("DeleteFlag", vec![json(&deletes), json(&harmless)]);
     let starts = full.starts_itself.unwrap();
     let over = StartsItself {
         holds: false,
@@ -1037,6 +1059,7 @@ fn the_host_reads_what_the_client_sends() {
             "LetMove" => reads::<LetMove>(name, &body, required),
             "ReadPlan" => reads::<ReadPlan>(name, &body, required),
             "MoveRollout" => reads::<MoveRollout>(name, &body, required),
+            "EndFlag" => reads::<EndFlag>(name, &body, required),
             "SeenRequest" => reads::<SeenRequest>(name, &body, required),
             "SeenWorker" => reads::<SeenWorker>(name, &body, required),
             "SeenSave" => reads::<SeenSave>(name, &body, required),

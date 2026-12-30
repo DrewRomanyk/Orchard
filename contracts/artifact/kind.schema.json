@@ -861,6 +861,31 @@
         }
       }
     },
+    "ends": {
+      "description": "It can take one away for good that everyone has, such as a flag. It is no action, so no rule, agent, override or proposal can name it: only a tap of the owner for exactly this one asks it. It needs `share`, and no action can have the name `end`. The kind has to answer `did_it` for it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "says", "changes", "protects"],
+      "properties": {
+        "title": { "$ref": "#/$defs/text", "maxLength": 60 },
+        "says": { "$ref": "#/$defs/text", "maxLength": 300 },
+        "changes": {
+          "description": "What is so afterwards.",
+          "$ref": "#/$defs/text",
+          "maxLength": 300
+        },
+        "protects": {
+          "description": "What it does not do, even if something changed since the owner looked.",
+          "$ref": "#/$defs/text",
+          "maxLength": 300
+        },
+        "risk": { "$ref": "#/$defs/text", "maxLength": 300 },
+        "reads": {
+          "description": "The field of the type number with how often it is still read. Orchard deletes nothing that is read, or of which this field is missing. Without `reads` the page says that nobody can tell.",
+          "$ref": "#/$defs/name"
+        }
+      }
+    },
     "creates": {
       "description": "It can open a new one from a commit that Orchard has pushed.",
       "type": "object",

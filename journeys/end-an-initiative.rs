@@ -1253,6 +1253,13 @@ const STILL: &[(&str, &str)] = &[
         "saw_flag",
         "the drop ended what it is about, see `open-step-by-step`",
     ),
+    ("tap_flag_end", "refused, see `end-of-a-flag`"),
+    ("may_still_delete", "refused, see `end-of-a-flag`"),
+    (
+        "watch_flag_end",
+        "what a look says, and the Host asks for none of a dropped task, see `end-of-a-flag`",
+    ),
+    ("report_flags", "a word about what is outside"),
 ];
 
 /// The names of the methods that write, read from the store itself.

@@ -16,7 +16,7 @@ export function Rollout({ task, project, artifacts }: { task: Task; project: Pro
   const waits = !design.publication || design.edit !== undefined;
   return (
     <Part id={ROLLOUT} title="Rollout">
-      {rollouts.map((one) => <MovedFlag key={one.id} task={task} of={one} {...artifacts} />)}
+      {rollouts.map((one) => <MovedFlag key={one.id} task={task} of={one} alone={rollouts.length === 1} {...artifacts} />)}
       {plans.length > 0 && task.stage !== "dropped" && (waits
         ? <p className="text-muted-foreground">The brief says how {plans.length === 1 ? <>the flag <Inert text={plans[0]!.flag} /> opens</> : `${plans.length} flags open`}. You decide about that when you approve it.</p>
         : <LetMoves task={task} plans={plans} />)}

@@ -1306,7 +1306,7 @@ async fn what_was_taken_up_before_the_update_goes_on() -> Result<()> {
     sqlx::query("ALTER TABLE artifact_actions DROP COLUMN rests")
         .execute(&desk.raw)
         .await?;
-    sqlx::query("PRAGMA user_version=72")
+    sqlx::query("PRAGMA user_version=73")
         .execute(&desk.raw)
         .await?;
     let store = Store::open(&desk.file).await?;

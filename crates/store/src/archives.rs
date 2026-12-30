@@ -521,6 +521,7 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
             SELECT id FROM sendings WHERE space=?1 AND task IN (SELECT value FROM json_each(?2))
             UNION SELECT id FROM create_wishes
                 WHERE space=?1 AND task IN (SELECT value FROM json_each(?2))
+            UNION SELECT id FROM rollouts WHERE space=?1 AND task IN (SELECT value FROM json_each(?2))
             UNION SELECT id FROM artifact_actions WHERE space=?1
                 AND (task IN (SELECT value FROM json_each(?2))
                     OR artifact IN (SELECT value FROM json_each(?3)))
