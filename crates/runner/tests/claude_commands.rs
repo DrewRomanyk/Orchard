@@ -8,7 +8,7 @@
 mod model;
 
 use std::{
-    env, fs,
+    env, fs, io,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -222,27 +222,27 @@ fn value(launch: &Launch, name: &str) -> String {
     env.find(|(known, _)| known == name).unwrap().1.clone()
 }
 
-/// The folder of a made-up other session, which goes with everything in it.
+/// The folder of a made-up other session, which goes with everything in it. The one around it goes too,
+/// but only if this made it and nobody else has something there.
 struct Session {
     dir: Option<TempDir>,
-    within: PathBuf,
+    made: Option<PathBuf>,
 }
 
 impl Session {
     fn new(within: &Path) -> Self {
-        // Another test may just have removed the empty folder around it.
-        let dir = (0..100).find_map(|_| {
-            fs::create_dir_all(within).unwrap();
-            tempfile::Builder::new()
-                .prefix("orchard-test-")
-                .tempdir_in(within)
-                .ok()
-        });
-        let dir = dir.expect("a folder can be made there");
+        let made = match fs::create_dir(within) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => None,
+            made => made.map(|()| Some(within.to_owned())).unwrap(),
+        };
+        let named = tempfile::Builder::new()
+            .prefix("orchard-test-")
+            .tempdir_in(within);
+        let dir = named.unwrap();
         fs::write(dir.path().join("theirs"), THEIRS).unwrap();
         Self {
             dir: Some(dir),
-            within: within.into(),
+            made,
         }
     }
 
@@ -254,8 +254,9 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         drop(self.dir.take());
-        // Only if nobody else has something there.
-        let _ = fs::remove_dir(&self.within);
+        if let Some(made) = &self.made {
+            let _ = fs::remove_dir(made);
+        }
     }
 }
 

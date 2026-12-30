@@ -205,6 +205,10 @@ impl GoBack {
             let folders = folders_in(&list)?;
             let (copy, rest) = (going.join("copy"), going.join("rest"));
             if copy.exists() {
+                // A run can wait for its end. Its way would lead nowhere then.
+                for run in fs::read_dir(root.join("scratch")).into_iter().flatten() {
+                    at(&run?.path(), orchard_runner::remove_short_way)?;
+                }
                 for name in OF_RUNS {
                     move_away(&root, &newer, name)?;
                 }

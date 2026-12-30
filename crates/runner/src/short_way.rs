@@ -38,7 +38,7 @@ pub(crate) fn to(scratch: &Path) -> Result<PathBuf> {
             return Ok(way);
         }
     }
-    match leads_to(&way, scratch) {
+    match leads_to(&way, scratch)? {
         true => Ok(way),
         false => refused(format!(
             "{} is not Orchard's link to this run's temporary files. Remove it, and start again",
@@ -50,7 +50,7 @@ pub(crate) fn to(scratch: &Path) -> Result<PathBuf> {
 /// Once the run has ended. What Orchard did not put there stays.
 pub fn remove_short_way(scratch: &Path) -> io::Result<()> {
     let way = way(scratch);
-    match leads_to(&way, scratch) {
+    match leads_to(&way, scratch)? {
         true => fs::remove_file(way),
         false => Ok(()),
     }
@@ -63,9 +63,13 @@ fn way(scratch: &Path) -> PathBuf {
     Path::new("/private/tmp").join(format!("orch-{name}"))
 }
 
-fn leads_to(way: &Path, scratch: &Path) -> bool {
-    fs::symlink_metadata(way).is_ok_and(|about| about.uid() == me())
-        && fs::read_link(way).is_ok_and(|to| to == scratch)
+/// An error if nobody can tell, because whoever takes that for a no leaves the link for good.
+fn leads_to(way: &Path, scratch: &Path) -> io::Result<bool> {
+    let about = match fs::symlink_metadata(way) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        about => about?,
+    };
+    Ok(about.is_symlink() && about.uid() == me() && fs::read_link(way)? == scratch)
 }
 
 pub(crate) fn me() -> u32 {
@@ -100,6 +104,16 @@ mod tests {
             to(Path::new("/data/s/p1-1")).unwrap(),
             Path::new("/data/s/p1-1")
         );
+    }
+
+    #[test]
+    fn a_way_that_nobody_can_look_at_is_an_error_and_a_missing_one_is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("file");
+        assert!(!leads_to(&at, dir.path()).unwrap());
+        fs::write(&at, "").unwrap();
+        assert!(!leads_to(&at, dir.path()).unwrap());
+        assert!(leads_to(&at.join("below a file"), dir.path()).is_err());
     }
 
     #[test]

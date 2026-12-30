@@ -491,6 +491,35 @@ fn is_saved(said: &str, file: &str) {
     assert!(said.find(show) < said.find("What came after it"), "{said}");
 }
 
+/// Its folders can wait to be removed. Beside Orchard's data is the short way that Claude Code got to
+/// one of them on a Mac.
+#[test]
+fn going_back_leaves_no_way_that_leads_nowhere() {
+    let place = Place::lasting();
+    let given = claude_that_waits(&place);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.stop();
+    let older = make_older(&place);
+    let (orchard, fail) = Orchard::start_and_fail_at(&place, "folders gone");
+    orchard.tap("/api/accounts/claude/ask", &json!({}));
+    let (path, mut body) = start(&orchard.task(&task), PART);
+    orchard.choose(&mut body, "claude");
+    orchard.tap(&path, &body);
+    let working = orchard.until(&task, PART, |_| given.exists());
+    let way = PathBuf::from(fs::read_to_string(&given).unwrap().trim());
+    fs::write(&fail, "").unwrap();
+    let run = phase(&working, PART);
+    let stop = json!({ "generation": run["run"]["generation"] });
+    orchard.tap(&format!("/api/phases/{}/stop", text(&run["id"])), &stop);
+    orchard.until(&task, PART, |_| !fail.exists());
+    assert!(orchard.stop().success());
+    assert!(way.exists(), "its folders still wait");
+    went_back(&place, &[], &format!("{older}\n"));
+    assert!(fs::symlink_metadata(&way).is_err());
+}
+
 /// The Host dies while the first run of this phase works, and nobody has looked at its folder.
 fn killed_at_work(orchard: Orchard, place: &Place, task: &str, file: &str) {
     place.script("implement", &format!("write {file} {file}\nhang\n"));

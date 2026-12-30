@@ -1479,13 +1479,7 @@ fn a_folder_that_cannot_be_removed_holds_up_no_other_project() {
 #[test]
 fn a_short_way_to_a_runs_files_goes_with_them() {
     let place = Place::lasting();
-    let given = place.path("given");
-    made_up(&place, "claude")(&format!(
-        "case \"$*\" in *--mcp-config*) echo \"$CLAUDE_CODE_TMPDIR\" > '{0}.new'
-           mv '{0}.new' '{0}'; exec sleep 600 ;; esac\n\
-         echo '{{\"loggedIn\": true, \"authMethod\": \"claude.ai\", \"email\": \"a@example.invalid\"}}'",
-        given.display()
-    ));
+    let given = claude_that_waits(&place);
     let (host, fail) = Orchard::start_and_fail_at(&place, "folders gone");
     host.tap("/api/accounts/claude/ask", &json!({}));
     let project = host.add_project_with(&place, &json!([]));

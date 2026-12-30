@@ -236,15 +236,15 @@ fn the_claude_command_line_and_settings() {
     }
     let root = dir.path().canonicalize().unwrap();
     let own: Vec<_> = ["work", "scratch", "tools"].map(|n| root.join(n)).into();
-    let open = files["allowRead"].as_array().unwrap();
+    let mut open = files["allowRead"].as_array().unwrap().clone();
     // On a Mac the short way to the scratch folder comes behind it.
-    let shown = open
-        .iter()
-        .filter(|one| !one.as_str().unwrap().contains("/orch-"));
-    let shown: Vec<_> = shown.collect();
-    assert_eq!(json!(shown[..3]), json!(own));
+    if !cfg!(target_os = "linux") {
+        let short = open.remove(2);
+        assert_eq!(fs::canonicalize(short.as_str().unwrap()).unwrap(), own[1]);
+    }
+    assert_eq!(json!(open[..3]), json!(own));
     // The programs and settings of the system. On a Mac they were never closed.
-    assert_eq!(shown.len() > 3, cfg!(target_os = "linux"));
+    assert_eq!(open.len() > 3, cfg!(target_os = "linux"));
     // Each tool by name, so one that Orchard did not offer is not allowed either.
     let allowed = settings["permissions"]["allow"].to_string();
     assert!(allowed.contains(r#""mcp__orchard__get_brief","mcp__orchard__finish_phase""#));
