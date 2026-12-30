@@ -59,6 +59,23 @@ export function seenWith(from: string, to: string, alone: boolean): void {
   else seen.delete(to);
 }
 
+/**
+ * For the keys in the same field once no agent works there. Whoever pressed one meant the agent that was at work as they wrote, so
+ * the first press only says that it ended. A tap means what the button says by then.
+ */
+export function useEnded(key: string, tap: RefObject<HTMLButtonElement | null>, text: string): Pick<Ways, "sendOther" | "clicks" | "says"> & { sendUsual: () => void } {
+  const [said, say] = useState<{ text: string; at: number }>();
+  const empty = text.trim() === "";
+  useEffect(() => { if (empty) seen.set(key, undefined); }, [empty, key]);
+  const press = () => {
+    const knows = seen.has(key) && seen.get(key) === undefined;
+    if (knows && !(said?.text === text && performance.now() - said.at < 500)) return tap.current?.click();
+    seen.set(key, undefined);
+    if (!knows) say({ text, at: performance.now() });
+  };
+  return { sendUsual: press, sendOther: press, clicks: { onClickCapture: () => say(undefined) }, says: said?.text === text ? "No agent is at work here now, so nothing was sent." : undefined };
+}
+
 /** `key` is that of the words, `run` names the one that is at work, if any is. `text` is what the owner wrote, and `empty` says that there is nothing to send. */
 export function useWays(key: string, tap: RefObject<HTMLButtonElement | null>, account: Account | undefined, run: string | undefined, text: string, empty = text.trim() === ""): Ways {
   const { sends = "steer" } = useSettings();

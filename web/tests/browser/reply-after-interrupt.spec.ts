@@ -171,9 +171,139 @@ for (const next of ["stopped", "result"] as const) test(`an interrupt whose answ
   const act = button(page, next === "result" ? /^Ask for changes…/ : "Leave a note");
   await expect(act).toHaveAttribute("aria-disabled", "true");
   await expect(field(page)).toHaveValue(WORDS);
+  // The notice above says that the same again is safe, and here it is not. So the reason can be read without a pointer.
+  if (next === "result") await expect(page.locator("[data-slot=words]").getByText("It is not known whether you sent this already. Change it to use it here.")).not.toHaveClass(/sr-only/);
   await field(page).press("Enter");
   expect(taps(orchard)).toEqual([]);
   // Other words are a tap of their own.
   await field(page).fill("Something else");
   await expect(act).toHaveAttribute("aria-disabled", "false");
+});
+
+/** What the thread offers of words that were for a decision which is gone. */
+const CAME_BACK = "You wrote this for something that changed since.";
+const thread = (page: Page, orchard: Orchard) => page.goto(`${orchard.url}#/tasks/t-late?panel=talk.t-late.${ID}`);
+
+for (const arrived of [false, true]) test(`words for a result that Orchard sends back by itself ${arrived ? "are not offered again if they arrived although the answer was lost" : "come back to the thread, and go out only once the owner uses them"}`, async ({ page, orchard }) => {
+  const { phase, task, result, ends } = await atWork(page, orchard);
+  await field(page).fill(WORDS);
+  ends("result", { result });
+  await button(page, "Ask for changes…").click();
+  const change = page.getByRole("textbox", { name: "What should change?" });
+  await expect(change).toHaveValue(WORDS);
+  if (arrived) {
+    await page.route("**/result", (route) => route.abort());
+    await dock(page).getByRole("button", { name: "Ask for changes", exact: true }).click();
+    await expect(page.getByText(/not known whether/).first()).toBeVisible();
+    await page.unroute("**/result");
+  }
+  // Its check failed, and the next worker is there already.
+  phase.result = { ...result, decision: { kind: "sent_back", by: "Orchard", at: new Date().toISOString(), note: arrived ? WORDS : "The check failed." } };
+  phase.status = "working";
+  phase.run = { ...phase.run!, generation: phase.run!.generation + 1 };
+  delete phase.run.endedAt;
+  delete phase.run.ending;
+  orchard.mock.changed([task.id], [task.projectId]);
+  await expect(change).toHaveCount(0);
+  await thread(page, orchard);
+  await expect(field(page)).toBeVisible();
+  await expect(field(page)).toHaveValue("");
+  if (arrived) {
+    await expect(page.getByText(CAME_BACK)).toHaveCount(0);
+    return;
+  }
+  await expect(page.getByText(CAME_BACK)).toBeVisible();
+  await audit(page);
+  expect(taps(orchard)).toEqual([]);
+  await button(page, "Use it here").click();
+  await expect(field(page)).toHaveValue(WORDS);
+  await sendAs(page, "Queue");
+  await expect(tray(page)).toContainText(WORDS);
+  expect(taps(orchard).map(({ body }) => body)).toEqual([expect.objectContaining({ text: WORDS, working: true })]);
+});
+
+test("words for Reopen come back to the thread once somebody else opened the step again", async ({ page, orchard }) => {
+  const { phase, task, result, ends } = await atWork(page, orchard);
+  await field(page).fill(WORDS);
+  ends("done", { result: { ...result, decision: { kind: "accepted", by: "Drew", at: new Date().toISOString() } } });
+  await button(page, "Reopen…").click();
+  await expect(page.getByRole("textbox", { name: "What should change?" })).toHaveValue(WORDS);
+  await thread(page, orchard);
+  await expect(field(page)).toHaveValue("");
+  // As long as they stand there, the thread has nothing to say about them.
+  await expect(page.getByText(CAME_BACK)).toHaveCount(0);
+  await field(page).fill("Begun since");
+  phase.status = "continue";
+  orchard.mock.changed([task.id], [task.projectId]);
+  await expect(page.getByText(CAME_BACK)).toBeVisible();
+  await expect(page.getByRole("blockquote").filter({ hasText: WORDS })).toBeVisible();
+  await expect(field(page)).toHaveValue("Begun since");
+  expect(taps(orchard)).toEqual([]);
+});
+
+for (const status of ["waits", "blocked"] as const) test(`a step that worked before and is ${status === "waits" ? "waiting for news" : "held up"} takes a note for its next worker`, async ({ page, orchard }) => {
+  const { ends } = await atWork(page, orchard);
+  await field(page).fill(WORDS);
+  ends(status);
+  await expect(button(page, "Leave a note")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Continue…" })).toHaveCount(status === "waits" ? 1 : 0);
+  await button(page, "Leave a note").click();
+  await expect(tray(page)).toContainText(WORDS);
+  await expect(field(page)).toHaveValue("");
+  expect(taps(orchard).map(({ body }) => body)).toEqual([expect.objectContaining({ text: WORDS, working: false })]);
+});
+
+for (const key of ["Enter", "ControlOrMeta+Enter"]) test(`${key} that was meant for an agent which has just ended leaves no note, and says so`, async ({ page, orchard }) => {
+  test.skip(test.info().project.name === "phone", "There Enter is a new line.");
+  const { ends } = await atWork(page, orchard);
+  await field(page).fill(WORDS);
+  ends("stopped");
+  await expect(button(page, "Leave a note")).toHaveAttribute("aria-disabled", "false");
+  await field(page).press(key);
+  await field(page).press(key);
+  await expect(page.getByText("No agent is at work here now, so nothing was sent.")).toBeVisible();
+  await expect(field(page)).toHaveValue(WORDS);
+  expect(taps(orchard)).toEqual([]);
+  // Whoever has read that means the note.
+  await page.waitForTimeout(500);
+  await field(page).press(key);
+  await expect(tray(page)).toContainText(WORDS);
+  expect(taps(orchard)).toHaveLength(1);
+});
+
+test("a result with the Lead leads to it, and the words stay in the thread", async ({ page, orchard }) => {
+  const { result, ends } = await atWork(page, orchard);
+  await field(page).fill(WORDS);
+  ends("result", { result: { ...result, offer: { with: "lead", because: "The Lead looks first." } } });
+  await expect(page.getByRole("link", { name: "See the result" })).toBeVisible();
+  await expect(field(page)).toHaveValue(WORDS);
+  expect(taps(orchard)).toEqual([]);
+});
+
+test("words from the thread stand once below those that the owner began at the result", async ({ page, orchard }) => {
+  const { result, ends } = await atWork(page, orchard);
+  ends("result", { result });
+  await page.goto(`${orchard.url}#/tasks/t-late`);
+  await dock(page).getByRole("button", { name: "Ask for changes", exact: true }).click();
+  const change = page.getByRole("textbox", { name: "What should change?" });
+  await change.fill("Begun at the result.");
+  for (const again of [false, true]) {
+    await thread(page, orchard);
+    await field(page).fill(WORDS);
+    await button(page, "Ask for changes…").click();
+    await expect(change, again ? "a second time" : "once").toHaveValue(`Begun at the result.\n\n${WORDS}`);
+  }
+  expect(taps(orchard)).toEqual([]);
+});
+
+test("on a phone, Back goes from the result to the thread that led there", async ({ page, orchard }) => {
+  test.skip(test.info().project.name !== "phone", "Only there the thread makes room.");
+  const { result, ends } = await atWork(page, orchard);
+  await field(page).fill(WORDS);
+  ends("result", { result });
+  await button(page, "Ask for changes…").click();
+  await expect(page.getByRole("textbox", { name: "What should change?" })).toBeVisible();
+  await page.goBack();
+  await expect(field(page)).toBeVisible();
+  await expect(field(page)).toHaveValue("");
 });

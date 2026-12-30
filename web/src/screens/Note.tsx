@@ -9,8 +9,9 @@ import { GOES_ON_SOON } from "../ui/words.ts";
 import { approved, designChanged, undecided, worker, workerChanged } from "./facts.ts";
 import { Outdates } from "./Question.tsx";
 
-/** Whether a note from the owner still reaches a worker of this phase. */
-export const takesNotes = (phase: Phase, task: Task) => task.stage !== "dropped" && ["working", "stopped", "continue", "result"].includes(phase.status);
+/** Whether a note from the owner still reaches a worker of this phase. What is in the way of one that worked before does not keep the next from coming. */
+export const takesNotes = (phase: Phase, task: Task) => task.stage !== "dropped"
+  && (["working", "stopped", "continue", "result"].includes(phase.status) || phase.run !== undefined && ["ready", "waits", "blocked"].includes(phase.status));
 
 /** Of the words, wherever the owner writes them. */
 export const noteKey = (phase: Phase) => `note ${phase.id}`;

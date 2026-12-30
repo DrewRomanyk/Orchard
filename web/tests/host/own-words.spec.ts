@@ -168,7 +168,7 @@ test("a worker that has its result right after an interrupt leaves the owner the
   const last = 'call take_messages {}\nwrite quiet.txt At night nothing rings.\ncall finish_phase {"summary": "It is quiet", "gaps": [], "handled": "$ids"}\nfinish\n';
   // Only a stand-in whose account is known goes on in its conversation.
   writeFileSync(join(orchard.dir, "scripts", "signed-in"), "kim");
-  await toApprove(page, orchard, ["call get_brief {}\nsay I look around first.\nhang\n", last, "call take_messages {}\nsay I read it.\nhang\n"]);
+  await toApprove(page, orchard, ["call get_brief {}\nsay I look around first.\nhang\n", last, "call take_messages {}\nsay I read it.\nhang\n"], "true\n");
   await dock(page).getByRole("button", { name: "Approve and start with Stand-in" }).click();
   await page.getByRole("link", { name: /Thread$/ }).first().click();
   await expect(page.getByText("I look around first.")).toBeVisible();

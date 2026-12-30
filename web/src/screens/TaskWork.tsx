@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Phase, Task } from "../api/types.ts";
 import { cn } from "cn";
@@ -11,7 +11,7 @@ import { beside, Field, hasLines, ROUND } from "../talk/Composer.tsx";
 import { useIsLate } from "../talk/Own.tsx";
 import { isWaiting } from "../talk/steps.ts";
 import { Tray } from "../talk/Tray.tsx";
-import { againOf, halfOf, useWays, wayOf } from "../talk/Ways.tsx";
+import { againOf, halfOf, useEnded, useWays, wayOf } from "../talk/Ways.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, OldWords, When } from "../ui/parts.tsx";
 import { isReviewer } from "../ui/phases.ts";
@@ -20,7 +20,7 @@ import { go, href, openPanel, type Params } from "../ui/route.ts";
 import { useChange, useDraft, useHost, withWords, wordsAbout, type Words } from "../ui/use.ts";
 import { accountName, isGoingOn, isRunning, toolWord } from "../ui/words.ts";
 import { Silence } from "./Begin.tsx";
-import { undecided } from "./facts.ts";
+import { approved, undecided } from "./facts.ts";
 import { reopenPanel } from "./OnTask.tsx";
 import { reopenKey } from "./Reopen.tsx";
 import { asksKey, backKey } from "./Result.tsx";
@@ -61,6 +61,8 @@ export function TalkOf({ phase, task, accounts }: { phase: Phase; task: Task; ac
   const waiting = notes.filter(isWaiting);
   const isLate = useIsLate(rewords, notes);
   const now = nowTakes(phase, task);
+  useComesBack(backKey(phase), undecided(phase) !== undefined, phase, task);
+  useComesBack(reopenKey(phase), phase.status === "done" && phase.result !== undefined, phase, task);
   const [words] = useDraft<Words>(noteKey(phase));
   // Where nobody can write to it, what the owner wrote before still stands there.
   const field = phase.run !== undefined && (working || now.is !== "nobody" || Boolean(words?.text || words?.old));
@@ -104,6 +106,27 @@ function Tell({ phase, task, account }: { phase: Phase; task: Task; account: Acc
   );
 }
 
+/**
+ * What the owner wrote for a decision that is not theirs any more, such as when a check failed and Orchard sent the result back.
+ * Nothing shows these words there, so they come back to the thread, as words for something that changed. A decision `stands` as
+ * long as the page of the task still has the field for them.
+ */
+function useComesBack(key: string, stands: boolean, phase: Phase, task: Task) {
+  const host = useHost();
+  const [kept, keep] = useDraft<Words>(key);
+  const [text, old] = [kept?.text.trim() ?? "", kept?.old?.trim() ?? ""];
+  const comes = !stands && (text !== "" || old !== "");
+  const back = useEffectEvent(() => {
+    // The answer to that tap can be lost, and then an agent has them already.
+    const arrived = [phase.result?.decision?.note, ...[...phase.waiting, ...phase.takenUp].map(({ text }) => text)].some((one) => one?.trim() === text);
+    const there = wordsAbout(`${approved(task)?.number}`, host.draft<Words>(noteKey(phase)));
+    const all = [text && !arrived ? text : "", old].filter(Boolean).reduce((before, one) => (hasLines(before, one) ? before : beside(before, one)), there.old ?? "");
+    host.setDraft(noteKey(phase), withWords(there, { old: all }));
+    keep(undefined);
+  });
+  useEffect(() => { if (comes) back(); }, [comes]);
+}
+
 type Now =
   /** It was interrupted, and its agent is about to go on. */
   | { is: "changes_over" }
@@ -126,6 +149,8 @@ function nowTakes(phase: Phase, task: Task): Now {
   const { result } = phase;
   if (undecided(phase)) return result!.offer?.with === "lead" ? { is: "first", name: "See the result", at: at() } : { is: "result", resultId: result!.id };
   if (phase.status === "done" && result) return { is: "done", resultId: result.id };
+  // Something is in the way, and the page of the task says what.
+  if (["blocked", "ready"].includes(phase.status) && takesNotes(phase, task)) return { is: "rests" };
   const itself = phase.goesOn?.holds && !phase.goesOn.stuck || phase.afterLimit?.next === "goes_on" && !phase.afterLimit.stuck;
   if (takesNotes(phase, task)) return { is: "rests", next: itself ? undefined : at() };
   return { is: "nobody", why: "Nobody can get this now. It stays here." };
@@ -139,6 +164,7 @@ function Later({ phase, task, account, now }: { phase: Phase; task: Task; accoun
   const tap = useRef<HTMLButtonElement>(null);
   const id = `tell-${phase.id}`;
   const text = words.text.trim();
+  const ended = useEnded(id, tap, words.text);
   // The first try can still have arrived, and then these words are there already.
   const unsure = waits ?? (again && (now.is !== "rests" || again.interrupt) ? "It is not known whether you sent this already. Change it to use it here." : undefined);
   const off = unsure ?? (text ? undefined : words.old ? "Use what you wrote again, or throw it away." : "Write your message first.");
@@ -152,7 +178,8 @@ function Later({ phase, task, account, now }: { phase: Phase; task: Task; accoun
   const plain = (name: string, why: string | undefined, onTap: () => void) => (
     <>
       <Button ref={tap} aria-disabled={why !== undefined} aria-describedby={why && `${id}-why`} title={why} onClick={() => { if (why === undefined) onTap(); }}>{name}</Button>
-      {why && <span id={`${id}-why`} className="sr-only">{why}</span>}
+      {/* A notice above can say that the same words are safe to send again, and that is not so from here. */}
+      {why && <span id={`${id}-why`} className={why === unsure ? "order-first basis-full text-sm" : "sr-only"}>{why}</span>}
     </>
   );
   const link = (to: string, name: string) => <a className={cn(buttonVariants({ variant: "outline" }), "no-underline")} href={to}>{name}</a>;
@@ -163,7 +190,7 @@ function Later({ phase, task, account, now }: { phase: Phase; task: Task; accoun
     <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-1">
       <OldWords words={words} set={set} />
       <Field id={id} label="Tell the worker something" placeholder="Tell the worker something" busy={change.busy} tap={tap} written={{ text: words.text, told: undefined, set: (text = "") => set({ text }) }}
-        tools={account && <span className="min-w-0 px-2"><Agent account={account} of={phase.run ?? {}} /></span>}>
+        ways={ended} tools={account && <span className="min-w-0 px-2"><Agent account={account} of={phase.run ?? {}} /></span>}>
         {now.is === "changes_over" ? <><Stop phase={phase} task={task} />{plain("Send", "You interrupted it. You can send this once it goes on.", () => undefined)}</>
           : now.is === "rests" ? (
             <>
