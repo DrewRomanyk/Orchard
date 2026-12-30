@@ -30,12 +30,7 @@ pub struct Claude {
     pub program: PathBuf,
     /// `None` for the owner's own plan.
     pub by_use: Option<ByUse>,
-    /// Whether it gets the owner's words while it works. Off until a real run has shown that it does.
-    pub hears: bool,
 }
-
-const NOT_TRIED: &str = "Orchard has not tried with a real Claude Code yet whether words reach it while \
-    it works";
 
 const OWN: &[&str] = &["CLAUDE_CONFIG_DIR"];
 
@@ -113,7 +108,6 @@ impl Claude {
         Self {
             program,
             by_use: None,
-            hears: false,
         }
     }
 
@@ -487,14 +481,11 @@ impl Adapter for Claude {
     }
 
     fn why_deaf(&self) -> Option<&'static str> {
-        (!self.hears).then_some(NOT_TRIED)
+        None
     }
 
     /// Only the input is another one, so the run is as closed as every other.
     fn talks(&self, assignment: &Assignment) -> Result<Talks> {
-        if let Some(why) = self.why_deaf() {
-            return Ok(Talks::No(why.into()));
-        }
         let mut launch = self.prepare(assignment)?;
         launch.args.extend(talk::HEARS.map(Into::into));
         launch.stdin = Some(assignment.run.pipe()?);

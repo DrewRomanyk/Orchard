@@ -216,18 +216,8 @@ pub fn disk(real: orchard_core::room::Disk) -> orchard_core::room::Disk {
 /// Whether agents start in closed rooms already, because `ORCHARD_OPENS_ROOMS` is set. Goes once every
 /// owner can start one.
 pub fn opens_rooms() -> bool {
-    is_tried("ORCHARD_OPENS_ROOMS")
-}
-
-/// Whether a Claude Code at work gets the owner's words, because `ORCHARD_STEERS_CLAUDE` is set. Goes once a
-/// real run has shown that they reach it.
-pub fn steers_claude() -> bool {
-    is_tried("ORCHARD_STEERS_CLAUDE")
-}
-
-/// The only gate for what no release may do yet.
-fn is_tried(name: &str) -> bool {
-    opens(cfg!(debug_assertions), std::env::var_os(name).is_some())
+    let is_set = std::env::var_os("ORCHARD_OPENS_ROOMS").is_some();
+    opens(cfg!(debug_assertions), is_set)
 }
 
 fn opens(is_debug: bool, is_set: bool) -> bool {
