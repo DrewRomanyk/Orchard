@@ -129,7 +129,7 @@ test("a newer commit takes the start and the word about its code away until the 
   expect(orchard.sent().map(({ body }) => [body.version, body.checks])).toEqual([["f".repeat(40), []]]);
 });
 
-for (const lookup of ["same commit", "new commit", "no answer"]) test(`returning to the same pull request after a lost reply retries the original review with ${lookup}`, async ({ page, orchard }) => {
+for (const lookup of ["same commit", "new commit", "no answer", "another link"]) test(`returning to the same pull request after a lost reply retries the original review with ${lookup}`, async ({ page, orchard }) => {
   place(orchard);
   const { mock } = orchard;
   await orchard.open(address());
@@ -143,8 +143,12 @@ for (const lookup of ["same commit", "new commit", "no answer"]) test(`returning
   const { version } = mock.world.tasks.at(-1)!.review!;
   if (lookup === "new commit") mock.incoming = { version: "f".repeat(40) };
   if (lookup === "no answer") mock.incoming = "GitHub did not answer.";
-  await page.goBack();
-  await expect(card(page)).toContainText(lookup === "same commit" ? "This commit already has a review"
+  if (lookup === "another link") {
+    // Even if the mock refuses the link to a tab, the original tap belongs to this pull request.
+    await page.goto(`${orchard.url}#/${address("https://github.com/Tide/Timer/pull/012/files")}`);
+  } else await page.goBack();
+  await expect(card(page)).toContainText(lookup === "another link" ? "This is no link to a pull request."
+    : lookup === "same commit" ? "This commit already has a review"
     : lookup === "new commit" ? `Earlier commit ${version.slice(0, 7)} was reviewed` : "GitHub did not answer.");
   const read = card(page).getByRole("button", { name: "I read what changed" });
   if (await read.isVisible()) await read.click();
@@ -158,6 +162,33 @@ for (const lookup of ["same commit", "new commit", "no answer"]) test(`returning
   expect(orchard.sent()).toHaveLength(2);
   expect(first!.body.requestId).toEqual(expect.any(String));
   expect(second).toEqual(first);
+});
+
+test("a refused review and an unanswered review both keep project checks off when the owner chose that", async ({ page, orchard }) => {
+  place(orchard);
+  const { mock } = orchard;
+  mock.incoming = { whose: "place", copy: undefined as never };
+  await orchard.open(address());
+  const checks = card(page).getByLabel("Run project checks on this pull request");
+  await expect(checks).toBeChecked();
+  await checks.uncheck();
+  await page.route("**/projects/prj-orchard/reviews", (route) => route.fulfill({
+    status: 409, json: { error: "outdated", message: "This look expired." },
+  }), { times: 1 });
+  const refresh = page.waitForResponse((response) => response.url().includes("/pull-request?link="));
+  await start(page).click();
+  await refresh;
+  await expect(checks).not.toBeChecked();
+  mock.loseAnswers = true;
+  await start(page).click();
+  await expect(page.getByText("It is not known whether this review was created.")).toBeVisible();
+  mock.loseAnswers = false;
+  await expect(start(page)).toHaveAttribute("aria-disabled", "false");
+  await card(page).getByRole("button", { name: "Change it and add another one" }).click();
+  await expect(checks).not.toBeChecked();
+  await start(page).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Review #12:/);
+  expect(mock.world.tasks.filter((task) => task.review).map((task) => task.review!.checks)).toEqual([[], []]);
 });
 
 test("an unanswered review stays with its pull request until the owner chooses another start", async ({ page, orchard }) => {
