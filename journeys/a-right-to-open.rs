@@ -966,6 +966,13 @@ async fn nobody_asks_again_for_what_another_reason_holds_back() -> Result<()> {
             .wait_for_owner("home", &of, of.wish.as_deref(), why, 5)
             .await?
     );
+    // Also as if somebody asked for another step since.
+    for state in ["replaced", "open"] {
+        let sql = "UPDATE create_wishes SET state=? WHERE problem='No check ran on it.'";
+        let set = sqlx::query(sql).bind(state).execute(&desk.raw).await?;
+        assert_eq!(set.rows_affected(), 1);
+        assert!(!store.ask_what_is_left("home").await?, "{state}");
+    }
     desk.take_back(&task).await?;
     hands_in().await?;
     let before = office.wish(&task).await?;
