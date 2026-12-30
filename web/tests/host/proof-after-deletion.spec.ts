@@ -41,6 +41,7 @@ test("after deleting a project both tabs show the new claim with its own picture
   expect(await pixels(other, "before") === first).toBe(true);
   await other.goto(`${orchard.url}#/projects`);
   const [project] = await orchard.ask<{ id: string }[]>("/api/projects");
+  const [task] = await orchard.ask<{ id: string }[]>("/api/tasks");
   await page.goto(`${orchard.url}#/projects/${project!.id}`);
   await pick(page, "Archive");
   await expect(page.getByRole("region", { name: "Just archived" })).toBeVisible();
@@ -50,6 +51,10 @@ test("after deleting a project both tabs show the new claim with its own picture
   await dialog.getByRole("textbox").fill("Bells");
   await dialog.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(page.getByRole("region", { name: "Archived" })).toHaveCount(0);
+
+  // A read of the first task or its project can finish just after the archive takes effect.
+  const archived = new RegExp(`^422 .*/api/(projects/${project!.id}/(archive|pause|lead/messages)|tasks/${task!.id})$`);
+  wrong.splice(0, wrong.length, ...wrong.filter((one) => !archived.test(one)));
 
   orchard.script("implement", proof("now"));
   await page.goto(`${orchard.url}#/projects/new`);
@@ -65,8 +70,6 @@ test("after deleting a project both tabs show the new claim with its own picture
   const beside = await pixels(other, "now");
   await page.reload();
   const fresh = await pixels(page, "now");
-  const archived = new RegExp(`^422 .*/api/projects/${project!.id}/(archive|pause|lead/messages)$`);
-  wrong.splice(0, wrong.length, ...wrong.filter((one) => !archived.test(one)));
   expect(fresh !== first).toBe(true);
   const picture = (seen: string) => seen === first ? "before" : seen === fresh ? "now" : "unknown";
   expect([picture(second), picture(beside)]).toEqual(["now", "now"]);
