@@ -752,7 +752,7 @@ fn an_account_that_says_something_else_is_confirmed_again() {
         assert!(text(&offered["changed"]).contains(what), "{offered:#}");
         let account = account_of(&host, &id);
         assert!(text(&account["why"]).contains("confirm it again"));
-        assert_eq!(account["billed"], "unknown", "the owner's yes is gone");
+        assert_eq!(account["billed"], "nobody", "this says nothing new of that");
         let again = confirm(offered);
         assert_eq!(again["account"], id);
         assert!(again["changed"].is_null(), "{again:#}");
@@ -796,6 +796,11 @@ fn an_account_that_says_something_else_is_confirmed_again() {
     });
     let changed = text(&changed["accounts"][0]["changed"]).to_owned();
     assert!(changed.contains("who pays"), "{changed}");
+    let account = account_of(&host, &id);
+    assert_eq!(
+        account["billed"], "unknown",
+        "neither the old word nor the new one"
+    );
     host.stop();
 }
 

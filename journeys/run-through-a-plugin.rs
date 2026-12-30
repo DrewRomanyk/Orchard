@@ -1451,6 +1451,7 @@ fn an_account_that_the_owner_took_back_ends_its_run_and_is_as_new() {
     once["requestId"] = json!("take-back-once");
     let new = shop.host.tap(&path, &once);
     assert!(new["confirmedAt"].is_null() && new["signedIn"].is_null());
+    assert_eq!(new["billed"], "unknown", "the owner's yes to it is gone");
     assert!(text(&new["why"]).starts_with("You took back your yes"));
 
     let ended = shop.host.until_status(&task, "Implement", "stopped");

@@ -1108,6 +1108,16 @@ impl Orchard {
         })
     }
 
+    /// Whether the plugin still says who pays as the owner confirmed it. Before its first answer nothing speaks against that.
+    fn pays_as_confirmed(&self, known: &PluginAccount) -> bool {
+        let told = self.plugin_called(&known.plugin).ok();
+        let told = told.and_then(|one| Some(one.answer().ok()?.told));
+        told.is_none_or(|told| {
+            let mut accounts = told.accounts.iter();
+            accounts.any(|one| *one.id == *known.theirs && word(&one.pays) == known.pays)
+        })
+    }
+
     /// What its agents run in, such as T3 Code.
     pub(super) fn product_of(&self, plugin: &str) -> String {
         let told = self.plugin_called(plugin).ok();
@@ -1154,7 +1164,9 @@ impl Orchard {
             false => reach(reached.unwrap_or(Reached::Unknown)),
         };
         let paid = PAYS.into_iter().find(|one| word(one) == known.pays);
-        shown.billed = paid.filter(|_| known.holds).map_or(Billed::Unknown, billed);
+        shown.billed = paid
+            .filter(|_| known.holds && self.pays_as_confirmed(&known))
+            .map_or(Billed::Unknown, billed);
         shown.pays = paid.map_or_else(String::new, pays);
         shown.confirmed_at = known.holds.then(|| known.confirmed_at.clone());
         if !known.holds {
