@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import type { Draft } from "../../src/api/types.ts";
 import { connected, drafted } from "../../mock/story.ts";
 import type { Mock } from "../../mock/server.ts";
-import { audit, expect, pickProject, projectChoice, takes, tapRow, test, type Orchard, SEND, sendAs } from "./orchard.ts";
+import { audit, expect, holdRequest, pickProject, projectChoice, takes, tapRow, test, type Orchard, SEND, sendAs } from "./orchard.ts";
 
 // What a connected tool wrote goes to a Lead as something attached, once the owner sends it.
 
@@ -146,6 +146,50 @@ test("words that leave their draft stand below those that another window wrote s
   expect(sentTo(orchard, "/api/projects/prj-orchard/lead/messages")).toEqual([]);
   await page.reload();
   await expect(wish(page)).toHaveValue("Do not restart\n\nrestart");
+});
+
+test("words that another window sends right now do not come along", async ({ page, orchard }) => {
+  const path = "/api/projects/prj-pack/lead/messages";
+  leave(orchard.mock, { projectId: "prj-pack" });
+  await orchard.open("projects/prj-pack/new");
+  const other = await page.context().newPage();
+  await other.goto(`${orchard.url}#/projects/prj-pack/new`);
+  await expect(wish(other)).toHaveValue("");
+  await wish(page).fill("Ring twice");
+  await page.goto(`${orchard.url}#/projects/prj-pack/new?draft=1`);
+  await expect(chip(page)).toBeVisible();
+  await wish(page).fill("Only by day");
+  await wish(other).fill("Say why a check was skipped");
+  const { asked, release } = holdRequest(orchard.mock, "POST", path);
+  await send(other).click();
+  await asked;
+  await page.getByRole("button", { name: "Do not send the draft" }).click();
+  await expect(chip(page)).toHaveCount(0);
+  // Its own words are still there.
+  await expect(wish(page)).toHaveValue("Ring twice\n\nOnly by day");
+  release();
+  await expect(other).toHaveURL(/#\/projects\/prj-pack\?panel=/);
+  // What this window has to send stays as it was.
+  await page.reload();
+  await expect(wish(page)).toHaveValue("Ring twice\n\nOnly by day");
+});
+
+test("words that begin a project in another window do not come along either, whatever a third one sends", async ({ page, orchard }) => {
+  leave(orchard.mock, { projectId: "prj-pack" });
+  await orchard.open("projects/prj-pack/new?draft=1");
+  await expect(chip(page)).toBeVisible();
+  await wish(page).fill("Only by day");
+  await page.evaluate(() => {
+    const own = Object.keys(localStorage).find((name) => name.includes("new task"))!;
+    const { owner } = JSON.parse(localStorage.getItem(own)!);
+    const put = (name: string, value: unknown) => localStorage.setItem(`orchard.words.1 ${name}`, JSON.stringify({ owner, value }));
+    put("new task", "Build me a box");
+    put("new task begun", { requestId: "other", body: { text: "Build me a box" }, newest: 0 });
+    put("new task sent", { project: "prj-orchard", told: { text: "Ring twice" } });
+  });
+  await page.getByRole("button", { name: "Do not send the draft" }).click();
+  await expect(chip(page)).toHaveCount(0);
+  await expect(wish(page)).toHaveValue("Only by day");
 });
 
 test("words that never arrived stay, although another window sent the same draft", async ({ page, orchard }) => {

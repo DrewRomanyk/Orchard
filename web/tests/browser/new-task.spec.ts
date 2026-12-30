@@ -1,6 +1,6 @@
 // Guards tap, data: one tap makes a project, its Lead and its task once
 import type { Page } from "@playwright/test";
-import { addProject, asBefore, audit, expect, pickProject, projectChoice, takes, tapRow, test, type Orchard } from "./orchard.ts";
+import { addProject, asBefore, audit, expect, pickProject, projectChoice, sendAs, takes, tapRow, test, type Orchard } from "./orchard.ts";
 
 // A new project begins with the words for its first task. One tap makes its folder, its Lead and the message, or nothing.
 
@@ -309,4 +309,25 @@ test("a task about an artifact begins in the field, below what stands there alre
   await expect(page).toHaveURL(/#\/projects\/prj-orchard\/new$/);
   await expect(wish(page)).toHaveValue(/^Ring only by day\n\nAbout “[^]+”, https:\/\/[^]+:\n$/);
   expect(orchard.sent()).toEqual([]);
+});
+
+test("a task about an artifact that comes below the words of another window asks before it stops an agent", async ({ page, orchard }) => {
+  orchard.mock.artifacts.fill();
+  await orchard.open("tasks/t-pays?artifact=art-pull");
+  const other = await page.context().newPage();
+  await other.goto(`${orchard.url}#/projects/prj-orchard/new`);
+  await wish(other).fill("Ring only by day");
+  await other.close();
+  orchard.mock.nextIn("prj-orchard");
+  // This window saw the agent that is at work now over its own empty field.
+  await page.goto(`${orchard.url}#/projects/prj-orchard/new`);
+  await expect(wish(page)).toHaveValue("");
+  await expect(page.getByRole("button", { name: "Other ways to send" })).toBeVisible();
+  await page.goto(`${orchard.url}#/tasks/t-pays?artifact=art-pull`);
+  await page.getByRole("button", { name: /^More actions for / }).first().click();
+  await tapRow(page.getByRole("menuitem", { name: "Begin another task about this" }));
+  await expect(wish(page)).toHaveValue(/^Ring only by day\n\nAbout /);
+  await sendAs(page, "Interrupt");
+  await expect(page.getByText(/^Orchard does not know which run you wrote this for, so nothing was stopped\./)).toBeVisible();
+  expect(orchard.sent().filter(({ path }) => path.endsWith("/messages"))).toEqual([]);
 });
