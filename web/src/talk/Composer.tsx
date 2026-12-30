@@ -165,9 +165,9 @@ export const Note = ({ of, children }: { of: "cost" | "limit" | "pause"; childre
 export const notesOf = (id: string, account: Account | undefined, paused?: Paused) =>
   [account && (account.byUse !== undefined || onClaudePlan(account)) && "cost", account?.limit && "limit", paused && "pause"].filter(Boolean).map((of) => `${id}-${of}`).join(" ");
 
-/** The field with what stands in its frame. A key sends like the button at `tap`, but not where a finger types. `undo` lets go of what was sent. `waits` says that a tap sends something also without words. `ways` is what can happen with them while an agent works. With a `draft` the key sends also without words. */
+/** The field with what stands in its frame. A key sends like the button at `tap`, but not where a finger types. `undo` lets go of what was sent. `waits` says that a tap sends something also without words. `ways` is what can happen with them while an agent works, or once it has ended. With a `draft` the key sends also without words. */
 export function Field({ id, label, placeholder, written: { text, set, told }, busy, tap, tools, above, undo, ways, waits = false, draft = false, children }: {
-  above?: ReactNode; ways?: Pick<Ways, "sendOther" | "clicks" | "says">; undo?: () => void; waits?: boolean; draft?: boolean; id: string; label: string; placeholder: string; written: Pick<Written, "text"> & { told: unknown; set: (text: string | undefined) => void }; busy: boolean; tap: RefObject<HTMLButtonElement | null>; tools: ReactNode; children: ReactNode;
+  above?: ReactNode; ways?: Pick<Ways, "sendOther" | "clicks" | "says"> & { sendUsual?: () => void }; undo?: () => void; waits?: boolean; draft?: boolean; id: string; label: string; placeholder: string; written: Pick<Written, "text"> & { told: unknown; set: (text: string | undefined) => void }; busy: boolean; tap: RefObject<HTMLButtonElement | null>; tools: ReactNode; children: ReactNode;
 }) {
   const place = usePlace();
   const field = useRef<HTMLTextAreaElement>(null);
@@ -189,6 +189,7 @@ export function Field({ id, label, placeholder, written: { text, set, told }, bu
           lose(goes ? undefined : text);
           if (!goes) return;
           if (ways && isHeld(event)) ways.sendOther();
+          else if (ways?.sendUsual) ways.sendUsual();
           else tap.current!.click();
         }} />
       {told !== undefined && !busy && <p className="px-2 text-sm touch:pb-2">It is not known whether this arrived. If you send it again, it does not arrive twice. <button type="button" className="link" onClick={undo}>Change it</button></p>}

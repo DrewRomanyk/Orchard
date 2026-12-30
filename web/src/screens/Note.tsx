@@ -9,14 +9,27 @@ import { GOES_ON_SOON } from "../ui/words.ts";
 import { approved, designChanged, undecided, worker, workerChanged } from "./facts.ts";
 import { Outdates } from "./Question.tsx";
 
-/** Whether a note from the owner still reaches a worker of this phase. */
-export const takesNotes = (phase: Phase, task: Task) => task.stage !== "dropped" && ["working", "stopped", "continue", "result"].includes(phase.status);
+/** Whether a note from the owner still reaches a worker of this phase. What is in the way of one that worked before does not keep the next from coming. */
+export const takesNotes = (phase: Phase, task: Task) => task.stage !== "dropped"
+  && (["working", "stopped", "continue", "result"].includes(phase.status) || phase.run !== undefined && ["ready", "waits", "blocked"].includes(phase.status));
 
 /** Of the words, wherever the owner writes them. */
-const noteKey = (phase: Phase) => `note ${phase.id}`;
+export const noteKey = (phase: Phase) => `note ${phase.id}`;
 
 /** What went out last, and the messages that were here before it. It is `past` once the owner let go of these words while it was on its way. */
 interface Told { text: string; publication: number; had: string[]; past?: boolean }
+
+const idsOf = (phase: Phase) => [...phase.waiting, ...phase.takenUp].map(({ id, first = id }) => first);
+
+/** Words that go out with a decision. Its field can be gone before the answer comes, or the answer can be lost. `key` is that of the words. */
+export function useGoesOut(key: string, phase: Phase) {
+  const [, tell] = useDraft<Pick<Told, "text" | "had">>(`${key} sent`);
+  return { goes: (text: string) => tell({ text, had: idsOf(phase) }), over: () => tell(undefined) };
+}
+/** Whether an agent has them already. The same words from before are others. */
+const isThere = (told: Pick<Told, "text" | "had">, phase: Phase) => [...phase.waiting, ...phase.takenUp].some(({ id, first = id, text }) => text === told.text && !told.had.includes(first));
+/** The same for words that went out with a decision. The result has them too. */
+export const hasArrived = (told: Pick<Told, "text" | "had">, phase: Phase): boolean => phase.result?.decision?.note === told.text || isThere(told, phase);
 
 /**
  * The words of a note, what a tap rests on, and the tap. It `reaches` nobody without an approved design. While nobody knows
@@ -43,7 +56,7 @@ export function useNote(phase: Phase, task: Task) {
   // Only the page that sent it can repeat the very same tap. For any other one these are new words.
   const [isOld] = useState(told !== undefined && !unsure && !sending);
   // The answer to a tap can be lost. Then its words are here already, and a second tap would end another run with them.
-  const arrived = told !== undefined && !change.busy && [...phase.waiting, ...phase.takenUp].some(({ id, first = id, text }) => text === told.text && !told.had.includes(first));
+  const arrived = told !== undefined && !change.busy && isThere(told, phase);
   const over = () => tell(undefined);
   // The next tap with the same words is a new one, for whoever is at work then.
   const clear = useEffectEvent(() => { if (told?.past) over(); else { if (text === told?.text) write({ text: "" }); over(); } troubles.set(undefined); host.happened(at); });
@@ -73,7 +86,7 @@ export function useNote(phase: Phase, task: Task) {
       text, publication: was.design.number, ...was.receiver, ...(was.outdates ? { outdates: was.outdates.id } : {}), ...(interrupts && { interrupt: true }),
     };
     if ("again" in was && told) tell({ ...told, past: false });
-    else tell({ text, publication: body.publication, had: [...phase.waiting, ...phase.takenUp].map(({ id, first = id }) => first) });
+    else tell({ text, publication: body.publication, had: idsOf(phase) });
     await change.send<Task, NoteBody>(at, body, { say: body.interrupt ? `Interrupted. ${GOES_ON_SOON}` : "Note left for the worker", shows: paths.read.task(task.id), sent: key, done: over, refused: (why) => { if (why.error !== "signed_out") over(); }, ...(focus !== undefined && { focus }) });
     // They let go of an interrupt while it was on its way. If its answer is lost, the same words must not stop anyone again by themselves.
     if (body.interrupt && !host.isBusy(at) && host.draft<Told>(`${key} sent`)?.past) {

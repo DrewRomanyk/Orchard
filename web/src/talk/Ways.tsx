@@ -16,9 +16,9 @@ import { otherWay, usualWay, type Way } from "./way.ts";
 
 export const NAMES: Record<Way, string> = { queue: "Queue", steer: "Steer", interrupt: "Interrupt" };
 const DOES: Record<Way, string> = {
-  queue: "It gets this when it has finished what it does now. If it ends before that, this waits for the next one and does not start it.",
-  steer: "It reads this at its next step and goes on with its work.",
-  interrupt: "It stops what it does now and goes on with these words, in the same thread.",
+  queue: "It gets this when it has finished.",
+  steer: "It reads this and works on.",
+  interrupt: "It stops and goes on with this.",
 };
 const SIGNS: Record<Way, ReactNode> = { queue: <List />, steer: <ArrowUp className="rotate-45" />, interrupt: <Bolt /> };
 /** What stops work looks like what stops work. */
@@ -57,6 +57,23 @@ const seen = new Map<string, string | undefined>();
 export function seenWith(from: string, to: string, alone: boolean): void {
   if (seen.has(from) && (alone || seen.has(to) && seen.get(to) === seen.get(from))) seen.set(to, seen.get(from));
   else seen.delete(to);
+}
+
+/**
+ * For the keys in the same field once no agent works there. Whoever pressed one meant the agent that was at work as they wrote, so
+ * the first press only says that it ended. A tap means what the button says by then. While another one is `coming`, words are for that one.
+ */
+export function useEnded(key: string, tap: RefObject<HTMLButtonElement | null>, text: string, coming: boolean): Pick<Ways, "sendOther" | "clicks" | "says"> & { sendUsual: () => void } {
+  const [said, say] = useState<{ text: string; at: number }>();
+  const empty = text.trim() === "";
+  useEffect(() => { if (empty && !coming) seen.set(key, undefined); }, [empty, coming, key]);
+  const press = () => {
+    const knows = seen.has(key) && seen.get(key) === undefined;
+    if (knows && !(said?.text === text && performance.now() - said.at < 500)) return tap.current?.click();
+    seen.set(key, undefined);
+    if (!knows) say({ text, at: performance.now() });
+  };
+  return { sendUsual: press, sendOther: press, clicks: { onClickCapture: () => say(undefined) }, says: said?.text === text ? "No agent is at work here now, so nothing was sent." : undefined };
 }
 
 /** `key` is that of the words, `run` names the one that is at work, if any is. `text` is what the owner wrote, and `empty` says that there is nothing to send. */
