@@ -613,7 +613,8 @@ fn a_question_starts_no_lead() {
 /// What Claude Code received at one start.
 struct Received {
     flags: Vec<String>,
-    settings: Value,
+    /// Without the folders that are exactly this start's own.
+    settings: String,
     /// By which it reaches its scratch folder. On a Mac this is a short link.
     temporary: String,
     scratch: String,
@@ -633,7 +634,7 @@ fn received(world: &World, task: &str, start: u32) -> Received {
     let own = |kind: &str| data.join(kind).join(&run).to_str().unwrap().to_owned();
     let scratch = own("scratch");
     assert_eq!(folder, own("work"));
-    let mut names = vec![(folder, "ITS WORK"), (&scratch, "ITS SCRATCH")];
+    let mut reads = vec![json!(folder), json!(scratch)];
     if cfg!(target_os = "linux") {
         assert_eq!(temporary, scratch);
     } else {
@@ -641,7 +642,7 @@ fn received(world: &World, task: &str, start: u32) -> Received {
         let name = temporary.strip_prefix("/private/tmp/orch-");
         assert_eq!(name.map(str::len), Some(8), "{temporary}");
         assert_eq!(fs::read_link(temporary).unwrap(), Path::new(&scratch));
-        names.push((temporary, "ITS LINK"));
+        reads.push(json!(temporary));
     }
     let mut settings = None;
     let mut flags = Vec::new();
@@ -653,32 +654,39 @@ fn received(world: &World, task: &str, start: u32) -> Received {
             // On the next start Orchard names the model that the first run reported.
             "--model" => assert_eq!(args.next(), Some("claude-opus-5-6")),
             "--settings" => {
-                let mut file = fs::read_to_string(args.next().unwrap()).unwrap();
-                for (path, name) in &names {
-                    assert!(!file.contains(name));
-                    // Not in the name of another run that begins the same, such as `p3-10`.
-                    for end in ["\"", "/"] {
-                        file = file.replace(&format!("{path}{end}"), &format!("{name}{end}"));
-                    }
-                }
-                let given: Value = serde_json::from_str(&file).unwrap();
-                let files = &given["sandbox"]["filesystem"];
-                assert_eq!(files["allowWrite"], json!(["ITS SCRATCH"]));
+                let file = fs::read_to_string(args.next().unwrap()).unwrap();
+                let mut given: Value = serde_json::from_str(&file).unwrap();
+                let files = &mut given["sandbox"]["filesystem"];
+                assert_eq!(files["allowWrite"].take(), json!([scratch]));
+                let more = files["allowRead"].as_array_mut().unwrap();
+                assert_eq!(more.drain(..reads.len()).collect::<Vec<_>>(), reads);
                 // Two starts that both reach the folders of all runs look the same.
-                let (own, more) = files["allowRead"].as_array().unwrap().split_at(names.len());
-                assert!(own.iter().eq(names.iter().map(|(_, name)| name)));
                 for all in [data.as_path(), Path::new(temporary).parent().unwrap()] {
                     let reaches = |path: &Path| path.starts_with(all) || all.starts_with(path);
                     assert!(!more.iter().any(|path| reaches(Path::new(text(path)))));
                 }
-                settings = Some(given);
+                let rest = given.to_string();
+                assert!(!rest.contains("ITS WORK") && !rest.contains("/.."));
+                // A path, and a rule, which has one slash more.
+                let rest = rest.replace(&format!("\"{folder}/"), "\"ITS WORK/");
+                settings = Some(rest.replace(&format!("(/{folder}/"), "(ITS WORK/"));
             }
             _ => flags.push(arg.to_owned()),
         }
     }
+    let settings = settings.unwrap();
+    // Neither this run nor another one is named anywhere else.
+    let all = format!("{settings}{}", flags.concat());
+    for runs in [
+        data.join("work"),
+        data.join("scratch"),
+        "/private/tmp/orch-".into(),
+    ] {
+        assert!(!all.contains(runs.to_str().unwrap()), "{}", runs.display());
+    }
     Received {
         flags,
-        settings: settings.unwrap(),
+        settings,
         temporary: temporary.to_owned(),
         scratch,
     }
