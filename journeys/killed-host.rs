@@ -1773,3 +1773,65 @@ fn deleting_checks_that_delivered_work_is_still_on_a_local_branch() {
     assert_eq!((&now["onlyHere"], stale), (&json!(1), Some(409)));
     assert_eq!(delete(&host, &now), None);
 }
+
+#[test]
+fn looking_at_a_slow_archive_leaves_other_owner_taps_free() {
+    let place = Place::new();
+    let other = Place::new();
+    let active = Place::new();
+    let asked = place.path("asked");
+    let slow = place.path("slow");
+    place.before_git(&format!(
+        r#"case "$*" in "init --quiet --bare"*)
+            if [ -f '{}' ]; then
+                touch '{}'
+                sleep 15
+            fi;;
+        esac"#,
+        slow.display(),
+        asked.display()
+    ));
+    place.script(
+        "implement",
+        "write quiet.txt Hush.\ncall finish_phase {\"summary\": \"Quiet\", \"gaps\": []}\nfinish\n",
+    );
+    let host = Orchard::start(&place);
+    let first = host.add_project_with(&place, &json!([]));
+    let second = host.add_project_with(&other, &json!([]));
+    let third = host.add_project_with(&active, &json!([]));
+    let task = host.add_task(&first, "Quiet hours");
+    host.start_phase(&task, "Implement");
+    host.until_status(&task, "Implement", "result");
+    host.accept(&task, "Implement", false);
+    host.until(&task, "Implement", |p| {
+        p["delivery"]["state"] == "delivered"
+    });
+    assert_eq!(archive(&host, &first)["onlyHere"], 0);
+
+    let path = format!("/api/projects/{second}/archive");
+    let card = host.get(&path);
+    let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"],
+        "stops": [], "pullRequests": [], "waitedForBy": [] });
+    let pause = format!("/api/projects/{third}/pause");
+    let newest = host.get(&pause)["newest"].clone();
+    fs::write(&slow, "").unwrap();
+    std::thread::scope(|scope| {
+        let listing = scope.spawn(|| host.tap(&path, &seen));
+        until("the first project's repository is being read", || {
+            asked.exists()
+        });
+        host.tap(&pause, &json!({ "newest": newest }));
+        assert!(
+            !listing.is_finished(),
+            "the pause waited for an unrelated repository"
+        );
+        let listed = listing.join().unwrap();
+        assert_eq!(listed[1]["id"], first);
+        assert_eq!(
+            listed[1]["onlyHere"], 1,
+            "a timeout leaves the warning in place"
+        );
+    });
+    fs::remove_file(slow).unwrap();
+    assert_eq!(host.get("/api/archived-projects")[1]["onlyHere"], 0);
+}
