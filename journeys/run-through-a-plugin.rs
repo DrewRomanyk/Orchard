@@ -58,6 +58,7 @@ def is_recorded(what):
 
 
 def describe():
+    time.sleep(product.get("silent", 0))
     if product.get("gone"):
         return {"format": 1, "name": "Workshop", "version": "1", "accounts": []}
     can = dict.fromkeys(("ownTools", "cleanSetup", "ownerSetup", "seesSent", "goesOn"), "yes")
@@ -421,10 +422,10 @@ impl Workshop {
         );
         let news = self.asks_about(task).to_string();
         assert!(news.contains(NOBODY_KNOWS), "{news}");
+        // The Host writes this line right after the detail.
+        self.until_said(task, "First look in Workshop and in the list of programs");
         let log = self.log(task);
         assert!(log.contains(NOBODY_KNOWS), "{log}");
-        let first = "First look in Workshop and in the list of programs";
-        assert!(log.contains(first), "{log}");
 
         let (path, mut body) = resume(&view, "Implement");
         self.host.choose(&mut body, &self.account);
@@ -2161,6 +2162,29 @@ fn a_host_that_dies_right_after_a_clear_start_leaves_no_doubt() {
 fn a_host_that_dies_before_it_noted_the_failed_start_does_not_forget_it() {
     let (shop, task, agent) = dies_after_a_failed_start("fails");
     until_the_owner_looked(shop, &task, &agent);
+}
+
+/// The next Host ends the run before it has asked any plugin for its name, and what it writes then stays.
+#[test]
+fn an_agent_in_doubt_is_looked_for_by_the_name_that_the_owner_knows() {
+    let product = |silent: u64| json!({ "proves": "yes", "stuck": "fails", "silent": silent });
+    let in_doubt = |shop: &Workshop| {
+        let agent = begun_only(shop);
+        while shop.host.try_get("/api/inbox").is_some() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if cfg!(target_os = "linux") {
+            // The guard ends the agent there and is sure of it. Here it is not.
+            let mark = shop.place.data().join("private/runs/p3-1/start");
+            let start = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+            fs::write(mark, start.trim()).unwrap();
+        }
+        behaves(&shop.place, &product(5));
+        agent
+    };
+    let (shop, task, _agent) = dies_after_a_start(&product(0), "say Hello.\nhang", in_doubt);
+    shop.until_lost(&task);
+    shop.host.stop();
 }
 
 /// It noted its agent before it failed. So it can find and end it, and nobody has to be asked.
