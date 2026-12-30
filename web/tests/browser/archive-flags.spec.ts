@@ -39,6 +39,7 @@ test("archive names similar flags, a failed action changes nothing, and each res
   await expect(card).toHaveCount(0);
   await expect(page.getByRole("button", { name: "More", exact: true })).toBeFocused();
   await pick(page, "Archive");
+  await expect(card.getByRole("heading")).toBeFocused();
   await second.getByRole("link", { name: "review-v2" }).press("Enter");
   const target = part(page, "Rollout").getByRole("heading", { name: "review-v2" });
   await expect(target).toBeFocused();
