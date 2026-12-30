@@ -259,23 +259,26 @@ export function useChange(near = FRAME, keep = false): Change {
  * A creation with no other way to tell whether it arrived. Keep the tap beside the owner's words, even when the
  * form needs no typing. A session can end while the answer is on its way, so write it down before sending.
  */
-export function useCreation<T, B extends Command>(path: string, draft: string) {
+export function useCreation<T, B extends Command>(path: string, draft: string, at = path) {
   const host = useHost();
   const change = useChange(undefined, true);
-  const sending = useSending(path);
+  const sending = useSending(at);
   const key = `${draft} sent`;
-  const [tap, keep] = useDraft<{ body: Omit<B, "requestId">; requestId: string; written: unknown }>(key);
+  const [tap, keep] = useDraft<{ body: Omit<B, "requestId">; requestId: string; written: unknown; label?: string | undefined }>(key);
   const forget = () => keep(undefined);
-  const send = (body: Omit<B, "requestId">, then: Omit<Then<T>, "at" | "sent" | "refused" | "again">) => {
+  const send = (body: Omit<B, "requestId">, then: Omit<Then<T>, "at" | "sent" | "again">, label?: string) => {
     const written = host.draft(draft);
-    const one = tap ?? { body, requestId: host.newId(), written };
+    const one = tap ?? { body, requestId: host.newId(), written, label };
     if (!tap) keep(one);
-    host.recall(path, one.body, one.requestId);
+    host.recall(at, one.body, one.requestId);
     // A repeat still answers the first tap. It must leave anything written since that tap.
     const sent = written === one.written ? [draft, key] : key;
-    void change.send<T, B>(path, one.body, { ...then, sent, refused: forget, again: tap !== undefined });
+    void change.send<T, B>(path, one.body, {
+      ...then, at, sent, again: tap !== undefined,
+      refused: (why) => { forget(); then.refused?.(why); },
+    });
   };
-  return { here: change, change: { ...change, busy: change.busy || sending }, sent: tap?.body, unsure: tap !== undefined && !sending, send, forget };
+  return { here: change, change: { ...change, busy: change.busy || sending }, sent: tap?.body, label: tap?.label, unsure: tap !== undefined && !sending, send, forget };
 }
 
 /** True while nobody knows whether the creation at this address, or by this form, happened. */
