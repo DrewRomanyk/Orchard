@@ -93,7 +93,8 @@ fn is_open(lock: &File, word: &str) -> bool {
 
 /// The guards of the Host that wrote its word into this lock last. None of an earlier one keeps the lock,
 /// but one that was too slow has it until it has read the word. And an Orchard from before 2026-12-30 left
-/// no word. Nobody can tell which process it is then.
+/// no word. Nobody can tell which process it is then. Another program can have the same words, such as one
+/// that looks for them, so it also has to have this file open.
 pub fn left(lock: &File) -> io::Result<Vec<u32>> {
     let said = said_in(lock)?;
     let word = said.trim_end_matches(OPEN);
@@ -102,6 +103,10 @@ pub fn left(lock: &File) -> io::Result<Vec<u32>> {
     }
     #[cfg(target_os = "linux")]
     {
+        use std::os::unix::fs::MetadataExt;
+        let ours = lock.metadata()?;
+        let ours = (ours.dev(), ours.ino());
+        let is_same = |to: &Path| fs::metadata(to).is_ok_and(|one| (one.dev(), one.ino()) == ours);
         let is_one = |all: &[u8]| {
             let mut words = all.split(|byte| *byte == 0).skip(1);
             words.next() == Some(b"guard-own") && words.next() == Some(word.as_bytes())
@@ -109,43 +114,43 @@ pub fn left(lock: &File) -> io::Result<Vec<u32>> {
         let all = fs::read_dir("/proc")?.filter_map(|entry| {
             let entry = entry.ok()?;
             let id = entry.file_name().to_str()?.parse().ok()?;
-            is_one(&fs::read(entry.path().join("cmdline")).ok()?).then_some(id)
+            let is_it = is_one(&fs::read(entry.path().join("cmdline")).ok()?);
+            let mut open = fs::read_dir(is_it.then(|| entry.path().join("fd"))?).ok()?;
+            open.any(|one| one.is_ok_and(|one| is_same(&one.path())))
+                .then_some(id)
         });
         Ok(all.collect())
     }
     #[cfg(not(target_os = "linux"))]
     {
-        // Its own name can have spaces, and another program can have all of these words in one of its own,
-        // such as one that looks for them. So the name has to come right before them.
-        let known = |text: &str| text.contains(&format!(" guard-own {word} "));
-        let commands = asked(&["-x", "-ww", "-o", "pid=,command="])?;
-        let may: Vec<_> = commands.into_iter().filter(|(_, all)| known(all)).collect();
+        let known = format!(" guard-own {word} ");
+        let commands = asked("/bin/ps", &["-x", "-ww", "-o", "pid=,command="])?;
+        let lines = commands.lines().filter(|line| line.contains(&known));
+        let may: Vec<_> = lines
+            .filter_map(|line| line.split_whitespace().next())
+            .collect();
         if may.is_empty() {
             return Ok(vec![]);
         }
-        let ids: Vec<_> = may.iter().map(|(id, _)| id.to_string()).collect();
-        let names = asked(&["-ww", "-o", "pid=,comm=", "-p", &ids.join(",")])?;
-        let is_one = |(id, all): &(u32, String)| {
-            let name = names.iter().find(|(named, _)| named == id);
-            let after = name.and_then(|(_, name)| all.strip_prefix(name.as_str()));
-            after.is_some_and(|words| words.starts_with(&format!(" guard-own {word} ")))
-        };
-        Ok(may.into_iter().filter(is_one).map(|(id, _)| id).collect())
+        let place = rustix::fs::getpath(lock)?;
+        let place = place.to_str().map_err(io::Error::other)?;
+        // It fails if one of them has ended meanwhile, and says the rest all the same.
+        let ids = may.join(",");
+        let open = asked(
+            "/usr/sbin/lsof",
+            &["-w", "-t", "-a", "-p", &ids, "--", place],
+        )?;
+        Ok(open.lines().filter_map(|id| id.parse().ok()).collect())
     }
 }
 
 /// Without a guard, because none starts anything while the Host closes.
 #[cfg(not(target_os = "linux"))]
-fn asked(ps: &[&str]) -> io::Result<Vec<(u32, String)>> {
-    let mut command = Command::new("/bin/ps");
-    command.args(ps).env_clear().env("LC_ALL", "C");
+fn asked(program: &str, words: &[&str]) -> io::Result<String> {
+    let mut command = Command::new(program);
+    command.args(words).env_clear().env("LC_ALL", "C");
     let output = crate::group::listed(&mut command, Duration::from_secs(2))?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    let lines = text.lines().filter_map(|line| {
-        let (id, what) = line.trim_start().split_once(' ')?;
-        Some((id.parse().ok()?, what.to_owned()))
-    });
-    Ok(lines.collect())
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 pub fn command(program: impl AsRef<OsStr>) -> Command {

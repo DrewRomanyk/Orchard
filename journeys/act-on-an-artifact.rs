@@ -1199,26 +1199,36 @@ fn only_a_guard_of_the_same_data_is_named() {
         std::io::Read::read_exact(guard.stdout.as_mut().unwrap(), &mut began).unwrap();
         (folder, guard)
     });
-    // As when somebody looks for the guard with its whole line from the list of all processes.
+    // As when somebody looks for the guard, with a part of its line or all of it.
     let [(folder, guard), _] = &all;
     let ps = std::process::Command::new("/bin/ps")
         .args(["-ww", "-o", "command=", "-p", &guard.id().to_string()])
         .output()
         .unwrap();
     let line = String::from_utf8(ps.stdout).unwrap();
-    assert!(line.contains(&word_of(folder.path())), "{line}");
-    let mut looks = std::process::Command::new("/bin/sh")
-        .args(["-c", "read -r line", line.trim()])
-        .stdin(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
+    let word = word_of(folder.path());
+    assert!(line.contains(&word), "{line}");
+    let part = format!("guard-own {word} /");
+    let looks = [
+        &["grep", part.as_str()] as &[_],
+        &["grep", "guard-own", word.as_str(), "-"],
+        &["grep", "-e", line.trim()],
+    ];
+    let looks = looks.map(|words| {
+        let mut looks = std::process::Command::new(words[0]);
+        let looks = looks.args(&words[1..]).stdin(std::process::Stdio::piped());
+        looks.spawn().unwrap()
+    });
     let named = |folder: &DataFolder| {
         let lock = fs::File::open(folder.path().join("programs.lock")).unwrap();
         orchard_runner::guard::own::left(&lock).unwrap()
     };
     let named = all.each_ref().map(|(folder, _)| named(folder));
-    drop(looks.stdin.take());
-    looks.wait().unwrap();
+    for mut one in looks {
+        assert_eq!(one.try_wait().unwrap(), None, "it looks no more");
+        drop(one.stdin.take());
+        one.wait().unwrap();
+    }
     for ((folder, mut guard), named) in all.into_iter().zip(named) {
         drop(guard.stdin.take());
         guard.wait().unwrap();

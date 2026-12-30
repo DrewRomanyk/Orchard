@@ -126,12 +126,12 @@ impl DataFolder {
     pub fn end_programs(&self) -> io::Result<Option<String>> {
         own::close(&self.programs, &self.word)?;
         let limit = fault::limit("last programs", LAST_PROGRAMS);
-        if !have_ended(&self.programs, limit, || {})? {
+        if !matches!(have_ended(&self.programs, limit, || {}), Ok(true)) {
             return Ok(Some(who(&self.programs)));
         }
         // What still comes, such as the end of a demo, may try to start one. That is refused and must not
         // wait for us.
-        self.programs.unlock()?;
+        let _ = self.programs.unlock();
         Ok(None)
     }
 
