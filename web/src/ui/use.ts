@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffe
 import type { Host, Loaded, Read } from "../api/host.ts";
 import type { Command, Refusal } from "../api/types.ts";
 import { arrive, closed, placing, title, writesElsewhere } from "./focus.ts";
-import { parse } from "./route.ts";
+import { parse, stepping } from "./route.ts";
 import { FRAME, Troubles } from "./trouble.ts";
 
 export const HostContext = createContext<Host | undefined>(undefined);
@@ -317,24 +317,42 @@ export function useSending(at: string): boolean {
 
 /**
  * Moves the focus once the page has caught up with a change and what lay above it is gone, unless a tap took it somewhere
- * else before that. With a `host` it also waits for something that is drawn only after more reads, however long these take.
+ * else before that. A panel that is done closes with a step back, and until that has come it can hide the page.
+ * With a `host` it also waits for something that is drawn only after more reads, however long these take.
  * If the owner was writing in `was`, they go on at the same place in the text.
  */
 export function focusOn(id: string | readonly string[], host?: Host, was?: Element | null): void {
   const find = () => [id].flat().map((one) => document.getElementById(one)).find((el) => el?.checkVisibility());
   const from = document.activeElement;
-  let before: Element | null | undefined;
-  const tap = () => { before = document.activeElement; };
-  addEventListener("pointerdown", tap, { capture: true, once: true });
-  void closed().then(() => {
+  const move = async () => {
+    const step = stepping(), left = step && await leavesDuring(step);
+    if (left === "away") return;
+    let before: Element | null | undefined;
+    const tap = () => { before = document.activeElement; };
+    addEventListener("pointerdown", tap, { capture: true, once: true });
+    await closed();
     removeEventListener("pointerdown", tap, true);
     const now = document.activeElement;
+    if (left && now === left) return;
     if (writesElsewhere(from) || (before !== undefined && now !== before && now !== document.body)) return;
     const el = find();
     if (el) arrive(el, {});
     if (el instanceof HTMLTextAreaElement && was instanceof HTMLTextAreaElement) el.setSelectionRange(was.selectionStart, was.selectionEnd);
     if (!el && host) void focusLater(find, host);
-  });
+  };
+  void move();
+}
+
+/** Where a tap or a key of the owner took the focus until this step came, if it did. "away" if they are on another page. */
+async function leavesDuring(step: NonNullable<ReturnType<typeof stepping>>): Promise<Element | "away" | undefined> {
+  let before: Element | null | undefined;
+  const acts = () => { if (before === undefined) before = document.activeElement; };
+  const kinds = ["pointerdown", "keydown"];
+  for (const kind of kinds) addEventListener(kind, acts, true);
+  const { had, away } = await step;
+  for (const kind of kinds) removeEventListener(kind, acts, true);
+  if (away) return "away";
+  return before !== undefined && had && had !== before && had !== document.body ? had : undefined;
 }
 
 /** Whatever the owner does meanwhile says that they went on, and then the focus stays with them. */
