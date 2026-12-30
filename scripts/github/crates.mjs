@@ -5,6 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readd
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
+import { TRUNK } from "../trunk.mjs";
 
 const ask = (program, ...args) => execFileSync(program, args, { encoding: "utf8", maxBuffer: 1 << 27, timeout: 30_000 });
 const sum = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -66,10 +67,10 @@ export function restore(folder, target, identity) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const folder = join(process.env.RUNNER_TEMP, "crates");
-  if (process.argv[2] === "save" && process.env.GITHUB_EVENT_NAME === "push" && process.env.GITHUB_REF === "refs/heads/main") {
+  if (process.argv[2] === "save" && process.env.GITHUB_EVENT_NAME === "push" && process.env.GITHUB_REF === `refs/heads/${TRUNK}`) {
     save(folder, "target/debug", key(), JSON.parse(ask("cargo", "metadata", "--offline", "--locked", "--all-features", "--format-version=1")));
     appendFileSync(process.env.GITHUB_OUTPUT, "saved=yes\n");
   } else if (process.argv[2] === "restore" && process.env.GITHUB_EVENT_NAME === "pull_request") {
     console.log(restore(folder, "target", key()) ? "Restored registry crates." : "The crates do not match. Building from scratch.");
-  } else throw new Error("Only main supplies crates and only pull requests use them.");
+  } else throw new Error(`Only ${TRUNK} supplies crates and only pull requests use them.`);
 }

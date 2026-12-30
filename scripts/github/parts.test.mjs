@@ -333,7 +333,7 @@ test("the only actions are GitHub's own for artifacts, each by its full commit",
 });
 
 test("only a successful push of main can supply crates, and only to a pull request", () => {
-  const commands = job => stepsOf(job).filter(step => /crates|registry-/.test(step));
+  const commands = job => stepsOf(job).filter(step => step.includes("crates"));
   const [lookup, relay] = commands("plan"), [get, take, pack, leave] = commands("build");
   assert.equal(commands("plan").length, 2);
   assert.equal(commands("build").length, 4);
@@ -345,7 +345,7 @@ test("only a successful push of main can supply crates, and only to a pull reque
   assert.match(lookup, /gh run download "\$run" -R "\$GITHUB_REPOSITORY" --name "crates-\$attempt"/);
   assert.match(relay, /if: steps.crates.outputs.found == 'yes'/);
   assert.match(get, /if: github.event_name == 'pull_request' && needs.plan.outputs.crates != ''/);
-  for (const step of [relay, get]) assert.match(step, /^ {10}name: registry-\$\{\{ github.run_attempt \}\}$/m);
+  for (const step of [relay, get]) assert.match(step, /^ {10}name: relayed-crates-\$\{\{ github.run_attempt \}\}$/m);
   assert.match(take, /if: steps.crates.outcome == 'success'/);
   assert.match(take, /crates.mjs restore/);
   for (const step of [pack, leave]) assert.match(step, /^ {8}if: github.event_name == 'push' && github.ref == 'refs\/heads\/main'(?: && steps.save.outputs.saved == 'yes')?$/m);
@@ -370,12 +370,12 @@ test("the cache commands enforce the event and collect the actual inputs", () =>
   const run = (command, event, ref, changed = "") => spawnSync(process.execPath, [fileURLToPath(new URL("crates.mjs", import.meta.url)), command], {
     cwd: folder, encoding: "utf8", env: { PATH: folder + ":/usr/bin:/bin", RUNNER_TEMP: folder, GITHUB_OUTPUT: at("output"), GITHUB_EVENT_NAME: event, GITHUB_REF: ref, CHANGED: changed },
   });
-  const main = "refs/heads/main", pull = "refs/pull/1/merge", restore = changed => run("restore", "pull_request", pull, changed);
+  const main = `refs/heads/${TRUNK}`, pull = "refs/pull/1/merge", restore = changed => run("restore", "pull_request", pull, changed);
   try {
     for (const [command, event, ref] of [["save", "pull_request", main], ["save", "push", "refs/heads/other"], ["restore", "push", main]]) {
       const result = run(command, event, ref);
       assert.notEqual(result.status, 0);
-      assert.match(result.stderr, /Only main supplies crates/);
+      assert(result.stderr.includes(`Only ${TRUNK} supplies crates`), result.stderr);
     }
     for (const name of ["git", "cargo", "rustc", "cc", "ld"]) writeFileSync(at(name), `#!/bin/sh
 if [ "${name} $1" = "cargo metadata" ]; then
@@ -456,13 +456,13 @@ test("a run that is started again counts nothing that an earlier attempt of it s
   const names = step => [...step.matchAll(/^ {10}(?:name|pattern): (.+)$/gm)].map(([, name]) => name), all = Object.keys(jobs).flatMap(job => stepsOf(job).flatMap(names));
   const said = (name, attempt, job) => name.replace("${{ github.run_attempt }}", attempt).replace("${{ github.job }}", job).replace("${{ strategy.job-index }}", "1");
   const kept = attempt => ["plan", "build", "behind", "alone"].flatMap(job => stepsOf(job).filter(step => /uses: (&upload actions\/upload|\*upload)/.test(step)).flatMap(names).map(name => said(name, attempt, job)));
-  assert.deepEqual(kept(2), ["told-2-plan", "registry-2", "built-2", "crates-2", "told-2-build-1", "told-2-behind-1", "told-2-alone-1"]);
+  assert.deepEqual(kept(2), ["told-2-plan", "relayed-crates-2", "built-2", "crates-2", "told-2-build-1", "told-2-behind-1", "told-2-alone-1"]);
   const [wanted] = names(stepsOf("result").find(step => step.includes("download-artifact"))), [built] = names(stepsOf("behind").find(step => step.includes("download-artifact")));
   for (const [attempt, others] of [[1, [2, 11, 12]], [2, [1, 12, 21]], [11, [1, 2, 111]]]) {
     assert(kept(attempt).includes(said(built, attempt)));
     const isRead = one => matchesGlob(one, said(wanted, attempt));
     assert.equal(kept(attempt).filter(isRead).length, 4, "all that its own parts say");
-    assert.deepEqual(others.flatMap(kept).filter(one => isRead(one) || one === said(built, attempt) || one === `registry-${attempt}`), []);
+    assert.deepEqual(others.flatMap(kept).filter(one => isRead(one) || one === said(built, attempt) || one === `relayed-crates-${attempt}`), []);
   }
   assert.equal(all.length, 11);
   assert.equal(stepsOf("chance").filter(step => names(step).includes(wanted)).length, 1);
