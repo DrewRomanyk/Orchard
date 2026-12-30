@@ -68,6 +68,12 @@ test("what a review found in a design stands beside the yes to it, and a version
   await expect(asked(page)).toContainText("Nobody has reviewed v2 yet.");
   await expect(text).toContainText("Nobody has reviewed v2 yet. The review of v1:");
   await expect(found).toContainText("v2 came after it.");
+
+  // While somebody reads it, nothing is missing.
+  Object.assign(task.phaseDetails[1]!, { status: "working", run: { ...run, generation: 2, endedAt: undefined, ending: undefined }, result: undefined });
+  orchard.mock.changed([task.id]);
+  await page.goto(`${orchard.url}#/tasks/t-guide?show=design`);
+  await expect(text).not.toContainText("Nobody has reviewed");
 });
 
 test("a question that the agent of a design asked leads to that question", async ({ page, orchard }) => {
