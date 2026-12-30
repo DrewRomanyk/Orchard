@@ -3932,6 +3932,12 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
     let flag = json!([{ "on": alarms, "until": "flag_some", "why": "w" }]);
     for (field, value, why) in [
         (
+            "design",
+            json!({ "text": "A month as CSV.", "accept": true }),
+            "Approach",
+        ),
+        ("design", json!({ "draft": 1, "accept": true }), "draft"),
+        (
             "workflow",
             json!("engineering/none"),
             "which Orchard does not have",
@@ -5616,4 +5622,30 @@ fn the_example_question_can_copy_the_approval_from_the_brief() {
     ask("request_help", &question).unwrap();
     let sent = host.until_status(&task, BUILD, "asks");
     assert_eq!(open_question(&sent)["ask"], question["ask"]);
+}
+
+#[test]
+fn a_description_alone_cannot_start_a_small_change() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let id = orchard.draft_task(
+        &project,
+        "Quiet hours",
+        SMALL_CHANGE,
+        "At night nothing rings.",
+    );
+    let path = format!("/api/tasks/{id}/approve");
+    let (_, why) = orchard.refused(&path, &approval(&orchard.task(&id)));
+    assert!(why.contains("Approach"), "{why}");
+    let edit = json!({ "text": DESIGN, "after": 1 });
+    let next = orchard.tap(&format!("/api/tasks/{id}/design"), &edit);
+    let yes = approval(&next);
+    let mut old = yes.clone();
+    old["revision"] = 1.into();
+    assert!(orchard.refused(&path, &old).1.contains("Approach"));
+    assert_eq!(phase(&orchard.task(&id), BUILD)["status"], "blocked");
+    let approved = orchard.tap(&path, &yes);
+    assert_eq!(approved["design"]["publication"]["revision"], 2);
+    assert_eq!(phase(&approved, BUILD)["status"], "ready");
 }
