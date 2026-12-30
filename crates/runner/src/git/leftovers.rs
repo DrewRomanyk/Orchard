@@ -7,10 +7,14 @@ use std::{
     io,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use super::{Chosen, Commit, Git, Project, folder::sweep_scratch, owner::Repository};
+use super::{
+    Chosen, Commit, Git, Project,
+    folder::sweep_scratch,
+    owner::{Repository, View},
+};
 use crate::error::Result;
 
 /// What a folder holds. No link in it is followed.
@@ -253,62 +257,112 @@ pub fn sweep_locks(bare: &Path) -> usize {
 }
 
 impl Project {
-    /// Whether the owner's branches and tags hold every commit that is here, so that this copy can be
-    /// made again without loss. One that merely lies there still can go with the next `git gc`, and one
-    /// that only a branch of a server holds with the next `git fetch --prune`. False if nobody can tell.
-    /// Reads only.
+    /// Whether the owner's branches and tags hold the cached commits and Git can still read their
+    /// contents. A loose commit can disappear with the next gc, and a remote branch with the next fetch.
     pub fn is_all_in<'a>(&self, owner: impl Into<Chosen<'a>>) -> Result<bool> {
-        let owner = Repository::chosen(owner.into(), "refs/heads/orchard-")?;
-        // The look at all of it can take long, so it comes only if it matters. The owner can delete a
-        // branch meanwhile.
-        Ok(self.compared(&owner)? && self.is_whole()? && self.compared(&owner)?)
+        self.is_all_in_within(owner, Duration::from_secs(60))
     }
 
-    fn compared(&self, owner: &Repository) -> Result<bool> {
-        let all = self
-            .git()
-            .args(["cat-file", "--batch-all-objects", "--unordered"])
-            .arg("--batch-check=%(objecttype) %(objectname)")
-            .run(b"")?;
-        let all = String::from_utf8_lossy(&all).into_owned();
-        let mut commits = vec![];
-        for line in all.lines() {
-            match line.split_once(' ') {
-                Some(("commit", commit)) => commits.push(Commit::parse(commit)?),
-                Some(("tree" | "blob" | "tag", _)) => {}
-                // Such as one that is there and cannot be read.
-                _ => return Ok(false),
-            }
+    /// All Git calls share the time available to check one copy. Only Ok(true) permits removal.
+    pub fn is_all_in_within<'a>(
+        &self,
+        owner: impl Into<Chosen<'a>>,
+        time: Duration,
+    ) -> Result<bool> {
+        let until = Instant::now() + time;
+        let owner = Repository::chosen(owner.into(), "refs/heads/orchard-")?;
+        let result = self.check_history(&owner, until);
+        if Instant::now() >= until {
+            return crate::error::refused(format!(
+                "Checking the copy took longer than {} seconds",
+                time.as_secs()
+            ));
         }
-        if commits.is_empty() {
+        result
+    }
+
+    fn check_history(&self, owner: &Repository, until: Instant) -> Result<bool> {
+        let Some(commit) = self.compared(owner, until)? else {
+            return Ok(false);
+        };
+        if !self.is_whole(until)? {
             return Ok(false);
         }
-        let asked: String = commits.iter().map(|one| format!("{one}\n")).collect();
-        self.beside(owner, |window| {
-            // A history that was cut off since has fewer files than its commits say.
-            if window.join("shallow").exists() && !self.is_cut_off() {
-                return Ok(false);
+        // An intact index can name a blob whose bytes are damaged. Read and verify the objects
+        // through our own Git directory, without the owner's settings or a fetch to repair them.
+        // Git 2.50 also checks refs and rejects our links. Keep this view's own empty refs
+        // and name a known commit, so an obsolete remote HEAD cannot prevent cleanup either.
+        let whole = self.beside_within(owner, View::ObjectsOnly, left(until), |window| {
+            let read = Git::at(window)
+                .args([
+                    "fsck",
+                    "--full",
+                    "--no-dangling",
+                    "--no-reflogs",
+                    "--no-progress",
+                    commit.as_str(),
+                ])
+                .output_within(left(until), b"")?;
+            Ok(read.status.success() && read.stdout.is_empty())
+        })?;
+        // The owner could have removed a branch during verification.
+        Ok(whole && self.compared(owner, until)?.is_some())
+    }
+
+    fn compared(&self, owner: &Repository, until: Instant) -> Result<Option<Commit>> {
+        let format = "--batch-check=%(objecttype) %(objectname)";
+        let all = self
+            .git()
+            .args(["cat-file", "--batch-all-objects", "--unordered", format])
+            .run_within(left(until), b"")?;
+        let mut commits = String::new();
+        let mut objects = String::new();
+        for line in String::from_utf8_lossy(&all).lines() {
+            let Some((kind, id)) = line.split_once(' ') else {
+                return Ok(None);
+            };
+            match kind {
+                "commit" => {
+                    Commit::parse(id)?;
+                    commits.push_str(id);
+                    commits.push('\n');
+                }
+                "tree" | "blob" | "tag" => {}
+                _ => return Ok(None),
             }
+            objects.push_str(id);
+            objects.push('\n');
+        }
+        let Some(first) = commits.lines().next() else {
+            return Ok(None);
+        };
+        self.beside_within(owner, View::WithRefs, left(until), |window| {
+            if window.join("shallow").try_exists()? && !self.is_cut_off() {
+                return Ok(None);
+            }
+            // Git can exit successfully with missing objects or a short answer.
             let there = Git::at(window)
-                .args(["cat-file", "--batch-check=%(objecttype)"])
-                .run(asked.as_bytes())?;
-            let there = String::from_utf8_lossy(&there).into_owned();
-            let found = there.lines().filter(|line| *line == "commit").count();
-            if found != commits.len() {
-                return Ok(false);
+                .args(["cat-file", format])
+                .run_within(left(until), objects.as_bytes())?;
+            if there != all {
+                return Ok(None);
             }
             // The second `--not` ends the first, for every version of git.
             let loose = Git::at(window)
                 .args(["rev-list", "--max-count=1", "--not", "--branches", "--tags"])
                 .args(["--not", "--stdin"])
-                .run(asked.as_bytes())?;
-            Ok(loose.is_empty())
+                .run_within(left(until), commits.as_bytes())?;
+            if loose.is_empty() {
+                Commit::parse(first).map(Some)
+            } else {
+                Ok(None)
+            }
         })
     }
 
     /// Whether git can read all that is here. It leaves out a pack whose index is damaged, gone or
     /// closed, and a folder that it cannot open, and still says that all went well.
-    fn is_whole(&self) -> Result<bool> {
+    fn is_whole(&self, until: Instant) -> Result<bool> {
         let objects = self.dir.join("objects");
         let mut packs = vec![];
         for folder in fs::read_dir(&objects)? {
@@ -326,12 +380,16 @@ impl Project {
         // So few that they fit into one command.
         for some in packs.chunks(100) {
             let read = self.git().arg("verify-pack").arg("--").args(some);
-            if !read.output(b"")?.status.success() {
+            if !read.output_within(left(until), b"")?.status.success() {
                 return Ok(false);
             }
         }
         Ok(true)
     }
+}
+
+fn left(until: Instant) -> Duration {
+    until.saturating_duration_since(Instant::now())
 }
 
 #[cfg(test)]

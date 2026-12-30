@@ -1,5 +1,5 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import type { Loaded } from "../api/host.ts";
 import type { Check, Command } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
@@ -12,7 +12,7 @@ import { NEEDS_YOU } from "./route.ts";
 import { useClock, useSettings } from "./settings.ts";
 import { useNothingShown, type Shown } from "./shown.ts";
 import { isHeld } from "./keys.ts";
-import { beganOn, useMoved } from "./moved.ts";
+import { beganOn, refuses, UNCLEAR, useMoved } from "./moved.ts";
 import { FRAME } from "./trouble.ts";
 import { VoiceContext, useHost, useSent, useStatus, type Change, type Words } from "./use.ts";
 import { nameWindow } from "./window.ts";
@@ -33,7 +33,7 @@ const LOOKS = { go: "default", plain: "outline", first: "outline", stop: "destru
  * few seconds, for something that can take long. `second` is for a button beside another one with the same `shown` and
  * `change`: that one already says what changed and what the Host refused. `hush` keeps the reason for a screen reader, where nobody has to be told, and "all" does so also with what holds for every button.
  */
-export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false, hush = false, className, button: given, beside, means: more }: {
+export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false, hush = false, className, button: given, beside, means: more, who }: {
   children: ReactNode;
   shown: Shown<T>;
   onAct: (was: T) => void;
@@ -51,6 +51,8 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   hush?: boolean | "all";
   className?: string;
   button?: RefObject<HTMLButtonElement | null>;
+  /** Whom a tap reaches, where the button does not say it. See `useMoved`. */
+  who?: string | undefined;
   /** The other half of this button, such as a menu with more ways to do it. It works also while this half is off. */
   beside?: ReactNode;
   /** What a tap can do besides that is not in the facts, such as with a key held. If it changes under a finger, that tap counts for nothing, and so if the key itself goes down or up. */
@@ -61,8 +63,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   const own = useId();
   const mine = useRef<HTMLButtonElement>(null);
   const button = given ?? mine;
-  const { press, isMeant } = useMoved(button);
-  // Whether the owner reads that a tap was not meant for this.
+  const { press, misses, stands } = useMoved(button, who);
   const [missed, miss] = useState<string>();
   const { facts, changed } = shown;
   const reason = !online ? "Off until Orchard answers again."
@@ -72,11 +73,13 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   const disabled = Boolean(reason) || change.busy;
   const means = (held = false) => (disabled ? undefined : JSON.stringify([facts, more, more !== undefined && held]));
   const all = [{ name: children, onAct, look, title }, ...also];
-  // The page moves all of them together, so the first one says it for all.
   const draw = ({ name, onAct, look = "plain", title }: (typeof all)[number], i: number) => (
     <button
       key={i}
-      ref={i === 0 ? button : undefined}
+      ref={(one) => {
+        if (i === 0) button.current = one;
+        stands(one, means);
+      }}
       id={i === 0 ? own : undefined}
       type="button"
       title={title}
@@ -94,9 +97,14 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
         if (disabled || !facts || event.detail > 1) return;
         // A key on the button does what the button says, whatever else is held.
         const by = event.detail === 0 ? "key" : "finger", held = by === "finger" && isHeld(event);
-        const meant = isMeant(event.currentTarget, by, means(held));
-        miss(meant ? undefined : more !== undefined && by === "finger" && isMeant(event.currentTarget, by, means(!held)) ? "The key went down or up during the click, so nothing was sent." : "The page had just changed here, so nothing was sent.");
-        if (meant) onAct(facts);
+        const why = misses(event.currentTarget, by, means(held));
+        if (why) {
+          const changedKey = more !== undefined && by === "finger" && !misses(event.currentTarget, by, means(!held));
+          return refuses(() => flushSync(() => miss(changedKey ? "The key went down or up during the click, so nothing was sent."
+            : why === "changed" ? "The page had just changed here, so nothing was sent." : UNCLEAR)));
+        }
+        miss(undefined);
+        onAct(facts);
       }}
     >
       {name}
