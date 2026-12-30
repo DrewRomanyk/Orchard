@@ -744,7 +744,7 @@ impl Store {
                 "SELECT EXISTS (SELECT 1 FROM artifact_actions x JOIN draft_yeses y ON y.space=x.space
                         AND y.merge_action=x.id AND y.version=x.version
                     WHERE x.space=? AND x.id=? AND x.artifact=? AND x.operation=? AND x.digest=?
-                    AND x.state='running' AND x.rule IS NULL)",
+                    AND x.state='running' AND x.rule IS NULL AND x.held=0)",
             )
             .bind(space)
             .bind(id)

@@ -586,7 +586,7 @@ async fn a_hold_ends_the_yes_wherever_it_was_set() -> Result<()> {
 #[tokio::test]
 async fn everything_is_asked_once_more_right_before_it_is_sent() -> Result<()> {
     for what in [
-        "hold", "commit", "base", "check", "label", "person", "kind", "none",
+        "hold", "over", "commit", "base", "check", "label", "person", "kind", "none",
     ] {
         let change = Change::waits().await?;
         change.reads(&good("one")).await?;
@@ -594,6 +594,11 @@ async fn everything_is_asked_once_more_right_before_it_is_sent() -> Result<()> {
         let store = &change.desk.store;
         match what {
             "hold" => _ = done(store.hold_merge(tap(), &change.id).await?),
+            // Whoever takes a hold away starts nothing, and this merge is from before it.
+            "over" => {
+                let number = done(store.hold_merge(tap(), &change.id).await?);
+                done(store.end_hold(tap(), &change.id, number).await?);
+            }
             "commit" => change.reads(&good("two")).await?,
             "base" => {
                 let other = Value::Text("next".into());

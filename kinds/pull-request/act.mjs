@@ -42,6 +42,9 @@ function no(why) {
   throw new Refused(why);
 }
 
+/** Orchard remembers this one, because the label can be gone before it looks again. */
+class Held extends Refused {}
+
 /**
  * The very last question before a merge. It comes after the yes of Orchard, because that can take over a minute, and
  * GitHub has no way to merge only if a label is not there. Nor does it compare the commit for a comment that a bot
@@ -51,7 +54,7 @@ async function notHeld(host, id, version, settings) {
   const { node, hidden } = await graphql(host, `query($id: ID!) { node(id: $id) { ... on PullRequest { headRefOid ${LABELS} } } }`, { id });
   if (node?.headRefOid !== version) no("Somebody changed it since you looked. Nothing was merged.");
   const { on, by } = heldBy(node, hidden, settings);
-  if (on) no(`It is on hold: ${by}. Nothing was merged.`);
+  if (on) throw new Held(`It is on hold: ${by}. Nothing was merged.`);
   if (on === null) no("GitHub does not show all of its labels, so nobody can tell whether it is on hold. Nothing was merged.");
 }
 
@@ -135,6 +138,7 @@ export async function act(host, id, { artifact: { version }, action, input, oper
     if (!written) await permission();
     return { did };
   } catch (error) {
+    if (error instanceof Held) return { held: error.message };
     return written && !(error instanceof Refused) ? { unsure: error.message } : { refused: error.message };
   }
 }

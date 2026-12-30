@@ -8,23 +8,28 @@
 - **Anybody who may set a label where it is.** The kind says in each reading whether somebody does. For a pull request that is a label with one of the owner's words in it: `hold`, `on hold`, `do not merge`, `don't merge` and `dnm` to begin with, and others for each repository if they like.
 - **A hold is about the change, not about its commit.** A later commit is on hold too. If two kinds know the same link, a hold at one of them counts for both. For the other one that is what the last look said, and if that one did not say anything yet or cannot be read now, it is unknown.
   - An entry says nothing any more if its link ended, its task was dropped, its project is archived, or its source says that it is gone. Nobody looks at it then, so its last word would hold the change for ever. Every other one is looked at as long as the change is, also if its own task is finished.
-  - The owner's own hold stays all the same, also when the project goes in which it was set. It stays too when the change gets another address, such as after its repository moved, although one of the entries can hear of that later than the other, or never. A label that only the other kind can see counts again from that one's next look at the new address, and until then nothing merges by itself that was there.
+  - The owner's own hold stays all the same, also when the project goes in which it was set.
+  - **When the change gets another address, such as after its repository moved, everything that shared the old one goes along at once,** although one of the entries can hear of that later than the other, or never. So nothing that held it is left behind, and whatever gets the old address one day is not on hold for it. If an entry still says the old address, all go back with it until the next one says the new address again. They never part.
 
 **Unknown is no "no".** If GitHub does not answer, or shows only a part of the labels, nothing merges, whoever wants it.
 
 ## When it is asked
 
 1. In the transaction that writes a merge down, by a rule, by an agent with the right to it, or by the owner's tap. A look right before that says what is there now.
-2. Once more in the store when the program has everything ready. A kind that can tell about merges has to ask for that in every action, or Orchard does not take it.
-3. The program reads the labels and the newest commit itself as the last thing before it merges, or before it writes the comment that has a bot merge. That comes after the yes of the store, which can take a minute while the database is busy.
+2. Once more in the store when the program has everything ready. A kind that can tell about merges has to ask for that in every action, or Orchard does not take it. For the program of another kind, which asks nothing, Orchard does it as the last thing before it starts it.
+3. The program reads the labels and the newest commit itself as the last thing before it merges, or before it writes the comment that has a bot merge. That comes after the yes of the store, which can take a minute while the database is busy. If it finds a hold, it says so with an answer of its own, and what was there then counts as held.
 
-What counts as a merge is what [021](021-needs-a-person.md#what-counts-as-a-merge-and-as-a-flag) counts as one, so a comment with `/merge` is on hold too. A schedule for a flag asks none of this, so none of its steps may count as a merge.
+What counts as a merge is what [021](021-needs-a-person.md#what-counts-as-a-merge-and-as-a-flag) counts as one, so a comment with `/merge` is on hold too. The version in the owner's own words is filled in before that. A schedule for a flag asks none of this, so none of its steps may count as a merge, also not the one that turns the flag off.
 
 **Two gaps stay open.** A label that somebody sets in the moment between the last question and the merge comes too late: GitHub compares the commit, and knows no such condition for a label. For a comment that a bot waits for it compares the commit neither, so a push in that moment is missed there too. And once a merge waits in GitHub's own line, or GitHub merges by itself, Orchard has no part in it. The page says so beside the hold.
 
 ## The end of a hold merges nothing
 
-Every version that was there while it was on hold is remembered, also one that came unseen during that time. So a look that was on its way when the hold ended is not enough: the first one that begins after the end is the last whose version counts as held. The same holds for an entry that is linked only after the hold ended: its first look and the next one count too. A rule asks the owner for each of those instead of acting. From the next version on it acts again. While something is on hold, nobody is asked about its merge, so Home stays quiet.
+Every version that was there while it was on hold is remembered, also one that came unseen during that time. So a look that was on its way when the hold ended is not enough: the first one that begins after the end is the last whose version counts as held. The same holds for an entry that is linked only after the hold ended, however long ago that was, because it can call the same version by another name: its first look and the next one count too. A rule asks the owner for each of those instead of acting. From the next version on it acts again. While something is on hold, nobody is asked about its merge, so Home stays quiet.
+
+**A tap from before a hold does not outlive it.** If its program has not asked for the last time yet, it does not go on, also if the hold is over by then.
+
+**A hold also outlives the last project that knew the change.** Orchard keeps a hash of its address and of its ID, who held it and when, and nothing else. Whoever adds the change again finds the owner's hold as it was, and what was held only once waits for a tap.
 
 A hold is set at once, also from an old page, because it only takes away. Its end names it by its number, so an old page ends no newer one.
 

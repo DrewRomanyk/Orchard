@@ -509,13 +509,18 @@ fn a_label_or_the_owners_hold_stops_the_bot_until_somebody_taps() {
 #[test]
 fn a_label_in_the_last_moment_stops_the_comment_for_the_bot() {
     let place = program::Place::new();
-    let (point, hold) = program::Hold::at(&place, "a rule began");
+    let (point, hold) = program::Hold::at(&place, "a rule began|a kind did it");
     let temp = tempfile::tempdir().unwrap();
     let doors = Doors::with(Orchard::demo_with(temp.path(), Some(&point)));
     hold.on();
     let at = doors.add(42);
     hold.until_there();
     doors.labels(42, &["Do-Not-Merge"]);
+    hold.on();
+    hold.go_on();
+    // It is gone again before Orchard looks itself.
+    hold.until_there();
+    doors.labels(42, &[]);
     hold.go_on();
     let now = until("an end", || {
         let now = doors.host.get(&at);
@@ -529,6 +534,18 @@ fn a_label_in_the_last_moment_stops_the_comment_for_the_bot() {
     let done = &now["actions"][0];
     assert_eq!(done["state"], "refused", "{now}");
     assert!(text(&done["says"]).contains(HELD), "{done}");
+    assert_eq!(doors.orders(42), Vec::<String>::new());
+    // Nobody holds it any more, and the next try is due. What was held waits for a tap all the same.
+    doors.pause_over();
+    let now = until("a question to the owner", || {
+        let now = doors.host.tap(&format!("{at}/look"), &json!({}));
+        match now["actions"][0]["state"] == "asks" {
+            true => Ok(now),
+            false => Err(now),
+        }
+    });
+    let why = text(&now["actions"][0]["why"]);
+    assert!(why.contains("was on hold"), "{now}");
     assert_eq!(doors.orders(42), Vec::<String>::new());
     assert!(doors.host.stop().success());
 }

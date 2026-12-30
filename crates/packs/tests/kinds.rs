@@ -772,6 +772,27 @@ fn a_share_names_a_way_to_give_it_and_one_to_take_it_away() {
     });
     let said = Kind::load(folder.path()).unwrap_err().to_string();
     assert!(said.contains("counts as a merge"), "{said}");
+    // The words that turn it off can be an order for a bot.
+    for (says, is_fine) in [("Off", true), ("/merge", false)] {
+        change(&folder, "kind.json", |kind| {
+            let mut tell = kind["actions"][0].clone();
+            kind["actions"][0]["name"] = json!("set_percent");
+            tell["name"] = json!("tell");
+            tell["input"] = json!([{"name": "text", "title": "Text", "type": "text"}]);
+            tell["changes"] = json!("It says so.");
+            kind["actions"] = json!([kind["actions"][0], tell]);
+            kind["share"]["set"]["action"] = json!("set_percent");
+            kind["share"]["off"]["action"] = json!("tell");
+            kind["share"]["off"]["input"] = json!({"text": says});
+        });
+        let loaded = Kind::load(folder.path())
+            .map(|_| ())
+            .map_err(|why| why.to_string());
+        let no = loaded
+            .as_ref()
+            .is_err_and(|why| why.contains("counts as a merge"));
+        assert_eq!((loaded.is_ok(), no), (is_fine, !is_fine), "{loaded:?}");
+    }
 }
 
 /// Whoever cannot tell whether it is off cannot tell its share.
@@ -1251,6 +1272,42 @@ fn a_kind_cannot_report_success_without_asking() {
     };
     let (acted, _) = asked(|ask| kind.act_checked(ask, &act, None, &mut || panic!("never asked")));
     assert!(matches!(acted,Acted::Refused(why) if why.contains("never asked")));
+}
+
+/// It is another answer than a refusal, because Orchard remembers it.
+#[test]
+fn only_a_kind_with_a_merge_says_that_somebody_holds_it() {
+    let folder = example();
+    change(&folder, "kind.json", |kind| {
+        kind["actions"][0]["asksBefore"] = true.into();
+    });
+    let says = r#"console.log('{"held":"the label"}\n{"done":true}')"#;
+    fs::write(folder.path().join("main.mjs"), says).unwrap();
+    let (input, settings) = (Values::new(), Values::new());
+    let act = Act {
+        artifact: "a",
+        version: "1",
+        action: "set_percent",
+        input: &input,
+        operation: "op-1",
+        settings: &settings,
+        merges: true,
+    };
+    let says = |folder: &tempfile::TempDir| {
+        let kind = Kind::load(folder.path()).unwrap();
+        asked(|ask| kind.act_checked(ask, &act, None, &mut || panic!("it asked"))).0
+    };
+    let acted = says(&folder);
+    assert!(matches!(acted, Acted::Refused(_)), "{acted:?}");
+    change(&folder, "kind.json", |kind| {
+        let fields = kind["fields"].as_array_mut().unwrap();
+        fields.push(json!({"name": "held", "title": "Held", "type": "yes_no"}));
+        kind["merge"] = json!({"hold": "held", "heldBy": "owner",
+            "unopposed": [{"field": "percent", "atMost": 0}],
+            "checked": [{"field": "test", "is": "passed"}],
+            "reviewed": [{"field": "test", "is": "passed"}]});
+    });
+    assert_eq!(says(&folder), Acted::Held("the label".into()));
 }
 
 #[test]

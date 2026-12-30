@@ -2398,7 +2398,7 @@
           }
         }
       ],
-      "answers": [{ "refused": "It is on hold: the label “hold”, set by kim. Nothing was merged." }]
+      "answers": [{ "held": "It is on hold: the label “hold”, set by kim. Nothing was merged." }]
     },
     {
       "ask": {
@@ -2579,7 +2579,7 @@
           }
         }
       ],
-      "answers": [{ "refused": "It is on hold: the label “do-not-merge”, set by kim. Nothing was merged." }]
+      "answers": [{ "held": "It is on hold: the label “do-not-merge”, set by kim. Nothing was merged." }]
     },
     {
       "ask": {
@@ -2636,7 +2636,7 @@
           }
         }
       ],
-      "answers": [{ "refused": "It is on hold: the label “hold”, set by kim. Nothing was merged." }]
+      "answers": [{ "held": "It is on hold: the label “hold”, set by kim. Nothing was merged." }]
     },
     {
       "ask": {

@@ -821,6 +821,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "forget_by_use",
             "person_is_unknown",
             "found_elsewhere",
+            "held_there",
         ],
     ),
     (

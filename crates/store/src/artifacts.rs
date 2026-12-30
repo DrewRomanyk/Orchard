@@ -558,11 +558,14 @@ async fn keep_reading(
         news.extend(turned);
     }
     let contains = contained::to_text(now_has.as_deref());
+    let was_at = row.try_get::<Option<&str>, _>("link")?;
+    // A source that names no address takes none away, or nobody would know what else is the same change.
+    let link = look.link.as_deref().or(was_at);
     let same = *number > 0
         && !before.gone
         && !entries
         && row.try_get::<&str, _>("title")? == look.title
-        && row.try_get::<Option<&str>, _>("link")? == look.link.as_deref()
+        && was_at == link
         && row.try_get::<Option<&str>, _>("acts_as")? == look.acts_as.as_deref()
         && before.version == reading.version
         && row.try_get::<&str, _>("fields")? == fields
@@ -573,11 +576,8 @@ async fn keep_reading(
         && row.try_get::<Option<String>, _>("contains")? == contains
         && before_this == place;
     let number = number + i64::from(!same);
-    let lower = |link: Option<&str>| link.map(str::to_ascii_lowercase);
-    let link = row.try_get::<Option<&str>, _>("link")?;
-    let moved = lower(link) != lower(look.link.as_deref());
-    if moved {
-        holds::moves(tx, space, id).await?;
+    if let Some(to) = link.filter(|to| was_at.is_none_or(|was| !was.eq_ignore_ascii_case(to))) {
+        holds::moves(tx, space, id, to).await?;
     }
     sqlx::query(
         "UPDATE artifacts SET title=?1, link=?2, acts_as=?3, reading=?4, version=?5, fields=?6,
@@ -588,7 +588,7 @@ async fn keep_reading(
         WHERE space=?14 AND id=?15",
     )
     .bind(&look.title)
-    .bind(&look.link)
+    .bind(link)
     .bind(&look.acts_as)
     .bind(number)
     .bind(&reading.version)
@@ -619,7 +619,7 @@ async fn keep_reading(
     };
     keep_drafted(tx, (space, id), read).await?;
     let at = (space, id, before.look);
-    holds::read_hold(tx, at, kind, &reading.fields, first || moved).await?;
+    holds::read_hold(tx, at, kind, &reading.fields, first).await?;
     requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;
     settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let own = new_actions(tx, space, id, kind).await?;
