@@ -69,6 +69,7 @@ test("a test that GitHub's Mac cannot try is named with the pass, so that somebo
   assert.match(asked.at(-1), /Not tried there: 2 of them"/);
   // Whatever else could not be tried is no pass, and neither is one of these for another reason, or a step that is none of Rust.
   for (const [spoil, name] of [
+    [its => stepOf(its, "rust:2/3").share.untried.push("claude_commands a_guard"), "claude_commands a_guard"],
     [its => stepOf(its, "rust:2/3").share.untried.push("process a_guard"), "process a_guard"], [its => its[1].leftOut.push(lineOf("process a_guard")), `${RUST}, a_guard`],
     [its => its[1].leftOut.push(lineOf(one, "Not tried: there is no network")), `${RUST}, ${one.split(" ")[1]}`], [its => its.at(-1).leftOut.push(`Script: what a Mac does otherwise. ${WITHOUT}`), "Script: what a Mac does otherwise"],
     [its => its.find(one => one.part === "small").steps[0].said += "\nskipped 'NOT TRIED: there is no tmux'", "Repository"],
@@ -163,15 +164,18 @@ test("the Macs of a change play all kinds of steps that there are, and each buil
 const flow = readFileSync(new URL("../../.github/workflows/mac.yml", import.meta.url), "utf8").replaceAll(/^ *#.*\n/gm, ""), [head, play, last] = flow.split(/^ {2}(?=play:|result:)/m);
 test("only main's own workflow says it, begun by hand, and what runs a commit can write nothing", () => {
   assert.match(head, /^on:\n {2}workflow_dispatch:\n {4}inputs:\n {6}commit:\n/m);
-  assert.doesNotMatch(flow, /pull_request|push:|schedule|workflow_call|secrets\.|write-all/);
+  assert.doesNotMatch(flow, /pull_request|push:|schedule|secrets\.|write-all/);
   assert.match(head, /^permissions:\n {2}contents: read\n(?=\S)/m);
+  assert.match(head, /^  workflow_call:\n    inputs:\n      round:/m);
+  assert.match(head, /^  BASE: \$\{\{ github.event.merge_group.base_sha \|\| github.sha \}\}$/m);
+  assert.match(head, /^  COMMIT: \$\{\{ github.event.merge_group.head_sha \|\| inputs.commit \}\}$/m);
   assert.match(head, /^cache-mode: none$/m);
   assert.match(head, /^run-name: The Mac's part of \$\{\{ inputs\.commit \}\}$/m);
-  for (const [job, when] of [[play, "if: "], [last, "if: always() && "]]) assert(job.includes(`\n    ${when}github.ref == 'refs/heads/${TRUNK}'\n`));
+  for (const [job, when] of [[play, "if: "], [last, "if: always() && "]]) assert(job.includes(`\n    ${when}(github.ref == 'refs/heads/${TRUNK}' && github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/${TRUNK}')\n`));
   // Nobody adds a right where something of the commit runs, and the job that has one never has its files.
   assert.doesNotMatch(play, /permissions:|: write/);
   assert.deepEqual([...flow.matchAll(/^ +(\S+): write$/gm)].map(([, one]) => one), ["statuses"]);
-  assert.match(last, /git checkout --quiet --force --detach "\$GITHUB_SHA"\n/);
+  assert.match(last, /git checkout --quiet --force --detach "\$BASE"\n/);
   assert.doesNotMatch(last, /fetch .*\$COMMIT|checkout .*\$COMMIT|continue-on-error/);
   assert.doesNotMatch(play, /continue-on-error/);
   // What stands in the order never becomes a part of a command.
@@ -180,13 +184,13 @@ test("only main's own workflow says it, begun by hand, and what runs a commit ca
   for (const [, action] of flow.matchAll(/^ +uses: (.+)$/gm)) assert.match(action, /^actions\/[\w-]+@[0-9a-f]{40} # v/);
   // The commit's own scripts could say anything, so main's play and join.
   assert.match(play, /run: exec mise exec -- node "\$RUNNER_TEMP\/own\/scripts\/github\/mac\.mjs" play "\$SHARE"\n/);
-  assert.match(play, /git worktree add --quiet --detach "\$RUNNER_TEMP\/own" "\$GITHUB_SHA"\n/);
+  assert.match(play, /git worktree add --quiet --detach "\$RUNNER_TEMP\/own" "\$BASE"\n/);
   assert.deepEqual([.../share: \[(.+)\]/.exec(play)[1].matchAll(/[\w:/]+/g)].map(([one]) => one), SHARES);
 });
 
 test("each attempt only reads what it wrote itself, and no job of a change stands behind five Macs for ever", () => {
-  assert.match(play, /name: told-\$\{\{ github\.run_attempt \}\}-\$\{\{ strategy\.job-index \}\}\n/);
-  assert.match(last, /pattern: told-\$\{\{ github\.run_attempt \}\}-\*\n/);
+  assert.match(play, /name: mac-\$\{\{ inputs\.round \}\}-\$\{\{ github\.run_attempt \}\}-\$\{\{ strategy\.job-index \}\}\n/);
+  assert.match(last, /pattern: mac-\$\{\{ inputs\.round \}\}-\$\{\{ github\.run_attempt \}\}-\*\n/);
   const [job, step] = [...play.matchAll(/timeout-minutes: (\d+)/g)].map(([, one]) => Number(one));
   assert(step < job && job <= 45, "a part that is cut still tells what it knows");
 });
@@ -194,10 +198,14 @@ test("each attempt only reads what it wrote itself, and no job of a change stand
 /** What Node loads before mac.mjs, to change something of a module for it. */
 const changed = (module, how) => ({ NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(`import it from "node:${module}"; import { syncBuiltinESMExports } from "node:module"; ${how}; syncBuiltinESMExports();`)}` });
 /** Runs mac.mjs with a folder of its own, a `gh` that writes down what it is asked and handed, and a check.mjs of the commit that does `check`. Nobody waits between two tries. */
-function runs(args, { told = [], its = plan, check = "", gh = "", env = changed("timers/promises", 'it.setTimeout = async s => console.log(`waits ${s / 1000}`)'), half, begun = [] } = {}) {
+function runs(args, { told = [], previous, its = plan, check = "", gh = "", env = changed("timers/promises", 'it.setTimeout = async s => console.log(`waits ${s / 1000}`)'), half, begun = [] } = {}) {
   const root = mkdtempSync(join(tmpdir(), "mac-")), at = name => join(root, name), read = name => existsSync(at(name)) ? readFileSync(at(name), "utf8") : "";
   try {
     for (const name of ["told", "bin", "scripts"]) mkdirSync(at(name));
+    if (previous) {
+      mkdirSync(at("previous"));
+      for (const one of previous) writeFileSync(at(`previous/${one.part.replaceAll(/\W/g, "-")}.json`), JSON.stringify(one));
+    }
     if (its) writeFileSync(at("told/plan-others.json"), JSON.stringify(its));
     for (const one of told) writeFileSync(at(`told/${one.part.replaceAll(/\W/g, "-")}.json`), JSON.stringify(one));
     for (const one of begun) writeFileSync(at(`told/so-far-${one.part.replaceAll(/\W/g, "-")}.json`), JSON.stringify(one));
@@ -239,6 +247,15 @@ test("the last job writes one status to exactly this commit, with its own addres
     { context: "Mac", state: "success", description: "Passed the Mac's part: 28 tests, 3 skipped, in 12 min, on GitHub's Macs", target_url: "https://github.test/a/b/actions/runs/100" }]);
   const red = good();
   Object.assign(stepOf(red, "rust:1/3"), FAILED);
+  const base = "b".repeat(40), branch = "c".repeat(40), env = { GITHUB_EVENT_NAME: "merge_group", BASE: base };
+  const group = runs(["say"], { told: red, env, gh: `case "$2" in */git/commits/*) echo '{"parents":[{"sha":"${base}"},{"sha":"${branch}"}]}' ;; esac` });
+  assert.deepEqual(group.asked.filter(one => one.includes("/statuses/")), [`repos/a/b/statuses/${SHA}`, `repos/a/b/statuses/${branch}`]);
+  assert.deepEqual([group.status, group.output], [1, `said=yes\nstate=failure\ncommit=${SHA}\n`]);
+  const retry = runs(["say"], { told: good(), previous: red, env, gh: `case "$2" in */git/commits/*) echo '{"parents":[{"sha":"${base}"},{"sha":"${branch}"}]}' ;; esac` });
+  assert.equal(retry.state, "failure");
+  assert.match(retry.stdout, /First attempt: Failed: a_guard[^]*Second attempt: Passed/);
+  const yes = runs(["say"], { told: good(), env });
+  assert.deepEqual([yes.asked.length, yes.output], [8, `said=yes\nstate=success\ncommit=${SHA}\n`]);
   // merge.mjs believes no run that did not end well.
   for (const [told, state] of [[red, "failure"], [good().slice(1), "error"], [[], "error"]]) {
     const ended = runs(["say"], { told });
