@@ -901,6 +901,8 @@ async fn what_is_left_says_nothing_about_other_files() -> Result<()> {
     let handed = done(desk.start(&task, last).await?);
     store.lease(&handed.worker, order().policy).await?;
     let result = desk.propose_files(&handed, "other").await?;
+    let before = office.wish(&task).await?.expect("the first one");
+    assert_eq!((before.state, before.is_left), (WishState::Waits, false));
     let newer = office.asks(&office.lead, &task, "Really.").await?;
     assert_eq!((newer.state, newer.is_left), (WishState::Waits, false));
     done(desk.decide_files(tap(), &result, "other").await?);
@@ -968,7 +970,8 @@ async fn nobody_asks_again_for_what_another_reason_holds_back() -> Result<()> {
     );
     // Also as if somebody asked for another step since.
     for state in ["replaced", "open"] {
-        let sql = "UPDATE create_wishes SET state=? WHERE problem='No check ran on it.'";
+        let sql = "UPDATE create_wishes SET state=?1, ended_by=iif(?1='open',NULL,'lead'),
+            ended_at=iif(?1='open',NULL,1) WHERE problem='No check ran on it.'";
         let set = sqlx::query(sql).bind(state).execute(&desk.raw).await?;
         assert_eq!(set.rows_affected(), 1);
         assert!(!store.ask_what_is_left("home").await?, "{state}");
@@ -1016,6 +1019,51 @@ async fn a_no_that_is_taken_back_leaves_no_question() -> Result<()> {
         }
         desk.finish(&handed).await?;
         assert!(office.due(&task).await?.is_some(), "the right counts");
+    }
+    Ok(())
+}
+
+/// The no was to an earlier run, and another worker asked since. That one has no answer, whatever the Lead asked for after it.
+#[tokio::test]
+async fn an_old_no_that_is_taken_back_is_no_answer_to_a_newer_run() -> Result<()> {
+    for after_the_tap in [false, true] {
+        println!("{after_the_tap}");
+        let office = Office::open(Who::ByItself).await?;
+        let (desk, store) = (&office.desk, &office.desk.store);
+        let task = desk.ready("A").await?;
+        let last = desk.phases(&task).await?.len() - 1;
+        for position in 0..last {
+            desk.accept(&task, position).await?;
+        }
+        let asks_and_hands_in = async |why: &str, is_new: bool| {
+            let handed = done(desk.start(&task, last).await?);
+            store.lease(&handed.worker, order().policy).await?;
+            let wish = office.asks(&handed.worker, &task, why).await?;
+            if is_new {
+                office.asks(&office.lead, &task, "It is done.").await?;
+            } else {
+                office.declines(&task, &wish.id).await?;
+            }
+            Ok::<_, sqlx::Error>((wish, desk.propose_files(&handed, "other").await?))
+        };
+        let (no, result) = asks_and_hands_in("The team reads it.", false).await?;
+        done(desk.decide_files(tap(), &result, "other").await?);
+        desk.take_back(&task).await?;
+        desk.drop(&task).await?;
+        desk.take_up(&task).await?;
+        let (newer, result) = asks_and_hands_in("The team waits.", true).await?;
+        let number = office.number().await?;
+        if after_the_tap {
+            desk.lets_rules_act(&task).await?;
+        }
+        done(store.let_rule_count(tap(), &task, (&no.id, number)).await?);
+        if !after_the_tap {
+            desk.lets_rules_act(&task).await?;
+        }
+        done(desk.decide_files(tap(), &result, "other").await?);
+        assert_eq!(office.due(&task).await?, None, "nobody said yes to it");
+        let there = office.wish(&task).await?.expect("a question");
+        assert_eq!((there.why, there.state), (newer.why, WishState::Asks));
     }
     Ok(())
 }

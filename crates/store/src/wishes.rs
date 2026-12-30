@@ -234,9 +234,8 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
         None => None,
     };
     let problem = problem.unwrap_or_default();
-    let is_left = row.try_get::<&str, _>("problem")? == LEFT
-        || problem == LEFT
-        || state == WishState::Waits && will_be_left(tx, space, &task).await?;
+    let is_left =
+        problem == LEFT || state == WishState::Waits && will_be_left(tx, space, &task).await?;
     Ok(WishView {
         id,
         by: all
@@ -749,7 +748,7 @@ pub(crate) async fn asks_for_rest(
 const LEFT: &str = "An agent asked for this while your rules rested, so it waits for you.";
 
 /// The owner decided on this wish, so nothing about the same work is [`LEFT`] with them any more: of the same run, or for the
-/// same files. While their rules rest, what it replaced goes with it, or the next [`rests_no_more`] would find it again.
+/// same files. What somebody asked for after it has no answer yet. While their rules rest, what it replaced goes with it, or the next [`rests_no_more`] would find it again.
 async fn answered(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<()> {
     sqlx::query(
         "UPDATE create_wishes AS x SET problem=iif(problem=?3,'',problem), state=iif(state='replaced'
@@ -758,7 +757,7 @@ async fn answered(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<()
             SELECT w.id FROM create_wishes n JOIN create_wishes w ON w.space=n.space AND w.task=n.task
             LEFT JOIN results o ON o.space=w.space AND o.phase=w.phase AND o.generation=w.generation
             LEFT JOIN results r ON r.space=n.space AND r.phase=n.phase AND r.generation=n.generation
-            WHERE n.space=?1 AND n.id=?2
+            WHERE n.space=?1 AND n.id=?2 AND w.rowid<=n.rowid
                 AND ((w.phase,w.generation)=(n.phase,n.generation) OR o.files=r.files))",
     )
     .bind(space)
@@ -777,18 +776,19 @@ pub(crate) async fn rests_no_more(
     (task, since): (&str, Option<i64>),
 ) -> Result<()> {
     let sentences = json(&CameBack::ALL.map(CameBack::says));
-    // Also while the work is open again, or was never accepted so far, so that nobody asked about it yet. The triggers in
+    // If all of them rested, also while the work is open again, or was never accepted so far, so that nobody asked about it yet. The triggers in
     // `schema.sql` do the same for what was asked. And if something else took its place meanwhile, which says nothing about
     // it, see [`kept_for_owner`].
     sqlx::query(
         "UPDATE create_wishes AS w SET problem=? WHERE space=? AND task=? AND by<>'rule'
-            AND (problem='' OR problem IN (SELECT value FROM json_each(?)))
+            AND (problem='' AND ? OR problem IN (SELECT value FROM json_each(?)))
             AND (state='open' OR state='replaced' AND NOT EXISTS (SELECT 1 FROM create_wishes n
                 WHERE n.space=w.space AND n.task=w.task AND n.rowid>w.rowid AND n.turn<?))",
     )
     .bind(LEFT)
     .bind(space)
     .bind(task)
+    .bind(since.is_some())
     .bind(&sentences)
     .bind(since.unwrap_or(i64::MAX))
     .execute(&mut *tx)

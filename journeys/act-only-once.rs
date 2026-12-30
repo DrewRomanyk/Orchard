@@ -20,8 +20,8 @@ use orchard_core::{
 use orchard_store::{
     About, ActionEnd, ActionState, ActionView, ActionWords, Aim, Allowed, ByRule, CameBack,
     ChosenOver, Completing, Draft, Ending, LeadStarted, LinkIds, MadeArtifact, NewAction, NewRule,
-    NotNow, OfKind, Refusal, RestsAt, RulePlace, Saving, Seen, Store, Tapped, ToActFor, Waiting,
-    WaitsFor, Wanted, WantedAction, Worker, Would,
+    NewWish, NotNow, OfKind, Refusal, RestsAt, RulePlace, Saving, Seen, Store, Tapped, ToActFor,
+    Waiting, WaitsFor, Wanted, WantedAction, Worker, Would,
 };
 use outside::{Letter, link, see};
 use sqlx::Result;
@@ -1508,6 +1508,38 @@ async fn the_tap_is_only_for_what_the_list_named() -> Result<()> {
         post.asks_first(&post.ids.artifact).await?,
         asks_first(false, true)
     );
+    Ok(())
+}
+
+/// The rules act again, and only one artifact still asks. An agent asks for a pull request then, and that goes by the right:
+/// to answer the question at the artifact does not say that the agent asked while the rules rested.
+#[tokio::test]
+async fn a_later_tap_for_one_artifact_holds_no_newer_wish() -> Result<()> {
+    let mut post = Post::open().await?;
+    let task = post.task.clone();
+    let other = link(&post.desk.store, "home", outside::letter("two", &task)).await?;
+    see(&post.desk.store, "home", &other.artifact, 1, &signed(1)).await?;
+    post.let_act(Who::ByItself).await?;
+    post.desk.drop(&task).await?;
+    post.desk.take_up(&task).await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    assert_eq!(post.by_rule(None, 2).await?, rests);
+    post.desk.lets_rules_act_as_listed(&task).await?;
+    let worker = done(post.desk.start(&task, 0).await?).worker;
+    let new = NewWish {
+        call: "one",
+        task: &task,
+        input: &Values::new(),
+        why: "It is done.",
+        how: "gh",
+    };
+    post.desk.store.wish_to_create(&worker, new, 3).await?;
+    post.ids.artifact = other.artifact;
+    assert_eq!(post.by_rule(None, 4).await?, rests, "nobody saw this one");
+    post.desk.lets_rules_act_as_listed(&task).await?;
+    began(post.by_rule(None, 5).await?);
+    let wish = post.desk.store.wish("home", &task).await?.expect("asked");
+    assert!(!wish.is_left, "{wish:?}");
     Ok(())
 }
 
