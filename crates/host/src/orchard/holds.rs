@@ -6,6 +6,7 @@ use std::sync::Arc;
 use orchard_core::{
     artifact::Values,
     merging::{HeldThere, held_there},
+    request::State,
 };
 use orchard_store::{
     self as store, ActionState, ActionView, ArtifactView, HeldElsewhere, HoldView,
@@ -31,7 +32,7 @@ fn read(there: &ArtifactView) -> Values {
 
 /// Why nothing merges it now, also not by a tap.
 fn stops(
-    (own, other): (Option<&HoldView>, Option<&HeldElsewhere>),
+    (own, other): (Option<&HoldView>, Option<&Elsewhere>),
     known: &Known,
     there: &ArtifactView,
 ) -> Option<String> {
@@ -45,7 +46,7 @@ fn stops(
     let now = read(there);
     let merge = known.kind.merge.as_ref();
     match held_there(merge, &now) {
-        HeldThere::NoSuch | HeldThere::No => other.map(|other| match other.held {
+        HeldThere::NoSuch | HeldThere::No => other.map(|other| match other.view.held {
             true => format!(
                 "It is on hold: {}. {TAKE_AWAY} If nobody needs that other one any more, unlink it.",
                 said_by(other)
@@ -54,7 +55,7 @@ fn stops(
                 "Nobody can tell now whether somebody holds this merge, so it waits. “{}” is the same change \
                  in Orchard, and what it says about a hold is not known. Look at that one again, or \
                  unlink it if nobody needs it any more.",
-                other.title
+                other.view.title
             ),
         }),
         HeldThere::Yes => Some(match holder(known, &now) {
@@ -68,11 +69,33 @@ fn stops(
     }
 }
 
-fn said_by(other: &HeldElsewhere) -> String {
-    format!(
-        "“{}” is the same change in Orchard, and says that somebody holds it",
-        other.title
-    )
+/// Something else that knows the same change, with what holds it as that one says it.
+struct Elsewhere {
+    view: HeldElsewhere,
+    by: Option<String>,
+}
+
+fn said_by(other: &Elsewhere) -> String {
+    let title = &other.view.title;
+    match &other.by {
+        Some(by) => format!("{by}, as “{title}” says, which is the same change in Orchard"),
+        None => format!("“{title}” is the same change in Orchard, and says that somebody holds it"),
+    }
+}
+
+/// Whether what Orchard sent at this version can still merge it. A comment is there for its bot once it is
+/// written, and nobody hears when the bot is done with it.
+fn is_on_its_way(one: &ActionView, version: &str) -> bool {
+    match one.state {
+        ActionState::Running => true,
+        ActionState::Did => one.version == version,
+        ActionState::Asked => one.request.as_ref().is_none_or(|asked| {
+            asked
+                .state
+                .is_none_or(|is| !matches!(is, State::Failed | State::Happened))
+        }),
+        _ => false,
+    }
 }
 
 /// What holds it at its source, in words of others.
@@ -92,8 +115,22 @@ impl Orchard {
         there: &ArtifactView,
     ) -> Reply<Option<String>> {
         let own = self.store.hold(SPACE, &there.id).await?;
-        let other = self.store.held_elsewhere(SPACE, &there.id).await?;
+        let other = self.held_elsewhere(&there.id).await?;
         Ok(stops((own.as_ref(), other.as_ref()), known, there))
+    }
+
+    async fn held_elsewhere(&self, artifact: &str) -> Reply<Option<Elsewhere>> {
+        let Some(view) = self.store.held_elsewhere(SPACE, artifact).await? else {
+            return Ok(None);
+        };
+        let there = self.store.artifact(SPACE, &view.id).await?;
+        let all = self.all_kinds().await?;
+        // Its last word counts also while nobody can read it, and so does who that was.
+        let by = there.filter(|_| view.held).and_then(|there| {
+            let known = all.named(&there.artifact.kind)?;
+            holder(known, &there.artifact.fields)
+        });
+        Ok(Some(Elsewhere { view, by }))
     }
 
     /// Absent if nothing here can merge it, or if it is merged. And why its merges cannot be tapped now.
@@ -118,34 +155,39 @@ impl Orchard {
             });
             return Ok((only_own, None));
         };
-        let other = self.store.held_elsewhere(SPACE, &there.id).await?;
+        let other = self.held_elsewhere(&there.id).await?;
         let of_kind = known.of_kind(there);
         let kind = (&*known.kind.name, &of_kind);
         let now = read(there);
         let all = known.actions_at(there);
-        let mut merges = all.iter().filter(|one| known.merges(kind, one)).peekable();
-        let can = merges.peek().is_some();
-        let is_merged = merges.any(|one| {
-            let happened = one.later.as_ref().map(|later| &later.happened);
-            happened.is_some_and(|all| {
-                !all.is_empty() && all.iter().all(|one| one.holds(&now) == Some(true))
-            })
+        let here = all.iter().filter(|one| known.merges(kind, one));
+        // Somebody can merge it elsewhere, or by a comment, also if the owner hides the action for it.
+        let none = Values::new();
+        let own_ones = known.kind.actions.iter();
+        let own_ones = own_ones.filter(|one| store::merges(kind, &one.name, &none));
+        let merges = here.map(|one| one.later.as_ref());
+        let merges: Vec<_> = merges
+            .chain(own_ones.map(|one| one.later.as_ref()))
+            .collect();
+        let can = known.kind.merge.is_some() || !merges.is_empty();
+        let is_merged = merges.into_iter().flatten().any(|later| {
+            let all = &later.happened;
+            !all.is_empty() && all.iter().all(|one| one.holds(&now) == Some(true))
         });
         if shown.is_none() && (!can || is_merged) {
             return Ok((None, None));
         }
         let merge = known.kind.merge.as_ref();
         let asked = actions.iter().any(|one| {
-            matches!(one.state, ActionState::Running | ActionState::Asked)
-                && store::merges(kind, &one.action, &one.input)
+            is_on_its_way(one, &there.version) && store::merges(kind, &one.action, &one.input)
         });
         let hold = MergeHold {
             there: match held_there(merge, &now) {
                 HeldThere::Yes => Some(holder(known, &now).unwrap_or_default()),
-                _ => other.as_ref().filter(|one| one.held).map(said_by),
+                _ => other.as_ref().filter(|one| one.view.held).map(said_by),
             },
             unknown: held_there(merge, &now) == HeldThere::Unknown
-                || other.as_ref().is_some_and(|one| !one.held),
+                || other.as_ref().is_some_and(|one| !one.view.held),
             under_way: asked || merge.is_some_and(|merge| merge.is_under_way(&now)),
             own: shown,
         };

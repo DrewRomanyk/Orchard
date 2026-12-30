@@ -236,7 +236,7 @@ impl Known {
 
     /// Whether this merges, with what the owner said already.
     pub fn merges(&self, kind: (&str, &OfKind), action: &Effective) -> bool {
-        orchard_store::merges(kind, &action.name, &said_by_owner(action))
+        orchard_store::merges(kind, &action.name, &action.fixed_at(None))
     }
 
     /// Whether it is or was a draft, so that the owner's rules rest there.
@@ -263,12 +263,17 @@ impl Known {
         (self.kind.draft.as_ref()).is_some_and(|draft| draft.ends == action.runs)
     }
 
-    /// As it is for this artifact.
+    /// As it is for this artifact and its version now. What the owner fixed can name the version, and only
+    /// the words that are sent tell what they do.
     pub fn of_kind(&self, there: &ArtifactView) -> OfKind {
-        self.of_kind_in(self.place(there))
+        self.of_kind_at(self.place(there), Some(&there.version))
     }
 
     pub fn of_kind_in(&self, place: Place<'_>) -> OfKind {
+        self.of_kind_at(place, None)
+    }
+
+    fn of_kind_at(&self, place: Place<'_>, version: Option<&str>) -> OfKind {
         let here = self.at(place);
         let titled = here.fields;
         let reach = |action: &Effective| match (action.from.get("who"), place) {
@@ -286,7 +291,7 @@ impl Known {
             });
             let act = CanAct {
                 digest: self.shown(&one),
-                fixed: said_by_owner(&one),
+                fixed: one.fixed_at(version),
                 later: one.later.clone().map(|later| ComesLater {
                     later,
                     holds: one.stands_in_for.is_some() || one.tells_asked,
@@ -457,14 +462,6 @@ const UNSURE: &str = "Nobody knows for sure where this is, and at some places yo
                       another one than you would want here.";
 
 /// Each folder in here that says that it is a kind.
-/// The inputs that nobody else says, because the owner fixed them.
-pub(super) fn said_by_owner(action: &Effective) -> Values {
-    let fixed = action.fixed.iter();
-    fixed
-        .map(|(input, value)| (input.name.clone(), value.clone()))
-        .collect()
-}
-
 fn inside(folder: &Path) -> Vec<PathBuf> {
     let entries = fs::read_dir(folder).into_iter().flatten().flatten();
     let mut all: Vec<_> = entries.map(|entry| entry.path()).collect();

@@ -106,14 +106,18 @@ const WORDS: [&str; 2] = ["answer", "comment"];
 
 impl Does<'_> {
     /// All that it is, and one of them is enough to keep it for a person. Nothing if it only turns a flag
-    /// off. **What nobody can be sure about is more of them, never less.** A comment can make a bot merge,
+    /// off, and only the merge if turning it off merges too. **What nobody can be sure about is more of them, never less.** A comment can make a bot merge,
     /// and that both writes and merges.
     pub fn all(self) -> Vec<Action> {
-        if self.turns_off() {
-            return vec![];
-        }
         let is_words = |name: &str| self.kind == PULL_REQUEST && WORDS.contains(&name);
         let writes = is_words(self.runs) || is_words(self.name);
+        if self.turns_off() {
+            return self
+                .merges(writes)
+                .then_some(Action::Merge)
+                .into_iter()
+                .collect();
+        }
         let is_flag = self.share.is_some() || self.kind == FLAG;
         let is_known = is_words(self.runs) || self.kind == PULL_REQUEST && merge(self.runs);
         [
@@ -491,6 +495,17 @@ mod tests {
             assert_eq!(is("switch", [&none, &off]), []);
             assert_eq!(is("switch", [&off, &none]), []);
         }
+        let told = state("/merge");
+        let share = ByShare {
+            off_input: told.clone(),
+            ..share
+        };
+        let merges = Does {
+            share: Some(&share),
+            said: [&none, &told],
+            ..does("mine/flags", "switch", "switch", &none)
+        };
+        assert_eq!(merges.all(), [Action::Merge]);
     }
 
     #[test]

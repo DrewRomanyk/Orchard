@@ -764,6 +764,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("artifact_actions", "does", "TEXT CHECK (json_valid(does))"),
         (
+            "artifact_actions",
+            "held",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1))",
+        ),
+        (
             "beforehand_phases",
             "rested",
             "INTEGER NOT NULL DEFAULT 0 CHECK (rested IN (0, 1))",

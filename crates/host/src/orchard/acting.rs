@@ -29,6 +29,8 @@ use crate::{secret, types::*};
 /// One yes, on its way to the program.
 pub(super) enum Last {
     Rule(Arc<store::PreparedAction>),
+    /// By a rule, for a program that asks nothing before it writes.
+    Began(Box<store::OfKind>),
     Tap(Box<store::OfKind>),
     Rollout,
     Already,
@@ -251,7 +253,7 @@ impl Orchard {
         let (ended, end) = oneshot::channel();
         let (known, artifact) = (known.clone(), artifact.to_owned());
         self.spawn(|orchard| async move {
-            let kept = orchard.run_action(&known, asked).await;
+            let kept = orchard.run_action(&known, &artifact, asked).await;
             drop(turn);
             let made = match kept {
                 Ok(Finished::Sent(made)) => made,
@@ -285,7 +287,12 @@ impl Orchard {
 
     /// Runs the program for a yes that is saved, and keeps how it ended. The answer is another
     /// artifact that came of it.
-    async fn run_action(&self, known: &Arc<Known>, asked: Asked) -> Reply<Finished> {
+    async fn run_action(
+        &self,
+        known: &Arc<Known>,
+        artifact: &str,
+        asked: Asked,
+    ) -> Reply<Finished> {
         let pending = match &asked.last {
             Last::Rule(plan) => Some(plan.clone()),
             _ => None,
@@ -296,6 +303,19 @@ impl Orchard {
         let ran = self.ask_kind(known, move |kind, ask| {
             let mut id = asked.id.clone();
             let mut decision = Decision::NotAsked;
+            // It asks nothing itself, and a token or a line of others can have taken a while.
+            if asked.merges && !kind.asks_before.contains(&asked.runs) {
+                let may = match (&asked.last, id.as_deref()) {
+                    (Last::Began(of_kind) | Last::Tap(of_kind), Some(id)) => host.block_on(
+                        orchard.store.may_still_merge(SPACE, id, &asked.operation, of_kind),
+                    ),
+                    _ => Ok(false),
+                };
+                if !may.unwrap_or(false) {
+                    let why = "Somebody set a hold, or something else changed before it could begin.";
+                    return (id, Acted::Refused(why.into()), decision);
+                }
+            }
             let mut decide = || {
                 decision = Decision::Failed;
                 fault::point("action asks");
@@ -339,7 +359,9 @@ impl Orchard {
                             return Err("Something changed before it could be sent.".into());
                         }
                     }
-                    Last::Already => return Err("No pending approval.".into()),
+                    Last::Began(_) | Last::Already => {
+                        return Err("No pending approval.".into());
+                    }
                 }
                 Ok(())
             };
@@ -360,6 +382,10 @@ impl Orchard {
         let (mut id, acted, decision) = ran
             .await
             .unwrap_or_else(|why| (old, Acted::Refused(why), Decision::Failed));
+        // It can be gone before Orchard looks again, and what was held waits for a tap all the same.
+        if matches!(acted, Acted::Held(_)) {
+            self.store.held_there(SPACE, artifact).await?;
+        }
         if let Some(plan) = pending {
             match (decision, &acted) {
                 (Decision::Saved, _) => {}
@@ -396,7 +422,9 @@ impl Orchard {
                 (store::ActionState::Asked, says)
             }
             Acted::Did { says, .. } => (store::ActionState::Did, says),
-            Acted::Refused(why) | Acted::AccountChanged(why) => (store::ActionState::Refused, why),
+            Acted::Refused(why) | Acted::AccountChanged(why) | Acted::Held(why) => {
+                (store::ActionState::Refused, why)
+            }
             Acted::Unsure(why) => (store::ActionState::Unsure, why),
             Acted::DidNot(why) => (store::ActionState::DidNot, why),
         };

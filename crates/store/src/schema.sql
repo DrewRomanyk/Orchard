@@ -748,6 +748,8 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     -- Which of the actions that the owner can keep for a person this one that waits for them is. Empty if
     -- nobody knows.
     does TEXT CHECK (json_valid(does)),
+    -- Somebody put its merge on hold while it ran, so it does not go on, also if that is over by now.
+    held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)),
     PRIMARY KEY (space, id),
     CHECK (state IN ('asks', 'declined', 'outdated') OR (operation IS NOT NULL AND decided_by IS NOT NULL)),
     FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
@@ -893,6 +895,16 @@ CREATE TABLE IF NOT EXISTS drafts_known (
     PRIMARY KEY (space, mark)
 ) STRICT;
 
+-- Changes that were on hold when their project was deleted, with the same `mark`. `by` is who holds it in
+-- Orchard, on the clock of `at`, and it is empty if that was over or stood at its source.
+CREATE TABLE IF NOT EXISTS holds_known (
+    space TEXT NOT NULL,
+    mark TEXT NOT NULL,
+    by TEXT,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (space, mark)
+) STRICT;
+
 -- The same version later is not the one that the owner saw, because something else was there meanwhile.
 CREATE TRIGGER IF NOT EXISTS draft_yes_of_other_version AFTER UPDATE OF version ON artifacts
 WHEN new.version <> old.version BEGIN
@@ -974,8 +986,11 @@ OR (x.state = 'asked' AND EXISTS (SELECT 1 FROM action_requests r WHERE r.space 
 -- Those that only the owner can bring on. A merge that somebody holds asks for nothing until that ends.
 CREATE VIEW IF NOT EXISTS actions_for_owner AS
 SELECT x.space, x.id, x.artifact FROM open_actions x WHERE x.state IN ('asks', 'unsure')
-AND NOT (x.state = 'asks' AND EXISTS (SELECT 1 FROM artifact_actions w, json_each(w.does) d
-        WHERE w.space = x.space AND w.id = x.id AND d.value = 'merge')
+AND NOT (x.state = 'asks' AND EXISTS (SELECT 1 FROM artifact_actions w WHERE w.space = x.space AND w.id = x.id
+        -- One from before `does` tells only by its name and its words.
+        AND iif(w.does IS NULL, lower(w.action) LIKE '%merge%'
+                OR lower(w.runs) LIKE '%merge%' OR lower(w.input) LIKE '%/merge%',
+            EXISTS (SELECT 1 FROM json_each(w.does) d WHERE d.value = 'merge')))
     AND EXISTS (SELECT 1 FROM artifacts a WHERE a.space = x.space AND a.id = x.artifact AND (a.hold IS 'yes'
         OR EXISTS (SELECT 1 FROM needs_person n JOIN artifacts o ON o.space = n.space AND o.id = n.artifact
             WHERE n.space = a.space AND n.ended_at IS NULL
