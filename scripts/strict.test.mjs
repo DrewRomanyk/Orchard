@@ -39,8 +39,9 @@ test("mise settings under .config require a rights review", () => {
   for (const file of [".config/other.toml", "docs/.config/mise.toml"]) assert.equal(of(file), "", file);
 });
 
-test("the root .miserc.toml requires a rights review", () => {
+test("root mise settings require a rights review", () => {
   assert.equal(of(".miserc.toml"), "rights");
+  assert.equal(of(".miserc.local.toml"), "rights");
   assert.equal(of("docs/.miserc.toml"), "");
 });
 
