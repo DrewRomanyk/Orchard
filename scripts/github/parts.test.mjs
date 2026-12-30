@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join as path, matchesGlob } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -776,7 +776,8 @@ test("the queue stops the automatic checks only after the switch and with eviden
         *) exit 1 ;;
       esac
     }`;
-    const { status, stdout, stderr } = spawnSync("bash", ["-ec", `${gh}\n${step.replaceAll('>> "$GITHUB_OUTPUT"', "")}`], { encoding: "utf8", env: { GITHUB_EVENT_NAME: event, ACTIVE: active, PASSED: passed,
+    const { status, stdout, stderr } = spawnSync("/bin/bash", ["--noprofile", "--norc", "-ec", `${gh}\n${step.replaceAll('>> "$GITHUB_OUTPUT"', "")}`], { encoding: "utf8", env: {
+      HOME: homedir(), PATH: "/usr/bin:/bin", GITHUB_EVENT_NAME: event, ACTIVE: active, PASSED: passed,
       SHA, GITHUB_REPOSITORY: "a/b", IS_FORK: "false", KIND: "check", GITHUB_ENV: "/dev/null" } });
     assert.equal(status, 0, stderr);
     return [stdout.trim(), stderr.trim()];
