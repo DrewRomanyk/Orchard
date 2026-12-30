@@ -2,15 +2,15 @@
 //! The Host dies with SIGKILL wherever its database, git and an agent's process can disagree.
 //! After each restart the owner repeats the same tap and goes on until the phase is accepted.
 //! Then every message, edit, action and process is accounted for.
-#![cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
 
 mod program;
 
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     fs,
+    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -21,8 +21,17 @@ use serde_json::{Value, json};
 const SOON: Duration = Duration::from_millis(40);
 const LONG: Duration = Duration::from_secs(60);
 
-/// Writes a file that only this edit makes, then notes outside that it did.
-const EDIT: &str = "set -e\necho \"$1\" >> \"$1.edit\"\necho \"$1\" >> \"$2\"\n";
+/// Notes outside what it is about to do, writes a file that only this edit makes, then notes that it
+/// did. A Host that dies takes its agent along between any two of these. One that is told to be cut
+/// short there says that it got so far and waits for it.
+const EDIT: &str = r#"set -e
+cut() { [ "$3" != "$1" ] || { : > "$2.cut"; exec tail -f "$0"; }; }
+echo "begins $1" >> "$2"
+cut before "$2" "$3"
+echo "$1" >> "$1.edit"
+cut after "$2" "$3"
+echo "$1" >> "$2"
+"#;
 
 const LEAD: &str = r#"
 call get_brief {}
@@ -41,6 +50,14 @@ enum Kind {
     Routine,
 }
 
+/// What a git held that ended with its Host.
+enum Held {
+    /// The name for what the first worker had not saved.
+    Aside,
+    /// The settings of the project's copy, which every start of the Host writes.
+    Settings,
+}
+
 /// One owner with one task, over as many lives of the Host as it takes.
 struct Story {
     place: Place,
@@ -50,6 +67,10 @@ struct Story {
     stops: bool,
     /// Git refuses to set the first worker's edits aside.
     locked: bool,
+    /// A git of the first Host was at work when that died.
+    held: Option<Held>,
+    /// The Host dies while its first worker is "before" or "after" the writing of its open edit.
+    cut: Option<&'static str>,
     task: String,
     lives: usize,
     starts: usize,
@@ -86,6 +107,8 @@ impl Story {
             kind,
             stops: false,
             locked: false,
+            held: None,
+            cut: None,
             task: text(&task["id"]).into(),
             lives: 1,
             starts: 0,
@@ -118,6 +141,9 @@ impl Story {
     /// itself. A question that waited may start its Lead.
     fn restart(&mut self) {
         self.host.take().unwrap().died();
+        if let Some(at) = self.held.take() {
+            self.leave_a_lock(at);
+        }
         let before = self.place.processes(&[]);
         let host = Self::start(&self.place);
         self.lives += 1;
@@ -202,10 +228,12 @@ impl Story {
     fn write_script(&self, task: &Value, generation: i64) {
         let edit = |name: &str| {
             let (script, ledger) = (self.place.path("edit.sh"), self.place.path("ledger"));
+            let cut = self.cut.filter(|_| generation == 1 && name == "open");
             format!(
-                "run sh {} g{generation}-{name} {}\n",
+                "run sh {} g{generation}-{name} {} {}\n",
                 script.display(),
-                ledger.display()
+                ledger.display(),
+                cut.unwrap_or("never")
             )
         };
         let mut steps = String::from("call get_brief {}\ncall take_messages {}\n");
@@ -277,6 +305,10 @@ impl Story {
                     self.starts += 1;
                     self.tap(&path, body);
                 }
+                "working" if self.lives == 1 && self.place.path("ledger.cut").exists() => {
+                    self.host().signal("-9");
+                    self.restart();
+                }
                 "working" if self.stops && self.noted("g1-open") && self.starts == 1 => {
                     let path = format!("/api/phases/{}/stop", text(&implement["id"]));
                     let generation = implement["run"]["generation"].clone();
@@ -304,7 +336,7 @@ impl Story {
         }
     }
 
-    /// Every edit an agent made, in order. One that happened twice is here twice.
+    /// Every edit an agent began or made, in order. One that happened twice is here twice.
     fn ledger(&self) -> Vec<String> {
         let ledger = fs::read_to_string(self.place.path("ledger")).unwrap_or_default();
         ledger.lines().map(str::to_owned).collect()
@@ -415,8 +447,18 @@ impl Story {
 
     /// Every edit happened once, and is in one place: in the result, or where the owner sees it.
     fn assert_each_edit_once(&mut self, id: &str) {
-        let made = self.ledger();
-        assert_eq!(made.len(), distinct(&made), "made twice: {made:?}");
+        let ledger = self.ledger();
+        assert_eq!(ledger.len(), distinct(&ledger), "made twice: {ledger:?}");
+        let (began, made): (Vec<_>, Vec<_>) =
+            ledger.iter().partition(|line| line.starts_with("begins "));
+        let began: Vec<_> = began.iter().map(|line| &line["begins ".len()..]).collect();
+        let is_made = |name: &str| made.iter().any(|edit| *edit == name);
+        // An agent makes one edit after the other, so its end can cut only its last one short.
+        let run = |name: &str| name.split('-').next().unwrap().to_owned();
+        for (nth, name) in began.iter().enumerate() {
+            let is_last = began[nth + 1..].iter().all(|later| run(later) != run(name));
+            assert!(is_made(name) || is_last, "{name} never ended: {ledger:?}");
+        }
         let task = self.task();
         let implement = phase(&task, "Implement").clone();
         let branch = text(&implement["branch"]);
@@ -427,6 +469,7 @@ impl Story {
         for name in &found {
             let content = self.place.git(&["show", &format!("{branch}:{name}.edit")]);
             assert_eq!(content, *name, "made twice in one file");
+            assert!(is_made(name), "{name} was handed in half made: {ledger:?}");
         }
         let mut runs = implement["history"].as_array().unwrap().clone();
         runs.push(implement["run"].clone());
@@ -445,9 +488,15 @@ impl Story {
         }
         assert_eq!(folders, usize::from(self.locked), "{runs:#?}");
         found.sort_unstable();
-        let mut made = made;
-        made.sort_unstable();
-        assert_eq!(found, made, "{runs:#?}");
+        // Nobody knows if one that was cut short was written, unless this test chose the moment.
+        let is_there = |name: &str| match self.cut {
+            Some(cut) if name == "g1-open" => cut == "after",
+            _ => is_made(name) || found.iter().any(|one| one == name),
+        };
+        let mut expected = began;
+        expected.retain(|name| is_there(name));
+        expected.sort_unstable();
+        assert_eq!(found, expected, "{ledger:?}\n{runs:#?}");
     }
 
     /// The edits in a folder that was moved aside which its worker had not saved.
@@ -472,12 +521,41 @@ impl Story {
         copies.next().unwrap().unwrap().path()
     }
 
-    /// Git cannot set the first worker's edits aside, so its folder has to be kept.
+    /// Git cannot set the first worker's edits aside, so its folder has to be kept. A folder has the name
+    /// that git needs for its lock. No git leaves that, so it is there after every death.
     fn lock_aside(&self, implement: &Value) {
         let aside = self.copy().join("refs/orchard/aside");
         let aside = aside.join(text(&implement["id"]));
-        fs::create_dir_all(&aside).unwrap();
-        fs::write(aside.join("1.lock"), "").unwrap();
+        fs::create_dir_all(aside.join("1.lock")).unwrap();
+    }
+
+    /// As the guard ends a git by force once its Host is gone.
+    fn leave_a_lock(&self, at: Held) {
+        let copy = self.copy();
+        let phase = self.place.rows("SELECT DISTINCT phase FROM runs").remove(0);
+        let name = format!("refs/orchard/aside/{phase}/1");
+        match at {
+            Held::Aside => {
+                let commit = git(&copy, &["rev-list", "--all", "--max-count=1"]);
+                let mut cut = Command::new("git")
+                    .args(["update-ref", "--stdin"])
+                    .current_dir(&copy)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                let steps = format!("start\ncreate {name} {commit}\nprepare\n");
+                let mut asks = cut.stdin.take().unwrap();
+                asks.write_all(steps.as_bytes()).unwrap();
+                let mut says = BufReader::new(cut.stdout.take().unwrap()).lines();
+                assert!(says.any(|line| line.unwrap() == "prepare: ok"));
+                cut.kill().unwrap();
+                cut.wait().unwrap();
+                assert!(copy.join(name + ".lock").is_file());
+            }
+            // Git holds this one too shortly to be stopped there.
+            Held::Settings => fs::write(copy.join("config.lock"), "[core]\n").unwrap(),
+        }
     }
 
     fn until_tidy(&mut self) {
@@ -561,13 +639,17 @@ fn pid(line: &str) -> String {
     line.split_whitespace().next().unwrap().into()
 }
 
+fn dies_once(kind: Kind, stops: bool, point: &str) {
+    let mut story = Story::new(kind, Some(point));
+    story.stops = stops;
+    assert_eq!(story.play(), 2, "it dies once, at {point}");
+}
+
 macro_rules! dies_once {
     ($($name:ident: $kind:ident $stops:literal $point:literal,)*) => {$(
         #[test]
         fn $name() {
-            let mut story = Story::new(Kind::$kind, Some($point));
-            story.stops = $stops;
-            assert_eq!(story.play(), 2, "it dies once, at {}", $point);
+            dies_once(Kind::$kind, $stops, $point);
         }
     )*};
 }
@@ -576,19 +658,14 @@ dies_once! {
     approved: Decision false "approve recorded",
     start_recorded: Decision false "start recorded",
     copied: Decision false "copied",
-    guard_waits: Decision false "guard waits",
-    process_recorded: Decision false "process recorded",
-    agent_runs: Decision false "agent runs",
     save_written: Decision false "save written",
     save_recorded: Decision false "save recorded",
     branch_moved: Decision false "branch moved",
     question_written: Decision false "save written:2",
     question_recorded: Decision false "asked",
     run_ended: Decision false "run ended",
-    run_stopped: Decision false "run stopped",
     aside_kept: Decision false "aside kept",
     aside_recorded: Decision false "aside recorded",
-    check_started: Decision false "check started",
     check_ended: Decision false "check ended",
     second_run_starts: Decision false "agent runs:2",
     message_handled: Decision false "save recorded:3",
@@ -597,7 +674,6 @@ dies_once! {
     result_run_ended: Decision false "run ended:2",
     accept_recorded: Decision false "accept recorded",
     accept_given: Decision false "accept given",
-    owner_stops: Decision true "stop recorded",
     stopped_run_is_gone: Decision true "run stopped",
     stopped_edits_kept: Decision true "aside kept",
     lead_not_woken: Routine false "asked",
@@ -607,6 +683,42 @@ dies_once! {
     lead_answered: Routine false "lead answered",
     lead_run_ended: Routine false "run ended:2",
     lead_notes_kept: Routine false "aside kept:2",
+}
+
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
+#[test]
+fn guard_waits() {
+    dies_once(Kind::Decision, false, "guard waits");
+}
+
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
+#[test]
+fn process_recorded() {
+    dies_once(Kind::Decision, false, "process recorded");
+}
+
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
+#[test]
+fn agent_runs() {
+    dies_once(Kind::Decision, false, "agent runs");
+}
+
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
+#[test]
+fn run_stopped() {
+    dies_once(Kind::Decision, false, "run stopped");
+}
+
+#[cfg_attr(on_a_mac_too, doc = "Its leash ends a check in another way")]
+#[test]
+fn check_started() {
+    dies_once(Kind::Decision, false, "check started");
+}
+
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
+#[test]
+fn owner_stops() {
+    dies_once(Kind::Decision, true, "stop recorded");
 }
 
 /// The first worker's edits stay in its folder, which is moved. Each of these is one step of that.
@@ -621,6 +733,40 @@ fn a_folder_that_has_to_be_kept_is_found_after_every_death() {
         let mut story = Story::new(Kind::Decision, point);
         story.locked = true;
         assert_eq!(story.play(), 1 + usize::from(point.is_some()), "{point:?}");
+    }
+}
+
+/// Nobody else would ever take the lock away, and the edits would stay in a folder that the owner has to
+/// look for.
+#[test]
+fn edits_that_a_git_was_setting_aside_when_the_host_died_are_set_aside() {
+    goes_on_after(Held::Aside);
+}
+
+/// No phase of the project could go on.
+#[test]
+fn settings_that_a_git_was_writing_when_the_host_died_stop_no_project() {
+    goes_on_after(Held::Settings);
+}
+
+fn goes_on_after(held: Held) {
+    let mut story = Story::new(Kind::Decision, Some("run stopped"));
+    story.held = Some(held);
+    // The owner's own git can be at work in their repository, so these stay, as all that is there.
+    for theirs in ["config.lock", "refs/heads/theirs.lock"] {
+        fs::write(story.place.repo().join(".git").join(theirs), "").unwrap();
+    }
+    assert_eq!(story.play(), 2);
+}
+
+/// The agent dies with its Host in the middle of an edit. What it wrote is kept, though it could not
+/// say so any more, and nothing is there that it only meant to write.
+#[test]
+fn an_edit_that_is_cut_short_is_neither_lost_nor_made_up() {
+    for cut in ["before", "after"] {
+        let mut story = Story::new(Kind::Decision, None);
+        story.cut = Some(cut);
+        assert_eq!(story.play(), 2, "it dies once, {cut} the writing");
     }
 }
 
@@ -681,6 +827,7 @@ fn a_try_is_neither_lost_nor_doubled() {
 
 /// Moments that nobody chose, counted in what the Host did. A time would let it get further on a
 /// faster computer. The seed only makes a failure repeatable.
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
 #[test]
 fn it_dies_again_and_again_at_any_moment() {
     let mut story = Story::new(Kind::Routine, None);
@@ -700,6 +847,7 @@ fn it_dies_again_and_again_at_any_moment() {
 }
 
 /// A question that waited too long while no Host ran is handed up, and starts no Lead.
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
 #[test]
 fn a_question_that_waited_too_long_is_handed_up_at_the_start() {
     let mut story = Story::new(Kind::Routine, None);
@@ -740,6 +888,7 @@ fn a_question_that_waited_too_long_is_handed_up_at_the_start() {
 }
 
 /// A check can take longer than its Host or its commit lives.
+#[cfg_attr(on_a_mac_too, doc = "Its leash ends a check in another way")]
 #[test]
 fn a_slow_check_never_outlives_what_it_is_for() {
     let place = Place::new();
@@ -913,6 +1062,7 @@ fn a_branch_name_that_the_owner_chose_outlives_its_host() {
 
 /// The confirmation is stored before anything is stopped. So the next Host stops what is left, and
 /// only then the initiative is complete.
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
 #[test]
 fn what_the_owner_ended_is_ended_by_the_next_host() {
     for (point, whole) in [("complete recorded", true), ("drop recorded", false)] {
@@ -1273,6 +1423,7 @@ fn until(what: &str, is: impl Fn() -> bool) {
 }
 
 /// The agent hands in a save, and the owner ends it by force before that is through.
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
 #[test]
 fn work_is_kept_if_its_agent_is_ended_by_force_during_a_save() {
     let place = Place::new();
@@ -1496,6 +1647,7 @@ fn dies_while_deleting(at: &str) {
 
 /// The Host lives on, but something goes wrong right after the store's change. The runs are cut off
 /// already, so no new tap can end them. The same one again does, and says the same reason.
+#[cfg_attr(on_a_mac_too, doc = "It ends programs by their group")]
 #[test]
 fn a_tap_that_breaks_off_ends_its_runs_when_it_comes_again() {
     let place = Place::new();
@@ -1570,7 +1722,7 @@ fn a_tap_that_breaks_off_ends_its_runs_when_it_comes_again() {
     let shown = host.tap(&format!("/api/tasks/{task}/design"), &new);
     let path = format!("/api/tasks/{task}/approve");
     breaks_off(&path, &approval(&shown), Some(&other));
-    ended(&task, "Stopped because a new brief was approved.");
+    ended(&task, "Stopped because you approved another version.");
 
     let (task, shown) = begin("Dropped");
     let path = format!("/api/tasks/{task}/drop");
@@ -1622,14 +1774,21 @@ fn a_tap_that_breaks_off_ends_its_runs_when_it_comes_again() {
 /// Linux has a guard that nothing gets away from, so only a Mac needs this. Each program writes down
 /// its own number and ends by itself.
 #[cfg(target_os = "macos")]
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
 #[test]
 fn what_hides_from_a_dead_host_is_found_by_the_next_one() {
     let place = Place::new();
+    let is_open = protection::is_off();
     let hide = |name: &str, folder: &str, program: &str| {
         let file = place.path(name).display().to_string();
+        let bare = if is_open && program.starts_with("\"/bin/") {
+            "%ENV = ();"
+        } else {
+            ""
+        };
         format!(
             "perl -MPOSIX -e 'exit if fork; setsid; exit if fork; open F, \">\", \"{file}.new\"; \
-             print F $$; close F; rename \"{file}.new\", \"{file}\"; chdir \"{folder}\"; \
+             print F $$; close F; rename \"{file}.new\", \"{file}\"; chdir \"{folder}\"; {bare} \
              exec {program}' >/dev/null 2>&1 </dev/null\n"
         )
     };

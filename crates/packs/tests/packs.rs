@@ -1,6 +1,5 @@
 // Guards room, leaves: no pack leads out of its folder, and none writes into the terminal
 //! Real folders, starting from the examples in `contracts/pack` and `contracts/bundle`.
-#![cfg_attr(on_a_mac_too, doc = "Links, rights and spellings of files on its disk")]
 
 use std::{
     fs,
@@ -210,6 +209,7 @@ fn a_file_the_worker_would_not_receive_is_refused() {
 
 /// Opening one would wait for a writer that never comes.
 #[cfg(unix)]
+#[cfg_attr(on_a_mac_too, doc = "Links and other kinds of files")]
 #[test]
 fn a_named_pipe_is_not_a_file() {
     let why = refusal("pipe", |pack| {
@@ -223,6 +223,7 @@ fn a_named_pipe_is_not_a_file() {
 }
 
 #[cfg(unix)]
+#[cfg_attr(on_a_mac_too, doc = "Links and other kinds of files")]
 #[test]
 fn a_link_is_refused_wherever_it_points() {
     use std::os::unix::fs::symlink;
@@ -246,6 +247,7 @@ fn a_link_is_refused_wherever_it_points() {
 
 /// Somebody swaps a file, and a folder, for a link while the pack is read.
 #[cfg(unix)]
+#[cfg_attr(on_a_mac_too, doc = "Links and other kinds of files")]
 #[test]
 fn a_link_that_appears_while_reading_is_never_followed() {
     use std::{
@@ -878,6 +880,7 @@ fn one_bad_folder_does_not_take_the_others_down() {
 }
 
 /// Orchard's own packs are always there, and somebody may give the same folder again.
+#[cfg_attr(on_a_mac_too, doc = "Links and other kinds of files")]
 #[test]
 fn the_same_folder_twice_is_one_folder() {
     let (pack, bundle) = (example(), example_bundle());
@@ -894,6 +897,7 @@ fn the_same_folder_twice_is_one_folder() {
 
 /// Nobody would know why it is not there.
 #[cfg(unix)]
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn a_pack_that_cannot_be_read_is_not_passed_over() {
     use std::os::unix::fs::PermissionsExt;
@@ -1314,6 +1318,7 @@ fn a_bundle_says_what_is_wrong_inside_its_parts() {
 }
 
 /// A Mac opens `Bundle.json` for `bundle.json`. The same bundle would then fail on Linux.
+#[cfg_attr(on_a_mac_too, doc = "One name in two spellings")]
 #[test]
 fn a_name_on_the_disk_counts_with_its_capitals() {
     for (part, other) in [
@@ -1360,6 +1365,7 @@ fn a_folder_cannot_write_into_the_terminal() {
 }
 
 #[cfg(unix)]
+#[cfg_attr(on_a_mac_too, doc = "Links and other kinds of files")]
 #[test]
 fn nothing_in_a_bundle_leads_out_of_it() {
     let folder = example_bundle();

@@ -471,6 +471,11 @@ fn misfit(why: &Misfit, names: &Names) -> String {
              waits for “{}”. It has to stay a draft.",
             names.title(on)
         ),
+        Unfit::BeginsWithList => format!(
+            "The owner's yes to this list lets an agent design “{its}”, so nobody asks them a second time. \
+             Send its `brief` with `accept` true. It stays a draft only if it is one from the owner's \
+             tools, or if the task still waits for another one."
+        ),
         Unfit::EmptyFlag => format!("The flag of “{its}” has no name."),
         Unfit::Wait(orchard_core::wait::Refused::NoSuchTask(On::New(key))) => {
             format!("“{its}” waits for {key}, which is no key of this list.")

@@ -118,6 +118,8 @@ export class Mock {
   endsSlowly = false;
   /** What the owner chose for the limits of the accounts. */
   readonly limits = new Limits();
+  /** Holds the answer after the change was made and a repeat would find it. */
+  holdAnswers?: Promise<void>;
   /** Drops every connection after its change was made, so the answer never arrives. */
   loseAnswers = false;
   /**
@@ -1219,6 +1221,7 @@ export class Mock {
       const answer = this.#change(path, body as never, this.#seen.get(body.requestId));
       const { projectId, initiativeId } = answer as Partial<T.Begun>;
       this.#seen.set(body.requestId, (answer as { id?: string }).id ?? ([projectId, initiativeId].filter(Boolean).join(" ") || "done"));
+      if (this.holdAnswers) await this.holdAnswers;
       if (this.loseAnswers) return void req.socket.destroy();
       return reply(200, answer);
     } catch (error) {
@@ -2538,7 +2541,7 @@ export class Mock {
     for (const r of open) Object.assign(r, { state: "closed", closedBecause: `You approved r${body.revision}. If it still matters, the next worker asks again.` });
     for (const phase of task.phaseDetails) {
       phase.yes = design.publication.number;
-      if (phase.status === "working" && phase.run) Object.assign(phase.run, { endedAt: iso(), ending: "stopped", detail: "Stopped because a new brief was approved." });
+      if (phase.status === "working" && phase.run) Object.assign(phase.run, { endedAt: iso(), ending: "stopped", detail: "Stopped because you approved another version." });
       if (["working", "asks", "result", "stopped", "continue"].includes(phase.status)) {
         this.#deliver(task, phase.id, "design", `Brief r${body.revision} is approved.`);
         phase.status = "continue";

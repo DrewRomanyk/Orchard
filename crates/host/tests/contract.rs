@@ -151,6 +151,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         design: None,
         versions: vec![],
         review_again: None,
+        needs_review: None,
         ..designing()
     };
     add("Designing", vec![json(&designing()), json(&begun)]);

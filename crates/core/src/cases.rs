@@ -373,15 +373,29 @@ fn the_lead_makes_it_stricter_and_the_owner_looser() {
     }
 }
 
+/// How many of the first phases of a task design.
+fn designs(case: &Value) -> impl Fn(&String) -> u32 {
+    |id| {
+        u32::from(
+            case["designs"]
+                .as_array()
+                .is_some_and(|all| all.iter().any(|one| *one == id.as_str())),
+        )
+    }
+}
+
 #[test]
 fn a_circle_is_about_steps_and_points() {
     for case in waits_cases("circles") {
         let lists = case["waits"].as_object().unwrap();
+        let designs = designs(&case);
         let mut all = BTreeMap::new();
         let mut refused = false;
         for (task, list) in lists {
             let list = waits(list);
-            match check(task, 3, &list, &all, |_| Some(Other { has_flag: false })) {
+            match check(task, 3, &list, &all, &designs, |_| {
+                Some(Other { has_flag: false })
+            }) {
                 Ok(()) => drop(all.insert(task.clone(), list)),
                 Err(Refused::Circle(path)) => {
                     assert_eq!(path.len(), lists.len(), "{}", case["name"]);
@@ -399,13 +413,14 @@ fn a_circle_is_about_steps_and_points() {
 fn what_cannot_be_chosen_is_what_would_be_refused() {
     for case in waits_cases("circles") {
         let lists = case["waits"].as_object().unwrap();
+        let designs = designs(&case);
         let (last, list) = lists.iter().next_back().unwrap();
         let mut list = waits(list);
         let wait = list.pop().unwrap();
         let mut all: BTreeMap<_, _> = lists.iter().map(|(id, l)| (id.clone(), waits(l))).collect();
         all.insert(last.clone(), list);
         let others = [(wait.on.clone(), wait.until), ("free".into(), wait.until)];
-        let not = cannot_wait(last, 3, wait.step, &all, others.clone());
+        let not = cannot_wait(last, 3, wait.step, &all, &designs, others.clone());
         let circle = not
             .iter()
             .any(|(on, why)| *on == wait.on && matches!(why, Refused::Circle(_)));
@@ -417,7 +432,7 @@ fn what_cannot_be_chosen_is_what_would_be_refused() {
             on: "free".into(),
             until: wait.until,
         });
-        let again = cannot_wait(last, 3, wait.step, &all, others);
+        let again = cannot_wait(last, 3, wait.step, &all, &designs, others);
         let free = again.iter().find(|(on, _)| on == "free");
         assert!(
             matches!(free, Some((_, Refused::Repeated(_)))),

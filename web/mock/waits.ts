@@ -91,16 +91,17 @@ export function starts(step: string, account: string, after: string | undefined,
   return `${step} starts by itself with ${account}${once && ` once ${once}`}.${then}`;
 }
 
-const leadsTo = (step: Step, point: Point) => step === 0 || at(point) >= at(step === MERGING ? "merged" : "accepted");
+/** `designs`: how many of the first phases do that. The approval comes only after them. */
+const leadsTo = (step: Step, point: Point, designs: number) => step <= designs || at(point) >= at(step === MERGING ? "merged" : "accepted");
 
 /** The shortest circle that a wait of `task` closes, as each task with its wait. */
-export function circle(all: Map<string, Waits[]>, task: string): [string, Waits][] | undefined {
+export function circle(all: Map<string, Waits[]>, task: string, designs: (id: string) => number): [string, Waits][] | undefined {
   const found = all.get(task)!.flatMap((start) => {
     const came = new Map<Waits, [string, Waits] | undefined>([[start, undefined]]);
     const next: [string, Waits][] = [[task, start]];
     for (const place of next) {
       for (const need of all.get(place[1].on) ?? []) {
-        if (!leadsTo(need.step, place[1].until)) continue;
+        if (!leadsTo(need.step, place[1].until, designs(place[1].on))) continue;
         if (need === start) {
           const path = [place];
           for (let before = came.get(place[1]); before; before = came.get(before[1])) path.unshift(before);
@@ -116,6 +117,8 @@ export function circle(all: Map<string, Waits[]>, task: string): [string, Waits]
   return found.sort((a, b) => a.length - b.length)[0];
 }
 
+const designsIn = (tasks: Task[]) => (id: string): number => tasks.find((one) => one.id === id)?.phaseDetails.filter(({ designs }) => designs).length ?? 0;
+
 /** Why `task` cannot have this list, in the words of the Host. `all` are the lists of every task before that. */
 export function impossible(task: Task, next: Waits[], flag: string | undefined, all: Map<string, Waits[]>, tasks: Task[]): string | undefined {
   const find = (id: string) => tasks.find((one) => one.id === id)!;
@@ -125,7 +128,7 @@ export function impossible(task: Task, next: Waits[], flag: string | undefined, 
     if (ofFlag(wait.until) && find(wait.on).plan.flag === undefined) return `“${find(wait.on).title}” ships behind no flag, so nothing can wait for one.`;
     if (next.some((other) => other !== wait && covers(other, wait))) return `Another wait in the list holds this back for as long already: ${says(task, wait)}`;
   }
-  const closed = circle(new Map(all).set(task.id, next), task.id);
+  const closed = circle(new Map(all).set(task.id, next), task.id, designsIn(tasks));
   if (closed) return `None of these could ever start. ${closed.map(([id, wait]) => says(find(id), wait)).join(" ")}`;
   const need = flag === undefined ? [...all].filter(([, waits]) => waits.some((w) => w.on === task.id && ofFlag(w.until))) : [];
   return need.length ? `The flag has to stay, because these tasks wait for it: ${need.map(([id]) => `“${find(id).title}”`).join(", ")}.` : undefined;
@@ -137,7 +140,7 @@ export const cannotWait = (task: Task, step: Step, others: Task[], all: Map<stri
   const now = all.get(task.id) ?? [];
   if (now.some((one) => covers(one, wait) || covers(wait, one))) return [{ taskId: id, why: "This task waits for it already." }];
   // As the Host says it: short, because only the task to choose is on screen.
-  const between = circle(new Map(all).set(task.id, [...now, wait]), task.id)?.find(([, one]) => one.on === task.id)?.[0];
+  const between = circle(new Map(all).set(task.id, [...now, wait]), task.id, designsIn(tasks))?.find(([, one]) => one.on === task.id)?.[0];
   if (between === id) return [{ taskId: id, why: "It waits for this task, so both would wait for ever." }];
   if (between !== undefined) return [{ taskId: id, why: `It waits for “${tasks.find((one) => one.id === between)!.title}”, which waits for this task. So all would wait for ever.` }];
   const why = impossible(task, [...now, wait], task.plan.flag, all, tasks);

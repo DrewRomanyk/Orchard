@@ -1362,8 +1362,8 @@ impl Store {
         Ok(moved)
     }
 
-    /// Right before the program writes, for a kind whose program asks once more. A tap can have come in
-    /// between. Turning off needs no more than that it still counts.
+    /// Records permission before the program can write. For a kind that asks, this is its last
+    /// question. Otherwise it is before launch. Turning off needs only that it still counts.
     pub async fn may_still_move(&self, space: &str, action: &str, now: i64) -> Result<bool> {
         self.before_request(async |tx| {
             let found = sqlx::query(&format!(
@@ -1667,8 +1667,7 @@ async fn begin_move(
     sqlx::query(
         "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,operation,
             state,by,task,at,decided_by,rule,decided_at,runs,settings,says,ended_at)
-        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?13,?16,?17,?18,
-            iif(?18 IS NULL,NULL,?13))",
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?16)",
     )
     .bind(space)
     .bind(&id)
@@ -1685,6 +1684,7 @@ async fn begin_move(
     .bind(now)
     .bind(row.try_get::<&str, _>("set_by")?)
     .bind(says)
+    .bind(refused.as_ref().map(|_| now))
     .bind(runs)
     .bind(values_json(&looked.kind.settings))
     .bind(&refused)

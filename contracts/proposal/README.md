@@ -12,7 +12,7 @@ A running Lead proposes a list with `propose_tasks`. The owner accepts exactly t
 | `key`, `onNew` | A name inside this list, so that one new task can wait for another |
 | `design.accept` | `true` for a small task: the tap approves this design too. `false`: it stays a draft and is approved later. |
 | `design.draft` | In place of `design.text`: the number of a [draft of a connected tool](../reader/README.md) that the owner gave the Lead. The design is then exactly that text, which the Host fills in. |
-| `brief` | `text` or `draft` and `accept`, instead of `design`, exactly if [an agent designs](../../docs/decisions/022-design-phase.md) in the workflow. With `accept: true` the tap lets that agent begin. It approves no design, and `starts` can name only phases that design. |
+| `brief` | `text` or `draft` and `accept`, instead of `design`, exactly if [an agent designs](../../docs/decisions/022-design-phase.md) in the workflow. With `accept: true` the tap lets that agent begin. It approves no design, and `starts` can name only phases that design. `false` is only for a `draft`, or for a task that still waits for another one. |
 | `design.optional` | For each phase or step that the workflow marks as [optional](../../docs/decisions/003-dispatch.md#optional-phases-and-steps): whether the design wants it, and why. It only recommends. |
 | `starts` | What the Lead suggests: these phases start by themselves on this account. Only together with `accept: true`. Without it the owner can still let the task start, see below. |
 | `waits`, `flag` | As in [waits](../waits/README.md). Always include `waits`. Send `"waits": []` if the task is independent. |
@@ -27,7 +27,8 @@ The Host refuses the whole list, and says which line and why, if
 - `design.accept` is `true` and designing still waits for something that the same tap does not settle,
 - `design.optional` names something that the workflow does not have or does not mark as optional, names one twice, or leaves one out,
 - `starts` names a step that `design.optional` leaves off, or with a `brief` one that comes after the design,
-- it brings a `design` where an agent designs, or a `brief` where nobody does.
+- it brings a `design` where an agent designs, or a `brief` where nobody does,
+- it leaves a `brief` as a draft although nothing is in its way, because the owner would then be asked a second time for the same thing.
 
 A missing budget or a signed-out tool is no reason to refuse it. The owner sees both beside the line and can repair them.
 
@@ -62,7 +63,7 @@ Which phases start is no part of the tap. The Host takes those that the Lead nam
 
 **The tap also approves which checks will test each line with `accept: true`,** because a task keeps the [checks from its approval](../../docs/decisions/011-changing-checks.md). The page names them with their commands under “Details”.
 
-**In front stands only what the owner decides,** corrected on 2026-12-26 after the owner found the pages “really clunky and over engineered and not easy” (old-566): how many tasks start, with which agent and plan, which designs the tap approves, which stay drafts, and what is unusual, such as a pack from somebody else, only some of the phases, or no checks. Workflow, phases, flag, initiative, branch, checks and what the agent can reach are one tap away. The tap rests on them as before, and if one of them changes, the page names it and holds the tap back.
+**In front stands only what the owner decides,** corrected on 2026-12-26 after the owner found the pages “really clunky and over engineered and not easy” (old-566): how many tasks start, with which agent and plan, which designs the tap approves, which stay drafts, and what is unusual, such as a pack from somebody else, only some of the phases, or no checks. One line for each task says its phases and the model, and opens to every step with the workflow. Flag, initiative, branch, checks and what the agent can reach are one tap away. The tap rests on them as before, and if one of them changes, the page names it and holds the tap back.
 
 In one step the Host then
 

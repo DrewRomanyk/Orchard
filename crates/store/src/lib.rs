@@ -112,7 +112,7 @@ pub use limits::{
 pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalView, Part, is_on};
 pub use overrides::OverrideView;
 pub use own_words::{Fate, FateState, NewWords, OwnWords};
-pub use pauses::{PauseShown, PauseView, Paused, Running};
+pub use pauses::{ENDED_BY_PAUSE, PauseShown, PauseView, Paused, Running};
 pub use plugins::{
     KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun, Steered, TakenBack, Wrote,
     Yes,
@@ -146,7 +146,7 @@ pub use talk::{
     AboutKind, MessageAbout, Ran as LeadRan, Said as LeadSaid, TalkForLead, TalkShown, TalkState,
     TalkView, ThreadForLead, UpTo, WishedIn, WithThread, Word,
 };
-pub use tasks::{Approve, Began, NewPhase, NewTask, Published};
+pub use tasks::{Approve, Began, NewPhase, NewTask, Published, Reviewed};
 pub use threads::{
     Away, Became, CameFrom, FOR_LEAD as LONGEST_FOR_LEAD, Finds, Folder, FolderRead, FolderUsed,
     HandedTo, NewFolder, Place as ThreadPlace, ReadAt, ThreadView,

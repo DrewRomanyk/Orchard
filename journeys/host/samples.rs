@@ -801,6 +801,7 @@ pub fn designing() -> Designing {
         }),
         design: Some(text(3)),
         review_again: Some(s("p-0")),
+        needs_review: Some(s("p-0")),
     }
 }
 
@@ -1343,7 +1344,7 @@ pub fn inbox_item(section: Section, kind: InboxKind, full: bool) -> InboxItem {
         artifact_id: full.then(|| s("artifact-1")),
         action_id: full.then(|| s("action-1")),
         questions: full.then_some(3),
-        unreviewed: full.then_some(true),
+        unreviewed: full.then_some(Unreviewed::Changed),
         why: full.then(|| s("The test passed.")),
         step: full.then(|| latest_step(LogKind::Ran)),
         is_design: full.then_some(true),
@@ -2069,7 +2070,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "AcceptBrief",
-            json!({"requestId": "1", "revision": 1, "newest": 2, "accepted": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
+            json!({"requestId": "1", "revision": 1, "text": "# d", "newest": 2, "accepted": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "undoes": ["p"],
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
             "asks": asks(), "startsFrom": "main", "tries": 0}}),
@@ -2077,7 +2078,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "Approval",
             json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "accepted": 1, "plan": 1, "closes": [{"id": "q", "version": 2}],
-            "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "review": "r2", "leftOut": "l",
+            "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "review": "r2", "withoutReview": true, "leftOut": "l",
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
             "asks": asks(), "startsFrom": "main", "tries": 3},
             "optional": [{"part": "phase", "name": "Rollout", "on": true}],

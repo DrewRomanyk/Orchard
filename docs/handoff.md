@@ -20,7 +20,7 @@ As of December 29, 2026, in the middle of version 6. For whoever goes on here ne
 | Who decides, initiatives, threads, reviews of a pull request of somebody else | Built, with their pages. A review is copied by hand, nothing is sent. |
 | [Artifacts](decisions/018-artifacts.md): pull requests, deployments, flags, tickets, Slack threads | Built. Jira and Slack were only tried against stand-ins. |
 | Paid by use | The real tools worked against a stand-in gateway. Only Linux holds a run to its gateway. |
-| Agents through a plugin | [On the way out](https://github.com/DrewRomanyk/Orchard/issues/285). Those for T3 Code and Omnigent are gone, so nothing that comes along starts an agent without a sandbox any more, and Orchard shares no server for agents with others. |
+| Agents through a plugin | [On the way out](https://github.com/Zulbi-Labs/Orchard/issues/285). Those for T3 Code and Omnigent are gone, so nothing that comes along starts an agent without a sandbox any more, and Orchard shares no server for agents with others. |
 | Updates | There is a copy before each upgrade, and `orchard go-back`. |
 
 ## New in version 6, and not walked through by a person
@@ -69,7 +69,7 @@ None holds up the work. Decisions [004](decisions/004-host-access.md), [008](dec
 ## How a change gets in
 
 - **Each change merges alone,** after a review by somebody who did not write it and a green quick check of its last commit. Data, rights and whatever starts an agent need more. [Merge a change](first-tasks/README.md#merge-a-change) has the steps, and [decision 005](decisions/005-join.md#one-change-at-a-time) the reasons.
-- **Where the checks run:** a computer of the owner checks `main` after a merge ([`check.yml`](../.github/workflows/check.yml)). It refuses every pull request, because a stranger's code must not run there. Computers of GitHub check those ([`github.yml`](../.github/workflows/github.yml)). A pull request from a fork never counts as checked. What needs a Mac is [started by hand](first-tasks/README.md#when-to-run-what).
+- **Where the checks run:** a computer of the owner checks `main` after a merge ([`check.yml`](../.github/workflows/check.yml)). It refuses every pull request, because a stranger's code must not run there. Computers of GitHub check those ([`github.yml`](../.github/workflows/github.yml)). A pull request from a fork never counts as checked. What needs a Mac is [started by hand](first-tasks/README.md#the-macs-part-at-github), and Macs of GitHub play it too ([`mac.yml`](../.github/workflows/mac.yml)).
 - **The limits that hold:** nothing is released, deployed or bought without the owner, and no global setting changes. Orchard starts nothing on a Claude plan without the owner's tap or an approval for exactly that work.
 
 ## Reading order

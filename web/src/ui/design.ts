@@ -76,6 +76,6 @@ export function answersIn({ findings }: DesignReview): Record<"open" | "notFollo
   return { open: are(undefined), notFollowed: are("not_followed"), repaired: are("repaired") };
 }
 
-/** The brief that a design was written for. The Host says only whether that is the one that is accepted now. */
+/** The brief that a design was written for. The Host says only whether that is the one that has the owner's yes now. */
 export const madeFrom = (task: Pick<Task, "designing">, revision: number): string =>
-  (task.designing?.versions.find((one) => one.revision === revision)?.forBrief ? nameOf(task, task.designing.accepted!.revision) : "an earlier brief than the one that you accepted");
+  (task.designing?.versions.find((one) => one.revision === revision)?.forBrief ? nameOf(task, task.designing.accepted!.revision) : "an earlier brief than the one that you sent");

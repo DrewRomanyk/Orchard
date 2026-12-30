@@ -133,6 +133,7 @@ mod tests {
 
     use super::*;
 
+    #[cfg_attr(on_a_mac_too, doc = "What a check left is found in another way")]
     #[test]
     fn a_process_that_ends_while_it_is_asked_about_is_not_in_reach() {
         let start = || spawning(Command::new("/bin/sleep").arg("60")).unwrap();

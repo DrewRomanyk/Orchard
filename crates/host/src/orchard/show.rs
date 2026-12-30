@@ -761,6 +761,7 @@ fn designing(view: &store::TaskView, now: &store::Designing, template: String) -
             text: text.clone(),
         }),
         review_again: view.summary.review_again().map(|phase| phase.id.clone()),
+        needs_review: view.summary.needs_review().map(|phase| phase.id.clone()),
     }
 }
 
@@ -978,7 +979,7 @@ fn phase(
         status: status(line.status),
         blocked_by: match line.status {
             Status::Blocked(why) => Some(match why {
-                Blocker::NotApproved if full.designs => "The brief is not accepted yet.".into(),
+                Blocker::NotApproved if full.designs => "The brief is not sent yet.".into(),
                 Blocker::NotApproved if view.summary.designing.is_some() => {
                     "The design is not approved yet.".into()
                 }
@@ -1434,16 +1435,24 @@ pub fn message(message: &store::MessageView, designs: bool) -> Message {
         }
         DESIGN => (
             MessageKind::Design,
-            match designs {
-                true => format!(
+            match (designs, message.outdated) {
+                (true, false) => format!(
                     "The owner accepted another brief. Yes number {text} is the current one. No design is \
                      approved by that."
                 ),
-                false => {
+                (true, true) => format!(
+                    "The owner accepted another brief with yes number {text}, and a newer one since. Only \
+                     the newest counts. No design is approved by that."
+                ),
+                (false, false) => {
                     format!(
                         "The owner approved another version. Approval {text} is the current one."
                     )
                 }
+                (false, true) => format!(
+                    "The owner approved another version with approval {text}, and a newer one since. Only \
+                     the newest counts."
+                ),
             },
         ),
         QUESTION => (MessageKind::Question, text.clone()),
@@ -1483,11 +1492,12 @@ fn for_owner(message: &store::MessageView, designs: bool) -> Message {
         check,
         fate: message.fate.clone().map(fate),
         first: message.first.map(message_id),
-        outdated: message.outdated.then_some(true),
+        // The news of a yes says that itself.
+        outdated: (message.outdated && message.kind != DESIGN).then_some(true),
         has_it: message.has_it.then_some(true),
         ..self::message(
             &store::MessageView {
-                outdated: false,
+                outdated: message.outdated && message.kind == DESIGN,
                 ..message.clone()
             },
             designs,
@@ -2774,12 +2784,12 @@ fn about_design(task: &store::TaskSummary, now: &store::Designing) -> Vec<InboxI
             section: Section::NeedsYou,
             kind: InboxKind::AcceptBrief,
             detail: match accepted {
-                None => format!(
-                    "Brief r{brief} is ready to read. No agent designs before you accept it."
-                ),
+                None => {
+                    format!("Brief r{brief} is ready to read. No agent designs before you send it.")
+                }
                 Some(old) => {
                     format!(
-                        "Brief r{brief} is not accepted. The design follows r{}.",
+                        "Brief r{brief} is not sent. The design follows r{}.",
                         old.revision
                     )
                 }
@@ -2800,7 +2810,10 @@ fn about_design(task: &store::TaskSummary, now: &store::Designing) -> Vec<InboxI
     // While its agent or a reviewer is still at it, there is nothing to decide. What the owner wrote
     // needs neither.
     let can_wait = task.review_again().is_some();
-    let unread = task.is_unreviewed();
+    let unreviewed = match task.is_unreviewed() {
+        true => Some(Unreviewed::Changed),
+        false => task.needs_review().map(|_| Unreviewed::Never),
+    };
     if approved == Some(newest.revision) || !(all_done || can_wait || newest.wrote.is_none()) {
         return items;
     }
@@ -2808,12 +2821,16 @@ fn about_design(task: &store::TaskSummary, now: &store::Designing) -> Vec<InboxI
         id: format!("{}:design", task.id),
         section: Section::NeedsYou,
         kind: InboxKind::ApproveDesign,
-        unreviewed: unread.then_some(true),
+        unreviewed,
         is_design: Some(true),
         detail: match approved {
-            None if unread => format!(
-                "Design v{n} is ready to read, and nobody reviewed it since it changed. Nothing is built \
-                 before you approve it."
+            None if unreviewed == Some(Unreviewed::Changed) => format!(
+                "Design v{n} is ready to read. It changed since its review. Nothing is built before you \
+                 approve it."
+            ),
+            None if unreviewed == Some(Unreviewed::Never) => format!(
+                "Design v{n} is ready to read. No review of it is complete. Nothing is built before you \
+                 approve it."
             ),
             None => {
                 format!("Design v{n} is ready to read. Nothing is built before you approve it.")
@@ -3324,7 +3341,7 @@ fn phase_item(
         Status::Ready => {
             let ready = match (&task.designing, phase.designs) {
                 (Some(now), true) => {
-                    format!("Brief r{} is accepted.", now.accepted.as_ref()?.revision)
+                    format!("Brief r{} is sent.", now.accepted.as_ref()?.revision)
                 }
                 (Some(_), false) => "The design is approved.".into(),
                 (None, _) => {
@@ -3705,6 +3722,18 @@ mod tests {
         assert!(builder.ends_with("Approval 2 is the current one."));
         assert!(designer.starts_with("The owner accepted another brief. Yes number 2"));
         assert!(designer.ends_with("No design is approved by that."));
+        // Of two that nobody took yet, only the newest is the one that counts.
+        let followed = store::MessageView {
+            outdated: true,
+            ..another
+        };
+        for designs in [false, true] {
+            let old = message(&followed, designs).text;
+            assert!(old.contains("and a newer one since. Only the newest counts."));
+            assert!(!old.contains("current"), "{old}");
+            let shown = for_owner(&followed, designs);
+            assert_eq!((shown.text, shown.outdated), (old, None));
+        }
         // The owner reads their own words, so a page can compare them, and beside them that they are old.
         let shown = for_owner(&old(true), false);
         assert_eq!((&*shown.text, shown.outdated), ("Ring twice.", Some(true)));

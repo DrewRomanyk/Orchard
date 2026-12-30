@@ -1,5 +1,6 @@
 // Guards tap, data: a tap at the place of Send never lands on Stop, and what was sent is never asked for again
 import type { Locator, Page } from "@playwright/test";
+import { amid } from "./typing.ts";
 import { CANNOT_GO_ON } from "../../mock/fates.ts";
 import { audit, expect, more, NOTHING_SENT, type Orchard, presses, rested, sidebar, slowly, test } from "./orchard.ts";
 
@@ -974,3 +975,56 @@ for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: 
   await expect(page.getByRole("radio", { name: "Queue" })).toBeChecked();
   expect(taps(orchard)).toEqual([]);
 });
+
+for (const [where, { at, field, news }] of Object.entries({
+  "one line": { at: "projects/new", field: "Repository folder", news: "/api/projects" },
+  "many lines": { at: PLACES["the Lead"].at, field: PLACES["the Lead"].field, news: "/api/projects" },
+  "a question above the page": { at: "tasks/t-pays?panel=artifact.t-pays.art-pull", field: "Text", news: "/api/artifacts/art-pull" },
+})) {
+  test(`letters stay while the page draws news in the middle of them: ${where}`, async ({ page, orchard }) => {
+    const { comes, types } = await amid(page);
+    if (field === "Text") orchard.mock.artifacts.fill();
+    await orchard.open(at);
+    if (field === "Text") {
+      await page.getByText(/^All actions and permissions/).click();
+      await page.getByRole("button", { name: "Write a comment…", exact: true }).click();
+    }
+    const box = page.getByRole("textbox", { name: field, exact: true });
+    await box.fill("/first end");
+    await box.evaluate((el: HTMLInputElement) => el.setSelectionRange(6, 6));
+    await comes(news, () => orchard.mock.changed(["t-pays"], ["prj-orchard"], [], ["art-pull"]));
+    await types(" second");
+    await expect(box).toHaveValue("/first second end");
+    const heard = await box.evaluateHandle((el) => {
+      const all: unknown[] = [];
+      el.addEventListener("input", (event) => { all.push([(event as InputEvent).data, (event as InputEvent).inputType]); });
+      return all;
+    });
+    await page.keyboard.insertText(" third");
+    await expect(box, "and they went on at the same place").toHaveValue("/first second third end");
+    expect(await heard.jsonValue(), "each letter is heard once, and as what it is").toEqual([[" third", "insertText"]]);
+  });
+}
+
+for (const [before, letters] of [["Ye", "s"], ["", "Yes"]] as const) {
+  test(`letters never count for a question that comes in the middle of them: ${before ? "after others" : "all at once"}`, async ({ page, orchard }) => {
+    const { comes, types } = await amid(page);
+    const [request] = orchard.mock.request("req-keep");
+    request.options = [];
+    await orchard.open("tasks/t-aside");
+    const box = page.getByLabel("Your answer in your own words");
+    await box.fill(before);
+    await box.focus();
+    await comes("/api/tasks/t-aside", () => {
+      Object.assign(request, { version: 3, ask: "Delete them all now?" });
+      orchard.mock.changed();
+    });
+    await types(letters);
+    await expect(page.getByRole("heading", { name: "Delete them all now?" })).toBeVisible();
+    await expect(box).toHaveValue("");
+    await expect(page.locator("blockquote", { hasText: /^Yes$/ }), "they wait as words for the old question").toBeVisible();
+    await page.getByRole("button", { name: "I read what changed" }).click();
+    await expect(page.getByRole("button", { name: "Answer and continue" })).toHaveAttribute("aria-disabled", "true");
+    expect(orchard.sent()).toEqual([]);
+  });
+}

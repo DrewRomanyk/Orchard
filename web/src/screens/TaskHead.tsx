@@ -8,7 +8,7 @@ import { Title } from "../ui/parts.tsx";
 import { TaskName } from "../ui/project.tsx";
 import { useRead } from "../ui/use.ts";
 import { count, itemWord, stateWord } from "../ui/words.ts";
-import { newerIn } from "../ui/design.ts";
+import { newerIn, type TextAt } from "../ui/design.ts";
 import { type At, nextIn, wayOf } from "../ui/way.ts";
 import { goesOnWithOlder } from "./facts.ts";
 import { begins, nextOf } from "./Next.tsx";
@@ -67,17 +67,22 @@ export function Head({ task, accounts, beside = false }: { task: Task; accounts:
 
 /** What comes by itself after each step that is no phase. */
 const THEN: Record<Exclude<At, object>, string> = {
-  brief: "you accept a brief", design: "you approve a design", ok: "you decide", "pull-request": "it goes out as a pull request", reviewers: "it is checked and reviewed there", merged: "it is merged",
+  brief: "you send a brief", design: "you approve a design", ok: "you decide", "pull-request": "it goes out as a pull request", reviewers: "it is checked and reviewed there", merged: "it is merged",
 };
+
+const thenOf = (at: Exclude<At, object>, task: Task) => (at === "design" && !task.designing ? "you approve a brief" : THEN[at]);
+
+/** Beside an edit, because saving it starts nothing. */
+export const YesFollows = ({ task, to }: { task: Task; to: TextAt }) => <>Then {thenOf(to, task)}</>;
 
 /**
  * The step after the one that the owner decides about now. The rest of the way stands on top of the page. A yes can
- * begin again at an earlier step than the one that the task is at, and `begins` is that step.
+ * begin at another step than the one after that, also at one that it switches on, and `begins` is the name of that step.
  */
 export function Follows({ view: { task, project }, begins }: { view: Pick<TaskView, "task" | "project">; begins?: string | undefined }) {
-  const way = wayOf(task, project);
-  const next = way.find(({ at }) => typeof at !== "string" && at.phase === begins) ?? nextIn(way)[0];
-  return next && <>Then {next.at === "design" && !task.designing ? "you approve a brief" : typeof next.at === "string" ? THEN[next.at] : <Inert text={next.word} />}</>;
+  if (begins !== undefined) return <>Then <Inert text={begins} /></>;
+  const next = nextIn(wayOf(task, project))[0];
+  return next && <>Then {typeof next.at === "string" ? thenOf(next.at, task) : <Inert text={next.word} />}</>;
 }
 
 /** Beside a start in the side panel. The page of the task says it at its top. */

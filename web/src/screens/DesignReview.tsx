@@ -54,7 +54,7 @@ export function ReviewLine({ task, revision }: { task: Task; revision: number })
   const [name, of] = [nameOf(task, revision), nameOf(task, found.of.revision)];
   return (
     <p className="text-sm text-muted-foreground">
-      {of !== name && <b className="font-semibold text-foreground">{name} was not reviewed. </b>}
+      {of !== name && <b className="font-semibold text-foreground">Changed since the review. </b>}
       The review of {of}: {inShort(found.review)}. <button type="button" className="link" onClick={() => leadTo(HEAD)}>Read it</button>
     </p>
   );
@@ -77,7 +77,7 @@ export function ReviewPart({ view, revision, ticks }: { view: TaskView; revision
         <h3 id={HEAD} tabIndex={-1} className="font-semibold">Review of {name}</h3>
         <p className="text-sm text-muted-foreground">
           By <Inert text={accountName(accounts, review.accountId)} />, <When at={review.at} />. {review.word === "clear" ? "It says that this can be built as it stands." : "It says that something has to be repaired or could not be checked."} It approves nothing.
-          {of.revision !== revision && <> {nameOf(task, revision)} came after it and was not reviewed.</>}
+          {of.revision !== revision && <> {nameOf(task, revision)} changed after it.</>}
         </p>
       </div>
       <Findings title="Open" all={open} task={task} ticks={ticks} />

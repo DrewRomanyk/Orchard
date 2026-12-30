@@ -1,7 +1,6 @@
 // Guards room, tap, data: a page that is tried has one port and ends, and opens only for a result that still counts
 //! The owner opens the page of a result before accepting it. All through the real program, with the
 //! sandbox and the leash of real checks and one port that leads there. Only the last case has Orchard's own page.
-#![cfg_attr(on_a_mac_too, doc = "Another sandbox and leash, and who has a port")]
 
 mod program;
 
@@ -199,6 +198,7 @@ finish
         String::from_utf8_lossy(&said).into_owned()
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "Another sandbox and leash, and who has a port")]
     #[test]
     fn the_owner_opens_the_page_of_a_result_and_stops_it() {
         let shown = Shown::new(serve(&["127.0.0.1"]));
@@ -309,6 +309,7 @@ finish
         );
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "Another sandbox and leash, and who has a port")]
     #[test]
     fn an_orchard_that_is_killed_leaves_nothing_of_it() {
         let shown = Shown::new(serve(&["127.0.0.1"]));
@@ -375,6 +376,7 @@ finish
     }
 
     #[cfg(target_os = "macos")]
+    #[cfg_attr(on_a_mac_too, doc = "Only a Mac shares its ports with the sandbox")]
     #[test]
     fn another_program_on_its_port_ends_it() {
         let shown = Shown::new(serve(&["127.0.0.1"]));
@@ -507,6 +509,7 @@ finish
 
     /// The same where the program shares the network of the computer.
     #[cfg(target_os = "macos")]
+    #[cfg_attr(on_a_mac_too, doc = "Only a Mac shares its ports with the sandbox")]
     #[test]
     fn a_program_that_ignores_its_port_gets_no_link() {
         let own = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -533,6 +536,7 @@ finish
     }
 
     #[cfg(target_os = "macos")]
+    #[cfg_attr(on_a_mac_too, doc = "Only a Mac shares its ports with the sandbox")]
     #[test]
     fn a_program_for_the_whole_network_gets_no_link() {
         let shown = Shown::new(serve(&["0.0.0.0"]));

@@ -239,6 +239,9 @@ words! {
         Question, Result, Stopped, Continue, AcceptBrief, ApproveDesign, Start, Working, Waiting, LeadAnswered,
         Done, Branch, PullRequest, Unseen, Action, News, Wish, ToOpen, Rollout, ToSettle,
     }
+    /// `changed`: somebody reviewed a version before it, and the owner can approve this one all the same.
+    /// `never`: no review of a design for this brief is complete, see `Designing.needsReview`.
+    enum Unreviewed { Changed, Never, }
     /// - `later`: its checks still run. If one fails, the work goes back.
     /// - `again`: it goes back as soon as it can.
     /// - `interrupted`: the run of a try ended for another reason. Continue goes on within the same try.
@@ -853,6 +856,9 @@ sent! {
         /// The step of a review that is open only because the design changed after one. The owner can
         /// approve the newest version without it, or start it.
         review_again: Id,
+        /// The step of the workflow that reviews the design, while none is complete for the brief of the
+        /// newest version. An approval waits for it, or says that the owner wants none.
+        needs_review: Id,
     }
 
     /// A design that an agent or the owner wrote. Nobody approved it by that.
@@ -1861,8 +1867,8 @@ sent! {
         /// How many open questions of one run this stands for, if there is more than one. `requestId`
         /// is the first of them. Those that the Lead has are not counted while others wait for the owner.
         questions: i64,
-        /// Of `approve_design`: the design changed after its review, and nobody reviewed it since.
-        unreviewed: bool,
+        /// Of `approve_design`, if nobody reviewed the newest version.
+        unreviewed: Unreviewed,
         /// Why somebody proposed the action, in the words of an agent or a kind. Show it as a quote.
         why: String,
         /// What the worker said or did last, while it is at work.
@@ -3499,11 +3505,13 @@ received! {
         accepted: Option<i64>,
     }
 
-    /// The owner's yes to a brief. It lets agents design, and approves nothing.
+    /// The owner lets agents design from a brief. It approves nothing.
     struct AcceptBrief {
         request_id: RequestId,
         /// `Designing.brief.number` on screen.
         revision: i64,
+        /// What the owner wrote in its place. It is saved with this tap, and the agents get it.
+        text: Option<String>,
         /// The newest revision on screen.
         newest: i64,
         /// `Designing.accepted.number` on screen, or 0.
@@ -3539,6 +3547,9 @@ received! {
         left_out: Option<Id>,
         /// `review.resultId` of exactly this version in `Task.designing`, as it was on screen.
         review: Option<Id>,
+        /// The owner wants no review. Only with `Designing.needsReview` on screen, and without this it is
+        /// refused then.
+        without_review: Option<bool>,
         /// With the same tap: these phases start by themselves from now on.
         starts_itself: Option<ByItself>,
         /// One for each of `Task.optional`. The approval holds for exactly these.

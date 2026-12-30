@@ -2104,6 +2104,50 @@ fn tap_a_first_lead(left: &mut Vec<taps::Tap>) {
     orchard.stop();
 }
 
+/// The owner accepts a brief, stops the agent that designs, and writes the design by hand. That agent
+/// saves nothing, so nothing of its own comes between two answers to the same tap.
+fn tap_a_design(left: &mut Vec<taps::Tap>) {
+    const WORKFLOW: &str = "engineering/build-a-change";
+    const DESIGNS: &str = "Draft the design";
+    let place = Place::new();
+    place.script("draft-the-design", "hang\n");
+    let orchard = Orchard::start(&place);
+    let mut taps = Taps {
+        orchard: &orchard,
+        left: std::mem::take(left),
+        sent: vec![],
+    };
+    orchard.allow_spending();
+    let project = orchard.add_project(&place);
+    let task = json!({
+        "title": "Quiet hours", "outcome": "Nothing rings.", "workflow": WORKFLOW,
+        "fingerprint": orchard.fingerprint(WORKFLOW), "design": DESIGN,
+    });
+    let task = orchard.tap(&format!("/api/projects/{project}/tasks"), &task);
+    let id = text(&task["id"]);
+    let (path, mut brief) = accepting(&task);
+    brief["startsItself"] = starts_itself(&orchard, &task, DESIGNS);
+    brief["text"] = "Nothing rings at night.".into();
+    taps.tap("POST /api/tasks/:id/accept-brief", &path, &brief);
+    let works = orchard.until_status(id, DESIGNS, "working");
+    assert_eq!(works["designing"]["accepted"]["number"], 1);
+    let designs = phase(&works, DESIGNS);
+    assert_eq!(designs["run"]["generation"], 1, "sent twice, it began once");
+    let stop = format!("/api/phases/{}/stop", text(&designs["id"]));
+    orchard.tap(&stop, &json!({ "generation": 1 }));
+    orchard.until_status(id, DESIGNS, "stopped");
+    let path = format!("/api/tasks/{id}/design");
+    let own = json!({ "text": "Two switches.", "after": 2, "isDesign": true, "accepted": 1 });
+    let task = taps.tap("POST /api/tasks/:id/design", &path, &own);
+    assert_eq!(
+        task["designing"]["brief"]["number"], 2,
+        "saved with the tap, once"
+    );
+    assert_eq!(task["designing"]["design"]["number"], 3);
+    *left = taps.left;
+    orchard.stop();
+}
+
 /// Only a kind can open something without a tap, so this has a project whose kind does that.
 fn tap_who_may_open(left: &mut Vec<taps::Tap>) {
     let desk = opening::Desk::new();
@@ -3130,6 +3174,8 @@ finish
     let id = text(&task["id"]).to_owned();
     let path = format!("/api/tasks/{id}/design");
     let edit = json!({ "text": "## Scope\n\nBells.\n", "after": 1 });
+    // What a design is compared with is only there where an agent designs.
+    tap_a_design(&mut taps.left);
     let task = taps.tap("POST /api/tasks/:id/design", &path, &edit);
     let path = format!("/api/tasks/{id}/approve");
     let mut approve = approval(&task);

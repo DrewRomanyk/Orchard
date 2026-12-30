@@ -182,6 +182,10 @@ pub(super) fn refused(why: No) -> Refusal {
             Problem::Blocked,
             "This is the brief. An agent designs in this task first, or you write the design yourself.",
         ),
+        No::NotReviewed => (
+            Problem::Blocked,
+            "No review of this design is complete. Have it reviewed, or approve it without a review.",
+        ),
         No::PhaseBlocked(Blocker::PreviousPhase) => {
             (Problem::Blocked, "Accept the phase before this one first.")
         }
@@ -2008,10 +2012,14 @@ impl OwnerDesk for Orchard {
         }
         let aim = plans::new_aim(&write.new_initiative, &write.initiative)?;
         let tap = tap(owner, &write.request_id);
-        let interrupted = match write.interrupt {
-            Some(true) if says.is_none() => return Err(interrupts::without_words()),
-            Some(true) => Some(self.lead_phase(project).await?),
-            _ => None,
+        let interrupts = write.interrupt == Some(true);
+        if interrupts && says.is_none() {
+            return Err(interrupts::without_words());
+        }
+        // One that was made gets its answer, also if the project has no Lead since.
+        let interrupted = match interrupts && !self.store.was_made(tap).await? {
+            true => Some(self.lead_phase(project).await?),
+            false => None,
         };
         if let Some(phase) = &interrupted {
             self.can_interrupt(tap, phase).await?;
@@ -2060,8 +2068,11 @@ impl OwnerDesk for Orchard {
             pause: pause_shown(write.pause, None),
             ..self.order(&account, 0, 0, &store::Asks::NOTHING)
         };
-        if let (Some(phase), Some(word)) = (&interrupted, word) {
-            let now = self.pays_now(phase).await?;
+        if let (true, Some(word)) = (interrupts, word) {
+            let now = match &interrupted {
+                Some(phase) => self.pays_now(phase).await?,
+                None => interrupts::Pays::nobody(),
+            };
             let done = (self.store).interrupt_lead(tap, project, word, shown, order, now.now());
             self.end_interrupted(did(done.await?)?).await?;
         } else {
@@ -2320,6 +2331,11 @@ impl OwnerDesk for Orchard {
 
     async fn accept_brief(&self, owner: &str, task: &str, accept: AcceptBrief) -> Reply<Task> {
         let tap = tap(owner, &accept.request_id);
+        if let Some(text) = &accept.text {
+            needs_words("The brief", text)?;
+            let now = self.task_view(task).await?.brief.unwrap_or_default();
+            fits("The brief", text, most_for(&now))?;
+        }
         let starts = accept.starts_itself.as_ref();
         let asks = asks::asked(starts.and_then(|starts| starts.asks.as_ref()));
         if let Some(starts) = starts {
@@ -2330,6 +2346,7 @@ impl OwnerDesk for Orchard {
         let phases = starts.map_or_else(Vec::new, |starts| workers(&starts.phases));
         let shown = store::AcceptBrief {
             revision: accept.revision,
+            text: accept.text.as_deref(),
             newest: accept.newest,
             accepted: accept.accepted,
             plan: accept.plan,
@@ -2371,7 +2388,11 @@ impl OwnerDesk for Orchard {
             stops: &stops,
             outdates: &approval.outdates,
             left_out: approval.left_out.as_deref(),
-            review: approval.review.as_deref(),
+            review: match (approval.review.as_deref(), approval.without_review) {
+                (Some(id), _) => Some(orchard_store::Reviewed::Saw(id)),
+                (None, Some(true)) => Some(orchard_store::Reviewed::Without),
+                (None, _) => None,
+            },
             starts: self.with_the_yes(tap, starts, &phases, &asks).await?,
             optional: &chosen,
             rollouts: &rights.given(),

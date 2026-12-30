@@ -371,7 +371,7 @@ test("a workflow that changed since is agreed to again, and the page says so", a
   await expect(editor).toContainText("Build it well.");
   await expect(editor.getByRole("radio")).toHaveCount(0);
   await editor.getByRole("button", { name: "Allow the same for the new text" }).click();
-  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/accepts", body: { workflow: "flow-build", was: { number: 3, ended: false } } });
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/accepts", body: { workflow: "flow-build", was: { number: 3, ended: false } } });
 });
 
 test("a project without a Lead leads to its settings, and a review of a pull request is always the owner’s", async ({ page, orchard }) => {
@@ -516,9 +516,9 @@ test("where an agent designs, the page says which yes is the owner’s, and what
   const phases = page.getByRole("list", { name: "Phases of Design and build" });
   await expect(phases.getByRole("list", { name: "Steps of Design" }).getByRole("listitem")).toHaveText([/Reads only\s*Then you approve the design$/]);
   await expect(phases.getByRole("list", { name: "Steps of Build" }).getByRole("listitem")).toHaveText([/Then it waits for you$/]);
-  await phases.getByRole("link", { name: /^Accept the brief/ }).click();
-  const brief = shown(page, "Accept the brief");
-  await expect(brief).toContainText("Nothing is built before you approve its design.");
+  await phases.getByRole("link", { name: /^Send the brief/ }).click();
+  const brief = shown(page, "Send the brief");
+  await expect(brief).toContainText("Nothing is built before you approve the design.");
   await expect(brief.getByRole("heading", { name: "What you want" })).toBeVisible();
   await expect(brief).not.toContainText("Cases to try");
   await phases.getByRole("link", { name: "Design", exact: true }).click();

@@ -48,7 +48,7 @@ function earlierChanged(was: HandedOn, now: HandedOn): string {
 /** `phase` is absent for a worker that runs already. */
 function what(account: Account | undefined, task: Task, phase?: Phase): [string, ReactNode][] {
   const yes = phase?.designs ? task.designing?.accepted : task.design.publication;
-  const [text, done] = phase?.designs ? ["Brief", "accepted"] : [task.designing ? "Design" : "Brief", "approved"];
+  const [text, done] = phase?.designs ? ["Brief", "sent"] : [task.designing ? "Design" : "Brief", "approved"];
   return [
     ...(phase?.earlier.length ? [["Is told about", <ul className="list-none">{handedOn(task, phase).map((r) => (
       <li key={r.id}>The result of <Inert text={r.from} />, accepted <When at={r.at} /></li>
@@ -212,7 +212,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const verb = last ? "Continue" : "Start";
   const off =
     phase.handoffBlocked ? "Not possible yet. The reason is above."
-    : phase.yes === 0 ? phase.designs ? "Accept the brief first." : `Approve the ${task.designing ? "design" : "brief"} first.`
+    : phase.yes === 0 ? phase.designs ? "Send the brief first." : `Approve the ${task.designing ? "design" : "brief"} first.`
     : !phase.baseCommit && phase.baseProblem ? "Not possible yet. The reason is above."
     : !phase.baseCommit ? "Off until it is known which commit this starts at."
     : !account ? "Choose an agent first."
@@ -329,6 +329,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
         </>
       )}</More>
       {phase.designs && !phase.review && <ByHand view={view} />}
+      {phase.id === task.designing?.needsReview && <p className="text-muted-foreground">You can also <button type="button" className="link" onClick={() => view.design({ at: "design" })}>read the design and approve it without a review</button>.</p>}
       <Decide next={<Follows view={view} />}><Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === chosen);
         if (!was.design || !was.base || !on) return;

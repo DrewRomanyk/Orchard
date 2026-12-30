@@ -29,11 +29,13 @@ export type About = {
 /** What the owner had before them when they wrote to a Lead. */
 export type AboutKind = "task" | "question" | "result" | "artifact";
 
-/** The owner's yes to a brief. It lets agents design, and approves nothing. */
+/** The owner lets agents design from a brief. It approves nothing. */
 export type AcceptBrief = {
   requestId: string,
   /** `Designing.brief.number` on screen. */
   revision: number,
+  /** What the owner wrote in its place. It is saved with this tap, and the agents get it. */
+  text?: string,
   /** The newest revision on screen. */
   newest: number,
   /** `Designing.accepted.number` on screen, or 0. */
@@ -471,6 +473,11 @@ export type Approval = {
   leftOut?: string,
   /** `review.resultId` of exactly this version in `Task.designing`, as it was on screen. */
   review?: string,
+  /**
+   * The owner wants no review. Only with `Designing.needsReview` on screen, and without this it is
+   * refused then.
+   */
+  withoutReview?: boolean,
   /** With the same tap: these phases start by themselves from now on. */
   startsItself?: ByItself,
   /** One for each of `Task.optional`. The approval holds for exactly these. */
@@ -1542,6 +1549,11 @@ export type Designing = {
    * approve the newest version without it, or start it.
    */
   reviewAgain?: string,
+  /**
+   * The step of the workflow that reviews the design, while none is complete for the brief of the
+   * newest version. An approval waits for it, or says that the owner wants none.
+   */
+  needsReview?: string,
 };
 
 /** What the owner runs so that checks find their downloads. Orchard never does. */
@@ -2049,8 +2061,8 @@ export type InboxItem = {
    * is the first of them. Those that the Lead has are not counted while others wait for the owner.
    */
   questions?: number,
-  /** Of `approve_design`: the design changed after its review, and nobody reviewed it since. */
-  unreviewed?: boolean,
+  /** Of `approve_design`, if nobody reviewed the newest version. */
+  unreviewed?: Unreviewed,
   /** Why somebody proposed the action, in the words of an agent or a kind. Show it as a quote. */
   why?: string,
   /** What the worker said or did last, while it is at work. */
@@ -5612,6 +5624,12 @@ export type Unlink = {
 };
 
 /**
+ * `changed`: somebody reviewed a version before it, and the owner can approve this one all the same.
+ * `never`: no review of a design for this brief is complete, see `Designing.needsReview`.
+ */
+export type Unreviewed = "changed" | "never";
+
+/**
  * The plugin that runs this worker cannot say how it is. That does not end it, and what it hands
  * in counts. After five minutes it needs the owner, and the inbox has it as `unseen`. A plugin
  * that cannot be started at all is not meant here, see `Inbox.plugins`.
@@ -6171,7 +6189,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   HelpState: ["open", "answered", "closed"],
   How: ["observe", "batch", "wake"],
   Inbox: { items: "InboxItem", sorted: "Sorted", lines: "InboxLine", proposals: "ListWaits", paused: "WaitsThere" },
-  InboxItem: { section: "Section", kind: "InboxKind", step: "LatestStep" },
+  InboxItem: { section: "Section", kind: "InboxKind", unreviewed: "Unreviewed", step: "LatestStep" },
   InboxKind: ["question", "result", "stopped", "continue", "accept_brief", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "unseen", "action", "news", "wish", "to_open", "rollout", "to_settle"],
   InboxLine: { of: "LineOf", priority: "Priority" },
   Incoming: { id: "VersionOf", whose: "Whose", files: "TheirFile", earlier: "EarlierReview" },
@@ -6345,6 +6363,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Try: { failed: "FailedCheck" },
   TryCheck: { check: "CheckCommand" },
   TryStep: ["later", "again", "interrupted", "owner"],
+  Unreviewed: ["changed", "never"],
   UsualAgent: { agent: "Agent" },
   Verdict: ["accept", "send_back"],
   Wait: { step: "StepKind", until: "Point", reads: "PointRead" },

@@ -36,7 +36,7 @@ export function saysOf({ line, item, list: waits, thread, draft, initiative }: W
     const about = item.kind === "question" || item.kind === "action" ? <>{item.questions !== undefined && `${count(item.questions, "question")}: `}<Inert text={item.title} /></>
       : item.kind === "news" ? <News item={item} />
       : item.kind === "result" || item.kind === "to_open" || item.kind === "to_settle" ? <Inert text={item.detail} />
-      : item.kind === "approve_design" && item.unreviewed ? `${itemWord(item)}. Nobody reviewed it since it changed`
+      : item.kind === "approve_design" && item.unreviewed ? `${itemWord(item)}. ${item.unreviewed === "changed" ? "Changed since the review" : "No review is complete"}`
       : item.kind === "accept_brief" || item.kind === "approve_design" ? itemWord(item)
       : item.kind === "branch" ? <>The result of <Inert text={name} /> is not in your repository</>
       : item.kind === "pull_request" ? "It stopped halfway"

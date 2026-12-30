@@ -54,7 +54,7 @@ test("a new task is a prompt: the project's first Lead, its list for that messag
   await page.getByRole("textbox", { name: "Write to the Lead" }).fill("Is it needed?");
   await expect(lead.getByText("Task: Cache the export")).toBeVisible();
   await page.getByRole("button", { name: "Send", exact: true }).click();
-  const about = lead.getByRole("group", { name: "You" }).last().getByRole("link", { name: "Task BEL-1, Brief to approve: Cache the export", exact: true });
+  const about = lead.getByRole("group", { name: "You" }).last().getByRole("link", { name: "Task BEL-1, Ready to approve: Cache the export", exact: true });
   await expect(about).toBeVisible();
   await expect(about).toHaveAttribute("href", new RegExp(`(#/tasks/|[?&]panel=task\\.)${taskId}$`));
   await expect(lead.getByText("Yes, it is.")).toBeVisible();

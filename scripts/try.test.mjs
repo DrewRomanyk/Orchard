@@ -9,7 +9,7 @@ import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { askerOf } from "./github/asks.mjs";
-import { commandsOf, endOf, freePlace, LIMIT, makesRoom, MOST, OF_A_CHECK, readWhat, sayEnd, sayWaits, unmetOf, wants } from "./try.mjs";
+import { commandsOf, endOf, freePlace, LIMIT, makesRoom, MOST, MOST_MACS, OF_A_CHECK, OF_A_MACS_PART, ofMacs, readWhat, sayEnd, sayWaits, unmetOf, wants } from "./try.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url)), SHA = "a".repeat(40);
 const of = (...tests) => readWhat({ tests });
@@ -158,6 +158,21 @@ test("what the whole of main holds back by itself lacks no computer, and what it
 });
 
 const flow = readFileSync(join(ROOT, ".github/workflows/try.yml"), "utf8").replaceAll(/^ *#.*$/gm, "");
+test("the Macs that play count among the places, and never as more than GitHub gives", () => {
+  const mac = (id, status = "in_progress") => ({ id, status, path: ".github/workflows/mac.yml", display_title: "x" });
+  assert.deepEqual([[], [mac(1)], [mac(1), mac(2, "queued")], [mac(1), mac(2), mac(3)], [mac(1, "completed")]].map(ofMacs), [0, 4, 5, 5, 0]);
+  const begins = [job("Plan")];
+  assert.deepEqual(freePlace([check(1), mac(2)], [begins]), { place: "1" });
+  // 11 of a check and 6 of another one that ended its build leave three.
+  const six = Array.from({ length: 6 }, (_, at) => job(`rust:${at}/6`)), both = [check(1), check(2)];
+  assert.deepEqual(freePlace(both, [begins, six]), { place: "1" });
+  assert.match(freePlace([...both, mac(3)], [begins, six]).why, /^2 checks and 4 Macs may want 21 of GitHub's 20 computers$/);
+  assert.equal(freePlace([...both, mac(3)], [Array(11).fill(job("a")), six]).isFull, true, "none is free now");
+  const flow = readFileSync(join(ROOT, ".github/workflows/mac.yml"), "utf8");
+  assert.equal(/share: \[(.+)\]/.exec(flow)[1].split(", ").length, OF_A_MACS_PART);
+  assert(MOST_MACS <= 5);
+});
+
 test("the workflow can only read, begins only by hand, and takes nothing that is sent into a command", () => {
   assert.match(flow, /^on:\n {2}workflow_dispatch:\n/m);
   assert.equal(flow.match(/^permissions:\n(?: {2}.*\n)+/m)[0], "permissions:\n  contents: read\n");
@@ -182,7 +197,11 @@ test("what is played comes from the commit, and who reads the order from main", 
   const [, fetch] = /name: Fetch\n[^]*?run: \|\n([^]*?)\n {6}- name/.exec(flow);
   assert(fetch.indexOf('[[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || {') < fetch.indexOf("git init"), "looked at before anything uses it");
   assert.match(fetch, /worktree add --quiet --detach "\$RUNNER_TEMP\/own" "\$GITHUB_SHA"/);
-  assert.match(flow, /exec "\$RUNNER_TEMP\/own\/scripts\/github\/ready\.sh" \$room/);
+  assert.match(flow, /exec "\$RUNNER_TEMP\/own\/scripts\/github\/ready\.sh" \$needs/);
+  // A page against its stand-in needs only Node, and all else what a check has.
+  const chooses = /^ +(case \$WHAT in .* esac)$/m.exec(flow)[1];
+  for (const [what, needs] of [["crates/store/src/lib.rs", "room"], ["scripts/try.test.mjs", "room"], ["web/tests/host/a.spec.ts", "room"], ["web/tests/a.spec.ts", "web"], ["web/tests/a.spec.ts web/tests/host/a.spec.ts", "room"]])
+    assert.equal(execFileSync("bash", ["-c", `${chooses}; echo $needs`], { env: { ...process.env, WHAT: what }, encoding: "utf8" }).trim(), needs, what);
   assert.match(flow, /run: exec mise exec -- node "\$RUNNER_TEMP\/own\/scripts\/try\.mjs" --play/);
 });
 

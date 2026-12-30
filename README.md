@@ -50,7 +50,7 @@ All five commands ran on a Mac on December 28, 2026, with the tools and packages
 1. Start it without `--demo`, and open the link: `mise exec -- target/release/orchard serve`
 2. Under Settings, look at Agents and plans. It names each agent tool that Orchard found, and whether it is signed in.
 3. Add the project: its folder, the branch that work starts from, and your check commands.
-4. Say what you want, and say yes to the brief. An agent asks what is open and writes the design. Once you approve that, another agent builds it. A small change goes straight from the brief to the build.
+4. Tell the Lead what you want, and say yes to its list. An agent asks what is open and writes the design. Once you approve that, another agent builds it. A small change goes straight from the brief to the build.
 5. Read the result and accept it. Your repository then has a new branch, `orchard/<task>-<phase>`. Your files and other branches stay as they are.
 
 [Use Orchard](docs/use-it.md) has the details, and what to do if something does not work.

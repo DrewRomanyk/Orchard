@@ -23,7 +23,7 @@ import { MOST } from "./Tries.tsx";
 const QUIET = "text-sm text-muted-foreground";
 const HEAD = "font-sans text-lg font-semibold tracking-normal";
 const LINK = "inline-flex min-h-8 items-center text-primary touch:min-h-touch";
-const briefYes = (flow: Workflow) => (designsIn(flow) ? "Accept the brief" : "Approve the brief");
+const briefYes = (flow: Workflow) => (designsIn(flow) ? "Send the brief" : "Approve the brief");
 const ALL = href(["packs"]);
 
 interface Known {
@@ -288,7 +288,7 @@ function Has({ name, children }: { name: string; children: ReactNode }) {
 function BriefBody({ flow, words }: { flow: Workflow; words: string | undefined }) {
   return <>
     {designsIn(flow)
-      ? <p>No step begins before you accept the brief. That is also where you choose the account and the model of the agent that designs, and how often Orchard may try again by itself. Nothing is built before you approve its design.</p>
+      ? <p>No step begins before you send the brief, or accept the Lead’s list that it is on. Both show the whole workflow, the account and the model first. Nothing is built before you approve the design.</p>
       : <p>No step begins before you approve the brief. That is also where you choose the account and the model, and how often Orchard may try again by itself.</p>}
     <Framed by={words}><Has name="A new brief starts from this text"><Doc text={flow.briefTemplate ?? flow.designTemplate} top={4} /></Has></Framed>
   </>;

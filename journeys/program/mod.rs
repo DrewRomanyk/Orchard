@@ -9,6 +9,9 @@ pub mod alone;
 mod lasting;
 #[path = "../../crates/runner/tests/common/own_program.rs"]
 mod own_program;
+#[cfg(target_os = "macos")]
+#[path = "../../crates/runner/tests/common/protection.rs"]
+pub mod protection;
 #[path = "../../crates/runner/tests/common/written_program.rs"]
 pub mod written_program;
 
@@ -1277,6 +1280,37 @@ pub fn approval(task: &Value) -> Value {
         body["accepted"] = accepted.into();
     }
     body
+}
+
+/// The same by an owner who wants no review of the design, while none is complete.
+pub fn without_review(task: &Value) -> Value {
+    assert!(task["designing"]["needsReview"].is_string(), "{task:#}");
+    let mut body = approval(task);
+    body["withoutReview"] = true.into();
+    body
+}
+
+/// The yes to the newest brief, with everything on screen that it ends. Nothing starts by itself.
+pub fn accepting(task: &Value) -> (String, Value) {
+    let seen = approval(task);
+    let designing = &task["designing"];
+    let body = json!({
+        "revision": designing["brief"]["number"], "newest": seen["newest"],
+        "accepted": designing["accepted"]["number"].as_i64().unwrap_or(0), "plan": seen["plan"],
+        "closes": seen["closes"], "stops": seen["stops"], "undoes": designing["undoes"],
+    });
+    (
+        format!("/api/tasks/{}/accept-brief", text(&task["id"])),
+        body,
+    )
+}
+
+/// What an approval or a yes to a brief carries, so that this step starts by itself.
+pub fn starts_itself(orchard: &Orchard, task: &Value, name: &str) -> Value {
+    json!({
+        "accountId": STAND_IN, "signedIn": orchard.signed_in(STAND_IN), "before": before(task),
+        "phases": seen_phases(task, &[name]), "startsFrom": orchard.starts_from(task),
+    })
 }
 
 pub fn resume(task: &Value, name: &str) -> (String, Value) {

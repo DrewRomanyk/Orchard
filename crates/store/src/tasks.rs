@@ -7,7 +7,7 @@ use crate::{
     Store, Worker,
     beforehand::{ByItself, Had, Seen, add, is_as_seen, is_as_shown, keep_agent, told},
     board::{New, settle},
-    briefs::{designs, is_a_design, is_design, open_reviews, review_of},
+    briefs::{designs, is_a_design, is_design, needs_review, open_reviews, review_of},
     commands::{Refusal, Tap, Tapped, Touches},
     drafts::{End, end},
     events::HostEvent,
@@ -98,8 +98,9 @@ pub struct Approve<'a> {
     pub outdates: &'a [String],
     /// What the owner went on without, see [`crate::LeftOut`]. It ends with this.
     pub left_out: Option<&'a str>,
-    /// The newest review of exactly this design that the owner saw, by its result.
-    pub review: Option<&'a str>,
+    /// What the owner knows of a review of exactly this design. `None` if nobody reviewed this version, as
+    /// after a repair, and where no step of the workflow reviews a design.
+    pub review: Option<Reviewed<'a>>,
     /// The phases that start by themselves from now on, if the owner says so with the same tap.
     pub starts: Option<ByItself<'a>>,
     /// One for each optional part of the workflow, in any order. This approval holds for exactly these.
@@ -107,6 +108,14 @@ pub struct Approve<'a> {
     /// The flags that Orchard moves from now on, if the owner says so with the same tap. One for each
     /// schedule of the design in its order, or none.
     pub rollouts: &'a [MayMove<'a>],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reviewed<'a> {
+    /// The newest one that they saw, by its result.
+    Saw(&'a str),
+    /// The workflow has a review, none is complete, and the owner says that they want none.
+    Without,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -310,9 +319,11 @@ impl Store {
             (&closes, &stops, &outdates),
         )) + &told(shown.starts)
             + &ends(shown.left_out)
-            + &shown
-                .review
-                .map_or_else(String::new, |id| json(&("review", id)))
+            + &match shown.review {
+                None => String::new(),
+                Some(Reviewed::Saw(id)) => json(&("review", id)),
+                Some(Reviewed::Without) => json(&["without a review"]),
+            }
             + &optional::chosen(shown.optional)
             + &moves(shown.rollouts)
             + &match shown.accepted {
@@ -371,17 +382,28 @@ impl Store {
                 Some(starts) => is_as_shown(&mut tx, space, task, starts).await?,
                 None => true,
             };
+        let (saw, without) = match shown.review {
+            None => (None, false),
+            Some(Reviewed::Saw(id)) => (Some(id), false),
+            Some(Reviewed::Without) => (None, true),
+        };
+        let needs = needs_review(&mut tx, space, task, shown.revision).await?;
         if !same
             || shown.accepted != newest_yes(&mut tx, space, task).await?
             || !comes_back(&mut tx, space, task, shown.left_out).await?
             || review_of(&mut tx, space, task, shown.revision)
                 .await?
                 .as_deref()
-                != shown.review
+                != saw
+            // One is complete since, so the owner has something to read first.
+            || without && !needs
             || !optional::fits(&mut tx, space, task, shown.optional).await?
             || (open, working, undecided) != (closes, stops, outdates)
         {
             return Ok(Refusal::Outdated.into());
+        }
+        if needs && !without {
+            return Ok(Refusal::NotReviewed.into());
         }
         let number = shown.publication + 1;
         let counted: Option<i64> = sqlx::query_scalar(

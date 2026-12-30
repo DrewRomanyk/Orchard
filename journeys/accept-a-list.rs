@@ -1190,6 +1190,39 @@ fn with_a_design() -> BTreeMap<String, Workflow> {
     all
 }
 
+/// The phase in which an agent designs comes before the approved design. So two new tasks cannot wait
+/// for that of each other there, and the Lead hears it before the owner gets the list.
+#[tokio::test]
+async fn two_new_designs_never_wait_for_each_other() -> Result<()> {
+    let desk = Desk::open().await?;
+    let lead = desk.lead().await?;
+    let both = |is_brief| {
+        let one = |key: &str, other: &str| Line {
+            is_brief,
+            waits: vec![wait(new(other), Point::DesignApproved)],
+            ..line(key, key)
+        };
+        List {
+            tasks: vec![one("format", "button"), one("button", "format")],
+            ..example()
+        }
+    };
+    let (list, workflows) = (both(true), with_a_design());
+    let refused = desk.store.propose(&lead, "c1", None, &list, &workflows);
+    let Proposed::Misfit(refused) = refused.await? else {
+        panic!("it became a list");
+    };
+    assert!(matches!(
+        refused.why,
+        Unfit::Wait(Refused::Circle(circle)) if circle.len() == 2
+    ));
+    // Where nobody designs, the same phase comes after the design of its own task.
+    let (list, workflows) = (both(false), self::workflows());
+    let builds = desk.store.propose(&lead, "c2", None, &list, &workflows);
+    assert!(matches!(builds.await?, Proposed::Open(_)));
+    Ok(())
+}
+
 /// Each line that brings a brief gets the owner's yes to that brief. It lets agents design, and builds
 /// nothing.
 #[tokio::test]
@@ -1226,6 +1259,14 @@ async fn one_tap_accepts_several_briefs_and_starts_only_their_designs() -> Resul
             },
             Unfit::NoSuchOptional(Part::Phase, "Launch".into()),
         ),
+        // The owner would be asked twice for the same.
+        (
+            Line {
+                accept: false,
+                ..brief("wrong", "Left as a draft")
+            },
+            Unfit::BeginsWithList,
+        ),
     ];
     for (one, why) in wrong {
         let call = one.title.clone();
@@ -1256,8 +1297,10 @@ async fn one_tap_accepts_several_briefs_and_starts_only_their_designs() -> Resul
                 ..brief("format", "Write a month as CSV")
             },
             brief("button", "Export button"),
+            // Nobody can design it yet, so it may stay a draft.
             Line {
                 accept: false,
+                waits: vec![wait(new("format"), Point::Merged)],
                 ..brief("draft", "Export a year")
             },
         ],
@@ -1958,6 +2001,16 @@ async fn a_brief_can_be_a_draft_word_for_word_and_is_no_design() -> Result<()> {
         is_brief: true,
         ..taken
     });
+    // Nobody but its tool wrote it, so the Lead may leave it to the owner. Then nothing begins with the list.
+    let mut later = as_brief.clone();
+    later.tasks[0].accept = false;
+    let sent = store.propose(&lead, "later", wish, &later, &workflows);
+    let Proposed::Open(number) = sent.await? else {
+        panic!("not open")
+    };
+    let shown = store.proposal("home", number).await?.unwrap();
+    assert_eq!(shown.may_start(&shown.list.tasks[0], &[]), None);
+
     let sent = store.propose(&lead, "c2", wish, &as_brief, &workflows);
     let Proposed::Open(number) = sent.await? else {
         panic!("not open")

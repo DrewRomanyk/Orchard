@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { InboxItem, Phase, Project, Run, Task, Workflow } from "../../src/api/types.ts";
-import { asksAt, isReviewer, lastOfAgent, phasesInShort, phasesOf, phasesOfFlow } from "../../src/ui/phases.ts";
+import { asksAt, isReviewer, lastOfAgent, phasesInShort, phasesOf, phasesOfFlow, wayInShort, type StepAhead } from "../../src/ui/phases.ts";
 
 const run = (startedAt: string) => ({ generation: 1, accountId: "a", startedAt });
 const phase = (id: string, status: string, more: object = {}) => ({ id, name: id[0]!.toUpperCase() + id.slice(1), status, ...(["result", "done"].includes(status) && { result: { id: `res-${id}` } }), ...more }) as unknown as Phase;
@@ -122,4 +122,11 @@ test("a workflow says before there is a task which steps are one phase, and wher
   const some = { ...work, optional: left } as unknown as Workflow;
   assert.equal(phasesInShort(some), "Build (Reproduce, optional Verify, Tidy), then optional Look back (Write)");
   assert.deepEqual(phasesOfFlow(some).map(({ off, steps }) => [off?.name, ...steps.map((one) => one.off?.name)]), [[undefined, undefined, "Verify", undefined], ["Look back", undefined]]);
+});
+
+test("one line has every step before the owner's yes, with those that do not come by themselves", () => {
+  const step = (name: string, more: object = {}): StepAhead => ({ name, readOnly: false, ...more });
+  assert.equal(wayInShort("Feature", [step("Draft", { partOf: "Design" }), step("Read it", { partOf: "Design", off: "optional" }), step("Implement", { partOf: "Build" }), step("Rollout", { partOf: "Rollout", off: "left out" })]),
+    "Feature: Design (Draft, optional Read it), then Build (Implement), then Rollout (left out Rollout)");
+  assert.equal(wayInShort("Small change", [step("Build")]), "Small change: Build", "one step with the name of its phase stands there once");
 });

@@ -13,6 +13,7 @@ import { isText, placeIn } from "../ui/way.ts";
 import { ArtifactsPart, type Opens } from "./Artifacts.tsx";
 import { Asked, hasBar, useNamed } from "./Asked.tsx";
 import { canChooseAgain } from "../ui/optional.ts";
+import { same } from "../ui/shown.ts";
 import { AsksThere } from "./AsksThere.tsx";
 import { Changes, CHANGES } from "./Changes.tsx";
 import { useSwitched } from "./Approve.tsx";
@@ -115,9 +116,12 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   const exact = params.get("read") === "exact";
 
   // It is open while it needs the owner or they came for it. What they are reading never folds by itself.
-  const wanted = !dropped && isText(at) ? at : leads === "brief" || leads === "design" ? leads : undefined;
-  const [texts, setTexts] = useState<{ wanted: TextAt | undefined; open: TextAt[] }>({ wanted, open: wanted ? [wanted] : [] });
-  if (texts.wanted !== wanted) setTexts({ wanted, open: wanted && !texts.open.includes(wanted) ? [...texts.open, wanted] : texts.open });
+  // They can come for the brief while the design needs them, and then both are open.
+  const came = leads === "brief" || leads === "design" ? leads : undefined;
+  const wanted = !dropped && isText(at) ? at : came;
+  const both = [wanted, came].filter((one) => one !== undefined);
+  const [texts, setTexts] = useState<{ wanted: TextAt[]; open: TextAt[] }>({ wanted: both, open: both });
+  if (!same(texts.wanted, both)) setTexts({ wanted: both, open: [...texts.open, ...both.filter((one) => !texts.wanted.includes(one))] });
   const unfold = (one: TextAt, open: boolean) => setTexts((now) => ({ ...now, open: [...now.open.filter((other) => other !== one), ...(open ? [one] : [])] }));
 
   /** `next` over what is open now. Whatever only belongs to another place goes. */
@@ -193,7 +197,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
               <AsksThere task={task} free={!bar && !asks && !isText(at)} artifacts={artifacts} />
               <Asked view={view} at={at} phase={phase} named={question} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />
               {!task.review && textsOf(task).map((one) => {
-                const isShown = one === leads || one === at;
+                const isShown = rev === undefined ? one === leads || one === at : one === textWith(task, rev).at;
                 return (
                   <Part key={one} id={one} title={textAt(task, one).word === "design" ? "Design" : "Brief"} folds={{ open: texts.open.includes(one), set: (open) => unfold(one, open) }} says={saysOf(task, one)}>
                     <DesignView view={view} at={one} revision={isShown ? rev : undefined} exact={isShown && exact} bar={at === one} />
@@ -212,16 +216,16 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   );
 }
 
-/** The texts that the task has. A design comes from the accepted brief on, also before anybody wrote one. */
+/** The texts that the task has. A design comes from the brief that the owner sent on, also before anybody wrote one. */
 const textsOf = ({ designing }: Task): TextAt[] => (!designing ? ["design"] : designing.accepted || designing.design ? ["brief", "design"] : ["brief"]);
 
 /** How a text stands, in the line that opens it. */
 function saysOf(task: Task, at: TextAt) {
   const { newest, yes } = textAt(task, at);
-  const done = at === "brief" ? "accepted" : "approved";
+  const done = at === "brief" ? "sent" : "approved";
   if (!newest) return "Nobody wrote it yet";
   const built = task.design.publication;
-  if (at === "brief" && built && yes && yes.revision !== newest.number) return `You never accepted ${nameOf(task, newest.number)}. ${nameOf(task, built.revision)} was made from ${madeFrom(task, built.revision)}`;
+  if (at === "brief" && built && yes && yes.revision !== newest.number) return `You never sent ${nameOf(task, newest.number)}. ${nameOf(task, built.revision)} was made from ${madeFrom(task, built.revision)}`;
   const [last, has] = [newest.number, yes?.revision].map((n) => n !== undefined && nameOf(task, n));
   return !yes ? `${last}, not ${done} yet` : yes.revision !== newest.number ? `${last} waits for your yes, ${has} counts` : <>{has}, {done} by you <When at={yes.at} /></>;
 }

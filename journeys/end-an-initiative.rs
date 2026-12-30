@@ -1446,6 +1446,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("revise_design", said == Tapped::Refused(NO)).await?;
     let brief = AcceptBrief {
         revision: 1,
+        text: None,
         newest: 1,
         accepted: 0,
         plan: 0,

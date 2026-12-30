@@ -2,7 +2,6 @@
 //! Only the owner gets in, and only from Orchard's own page. Every case is a real request to a
 //! real Host. What is behind the Host is a stand-in.
 #![cfg(unix)]
-#![cfg_attr(on_a_mac_too, doc = "Rights of files, and other temporary folders")]
 
 mod host;
 mod lasting;
@@ -982,6 +981,7 @@ const DOES: &[(&str, &str)] = &[
         "Drew change_words_to_lead x 1",
     ),
     ("POST /api/tasks/:id/design", "Drew edit_design x 1"),
+    ("POST /api/tasks/:id/accept-brief", "Drew accept_brief x 1"),
     ("POST /api/tasks/:id/approve", "Drew approve x 1"),
     ("POST /api/tasks/:id/rollouts", "Drew let_move x 1"),
     ("POST /api/rollouts/:id", "Drew move_rollout x 1"),
@@ -1419,6 +1419,7 @@ async fn a_service_worker_that_somebody_left_here_is_told_to_go() {
     );
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Links on its disk")]
 #[tokio::test]
 async fn no_address_reaches_a_file_outside_the_client() {
     let dir = tempfile::tempdir().unwrap();
@@ -1787,6 +1788,7 @@ async fn sign_in_at(port: u16, code: &str) -> u16 {
     read_answer(&mut stream).await.status
 }
 
+#[cfg_attr(on_a_mac_too, doc = "A lock says whether a Host runs")]
 #[tokio::test]
 async fn the_program_shows_links_only_where_it_may_and_keeps_no_code() {
     let dir = tempfile::tempdir().unwrap();
@@ -1852,6 +1854,7 @@ async fn the_program_shows_links_only_where_it_may_and_keeps_no_code() {
 }
 
 /// The sandbox of a worker of another Orchard can leave temporary folders open.
+#[cfg_attr(on_a_mac_too, doc = "Rights of files, and other temporary folders")]
 #[tokio::test]
 async fn a_code_that_somebody_leaves_in_a_temporary_folder_lets_nobody_in() {
     let dir = tempfile::tempdir().unwrap();
@@ -1881,6 +1884,7 @@ async fn a_code_that_somebody_leaves_in_a_temporary_folder_lets_nobody_in() {
 }
 
 /// As for a service, which has no terminal.
+#[cfg_attr(on_a_mac_too, doc = "A lock says whether a Host runs")]
 #[tokio::test]
 async fn another_terminal_gets_a_link_to_the_orchard_that_runs() {
     // Not a temporary folder, because there it gives no links. The name needs quotes.
@@ -2083,6 +2087,7 @@ fn a_password_in_the_wrong_place_is_not_repeated() {
 }
 
 /// Otherwise the owner would count on something that does nothing.
+#[cfg_attr(on_a_mac_too, doc = "It has no closed rooms")]
 #[tokio::test]
 async fn a_proxy_for_closed_rooms_says_where_there_are_none() {
     let dir = lasting_folder("");
@@ -2098,6 +2103,7 @@ async fn a_proxy_for_closed_rooms_says_where_there_are_none() {
     assert_eq!(says, !cfg!(target_os = "linux"), "{errors}");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Rights of files, and other temporary folders")]
 #[tokio::test]
 async fn the_program_refuses_a_data_folder_that_is_not_private() {
     let dir = tempfile::tempdir().unwrap();
@@ -2124,6 +2130,7 @@ fn settings(port: u16) -> Settings {
 }
 
 /// A browser may use either address for Orchard's name, so neither may belong to someone else.
+#[cfg_attr(on_a_mac_too, doc = "Two addresses for one port")]
 #[tokio::test]
 async fn the_host_has_both_local_addresses_or_does_not_start() {
     let host = host();

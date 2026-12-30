@@ -11,17 +11,17 @@ use desk::*;
 use orchard_core::{
     limit::Step,
     phase::{Blocker, Status},
-    point::Stage,
+    point::{Point, Stage},
     question::Kind,
     review::Word,
     wait,
 };
 use orchard_store::{
     AcceptBrief, Advice, Approve, Asked, Asking, Asks, ByItself, Designed, Ending, Finding,
-    FindingAnswer, Finished, Handed, KnownAs, MayMove, NewLimitChoice, NewPhase, NewTask,
-    NextAfterLimit, Optional, Order, Part, PauseShown, Published, Refusal, Saving, Shown,
-    StartsByItself, StartsShown, Store, Tap, Tapped, TaskView, Undoes, Weight, WhyAsks, Wording,
-    Worker,
+    FindingAnswer, Finished, Handed, Impossible, KnownAs, MayMove, NewLimitChoice, NewPhase,
+    NewTask, NewWait, NextAfterLimit, Optional, Order, Part, PauseShown, Published, Refusal,
+    Reviewed, Saving, Shown, StartsByItself, StartsShown, Store, Tap, Tapped, TaskView, Undoes,
+    Weight, WhyAsks, Wording, Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -75,16 +75,17 @@ impl Work {
         optional: &[Optional],
         advice: &[Advice],
     ) -> Result<Self> {
-        Self::beside(Desk::open().await?, steps, optional, advice).await
+        let desk = Desk::open().await?;
+        let task = Self::add(&desk, steps, optional, advice).await?;
+        Ok(Self { desk, task })
     }
 
-    /// Another task beside those that are there.
-    async fn beside(
-        desk: Desk,
+    async fn add(
+        desk: &Desk,
         steps: &[(&str, bool, bool)],
         optional: &[Optional],
         advice: &[Advice],
-    ) -> Result<Self> {
+    ) -> Result<String> {
         let step = |&(name, designs, review)| NewPhase {
             name,
             purpose: "",
@@ -108,8 +109,7 @@ impl Work {
             optional,
             advice,
         };
-        let task = done(desk.store.create_task(tap(), new, None).await?);
-        Ok(Self { desk, task })
+        Ok(done(desk.store.create_task(tap(), new, None).await?))
     }
 
     /// The owner accepted the brief, and nobody designs yet.
@@ -174,6 +174,7 @@ impl Work {
         let from = self.desk.starts_from().await?;
         let shown = AcceptBrief {
             revision: now.brief,
+            text: None,
             newest: view.revisions.iter().map(|one| one.number).max().unwrap(),
             accepted: now.accepted.as_ref().map_or(0, |yes| yes.number),
             plan: self.desk.plan(&self.task).await?.version,
@@ -199,16 +200,16 @@ impl Work {
     async fn approves(&self, tap: Tap<'_>, revision: i64) -> Result<Tapped<Published>> {
         let read = self.view().await?.design_reviews;
         let read = read.iter().find(|one| one.revision == revision);
-        self.approves_after(tap, revision, read.map(|one| &*one.result))
+        self.approves_after(tap, revision, read.map(|one| Reviewed::Saw(&one.result)))
             .await
     }
 
-    /// The same, where this review was on screen, or none.
+    /// The same, where this was on screen of a review.
     async fn approves_after(
         &self,
         tap: Tap<'_>,
         revision: i64,
-        review: Option<&str>,
+        review: Option<Reviewed<'_>>,
     ) -> Result<Tapped<Published>> {
         let view = self.view().await?;
         let shown = Approve {
@@ -444,6 +445,34 @@ async fn nobody_builds_because_a_brief_was_accepted() -> Result<()> {
     Ok(())
 }
 
+/// Neither agent could begin, and the design that the other one waits for comes only from it.
+#[tokio::test]
+async fn two_designs_never_wait_for_each_other() -> Result<()> {
+    let Work { desk, task: a } = Work::new().await?;
+    let steps = [
+        ("Draft the design", true, false),
+        ("Implement", false, false),
+    ];
+    let b = Work::add(&desk, &steps, &[], &[]).await?;
+    let after = |on, step| NewWait {
+        step: wait::Step::Phase(step),
+        on,
+        until: Point::DesignApproved,
+        why: "",
+    };
+    let set = desk.set(&a, None, &[after(&b, 1)]).await?;
+    assert_eq!(set, Ok(Tapped::Done(1)));
+    let not = desk.set(&b, None, &[after(&a, 1)]).await?;
+    let Err(Impossible::Wait(wait::Refused::Circle(circle))) = not else {
+        panic!("{not:?}")
+    };
+    assert_eq!(circle.len(), 2, "it names both waits");
+    // Building can wait for the design of the other, because that comes without it.
+    let set = desk.set(&b, None, &[after(&a, 2)]).await?;
+    assert_eq!(set, Ok(Tapped::Done(1)));
+    Ok(())
+}
+
 #[tokio::test]
 async fn one_yes_to_a_brief_starts_one_agent() -> Result<()> {
     let mut work = Work::new().await?;
@@ -452,6 +481,7 @@ async fn one_yes_to_a_brief_starts_one_agent() -> Result<()> {
     let from = work.desk.starts_from().await?;
     let shown = AcceptBrief {
         revision: 1,
+        text: None,
         newest: 1,
         accepted: 0,
         plan: 0,
@@ -493,6 +523,96 @@ async fn one_yes_to_a_brief_starts_one_agent() -> Result<()> {
     Ok(())
 }
 
+/// Saving alone starts nothing. The owner can save and let the design start again with one tap, and
+/// then both happen or neither.
+#[tokio::test]
+async fn new_words_and_the_yes_to_them_are_one_step() -> Result<()> {
+    let mut work = Work::accepted().await?;
+    let designer = done(work.desk.start(&work.task, DESIGN).await?);
+    work.designs(&designer, 1, "v1").await?;
+    let revise = (work.desk.store).revise(tap(), &work.task, "Only saved", 2);
+    done(revise.await?);
+    assert_eq!(work.starts(1).await?, [], "a plain save starts nothing");
+    assert_eq!(work.status(DESIGN).await?, Status::Working);
+    assert_eq!(yes_to_brief(&work.view().await?), 1);
+
+    let from = work.desk.starts_from().await?;
+    let (design, stops) = ([(work.id(DESIGN).await?, 1)], work.at_work().await?);
+    let shown = AcceptBrief {
+        revision: 3,
+        text: Some("Louder at night"),
+        newest: 3,
+        accepted: 1,
+        plan: 0,
+        closes: &[],
+        stops: &stops,
+        undoes: &[],
+        starts: Some(by_itself(&design, &from)),
+    };
+    let taps = async |work: &Work, name, shown| {
+        let store = &work.desk.store;
+        store.accept_brief(named(name), &work.task, shown).await
+    };
+    // Whatever is not as it was on screen, nothing of the tap happens.
+    let moved = by_itself(&design, "another branch");
+    let old = [
+        AcceptBrief {
+            revision: 1,
+            ..shown
+        },
+        AcceptBrief { newest: 2, ..shown },
+        AcceptBrief {
+            accepted: 0,
+            ..shown
+        },
+        AcceptBrief { plan: 1, ..shown },
+        AcceptBrief {
+            stops: &[],
+            ..shown
+        },
+        AcceptBrief {
+            undoes: &["p-9".into()],
+            ..shown
+        },
+        AcceptBrief {
+            starts: Some(moved),
+            ..shown
+        },
+    ];
+    let names: Vec<_> = (0..old.len()).map(|at| format!("old {at}")).collect();
+    for (name, old) in names.iter().zip(old) {
+        let sent = taps(&work, name, old).await?;
+        assert_eq!(sent, no(Refusal::Outdated), "{name}");
+    }
+    assert_eq!(work.view().await?.revisions.len(), 3);
+
+    let published = done(taps(&work, "again", shown).await?);
+    assert_eq!(
+        (published.number, published.fenced),
+        (2, vec![designer.worker.clone()])
+    );
+    work.desk.store.confirm_stopped(&designer.worker).await?;
+    let view = work.view().await?;
+    let now = view.summary.designing.as_ref().unwrap();
+    assert_eq!((now.brief, now.accepted.as_ref().unwrap().revision), (4, 4));
+    assert_eq!(view.brief.as_deref(), Some("Louder at night"));
+
+    // The answer was lost, and Orchard began anew.
+    work.desk.restart().await?;
+    let repeat = Tapped::Repeat(work.task.clone());
+    assert_eq!(taps(&work, "again", shown).await?, repeat);
+    let other = AcceptBrief {
+        text: Some("Quieter"),
+        ..shown
+    };
+    assert_eq!(taps(&work, "again", other).await?, no(Refusal::Conflict));
+    assert_eq!(work.view().await?.revisions.len(), 4);
+    let started = work.starts(2).await?;
+    assert_eq!((started.len(), started[0].generation), (1, 2));
+    assert_eq!(work.starts(2).await?, []);
+    Ok(())
+}
+
 #[tokio::test]
 async fn another_brief_ends_what_was_done_for_the_one_before() -> Result<()> {
     let work = Work::accepted().await?;
@@ -521,6 +641,7 @@ async fn another_brief_ends_what_was_done_for_the_one_before() -> Result<()> {
     store.confirm_stopped(&designer.worker).await?;
     let old = AcceptBrief {
         revision: 3,
+        text: None,
         newest: 3,
         accepted: 1,
         plan: 0,
@@ -535,7 +656,19 @@ async fn another_brief_ends_what_was_done_for_the_one_before() -> Result<()> {
     assert_eq!(done(work.accepts(tap(), &[]).await?).number, 2);
     let closed = store.request("home", &question[0]).await?.unwrap();
     assert_eq!(closed.state, orchard_core::question::State::Closed);
-    let handed = done(work.goes_on(DESIGN, 2).await?);
+
+    // One more before the agent goes on. It hears of both, and only the newest is the one that counts.
+    let news = async || -> Result<Vec<(String, bool)>> {
+        let waiting = &work.view().await?.phases[DESIGN].waiting;
+        let news = waiting.iter().filter(|one| one.kind == "design");
+        Ok(news.map(|one| (one.text.clone(), one.outdated)).collect())
+    };
+    assert_eq!(news().await?, [("2".into(), false)]);
+    done(store.revise(tap(), &work.task, "One more brief", 3).await?);
+    assert_eq!(news().await?, [("2".into(), false)]);
+    assert_eq!(done(work.accepts(tap(), &[]).await?).number, 3);
+    assert_eq!(news().await?, [("2".into(), true), ("3".into(), false)]);
+    let handed = done(work.goes_on(DESIGN, 3).await?);
     // What it wrote before was for another brief.
     store.lease(&handed.worker, order().policy).await?;
     assert_eq!(work.hands_in(&handed).await?, Finished::NoDesign);
@@ -889,8 +1022,13 @@ async fn a_review_for_the_brief_before_says_nothing_about_a_newer_design() -> Re
     let again = done(work.goes_on(DESIGN, 2).await?);
     assert_eq!(work.designs(&again, 3, "For it").await?, Designed::Saved(4));
     work.hands_in(&again).await?;
-    // So the review is a step like any other, and none that the owner can go without.
+    // So the review is a step like any other, and an approval waits for it.
     assert_eq!(work.view().await?.summary.review_again(), None);
+    assert_eq!(
+        work.approves(tap(), 4).await?,
+        no(Refusal::NotReviewed),
+        "the owner did not say that they want none"
+    );
     done(work.goes_on(REVIEW, 2).await?);
     Ok(())
 }
@@ -899,7 +1037,11 @@ async fn a_review_for_the_brief_before_says_nothing_about_a_newer_design() -> Re
 async fn what_became_of_a_finding_stands_with_the_version_that_says_it() -> Result<()> {
     // Another task has a finding with the same number.
     let (other, elsewhere) = reviewed().await?;
-    let work = Work::beside(other.desk, &REVIEWED, &[], &[]).await?;
+    let task = Work::add(&other.desk, &REVIEWED, &[], &[]).await?;
+    let work = Work {
+        desk: other.desk,
+        task,
+    };
     let store = &work.desk.store;
     done(work.accepts(tap(), &[]).await?);
     let designer = done(work.desk.start(&work.task, DESIGN).await?);
@@ -1036,7 +1178,7 @@ async fn what_became_of_a_finding_stands_with_the_version_that_says_it() -> Resu
     }
 
     // It found something while the owner had an older page open.
-    for older in [None, Some(&*review)] {
+    for older in [None, Some(Reviewed::Saw(&review)), Some(Reviewed::Without)] {
         let blind = work.approves_after(tap(), 6, older).await?;
         assert_eq!(blind, no(Refusal::Outdated));
     }
@@ -1099,6 +1241,114 @@ async fn a_design_that_comes_back_unchanged_waits_for_no_second_review() -> Resu
     let left = now.review_again().map(|phase| &*phase.id);
     assert_eq!(left, Some(&*work.id(REVIEW).await?));
     assert!(!now.is_unreviewed(), "somebody read exactly this one");
+    Ok(())
+}
+
+impl Work {
+    /// The ID of the step that an approval waits for.
+    async fn waits_for(&self) -> Result<Option<String>> {
+        let now = self.view().await?.summary;
+        Ok(now.needs_review().map(|phase| phase.id.clone()))
+    }
+}
+
+/// While the owner writes v2, somebody reviews v1. One complete review is enough for both.
+#[tokio::test]
+async fn an_approval_waits_for_one_complete_review_of_this_design() -> Result<()> {
+    let work = Work::of(&REVIEWED, &[], &[]).await?;
+    let store = &work.desk.store;
+    let review = Some(work.id(REVIEW).await?);
+    assert_eq!(work.waits_for().await?, None, "there is no design yet");
+    done(work.accepts(tap(), &[]).await?);
+    let designer = done(work.desk.start(&work.task, DESIGN).await?);
+    work.designs(&designer, 1, "v1").await?;
+    work.hands_in(&designer).await?;
+    let waits = async |why: &str| -> Result<()> {
+        assert_eq!(work.waits_for().await?, review, "{why}");
+        let newest = work.view().await?.revisions.len() as i64;
+        let refused = work.approves(tap(), newest).await?;
+        assert_eq!(refused, no(Refusal::NotReviewed), "{why}");
+        Ok(())
+    };
+    waits("nobody began").await?;
+    let first = done(work.desk.start(&work.task, REVIEW).await?).worker;
+    waits("it still runs").await?;
+    (store.end_run(&first, Ending::Failed, "The model is gone", None)).await?;
+    store.confirm_stopped(&first).await?;
+    waits("it said nothing").await?;
+
+    let second = done(work.goes_on(REVIEW, 1).await?);
+    done(work.writes("v2", 2).await?);
+    waits("the design changed meanwhile").await?;
+    let wrong = [found(Weight::Blocks, "The wrong thing")];
+    let read = work.finds(&second, &wrong).await?;
+    assert!(matches!(read, Finished::Proposed(_)), "{read:?}");
+    assert_eq!(work.waits_for().await?, None);
+    // A page from before still says that there is none, and the owner did not read this one.
+    let blind = work.approves_after(tap(), 3, Some(Reviewed::Without));
+    assert_eq!(blind.await?, no(Refusal::Outdated));
+    done(work.approves(tap(), 3).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_review_says_nothing_about_an_older_design() -> Result<()> {
+    let work = Work::of(&REVIEWED, &[], &[]).await?;
+    done(work.accepts(tap(), &[]).await?);
+    let designer = done(work.desk.start(&work.task, DESIGN).await?);
+    work.designs(&designer, 1, "v1").await?;
+    work.hands_in(&designer).await?;
+    done(work.writes("v2", 2).await?);
+    let reviewer = done(work.desk.start(&work.task, REVIEW).await?);
+    let read = work
+        .finds(&reviewer, &[found(Weight::Small, "A word")])
+        .await?;
+    assert!(matches!(read, Finished::Proposed(_)), "{read:?}");
+    assert_eq!(work.approves(tap(), 2).await?, no(Refusal::NotReviewed));
+    done(work.approves(tap(), 3).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_design_goes_without_a_review_only_by_a_word_of_the_owner() -> Result<()> {
+    let work = Work::of(&REVIEWED, &[], &[]).await?;
+    done(work.accepts(tap(), &[]).await?);
+    // Written by hand, so nobody has to design it. A reviewer could still read it.
+    done(work.writes("Mine", 1).await?);
+    assert_eq!(work.waits_for().await?, Some(work.id(REVIEW).await?));
+    assert_eq!(work.approves(tap(), 2).await?, no(Refusal::NotReviewed));
+    let shown = Approve {
+        revision: 2,
+        newest: 2,
+        publication: 0,
+        plan: 0,
+        accepted: 1,
+        closes: &[],
+        stops: &[],
+        outdates: &[],
+        left_out: None,
+        review: Some(Reviewed::Without),
+        starts: None,
+        optional: &[],
+        rollouts: &[],
+    };
+    let taps = |shown| (work.desk.store).approve(named("without"), &work.task, shown);
+    done(taps(shown).await?);
+    // Its answer was lost, or the owner tapped twice.
+    assert!(matches!(taps(shown).await?, Tapped::Repeat(_)));
+    let other = taps(Approve {
+        review: None,
+        ..shown
+    });
+    let other = other.await?;
+    assert_eq!(other, no(Refusal::Conflict), "that is another tap");
+    let window = work.approves_after(tap(), 2, Some(Reviewed::Without));
+    assert_eq!(window.await?, no(Refusal::Outdated));
+    assert_eq!(work.status(BUILD + 1).await?, Status::Ready);
+    // Nobody reviews designs any more, so nothing waits for that.
+    done(work.writes("Later", 2).await?);
+    assert_eq!(work.waits_for().await?, None);
+    done(work.approves(tap(), 3).await?);
     Ok(())
 }
 
@@ -1294,6 +1544,7 @@ async fn a_brief_is_not_accepted_over_a_design_that_came_first() -> Result<()> {
         done(store.revise(tap(), &work.task, "Another brief", 2).await?);
         let shown = AcceptBrief {
             revision: 3,
+            text: None,
             newest: 3,
             accepted: 1,
             plan: work.desk.plan(&work.task).await?.version,
@@ -1437,6 +1688,7 @@ async fn a_task_without_a_design_phase_runs_as_before() -> Result<()> {
     assert_eq!(view.summary.designing, None);
     let shown = AcceptBrief {
         revision: 1,
+        text: None,
         newest: 1,
         accepted: 0,
         plan: 0,
