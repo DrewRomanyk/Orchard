@@ -678,8 +678,7 @@ finish
     let again = |accepted: &Value| {
         let done = phase(accepted, BUILD);
         let reopen = json!({
-            "resultId": done["result"]["id"], "publication": view["design"]["publication"]["number"],
-        "undoes": [], "closes": [],
+            "resultId": done["result"]["id"], "publication": 1, "undoes": [], "closes": [],
             "saves": [], "note": "Say please.",
         });
         orchard.tap(
@@ -962,8 +961,8 @@ finish
 fn reopen(orchard: &Orchard, view: &Value, name: &str) -> Value {
     let done = phase(view, name);
     let body = json!({
-        "resultId": done["result"]["id"], "publication": 1, "undoes": [], "closes": [],
-        "saves": [], "note": "That was wrong. Look again.",
+        "resultId": done["result"]["id"], "publication": view["design"]["publication"]["number"],
+        "undoes": [], "closes": [], "saves": [], "note": "That was wrong. Look again.",
     });
     orchard.tap(&at(done, "reopen"), &body)
 }
@@ -1198,6 +1197,34 @@ fn reopening_an_older_review_gives_a_new_order() {
     let saved = json!({ "note": "Read the reason.", "handled": [id] });
     call(&place, reviewer, "save_progress", &saved).unwrap();
     assert!(text(&read()["returned"]).contains(&format!("`takenUp` (message {id})")));
+}
+
+/// Before data 58 a delivered reason had no marker. The upgrade marked every pending note.
+#[test]
+fn old_reviews_find_the_reason_even_with_unmarked_or_mislabelled_notes() {
+    for accepted in [false, true] {
+        let (place, orchard, task) = a_review(&[reviews(&[]), "hang".into()]);
+        orchard.start_phase(&task, EVIDENCE);
+        let result = orchard.until_status(&task, EVIDENCE, "result");
+        let returned = if accepted {
+            reopen(&orchard, &orchard.accept(&task, EVIDENCE, false), EVIDENCE)
+        } else {
+            let (path, mut back) = decide(&result, EVIDENCE, "send_back");
+            back["note"] = "Read it again.".into();
+            orchard.tap(&path, &back)
+        };
+        let reason = phase(&returned, EVIDENCE)["waiting"][0]["id"].clone();
+        let (path, other) = note(&returned, EVIDENCE, "Count the lights.");
+        orchard.tap(&path, &other);
+        assert!(orchard.stop().success());
+        place.sql("UPDATE events SET key=CASE WHEN value='Count the lights.' THEN 'decided' ELSE '' END WHERE kind='note'");
+        let orchard = Orchard::start(&place);
+        orchard.until_status(&task, EVIDENCE, "continue");
+        let view = orchard.resume(&task, EVIDENCE);
+        let reviewer = phase(&view, EVIDENCE);
+        let brief = call(&place, reviewer, "get_brief", &json!({})).unwrap();
+        assert!(text(&brief["returned"]).contains(&format!("message {})", text(&reason))));
+    }
 }
 
 /// The next worker starts from other work then, so a note on the old result is not its order.

@@ -328,8 +328,8 @@ async fn note_again(
     .await
 }
 
-/// The key of a note that says why the owner decided something. It is on record with the decision, so it
-/// stays as it is.
+/// Earlier notes gave this key to a decision. New ones name the result itself. Either way a
+/// nonempty key keeps the owner from changing words already on record with a decision.
 pub(crate) const DECIDED: &str = "decided";
 
 /// Data from before Orchard wrote down when an agent got a message. What an agent can have got
