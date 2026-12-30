@@ -82,7 +82,7 @@ test("of the two long files of the scripts a Mac's part has only what is marked,
   assert.match(mac.leftOut, /^ *The tests of scripts\/check\.mjs and scripts\/merge\.mjs without the words "also on a Mac", which Linux runs$/m);
   for (const system of ["darwin", "linux"]) assert.deepEqual(where(list(system)), whole, system);
   // Beside what a change needs, a Mac leaves out nothing that the change itself asks for.
-  const rust = "journeys/run-through-a-plugin.rs";
+  const rust = "journeys/try-a-result.rs";
   assert.deepEqual(where(changed("darwin", rust)), { ...whole, [MERGE]: [OTHERWISE] });
   assert.deepEqual(where(changed("darwin", rust, "scripts/lane.mjs")), whole);
 });
@@ -119,16 +119,16 @@ test("without a choice a computer runs everything, and Linux names what only a M
 });
 
 test("a change of what differs on a Mac is told on Linux, and a Mac runs that part too", () => {
-  const files = ["journeys/run-through-a-plugin.rs", "journeys/answer-once.rs"];
+  const files = ["journeys/try-a-result.rs", "journeys/answer-once.rs"];
   const linux = changed("linux", ...files);
-  assert.match(linux.said, /^Because of journeys\/run-through-a-plugin\.rs, this change also needs the Mac's part, .*check\.mjs --mac$/m);
+  assert.match(linux.said, /^Because of journeys\/try-a-result\.rs, this change also needs the Mac's part, .*check\.mjs --mac$/m);
   assert.match(linux.leftOut, /The Mac's part, which this change needs/);
   assert.equal(linux.steps["Rust: the Mac's part"], undefined);
   const { steps, said } = changed("darwin", ...files);
   assert.match(said, /belongs behind the lock/);
-  assert.match(steps["Rust: the tests"], /--test run-through-a-plugin --test answer-once|--test answer-once --test run-through-a-plugin/);
+  assert.match(steps["Rust: the tests"], /--test try-a-result --test answer-once|--test answer-once --test try-a-result/);
   assert.match(steps["Rust: the Mac's part"], / --mac -- .*--test killed-host /);
-  assert.doesNotMatch(steps["Rust: the Mac's part"], /run-through-a-plugin/, "it runs already");
+  assert.doesNotMatch(steps["Rust: the Mac's part"], /try-a-result/, "it runs already");
   assert(steps["Browser: test:panel --grep @mac"]);
 });
 
@@ -587,7 +587,7 @@ test("a quick check has what is nearest and what guards it, and names all that i
 
 test("a quick check of a file that nobody knows has every guard, and of the scripts their tests", () => {
   const { steps } = quick("mise.toml"), only = steps["Rust: the nearest tests and the guards"];
-  for (const name of ["killed-host", "run-in-a-room", "act-without-asking"]) assert(only.includes(` --only journeys/${name}.rs `), name);
+  for (const name of ["killed-host", "left-by-a-plugin", "act-without-asking"]) assert(only.includes(` --only journeys/${name}.rs `), name);
   for (const name of ["Contracts", "Web", "Browser: test:panel", "Browser: test:browser, the guards", "Script: merge"]) assert(steps[name], name);
   assert.match(steps["Rust: lint of libraries and programs"], /--workspace --all-features --lib --bins /);
   assert(!steps["Script: choice"] && quick("scripts/near.mjs").steps["Script: choice"]);
@@ -792,7 +792,7 @@ test("a strict change has every guard of its area, without a limit of time but f
   assert(page.steps[rust].includes("journeys/what-is-told.rs"));
   const said = compared("linux", ["crates/store/src/home.rs"], "--quick", "HEAD", "--browser", "--strict", "start");
   assert.match(said.said, /all that guards start runs, .*: start because of what somebody said\.$/m);
-  for (const name of ["build-on-others", "one-tap", "plugin-runs"]) assert(said.steps[rust].includes(` --only journeys/${name}.rs `), name);
+  for (const name of ["build-on-others", "one-tap", "left-by-a-plugin"]) assert(said.steps[rust].includes(` --only journeys/${name}.rs `), name);
   assert.match(comparedBy("\nvoid 0;\n", "linux", ["scripts/merge.mjs"], "--quick", "HEAD", "--browser").said, /^This change is strict, so of the scripts that decide what merges their own tests run: rights because of scripts\/merge\.mjs\.$/m);
   const both = comparedBy("\nvoid 0;\n", "linux", ["scripts/merge.mjs"], "--quick", "HEAD", "--browser", "--strict", "data");
   assert.match(both.said, /, so all that guards data runs, however long it takes, and of the scripts that decide what merges their own tests run: /);

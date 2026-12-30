@@ -63,7 +63,7 @@ export function effortsFor(asks: Asks, offered: Models | undefined): { efforts: 
   const one = asks.model === undefined ? defaultOf(models) : listed(asks.model, models);
   if (one) return { efforts: one.efforts ?? USUAL, sure: one.efforts !== undefined };
   // It can be any of its models then, and where some are left out, also one that nobody knows.
-  const all = asks.model !== undefined || offered?.cutBy !== undefined ? [] : [...new Set(models.flatMap((model) => model.efforts ?? []))];
+  const all = asks.model !== undefined ? [] : [...new Set(models.flatMap((model) => model.efforts ?? []))];
   return { efforts: all.length ? all : USUAL, sure: all.length > 0 };
 }
 

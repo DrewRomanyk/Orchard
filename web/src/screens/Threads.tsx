@@ -123,7 +123,7 @@ function ThreadTool({ accounts, of: { payer: { account }, choosing, agent }, sen
   return (
     <Tool account={account}>
       <ModelPicker quiet setting={sent} called="Who answers" none="Choose who answers" accounts={accounts} chosen={agent} onPick={choosing.pick} whyNot={notReady} disabled={disabled}>
-        {account && <Known account={account} who="thread" />}
+        {account && <Known account={account} />}
       </ModelPicker>
       {account && <NotListed brief account={account} asks={agent?.asks} />}
     </Tool>

@@ -40,9 +40,7 @@ use super::{
     brief::has_only_news,
     conversations::{Person, Talk},
     disk_room::{Door, Taken},
-    fault,
-    held_room::HeldRoom,
-    lock, places,
+    fault, lock, places,
     reading::{PART, Reading},
     runner, sentence,
     steering::{Ear, Hearing},
@@ -193,8 +191,6 @@ pub enum Why {
     Dropped,
     Paused,
     Archived,
-    /// To the plugin or to its account.
-    YesTakenBack,
     TooLate,
     ThreadTooLate,
     /// It began to work without Orchard's tools, and will not find them later.
@@ -215,10 +211,6 @@ impl Why {
             Self::Dropped => "Stopped because you dropped its task.",
             Self::Paused => orchard_store::ENDED_BY_PAUSE,
             Self::Archived => "Stopped because you archived its project.",
-            // The plugin may not answer, so this must not say that the agent has stopped.
-            Self::YesTakenBack => {
-                "Orchard ends this run, because you took back your yes to its account."
-            }
             Self::TooLate => "Stopped because a question was with it for 15 minutes.",
             Self::ThreadTooLate => {
                 "Stopped because its time was up. A run in a thread has 30 minutes, or 15 if it \
@@ -237,8 +229,9 @@ pub type Key = (String, i64);
 pub enum Remains {
     /// Its process group, and what was seen of it when it could not be stopped.
     Process(Recorded, Vec<Seen>),
-    /// Its closed room if it had one, which this Host may hold. Only its plugin can say the rest.
-    Plugin(PluginRun, Option<HeldRoom>),
+    /// An agent that a plugin started, before Orchard started them only by itself. Only the owner can
+    /// find out whether it still works.
+    Plugin(PluginRun),
 }
 
 /// The runs this process looks after.
@@ -248,7 +241,6 @@ pub struct Live(pub(super) Mutex<HashMap<Key, Watched>>);
 pub(super) struct Watched {
     /// The way to end it.
     tell: watch::Sender<Option<Why>>,
-    calls: watch::Sender<Calls>,
     /// Its agent asked which tools Orchard has.
     knows_tools: bool,
     /// Its agent called one of them, whatever came of it.
@@ -257,8 +249,6 @@ pub(super) struct Watched {
     last_sign: Option<i64>,
     /// Until then the pages need not hear of it again.
     told_until: Option<Deadline>,
-    /// Only through a plugin, while Orchard cannot see its agent.
-    unseen: Option<OutOfSight>,
     /// Why nothing of it is made yet: there is no room on the disk.
     waits: Option<String>,
     /// Room on the disk that is kept for it until its folder is there.
@@ -281,17 +271,6 @@ pub(super) struct Watched {
     pub(super) told: Hearing,
 }
 
-/// Its agent may still be working, but nobody can tell.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OutOfSight {
-    /// In Unix milliseconds.
-    pub since: i64,
-    /// One sentence of Orchard's.
-    pub why: String,
-    /// It has lasted so long that the owner has to look at it.
-    pub asks: bool,
-}
-
 /// What became of the wish for one part of an answer.
 pub enum Answer {
     Part {
@@ -307,26 +286,6 @@ pub enum Answer {
     NotHere,
 }
 
-/// What its agent asks Orchard to do.
-#[derive(Clone, Copy, Default)]
-struct Calls {
-    /// So many have arrived and are not answered yet.
-    open: usize,
-    /// The agent has ended, so there will be no other one.
-    are_last: bool,
-}
-
-/// One call that arrived. Dropping it says that it was answered.
-pub struct Underway(Option<watch::Sender<Calls>>);
-
-impl Drop for Underway {
-    fn drop(&mut self) {
-        if let Some(calls) = &self.0 {
-            calls.send_modify(|calls| calls.open -= 1);
-        }
-    }
-}
-
 pub fn key(worker: &Worker) -> Key {
     (worker.phase.clone(), worker.generation)
 }
@@ -334,15 +293,12 @@ pub fn key(worker: &Worker) -> Key {
 impl Live {
     pub fn add(&self, worker: &Worker) -> watch::Receiver<Option<Why>> {
         let (tell, told) = watch::channel(None);
-        let calls = watch::Sender::default();
         let run = Watched {
             tell,
-            calls,
             knows_tools: false,
             called: false,
             last_sign: None,
             told_until: None,
-            unseen: None,
             waits: None,
             taken: None,
             began: false,
@@ -356,29 +312,6 @@ impl Live {
         };
         lock(&self.0).insert(key(worker), run);
         told
-    }
-
-    /// Something that its agent hands in. `None` if the run takes no more, because its agent ended.
-    pub fn arrives(&self, worker: &Worker) -> Option<Underway> {
-        let live = lock(&self.0);
-        let Some(run) = live.get(&key(worker)) else {
-            // Then the store decides.
-            return Some(Underway(None));
-        };
-        let taken = run.calls.send_if_modified(|calls| {
-            calls.open += usize::from(!calls.are_last);
-            !calls.are_last
-        });
-        taken.then(|| Underway(Some(run.calls.clone())))
-    }
-
-    /// Takes no new call of this run and waits for the ones that arrived.
-    pub async fn last_calls(&self, worker: &Worker) {
-        let calls = lock(&self.0).get(&key(worker)).map(|run| run.calls.clone());
-        if let Some(calls) = calls {
-            calls.send_modify(|calls| calls.are_last = true);
-            let _ = calls.subscribe().wait_for(|calls| calls.open == 0).await;
-        }
     }
 
     /// Whether the pages should hear of this sign. A line in the log tells them anyway.
@@ -401,26 +334,6 @@ impl Live {
         let signs = live.iter();
         signs
             .filter_map(|(key, one)| Some((key.clone(), one.last_sign?)))
-            .collect()
-    }
-
-    /// Returns whether that is news.
-    pub fn sees(&self, worker: &Worker, unseen: Option<OutOfSight>) -> bool {
-        let mut live = lock(&self.0);
-        let Some(one) = live.get_mut(&key(worker)) else {
-            return false;
-        };
-        let is_news = one.unseen != unseen;
-        one.unseen = unseen;
-        is_news
-    }
-
-    /// By phase and generation, for those that run now.
-    pub fn out_of_sight(&self) -> BTreeMap<Key, OutOfSight> {
-        let live = lock(&self.0);
-        let unseen = live.iter();
-        unseen
-            .filter_map(|(key, one)| Some((key.clone(), one.unseen.clone()?)))
             .collect()
     }
 
@@ -512,21 +425,6 @@ impl Live {
         let mut live = lock(&self.0);
         let reading = live.get_mut(&key(worker))?.reading.get_mut(result)?;
         Some((reading.give(part), reading.parts()))
-    }
-
-    /// Tells the run that somebody wrote to agents of these plugins. Returns whether that came up after
-    /// it began to read this result. It counts as read, because it stands in the answer to this call.
-    pub fn tells(
-        &self,
-        worker: &Worker,
-        result: &str,
-        steered: &[String],
-        says: ResultPiece,
-    ) -> bool {
-        let mut live = lock(&self.0);
-        let run = live.get_mut(&key(worker));
-        let reading = run.and_then(|run| run.reading.get_mut(result));
-        reading.is_some_and(|reading| reading.add(steered, says))
     }
 
     /// The parts of this result that the run did not read yet. `None` if it cannot read it.
@@ -858,9 +756,7 @@ impl Orchard {
         mut room: Option<Taken>,
         mut told: watch::Receiver<Option<Why>>,
     ) {
-        let known = self.of_plugin(&account);
-        let marks = known.as_ref().and_then(|_| self.mark_of(&account));
-        if let Some(who) = marks.as_ref().or(who.as_ref())
+        if let Some(who) = who.as_ref()
             && let Err(error) = self.store.runs_for(&worker, who).await
         {
             // An answer to it then asks for a tap more.
@@ -881,10 +777,7 @@ impl Orchard {
                     }
                 }
             }
-            let (end, remains) = match &known {
-                Some(known) => self.run_through_plugin(&worker, known, &mut told).await,
-                None => (self.run_itself(&worker, &account, who.clone(), &mut told)).await,
-            };
+            let (end, remains) = (self.run_itself(&worker, &account, who.clone(), &mut told)).await;
             self.live.is_laid_out(&worker);
             // The disk can fill up while its folder is made. Nothing of it ran, so it waits after all.
             let could_not = end.reason == Some(Because::NotStarted) && remains.is_none();
@@ -971,7 +864,7 @@ impl Orchard {
         let asked = standing.asks.model.as_deref();
         let adapter = (self.tools).adapter(account, &task, &phase, answer.as_deref(), asked);
         let adapter = adapter.ok_or_else(|| {
-            let why = self.why_not(account).unwrap_or_default();
+            let why = self.tools.why_not(account).unwrap_or_default();
             Refusal::new(Problem::Blocked, why)
         })?;
         // Otherwise the agent starts, and only fails at its first request.
@@ -1722,14 +1615,7 @@ impl Orchard {
             Some(Remains::Process(process, known)) => {
                 self.make_sure(worker, process, known).await?;
             }
-            Some(Remains::Plugin(run, room)) => {
-                // Only a run that was about to have one has one to end.
-                if let Some(since) = &run.room {
-                    self.end_room_of(worker, since, room).await?;
-                    fault::point("room ended");
-                }
-                self.end_through_plugin(worker, &run).await?;
-            }
+            Some(Remains::Plugin(run)) => self.until_looked(worker, &run).await?,
             None => {}
         }
         self.store.confirm_stopped(worker).await?;
@@ -2045,11 +1931,10 @@ impl Orchard {
         self.standing(worker).await?;
         self.put_away(worker).await?;
         self.keep_tool_log(worker).await?;
-        let used: [PathBuf; 4] = [
+        let used: [PathBuf; 3] = [
             self.places.scratch(worker),
             self.places.readable(worker),
             self.places.runs().join(places::run_name(worker)),
-            self.places.plugin_notes().join(places::run_name(worker)),
         ];
         for folder in &used {
             self.places.only_inside(folder)?;
@@ -2140,7 +2025,6 @@ impl Told {
 
 /// Whose account a run was on, as far as that changes what helps.
 struct Whose {
-    plugin: bool,
     by_use: bool,
     /// The command for it.
     sign_in: Option<&'static str>,
@@ -2149,7 +2033,6 @@ struct Whose {
 impl Whose {
     fn of(tools: &Tools, account: &str) -> Self {
         Self {
-            plugin: !tools.knows(account),
             by_use: tools.token(account).is_some(),
             sign_in: tools.sign_in(account),
         }
@@ -2193,7 +2076,7 @@ fn explained(failure: &Failure, until: &str, sure: bool, whose: &Whose, said: &s
         Failure::SignedOut => {
             let helps = match whose.sign_in {
                 Some(command) => format!("Run `{command}` in a terminal, then try again."),
-                None => "Sign in where the plugin gets its agents, then try again.".into(),
+                None => "Sign in to it again, then try again.".into(),
             };
             ("The tool is signed out".into(), helps)
         }
@@ -2219,8 +2102,6 @@ fn explained(failure: &Failure, until: &str, sure: bool, whose: &Whose, said: &s
     };
     let said = match said {
         "" => String::new(),
-        // Its text already names the plugin.
-        said if whose.plugin => format!(" {}", sentence(said)),
         said => format!(" It said: {}", sentence(said)),
     };
     format!("{what}. {helps}{said}")
@@ -2403,8 +2284,6 @@ pub(super) async fn orchard_in(data: &std::path::Path) -> Orchard {
         program: PathBuf::new(),
         packs: vec![],
         bundles: vec![],
-        runners: vec![],
-        room_proxy: None,
         own_pack: PathBuf::new(),
         run_checks: PathBuf::new(),
         own_kinds: PathBuf::new(),
@@ -2470,18 +2349,12 @@ async fn a_refused_call_still_reached_orchard() {
 #[test]
 fn a_failure_says_what_helps_and_keeps_the_words_of_the_tool() {
     let codex = Whose {
-        plugin: false,
         by_use: false,
         sign_in: Some("codex login"),
     };
     let by_use = Whose {
         by_use: true,
         ..codex
-    };
-    let plugin = Whose {
-        plugin: true,
-        by_use: false,
-        sign_in: None,
     };
     let limit = |resets| Failure::UsageLimit { resets };
     let said_when = Reset::Said("at 11:08 PM".into());
@@ -2543,14 +2416,6 @@ fn a_failure_says_what_helps_and_keeps_the_words_of_the_tool() {
              for it. Run that in a terminal and see what it says. It said: Codex got no token.",
         ),
         (
-            Failure::SignedOut,
-            false,
-            &plugin,
-            "The plugin t3 says: 401.",
-            "It looks like the tool is signed out. Sign in where the plugin gets its agents, then \
-             try again. The plugin t3 says: 401.",
-        ),
-        (
             Failure::PermissionDenied,
             true,
             &codex,
@@ -2569,10 +2434,10 @@ fn a_failure_says_what_helps_and_keeps_the_words_of_the_tool() {
         (
             Failure::Refusal,
             false,
-            &plugin,
-            "The plugin t3 says: No.",
-            "It looks like the model refused the work. Orchard does not try again by itself. The \
-             plugin t3 says: No.",
+            &codex,
+            "No.",
+            "It looks like the model refused the work. Orchard does not try again by itself. It \
+             said: No.",
         ),
         (
             Failure::Unknown,
@@ -2616,8 +2481,4 @@ fn a_signed_out_tool_is_told_with_its_own_command() {
             format!("The tool is signed out. Run `{command}` in a terminal, then try again.");
         assert_eq!(helps(account), expected);
     }
-    assert_eq!(
-        helps("an account of a plugin"),
-        "The tool is signed out. Sign in where the plugin gets its agents, then try again."
-    );
 }

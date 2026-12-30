@@ -226,7 +226,7 @@ function checkMarks() {
   assert(markedPrograms(root, packages).length > 0 && taggedRuns(root).length > 0, "Nothing is marked for a Mac");
   // Whoever changes these has to try it on a Mac.
   const why = (...files) => whatToCheck(files, {}, undefined, file => needsAMac(root, packages, file)).mac;
-  const mac = ["crates/runner/src/sandbox/mac.rs", "crates/runner/src/group.rs", "crates/host/src/data.rs", "journeys/run-through-a-plugin.rs",
+  const mac = ["crates/runner/src/sandbox/mac.rs", "crates/runner/src/group.rs", "crates/host/src/data.rs", "journeys/try-a-result.rs",
     "extensions/run-checks/main.mjs", "web/playwright.panel.config.ts"];
   assert.deepEqual(why(...mac, "crates/runner/src/sandbox/linux.rs", "crates/runner/tests/way_in.rs", "crates/core/src/lib.rs", "README.md"), mac);
   assert.deepEqual(why("Cargo.lock"), ["Cargo.lock"]);

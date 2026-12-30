@@ -20,7 +20,7 @@ import { sentAsks, takesChanged } from "./Asks.tsx";
 import { askingFirst } from "./AskAgain.tsx";
 import { AskMeInstead, GoesOnAfter, NextAfterLimit } from "./AtLimit.tsx";
 import { AskMeFirst, StartsItself, useUsual } from "./ByItself.tsx";
-import { accountsChanged, agentChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen } from "./facts.ts";
+import { accountsChanged, agentChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms } from "./facts.ts";
 import { Stuck } from "./Limit.tsx";
 import { CheckSign, notesOf, ToMade } from "./Shown.tsx";
 import { Wrong } from "./Wrong.tsx";
@@ -53,7 +53,7 @@ function what(account: Account | undefined, task: Task, phase?: Phase): [string,
     ...(phase?.save ? [["Newest save", <><code>{short(phase.save.commit)}</code>: <Quote text={phase.save.note} /></>]] as [string, ReactNode][] : []),
     ...(phase && !phase.run && phase.baseCommit ? [["Starts at", <>Commit <code>{short(phase.baseCommit)}</code></>]] as [string, ReactNode][] : []),
     ["Works from", publication ? <>Brief r{publication.revision}, approved <When at={publication.at} /></> : "Nothing approved yet"],
-    ...(account ? [["Who pays", <Inert text={account.pays} />], ...(phase && account.plugin !== undefined ? [] : [["Can reach", <Inert text={account.reach} />]])] as [string, ReactNode][] : []),
+    ...(account ? [["Who pays", <Inert text={account.pays} />], ["Can reach", <Inert text={account.reach} />]] as [string, ReactNode][] : []),
   ];
 }
 
@@ -157,7 +157,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const change = useChange(`phase ${phase.id}`);
   const last = phase.run;
   // After a run it is that one's, and a new run is news of its own.
-  const whyNot = (a: Account) => tooOpen(a, task.review?.whose) ?? notReady(a);
+  const whyNot = notReady;
   const known = useUsual(view, whyNot, phase);
   const { usual, sure } = known;
   // Whoever goes on in this phase with the same account is asked for the same.
@@ -331,7 +331,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           ...(brings && was.newer ? { newerBase: was.newer } : {}),
         }, then);
       }}>
-        {/* The way will stand behind it: "Start with Claude Code, through T3 Code". */}
+        {/* The way will stand behind it: "Start with Claude Code of the whole team". */}
         <span>{account?.limit ? "Try anyway" : verb}{account && <> with <Inert text={account.name} /></>}</span>
       </Act></Decide>
     </section>

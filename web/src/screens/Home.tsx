@@ -28,7 +28,7 @@ import { ArtifactChip } from "./Chip.tsx";
 import { COVERS, Long, Now, OnItsWay, saysOf, useList } from "./InShort.tsx";
 import { KindsWait } from "./Kinds.tsx";
 import { PausedThere } from "./Pause.tsx";
-import { Holding } from "./Plugins.tsx";
+import { LeftRunsWait } from "./LeftRuns.tsx";
 import { Bars, Level } from "./Priority.tsx";
 import { acceptable, against, checksInShort, inRow, isCut, ownPriority, plainList, reasoned, suggested, TITLES } from "./quick.ts";
 import { type Chosen, chosenIn } from "./suggested.ts";
@@ -143,7 +143,7 @@ function NeedsYou({ work, lines, artifacts }: { work: Work; lines: Waiting[] | u
   useEffect(() => { last.current = order; });
   const left = order.filter((key) => taken.get(key)?.said === undefined);
   const { inbox, projects } = work;
-  const above = (inbox?.plugins ?? 0) + (inbox?.kinds.length ?? 0);
+  const above = (inbox?.leftRuns ?? 0) + (inbox?.kinds.length ?? 0);
   // The Host's inbox is enough to name all of it.
   const here: Loaded<unknown> = lines ? { value: lines } : inbox ? {} : work.all;
   const none = lines !== undefined && order.length + above === 0;
@@ -162,7 +162,7 @@ function NeedsYou({ work, lines, artifacts }: { work: Work; lines: Waiting[] | u
         {inbox && order.length > 1 && <Order sorted={inbox.sorted} />}
       </div>
       <div className="grid gap-2 empty:hidden">
-        <Holding many={inbox?.plugins ?? 0} />
+        <LeftRunsWait many={inbox?.leftRuns ?? 0} />
         <KindsWait ids={inbox?.kinds ?? []} />
       </div>
       <Wait of={here} what="what needs you">

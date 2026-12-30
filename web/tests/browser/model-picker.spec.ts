@@ -542,13 +542,12 @@ test("behind the button stands whose bill it is and what the account can reach, 
   await orchard.open("tasks/t-logs");
   await takes(start(page), "Codex");
   const bill = `Who pays${(codex!.pays = "By use, whoever gets the bill of gateway.example.")}Can reach${(codex!.reach = "Its own copy. It goes there only through your proxy.")}`;
-  // A plugin says in full size elsewhere what it can reach.
   for (const [now, has, not] of [
     [{ billed: "plan" }, "ChatGPT plan", /Who pays|You confirmed|Can reach/],
     [{ billed: "by_use" }, bill, /You confirmed/],
-    [{ billed: "unknown", plugin: "workshop" }, `You confirmed${codex!.pays}`, /Who pays|Can reach/],
+    [{ billed: "unknown" }, "Payer unknown", /Who pays|Can reach|ChatGPT plan/],
   ] as const) {
-    Object.assign(codex!, { plugin: undefined }, now);
+    Object.assign(codex!, now);
     orchard.mock.changed();
     const open = await picker(start(page));
     await expect(open).toContainText(has);

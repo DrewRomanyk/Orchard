@@ -62,8 +62,8 @@ export function useWork() {
     const byProject = Map.groupBy(tasks.value ?? [], (task) => task.projectId);
     return {
       projects: projects.value, tasks: tasks.value, inbox: inbox.value, states, all: together({ projects, tasks, inbox }),
-      /** An initiative that asks whether it is complete, a Lead that only the owner starts, its list of new tasks, a draft, a thread and a plugin that waits belong to no task. */
-      needs: inbox.value && inbox.value.items.filter((item) => item.section === "needs_you").length + inbox.value.asks.length + inbox.value.leads.length + inbox.value.proposals.length + inbox.value.drafts.length + inbox.value.threads.length + inbox.value.plugins + inbox.value.kinds.length,
+      /** An initiative that asks whether it is complete, a Lead that only the owner starts, its list of new tasks, a draft, a thread and a run that a plugin left belong to no task. */
+      needs: inbox.value && inbox.value.items.filter((item) => item.section === "needs_you").length + inbox.value.asks.length + inbox.value.leads.length + inbox.value.proposals.length + inbox.value.drafts.length + inbox.value.threads.length + inbox.value.leftRuns + inbox.value.kinds.length,
       /** The project for which the owner wrote a new task that they have not sent. */
       wishIn,
       initiatives, threads, noThreads: talks.value === undefined && talks.refusal !== undefined,

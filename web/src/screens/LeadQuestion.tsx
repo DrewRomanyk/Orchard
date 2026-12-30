@@ -22,7 +22,6 @@ import { RunsAs } from "./AskAgain.tsx";
 import { sentAsks, takesChanged, useTakes } from "./Asks.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { Bill, hasBill, PaidBy } from "./Paid.tsx";
-import { Through } from "./Plugins.tsx";
 
 /**
  * The one question before the Lead is another one, nobody, or one that remembers nothing. It hangs on the button that led to it, says only
@@ -144,7 +143,6 @@ export function ChangeLead({ project, lead, accounts, asked, close, on, wakes: a
       {account && !stays && was.startsItself && <p>A worker’s question does not start this Lead{account.starts === "ask" && account.byUse === undefined ? "." : <> before you allow that in <a href={toSettings(project.id, "lead")}>the settings</a>.</>}</p>}
       <Ends lead={was} stays={stays} next={!of.next ? undefined : stays ? "it" : "the new Lead"} />
       {!stays && <EndsRights project={project.id} rights={had} />}
-      {account && !stays && <Through account={account} who="Lead" />}
     </LeadQuestion>
   );
 }

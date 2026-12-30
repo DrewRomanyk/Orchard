@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, type ReactNode } from "react";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { Agent, BeginWithLead, Begun, LeadMessage, Project, WriteToLead } from "../api/types.ts";
@@ -13,7 +13,7 @@ import { Act, Wait } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
 import { href, NEW } from "../ui/route.ts";
 import { both, useNothingShown, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useDraft, useHandsOver, useHost, useRead, useRenewing, useSending } from "../ui/use.ts";
+import { focusOn, useChange, useDraft, useHandsOver, useHost, useRead, useRenewing, useSending, useStatus } from "../ui/use.ts";
 import { tooLong } from "../ui/words.ts";
 import { leadPanel } from "./about.ts";
 import { NotListed } from "./AgentLine.tsx";
@@ -178,7 +178,7 @@ function HasLead({ project, label, without, written, quiet = false, next, back, 
 const Stays = () => <p className="text-sm text-muted-foreground">Your words stay here until you send them. Orchard never sends them by itself.</p>;
 
 /** Whether the tap arrived whose answer was lost. Then its words are in a conversation, and nothing is left to send. */
-function useArrival(key: string, next: Goes["next"]): void {
+function useArrival(key: string, next: Goes["next"]): boolean {
   const host = useHost();
   const [tapped] = useDraft<Tapped>(tappedOf(key));
   const at = sentFrom(key);
@@ -199,6 +199,7 @@ function useArrival(key: string, next: Goes["next"]): void {
       next(to, made);
     }
   }, [host, key, at, to]);
+  return to !== undefined;
 }
 
 /**
@@ -251,7 +252,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
     keep(Object.keys(now).length ? now : undefined);
   };
   const [tapped, tell] = useDraft<Tapped>(tappedOf(key));
-  useArrival(key, next);
+  const arrived = useArrival(key, next);
   const sends = useChange(undefined, true);
   const tap = useRef<HTMLButtonElement>(null);
   const project = where === NEW ? undefined : where?.project;
@@ -270,6 +271,28 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
   const form = useProjectForm(startOf(key), fresh, start, set, tapped?.body.project, held, choose);
   const change = { ...sendingChange, busy: sendingChange.busy || form.busy };
   const locked = held || form.busy;
+  // A lost tap can still arrive while the page reconnects. Keep its words locked until Send has the same news.
+  const { online } = useStatus();
+  const pending = tapped ?? written.told;
+  const changing = useRef<{ button: HTMLButtonElement; pending: typeof pending } | undefined>(undefined);
+  const undo = (button: HTMLButtonElement) => {
+    comesNew();
+    host.forget(at);
+    leftOver?.undo();
+    letGo(host, key);
+    if (fresh) form.reveal();
+    if (button === document.activeElement) focusOn(id);
+  };
+  const resume = useEffectEvent(undo);
+  useEffect(() => {
+    const asked = changing.current;
+    if (!asked) return;
+    if (asked.pending !== pending || arrived || change.busy) changing.current = undefined;
+    else if (online) {
+      changing.current = undefined;
+      resume(asked.button);
+    }
+  }, [online, pending, arrived, change.busy]);
   const words = tapped ? original(tapped).text ?? "" : written.text;
   const context = fresh && !standalone ? start.context?.trim() : undefined;
   const prompt = words.trim() || (thread ? THREAD_TASK : "");
@@ -342,8 +365,11 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
   };
   const composer = (
     <>
-      <Words id={id} label={label} placeholder={label} begins={begins} written={{ text: words, set: written.set, told: tapped ?? written.told }} busy={change.busy} tap={tap} draft={draft !== undefined} waits={!!thread}
-        above={draft && <DraftChip id={`${id}-draft`} draft={draft} sent={locked} />} undo={() => { comesNew(); host.forget(at); leftOver?.undo(); letGo(host, key); if (fresh) form.reveal(); focusOn(id); }}
+      <Words id={id} label={label} placeholder={label} begins={begins} written={{ text: words, set: written.set, told: pending }} busy={change.busy} tap={tap} draft={draft !== undefined} waits={!!thread}
+        above={draft && <DraftChip id={`${id}-draft`} draft={draft} sent={locked} />} undo={({ currentTarget }) => {
+          if (online) undo(currentTarget);
+          else changing.current = { button: currentTarget, pending };
+        }}
         tools={<>{tools}{where !== undefined && accounts && accounts.length > 0 && (
           <Tool account={account}>
             <ModelPicker quiet setting called="Model for the Lead" none="Choose a model for the Lead" accounts={accounts} chosen={agent} onPick={(agent) => set({ agent })} whyNot={notReady} disabled={locked} />
@@ -358,7 +384,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
       {more && account && (
         <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2 text-sm">
           <NotListed account={account} asks={agent?.asks} />
-          <Known account={account} who="Lead" below />
+          <Known account={account} below />
           {text && (notReady(account) !== undefined || account.limit) && <Stays />}
         </div>
       )}

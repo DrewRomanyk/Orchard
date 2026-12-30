@@ -131,7 +131,7 @@ const isLine = (path: string) => /\/log\/\d+$/.test(path);
 /** It waits for the program of a kind, which has a minute, and then maybe for the next look. */
 const runsKind = (path: string) => /^\/api\/artifacts(\/[^/]+\/(act|look))?$/.test(path);
 
-/** The Host may have to ask a tool or a plugin first, and that one can hang. */
+/** The Host may have to ask a tool first, and that one can hang. */
 const asksTool = (path: string) => /^\/api\/accounts\/[^/]+\/models$/.test(path);
 
 /**
@@ -1093,9 +1093,9 @@ export class Host {
       }
       if (life !== this.#life) return;
       this.#set({ ...this.#status, online: false, failedAt: this.#now() });
-      // A wrong 401 can keep breaking a stream as soon as it opens. A stream that lasted a full
-      // retry interval breaks that streak.
-      const whole = onlineSince !== undefined && (line.signal.reason !== DOUBT || this.#now().getTime() - onlineSince >= LONGEST_PAUSE);
+      // Look again promptly on the first loss, even on a newly opened page. A wrong 401 can break
+      // each new stream as soon as it opens, so only a healthy stream resets that streak.
+      const whole = onlineSince !== undefined && (first || line.signal.reason !== DOUBT || this.#now().getTime() - onlineSince >= LONGEST_PAUSE);
       if (whole) failures = 0;
       await this.#wait(whole ? 250 : pause(failures++));
     }

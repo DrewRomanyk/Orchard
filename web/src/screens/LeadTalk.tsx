@@ -156,7 +156,7 @@ function Choosing({ project, lead }: { project: Project; lead: Lead }) {
         {accounts ? (
           <ModelPicker id={who} quiet setting saves="for the project" disabled={saving || !online} called="Who answers" none="The Lead" accounts={accounts} chosen={now} onPick={pick} whyNot={notReady} alone={lead.startsItself}
             others={[{ title: "Nobody", says: "Every question comes straight to you.", chosen: false, onPick: () => later(null) }]}>
-            {account && <Known account={account} who="Lead" />}
+            {account && <Known account={account} />}
             <p><a className="text-primary" href={toSettings(project.id, "lead")}>Automatic starts: {!lead.startsItself ? "off" : asksFirst ? "on, but not allowed for this account yet" : "on"}</a></p>
           </ModelPicker>
         ) : <span>The accounts have not loaded.</span>}

@@ -20,7 +20,6 @@ import { Limit, useAccounts } from "./Limit.tsx";
 import { Ends, ENDS, endsOf, EndsRights, RIGHTS, useRights } from "./LeadQuestion.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { Bill, hasBill, PaidBy } from "./Paid.tsx";
-import { Through } from "./Plugins.tsx";
 import { ListsWait } from "./Proposal.tsx";
 import { href } from "../ui/route.ts";
 
@@ -193,7 +192,6 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
         <p className="note">The Lead at work goes on with what it has. Its next run asks for this.</p>
       )}
       {account && <RunsAs account={account} />}
-      {account && <Through account={account} who="Lead" />}
       <div className="flex flex-wrap items-start justify-end gap-2">
         <Button variant="outline" onClick={() => { drop(); tick(undefined); close(); }}>Cancel</Button>
         <Act look="go" change={change} shown={shown} off={account && notReady(account)} onAct={(was) => {

@@ -212,55 +212,6 @@ fn edits_that_were_set_aside_can_be_opened_by_their_name() {
     assert_eq!((&saved["of"], &saved["to"]), (commit, commit));
 }
 
-/// Only its plugin knows whether anything of such a run still works. No Orchard starts one yet, so
-/// this turns a run into one while no Host is there.
-#[test]
-fn a_new_orchard_leaves_what_a_run_of_a_plugin_may_still_use() {
-    let (place, orchard, _, task) = a_task("call get_brief {}\nhang");
-    let view = orchard.start_phase(&task, BUILD);
-    let id = text(&phase(&view, BUILD)["id"]).to_owned();
-    let folders = ["work", "scratch", "private/runs"]
-        .map(|folder| place.data().join(folder).join(format!("{id}-1")));
-    let began = Instant::now();
-    while !orchard
-        .log_text(phase(&orchard.task(&task), BUILD))
-        .contains("get_brief")
-    {
-        assert!(began.elapsed().as_secs() < 20, "it never asked");
-        sleep(Duration::from_millis(40));
-    }
-    orchard.signal("-KILL");
-    orchard.died();
-    place.sql(
-        "INSERT INTO plugin_runs (space, phase, generation, plugin, run, go_at)
-        SELECT space, phase, generation, 't3', 'journey-run-0001', started_at FROM runs",
-    );
-    place.sql("UPDATE runs SET process_group = NULL, process_started = NULL");
-
-    let orchard = Orchard::start(&place);
-    for folder in &folders {
-        assert!(folder.is_dir(), "{} is gone", folder.display());
-    }
-    assert_eq!(
-        place.rows("SELECT CAST(stopped AS TEXT) FROM workers"),
-        ["0"]
-    );
-    let began = Instant::now();
-    let log = loop {
-        let log = orchard.log_text(phase(&orchard.task(&task), BUILD));
-        if log.contains("it is not attached") {
-            break log;
-        }
-        assert!(began.elapsed().as_secs() < 20, "{log}");
-        sleep(Duration::from_millis(40));
-    };
-    assert_eq!(log.matches("it is not attached").count(), 1, "{log}");
-    let (path, tap) = resume(&orchard.task(&task), BUILD);
-    let (_, why) = orchard.refused(&path, &tap);
-    assert!(why.contains("not confirmed"), "{why}");
-    orchard.stop();
-}
-
 /// A save holds no repository inside the folder, so the folder stays, and the owner has to hear where.
 #[test]
 fn a_folder_with_something_that_no_save_can_hold_is_kept_and_named() {
@@ -443,7 +394,6 @@ fn a_long_log_opens_at_its_end_and_goes_back_to_its_start() {
     assert!(page("?before=1").is_empty());
 }
 
-/// The same limit holds for a run through a plugin, see `run-through-a-plugin`.
 #[test]
 fn an_agent_that_writes_without_end_goes_on_and_its_end_is_told() {
     let (place, orchard, _, task) = a_task(WRITES_TOO_MUCH);
@@ -2697,98 +2647,37 @@ fn tap_who_accepts(taps: &mut Taps, place: &Place) {
     assert!(back["settings"][0]["endedAt"].is_string(), "{back:#}");
 }
 
-/// The owner agrees to a plugin and then to an account that it offers, takes both back and says yes
-/// again.
-fn tap_a_plugin(taps: &mut Taps, place: &Place) {
-    let account = say_yes(taps, place);
-    let orchard = taps.orchard;
-    let path = format!("/api/accounts/{account}/risk");
-    let accepted = orchard.tap(&path, &json!({ "accept": true, "number": 0 }));
-    let back = json!({ "accept": false, "number": accepted["risk"]["number"] });
-    let without = taps.tap("POST /api/accounts/:id/risk", &path, &back);
-    assert!(without["risk"].is_null(), "the fake proves its end");
-
-    let back = json!({ "at": without["confirmedAt"], "stops": [] });
-    let path = format!("/api/accounts/{account}/take-back");
-    let new = taps.tap("POST /api/accounts/:id/take-back", &path, &back);
-    assert!(new["confirmedAt"].is_null() && new["available"] == false);
-    let plugin = orchard.get("/api/plugins")["attached"][0].clone();
-    let back = json!({ "at": plugin["yesAt"], "stops": [] });
-    let path = "/api/plugins/fake/take-back";
-    let new = taps.tap("POST /api/plugins/:id/take-back", path, &back);
-    assert!(new["agreedAt"].is_null() && new["yesAt"].is_null());
-    assert_eq!(say_yes(taps, place), account);
-}
-
-/// The mark of a start that broke off is put there by hand, because only a Mac can lose an agent. An
-/// empty one is what the guard leaves if it cannot name this start of the computer.
-fn tap_a_lost_run(left: &mut Vec<taps::Tap>) {
-    let place = Place::new();
-    attach_the_fake(&place);
+/// The owner looked for the agent of a run that a plugin left. Such a run needs a Host that was killed.
+fn tap_a_left_run(left: &mut Vec<taps::Tap>) {
+    let (place, orchard, _, task) = a_task("call get_brief {}\nhang");
+    orchard.start_phase(&task, BUILD);
+    orchard.until(&task, BUILD, |phase| {
+        orchard.log_text(phase).contains("get_brief")
+    });
+    orchard.signal("-KILL");
+    orchard.died();
+    give_to_a_plugin(&place);
     let orchard = Orchard::start(&place);
+    let began = Instant::now();
+    let run = loop {
+        let run = orchard.get("/api/left-runs")[0].clone();
+        if !run.is_null() {
+            break run;
+        }
+        assert!(began.elapsed().as_secs() < 30, "nobody asks the owner");
+        sleep(Duration::from_millis(40));
+    };
     let mut taps = Taps {
         orchard: &orchard,
         left: std::mem::take(left),
         sent: vec![],
     };
-    let account = say_yes(&mut taps, &place);
-    let task = orchard.add_task(&orchard.add_project(&place), "Quiet at night");
-    let (path, mut body) = start(&orchard.task(&task), BUILD);
-    orchard.choose(&mut body, &account);
-    orchard.tap(&path, &body);
-    let at_work = orchard.until(&task, BUILD, |phase| {
-        orchard.log_text(phase).contains("Ready.")
-    });
-    let run = format!("{}-1", text(&phase(&at_work, BUILD)["id"]));
-    let mark = place.data().join("private/runs").join(run).join("start");
-    fs::write(mark, "").unwrap();
-
-    let product = place.path("product/product.json");
-    let lost = || {
-        let accounts = orchard.get("/api/accounts");
-        let mut accounts = accounts.as_array().unwrap().iter();
-        accounts.find(|one| one["id"] == *account).unwrap()["lost"].clone()
-    };
-    let began = Instant::now();
-    while lost().is_null() {
-        assert!(began.elapsed().as_secs() < 40, "nobody asks the owner");
-        // Again each time, because a look of the plugin can write the file back as it was.
-        let mut all: Value = serde_json::from_slice(&fs::read(&product).unwrap()).unwrap();
-        for session in all["sessions"].as_object_mut().unwrap().values_mut() {
-            session["agent"]["end"] = json!({ "is": "completed" });
-            session["agent"]["programs"]["agent"]["alive"] = false.into();
-        }
-        let new = product.with_extension("mine");
-        fs::write(&new, all.to_string()).unwrap();
-        fs::rename(new, &product).unwrap();
-        sleep(Duration::from_millis(100));
-    }
-    let lost = lost();
-    let run = json!({ "phaseId": lost["phaseId"], "generation": lost["generation"] });
-    let path = format!("/api/accounts/{account}/lost");
-    taps.tap("POST /api/accounts/:id/lost", &path, &json!({ "run": run }));
+    let path = format!("/api/left-runs/{}/looked", text(&run["phaseId"]));
+    let looked = json!({ "generation": run["generation"] });
+    let now = taps.tap("POST /api/left-runs/:id/looked", &path, &looked);
+    assert_eq!(now, json!([]));
     *left = taps.left;
     orchard.stop();
-}
-
-/// Returns the account.
-fn say_yes(taps: &mut Taps, place: &Place) -> String {
-    let orchard = taps.orchard;
-    let plugin = plugin_when(orchard, "attached", |plugin| !plugin.is_null());
-    let agree = json!({ "needs": plugin["needs"] });
-    let path = "/api/plugins/fake/agree";
-    taps.tap("POST /api/plugins/:id/agree", path, &agree);
-    let signed_in = place.data().join("private/plugins/fake/sign-in");
-    fs::write(signed_in, "s3cret").unwrap();
-    let is_ready = |plugin: &Value| {
-        let account = &plugin["accounts"][0];
-        !account.is_null() && account["why"].is_null()
-    };
-    let offered = plugin_when(orchard, "described", is_ready)["accounts"][0].clone();
-    let confirm = json!({ "theirs": offered["theirs"], "shown": offered["shown"] });
-    let path = "/api/plugins/fake/accounts";
-    let confirmed = taps.tap("POST /api/plugins/:id/accounts", path, &confirm);
-    text(&confirmed["accounts"][0]["account"]).into()
 }
 
 /// The taps that start and stop the page of a result. No program here has one, so it only starts.
@@ -3426,7 +3315,6 @@ finish
     );
     place.script("lead", "call get_brief {}\nhang\n");
     place.script("thread", "hang\n");
-    attach_the_fake(&place);
     // A page still shows the account that is paid by use as it was before its command changed.
     let keep = |command| keep_account(&place, "claude", "https://gateway.example", command);
     keep("true");
@@ -3450,7 +3338,6 @@ finish
     let now = json!({ "starts": "balanced", "byUse": work["byUse"] });
     let may = taps.tap("POST /api/accounts/:id/starts", &path, &now);
     assert_eq!(may["starts"], "balanced");
-    tap_a_plugin(&mut taps, &place);
     let connect = json!({ "name": "Claude Code" });
     let readers = taps.tap("POST /api/readers", "/api/readers", &connect);
     let path = format!("/api/readers/{}/drafts", text(&readers[0]["id"]));
@@ -3774,7 +3661,7 @@ finish
     tap_a_flag(&mut taps.left);
     tap_things_outside(&mut taps.left);
     tap_what_came_back(&mut taps.left);
-    tap_a_lost_run(&mut taps.left);
+    tap_a_left_run(&mut taps.left);
     archive_it_all(&mut taps, &place);
 
     // Those are in `an_interrupt_is_for_the_screen_it_was_made_on`.
@@ -3838,7 +3725,6 @@ finish
 "#,
     );
     place.script("lead", "hang\n");
-    attach_the_fake(&place);
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
     orchard.add_lead(&project);
@@ -3885,19 +3771,11 @@ finish
     let made = orchard.tap(&path, &new);
     let to = json!({ "initiativeId": made["id"] });
     orchard.tap(&format!("/api/tasks/{bells}/initiative"), &to);
-    // Nothing can be added to a completed one, and nothing starts by itself on a plugin's account.
+    // Nothing can be added to a completed one.
     let old = json!({ "name": "Days", "goal": "Loud.", "reachedWhen": "It rings." });
     let old = orchard.tap(&path, &old);
     let old = format!("/api/initiatives/{}", text(&old["id"]));
     orchard.tap(&format!("{old}/complete"), &completing(&orchard.get(&old)));
-    let mut taps = Taps {
-        orchard: &orchard,
-        left: vec![],
-        sent: vec![],
-    };
-    tap_a_plugin(&mut taps, &place);
-    let of_plugin = |plugin: &Value| plugin["accounts"][0]["account"].is_string();
-    let of_plugin = plugin_when(&orchard, "confirmed", of_plugin)["accounts"][0]["account"].clone();
     // Tasks and initiatives of another project are not in this list.
     place.git(&["branch", "next", "main"]);
     let other = json!({
@@ -3941,7 +3819,6 @@ finish
         "{workflows:?}"
     );
     assert!(ids("accounts").contains(&STAND_IN), "{plan:#}");
-    assert!(!ids("accounts").contains(&text(&of_plugin)), "{plan:#}");
 }
 
 /// The Lead sends a list for work that the owner asked for. One part that does not fit refuses all of
@@ -4216,7 +4093,6 @@ fn the_host_looks_at_the_tap_on_a_list_before_it_makes_anything() {
     let place = Place::lasting();
     place.script("lead", "hang\n");
     place.script("implement", "hang\n");
-    attach_the_fake(&place);
     let flow = place.path("packs/a-pack/workflows/twice");
     fs::create_dir_all(&flow).unwrap();
     let workflow = |about: &str| {
@@ -4237,12 +4113,6 @@ fn the_host_looks_at_the_tap_on_a_list_before_it_makes_anything() {
     });
     fs::write(place.path("packs/a-pack/pack.json"), about.to_string()).unwrap();
     let orchard = Orchard::start(&place);
-    let mut taps = Taps {
-        orchard: &orchard,
-        left: taps::table(),
-        sent: vec![],
-    };
-    tap_a_plugin(&mut taps, &place);
     let project = orchard.add_project_with(&place, &json!([]));
     orchard.add_lead(&project);
     let alarms = orchard.add_task(&project, "Alarms");
@@ -4288,9 +4158,6 @@ fn the_host_looks_at_the_tap_on_a_list_before_it_makes_anything() {
     ];
     assert_eq!(waits, expected);
 
-    let accounts = orchard.get("/api/accounts");
-    let mut accounts = accounts.as_array().unwrap().iter();
-    let of_plugin = accounts.find(|one| !one["plugin"].is_null()).unwrap();
     let start = |key: &str| json!({ "key": key, "accountId": STAND_IN, "kind": "stand_in", "signedIn": STAND_IN });
     let yes = |starts: Value| {
         json!({
@@ -4301,8 +4168,8 @@ fn the_host_looks_at_the_tap_on_a_list_before_it_makes_anything() {
     };
     let mut other_tool = start("two");
     other_tool["kind"] = "codex".into();
-    let mut through = start("one");
-    through["accountId"] = of_plugin["id"].clone();
+    let mut another = start("one");
+    another["signedIn"] = "somebody else".into();
     for (starts, status, why) in [
         (json!([start("three")]), 400, "This list has no such task"),
         (
@@ -4315,7 +4182,7 @@ fn the_host_looks_at_the_tap_on_a_list_before_it_makes_anything() {
             409,
             "This has changed since",
         ),
-        (json!([through]), 409, "You confirmed this account again"),
+        (json!([another]), 409, "Another person is signed in"),
     ] {
         let (is, said) = orchard.refused(&accept, &yes(starts));
         assert!(is == status && said.starts_with(why), "{is}: {said}");

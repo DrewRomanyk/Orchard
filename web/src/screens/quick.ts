@@ -28,7 +28,7 @@ export function inRow(request: HelpRequest, task: Pick<Task, "stage" | "design" 
 /**
  * The start that an answer leads to is like any other, so one line says all that the owner has to know. Whatever the page of
  * the question says a word about is read there first: a pause, a merge that is missing, and an account that costs money for
- * each use, runs through a plugin, or may not be ready.
+ * each use, or may not be ready.
  */
 export const plainStart = ({ startsWithout }: Pick<Phase, "startsWithout">, project: Pick<Project, "paused"> | undefined, { available, asking, limit, kept, plugin, billed, budget }: Account): boolean =>
   project !== undefined && !project.paused && startsWithout === undefined && available && !asking && !limit && !kept && plugin === undefined && (billed === "plan" || billed === "nobody") && budget !== "spent";

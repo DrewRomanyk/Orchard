@@ -1,7 +1,7 @@
 //! The tools Orchard can run work with, and what the owner is told about each.
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{
@@ -73,6 +73,8 @@ pub struct Tools {
     holder: Option<Holder>,
     /// Why Orchard does not know which accounts are paid by use.
     pub unread: Option<String>,
+    /// What the agents ran in of each account whose plugin started them. Nothing starts there any more.
+    pub through: BTreeMap<String, String>,
     /// Nobody wants to know any more what is left.
     stop: AtomicBool,
 }
@@ -538,6 +540,7 @@ impl Tools {
             known,
             holder: OnlyGateway::EXISTS.then_some(holder),
             unread: None,
+            through: BTreeMap::new(),
             stop: AtomicBool::new(false),
         }
     }
@@ -690,7 +693,13 @@ impl Tools {
                         .into()
                 }
             }),
-            None => Some("This Orchard was started without it.".into()),
+            None => Some(match self.through.get(id) {
+                Some(product) => format!(
+                    "Orchard started agents here through {product}. Now it starts them only by itself, \
+                     so nothing starts on this account any more."
+                ),
+                None => "This Orchard was started without it.".into(),
+            }),
             // It is part of this program, so there is nothing to ask.
             Some(Tool {
                 how: How::Script { .. },
@@ -759,7 +768,6 @@ impl Tools {
         let unknown = |why: String| Models {
             models: vec![],
             why: Some(why),
-            cut_by: None,
         };
         if let Some(why) = self.why_not(id) {
             return unknown(why);
@@ -773,11 +781,7 @@ impl Tools {
             _ => Some(tool.named()),
         };
         match recorded.or_else(|| tool.models(counts)) {
-            Some(models) => Models {
-                models,
-                why: None,
-                cut_by: None,
-            },
+            Some(models) => Models { models, why: None },
             None => unknown(format!("{} does not say which models it has.", tool.name)),
         }
     }
@@ -976,12 +980,12 @@ impl Tools {
         Some(&self.find(id)?.by_use.as_ref()?.token)
     }
 
-    /// Whether Orchard starts the tool of this account itself. Not so for a plugin's.
+    /// Whether this Orchard has a tool for this account.
     pub fn knows(&self, id: &str) -> bool {
         self.find(id).is_some()
     }
 
-    /// The command with which the owner signs in to the tool of this account. Not for a plugin's.
+    /// The command with which the owner signs in to the tool of this account.
     pub fn sign_in(&self, id: &str) -> Option<&'static str> {
         match &self.find(id)?.how {
             How::Installed(adapter) => adapter.kind().sign_in(),
@@ -1085,11 +1089,17 @@ impl Tools {
                 until: limit.until.clone(),
                 guessed: limit.guessed,
             }),
-            cannot: cannot(kind, tool.map(|tool| &tool.how)),
-            plugin: None,
-            confirmed_at: None,
-            risk: None,
-            lost: None,
+            cannot: if account.plugin.is_some() {
+                // Its kind says who paid. A run waiting for the owner has no tool to tell.
+                let why = "Orchard cannot send words to an agent that a plugin started.";
+                Cannot {
+                    steer: Some(why.into()),
+                    interrupt: Some(why.into()),
+                }
+            } else {
+                cannot(kind, tool.map(|tool| &tool.how))
+            },
+            plugin: account.plugin.clone(),
             // Orchard looks for a program and at its own folder only when it starts.
             needs_restart: tool
                 .is_some_and(|tool| matches!(tool.how, How::Missing { .. } | How::Refused(_)))
@@ -2550,8 +2560,6 @@ mod tests {
             program: PathBuf::new(),
             packs: vec![],
             bundles: vec![],
-            runners: vec![],
-            room_proxy: None,
             own_pack: PathBuf::new(),
             run_checks: PathBuf::new(),
             own_kinds: PathBuf::new(),
@@ -2569,7 +2577,6 @@ mod tests {
             key,
             feed: feed.clone(),
             tools: RoomTools::none(),
-            room_tools: RoomTools::none(),
         };
         assert!(parts.outside.set(outside).is_ok());
         (orchard, tool, feed, dir)

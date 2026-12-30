@@ -200,7 +200,7 @@ const CASES: Record<string, Case> = {
   "accept, when it turns out that somebody wrote to the agent": {
     at: "tasks/t-late", before: (o) => {
       passing(o);
-      o.mock.phase("t-late-build")[0].result!.steered = { word: "not_yet", products: ["Omnigent"], plugins: ["omnigent"] };
+      o.mock.phase("t-late-build")[0].result!.steered = { word: "unknown", products: ["Omnigent"], plugins: ["omnigent"] };
     }, button: /^Accept/,
     change: (o) => (o.mock.phase("t-late-build")[0].result!.steered = { word: "yes", products: ["Omnigent"], plugins: ["omnigent"] }),
     says: /whether somebody also wrote to this agent/, sends: { decision: "accept" },

@@ -16,7 +16,6 @@ import { LeftOn } from "./Left.tsx";
 import { Limit, Unspent } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { Paid, PaidBy } from "./Paid.tsx";
-import { type StartsWho, Through } from "./Plugins.tsx";
 import { hasLimits } from "./whatIsLeft.ts";
 
 /** Who works, how, and who pays, inside a sentence. `of` is what it is asked for. */
@@ -71,16 +70,14 @@ function useIfNew(account: Account | undefined, asks: Asks | undefined, goesOn: 
 }
 
 /** What the owner has to know about an agent before their tap starts it. Nothing of it is folded. */
-export function BeforeStart({ account, who, alone = false }: {
+export function BeforeStart({ account, alone = false }: {
   account: Account;
-  who: StartsWho;
   /** It starts while nobody looks on, so it needs a budget. */
   alone?: boolean;
 }) {
   return (
     <>
       <RunsAs account={account} />
-      <Through account={account} who={who} />
       <Limit account={account} />
       <Kept account={account} />
       {alone && <Unspent account={account} />}
@@ -180,7 +177,7 @@ export function AgentLine({ does, accounts, of, whyNot, phase, alone = false }: 
       {account && takes && goesOn && !isSameAgent(goesOn, account.id, takes.asks) && <p className="note">With this choice a new agent takes over from the saved work.</p>}
       {keep && <Tick checked={keep.yes} onTick={keep.set}><span className="text-sm text-muted-foreground">Use for all new tasks in this project</span></Tick>}
       {account && alone && takes?.asks?.model !== undefined && <MayGo name={account.name} />}
-      {account && <BeforeStart account={account} who="worker" alone={alone} />}
+      {account && <BeforeStart account={account} alone={alone} />}
       {/* Nobody knows yet whether it is ready, so asking can help. One that is signed out needs more than that. */}
       {account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
     </>

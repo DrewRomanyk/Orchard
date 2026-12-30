@@ -11,7 +11,6 @@ import { billChanged, chosenAccount, notReady, onClaudePlan, whoGets, type Terms
 import { COPYING } from "../screens/Folder.tsx";
 import { Limit } from "../screens/Limit.tsx";
 import { PaidBy } from "../screens/Paid.tsx";
-import { Through } from "../screens/Plugins.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, When } from "../ui/parts.tsx";
 import { href, usePlace } from "../ui/route.ts";
@@ -421,10 +420,9 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
 }
 
 /** All there is to know of who answers, behind the button that names them. `below` the field, `Tool` has said already as whom it runs. */
-export const Known = ({ account, who, below = false }: { account: Account; who: "Lead" | "thread"; below?: boolean }) => (
+export const Known = ({ account, below = false }: { account: Account; below?: boolean }) => (
   <>
     {!below && <><RunsAs account={account} /><p><a className="text-primary" href={href(["accounts"])}>About <Inert text={account.name} /></a></p></>}
-    <Through account={account} who={who} />
     <Limit account={account} />
     <Kept account={account} />
     <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />

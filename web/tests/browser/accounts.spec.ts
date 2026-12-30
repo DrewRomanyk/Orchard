@@ -1,6 +1,6 @@
-// Guards rights: an account that is paid by use starts only after a yes
+// Guards rights, tap: an account that is paid by use starts only after a yes, and a run that a plugin left is over only after one
 import type { Account, LeftOf } from "../../src/api/types.ts";
-import { audit, dock, expect, test, takes } from "./orchard.ts";
+import { audit, dock, expect, picker, test, takes } from "./orchard.ts";
 import { CANNOT } from "../../mock/fates.ts";
 
 const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
@@ -460,4 +460,59 @@ test("a limit says when it was read while Orchard is away and nobody knows how o
   orchard.mock.dropStreams();
   await expect(page.getByText("Orchard is not answering.")).toBeVisible();
   await expect(codex).toContainText(/Weekly 42% left.*Read at .*\d\d:\d\d\./);
+});
+
+test("a run that a plugin left behind says where to look, and is over only once the owner says so", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const left = (phaseId: string, what: string) => ({
+    phaseId, generation: 2, since: "2026-12-23T09:00:00Z", folder: `/Users/drew/.orchard/work/${phaseId}`,
+    account: "Codex <i>there</i>", ...(phaseId === "t-late-build" && { plugin: "/Users/drew/plugins/mine", notes: `/Users/drew/.orchard/private/plugin-notes/${phaseId}-2` }),
+    says: `Orchard started the agent of ${what} through T3 Code. It cannot ask any more whether that agent still works. First look in T3 Code.`,
+  });
+  mock.world.leftRuns.push(left("t-late-build", 'Build of "<b>Late</b>"'), left("lead-prj-orchard", "a Lead"));
+  await orchard.open("");
+  const needs = page.getByRole("region", { name: "Agents that may still work" });
+  await expect(needs).toContainText("2 agents of plugins may still work.");
+  await audit(page);
+  await needs.getByRole("link", { name: "Agents and plans" }).click();
+
+  const all = page.getByRole("region", { name: "Agents that may still work" });
+  const first = all.getByRole("article").filter({ hasText: "<b>Late</b>" });
+  await expect(first).toContainText("First look in T3 Code.");
+  await expect(first).toContainText("/Users/drew/.orchard/work/t-late-build");
+  await expect(first).toContainText("Codex <i>there</i>");
+  await expect(first).toContainText("/Users/drew/plugins/mine");
+  await expect(first).toContainText("/Users/drew/.orchard/private/plugin-notes/t-late-build-2");
+  await expect(all.getByRole("article").filter({ hasText: "a Lead" })).not.toContainText("notes");
+  await audit(page);
+  // Another run of the same phase is another agent, so the yes to the one before does not count for it.
+  mock.world.leftRuns[0]!.generation = 3;
+  await first.getByRole("button", { name: "I looked, and it does not work any more" }).click();
+  await expect(all.getByRole("article")).toHaveCount(2);
+  expect(mock.world.leftRuns).toHaveLength(2);
+  mock.changed();
+  await first.getByRole("button", { name: "I read what changed" }).click();
+  await first.getByRole("button", { name: "I looked, and it does not work any more" }).click();
+  await expect(all.getByRole("article")).toHaveCount(1);
+  expect(orchard.sent().at(-1)).toMatchObject({ body: { generation: 3 } });
+  await expect(page.getByRole("heading", { name: "Agents that may still work" })).toBeFocused();
+  await all.getByRole("button").click();
+  await expect(all).toHaveCount(0);
+  expect(mock.world.leftRuns).toEqual([]);
+});
+
+test("an account of a plugin says that nothing starts on it, and stands in no list to choose from", async ({ page, orchard }) => {
+  const why = "Orchard started agents here through T3 Code. Now it starts them only by itself, so nothing starts on this account any more.";
+  orchard.mock.world.accounts.push({
+    id: "plugin-t3-code", name: "Codex through t3-code", kind: "codex", cannot: CANNOT, available: false, why, budget: "no_limit", starts: "ask", billed: "unknown", pays: "", reach: "", plugin: "t3-code",
+  });
+  await orchard.open("accounts");
+  const gone = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex through t3-code" }) });
+  await expect(gone).toContainText(why);
+  await expect(gone.getByText("Who pays")).toHaveCount(0);
+  await expect(gone.getByRole("button", { name: /Ask/ })).toHaveCount(0);
+  await orchard.open("tasks/t-logs");
+  const open = await picker(page.getByRole("region", { name: "Start Build" }));
+  await expect(open.getByRole("button", { name: "Claude Code chooses the model" })).toBeVisible();
+  await expect(open).not.toContainText("through t3-code");
 });

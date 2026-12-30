@@ -15,24 +15,23 @@ import { AtLimit } from "./AtLimit.tsx";
 import { terms } from "./facts.ts";
 import { Keeps } from "./Keeps.tsx";
 import { AllLeft } from "./Left.tsx";
+import { LeftRuns } from "./LeftRuns.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { ModelsOf } from "./Models.tsx";
 import { atOnce, newStarts, ThatStarts } from "./Pause.tsx";
 import { hasBill, PaidBy, payRow, reachRow } from "./Paid.tsx";
-import { FullAccess, Lost, Plugins, RiskOf } from "./Plugins.tsx";
-import { TakeBack } from "./TakeBack.tsx";
 import { hasLimits } from "./whatIsLeft.ts";
 
 export function AccountsSection() {
   return (
     <div className="page max-w-none p-0">
       <p className="lede">Agents run with tools you already signed in to. Orchard never reads their passwords or keys.</p>
+      <LeftRuns />
       <Wait of={useAccounts()} what="accounts">
         {(accounts) => accounts.length
           ? <ul className="plain rows">{accounts.map((a) => <Row key={a.id} account={a} accounts={accounts} />)}</ul>
           : <p>No agent tool was found on this computer. Install one, sign in to it, then restart Orchard.</p>}
       </Wait>
-      <Plugins />
       <Usual />
       <More title="Details">{() => (
         <>
@@ -87,7 +86,7 @@ function Budget({ account, budget, allowing = NOTHING, children }: { account: Ac
     reach: "what it can reach", budget: "the budget",
     later: (_, now) => (now ? "what goes on later" : undefined),
     // None of these says anything about what it may spend. Only the owner changes how it starts.
-    starts: () => undefined, risk: () => undefined, signedIn: () => undefined, runsAs: () => undefined, plugin: () => undefined,
+    starts: () => undefined, signedIn: () => undefined, runsAs: () => undefined,
   });
   return (
     <Act change={change} shown={shown} onAct={(was) => void change.send<Account, SetBudget>(paths.account(was.id) + "/budget", {
@@ -126,13 +125,11 @@ function StartsItself({ account }: { account: Account }) {
 }
 
 function Row({ account, accounts }: { account: Account; accounts: Account[] }) {
-  // Only another yes of the owner helps then, further down.
-  const takenBack = account.plugin !== undefined && account.confirmedAt === undefined;
   // Those of the owner's choices that start something here. A backup that waits for a tap starts nothing by itself.
   const backs = accounts.filter(({ atLimit }) => atLimit?.holds && atLimit.step === "backup" && atLimit.accountId === account.id
     && atLimit.backups.some(({ accountId, taps }) => accountId === account.id && !taps));
   // Who gets a bill, and where the account leads, stands in front of the yes to it.
-  const bill = [payRow(account), ...reachRow(account)], shows = hasBill(account) || (account.billed === "unknown" && account.budget === "not_set");
+  const bill = [payRow(account), reachRow(account)], shows = hasBill(account) || (account.billed === "unknown" && account.budget === "not_set");
   return (
     <li>
       <div className="flex flex-wrap items-baseline gap-x-2">
@@ -142,7 +139,7 @@ function Row({ account, accounts }: { account: Account; accounts: Account[] }) {
       <Limit account={account} />
       {!account.available && !account.limit && <p className="note">{!account.asking && "Not available. "}<Inert text={account.why ?? ""} /></p>}
       <Kept account={account} />
-      <AskAgain account={account} useful={!account.needsRestart && !takenBack && (account.kept !== undefined || (!account.available && !account.limit))} />
+      <AskAgain account={account} useful={!account.needsRestart && account.plugin === undefined && (account.kept !== undefined || (!account.available && !account.limit))} />
       {/* One that is gone has nothing to say, but earlier work still names it. */}
       {account.pays !== "" && (
         <>
@@ -166,9 +163,6 @@ function Row({ account, accounts }: { account: Account; accounts: Account[] }) {
           )}</More>
         </>
       )}
-      {account.plugin !== undefined && <FullAccess reach={account.reach} />}
-      <Lost account={account} />
-      <RiskOf account={account} />
       {(account.available || account.limit) && account.kind !== "stand_in" && <ModelsOf account={account} />}
       {account.pays !== "" && account.budget === "not_set" && (
         <>
@@ -185,7 +179,6 @@ function Row({ account, accounts }: { account: Account; accounts: Account[] }) {
         <AtLimit account={account} accounts={accounts} />
         <Keeps account={account} />
       </div>
-      {account.confirmedAt !== undefined && <TakeBack yes={{ of: "account", id: account.id, name: account.name, at: account.confirmedAt }} />}
     </li>
   );
 }

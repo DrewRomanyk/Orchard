@@ -126,7 +126,9 @@ function useSaid(accounts: Account[]) {
   };
 }
 
-function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, keeps = false, before, others = [], children, field, saves }: Picking & { onEffort: (next: Agent, effort: true) => void; saves: string | undefined; field: React.RefObject<HTMLInputElement | null> }) {
+function Inside({ accounts: known, chosen, onPick, onEffort, whyNot, alone = false, keeps = false, before, others = [], children, field, saves }: Picking & { onEffort: (next: Agent, effort: true) => void; saves: string | undefined; field: React.RefObject<HTMLInputElement | null> }) {
+  // Nothing ever starts again on one of a plugin, so it is named only where it was chosen before.
+  const accounts = known.filter(({ id, plugin }) => plugin === undefined || id === chosen?.accountId);
   const favorites = useRead(paths.read.favorites).value;
   const said = useSaid(accounts);
   const arrived = useArrived(accounts, accounts.map((one) => said.list(one)));
@@ -232,7 +234,7 @@ function useLate(waits: boolean): boolean {
 }
 
 /** A name that is in no list: only where the owner looks on, or where nobody knows them all. */
-const canWrite = (alone: boolean, offered: Models | undefined) => !alone || !offered?.models.length || offered.cutBy !== undefined;
+const canWrite = (alone: boolean, offered: Models | undefined) => !alone || !offered?.models.length;
 
 function earlierRow({ asks }: Agent, account: Account, offered: Models | undefined): Omit<Row, "id"> {
   const one = asks?.model === undefined ? defaultOf(offered?.models) : listed(asks.model, offered?.models);
@@ -303,7 +305,6 @@ function Of({ account, why, list, share, asking, children }: { account: Account;
       {why !== undefined && <p className="px-2 text-sm text-muted-foreground"><Inert text={why} /></p>}
       <div className="px-2"><AskAgain account={account} useful={!account.needsRestart && (Boolean(account.asking) || account.kept !== undefined || (!account.available && !account.limit))} /></div>
       {note !== undefined && <p className="px-2 pt-0.5 text-sm text-muted-foreground"><Inert text={note} />{refusal && <> <button type="button" className="link touch:min-h-touch" onClick={() => void host.again(paths.read.models(account.id))}>Ask again</button></>}</p>}
-      {value?.cutBy !== undefined && <p className="px-2 pt-0.5 text-sm text-muted-foreground"><Inert text={value.cutBy} /> does not list all models. Search for the name of another one.</p>}
       {asking}
       <ul className="list-none">{children}</ul>
     </section>
