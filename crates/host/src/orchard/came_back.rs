@@ -3,16 +3,20 @@
 
 use std::collections::BTreeSet;
 
-use orchard_store::{LetAct, RestsAt, Would};
+use orchard_core::artifact::Who;
+use orchard_store::{self as store, ArtifactView, LetAct, RestsAt, Would};
 
 use super::{
     Orchard, Reply, SPACE,
-    owner::{did, tap},
+    owner::{did, outdated, tap},
+    runs::now,
 };
 use crate::types::*;
 
 const OPENS: &str = "Open the pull request of this work";
 const GOES_ON: &str = "Go on with the pull request that was cut short";
+/// Before the ID of an artifact, in place of the ID of a question.
+const UNREAD: &str = "unread ";
 
 fn would((id, would): (String, Would)) -> RuleWould {
     let nothing_else = |title: &str| RuleWould {
@@ -51,22 +55,62 @@ impl Orchard {
     pub(super) async fn rules_rest(&self, at: RestsAt<'_>) -> Reply<Vec<RulesRest>> {
         let all = self.store.resting_rules(SPACE, at).await?;
         let mut named = BTreeSet::new();
-        let asks = all.into_iter().filter(|one| {
+        let mut asks = vec![];
+        for one in all {
             let mut is_new = false;
             for (id, _) in one.then.iter().filter(|_| !one.paused) {
                 is_new |= named.insert(id.clone());
             }
-            is_new
-        });
-        Ok(asks
-            .map(|one| RulesRest {
+            if !is_new {
+                continue;
+            }
+            let mut then: Vec<_> = one.then.into_iter().map(would).collect();
+            then.extend(self.unread(&one.task).await?);
+            asks.push(RulesRest {
                 task_id: one.task,
                 title: one.title,
                 since: one.since,
                 because: one.because.says().into(),
-                then: one.then.into_iter().map(would).collect(),
-            })
-            .collect())
+                then,
+            });
+        }
+        Ok(asks)
+    }
+
+    /// The artifacts of this task at which a rule may act by itself and has not asked, because nobody knows how they are
+    /// now. The first look that can read them again would let it act.
+    async fn unread(&self, task: &str) -> Reply<Vec<RuleWould>> {
+        let mut there = self.store.artifacts(SPACE).await?;
+        there.retain(|one| one.is_unread() && one.links.iter().any(|link| link.task == task));
+        if there.is_empty() {
+            return Ok(vec![]);
+        }
+        let all = self.all_kinds().await?;
+        let mut unread = vec![];
+        for one in there {
+            let Some(known) = all.named(&one.kind).filter(|known| known.may_run()) else {
+                continue;
+            };
+            let of_kind = known.of_kind(&one);
+            let here = self.store.rules_here(SPACE, &one.id, &of_kind, now());
+            let acts = |here: &store::RuleHere| {
+                here.task == task && here.rule.choice.who == Who::ByItself && !here.asked_owner
+            };
+            if here.await?.iter().any(acts) {
+                unread.push(RuleWould {
+                    id: format!("{UNREAD}{}", one.id),
+                    title: "What your rules allow".into(),
+                    changes: Some(
+                        "Orchard does not know how it is now. Your rules act there as soon as it can read it."
+                            .into(),
+                    ),
+                    artifact_id: Some(one.id),
+                    on: Some(one.title),
+                    still_asks: None,
+                });
+            }
+        }
+        Ok(unread)
     }
 
     /// The question comes with the tap that brought it back, and not with the next look.
@@ -79,20 +123,21 @@ impl Orchard {
     }
 
     async fn rules_soon_for(&self, task: &str) -> Reply<()> {
-        for (artifact, _) in self.artifacts_of(&[task]).await? {
+        for (artifact, ..) in self.artifacts_of(&[task]).await? {
             self.rules_soon(&artifact);
         }
         Ok(())
     }
 
-    /// Each with the number of its reading.
-    async fn artifacts_of(&self, tasks: &[&str]) -> Reply<Vec<(String, i64)>> {
+    /// Each with the number of its reading and whether nobody knows how it is now.
+    async fn artifacts_of(&self, tasks: &[&str]) -> Reply<Vec<(String, i64, bool)>> {
         let all = self.store.artifacts(SPACE).await?.into_iter();
         let theirs = all.filter(|one| {
             let mut links = one.links.iter();
             links.any(|link| tasks.contains(&&*link.task))
         });
-        Ok(theirs.map(|one| (one.id, one.reading)).collect())
+        let read = |one: ArtifactView| (one.id.clone(), one.reading, one.is_unread());
+        Ok(theirs.map(read).collect())
     }
 
     pub(super) async fn let_act(
@@ -105,22 +150,31 @@ impl Orchard {
         // Before the turn, because the programs of kinds take their time.
         let tasks: Vec<_> = shown.tasks.iter().map(|one| &*one.task_id).collect();
         let read = self.artifacts_of(&tasks).await?;
-        for (artifact, _) in &read {
+        for (artifact, ..) in &read {
             self.only_ask(artifact).await;
         }
         let looked_at = self.only_ask_to_open(&tasks).await?;
         // Whatever else says what rules may do comes before this or after it.
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &shown.request_id);
-        let shown: Vec<_> = (shown.tasks.into_iter())
-            .map(|one| LetAct {
+        let mut let_act = vec![];
+        for one in shown.tasks {
+            let (unread, then): (BTreeSet<_>, _) =
+                (one.then.into_iter()).partition(|id| id.starts_with(UNREAD));
+            let now = self.unread(&one.task_id).await?;
+            let now: BTreeSet<_> = now.into_iter().map(|one| one.id).collect();
+            if now != unread && !self.store.was_made(tap).await? {
+                return Err(outdated("What your rules would do has changed since."));
+            }
+            let_act.push(LetAct {
                 task: one.task_id,
                 since: one.since,
-                then: one.then.into_iter().collect(),
+                then,
                 looked_at: looked_at.clone(),
                 read: read.clone(),
-            })
-            .collect();
+            });
+        }
+        let shown = let_act;
         did(self.store.let_rules_act(tap, at, &shown).await?)?;
         self.changed();
         self.create_soon();

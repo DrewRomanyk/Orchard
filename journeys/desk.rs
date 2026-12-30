@@ -553,7 +553,9 @@ impl Desk {
             since: rest.since,
             then: rest.then.into_iter().map(|(id, _)| id).collect(),
             looked_at: vec![],
-            read: all.map(|one| (one.id, one.reading)).collect(),
+            read: all
+                .map(|one| (one.id.clone(), one.reading, one.is_unread()))
+                .collect(),
         })
     }
 

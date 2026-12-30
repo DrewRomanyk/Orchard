@@ -640,7 +640,7 @@ async fn what_stops(
 }
 
 /// The one with which a right would go on now if the task had not come back: it was cut short, or a try of it is under
-/// way since before that and stops before anything leaves.
+/// way since before that and stops before anything leaves. Once Orchard asks for the pull request nothing holds it back.
 pub(crate) async fn rests(
     tx: &mut SqliteConnection,
     space: &str,
@@ -649,7 +649,7 @@ pub(crate) async fn rests(
     let one: Option<(String, String, i64, String)> = sqlx::query_as(
         "SELECT id, result, allowed_by, coalesce(wish,'') FROM sendings
         WHERE space=? AND task=? AND later IS NULL AND allowed_by IS NOT NULL AND rule_ended=0
-            AND (state='sending' OR state='half' AND let_be=0 AND tries-stopped<=1)",
+            AND (state='sending' AND asked=0 OR state='half' AND let_be=0 AND tries-stopped<=1)",
     )
     .bind(space)
     .bind(task)

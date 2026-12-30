@@ -1229,6 +1229,39 @@ async fn to_let_rules_act_is_late_once_something_new_was_read() -> Result<()> {
     Ok(())
 }
 
+/// Nobody knows any more what a rule would do there once it can be read again, so the list on the page is late. The same
+/// holds for one that was never read.
+#[tokio::test]
+async fn to_let_rules_act_is_late_once_something_cannot_be_read() -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    let store = &desk.store;
+    post.let_act(Who::ByItself).await?;
+    let other = link(store, "home", outside::letter("two", task))
+        .await?
+        .artifact;
+    see(store, "home", &other, 1, &Letter::default()).await?;
+    desk.drop(task).await?;
+    desk.take_up(task).await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    assert_eq!(post.by_rule(None, 2).await?, rests);
+    let at = RestsAt::Task(task);
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    let is = async |how: &str| {
+        let sql = format!("UPDATE artifacts SET {how} WHERE id=?");
+        sqlx::query(&sql).bind(&other).execute(&desk.raw).await
+    };
+    for change in ["why='Nobody answers.', why_since=3", "read_at=NULL"] {
+        let before = desk.as_shown(rest.clone()).await?;
+        is(change).await?;
+        let late = store.let_rules_act(tap(), at, &[before]).await?;
+        assert_eq!(late, Tapped::Refused(Refusal::Outdated), "{change}");
+        is("why=NULL, why_since=NULL, read_at=1").await?;
+    }
+    desk.lets_rules_act(task).await?;
+    Ok(())
+}
+
 /// The draft stays, but no rule would send it any more, so nothing is left to let act.
 #[tokio::test]
 async fn a_draft_waits_for_no_rule_that_is_over() -> Result<()> {

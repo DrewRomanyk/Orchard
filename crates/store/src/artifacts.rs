@@ -152,6 +152,13 @@ pub struct ArtifactView {
     pub links: Vec<LinkView>,
 }
 
+impl ArtifactView {
+    /// Nobody knows how it is now: it was never read, or its place does not answer. One that is gone is known to be.
+    pub fn is_unread(&self) -> bool {
+        !self.gone && (self.why.is_some() || self.read_at.is_none())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EntryView {
     pub id: String,

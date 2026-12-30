@@ -90,9 +90,11 @@ pub struct LetAct {
     /// Not from the screen: what the Host just looked at, so if it is still due, it opens nothing. Another one would,
     /// and nobody saw it.
     pub looked_at: Vec<ToCreate>,
-    /// The number of the reading of each artifact, from before the Host looked what rules would do there. A newer one
-    /// can let another rule act, and nobody saw that either.
-    pub read: Vec<(String, i64)>,
+    /// The number of the reading of each artifact and [`ArtifactView::is_unread`], from before the Host looked what rules
+    /// would do there. Another one can let another rule act, and nobody saw that either.
+    ///
+    /// [`ArtifactView::is_unread`]: crate::ArtifactView::is_unread
+    pub read: Vec<(String, i64, bool)>,
 }
 
 /// From now on rules rest for this task.
@@ -288,8 +290,8 @@ impl Store {
             if missed.is_some_and(|due| !one.looked_at.contains(&due)) {
                 return Ok(Refusal::Outdated.into());
             }
-            let there: Vec<(String, i64)> = sqlx::query_as(
-                "SELECT DISTINCT a.id, a.reading FROM artifact_links l JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
+            let there: Vec<(String, i64, bool)> = sqlx::query_as(
+                "SELECT DISTINCT a.id, a.reading, a.gone=0 AND (a.why IS NOT NULL OR a.read_at IS NULL) FROM artifact_links l JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
                 WHERE l.space=? AND l.task=? AND l.ended IS NULL",
             )
             .bind(space)

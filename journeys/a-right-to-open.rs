@@ -629,6 +629,45 @@ async fn what_an_agent_asked_for_waits_for_the_owner_after_their_rules_act_again
     Ok(())
 }
 
+/// What was left with the owner was the wish of that run. Another one hands in the same files, and the right counts for
+/// them as for any others, whatever was decided in between.
+#[tokio::test]
+async fn what_was_left_with_the_owner_holds_back_no_later_run() -> Result<()> {
+    for decided_anew in 0..=DECIDED_ANEW.len() {
+        println!("{decided_anew}");
+        let office = Office::open(Who::ByItself).await?;
+        let (desk, store) = (&office.desk, &office.desk.store);
+        let kind = (store.create_rule("home", &desk.project).await?.unwrap()).kind;
+        done((store.agree_to_kind(tap(), &kind, "files", &BTreeMap::new())).await?);
+        if decided_anew == 2 {
+            // This one ends what the first one began.
+            let first = sqlx::query(DECIDED_ANEW[0]).bind(&kind);
+            first.execute(&desk.raw).await?;
+        }
+        let task = office.accepted("A").await?;
+        desk.drop(&task).await?;
+        desk.take_up(&task).await?;
+        let wish = office.asks(&office.lead, &task, "It is done.").await?;
+        let asks = (HOW, CameBack::TakenUp.says());
+        let of = office.due(&task).await?.expect("a question");
+        let waits = store.wait_for_owner("home", &of, Some(&wish.id), asks, 5);
+        assert!(waits.await?);
+        if decided_anew == 0 {
+            desk.lets_rules_act(&task).await?;
+        }
+        desk.take_back(&task).await?;
+        desk.accept_all(&task).await?;
+        if let Some(way) = decided_anew.checked_sub(1) {
+            let way = sqlx::query(DECIDED_ANEW[way]).bind(&kind);
+            assert_eq!(way.execute(&desk.raw).await?.rows_affected(), 1);
+        }
+        let of = office.due(&task).await?.expect("the right counts for it");
+        let rests = (decided_anew > 0).then_some(CameBack::TakenUp);
+        assert_eq!((&of.wish, of.came_back), (&None, rests));
+    }
+    Ok(())
+}
+
 /// With the right goes what it asked. What an agent asked for stays, and only for its own reason.
 #[tokio::test]
 async fn the_question_goes_with_the_right() -> Result<()> {

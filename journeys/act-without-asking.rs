@@ -833,6 +833,61 @@ fn to_let_rules_act_counts_only_for_what_they_would_do_now() {
     desk.host.stop();
 }
 
+/// A switch that nobody can read now can be passed already. The rule would act there as soon as it can be read, so the
+/// list names it beside what is sure. Without it the tap would do more than the page said.
+#[test]
+fn what_nobody_can_read_now_is_on_the_list_of_what_rules_do() {
+    let outside = Outside::new();
+    outside.switch("old-menu", 10, "running");
+    outside.switch("my-menu", 10, "running");
+    let desk = Desk::open(outside, Orchard::start);
+    let host = &desk.host;
+    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    let older = link(host, &desk.outside, "old-menu", &desk.task);
+    let mine = link(host, &desk.outside, "my-menu", &desk.task);
+    desk.let_act("by_itself", if_passed(50));
+    desk.let_act("owner", json!({"artifactId": mine["id"]}));
+    desk.comes_back(&desk.task);
+    std::fs::write(desk.outside.file("my-menu"), "{").unwrap();
+    assert!(look(host, &mine)["why"].is_string());
+    let mut switch = desk.outside.says("old-menu");
+    switch["test"] = json!({"about": look(host, &older)["version"], "says": "passed"});
+    let file = desk.outside.file("old-menu");
+    std::fs::write(&file, "{").unwrap();
+    assert!(look(host, &older)["why"].is_string());
+    assert_eq!(
+        host.task(&desk.task).get("rulesRest"),
+        None,
+        "nothing is sure"
+    );
+
+    desk.passes(&artifact);
+    let rests = until("asked", || host.task(&desk.task).get("rulesRest").cloned());
+    let both = ["new-menu", "old-menu"];
+    assert_eq!(named(&rests), both, "at the third one only the owner acts");
+    let asked = desk.outside.file("new-menu");
+    let there = std::fs::read(&asked).unwrap();
+    std::fs::write(&asked, "{").unwrap();
+    assert!(look(host, &artifact)["why"].is_string());
+    let names = host.task(&desk.task)["rulesRest"].clone();
+    assert_eq!(named(&names), both, "its question says it already");
+    std::fs::write(&asked, there).unwrap();
+    look(host, &artifact);
+    let says = text(&rests["then"][1]["changes"]);
+    assert!(says.contains("does not know how it is now"), "{rests}");
+    let path = format!("/api/tasks/{}/let-rules-act", desk.task);
+    let mut only_one = lets(&rests);
+    only_one["tasks"][0]["then"].as_array_mut().unwrap().pop();
+    assert_eq!(host.refused(&path, &only_one).0, 409);
+    assert_eq!(desk.acts(), 0, "nobody tapped");
+    host.tap(&path, &lets(&rests));
+    until("acted", || (desk.percents()[0] == 50).then_some(()));
+    std::fs::write(&file, switch.to_string()).unwrap();
+    look(host, &older);
+    until("acted there", || (desk.percents()[1] == 50).then_some(()));
+    desk.host.stop();
+}
+
 impl Desk {
     fn pauses(&self) {
         let path = format!("/api/projects/{}/pause", self.project);

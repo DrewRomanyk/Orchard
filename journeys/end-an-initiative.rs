@@ -1863,6 +1863,10 @@ async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result
     assert_eq!(rest.then, goes_on);
     desk.lets_rules_act(&of.task).await?;
     assert_eq!(store.may_ask("home", this).await?, Ok(()));
+    desk.drop(&of.task).await?;
+    desk.take_up(&of.task).await?;
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    assert_eq!(rest.then, [], "it is asked for already, so no tap lets it");
     store.stopped_sending().await?;
     let shown = (&*sent.id, sent.tries);
     desk.drop(&of.task).await?;

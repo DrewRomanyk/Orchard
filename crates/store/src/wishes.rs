@@ -220,7 +220,7 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
         }
     };
     let own: Option<String> =
-        sqlx::query_scalar("SELECT files FROM results WHERE space=? AND phase=? AND generation=?")
+        sqlx::query_scalar("SELECT id FROM results WHERE space=? AND phase=? AND generation=?")
             .bind(space)
             .bind(row.try_get::<&str, _>("phase")?)
             .bind(row.try_get::<i64, _>("generation")?)
@@ -248,26 +248,30 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
     })
 }
 
-/// Why these files wait for the owner, if something spoke against sending them by a right before. That
+/// Why the files of this result wait for the owner, if something spoke against sending them by a right before. That
 /// stays so for the same files, whoever hands them in and whoever asks for them. But that the task came back is only the
-/// question of the wish `own`: once another run handed the same in, nobody asks it any more, and the next look has to.
+/// question of the wish `own`, and what is [`LEFT`] is only left for the run whose agent asked. Once another run handed the
+/// same in, nobody asks either any more, and the next look has to.
 async fn kept_for_owner(
     tx: &mut SqliteConnection,
     space: &str,
-    (task, files): (&str, &str),
+    (task, result): (&str, &str),
     own: Option<&str>,
 ) -> Result<Option<String>> {
     sqlx::query_scalar(
         "SELECT w.problem FROM create_wishes w JOIN results o
             ON o.space=w.space AND o.phase=w.phase AND o.generation=w.generation
-        WHERE w.space=? AND w.task=? AND o.files=? AND w.problem<>''
-            AND (w.id=? OR w.problem NOT IN (SELECT value FROM json_each(?))) ORDER BY w.turn DESC LIMIT 1",
+        JOIN results mine ON mine.space=o.space AND mine.files=o.files
+        WHERE w.space=? AND w.task=? AND mine.id=? AND w.problem<>''
+            AND (w.id=? OR w.problem NOT IN (SELECT value FROM json_each(?)))
+            AND (w.problem<>? OR o.id=mine.id) ORDER BY w.turn DESC LIMIT 1",
     )
     .bind(space)
     .bind(task)
-    .bind(files)
+    .bind(result)
     .bind(own)
     .bind(json(&CameBack::ALL.map(CameBack::says)))
+    .bind(LEFT)
     .fetch_optional(tx)
     .await
 }
@@ -503,11 +507,11 @@ async fn due(tx: &mut SqliteConnection, space: &str, task: Option<&str>) -> Resu
     .await?;
     let mut all = Vec::new();
     for row in &rows {
-        let (task, files) = (row.try_get("task")?, row.try_get("files")?);
+        let (task, result) = (row.try_get("task")?, row.try_get("result")?);
         let there = wish(tx, space, task).await?;
         let there = there.filter(|one| one.state == WishState::Asks);
         let own = there.as_ref().map(|one| &*one.id);
-        if kept_for_owner(tx, space, (task, files), own)
+        if kept_for_owner(tx, space, (task, result), own)
             .await?
             .is_none()
             && let Some(mut one) = may(row, there.as_ref())?

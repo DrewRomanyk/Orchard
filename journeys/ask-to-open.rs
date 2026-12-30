@@ -899,16 +899,22 @@ fn a_tap_after_a_right_opened_it_hears_that() {
     assert_eq!(desk.asked("create").len(), 1);
 }
 
-/// The page says so only as long as it is true: not while the kind that opens it is hidden, and again after that.
+/// The page says so only as long as it is true: not while the kind that opens it is hidden, and again after that. What an
+/// agent asked for stays with the owner instead, and only their yes to it opens it.
 #[test]
 fn work_that_came_back_asks_to_be_opened_only_while_somebody_can_open_it() {
-    for taps_while_hidden in [false, true] {
-        opens_only_while_somebody_can(taps_while_hidden);
+    for agent_asked in [false, true] {
+        for taps_while_hidden in [false, true] {
+            opens_only_while_somebody_can(agent_asked, taps_while_hidden);
+        }
     }
 }
 
-fn opens_only_while_somebody_can(taps_while_hidden: bool) {
+fn opens_only_while_somebody_can(agent_asked: bool, taps_while_hidden: bool) {
     let (desk, orchard, project) = begun(None);
+    if !agent_asked {
+        works(&desk, "", None);
+    }
     allow(&orchard, &project, ("by_itself", true, false));
     let task = orchard.add_task(&project, "Alarms");
     let phases = orchard.task(&task)["phases"].as_array().unwrap().clone();
@@ -937,6 +943,8 @@ fn opens_only_while_somebody_can(taps_while_hidden: bool) {
     let before = asks();
     let title = &before["then"][0]["title"];
     assert_eq!(title, "Open the pull request of this work");
+    let still_asks = before["then"][0]["stillAsks"] == true;
+    assert_eq!(still_asks, agent_asked, "{before}");
 
     let tap = |rests: &Value| json!({"tasks": [{"taskId": task, "since": rests["since"], "then": [rests["then"][0]["id"]]}]});
     let let_act = format!("{path}/let-rules-act");
@@ -951,9 +959,24 @@ fn opens_only_while_somebody_can(taps_while_hidden: bool) {
         differs(&orchard, json!({}), json!({}));
     } else {
         differs(&orchard, json!({}), json!({}));
-        let rests = asks();
-        assert_eq!(desk.branches(), 0, "nobody tapped");
-        orchard.tap(&let_act, &tap(&rests));
+        if !agent_asked {
+            let rests = asks();
+            assert_eq!(desk.branches(), 0, "nobody tapped");
+            orchard.tap(&let_act, &tap(&rests));
+        }
+    }
+    if agent_asked {
+        let shown = orchard.task(&task);
+        assert_eq!(shown.get("rulesRest"), None, "no rule would open it");
+        assert_eq!(shown["wish"]["state"], "asks", "{shown}");
+        let why = text(&shown["wish"]["problem"]);
+        assert!(why.contains("it waits for you"), "{why}");
+        nothing_left(&desk);
+        let open = pull_request(&task);
+        let would = orchard.get(&open);
+        let mut send = send_all(&would);
+        send["wish"] = would["wish"]["id"].clone();
+        orchard.tap(&open, &send);
     }
     desk.is_there_once(&orchard, &task);
     orchard.stop();
