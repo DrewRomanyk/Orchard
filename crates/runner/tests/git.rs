@@ -4435,3 +4435,27 @@ fn of_two_that_make_the_same_folder_one_gets_it() {
         assert_eq!(made.iter().filter(|made| **made).count(), 1);
     }
 }
+
+#[test]
+fn a_copy_keeps_history_that_the_owner_cannot_read_in_full() {
+    for what in ["HEAD^:a.txt", "HEAD~1^{tree}"] {
+        let desk = Desk::new();
+        git(&desk.owner, &["rm", "-q", "a.txt"]);
+        git(&desk.owner, &["commit", "-qm", "Remove a file"]);
+        desk.project.fetch_base(&desk.owner, "main").unwrap();
+        let id = git(&desk.owner, &["rev-parse", what]);
+        let id = id.trim();
+        let object = desk
+            .owner
+            .join(".git/objects")
+            .join(&id[..2])
+            .join(&id[2..]);
+        let away = desk.root().join("missing");
+        let can_go = || desk.project.is_all_in(&*desk.owner);
+        assert!(can_go().unwrap());
+        fs::rename(&object, &away).unwrap();
+        assert!(!matches!(can_go(), Ok(true)), "missing {what}");
+        fs::rename(away, object).unwrap();
+        assert!(can_go().unwrap());
+    }
+}

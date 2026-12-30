@@ -1748,3 +1748,38 @@ fn a_new_orchard_finishes_what_a_crash_left_and_follows_no_link() {
     assert!(whole(&outside) && theirs.exists());
     world.stop();
 }
+
+#[test]
+fn a_thread_copy_keeps_the_last_readable_bytes_of_an_older_file() {
+    let mut world = World::new(PLENTY);
+    world.place.script("thread", ANSWERS);
+    let place = &world.place;
+    place.git(&["commit", "-qm", "Keep the staged file"]);
+    let blob = place.git(&["rev-parse", "HEAD:staged.md"]);
+    place.git(&["rm", "-q", "staged.md"]);
+    place.git(&["commit", "-qm", "Remove it"]);
+    read_a_folder(&world);
+    world.stop();
+    let copies = world.data("private/folders");
+    let [copy] = <[_; 1]>::try_from(all(&copies)).unwrap();
+    let read = || git(&copy, &["cat-file", "blob", &blob]);
+    let object = world
+        .place
+        .repo()
+        .join(".git/objects")
+        .join(&blob[..2])
+        .join(&blob[2..]);
+    let away = world.place.path("missing");
+    fs::rename(&object, &away).unwrap();
+    assert_eq!(read(), "Staged");
+    let limits = at_once();
+    world.start(&[("ORCHARD_LIMITS", &limits)]);
+    cleaned();
+    world.stop();
+    assert!(copy.exists(), "the only copy of the file was removed");
+    assert_eq!(read(), "Staged");
+    fs::rename(away, object).unwrap();
+    assert_eq!(world.place.git(&["show", "HEAD^:staged.md"]), "Staged");
+    world.start(&[("ORCHARD_LIMITS", &limits)]);
+    until("the copy can be made again", || all(&copies).is_empty());
+}
