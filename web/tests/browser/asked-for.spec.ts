@@ -157,6 +157,24 @@ test("the owner stops one that a rule is just sending", async ({ page, orchard }
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/wish/decline", body: { wish: "wish-9" } });
 });
 
+test("reconnecting the same branch leaves pull requests to the owner", async ({ page, orchard }) => {
+  accepted(orchard);
+  await orchard.open("projects/prj-orchard/settings/connections");
+  await unfold(page);
+  const github = page.getByRole("region", { name: "On GitHub" });
+  const choice = github.getByRole("group", { name: "Who may open one without your tap" }).first();
+  await choice.getByRole("radio", { name: "Orchard, for every task" }).check();
+  await choice.getByRole("button", { name: "Allow this" }).click();
+  await expect(choice).toContainText("You said so");
+  await expect(github).toContainText("allow automatic pull requests again after reconnecting");
+  await github.getByRole("button", { name: "Stop reading it" }).click();
+  await github.getByLabel("Repository on GitHub").fill("tide/timer");
+  await github.getByLabel("Branch you merge into").fill("next");
+  await github.getByRole("button", { name: "Read this branch" }).click();
+  await expect(choice.getByRole("radio", { name: "Only you" })).toBeChecked();
+  await expect(choice).not.toContainText("You said so");
+});
+
 test("the owner allows it in a sentence that says all of it, and takes it back", async ({ page, orchard }) => {
   const { mock } = orchard;
   accepted(orchard);

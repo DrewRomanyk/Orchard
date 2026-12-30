@@ -596,6 +596,51 @@ fn what_was_approved_waits_for_room_and_starts_once() {
     stays("one start", || world.runs() == 1);
 }
 
+#[test]
+fn a_message_can_end_an_overdue_wait_before_the_regular_pass() {
+    let mut world = World::new(LITTLE);
+    world.stop();
+    let (at, hold) = Hold::at(&world.place, "waits for room");
+    world.start(&[
+        ("ORCHARD_LIMITS", "look around=120000|look for room=100"),
+        ("ORCHARD_HOLD_AT", &at),
+    ]);
+    let host = world.host();
+    hold.on();
+    let begin = json!({ "text": "Why?", "accountId": STAND_IN, "signedIn": STAND_IN });
+    let thread = host.tap("/api/threads", &begin);
+    let path = format!("/api/threads/{}", text(&thread["id"]));
+    hold.until_there();
+    // Until the agent reads its first message, the deadline is 15 minutes from the start.
+    world
+        .place
+        .sql("UPDATE runs SET started_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-16 minutes')");
+    let mut again = begin;
+    again["generation"] = 1.into();
+    again["working"] = true.into();
+    again["newest"] = host.get(&path)["newest"].clone();
+    let (status, _) = host.refused(&format!("{path}/messages"), &again);
+    assert_eq!(status, 409);
+    assert_eq!(
+        world
+            .place
+            .number("SELECT count(*) FROM workers WHERE state='fenced'"),
+        Some(1)
+    );
+    hold.go_on();
+    until("the thread ends", || {
+        host.get(&path)["run"]["ending"].is_string()
+    });
+    let ended = host.get(&path);
+    assert_eq!(ended["status"], "stopped");
+    assert_eq!(ended["run"]["ending"], "stopped");
+    assert!(
+        text(&ended["run"]["detail"]).contains("its time was up"),
+        "{ended}"
+    );
+    assert!(world.made().is_empty());
+}
+
 /// A thread has half an hour. The wait is no part of it.
 #[test]
 fn a_thread_waits_without_losing_its_time() {
@@ -1775,4 +1820,162 @@ fn a_new_orchard_finishes_what_a_crash_left_and_follows_no_link() {
     // By now each copy was certainly swept once.
     assert!(whole(&outside) && theirs.exists());
     world.stop();
+}
+
+#[test]
+fn a_failed_comparison_does_not_admit_a_paused_worker() {
+    let mut world = World::new(PLENTY);
+    world.stop();
+    let (at, hold) = Hold::at(&world.place, "back for room");
+    let fail = world.place.path("fail");
+    let fails = format!("compare pause={}", fail.display());
+    world.start(&[("ORCHARD_HOLD_AT", &at), ("ORCHARD_FAIL_AT", &fails)]);
+    let (fills, disk) = (world.place.path("fills"), world.place.path("disk"));
+    world.place.before_git(&format!(
+        "if [ -e '{fills}' ]; then case \"$*\" in *read-tree*--reset*) /bin/rm '{fills}'; \
+         echo '{LITTLE} 500000' > '{disk}.new'; /bin/mv '{disk}.new' '{disk}'; exit 128;; esac; fi",
+        fills = fills.display(),
+        disk = disk.display(),
+    ));
+    let host = world.host();
+    let project = world.project();
+    let task = host.add_task(&project, "Quiet hours");
+    hold.on();
+    fs::write(fills, "").unwrap();
+    host.start_phase(&task, BUILD);
+    hold.until_there();
+    host.tap(
+        &format!("/api/projects/{project}/pause"),
+        &json!({ "newest": 0 }),
+    );
+    world.free(PLENTY);
+    fs::write(&fail, "").unwrap();
+    hold.go_on();
+    let ended = host.until(&task, BUILD, |one| one["status"] != "working");
+    assert!(!fail.exists());
+    assert_eq!(
+        phase(&ended, BUILD)["run"]["detail"],
+        "Stopped because you paused its project.",
+        "{}",
+        phase(&ended, BUILD)["status"]
+    );
+}
+
+#[test]
+fn a_wait_written_before_a_pause_stays_over_after_resume_and_restart() {
+    let mut world = World::new(LITTLE);
+    world.stop();
+    let (at, hold) = Hold::at(&world.place, "before publishing the wait");
+    world.start(&[("ORCHARD_HOLD_AT", &at)]);
+    let host = world.host();
+    let project = world.project();
+    let task = host.add_task(&project, "Quiet hours");
+    hold.on();
+    host.start_phase(&task, BUILD);
+    hold.until_there();
+    assert_eq!(all(&world.data("private/waits")).len(), 1);
+    let path = format!("/api/projects/{project}");
+    host.tap(&format!("{path}/pause"), &json!({ "newest": 0 }));
+    host.tap(
+        &format!("{path}/go-on"),
+        &json!({ "pause": 1, "starts": [] }),
+    );
+    world.kill();
+    world.free(PLENTY);
+    world.start(&[]);
+    let ended = world.host().until_status(&task, BUILD, "stopped");
+    assert_eq!(
+        phase(&ended, BUILD)["run"]["detail"],
+        "Stopped because you paused its project."
+    );
+    assert!(all(&world.data("private/waits")).is_empty());
+    world.host().resume(&task, BUILD);
+    let done = world.host().until_status(&task, BUILD, "result");
+    assert_eq!(phase(&done, BUILD)["run"]["generation"], 2);
+}
+
+#[test]
+fn a_wait_keeps_the_reason_between_recording_the_pause_and_telling_the_worker() {
+    let mut world = World::new(LITTLE);
+    world.stop();
+    let (at, hold) = Hold::at(&world.place, "pause recorded");
+    world.start(&[("ORCHARD_HOLD_AT", &at)]);
+    let host = world.host();
+    let project = world.project();
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, BUILD);
+    until("it waits", || waits(&host.task(&task)).is_some());
+    hold.on();
+    std::thread::scope(|scope| {
+        let pause = scope.spawn(|| {
+            host.tap(
+                &format!("/api/projects/{project}/pause"),
+                &json!({ "newest": 0 }),
+            )
+        });
+        hold.until_there();
+        world.free(PLENTY);
+        stays("the run still awaits the reason", || {
+            world
+                .place
+                .number("SELECT count(*) FROM runs WHERE ending IS NULL")
+                == Some(1)
+        });
+        hold.go_on();
+        pause.join().unwrap();
+    });
+    // The fence changes the phase before the worker records the end of its run.
+    let ended = host.until(&task, BUILD, |one| one["run"]["ending"].is_string());
+    assert_eq!(phase(&ended, BUILD)["status"], "stopped");
+    assert_eq!(phase(&ended, BUILD)["run"]["ending"], "stopped");
+    assert_eq!(
+        phase(&ended, BUILD)["run"]["detail"],
+        "Stopped because you paused its project."
+    );
+}
+
+#[test]
+fn pause_refuses_if_a_waiter_on_screen_has_begun() {
+    for hold in [false, true] {
+        let world = World::new(LITTLE);
+        let host = world.host();
+        let project = world.project();
+        let task = host.add_task(&project, "Quiet hours");
+        let path = format!("/api/projects/{project}/pause");
+        world.place.script(
+            "implement",
+            &format!("write began yes\n{}{FINISH}", world.until_go()),
+        );
+        if hold {
+            host.tap(&path, &json!({ "newest": 0 }));
+            let shown = host.task(&task);
+            let (start, mut body) = start(&shown, BUILD);
+            body["pause"] = 1.into();
+            body["pace"] = shown["pace"].clone();
+            host.tap(&start, &body);
+        } else {
+            host.start_phase(&task, BUILD);
+        }
+        until("it waits", || waits(&host.task(&task)).is_some());
+        let shown = host.get(&path);
+        let one = &shown["running"][0];
+        assert_eq!(one["waits"], true);
+        let seen = json!([{ "phaseId": one["phaseId"], "generation": one["generation"] }]);
+        let (path, body) = if hold {
+            (
+                format!("/api/tasks/{task}/hold"),
+                json!({ "pause": 1, "pace": host.task(&task)["pace"], "waits": seen }),
+            )
+        } else {
+            (path, json!({ "newest": shown["newest"], "waits": seen }))
+        };
+        world.free(PLENTY);
+        until("the agent has begun", || has(&world.data("work"), "began"));
+        let (status, _) = host.try_tap(&path, &body).unwrap();
+        let active = phase(&host.task(&task), BUILD)["status"].clone();
+        world.go();
+        assert_eq!((status, active), (409, json!("working")));
+        host.until_status(&task, BUILD, "result");
+        host.tap(&path, &body);
+    }
 }

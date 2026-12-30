@@ -35,7 +35,7 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 - A guard that somebody killed. The Host then ends what it surely knows, and names other programs that could be the run's without ending them, because they can be the owner's. The stop stays unconfirmed until they are gone or the computer started again, which is the only way if the system hides processes (`hidepid`). A program that left the guard's control group is missed, and so is one that was moved together with a guard that could not notice it any more.
 - In a container, start it with `--init`, so that something collects what has ended.
 
-**On a Mac it means that Orchard found nothing more.** It looks every two seconds and at the stop. A program that detached between two looks is ended if it has the run's `TMPDIR`. If it only works in the run's folders, the log names it. One with neither trace is [not found](../../docs/decisions/008-runner-contract.md#2-what-the-built-in-runner-can-promise).
+**On a Mac it means that Orchard found nothing more.** It looks every two seconds and at the stop. A program that detached between two looks is ended if it has the run's `TMPDIR`, also in the form that Claude Code gives its commands. If it only works in the run's folders, or nobody can tell for certain whose `TMPDIR` it has, it stays and the log names it. One with neither trace is [not found](../../docs/decisions/008-runner-contract.md#2-what-the-built-in-runner-can-promise).
 
 **Limits:** no file over 8 GB, and 1,000 more processes than when the run began, on Linux 4,000 more threads. The system counts all programs of the owner together, so other work on the computer can use this up, and then the agent sees "Resource temporarily unavailable". Only a closed room for an agent counts for itself, from Linux 5.14 on: 1,000 for each. In a container `pids.max` counts too.
 
@@ -156,6 +156,9 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 - It opens parts of `~/.claude` to its commands again, such as skills. On Linux `/tmp/claude` can be read too. Nothing private belongs in either.
 - On Linux its commands see the time in UTC, and an empty `/tmp`.
 - **While a command runs, empty files stand in the worker's folder** on Linux, one for each forbidden name, such as `.bashrc`. Orchard writes them into `.git/info/exclude`, and a save passes over them. If `git add .` fails there after an update, add the new names to `FORBIDDEN`.
+- **A path of more than 44 characters is too long for its temporary folder.** So on a Mac a link of Orchard, `/private/tmp/orch-` and eight characters, leads to the run's own folder. It goes with the run.
+- **`Bash` is both allowed and to be asked about.** The first lets loops and groups run in the sandbox. The second refuses whatever would run outside of it, because nobody is there to answer. On Linux it still refuses a loop that names a path outside of the worker's folder to read there, such as `cat /etc/hosts`. By itself that works.
+- [`tests/claude_commands.rs`](tests/claude_commands.rs) tries all of this with the real program and a scripted model. An exception that an organization manages was not tried.
 - If its commands fail at once in a first run, look at its temporary folder first.
 
 ## Only the gateway
@@ -254,4 +257,4 @@ mise exec -- cargo test -p orchard-runner --test self_check as_the_host -- --ign
 
 `cargo test -p orchard-runner` needs Git and Node, on Linux also bubblewrap, `jq`, `ps` and `python3`, and no network or agent tool. [Samples](tests/samples/README.md) of tool output say whether they were recorded or written from documentation. `tests/real.rs`, `tests/self_check.rs` and one test in `tests/programs.rs` run only by hand. `tests/long_answers.rs` starts the real Codex where it is installed, with a server of its own in place of the model.
 
-Each package has a permissive license: MIT or Apache-2.0, and `unicode-ident`, which only helps to build, also Unicode-3.0. `close_fds`, `rustix` and `signal-hook` do what the standard library cannot do without unsafe code.
+Each package has a permissive license: MIT or Apache-2.0, and `unicode-ident`, which only helps to build, also Unicode-3.0. `close_fds`, `rustix` and `signal-hook` do what the standard library cannot do without unsafe code, and so does `sysinfo`, which only a Mac needs.
