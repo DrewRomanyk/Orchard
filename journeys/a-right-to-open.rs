@@ -742,6 +742,25 @@ async fn what_a_worker_says_again_before_its_result_still_waits() -> Result<()> 
     Ok(())
 }
 
+/// The Lead asks for the step before it in between, and that is about other work. The worker is still the same run.
+#[tokio::test]
+async fn what_waits_for_the_owner_does_so_whoever_asks_in_between() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let desk = &office.desk;
+    let task = desk.ready("A").await?;
+    desk.accept(&task, 0).await?;
+    desk.drop(&task).await?;
+    desk.take_up(&task).await?;
+    let worker = done(desk.start(&task, 1).await?).worker;
+    office.asks(&worker, &task, "The team reads it.").await?;
+    desk.lets_rules_act(&task).await?;
+    let between = office.asks(&office.lead, &task, "It is done.").await?;
+    assert!(!between.is_left, "it asked after the tap");
+    let again = office.asks(&worker, &task, "Really.").await?;
+    assert!(again.is_left, "{again:?}");
+    Ok(())
+}
+
 /// What was left with the owner was the wish of that run. Another one hands in the same files, and the right counts for
 /// them as for any others, whatever was decided in between.
 #[tokio::test]

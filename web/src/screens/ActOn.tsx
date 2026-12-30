@@ -16,7 +16,7 @@ import { useChange, useDraft } from "../ui/use.ts";
 import { CameOf } from "./CameOf.tsx";
 import { KindInputs } from "./KindInputs.tsx";
 import type { Answered } from "./Panel.tsx";
-import { ForTask } from "./RulesRest.tsx";
+import { ThisTask } from "./RulesRest.tsx";
 import { Wrong } from "./Wrong.tsx";
 
 /** What Orchard asks before anything changes outside: one action, one input, one thing and its version. */
@@ -175,7 +175,7 @@ function Dismiss({ draft, done }: { draft: ArtifactAction; done?: () => void }) 
 function WhyDraft({ draft: { by, why, taskId }, artifact: { links } }: { draft: ArtifactAction; artifact: Pick<Artifact, "links"> }) {
   if (why === undefined) return null;
   if (by !== "rule") return <Quote text={why} />;
-  return <>{links.length > 1 && taskId !== undefined && <><ForTask id={taskId} links={links} />: </>}<Inert text={why} /></>;
+  return <>{links.length > 1 && taskId !== undefined && <><ThisTask quoted id={taskId} />: </>}<Inert text={why} /></>;
 }
 
 /** So that a sentence can name what nobody can change. */

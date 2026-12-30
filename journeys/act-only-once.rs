@@ -1400,6 +1400,63 @@ async fn the_tap_is_only_for_what_the_list_named() -> Result<()> {
     Ok(())
 }
 
+/// The same version of the letter can say something else by now, and then its rule wants something else. The list shows
+/// that before the tap counts for it, and a no was one to what the owner saw.
+#[tokio::test]
+async fn a_question_follows_what_its_rule_wants_now() -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    let mut one_more = if_signed(Who::ByItself);
+    let step = Limit::Step {
+        from: "pages".into(),
+        step: 1.0,
+        at_least: None,
+        at_most: None,
+    };
+    one_more.input.insert("pages".into(), step);
+    let long = |pages| Letter { pages, ..signed(1) };
+    post.see(&long(1)).await?;
+    post.set_rule(Some(&one_more), "One page more").await?;
+    desk.drop(task).await?;
+    desk.take_up(task).await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    let asked = Allowed::No(NotNow::AskedOwner);
+    assert_eq!(post.by_rule(None, 2).await?, rests);
+    let first = post.question().await?.expect("a question");
+    assert_eq!(first.input, pages(2));
+
+    // Something else was read that makes no difference to it.
+    post.see(&long(1).remark("r1", "Kim", "Nice.")).await?;
+    assert_eq!(post.by_rule(None, 3).await?, asked);
+    assert_eq!(post.question().await?.expect("the same").id, first.id);
+
+    post.see(&long(4)).await?;
+    // Its rule was not asked since, so the tap is no yes to what it wants now.
+    let at = RestsAt::Task(task);
+    let rest = desk.store.resting_rules("home", at).await?.remove(0);
+    assert_eq!(rest.then[0].0, first.id);
+    let old = as_shown(rest);
+    assert_eq!(post.by_rule(None, 4).await?, rests);
+    let second = post.question().await?.expect("another one");
+    assert_eq!(second.input, pages(5));
+    let late = desk.store.let_rules_act(tap(), at, &[old]).await?;
+    assert_eq!(late, Tapped::Refused(Refusal::Outdated));
+    post.see(&long(6)).await?;
+    desk.lets_rules_act_as_listed(task).await?;
+    assert_eq!(post.by_rule(None, 5).await?, rests, "the list said five");
+    let third = post.question().await?.expect("a third one");
+    assert_eq!(third.input, pages(7));
+
+    done(desk.store.decline_action(tap(), &third.id, 6).await?);
+    post.see(&long(6).remark("r2", "Kim", "Well.")).await?;
+    assert_eq!(post.by_rule(None, 7).await?, asked, "they said no to that");
+    post.see(&long(8)).await?;
+    assert_eq!(post.by_rule(None, 8).await?, rests, "and not to this");
+    desk.lets_rules_act_as_listed(task).await?;
+    began(post.by_rule(None, 9).await?);
+    Ok(())
+}
+
 /// Orchard could not read it any more when the owner tapped, so what its rule asked can be about something else, and the
 /// list does not promise it.
 #[tokio::test]

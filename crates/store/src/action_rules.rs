@@ -91,6 +91,8 @@ pub struct RuleHere {
     pub came_back: Option<CameBack>,
     /// See [`NotNow::AskedOwner`].
     pub asked_owner: bool,
+    /// But something new was read since, so it can want something else by now.
+    pub asks_anew: bool,
 }
 
 /// Something that nobody taps now.
@@ -641,9 +643,10 @@ impl Store {
             };
             let here = (space, artifact, action.as_str());
             let of = (&**task, &*rule.says);
-            let asked_owner = asked_owner(&mut tx, here, &there.reading.version, of).await?;
+            let asked = asked_owner(&mut tx, here, &there.reading.version, of).await?;
             all.push(RuleHere {
-                asked_owner,
+                asked_owner: !asked.is_empty(),
+                asks_anew: !asked.is_empty() && !asked.iter().any(|one| one.is_fresh),
                 came_back,
                 next_try,
                 rule,
@@ -1337,9 +1340,11 @@ async fn allowed(
         Some(_) => came_back(tx, space, place.task).await?,
     };
     let of = (place.task, &*rule.says);
-    if is_left && because.is_none()
-        || wanted.what.draft.is_none() && asked_owner(tx, here, &there.reading.version, of).await?
-    {
+    let asked = match wanted.what.draft {
+        None => asked_owner(tx, here, &there.reading.version, of).await?,
+        Some(_) => vec![],
+    };
+    if is_left && because.is_none() || asked.iter().any(|one| one.is_fresh) {
         return Ok(Err(NotNow::AskedOwner.into()));
     }
     let standing = standing(tx, place, &rule, &there, wanted.kind, now).await?;
@@ -1354,6 +1359,24 @@ async fn allowed(
         && let Some(held) = requests_outside::held(tx, space, place.artifact, outcome).await?
     {
         return Ok(Err(NotNow::Held(held).into()));
+    }
+    if !asked.is_empty()
+        && let Ok((sent, _)) = (wanted.words)(&input, &there.reading.version)
+    {
+        let sent = values_json(&sent);
+        if let Some(same) = asked.iter().find(|one| one.input == sent) {
+            // What was read since makes no difference to it.
+            sqlx::query(
+                "UPDATE artifact_actions SET reading=(SELECT reading FROM artifacts WHERE space=?1 AND id=?3)
+                WHERE space=?1 AND id=?2",
+            )
+            .bind(space)
+            .bind(&same.id)
+            .bind(place.artifact)
+            .execute(&mut *tx)
+            .await?;
+            return Ok(Err(NotNow::AskedOwner.into()));
+        }
     }
     // Last, so that only what would really happen now goes to the owner.
     if let Some(because) = because {
@@ -1393,19 +1416,30 @@ impl From<NotNow> for Not {
     }
 }
 
-/// Whether what this rule would do by itself for this version is with the owner for this task, or they said no to it.
+/// One time that a rule asked the owner.
+#[derive(sqlx::FromRow)]
+struct AskedOnce {
+    id: String,
+    input: String,
+    /// Nothing new was read since, so the rule wants the same.
+    is_fresh: bool,
+}
+
+/// What this rule would do by itself for this version and is with the owner for this task, or they said no to it.
 /// That no counts for each task of the project, also for one that never went: it is the same thing.
 async fn asked_owner(
     tx: &mut SqliteConnection,
     (space, artifact, action): (&str, &str, &str),
     version: &str,
     (task, rule): (&str, &str),
-) -> Result<bool> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM artifact_actions x JOIN tasks t ON t.space=x.space AND t.id=x.task
+) -> Result<Vec<AskedOnce>> {
+    sqlx::query_as(
+        "SELECT x.id, x.input, x.reading IS a.reading AS is_fresh FROM artifact_actions x
+            JOIN tasks t ON t.space=x.space AND t.id=x.task
+            JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
             WHERE x.space=? AND x.artifact=? AND x.action=? AND x.version=? AND x.by='rule' AND x.rests=?
             AND (x.state='asks' AND x.task=?6 OR x.state='declined'
-                AND t.project=(SELECT project FROM tasks WHERE space=x.space AND id=?6)))",
+                AND t.project=(SELECT project FROM tasks WHERE space=x.space AND id=?6))",
     )
     .bind(space)
     .bind(artifact)
@@ -1413,7 +1447,7 @@ async fn asked_owner(
     .bind(version)
     .bind(rule)
     .bind(task)
-    .fetch_one(tx)
+    .fetch_all(tx)
     .await
 }
 
@@ -1435,6 +1469,18 @@ async fn ask_owner(
             .await?;
         return Ok(());
     }
+    // It asked about something else at an earlier reading of the same version.
+    sqlx::query(
+        "UPDATE artifact_actions SET state='outdated', why='Your rule wants something else now.', ended_at=?
+        WHERE space=? AND artifact=? AND action=? AND task=? AND by='rule' AND state='asks'",
+    )
+    .bind(now)
+    .bind(space)
+    .bind(wanted.what.artifact)
+    .bind(wanted.what.action)
+    .bind(wanted.what.task)
+    .execute(&mut *tx)
+    .await?;
     let id = new_id(tx, "x").await?;
     sqlx::query(
         "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,

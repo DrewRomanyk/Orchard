@@ -746,7 +746,7 @@ impl Store {
 macro_rules! same_question {
     () => {
         "y.space=x.space AND y.artifact=x.artifact AND y.action=x.action AND y.version=x.version
-        AND y.by='rule' AND x.by='rule' AND y.rests=x.rests
+        AND y.by='rule' AND x.by='rule' AND y.rests=x.rests AND y.input=x.input
         AND (SELECT t.project FROM tasks t WHERE t.space=y.space AND t.id=y.task)
             =(SELECT t.project FROM tasks t WHERE t.space=x.space AND t.id=x.task)"
     };

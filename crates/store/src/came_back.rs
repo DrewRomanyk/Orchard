@@ -277,10 +277,11 @@ pub(crate) async fn looked(
 
 /// Rules act for this task from now on, except for what they did not ask so far, see [`still_asks`].
 async fn lets_act(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<()> {
+    // Without one that was asked at an earlier reading, because its rule can want something else by now.
     let listed: Vec<(String, String)> = sqlx::query_as(concat!(
         "SELECT DISTINCT x.artifact, x.action FROM artifact_actions x
         JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
-        WHERE x.space=? AND x.task=? AND x.by='rule' AND x.state='asks' AND x.rests IS NOT NULL AND NOT ",
+        WHERE x.space=? AND x.task=? AND x.by='rule' AND x.state='asks' AND x.rests IS NOT NULL AND x.reading=a.reading AND NOT ",
         unread!()
     ))
     .bind(space)

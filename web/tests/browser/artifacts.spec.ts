@@ -182,7 +182,7 @@ test("one tap lets rules act for every task of an initiative that is open again"
   await page.reload();
   const rests = page.getByRole("region", { name: "Your rules ask first" });
   await expect(rests.getByText(because)).toHaveCount(1);
-  await expect(rests.getByRole("listitem")).toHaveText(["Merge at “One” · First", "Answer at “Two” · Second"]);
+  await expect(rests.getByRole("listitem")).toHaveText([/^Merge at “One” · First ORC-\d+$/, /^Answer at “Two” · Second ORC-\d+$/]);
   await expect(rests).toContainText("This still waits for your yes:");
   await audit(page);
   await rests.getByRole("button", { name: "Let my rules act for these tasks again" }).click();

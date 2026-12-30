@@ -501,7 +501,7 @@ impl Orchard {
                 {
                     self.changed();
                 }
-                if one.asked_owner {
+                if one.asked_owner && !one.asks_anew {
                     continue;
                 }
             }
