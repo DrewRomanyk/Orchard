@@ -1275,8 +1275,7 @@ dependencies = [
 [[package]]
 name = "sysinfo"
 version = "0.40.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ebe31c61260d7bc4bfc204a2d096c428a4c9ef59ca48bfa693d17fec4f129ad"
+source = "git+https://github.com/GuillaumeGomez/sysinfo?rev=6e65b4fd640a69f29ac09cb2c71c84b2d3e65a5c#6e65b4fd640a69f29ac09cb2c71c84b2d3e65a5c"
 dependencies = [
  "libc",
  "memchr",

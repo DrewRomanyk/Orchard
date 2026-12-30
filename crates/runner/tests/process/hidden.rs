@@ -153,7 +153,7 @@ fn what_a_command_of_claude_code_left_ends_with_its_run_and_nobody_elses() {
             "chdir \"/\"; $ENV{{TMPDIR}} = \"{temporary}\"; \
              $ENV{{CLAUDE_CODE_TMPDIR}} = \"{temporary}\""
         );
-        // More empty arguments than variables, which `sysinfo` counts wrong.
+        // An empty argument moves no variable, and one like the mark is none.
         let more = match name {
             "short, empty" => r#", ("") x 999"#.into(),
             "in both" => format!(r#", "TMPDIR={temporary}", """#),
