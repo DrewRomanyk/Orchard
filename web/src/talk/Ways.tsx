@@ -58,8 +58,6 @@ export function seenWith(from: string, to: string, alone: boolean): void {
   if (seen.has(from) && (alone || seen.has(to) && seen.get(to) === seen.get(from))) seen.set(to, seen.get(from));
   else seen.delete(to);
 }
-/** For words of another window that come into a field. */
-export const seenElsewhere = (key: string): void => { seen.delete(key); };
 
 /** The run at work, by a name that no other one has. */
 export const atWorkIn = (where: string, run: Run | undefined) => ({ name: `${where} ${run?.generation}`, hears: run?.hears });
