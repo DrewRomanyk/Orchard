@@ -712,6 +712,10 @@ async fn what_is_linked_after_the_tap_asks_if_it_was_there_before() -> Result<()
         };
         if let Some(sent) = &before {
             let this = (&*sent.0, sent.1);
+            if case.contains("by the owner") {
+                let own = "UPDATE sendings SET allowed_by=NULL";
+                sqlx::query(own).execute(&desk.raw).await?;
+            }
             match case {
                 _ if case.contains("before") => opened(sent).await?,
                 _ if case.contains("last question") => {
@@ -722,10 +726,6 @@ async fn what_is_linked_after_the_tap_asks_if_it_was_there_before() -> Result<()
                     let (state, there) = half((!case.contains("maybe")).then_some(false));
                     store.sent("home", this, &state, there).await?;
                 }
-            }
-            if case.contains("by the owner") {
-                let own = "UPDATE sendings SET allowed_by=NULL";
-                sqlx::query(own).execute(&desk.raw).await?;
             }
             if case.contains("was open") {
                 let onto = "UPDATE sendings SET onto=7";
