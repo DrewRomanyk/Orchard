@@ -1475,6 +1475,60 @@ fn a_folder_that_cannot_be_removed_holds_up_no_other_project() {
     assert!(host.stop().success());
 }
 
+/// On a Mac Claude Code gets a short way to a run's temporary files, which lies beside Orchard's data.
+#[test]
+fn a_short_way_to_a_runs_files_goes_with_them() {
+    let place = Place::lasting();
+    let given = place.path("given");
+    made_up(&place, "claude")(&format!(
+        "case \"$*\" in *--mcp-config*) echo \"$CLAUDE_CODE_TMPDIR\" > '{0}.new'
+           mv '{0}.new' '{0}'; exec sleep 600 ;; esac\n\
+         echo '{{\"loggedIn\": true, \"authMethod\": \"claude.ai\", \"email\": \"a@example.invalid\"}}'",
+        given.display()
+    ));
+    let (host, fail) = Orchard::start_and_fail_at(&place, "folders gone");
+    host.tap("/api/accounts/claude/ask", &json!({}));
+    let project = host.add_project_with(&place, &json!([]));
+    let until = |what: &str, is: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + LONG;
+        while !is() {
+            assert!(Instant::now() < deadline, "never: {what}");
+            sleep(SOON);
+        }
+    };
+    // A run that works, and the way that it was given.
+    let begun = || {
+        let task = host.add_task(&project, "Quiet hours");
+        let (path, mut body) = start(&host.task(&task), "Implement");
+        host.choose(&mut body, "claude");
+        host.tap(&path, &body);
+        until("it began", &|| given.exists());
+        let way = PathBuf::from(fs::read_to_string(&given).unwrap().trim());
+        fs::remove_file(&given).unwrap();
+        let folder = way.canonicalize().unwrap();
+        assert!(folder.starts_with(place.data().canonicalize().unwrap().join("scratch")));
+        (task, way)
+    };
+    let is_gone = |way: &Path| fs::symlink_metadata(way).is_err();
+
+    let (task, way) = begun();
+    let working = host.task(&task);
+    let run = phase(&working, "Implement");
+    let stop = json!({ "generation": run["run"]["generation"] });
+    host.tap(&format!("/api/phases/{}/stop", text(&run["id"])), &stop);
+    until("it goes with the run", &|| is_gone(&way));
+
+    // The end of the run leaves it, so the deletion is what removes it.
+    let (_, way) = begun();
+    fs::write(&fail, "").unwrap();
+    let archived = archive(&host, &project);
+    until("it failed once", &|| !fail.exists());
+    assert!(!is_gone(&way));
+    assert_eq!(delete(&host, &archived), None);
+    until("it goes with the project", &|| is_gone(&way));
+    assert!(host.stop().success());
+}
+
 fn until_gone(place: &Place, project: &str) {
     let deadline = Instant::now() + LONG;
     while !folders_of(place, project).is_empty() {
