@@ -40,29 +40,53 @@ pub(super) enum Ear {
     Closed(String),
 }
 
+impl Ear {
+    fn is_closed(&self) -> Option<String> {
+        match self {
+            Self::Closed(why) => Some(why.clone()),
+            // It can go on for a while, for example with words that came right before its result.
+            Self::Open(run) if run.upgrade().is_some_and(|run| !run.takes_words()) => {
+                Some(HEARS_NO_MORE.into())
+            }
+            Self::Before | Self::Begins(_) | Self::Open(_) => None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Hearing {
     ear: Ear,
-    /// The last time that it was told, in Unix milliseconds, and by which tap.
-    last: Option<(i64, String)>,
-    /// Why that did not reach it.
-    not: Option<String>,
+    /// Each time that it was told and nobody refused that: when, in Unix milliseconds, and by which tap.
+    out: Vec<(i64, String)>,
+    /// When the newest try did not reach it, and why. What went out before that still did.
+    not: Option<(i64, String)>,
 }
 
 impl Hearing {
     fn on_page(&self) -> Hears {
         Hears {
-            why_not: match &self.ear {
-                Ear::Closed(why) => Some(why.clone()),
-                Ear::Before | Ear::Begins(_) | Ear::Open(_) => None,
-            },
-            told_at: self.last.as_ref().map(|(at, _)| moment(*at)),
-            not_told: self.not.clone(),
+            why_not: self.ear.is_closed(),
+            told_at: self.out.last().map(|(at, _)| moment(*at)),
+            not_told: self.not.as_ref().map(|(_, why)| why.clone()),
+            not_told_at: self.not.as_ref().map(|(at, _)| moment(*at)),
         }
+    }
+
+    /// Returns whether that was the newest try.
+    fn is_refused(&mut self, tap: &str, why: String) -> bool {
+        let is_newest = self.out.last().is_some_and(|(_, one)| one == tap);
+        let was = self.out.iter().position(|(_, one)| one == tap);
+        if let Some((at, _)) = was.map(|i| self.out.remove(i))
+            && is_newest
+        {
+            self.not = Some((at, why));
+        }
+        is_newest
     }
 }
 
-const ABOUT_TO_END: &str = "The agent was about to end, so it could not be told.";
+/// It can go on for long after that, so nobody says that it ends.
+const HEARS_NO_MORE: &str = "The agent takes no more messages in this run.";
 
 impl Live {
     pub(super) fn ear(&self, worker: &Worker, ear: Ear) {
@@ -85,10 +109,13 @@ impl Live {
         if let Some(one) = lock(&self.0).get_mut(&key(worker))
             && let Ear::Begins(waits) = &mut one.told.ear
         {
-            let is_out = waits.take().is_none_or(|words| run.steer(words));
+            let words = waits.take();
             one.told.ear = Ear::Open(Arc::downgrade(run));
-            if !is_out {
-                one.told.not = Some(ABOUT_TO_END.into());
+            if let Some(words) = words {
+                let tap = words.id.clone();
+                if !run.steer(words) {
+                    one.told.is_refused(&tap, HEARS_NO_MORE.into());
+                }
             }
         }
     }
@@ -101,10 +128,7 @@ impl Live {
                 "Orchard does not look after this agent any more. It is about to end.".into(),
             );
         };
-        match &one.told.ear {
-            Ear::Closed(why) => Some(why.clone()),
-            Ear::Before | Ear::Begins(_) | Ear::Open(_) => None,
-        }
+        one.told.ear.is_closed()
     }
 
     /// The words are kept already. If this run cannot be told any more, they wait.
@@ -126,24 +150,24 @@ impl Live {
             Ear::Open(run) => run.upgrade().is_some_and(|run| run.steer(words)),
             Ear::Closed(_) => false,
         };
-        one.told.last = Some((at, tap.into()));
-        one.told.not = (!is_out).then(|| ABOUT_TO_END.into());
+        if is_out {
+            one.told.out.push((at, tap.into()));
+            one.told.not = None;
+        } else {
+            one.told.not = Some((at, HEARS_NO_MORE.into()));
+        }
     }
 
-    /// Returns whether that is news for the owner. Only the last time counts, because an agent that was told
-    /// gets everything that waits.
+    /// Returns whether that is news for the owner. A refusal of an earlier time is none, because an agent that
+    /// was told since gets everything that waits.
     pub(super) fn heard(&self, worker: &Worker, steered: Steered) -> bool {
         let mut live = lock(&self.0);
         let Some(one) = live.get_mut(&key(worker)) else {
             return false;
         };
-        let is_last = (one.told.last.as_ref()).is_some_and(|(_, tap)| *tap == steered.id);
         match steered.became {
-            Became::Refused(why) if is_last => {
-                one.told.not = Some(sentence(&why));
-                true
-            }
-            Became::Refused(_) | Became::Got => false,
+            Became::Refused(why) => one.told.is_refused(&steered.id, sentence(&why)),
+            Became::Got => false,
         }
     }
 
@@ -244,7 +268,10 @@ mod tests {
         live.ear(&one, Ear::Open(Weak::new()));
         live.tell(&one, "second", 2000);
         let hears = live.hears("a", 1).unwrap();
-        assert_eq!(hears.not_told.as_deref(), Some(ABOUT_TO_END));
+        assert_eq!(hears.not_told.as_deref(), Some(HEARS_NO_MORE));
+        // The first one is still on its way.
+        assert_eq!(hears.told_at, Some(moment(1000)));
+        assert_eq!(hears.not_told_at, Some(moment(2000)));
         live.ear(&one, Ear::Closed("Its room is closed.".into()));
         assert_eq!(live.is_deaf(&one).as_deref(), Some("Its room is closed."));
     }
@@ -259,6 +286,27 @@ mod tests {
         assert_eq!(live.hears("a", 1).unwrap().not_told, None);
         assert!(live.heard(&one, told("second", "It was over")));
         let hears = live.hears("a", 1).unwrap();
+        assert_eq!(hears.not_told.as_deref(), Some("It was over."));
+        // Both were refused, so nothing is on its way.
+        assert_eq!(hears.told_at, None);
+        assert_eq!(hears.not_told_at, Some(moment(2000)));
+        // Once it can be told again, it gets all that waits.
+        live.tell(&one, "third", 3000);
+        let hears = live.hears("a", 1).unwrap();
+        assert_eq!((hears.not_told, hears.not_told_at), (None, None));
+        assert_eq!(hears.told_at, Some(moment(3000)));
+    }
+
+    #[test]
+    fn a_refusal_takes_nothing_from_what_went_out_before() {
+        let (live, one) = (Live::default(), at_work("a", 1));
+        let _told = live.add(&one);
+        live.tell(&one, "first", 1000);
+        live.tell(&one, "second", 2000);
+        assert!(live.heard(&one, told("second", "It was over")));
+        let hears = live.hears("a", 1).unwrap();
+        assert_eq!(hears.told_at, Some(moment(1000)));
+        assert_eq!(hears.not_told_at, Some(moment(2000)));
         assert_eq!(hears.not_told.as_deref(), Some("It was over."));
     }
 

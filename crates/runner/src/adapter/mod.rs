@@ -484,6 +484,8 @@ pub trait Reader: Send {
     fn steered(&mut self) -> Vec<Steered> {
         vec![]
     }
+    /// A line of the output was too long, so the reader never gets it.
+    fn missed(&mut self) {}
     /// Whether the last line said that the tool replaced a part of the conversation with a summary.
     fn shortened(&mut self) -> bool {
         false

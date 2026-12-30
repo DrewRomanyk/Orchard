@@ -20,9 +20,16 @@ pub(super) struct TalkReader {
     /// Went out, and Claude Code named none of them yet.
     open: Vec<String>,
     steered: Vec<Steered>,
-    /// It gave its result. From then on nothing more goes in, so that it ends.
+    /// From then on nothing more goes in, so that it ends once it is done. That is so after its first result.
+    is_closed: Option<&'static str>,
+    /// The last turn has its result. Words that came right before that begin another one.
     is_over: bool,
 }
+
+const FINISHED: &str = "The agent takes no more messages in this run";
+const ASKED: &str =
+    "The agent asked for something that Orchard cannot answer, so it tells it nothing more";
+const MISSED: &str = "Orchard missed something that the agent said, so it tells it nothing more";
 
 impl TalkReader {
     pub fn new(task: &str) -> Self {
@@ -31,6 +38,7 @@ impl TalkReader {
             says: Vec::new(),
             open: Vec::new(),
             steered: Vec::new(),
+            is_closed: None,
             is_over: false,
         };
         all.say(task, None);
@@ -55,13 +63,34 @@ impl TalkReader {
         self.says.push(b'\n');
     }
 
-    fn got(&mut self, id: &str) {
+    /// Whether it is news that it got them.
+    fn got(&mut self, id: &str) -> bool {
         let before = self.open.len();
         self.open.retain(|one| one != id);
-        if self.open.len() < before {
+        let is_news = self.open.len() < before;
+        if is_news {
+            // Whoever got words began, however the run ends.
+            self.reader.may_have_asked = true;
             let (id, became) = (id.into(), Became::Got);
             self.steered.push(Steered { id, became });
         }
+        is_news
+    }
+
+    /// Nothing of the turn before says how this one ends.
+    fn begins_another_turn(&mut self) {
+        self.is_over = false;
+        self.reader.ending = None;
+        self.reader.category.clear();
+        self.reader.failed = None;
+        self.reader.resets = None;
+        self.reader.trouble.went_on();
+    }
+
+    /// The line that is gone can have been its result, and it ends only once its input does. Whatever it
+    /// has begun it still finishes.
+    fn closes(&mut self, why: &'static str) {
+        self.is_closed.get_or_insert(why);
     }
 
     fn refuse(&mut self, id: String, why: &str) {
@@ -72,29 +101,47 @@ impl TalkReader {
 
 impl Reader for TalkReader {
     fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine> {
-        let event = match stream {
-            Stream::Out => serde_json::from_slice::<Value>(line).unwrap_or_default(),
-            Stream::Err => Value::Null,
+        let event = match (stream, serde_json::from_slice::<Value>(line)) {
+            (Stream::Out, Ok(event)) => event,
+            (Stream::Out, Err(_)) if line.trim_ascii_start().starts_with(b"{") => {
+                self.closes(MISSED);
+                Value::Null
+            }
+            _ => Value::Null,
         };
-        match at(&event, "/type") {
+        let is_again = event["type"] == "user" && event["isReplay"] == true;
+        let is_new = is_again && self.got(at(&event, "/uuid"));
+        let begins = match (at(&event, "/type"), at(&event, "/subtype")) {
+            ("system", "init") | ("assistant" | "stream_event", _) => true,
+            // The limit comes before the words that tell of it.
+            ("rate_limit_event", _) => event["rate_limit_info"]["status"] == "rejected",
+            _ => is_new,
+        };
+        if self.is_over && begins {
+            self.begins_another_turn();
+        }
+        if is_again {
             // What went in comes out again. It is no work of the agent's.
-            "user" if event["isReplay"] == true => {
-                self.reader.may_have_asked = true;
-                self.got(at(&event, "/uuid"));
-                return Vec::new();
+            self.reader.may_have_asked = true;
+            return Vec::new();
+        }
+        // It would wait for an answer. Without an input it goes on or ends, as in a run that hears nothing.
+        if event["type"] == "control_request" {
+            self.closes(ASKED);
+        }
+        if event["type"] == "result" {
+            self.is_over = true;
+            self.closes(FINISHED);
+            let named = event["user_message_uuids"].as_array();
+            for id in named.into_iter().flatten().filter_map(Value::as_str) {
+                self.got(id);
             }
-            "result" => {
-                self.is_over = true;
-                let named = event["user_message_uuids"].as_array();
-                for id in named.into_iter().flatten().filter_map(Value::as_str) {
-                    self.got(id);
-                }
-            }
-            // Words that came right before the result begin another turn, and the run ends as that one does.
-            "assistant" | "stream_event" if self.is_over => self.reader.ending = None,
-            _ => {}
         }
         self.reader.line(stream, line)
+    }
+
+    fn missed(&mut self) {
+        self.closes(MISSED);
     }
 
     fn answered(&mut self) -> Option<Answered> {
@@ -106,10 +153,10 @@ impl Reader for TalkReader {
     }
 
     fn steer(&mut self, words: OwnerWords) {
-        if self.is_over {
-            return self.refuse(words.id, "The agent had just finished");
+        if let Some(why) = self.is_closed {
+            return self.refuse(words.id, why);
         }
-        // Claude Code takes nothing else, and would end at such a line.
+        // It names messages by such IDs only, and nobody says what it does with another one.
         if !is_an_id(&words.id) {
             return self.refuse(words.id, "Claude Code would not take this message");
         }
@@ -122,7 +169,7 @@ impl Reader for TalkReader {
     }
 
     fn has_said_all(&self) -> bool {
-        self.is_over
+        self.is_closed.is_some()
     }
 
     fn steered(&mut self) -> Vec<Steered> {
@@ -149,6 +196,7 @@ impl Reader for TalkReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::adapter::Failure;
 
     const ID: &str = "0199a1b2-0000-4000-8000-000000000001";
 
@@ -189,7 +237,7 @@ mod tests {
         assert!(reader.has_said_all());
         reader.steer(words(ID));
         assert_eq!(reader.says(), b"");
-        let became = Became::Refused("The agent had just finished".into());
+        let became = Became::Refused(FINISHED.into());
         let id = ID.into();
         assert_eq!(reader.steered(), [Steered { id, became }]);
     }
@@ -207,6 +255,173 @@ mod tests {
                 ..
             }]
         ));
+    }
+
+    fn result(more: &Value) -> Value {
+        let mut all = json!({ "type": "result", "subtype": "success", "is_error": false });
+        for (name, value) in more.as_object().unwrap() {
+            all[name] = value.clone();
+        }
+        all
+    }
+
+    fn end(reader: &mut TalkReader) -> Ending {
+        reader.end(Exit {
+            code: Some(0),
+            signal: None,
+        })
+    }
+
+    /// Else another agent could begin with the same yes of the owner.
+    #[test]
+    fn an_agent_that_got_words_did_something_however_it_ended() {
+        let mut reader = TalkReader::new("The task");
+        reader.steer(words(ID));
+        let failed = json!({ "is_error": true, "result": "Something", "user_message_uuids": [ID] });
+        hears(&mut reader, &result(&failed));
+        assert!(matches!(
+            &reader.steered()[..],
+            [Steered {
+                became: Became::Got,
+                ..
+            }]
+        ));
+        assert!(!reader.did_nothing());
+    }
+
+    #[test]
+    fn whatever_shows_that_another_turn_began_takes_the_result_of_the_one_before() {
+        let signs = [
+            json!({ "type": "system", "subtype": "init", "model": "m", "mcp_servers": [] }),
+            json!({ "type": "user", "uuid": ID, "isReplay": true }),
+            json!({ "type": "assistant", "message": { "content": [] } }),
+            json!({ "type": "stream_event", "event": {} }),
+            json!({ "type": "rate_limit_event", "rate_limit_info": { "status": "rejected" } }),
+        ];
+        for sign in signs {
+            let mut reader = TalkReader::new("The task");
+            reader.steer(words(ID));
+            hears(&mut reader, &result(&json!({})));
+            hears(&mut reader, &sign);
+            let ending = end(&mut reader);
+            assert!(
+                matches!(ending, Ending::Failed { .. }),
+                "{sign}: {ending:?}"
+            );
+        }
+        // These belong to the turn before, or to none.
+        for other in [
+            json!({ "type": "user", "uuid": ID, "isReplay": true }),
+            json!({ "type": "system", "subtype": "task_notification" }),
+            json!({ "type": "rate_limit_event", "rate_limit_info": { "status": "allowed" } }),
+        ] {
+            let mut reader = TalkReader::new("The task");
+            reader.steer(words(ID));
+            hears(&mut reader, &result(&json!({ "user_message_uuids": [ID] })));
+            hears(&mut reader, &other);
+            assert_eq!(end(&mut reader), Ending::Finished, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_turn_does_not_end_for_the_reason_of_the_one_before() {
+        let limit = json!({ "type": "rate_limit_event",
+            "rate_limit_info": { "status": "rejected", "resetsAt": 1_800_000_000 } });
+        let said = json!({ "type": "assistant", "error": "rate_limit",
+            "message": { "content": [{ "type": "text", "text": "You hit your limit" }] } });
+        let over = result(&json!({ "is_error": true, "result": "You hit your limit" }));
+        let is_limit = |ending: &Ending| {
+            matches!(
+                ending,
+                Ending::Failed {
+                    failure: Failure::UsageLimit { resets: Some(_) },
+                    ..
+                }
+            )
+        };
+        let mut reader = TalkReader::new("The task");
+        reader.steer(words(ID));
+        for one in [&limit, &said, &over] {
+            hears(&mut reader, one);
+        }
+        assert!(reader.limit().as_ref().is_some_and(is_limit));
+        hears(
+            &mut reader,
+            &json!({ "type": "user", "uuid": ID, "isReplay": true }),
+        );
+        assert_eq!(reader.limit(), None);
+        let error = json!({ "is_error": true, "subtype": "error_during_execution",
+            "errors": ["Not logged in"] });
+        hears(&mut reader, &result(&error));
+        let ending = end(&mut reader);
+        let is_told = matches!(
+            &ending,
+            Ending::Failed {
+                failure: Failure::SignedOut,
+                ..
+            }
+        );
+        assert!(is_told, "{ending:?}");
+
+        // One that says nothing of its reset does not get the time of the one before.
+        let mut reader = TalkReader::new("The task");
+        reader.steer(words(ID));
+        for one in [&limit, &said, &over] {
+            hears(&mut reader, one);
+        }
+        let replay = json!({ "type": "user", "uuid": ID, "isReplay": true });
+        for one in [&replay, &said, &over] {
+            hears(&mut reader, one);
+        }
+        let ending = end(&mut reader);
+        let failure = Failure::UsageLimit { resets: None };
+        assert!(
+            matches!(&ending, Ending::Failed { failure: one, .. } if *one == failure),
+            "{ending:?}"
+        );
+
+        // Its own limit still counts, also if it comes first.
+        let mut reader = TalkReader::new("The task");
+        hears(&mut reader, &result(&json!({})));
+        for one in [&limit, &said, &over] {
+            hears(&mut reader, one);
+        }
+        let ending = end(&mut reader);
+        assert!(is_limit(&ending), "{ending:?}");
+    }
+
+    /// The line can have been the result, or it wants an answer. Then both would wait.
+    #[test]
+    fn its_input_ends_once_orchard_missed_something_or_cannot_answer() {
+        let cut: fn(&mut TalkReader) = |reader| {
+            reader.line(Stream::Out, b"{\"type\":\"result\",\"res");
+        };
+        let too_long: fn(&mut TalkReader) = |reader| reader.missed();
+        let asks: fn(&mut TalkReader) = |reader| {
+            hears(
+                reader,
+                &json!({ "type": "control_request", "request_id": "1", "request": {} }),
+            );
+        };
+        for (misses, why) in [(cut, MISSED), (too_long, MISSED), (asks, ASKED)] {
+            let mut reader = TalkReader::new("The task");
+            reader.line(Stream::Out, b"A warning");
+            reader.line(Stream::Err, b"{");
+            assert!(!reader.has_said_all());
+            misses(&mut reader);
+            assert!(reader.has_said_all());
+            reader.says();
+            reader.steer(words(ID));
+            assert_eq!(reader.says(), b"");
+            let became = Became::Refused(why.into());
+            assert_eq!(
+                reader.steered(),
+                [Steered {
+                    id: ID.into(),
+                    became
+                }]
+            );
+        }
     }
 
     /// Else a run that never reached a model could count as one that did, or the other way around.

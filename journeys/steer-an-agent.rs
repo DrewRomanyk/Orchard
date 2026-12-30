@@ -328,7 +328,8 @@ fn a_lead_and_a_thread_hear_the_owner_too() {
     orchard.stop();
 }
 
-/// A played Claude Code. It says that it was told, and ends once nothing more can come.
+/// A played Claude Code. It says that it was told, and then works on in another turn, in which nothing more
+/// can come.
 const CLAUDE: &str = r#"here=$(dirname "$0")
 case "$*" in
   auth*) exec echo '{"loggedIn":true,"authMethod":"claude.ai","email":"anna@example.invalid","orgId":"7"}';;
@@ -344,6 +345,10 @@ echo "$more" > "$here/heard.new"
 mv "$here/heard.new" "$here/heard"
 echo '{"type":"result","subtype":"success","is_error":false,"result":"Done","user_message_uuids":["'"$id"'"]}'
 read -r more && exit 1
+echo '{"type":"system","subtype":"init","model":"m","mcp_servers":[{"name":"orchard","status":"connected"}]}'
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"I look at it now."}]}}'
+until [ -e "$here/enough" ]; do sleep 0.1; done
+echo '{"type":"result","subtype":"success","is_error":false,"result":"Done"}'
 exit 0
 "#;
 
@@ -379,6 +384,18 @@ fn claude_code_hears_the_owner_only_in_a_trial() {
         let heard = story.place.path("tools/heard");
         if is_trial {
             orchard.tap(&path, &body);
+            orchard.until(&story.task, PART, |part| {
+                orchard.log_text(part).contains("I look at it now")
+            });
+            // It works on, but nothing gets in any more. So the owner reads that before anything is kept.
+            let (path, mut body) = story.tap(&orchard);
+            body["requestId"] = "0199a1b2-0000-4000-8000-000000000002".into();
+            let (_, said) = orchard.refused(&path, &body);
+            assert_eq!(said, "The agent takes no more messages in this run.");
+            let part = story.part(&orchard);
+            assert_eq!(waiting(&part).len(), 1);
+            assert_eq!(part["run"]["hears"]["whyNot"], said, "{part:#}");
+            std::fs::write(story.place.path("tools/enough"), "").unwrap();
             orchard.until(&story.task, PART, |part| part["status"] != "working");
             let heard = std::fs::read_to_string(heard).unwrap();
             assert!(
@@ -386,7 +403,7 @@ fn claude_code_hears_the_owner_only_in_a_trial() {
                 "{heard}"
             );
             assert!(!heard.contains(WORDS), "{heard}");
-            assert!(heard.contains(text(&body["requestId"])), "{heard}");
+            assert!(heard.contains("000000000001"), "{heard}");
             // It never took them.
             story.words_wait(&orchard);
         } else {

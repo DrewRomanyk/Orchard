@@ -77,11 +77,28 @@ for (const who of Object.keys(PLACES) as Who[]) {
     await send(page).click();
     await expect(tray(page)).toContainText("On its way.");
     const run = runOf(orchard, who);
-    run.hears = { ...run.hears, notTold: "The agent was about to end, so it could not be told." };
+    run.hears = { notTold: "The agent takes no more messages in this run.", notToldAt: run.hears!.toldAt! };
     changed(orchard);
-    await expect(tray(page)).toContainText("Not delivered. The agent was about to end, so it could not be told. It waits in line");
+    await expect(tray(page)).toContainText("Not delivered. The agent takes no more messages in this run. It waits in line");
     await audit(page);
     expect(taps(orchard)).toHaveLength(1);
+  });
+
+  test(`${who}: words that did not reach the agent say nothing about earlier ones that did`, async ({ page, orchard }) => {
+    const box = await atWork(page, orchard, who);
+    const run = runOf(orchard, who);
+    await box.fill(WORDS);
+    await send(page).click();
+    const mine = (text: string) => tray(page).getByRole("group", { name: "You" }).filter({ hasText: text });
+    await expect(mine(WORDS)).toContainText("On its way.");
+    const { toldAt } = run.hears!;
+    await box.fill("And then the test");
+    await send(page).click();
+    await expect(mine("And then the test")).toContainText("On its way.");
+    run.hears = { toldAt: toldAt!, notTold: "The agent takes no more messages in this run.", notToldAt: run.hears!.toldAt! };
+    changed(orchard);
+    await expect(mine("And then the test")).toContainText("Not delivered. The agent takes no more messages in this run.");
+    await expect(mine(WORDS)).toContainText("On its way.");
   });
 
   test(`${who}: a run that cannot be told says why, and the words never go another way`, async ({ page, orchard }) => {

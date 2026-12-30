@@ -189,8 +189,8 @@ Decided on 2026-12-29. **The owner's words do not go to the tool. Orchard tells 
 
 Its input stays open, and the task goes in as the first message. Nothing else changes: the arguments, settings and environment that close a run are the same, and a test compares them.
 
-- **It is off until a real run has shown it,** and Steer says so. What stands here comes from its [documentation](https://code.claude.com/docs/en/headless) and was tried with a program that plays it. A debug build with `ORCHARD_STEERS_CLAUDE` switches it on for that trial. Until then every run starts exactly as before.
-- **Its result closes the input,** and it ends by itself. If a message came right before the result, it begins one more turn with it, and the run ends as that turn does. If it drops the message, the words still wait in Orchard. So we never wait for an answer to the last message, because an agent that waits for nobody would never end.
+- **It is off until a real run has shown it,** and Steer says so. The [reference of its SDK](https://code.claude.com/docs/en/agent-sdk/typescript) says that a message during a tool call is read in the same turn, and that the result names the messages which it answers. We found nothing that describes the lines of the input, what exactly a repeated message means, or what becomes of a message that waits as the input closes. So the trial has to show those. Until then a program plays it as we understand it. A debug build with `ORCHARD_STEERS_CLAUDE` switches it on for that trial. Until then every run starts exactly as before.
+- **Its first result closes the input,** and it ends by itself. If a message came right before the result, it begins one more turn with it. The run ends as that turn does, nothing of the one before counts, and Steer is refused meanwhile. A line that Orchard could not read closes the input too, because it can have been the result, and so does a question from Claude Code, because Orchard has no answer. If Claude Code drops the message, the words still wait in Orchard. So we never wait for an answer to the last message, because an agent that waits for nobody would never end.
 
 ## 5. Moving the built-in runner
 

@@ -8,8 +8,9 @@ use std::{env, fs, path::Path, sync::mpsc::Receiver, time::Duration};
 
 use common::{own_program::own, written_program::write_program};
 use orchard_runner::{
-    Adapter, Assignment, Became, Claude, Ended, Ending, Event, Failure, GuardCommand, McpCommand,
-    Name, OwnerWords, Run, RunFolder, Steered, Talks, Waiting,
+    Adapter, Assignment, Became, ByUse, Claude, Conversation, Ended, Ending, Event, Failure,
+    GuardCommand, McpCommand, Name, OwnerWords, Run, RunFolder, Steered, Talks, TokenCommand,
+    Waiting,
 };
 use tempfile::TempDir;
 
@@ -252,6 +253,44 @@ fn words_at_the_very_end_begin_another_turn_and_the_run_ends_as_that_one_does() 
     }
 }
 
+/// It says no word of its own in that turn, and then it is gone.
+#[test]
+fn a_turn_that_only_began_is_no_success() {
+    let stage = starts("one = hears()\nresult(task)\nbegins()\nagain(one)\nends()");
+    assert!(stage.steer(ONE, "the flag"));
+    let (got, _, ended) = stage.all();
+    assert_eq!(got, [ONE]);
+    let is_failed = matches!(ended.ending, Ending::Failed { .. });
+    assert!(is_failed && !ended.did_nothing, "{ended:?}");
+}
+
+/// Else Orchard would wait for its result, and it for the end of its input.
+#[test]
+fn a_run_ends_also_if_its_result_is_too_long_for_orchard() {
+    let stage = starts("result(task, result=\"x\" * (17 << 20))\nends()");
+    let (_, lines, ended) = stage.all();
+    assert!(
+        lines.iter().any(|line| line.contains("was skipped")),
+        "{lines:?}"
+    );
+    let is_failed = matches!(ended.ending, Ending::Failed { .. });
+    assert!(is_failed && !ended.did_nothing, "{ended:?}");
+}
+
+#[test]
+fn a_run_that_works_on_after_its_result_says_that_it_takes_no_more_words() {
+    let stage = starts(
+        "one = hears()\nresult(task)\nif hears() is not None: sys.exit(7)\nbegins()\nagain(one)\n\
+         says(\"I go on\")\nsignal.pause()",
+    );
+    assert!(stage.run.takes_words());
+    assert!(stage.steer(ONE, "the flag"));
+    stage.until("I go on");
+    assert!(!stage.run.takes_words());
+    assert!(!stage.steer(TWO, "the door"));
+    assert!(stage.run.stop(Duration::from_secs(5)).confirmed);
+}
+
 #[test]
 fn a_stop_ends_it_also_while_words_are_on_their_way() {
     let stage = starts("signal.pause()");
@@ -271,23 +310,48 @@ fn a_stop_ends_it_also_while_words_are_on_their_way() {
 fn it_hears_with_the_same_walls_and_only_once_somebody_tried_it() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let root = dir.path().canonicalize().unwrap();
-    let assignment = assignment(&root);
+    let mut assignment = assignment(&root);
     let settings = || fs::read(root.join("private/run-1/claude-settings.json")).unwrap();
-    let claude = plays(&root, "", true);
-    let usual = claude.prepare(&assignment).unwrap();
-    let walls = settings();
-    let Talks::Yes(launch, _) = claude.talks(&assignment).unwrap() else {
-        panic!("It hears nothing");
+    let gateway = ByUse {
+        address: "https://gateway.example".into(),
+        headers: vec![("x-team".into(), "bells".into())],
+        model: "some-model".into(),
+        id: "some".into(),
     };
-    assert_eq!(settings(), walls);
-    let (same, more) = launch.args.split_at(usual.args.len());
-    assert_eq!(same, usual.args);
-    assert_eq!(
-        more,
-        ["--input-format", "stream-json", "--replay-user-messages"]
-    );
-    assert_eq!((&launch.env, &launch.folder), (&usual.env, &usual.folder));
-    assert!(launch.talks && !usual.talks);
+    let known = |goes_on| Conversation {
+        id: Some("0199a1b2-0000-4000-8000-00000000000a".into()),
+        goes_on,
+        home: root.join("private/known"),
+    };
+    let kept = [None, Some(known(false)), Some(known(true))];
+    for (by_use, conversation) in [None, Some(gateway)]
+        .into_iter()
+        .flat_map(|by_use| kept.clone().map(|one| (by_use.clone(), one)))
+    {
+        assignment.conversation = conversation;
+        assignment.token = by_use.as_ref().map(|_| TokenCommand {
+            program: "/bin/echo".into(),
+            args: vec!["made-up".into()],
+        });
+        let claude = Claude {
+            by_use,
+            ..plays(&root, "", true)
+        };
+        let usual = claude.prepare(&assignment).unwrap();
+        let walls = settings();
+        let Talks::Yes(launch, _) = claude.talks(&assignment).unwrap() else {
+            panic!("It hears nothing");
+        };
+        assert_eq!(settings(), walls);
+        let (same, more) = launch.args.split_at(usual.args.len());
+        assert_eq!(same, usual.args);
+        assert_eq!(
+            more,
+            ["--input-format", "stream-json", "--replay-user-messages"]
+        );
+        assert_eq!((&launch.env, &launch.folder), (&usual.env, &usual.folder));
+        assert!(launch.talks && !usual.talks);
+    }
 
     let real = Claude::installed("");
     let why = real.why_deaf().unwrap();
