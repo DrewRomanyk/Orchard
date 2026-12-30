@@ -1819,7 +1819,7 @@ for (const [how, end] of [["the owner changes it", tappedOf], ["Orchard refuses 
   assert.deepEqual([here, there].map((host) => host.hasDrafts()), [false, true]);
 });
 
-for (const reload of [false, true]) for (const change of [false, true]) test(`a tap that ${change ? "the owner changes" : "Orchard refuses"} keeps its choices beside another window's words${reload ? " after a reload" : ""}`, async () => {
+for (const after of ["first", "reload", "retry"]) for (const change of [false, true]) test(`a tap that ${change ? "the owner changes" : "Orchard refuses"} keeps its choices beside another window's words${after === "first" ? "" : after === "reload" ? " after a reload" : " after a reload and retry"}`, async () => {
   const { hosts: [here, there], another, shared } = await twoWindows();
   const project = { name: "Tower", folder: "/tower" };
   const start = { agent: { accountId: "a" }, aim: { goal: "Nobody wakes up at night" } };
@@ -1828,10 +1828,11 @@ for (const reload of [false, true]) for (const change of [false, true]) test(`a 
   here.setDraft("new task start", start);
   here.setDraft("new task begun", { body, requestId: "first" });
   there.setDraft("new task", "Paint");
-  const owner = reload ? another() : here;
-  if (reload) {
+  const owner = after === "first" ? here : another();
+  if (owner !== here) {
     await owner.open();
     await settled();
+    if (after === "retry") owner.setDraft("new task begun", { body, requestId: "first" });
   }
   if (change) letGo(owner, "new task");
   else {
