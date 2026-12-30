@@ -47,6 +47,9 @@ const TALK = 100;
 const outdated = (message: string) => new Refused("outdated", message);
 /** The starts of a tap, or of an answer, in one word to compare. */
 const startsIn = (all: T.SeenStart[]) => all.map(({ phaseId, approval }) => `${phaseId} ${approval}`).sort().join();
+/** How the Host begins to say that a wait ended because of its news. */
+const CAME = "What it waited for has happened";
+const agentsIn = (all: T.SeenWorker[]) => all.map(({ phaseId, generation }) => `${phaseId} ${generation}`).sort().join();
 
 /** A question's words, as they were before the Lead changed them. */
 const asked = ({ goal, situation, ask, safeDefault, recommendation, attempts, options }: T.HelpRequest): T.HelpRequest["original"] =>
@@ -891,10 +894,10 @@ export class Mock {
     if (lead?.status === "working" && lead.run) running.push({ phaseId: `lead-${projectId}`, generation: lead.run.generation, name: "Lead", projectId });
     const held = !paused ? [] : mine.filter((task) => this.#held(task));
     const { starts, goesOn } = this.#then(held);
-    for (const task of held) for (const { id, name, status, afterLimit } of task.phaseDetails) {
+    for (const task of held) for (const { id, name, status, afterLimit, run } of task.phaseDetails) {
       if (status !== "stopped" || afterLimit?.next !== "goes_on") continue;
       const detail = afterLimit.at === undefined ? undefined : "The limit has to reset first.";
-      goesOn.push({ taskId: task.id, title: task.title, phaseId: id, name, accountId: afterLimit.accountId, afterLimit: true, ...(detail && { detail }) });
+      goesOn.push({ taskId: task.id, title: task.title, phaseId: id, name, generation: run!.generation, accountId: afterLimit.accountId, afterLimit: true, ...(detail && { detail }) });
     }
     return { newest: this.#pauses.get(projectId) ?? 0, running, starts, goesOn };
   }
@@ -902,7 +905,7 @@ export class Mock {
   /** What only the budget of this account holds, as it is once that is allowed. */
   #allowing(account: T.Account): T.Allowing {
     const { budget } = account;
-    if (budget !== "not_set" && budget !== "spent") return { starts: [], goesOn: [] };
+    if (budget !== "not_set" && budget !== "spent") return { starts: [], goesOn: [], later: false };
     account.budget = "no_limit";
     try {
       const { starts, goesOn } = this.#then(this.world.tasks.filter((task) => !this.#held(task)));
@@ -910,6 +913,7 @@ export class Mock {
       return {
         starts: starts.filter((one) => one.accountId === account.id && (budget === "spent" || !answers(one.phaseId))),
         goesOn: goesOn.filter((one) => one.accountId === account.id),
+        later: this.#mayWake(account),
       };
     } finally {
       account.budget = budget;
@@ -917,7 +921,7 @@ export class Mock {
   }
 
   /** What of these tasks starts or goes on by itself as soon as nothing holds it. */
-  #then(tasks: T.Task[]): T.Allowing {
+  #then(tasks: T.Task[]): Omit<T.Allowing, "later"> {
     const starts = tasks.flatMap((task): T.StartsThen[] => {
       const answered = task.phaseDetails.find((p) => p.goesOn?.holds);
       if (answered) {
@@ -931,9 +935,9 @@ export class Mock {
       return [{ taskId: task.id, title: task.title, phaseId: phase.id, name: phase.name, accountId, approval: number, at, ...(detail && { detail }) }];
     });
     const goesOn = tasks.flatMap((task) => this.#heard(task).map((phase): T.GoesOnThen => {
-      const { accountId, asks } = phase.run!;
+      const { accountId, asks, generation } = phase.run!;
       const detail = this.#cannotStart(this.#account(accountId), asks);
-      return { taskId: task.id, title: task.title, phaseId: phase.id, name: phase.name, accountId, ...(detail && { detail }) };
+      return { taskId: task.id, title: task.title, phaseId: phase.id, name: phase.name, generation, accountId, ...(detail && { detail }) };
     }));
     return { starts, goesOn };
   }
@@ -941,10 +945,23 @@ export class Mock {
   /** The phases whose news came and whose account lets them go on without a tap. */
   #heard({ phaseDetails }: T.Task): T.Phase[] {
     return phaseDetails.filter(({ status, waitsFor, run }) => {
-      if (status !== "continue" || waitsFor?.ended === undefined || !run) return false;
-      const { starts, budget } = this.#account(run.accountId);
-      return starts !== "ask" && budget !== "not_set" && budget !== "spent";
+      if (status !== "continue" || !waitsFor?.ended?.startsWith(CAME) || !run) return false;
+      return this.#mayWake(this.#account(run.accountId));
     });
+  }
+
+  /** Whose news came there and who was not named at that tap goes on only with another one. */
+  #othersAsk(account: T.Id, named: T.SeenWorker[]): void {
+    for (const { id, phaseDetails } of this.world.tasks) for (const phase of phaseDetails) {
+      if (phase.run?.accountId !== account || !phase.waitsFor?.ended?.startsWith(CAME) || named.some(({ phaseId }) => phaseId === phase.id)) continue;
+      Object.assign(phase.waitsFor, { ended: "You allowed its account without a limit meanwhile.", needsTap: "No agent starts by itself for it now. Look at the news, and continue the phase." });
+      this.changed([id]);
+    }
+  }
+
+  /** Whether news starts an agent there. On an account that is paid by use it never does. */
+  #mayWake({ starts, budget, byUse }: T.Account): boolean {
+    return starts !== "ask" && byUse === undefined && budget !== "not_set" && budget !== "spent";
   }
 
   /** Who works on one of these accounts, the Leads and threads last. */
@@ -1584,10 +1601,11 @@ export class Mock {
     }
     if (kind === "accounts" && part === "budget") {
       const account = this.#account(id);
-      const { budget, was, starts = [] } = body as T.SetBudget;
+      const { budget, was, starts = [], goesOn = [], later = false } = body as T.SetBudget;
       if (!repeat && was !== account.budget) throw outdated("The budget was changed after this was shown.");
       const then = this.#allowing(account);
-      if (!repeat && budget === "no_limit" && startsIn(then.starts) !== startsIn(starts)) throw outdated("What would start now has changed. Look at it again.");
+      if (!repeat && budget === "no_limit" && (startsIn(then.starts) !== startsIn(starts) || agentsIn(then.goesOn) !== agentsIn(goesOn) || then.later && !later)) throw outdated("What would start now has changed. Look at it again.");
+      if (!repeat && budget === "no_limit" && then.later) this.#othersAsk(id, goesOn);
       if (!repeat) account.budget = budget;
       if (!repeat && budget === "no_limit" && then.starts.length + then.goesOn.length > 0) this.#later(1, () => this.world.tasks.forEach((task) => this.startApproved(task)));
       if (!repeat && budget === "not_set") this.limits.ends(account.id, "What you chose for this limit ended, because you turned off automatic starts for an account in your choice.");

@@ -758,7 +758,7 @@ finish
     let project = host.add_project(&place);
     host.tap(
         &format!("{path}/budget"),
-        &json!({ "budget": "no_limit", "was": "not_set" }),
+        &json!({ "budget": "no_limit", "was": "not_set", "later": true }),
     );
     let lead = json!({ "accountId": work["id"], "startsItself": true });
     let shown = host.tap(&format!("/api/projects/{project}/lead"), &lead);
@@ -1121,7 +1121,7 @@ fn another_proxy_ends_what_was_approved_and_keeps_the_budget() {
     let mut host = Orchard::start(&place);
     let first = ready(&host);
     let account = format!("/api/accounts/{}", text(&first["id"]));
-    let no_limit = json!({ "budget": "no_limit", "was": "not_set" });
+    let no_limit = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     host.tap(&format!("{account}/budget"), &no_limit);
     let project = host.add_project(&place);
     let task = host.add_task(&project, "Quiet hours");
@@ -1409,7 +1409,7 @@ fn a_paused_project_gets_no_token_and_promises_nothing_on_a_changed_account() {
     let host = Orchard::start(&place);
     let work = ready(&host);
     let account = format!("/api/accounts/{}", text(&work["id"]));
-    let no_limit = json!({ "budget": "no_limit", "was": "not_set" });
+    let no_limit = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     host.tap(&format!("{account}/budget"), &no_limit);
     let yes = json!({ "starts": "balanced", "byUse": work["byUse"] });
     host.tap(&format!("{account}/starts"), &yes);
@@ -1478,7 +1478,7 @@ fn what_was_approved_beforehand_ends_with_the_account() {
     let work = ready(&host);
     let id = text(&work["id"]);
     let budget = format!("/api/accounts/{id}/budget");
-    let no_limit = json!({ "budget": "no_limit", "was": "not_set" });
+    let no_limit = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     host.tap(&budget, &no_limit);
     let project = host.add_project(&place);
     let task = host.add_task(&project, "Quiet hours");

@@ -517,7 +517,7 @@ fn a_backup_goes_on_and_ends_with_its_model() {
     assert_eq!(backup()["whyNot"], "Allow it without a limit first.");
     let (status, why) = orchard.refused(AT_LIMIT, &choice(&orchard, "backup", "codex", None));
     assert_eq!(status, 422, "{why}");
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/codex/budget", &budget);
     assert_eq!(backup().get("whyNot"), None);
     let (status, why) = orchard.refused(
@@ -668,7 +668,7 @@ fn a_choice_is_for_what_the_owner_saw() {
     // Taking back what the account may spend ends it for good.
     choose(&orchard, "reset", STAND_IN, None);
     let budget = |now: &str, was: &str| {
-        let set = json!({ "budget": now, "was": was });
+        let set = json!({ "budget": now, "was": was, "later": true });
         orchard.tap("/api/accounts/stand-in/budget", &set)["atLimit"].clone()
     };
     let ended = budget("not_set", "no_limit");
@@ -705,7 +705,7 @@ fn codex_goes_on_at_the_time_that_its_meters_show() {
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
     orchard.tap("/api/accounts/codex/ask", &json!({}));
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/codex/budget", &budget);
     let reset = || {
         let now = account(&orchard, "codex")["atLimit"].clone();
@@ -1260,7 +1260,7 @@ impl<'a> MadeUpCodex<'a> {
 
 fn may_use_codex(orchard: &Orchard) {
     orchard.tap("/api/accounts/codex/ask", &json!({}));
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/codex/budget", &budget);
 }
 

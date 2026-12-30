@@ -901,7 +901,7 @@ impl Orchard {
     pub fn allow_spending(&self) {
         self.tap(
             "/api/accounts/stand-in/budget",
-            &json!({ "budget": "no_limit", "was": "not_set" }),
+            &json!({ "budget": "no_limit", "was": "not_set", "later": true }),
         );
     }
 
