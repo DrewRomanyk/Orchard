@@ -71,6 +71,16 @@ for (const [what, events] of Object.entries<[kind: string, finger: number][]>({
   await expect(fold).toHaveAttribute("aria-expanded", was!);
 });
 
+test("a click on the heading ends its press, also if nobody heard that the finger went up", async ({ page, orchard }) => {
+  await orchard.open("work");
+  const left = await page.getByRole("main").getByRole("button", { name: "1 done" }).evaluate((el) => {
+    el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 2, buttons: 1 }));
+    el.dispatchEvent(new PointerEvent("click", { bubbles: true, pointerId: 1, detail: 1 }));
+    return document.documentElement.hasAttribute("data-heading-pressed");
+  });
+  expect(left).toBe(false);
+});
+
 test("a press that the browser ended, for example because the owner scrolled, folds nothing later", async ({ page, orchard }) => {
   await orchard.open("work");
   const fold = page.getByRole("main").getByRole("button", { name: "1 done" });
@@ -87,9 +97,12 @@ test("a press that the browser ended, for example because the owner scrolled, fo
     document.body.dispatchEvent(new PointerEvent("click", { ...place, detail: 1 }));
     el.removeAttribute("style");
   }, ends);
-  await folds("pointercancel");
-  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-  await expect(fold).toHaveAttribute("aria-expanded", was!);
+  // A move without a button says that it was let go outside of the window.
+  for (const ends of ["pointercancel", "pointermove"]) {
+    await folds(ends);
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await expect(fold, ends).toHaveAttribute("aria-expanded", was!);
+  }
   await folds("pointerup");
   await expect(fold).toHaveAttribute("aria-expanded", was === "true" ? "false" : "true");
 });

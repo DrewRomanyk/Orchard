@@ -47,16 +47,25 @@ export function followSections(): void {
     holds(isDown = false);
   }, true);
   // It was let go outside of the window.
-  addEventListener("pointermove", ({ buttons, pointerId }) => { if (!buttons && pointerId === by) holds(isDown = false); }, true);
-  addEventListener("click", ({ target, pointerId, clientX: x, clientY: y }) => {
-    // iOS does not always say that a finger went up. Then its click names it.
-    if (isDown && pointerId !== by) return;
-    holds(false);
+  addEventListener("pointermove", ({ buttons, pointerId }) => {
+    if (buttons || pointerId !== by) return;
+    if (isDown) pressed = undefined;
+    holds(isDown = false);
+  }, true);
+  const gives = ({ target, clientX: x, clientY: y }: MouseEvent) => {
     const was = pressed;
     pressed = undefined;
     // One that the browser gives to the heading opens the section by itself, wherever the heading is by now.
     if (!was || was.heading.contains(target as Node) || Math.hypot(x - was.x, y - was.y) > SLIPS) return;
     // Of a mouse the click only names the box around both places.
     if (!at(x, y, TAKES) && isSeen(was.heading)) was.heading.click();
+  };
+  addEventListener("click", (event) => {
+    // iOS does not always say that a finger went up. Then its click names it, or comes to the heading.
+    if (isDown && event.pointerId !== by && !pressed?.heading.contains(event.target as Node)) return;
+    isDown = false;
+    gives(event);
+    // Only now, because until then every frame has to let through where the finger was.
+    holds(false);
   });
 }
