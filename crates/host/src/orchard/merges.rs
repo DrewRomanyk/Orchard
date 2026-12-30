@@ -645,7 +645,7 @@ impl Orchard {
                 // A branch cannot be read, or its history is cut off, so nobody can tell. It is
                 // asked again next time.
                 None => {
-                    let about = Some((&*one.task, &*one.result));
+                    let about = Some((&*one.task, Some(&*one.result)));
                     let source = Source::Repository;
                     let unread = self.store.cannot_read(SPACE, source, &project.id, about);
                     unread.await?;

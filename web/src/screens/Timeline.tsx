@@ -84,7 +84,7 @@ export function Timeline({ task, phases, accounts, parts }: { task: OneChange; p
   const { changes, changesMerged } = wholeOf(task);
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
-      <p className="text-sm text-muted-foreground">{task.change.state === "out" ? "Not in the design any more" : `Change ${changes!.findIndex(({ id }) => id === task.change!.id) + 1} of ${changesMerged?.of ?? changes!.length}`}: <span className="text-foreground"><Inert text={task.change.title} /></span></p>
+      <p className="text-sm text-muted-foreground">{task.change.out ? "Not in the design any more" : `Change ${changes!.findIndex(({ id }) => id === task.change!.id) + 1} of ${changesMerged?.of ?? changes!.length}`}: <span className="text-foreground"><Inert text={task.change.title} /></span></p>
       {cards}
     </div>
   );

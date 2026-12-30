@@ -974,7 +974,7 @@ async fn a_change_begins_only_on_a_merge_that_can_be_seen_now() -> Result<()> {
     }
     let page = first_of(&desk, &task, "page").await?;
     let cannot_read = async |result: &str| {
-        let about = Some((&*task, result));
+        let about = Some((&*task, Some(result)));
         let store = &desk.store;
         store
             .cannot_read("home", Source::Repository, &desk.project, about)

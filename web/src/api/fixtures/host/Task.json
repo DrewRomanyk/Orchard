@@ -298,6 +298,7 @@
           ],
           "sent": true
         },
+        "out": true,
         "phaseIds": [
           "p-4",
           "p-5"

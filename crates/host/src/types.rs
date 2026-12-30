@@ -962,6 +962,8 @@ sent! {
         ;
         /// The `id` of the change that has to be merged before it.
         stands_on: Id,
+        /// The design left it out, whatever became of it since. It can be merged all the same.
+        out: bool,
     }
 
     /// Orchard opens a draft of the work by itself, and puts later work of the task onto it. It ends with

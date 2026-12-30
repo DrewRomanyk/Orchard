@@ -81,7 +81,7 @@ test("a yes to start counts for a change that comes back, and the owner reads th
   const task = takesOut(orchard);
   const names = task.namesChanges!;
   const [, page2, watch] = task.changes!;
-  Object.assign(page2!, { state: "out" });
+  Object.assign(page2!, { state: "out", out: true });
   names.changes = [names.changes[0]!, { name: "page", title: page2!.title, says: "Comes back", id: page2!.id, anew: true }, { name: "watch", title: watch!.title, says: "Stays", id: watch!.id }];
   names.out = [];
   await orchard.open("tasks/t-late?show=design");
@@ -120,12 +120,15 @@ test("the owner says of one change that it is merged, and of the flag only once 
   await expect(line(page, data!.title)).toContainText("Merged.");
 
   // The last one is out, so both that are left are merged now.
-  for (const phase of task.phaseDetails.filter(({ id }) => onPage!.phaseIds.includes(id))) {
-    phase.status = "done";
-    phase.result ??= { ...task.phaseDetails[0]!.result!, id: `res-${phase.id}` };
-    phase.result.decision = { kind: "accepted", at: "2026-12-21T09:00:00Z", by: "Sam", note: "" } as never;
-  }
-  watch!.state = "out";
+  const accept = ({ phaseIds }: { phaseIds: string[] }) => {
+    for (const phase of task.phaseDetails.filter(({ id }) => phaseIds.includes(id))) {
+      phase.status = "done";
+      phase.result ??= { ...task.phaseDetails[0]!.result!, id: `res-${phase.id}` };
+      phase.result.decision = { kind: "accepted", at: "2026-12-21T09:00:00Z", by: "Sam", note: "" } as never;
+    }
+  };
+  accept(onPage!);
+  Object.assign(watch!, { state: "out", out: true });
   plan.words.push({ number: 90, by: "repository", point: "merged", reached: true, resultId: resultOf(onPage!), at: "2026-12-21T09:00:00Z", readAt: "2026-12-21T09:00:00Z", fresh: true, proof: "" });
   orchard.mock.changed([task.id], [task.projectId]);
   await expect(page.locator("#main")).toContainText("2 of 2 merged");
@@ -137,6 +140,19 @@ test("the owner says of one change that it is merged, and of the flag only once 
   // Any of its changes can say it, and it counts for the task.
   await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ resultId: resultOf(data!), flag: "late-saves", point: "flag_everyone", reached: true });
   await expect(await opens()).toContainText("Counts as on for everyone.");
+
+  // Somebody merged the one that is out there all the same. That changes nothing here, and nothing can be said about it.
+  accept(watch!);
+  Object.assign(watch!, { state: "merged", says: "Merged." });
+  orchard.mock.changed([task.id], [task.projectId]);
+  await orchard.open("tasks/t-late?change=t-late-1");
+  await expect(await opens()).toContainText("Counts as on for everyone.");
+  await orchard.open("tasks/t-late?change=t-late-3");
+  await expect(page.locator("#main")).toContainText(`Not in the design any more: ${watch!.title}`);
+  await expect(page.locator("#main")).toContainText("2 of 2 merged");
+  await page.getByRole("button", { name: "More about this task" }).click();
+  await expect(page.getByRole("menuitem", { name: "Drop this task…" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Say whether it is merged…" })).toHaveCount(0);
 });
 
 test("a change that is out offers nothing that the Host refuses, and one that is left alone is merged for itself", async ({ page, orchard }) => {
@@ -146,8 +162,8 @@ test("a change that is out offers nothing that the Host refuses, and one that is
   const gone = new Set([...onPage!.phaseIds, ...watch!.phaseIds]);
   task.phaseDetails = [design, ...task.phaseDetails.filter(({ id }) => !gone.has(id))];
   const sent = { ...data!.pullRequest!, shown: { id: "sent-page", tries: 1 }, number: 8, state: "half" as const, stands: undefined, beforeYes: true, draft: true, problem: "GitHub did not answer." };
-  Object.assign(onPage!, { state: "out", says: "Not in the design any more.", phaseIds: [], pullRequest: sent });
-  Object.assign(watch!, { state: "out", says: "Not in the design any more.", phaseIds: [] });
+  Object.assign(onPage!, { state: "out", out: true, says: "Not in the design any more.", phaseIds: [], pullRequest: sent });
+  Object.assign(watch!, { state: "out", out: true, says: "Not in the design any more.", phaseIds: [] });
   Object.assign(task.plan, { words: [], flag: "late-saves" });
   delete data!.pullRequest;
   orchard.mock.changed([task.id], [task.projectId]);

@@ -763,6 +763,7 @@ fn task_change(view: &store::TaskView, line: &store::LineView, around: &Around) 
             .collect(),
         facts: change_facts(line, around),
         stands_on: line.stands_on.clone(),
+        out: line.is_out.then_some(true),
     }
 }
 

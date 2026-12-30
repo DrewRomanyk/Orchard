@@ -93,7 +93,7 @@ export function Asked({ view, at, phase, named, looking, look }: {
       })}
       {!alone && !dropped && (isText(at) ? <DesignAsks at={at} view={view} phase={phase} />
         : phase && (typeof at !== "string" || at === "ok") ? <PhaseBody key={phase.id} phase={phase} view={view} except={named?.request} result={<ResultAsks phase={phase} view={view} />} />
-        : typeof at === "string" && at !== "ok" && task.change?.state !== "out" && <Sent at={at} view={view} looking={looking} look={look} />)}
+        : typeof at === "string" && at !== "ok" && !task.change?.out && <Sent at={at} view={view} looking={looking} look={look} />)}
       {at === "ok" && !alone && <ReviewTextPart task={task} />}
       {above && newerIn(task) && !dropped && <p className="note">{goesOnWithOlder(task)} <button type="button" className="link" onClick={() => view.design()}>Read it</button></p>}
       {above && !dropped && <Wishes task={task} />}

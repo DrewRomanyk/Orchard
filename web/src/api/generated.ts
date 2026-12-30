@@ -5572,6 +5572,8 @@ export type TaskChange = {
   phaseIds: Array<string>,
   /** The `id` of the change that has to be merged before it. */
   standsOn?: string,
+  /** The design left it out, whatever became of it since. It can be merged all the same. */
+  out?: boolean,
   pullRequest?: SentPullRequest,
   /** What the owner went on without. */
   leftOut?: LeftOut,

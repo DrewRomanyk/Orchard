@@ -6,7 +6,7 @@ import { isFinished } from "../src/ui/words.ts";
 
 /** Where a change stands and what it waits for, as `how_it_stands` in the Host's `show.rs`. */
 export function changeNow(task: T.Task, change: T.TaskChange, merged: string[]): T.TaskChange {
-  if (change.state === "out") return change;
+  if (change.out) return change;
   const steps = task.phaseDetails.filter(({ id }) => change.phaseIds.includes(id));
   const result = steps.findLast(({ status }) => status === "done")?.result?.id;
   const sent = change.pullRequest;

@@ -506,7 +506,7 @@ impl Desk {
             Some(task) => self.result(task).await?,
             None => None,
         };
-        let about = task.zip(result.as_deref());
+        let about = task.map(|task| (task, result.as_deref()));
         self.store.cannot_read("home", source, project, about).await
     }
 

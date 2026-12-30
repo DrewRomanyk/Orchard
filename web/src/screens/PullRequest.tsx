@@ -435,7 +435,7 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, free, ask
           <Button variant={asked === "to_open" ? "default" : "outline"} onClick={() => { look(anew(sent)); focusOn(HEAD); }}>{sent.stands === "open" ? "Add latest commit" : "Open another pull request"}</Button>
         </Decide>
       )}
-      {sent.state === "half" && (may || early && free) && <Finish task={task} sent={sent} own={own && task.change?.state !== "out"} anew={early ? undefined : () => { look(anew(sent)); focusOn(HEAD); }} />}
+      {sent.state === "half" && (may || early && free) && <Finish task={task} sent={sent} own={own && !task.change?.out} anew={early ? undefined : () => { look(anew(sent)); focusOn(HEAD); }} />}
       {sent.state !== "opened" && <WhatWasSent sent={sent} />}
     </>
   );

@@ -2060,7 +2060,7 @@ export class Mock {
     if (flag === undefined && (point === "flag_some" || point === "flag_everyone")) throw new Refused("blocked", "This task ships behind no flag.");
     const said = point === "done" ? (flag === undefined ? "merged" : "flag_everyone") : point;
     // The flag is about all of several changes. Any of them can say it, and it stands with the last one.
-    const last = said === "merged" ? undefined : task.changes?.findLast(({ state }) => state !== "out");
+    const last = said === "merged" ? undefined : task.changes?.findLast(({ out }) => !out);
     const about = (last && this.#delivered(ofChange(task, last.id))) ?? resultId;
     const { sets } = ownerSays(plan.words, { resultId: about, flag: task.changes && !last ? undefined : flag }, said, reached, last !== undefined);
     const number = this.#nextWord(task);
@@ -3192,7 +3192,7 @@ export class Mock {
 
   #summary(task: T.Task): T.TaskSummary {
     const { id, projectId, title, workflow, updatedAt, stage, waits, followed: known, waitedForBy, onlyReads, initiativeId, phaseDetails, plan } = task;
-    const changes = this.#lines(task).filter(({ state }) => state !== "out");
+    const changes = this.#lines(task).filter(({ out }) => !out);
     const phases = phaseDetails.map(({ id, name, status }): T.PhaseLine => {
       const unseen = status === "working" ? this.unseen.get(id) : undefined;
       const noRoom = status === "working" ? this.noRoom.get(id) : undefined;

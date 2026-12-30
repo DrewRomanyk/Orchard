@@ -137,6 +137,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let first = TaskChange {
         facts: ChangeFacts::default(),
         stands_on: None,
+        out: None,
         ..task_change(ChangeState::Waits)
     };
     let others = all(ChangeState::ALL, |state| json(&task_change(state)));

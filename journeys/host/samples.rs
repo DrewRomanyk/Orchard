@@ -2757,6 +2757,7 @@ pub fn task_change(state: ChangeState) -> TaskChange {
         phase_ids: vec![s("p-4"), s("p-5")],
         facts: change_facts(),
         stands_on: Some(s("t-1-1")),
+        out: Some(true),
     }
 }
 

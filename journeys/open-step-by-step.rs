@@ -2093,6 +2093,32 @@ async fn what_orchard_looks_at_itself_is_no_news_for_the_owner() -> Result<()> {
     Ok(())
 }
 
+/// Another version of the design can put the changes into another order, and the flag stays one of the task.
+#[tokio::test]
+async fn a_flag_that_nobody_can_read_counts_for_nothing_whichever_change_is_the_last_one()
+-> Result<()> {
+    let menu = Menu::open().await?;
+    let (desk, task) = (&menu.desk, &menu.task);
+    desk.another_change(task).await?;
+    desk.accept_all(task).await?;
+    let id = menu.view().await?.id;
+    let everyone = async || {
+        let words = desk.plan(task).await?.words.into_iter();
+        let words = words.filter(|word| word.point == Point::FlagEveryone && word.reached);
+        Ok::<_, sqlx::Error>(words.map(|word| word.fresh).collect::<Vec<_>>())
+    };
+    for (sql, fresh) in [
+        ("UPDATE rollouts SET seen=100", true),
+        ("UPDATE lines SET number=9 WHERE number=1", true),
+        ("UPDATE rollouts SET seen=NULL", false),
+    ] {
+        sqlx::query(sql).execute(&desk.raw).await?;
+        desk.store.report_flags("home", &id).await?;
+        assert_eq!(everyone().await?, [fresh], "{sql}");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn others_hear_how_far_the_flag_of_a_task_is() -> Result<()> {
     let mut menu = Menu::open().await?;
