@@ -2,6 +2,7 @@
 
 use std::{
     collections::BTreeSet,
+    io,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -311,13 +312,19 @@ impl Orchard {
                 let mut open = self.copies.lock().await;
                 folders.iter().for_each(|folder| drop(open.remove(folder)));
                 drop(open);
+                let scratch: Vec<_> = runs.iter().map(|run| self.places.scratch(run)).collect();
                 // One that cannot go keeps none of the others here.
                 let gone = blocking(move || {
+                    let ways = scratch
+                        .iter()
+                        .map(|one| orchard_runner::remove_short_way(one));
+                    let ways: Vec<_> = ways.collect();
                     let away: Vec<_> = folders.iter().map(|one| move_away(one)).collect();
                     fault::point("deleted folders moved away");
                     let gone: Vec<_> = folders.iter().map(|one| remove_what_moved(one)).collect();
                     away.into_iter().try_for_each(|one| one.map(drop))?;
-                    gone.into_iter().collect::<orchard_runner::Result<()>>()
+                    gone.into_iter().collect::<orchard_runner::Result<()>>()?;
+                    Ok::<_, orchard_runner::Error>(ways.into_iter().collect::<io::Result<()>>()?)
                 });
                 gone.await??;
                 forgotten?;
