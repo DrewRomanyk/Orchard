@@ -24,6 +24,7 @@
         "step": "backup"
       },
       "available": true,
+      "billed": "plan",
       "budget": "left",
       "byUse": {
         "mark": "m2",
