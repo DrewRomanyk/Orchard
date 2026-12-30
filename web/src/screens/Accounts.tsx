@@ -52,7 +52,7 @@ export function AccountsSection() {
 function Usual() {
   const { sends = "steer" } = useSettings();
   return (
-    <Setting name="While an agent works, Send means" about="Steer: it reads your words at its next step and works on. Interrupt: it stops and goes on with them. Queue: they wait until it has finished. Where an agent cannot do that, your words wait and the button says so. Only this browser remembers it.">
+    <Setting name="While an agent works, Send means">
       {(names) => <Segmented {...names} options={{ steer: NAMES.steer, interrupt: NAMES.interrupt, queue: NAMES.queue }} value={sends} onValueChange={(next) => choose({ sends: next === "steer" ? undefined : next })} />}
     </Setting>
   );
@@ -65,6 +65,7 @@ function AllowIt({ account }: { account: Account }) {
       {(allowing) => (
         <div className="grid gap-2">
           <ThatStarts {...allowing} />
+          {allowing.later && <p>From then on, agents on this account that wait for something go on by themselves once it has come.</p>}
           <Budget account={account} budget="no_limit" allowing={allowing}>Allow without a limit{atOnce(allowing) > 0 && ` and start ${count(atOnce(allowing), "agent")}`}</Budget>
         </div>
       )}
@@ -72,24 +73,27 @@ function AllowIt({ account }: { account: Account }) {
   );
 }
 
-const NOTHING: Allowing = { starts: [], goesOn: [] };
+const NOTHING: Allowing = { starts: [], goesOn: [], later: false };
 
 function Budget({ account, budget, allowing = NOTHING, children }: { account: Account; budget: SetBudget["budget"]; allowing?: Allowing; children: ReactNode }) {
   const change = useChange();
   // Whether it is ready now says nothing about what it may spend, and the owner may just have asked for that.
   const { ready: _, pays, billed, ...rests } = terms(account);
-  const shown = useShown({ ...rests, payer: { pays, billed }, now: allowing.starts, goesOn: allowing.goesOn }, {
+  const shown = useShown({ ...rests, payer: { pays, billed }, now: allowing.starts, goesOn: allowing.goesOn, later: allowing.later }, {
     now: newStarts.starts, goesOn: newStarts.goesOn,
     id: "the account", name: "the name",
     // The first answer of its tool only says that the plan is there, which the text beside it named already.
     payer: (was, now) => (was.pays === now.pays && was.billed === "unknown" && now.billed === "plan" ? undefined : "who pays"),
     reach: "what it can reach", budget: "the budget",
+    later: (_, now) => (now ? "what goes on later" : undefined),
     // None of these says anything about what it may spend. Only the owner changes how it starts.
     starts: () => undefined, risk: () => undefined, signedIn: () => undefined, runsAs: () => undefined, plugin: () => undefined,
   });
   return (
     <Act change={change} shown={shown} onAct={(was) => void change.send<Account, SetBudget>(paths.account(was.id) + "/budget", {
       budget, was: was.budget, ...(was.now.length > 0 && { starts: was.now.map(({ phaseId, approval }) => ({ phaseId, approval })) }),
+      ...(was.goesOn.length > 0 && { goesOn: was.goesOn.map(({ phaseId, generation }) => ({ phaseId, generation })) }),
+      ...(was.later && { later: true }),
     }, {
       say: budget === "no_limit" ? "No limit chosen" : "Automatic starts turned off", focus: `account-${was.id}`,
     })}>{children}</Act>

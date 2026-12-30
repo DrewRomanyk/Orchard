@@ -16,10 +16,10 @@ use cuts::cut_short;
 use desk::*;
 use orchard_core::{Budget, artifact::Values, handoff::Blocked, lead::Skip, phase::Status};
 use orchard_store::{
-    ActionEnd, ActionState, ActionWords, Agent, Aim, Archiving, Asks, Begin, Ending, Finished,
-    Given, In, Interrupting, KindProposes, Left, MadeArtifact, NewDraft, NewProject, NewSending,
-    NewWords, OwnWords, PauseShown, Process, Progress, Receiver, Refusal, Running, Saving,
-    SeenArchiving, SendingState, SetAside, Stood, Store, TakingUp, Tap, Tapped, There,
+    ActionEnd, ActionState, ActionWords, Agent, Aim, Allows, Archiving, Asks, Begin, Ending,
+    Finished, Given, In, Interrupting, KindProposes, Left, MadeArtifact, NewDraft, NewProject,
+    NewSending, NewWords, OwnWords, PauseShown, Process, Progress, Receiver, Refusal, Running,
+    Saving, SeenArchiving, SendingState, SetAside, Stood, Store, TakingUp, Tap, Tapped, There,
     UpstreamView, WaitingWords, Word, Worker,
 };
 use sqlx::Result;
@@ -287,7 +287,7 @@ async fn a_page_from_before_the_archive_changes_nothing() -> Result<()> {
     );
     assert_eq!(store.take(tap(), &question, 1).await?, no);
     assert_eq!(store.choose_task(tap(), &asks, pause).await?, no);
-    let held = store.hold_task(tap(), &asks, pause, &[]).await?;
+    let held = store.hold_task(tap(), &asks, pause, &[], &[]).await?;
     assert_eq!(held, Tapped::Refused(ARCHIVED));
     let up = TakingUp {
         publication: 1,
@@ -489,9 +489,19 @@ async fn allowing_an_account_names_nothing_of_an_archived_project() -> Result<()
         matches!(&*left, [(phase, _)] if *phase == stays),
         "{left:?}"
     );
-    let old = (desk.store).allow(tap(), "codex", Budget::NotSet, &both);
+    let allows = |starts| Allows {
+        starts,
+        goes_on: &[],
+        later: true,
+    };
+    let old = (desk.store).allow(tap(), "codex", Budget::NotSet, allows(&both), &|| 1);
     assert_eq!(old.await?, Tapped::Refused(Refusal::Outdated));
-    done((desk.store.allow(tap(), "codex", Budget::NotSet, &left)).await?);
+    done(
+        (desk
+            .store
+            .allow(tap(), "codex", Budget::NotSet, allows(&left), &|| 1))
+        .await?,
+    );
     Ok(())
 }
 

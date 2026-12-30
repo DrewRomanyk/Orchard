@@ -1,0 +1,13 @@
+[Unit]
+Description=Independent whole check of main
+
+[Service]
+Type=exec
+StateDirectory=orchard-nightly
+CacheDirectory=orchard
+WorkingDirectory=%h/.local/share/orchard-nightly
+EnvironmentFile=%h/.config/orchard/nightly
+ExecStart=/usr/bin/flock --nonblock --conflict-exit-code 75 --close %h/.cache/orchard/heavy.lock mise exec -- node scripts/nightly.mjs
+SuccessExitStatus=75
+RuntimeMaxSec=1h59min
+TimeoutStopSec=45s

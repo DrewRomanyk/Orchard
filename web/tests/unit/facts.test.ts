@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Account, HelpRequest, Phase, Task } from "../../src/api/types.ts";
-import { accountsChanged, steeredChanged, terms, whyFinal } from "../../src/screens/facts.ts";
+import { accountsChanged, steeredChanged, terms, whoGets, whyFinal } from "../../src/screens/facts.ts";
 import { CANNOT } from "../../mock/fates.ts";
 
 test("the Lead's answer can be corrected until its phase is accepted or the design is approved again", () => {
@@ -58,4 +58,13 @@ test("the first answer of a tool is no change, but everything the owner could re
   // What an account that is not chosen costs is read when it is chosen.
   const chosen = (id: string) => accountsChanged([ready, { ...ready, id: "b", name: "Other" }].map(terms), [ready, { ...missing, id: "b", name: "Other" }].map(terms), id);
   assert.deepEqual([chosen("a"), chosen("b"), chosen("")], [undefined, "what Other costs or may do", undefined]);
+});
+
+test("whoever pays, may do more, is signed in or used up is somebody else to the owner's words", () => {
+  const account = { id: "a", name: "Codex", pays: "Your plan", reach: "The folder", budget: "no_limit", starts: "ask", available: true, signedIn: "one" } as Account;
+  const is = (more: Partial<Account>) => whoGets(terms({ ...account, ...more }));
+  assert.equal(is({}), whoGets(terms({ ...account })));
+  for (const more of [{ id: "b" }, { pays: "Your key" }, { reach: "Everything" }, { signedIn: "two" }, { available: false, why: "Signed out" }, { limit: { until: "2027-01-01T00:00:00Z", guessed: false } }]) assert.notEqual(is(more), is({}), JSON.stringify(more));
+  assert.notEqual(whoGets(undefined), is({}));
+  assert.notEqual(whoGets(terms(account), true), whoGets(terms(account), false));
 });

@@ -38,6 +38,7 @@ const ANSWERS: Record<string, string> = {
   "/api/projects/*/trials": "Trial",
   "/api/projects/*/downloads": "Downloads",
   "/api/previews": "Preview",
+  "/api/storage": "Storage",
   "/api/news": "NewsLine",
   "/api/tasks/*/design/*": "DesignRevision",
   "/api/phases/*/changes": "Changes",

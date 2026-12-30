@@ -3,7 +3,7 @@ import type { Locator, Page } from "@playwright/test";
 import { newTasks } from "../../mock/story.ts";
 import type { Account, Proposal } from "../../src/api/types.ts";
 import type { Mock } from "../../mock/server.ts";
-import { audit, expect, needsYou, sidebar, tapRow, test } from "./orchard.ts";
+import { audit, expect, needsYou, NOTHING_SENT, sidebar, slowly, tapRow, tapsBeside, test, UNCLEAR } from "./orchard.ts";
 
 const phone = () => test.info().project.name === "phone";
 const needs = (page: Page) => page.getByRole("table", { name: "Needs you" });
@@ -88,6 +88,55 @@ test("a short question is answered in its row, which stays where it is and says 
   await page.goto(`${orchard.url}#/work`);
   await page.goto(`${orchard.url}#/home`);
   await expect(row(page, "Should the journey also stop")).toHaveCount(0);
+});
+
+test("a tap in the gap between two answers sends none of them, and one right beside the second one sends that", async ({ page, orchard }) => {
+  await orchard.open();
+  const question = row(page, REPLAY);
+  const [yes, no] = [question.getByRole("button", { name: /^Yes, stop there too/ }), question.getByRole("button", { name: "No, five are enough" })];
+  // Everywhere else around them the link of the row takes the tap, so here is some room that takes none.
+  await no.evaluate((el) => { el.parentElement!.style.paddingBottom = "12px"; });
+  await no.scrollIntoViewIfNeeded();
+  const last = (await no.boundingBox())!;
+  const link = { x: last.x + last.width + 3, y: last.y + last.height / 2 };
+  expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("a") !== null, link)).toBe(true);
+  await tapsBeside(page, link, no);
+  await expect(question.getByText(UNCLEAR)).toBeVisible();
+  for (let far = 1; far < 6; far++) for (const one of [yes, no]) {
+    await expect(question.locator("[data-moved]")).toHaveCount(0);
+    const [first, second] = [(await yes.boundingBox())!, (await no.boundingBox())!];
+    // On a wide screen they stand below each other.
+    const below = second.y >= first.y + first.height;
+    expect(below ? second.y - first.y - first.height : second.x - first.x - first.width).toBe(6);
+    await tapsBeside(page, below ? { x: second.x + second.width / 2, y: first.y + first.height + far } : { x: first.x + first.width + far, y: first.y + first.height / 2 }, one);
+    await expect(question.getByText(UNCLEAR)).toBeVisible();
+  }
+  expect(orchard.sent()).toEqual([]);
+  await expect(question.locator("[data-moved]")).toHaveCount(0);
+  const { x, y, width, height } = (await no.boundingBox())!;
+  await tapsBeside(page, { x: x + width / 2, y: y + height + 3 }, no);
+  await expect.poll(() => orchard.sent()).toEqual([expect.objectContaining({ path: "/api/requests/req-point/answer", body: expect.objectContaining({ responseId: "point-2" }) })]);
+});
+
+test("where a refusal moves the answers, the same tap once more gives no other one", async ({ page, orchard }) => {
+  test.skip(phone(), "There the sentence moves none of them.");
+  await orchard.open();
+  await slowly(page);
+  const question = row(page, REPLAY);
+  const [yes, no] = [question.getByRole("button", { name: /^Yes, stop there too/ }), question.getByRole("button", { name: "No, five are enough" })];
+  await no.scrollIntoViewIfNeeded();
+  const { x, y, width, height } = (await yes.boundingBox())!;
+  const at = { x: x + width / 2, y: y + height - 1 };
+  await tapsBeside(page, { x: at.x, y: y + height + 3 }, yes);
+  await expect(question.getByText(UNCLEAR)).toBeVisible();
+  expect(await no.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), at), "the other one stands there now").toBe(true);
+  await expect(no).toHaveAttribute("data-moved");
+  await page.mouse.click(at.x, at.y);
+  await expect(question.getByText(NOTHING_SENT)).toBeVisible();
+  expect(orchard.sent()).toEqual([]);
+  await expect(question.locator("[data-moved]")).toHaveCount(0, { timeout: 10_000 });
+  await no.click();
+  await expect.poll(() => orchard.sent()).toMatchObject([{ body: { responseId: "point-2" } }]);
 });
 
 /** The one line that says who the tap of an answer starts, and who pays. */

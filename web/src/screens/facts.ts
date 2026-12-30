@@ -128,6 +128,9 @@ export const chosenAccount = ({ id, signedIn }: Terms) => ({ accountId: id, ...(
 export const termsChanged = (was: Terms | undefined, now: Terms | undefined) =>
   (was && now && !was.ready ? !same(withoutAnswer(was), withoutAnswer(now)) : !same(was, now));
 
+/** Who gets the owner's words and on what terms, as `Act` wants it, with all that the page says about it. */
+export const whoGets = (account: Terms | undefined, ...more: unknown[]): string => JSON.stringify([account, ...more]);
+
 /** What does not come from the tool itself. Who could pay stands in `pays` before it answers. */
 const withoutAnswer = ({ ready: _, signedIn: __, billed: ___, ...rests }: Terms) => rests;
 

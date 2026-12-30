@@ -28,7 +28,6 @@ struct Gateway {
     address: String,
     asked: Arc<Mutex<Vec<Asked>>>,
     /// What the commands of an answer do. The stand-in for Claude Code needs none.
-    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
     commands: Arc<Mutex<Vec<String>>>,
 }
 
@@ -66,45 +65,54 @@ impl Gateway {
         let (all, next) = (asked.clone(), commands.clone());
         thread::spawn(move || {
             for stream in listener.incoming() {
-                let mut stream = BufReader::new(stream.unwrap());
-                let mut head = String::new();
-                while !head.ends_with("\r\n\r\n") && stream.read_line(&mut head).unwrap() > 0 {}
-                let (first, headers) = head.split_once("\r\n").unwrap();
-                let mut one = Asked {
-                    path: first.split(' ').nth(1).unwrap().into(),
-                    headers: headers.into(),
-                    body: Value::Null,
-                    answered: 200,
-                };
-                let mut body = vec![0; one.header("content-length").parse().unwrap_or(0)];
-                stream.read_exact(&mut body).unwrap();
-                one.body = serde_json::from_slice(&body).unwrap_or_default();
-                let mut all = all.lock().unwrap();
-                let token = one.header("authorization").to_owned();
-                let used = all.iter().filter(|a| a.header("authorization") == token);
-                one.answered = match used.count() < most {
-                    // Codex asks for this list at first. Many gateways have none.
-                    _ if one.path.contains("/models") => 404,
-                    true => 200,
-                    false => 401,
-                };
-                let (kind, said) = match one.body["stream"] == true && one.answered == 200 {
-                    true => (
-                        "text/event-stream",
-                        stream_of(&one.body, &next.lock().unwrap()),
-                    ),
-                    // Some gateways repeat a token that they refuse.
-                    false => ("application/json", json!({ "error": token }).to_string()),
-                };
-                let answer = format!(
-                    "HTTP/1.1 {} So\r\nContent-Type: {kind}\r\nConnection: close\r\n\
+                // Claude Code can open one and say nothing there for a minute.
+                let (all, next) = (all.clone(), next.clone());
+                thread::spawn(move || {
+                    let mut stream = BufReader::new(stream.unwrap());
+                    let mut head = String::new();
+                    while !head.ends_with("\r\n\r\n")
+                        && stream.read_line(&mut head).unwrap_or(0) > 0
+                    {}
+                    if head.is_empty() {
+                        return;
+                    }
+                    let (first, headers) = head.split_once("\r\n").unwrap();
+                    let mut one = Asked {
+                        path: first.split(' ').nth(1).unwrap().into(),
+                        headers: headers.into(),
+                        body: Value::Null,
+                        answered: 200,
+                    };
+                    let mut body = vec![0; one.header("content-length").parse().unwrap_or(0)];
+                    stream.read_exact(&mut body).unwrap();
+                    one.body = serde_json::from_slice(&body).unwrap_or_default();
+                    let mut all = all.lock().unwrap();
+                    let token = one.header("authorization").to_owned();
+                    let used = all.iter().filter(|a| a.header("authorization") == token);
+                    one.answered = match used.count() < most {
+                        // Codex asks for this list at first. Many gateways have none.
+                        _ if one.path.contains("/models") => 404,
+                        true => 200,
+                        false => 401,
+                    };
+                    let (kind, said) = match one.body["stream"] == true && one.answered == 200 {
+                        true => (
+                            "text/event-stream",
+                            stream_of(&one.body, &next.lock().unwrap()),
+                        ),
+                        // Some gateways repeat a token that they refuse.
+                        false => ("application/json", json!({ "error": token }).to_string()),
+                    };
+                    let answer = format!(
+                        "HTTP/1.1 {} So\r\nContent-Type: {kind}\r\nConnection: close\r\n\
                      Content-Length: {}\r\n\r\n{said}",
-                    one.answered,
-                    said.len()
-                );
-                all.push(one);
-                // Whoever asked may be gone already.
-                let _ = stream.get_mut().write_all(answer.as_bytes());
+                        one.answered,
+                        said.len()
+                    );
+                    all.push(one);
+                    // Whoever asked may be gone already.
+                    let _ = stream.get_mut().write_all(answer.as_bytes());
+                });
             }
         });
         Self {
@@ -160,12 +168,20 @@ fn for_claude(body: &Value, commands: &[String]) -> [Value; 6] {
     let done = parts.flatten().filter(|one| one["type"] == "tool_result");
     let done = done.count();
     let (block, delta, why) = match commands.get(done) {
-        Some(command) => (
-            json!({ "type": "tool_use", "id": format!("toolu_{done}"), "name": "Bash", "input": {} }),
-            json!({ "type": "input_json_delta",
-                "partial_json": json!({ "command": command }).to_string() }),
-            "tool_use",
-        ),
+        Some(command) => {
+            // One of Orchard's tools and its input, or a command.
+            let input = json!({ "command": command }).to_string();
+            let (name, input) = match command.split_once(' ') {
+                Some((name, input)) if name.starts_with("mcp__") => (name, input.to_owned()),
+                _ => ("Bash", input),
+            };
+            (
+                json!({ "type": "tool_use", "id": format!("toolu_{done}"), "name": name,
+                    "input": {} }),
+                json!({ "type": "input_json_delta", "partial_json": input }),
+                "tool_use",
+            )
+        }
         None => (
             json!({ "type": "text", "text": "" }),
             json!({ "type": "text_delta", "text": "All done" }),
@@ -344,7 +360,7 @@ fn ready(host: &Orchard) -> Value {
         let work = known.clone().find(|one| one["name"] == "Work").unwrap();
         // A gateway that is not found can still be there in a moment.
         let says = work["why"].as_str().unwrap_or_default();
-        if work.get("asking").is_none() || !says.contains("is still asking") {
+        if !says.contains("is still asking") {
             return work.clone();
         }
         thread::sleep(std::time::Duration::from_millis(50));
@@ -695,6 +711,101 @@ fn a_run_that_ended_while_its_command_works_gets_no_token() {
     host.stop();
 }
 
+/// The real Claude Code, and what a command of it left behind in a session of its own.
+#[cfg(target_os = "macos")]
+#[cfg_attr(on_a_mac_too, doc = "Only a Mac has processes that hide")]
+#[test]
+fn nothing_that_the_real_claude_code_left_behind_outlives_its_run() {
+    let path = std::env::var_os("PATH").unwrap();
+    let mut found = std::env::split_paths(&path).map(|dir| dir.join("claude"));
+    let Some(claude) = found.find_map(|one| one.canonicalize().ok()) else {
+        println!("Not tried: Claude Code is not installed.");
+        return;
+    };
+    let (place, gateway) = (Place::lasting(), Gateway::that_takes(100));
+    fs::create_dir_all(place.path("tools")).unwrap();
+    std::os::unix::fs::symlink(claude, place.path("tools/claude")).unwrap();
+    keep(&place, "claude", &gateway.address, &counts(&place));
+    let leaves = "perl -MPOSIX -e 'exit if fork; setsid; exit if fork; open F, \">\", \"left\"; \
+        print F $$; close F; chdir \"/\"; exec \"node\", \"-e\", \"setTimeout(() => {}, 60000)\"' \
+        >/dev/null 2>&1 </dev/null; sleep 1; ps_is=$(cat left); kill -0 $ps_is && echo left $ps_is";
+    let host = Orchard::start(&place);
+    let account = ready(&host);
+    let project = host.add_project(&place);
+    for stops in [true, false] {
+        let after: &[&str] = match stops {
+            true => &["sleep 100"],
+            false => &[
+                "mcp__orchard__take_messages {}",
+                r#"mcp__orchard__finish_phase {"summary": "Quiet at night", "gaps": []}"#,
+            ],
+        };
+        let commands = [&["mcp__orchard__get_brief {}", leaves], after].concat();
+        *gateway.commands.lock().unwrap() = commands.into_iter().map(Into::into).collect();
+        let task = host.add_task(&project, "Quiet hours");
+        let (path, mut body) = start(&host.task(&task), "Implement");
+        host.choose(&mut body, text(&account["id"]));
+        let before = gateway.asked().len();
+        host.tap(&path, &body);
+        // The answer of the first command goes to the model.
+        let left = || {
+            let asked = gateway.asked().split_off(before);
+            let all = asked.iter().map(|one| one.body.to_string());
+            all.filter_map(|one| {
+                let (_, rest) = one.split_once("\"left ")?;
+                let number: String = rest.chars().take_while(char::is_ascii_digit).collect();
+                number.parse::<u32>().ok()
+            })
+            .next()
+        };
+        wait_for(|| left().is_some());
+        let left = Left(left().unwrap());
+        if stops {
+            assert!(lives(left.0), "it hides from its run");
+            let working = host.task(&task);
+            let working = phase(&working, "Implement");
+            let stop = json!({ "generation": working["run"]["generation"] });
+            host.tap(&format!("/api/phases/{}/stop", text(&working["id"])), &stop);
+        }
+        let is_over = |phase: &Value| {
+            let run = &phase["run"];
+            run["endedAt"].is_string() && run["closing"] != true
+        };
+        let after = host.until(&task, "Implement", is_over);
+        let run = &phase(&after, "Implement")["run"];
+        assert_eq!(
+            run["ending"],
+            if stops { "stopped" } else { "finished" },
+            "{run:#}"
+        );
+        assert!(!lives(left.0), "stopped: {stops}");
+    }
+    assert!(host.stop().success());
+}
+
+/// A program that this test started, also if the test fails before it is gone.
+#[cfg(target_os = "macos")]
+struct Left(u32);
+
+#[cfg(target_os = "macos")]
+impl Drop for Left {
+    fn drop(&mut self) {
+        if thread::panicking() && lives(self.0) {
+            let mut kill = std::process::Command::new("/bin/kill");
+            let _ = kill.arg(self.0.to_string()).status();
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn lives(id: u32) -> bool {
+    let id = id.to_string();
+    let mut ps = std::process::Command::new("/bin/ps");
+    let said = ps.args(["-p", &id, "-o", "stat="]).output().unwrap();
+    let state = String::from_utf8(said.stdout).unwrap();
+    !state.trim().is_empty() && !state.starts_with('Z')
+}
+
 fn wait_for(is_there: impl Fn() -> bool) {
     for _ in 0..400 {
         if is_there() {
@@ -758,7 +869,7 @@ finish
     let project = host.add_project(&place);
     host.tap(
         &format!("{path}/budget"),
-        &json!({ "budget": "no_limit", "was": "not_set" }),
+        &json!({ "budget": "no_limit", "was": "not_set", "later": true }),
     );
     let lead = json!({ "accountId": work["id"], "startsItself": true });
     let shown = host.tap(&format!("/api/projects/{project}/lead"), &lead);
@@ -1122,7 +1233,7 @@ fn another_proxy_ends_what_was_approved_and_keeps_the_budget() {
     let mut host = Orchard::start(&place);
     let first = ready(&host);
     let account = format!("/api/accounts/{}", text(&first["id"]));
-    let no_limit = json!({ "budget": "no_limit", "was": "not_set" });
+    let no_limit = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     host.tap(&format!("{account}/budget"), &no_limit);
     let project = host.add_project(&place);
     let task = host.add_task(&project, "Quiet hours");
@@ -1411,7 +1522,7 @@ fn a_paused_project_gets_no_token_and_promises_nothing_on_a_changed_account() {
     let host = Orchard::start(&place);
     let work = ready(&host);
     let account = format!("/api/accounts/{}", text(&work["id"]));
-    let no_limit = json!({ "budget": "no_limit", "was": "not_set" });
+    let no_limit = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     host.tap(&format!("{account}/budget"), &no_limit);
     let yes = json!({ "starts": "balanced", "byUse": work["byUse"] });
     host.tap(&format!("{account}/starts"), &yes);
@@ -1480,7 +1591,7 @@ fn what_was_approved_beforehand_ends_with_the_account() {
     let work = ready(&host);
     let id = text(&work["id"]);
     let budget = format!("/api/accounts/{id}/budget");
-    let no_limit = json!({ "budget": "no_limit", "was": "not_set" });
+    let no_limit = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     host.tap(&budget, &no_limit);
     let project = host.add_project(&place);
     let task = host.add_task(&project, "Quiet hours");

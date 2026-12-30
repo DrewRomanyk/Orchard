@@ -24,7 +24,7 @@ import { useChange, useCreation, useDemo, useDraft, useHost, useRead, useSending
 import { accountName, clockOnly, isGoingOn, tooLong } from "../ui/words.ts";
 import { NotListed } from "./AgentLine.tsx";
 import { askingFirst } from "./AskAgain.tsx";
-import { chosenAccount, notReady } from "./facts.ts";
+import { chosenAccount, notReady, whoGets } from "./facts.ts";
 import { COPYING, FOLDER_SAYS, FolderField, folderChanged, Goes, notFound, Reads, useFolder } from "./Folder.tsx";
 import { Became } from "./HandOver.tsx";
 import { useAccounts } from "./Limit.tsx";
@@ -93,7 +93,7 @@ function Begin({ last }: { last: Thread | undefined }) {
     <section aria-label="Your first message" className="grid grid-cols-[minmax(0,1fr)] gap-3">
       <Field id="new-thread" label="What do you want to think over?" placeholder="Think something over with an agent…" busy={closed} tap={tap} written={{ text: draft.text, told: undefined, set: (text = "") => set({ text }) }}
         tools={<ThreadTool accounts={accounts} of={paying} sent={told !== undefined} disabled={closed} />}>
-        <Act look="go" {...(tries ? { size: "sm" as const } : { className: ROUND })} button={tap} hush={!text} change={change} shown={shown} off={off} {...askingFirst(account)} {...((told ? told.folder : folder.path) && COPYING)} about={[notesOf("new-thread", account), reading && FOLDER_SAYS].filter(Boolean).join(" ")} onAct={(was) => {
+        <Act look="go" {...(tries ? { size: "sm" as const } : { className: ROUND })} button={tap} who={whoGets(payer.of(payer.facts), payer.says, payer.more?.(payer.facts), folder.shown)} hush={!text} change={change} shown={shown} off={off} {...askingFirst(account)} {...((told ? told.folder : folder.path) && COPYING)} about={[notesOf("new-thread", account), reading && FOLDER_SAYS].filter(Boolean).join(" ")} onAct={(was) => {
           const by = payer.of(was.payer);
           if (!by) return;
           const { path, git, commit } = was.folder ?? {};
