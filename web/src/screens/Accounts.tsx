@@ -51,7 +51,7 @@ export function AccountsSection() {
 function Usual() {
   const { sends = "steer" } = useSettings();
   return (
-    <Setting name="While an agent works, Send means" about="Steer: it reads your words at its next step and works on. Interrupt: it stops and goes on with them. Queue: they wait until it has finished. Where an agent cannot do that, your words wait and the button says so. Only this browser remembers it.">
+    <Setting name="While an agent works, Send means">
       {(names) => <Segmented {...names} options={{ steer: NAMES.steer, interrupt: NAMES.interrupt, queue: NAMES.queue }} value={sends} onValueChange={(next) => choose({ sends: next === "steer" ? undefined : next })} />}
     </Setting>
   );

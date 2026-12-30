@@ -19,6 +19,8 @@ import { nameWindow } from "./window.ts";
 import { exactly, list, shortly } from "./words.ts";
 import { cn } from "cn";
 
+/** Of a button that is off and stays focusable, so that its reason can be read. */
+export const IS_OFF = "aria-disabled:cursor-not-allowed aria-disabled:border-dashed aria-disabled:bg-transparent aria-disabled:text-muted-foreground";
 /** `first` is the answer that somebody suggests. */
 const LOOKS = { go: "default", plain: "outline", first: "outline", stop: "destructive" } as const;
 
@@ -78,7 +80,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
       id={i === 0 ? own : undefined}
       type="button"
       title={title}
-      className={cn(buttonVariants({ variant: disabled ? "outline" : LOOKS[look], size }), look === "first" && "border-primary bg-accent text-primary", "font-sans transition-none aria-disabled:cursor-not-allowed aria-disabled:border-dashed aria-disabled:bg-transparent aria-disabled:text-muted-foreground", className)}
+      className={cn(buttonVariants({ variant: disabled ? "outline" : LOOKS[look], size }), look === "first" && "border-primary bg-accent text-primary", "font-sans transition-none", IS_OFF, className)}
       aria-disabled={disabled}
       aria-describedby={[about, reason && id].filter(Boolean).join(" ") || undefined}
       // A key that is still held down was meant for whatever had the focus before.
