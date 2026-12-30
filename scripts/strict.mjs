@@ -26,7 +26,7 @@ export const hostTestsOfAreas = areas => areas.flatMap(one => ITS[one].host).map
 
 const core = names => new RegExp(`^crates/core/src/(${names})(\\.rs|/)`), store = names => new RegExp(`^crates/store/src/(${names})(\\.rs$|/)`), host = names => new RegExp(`^crates/host/src/(${names})(\\.rs|/)`);
 /** What decides that a change may merge, or says that it passed: all scripts but those that only help somebody, and the test that holds the table together. */
-const SCRIPTS = /^\.github\/|^scripts\/(strict\.test\.mjs$|(?!(callers|first-wrong|near|tidy)\.mjs$|(light|measure\.py|try-linux-sandbox\.sh)$|.*\.test\.mjs$))/;
+const SCRIPTS = /^\.?mise(?:\.[\w-]+)*\.(?:toml|lock)$|^\.?mise\/|^\.config\/mise\/|^\.(?:tool-versions|npmrc)$|^\.github\/|^scripts\/(strict\.test\.mjs$|(?!(callers|first-wrong|near|tidy)\.mjs$|(light|measure\.py|try-linux-sandbox\.sh)$|.*\.test\.mjs$))/;
 const DECIDES = [
   ["data", /^crates\/store\/src\/(schema|host)\.sql$/, store("archives|copy|drops|lib|rebuild"), host("data|orchard/(before_upgrade|go_back|unsaved)")],
   ["rights", core("accept|artifact|comment|delivery|document|effective|initiative|limit|loose_words|may_create|own_work|phase|question|request|review|rollout|stack|touched"),
