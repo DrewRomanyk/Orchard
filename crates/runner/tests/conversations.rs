@@ -1,7 +1,6 @@
 // Guards room, rights, data: a later run keeps every limit, and what nobody keeps is gone
 //! How each tool begins a conversation, goes on with it and removes it. What Orchard relies on in the
 //! real Codex is tried against a server in the place of its model. Without Codex that test says so.
-#![cfg_attr(on_a_mac_too, doc = "Codex may be missing on the other computer")]
 
 #[path = "common/model.rs"]
 mod model;
@@ -18,7 +17,7 @@ use std::{
 use model::{answered_by, in_place_of_a_model};
 use orchard_runner::{
     Adapter, Antigravity, Assignment, ByUse, Claude, Codex, Conversation, McpCommand, Name, Person,
-    Reader, RunFolder, StandIn, Stream, TokenCommand, Toolbox,
+    Reader, RunFolder, StandIn, Stream, TokenCommand, Toolbox, remove_short_way,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -61,10 +60,15 @@ impl Place {
         }
     }
 
+    fn scratch(&self, n: u8) -> PathBuf {
+        self.root.join(format!("scratch-{n}"))
+    }
+
     fn assignment(&self, n: u8, task: &str, conversation: Option<Conversation>) -> Assignment {
         let private = self.make("private");
         // Otherwise Codex looks for instructions in the folders above, which are closed to it.
         self.make(&format!("work-{n}/.git"));
+        fs::create_dir_all(self.scratch(n)).unwrap();
         let run = RunFolder::open(&private, &Name::new(&format!("run-{n}")).unwrap()).unwrap();
         let token = run.write_token(&format!("token-{n}")).unwrap();
         let path = env::var("PATH").unwrap();
@@ -78,7 +82,7 @@ impl Place {
         ];
         Assignment {
             folder: self.root.join(format!("work-{n}")),
-            scratch: self.make(&format!("scratch-{n}")),
+            scratch: self.scratch(n),
             private,
             run,
             generation: n.into(),
@@ -112,6 +116,14 @@ impl Place {
 
     fn calls(&self) -> String {
         self.root.join("calls").display().to_string()
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        for n in 1..=3 {
+            let _ = remove_short_way(&self.scratch(n));
+        }
     }
 }
 
@@ -230,6 +242,7 @@ fn a_strange_id_or_a_home_elsewhere_is_refused() {
 }
 
 /// With an account that is paid by use, all that a tool keeps is in Orchard's folder, closed to others.
+#[cfg_attr(on_a_mac_too, doc = "Rights of a folder")]
 #[test]
 fn a_tool_without_the_owners_sign_in_lives_with_its_conversation() {
     let place = Place::new();
@@ -560,6 +573,7 @@ fn run(codex: &Codex, assignment: &Assignment) -> (Output, Box<dyn Reader>, Vec<
 
 /// Codex promises none of this: that a run without a terminal keeps its conversation, that a later one
 /// goes on with it in another folder with another token, and what happens to one that is missing.
+#[cfg_attr(on_a_mac_too, doc = "Codex has another sandbox there")]
 #[test]
 fn the_real_codex_goes_on_with_a_conversation_in_another_folder() {
     if on_path("codex").is_none() {
@@ -629,6 +643,7 @@ fn the_real_codex_goes_on_with_a_conversation_in_another_folder() {
 
 /// Whichever answers is up to the service, each time anew. If its name stayed with the conversation, a
 /// later run would ask for it by name, and nobody chose it.
+#[cfg_attr(on_a_mac_too, doc = "Codex has another sandbox there")]
 #[test]
 fn the_real_codex_keeps_the_model_that_was_asked_for() {
     let Some(program) = on_path("codex") else {

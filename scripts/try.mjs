@@ -1,6 +1,7 @@
 // Tries single tests of a commit on one of GitHub's own computers, where it needs no place on yours. IT IS NO CHECK, whatever it says:
 // it writes nothing at the commit, and only the label `check` can let a change merge.
 //
+//   node scripts/try.mjs --whole 123 [--mac]              the whole suite of the pull request joined with main
 //   node scripts/try.mjs journeys/answer-once.rs                          a program of tests in Rust, by its first file
 //   node scripts/try.mjs "journeys/one-tap.rs it_works" --times 5         one test in it, or with module::* all of a module
 //   node scripts/try.mjs web/tests/browser/ask.spec.ts --project phone    a file of the page's tests, or in web/tests/host against a real Host
@@ -23,8 +24,10 @@ import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { askerOf, patientOf } from "./github/asks.mjs";
+import { macBusy, placeFor, request } from "./github/whole.mjs";
 import { logOf, plain } from "./github/logs.mjs";
 import { outside } from "./lane.mjs";
+import { isGroup, LINUX, MACS, PLACES, SINGLES } from "./places.mjs";
 import { TRUNK } from "./trunk.mjs";
 import { count, failedTests, last, whyFailed } from "./what-ran.mjs";
 
@@ -160,14 +163,23 @@ export function sayEnd(end, commit) {
   return { code: 0, text: `Nothing failed ${at}: ${all} tried${skipped > 0 ? `, ${skipped} skipped` : ""}. ${NO_CHECK}${left}` };
 }
 
-// The first is GitHub's number for everybody, the second how many a check had at once at most on 2026-12-28.
-export const PLACES = 20, OF_A_CHECK = 11, MOST = 4;
+// Peak of a quick check on 2026-12-28.
+export const OF_A_CHECK = 11, MOST = SINGLES;
+/** GitHub gives at most five Macs at once for everybody, and they are among those places. One change uses all five. */
+export const MOST_MACS = MACS, OF_A_MACS_PART = MACS;
 /** After so many minutes GitHub cuts a try, as try.yml says. */
 export const LIMIT = 20;
 const isOf = name => run => run.path === `.github/workflows/${name}.yml` && run.status !== "completed";
 /** How many computers a check may still want. Which parts come after its build shows only once they are there. One without a build lists it as skipped. */
 export function wants(all) {
-  const jobs = all.filter(one => one.conclusion !== "skipped"), parts = jobs.filter(one => !["Plan", "Build", "Result"].includes(one.name)), build = jobs.find(one => one.name === "Build");
+  const jobs = all.filter(one => one.conclusion !== "skipped");
+  const group = /^Group on Linux( again)? \/ /;
+  if (jobs.some(one => group.test(one.name) || one.name === "Review")) {
+    const count = jobs.filter(one => one.status !== "completed").length;
+    const building = jobs.some(one => group.test(one.name) && one.name.endsWith(" / Build") && one.status !== "completed");
+    return !building && jobs.some(one => /^Group on Linux( again)? \/ (rust|host)/.test(one.name)) ? count : Math.max(count, LINUX);
+  }
+  const parts = jobs.filter(one => !["Check request", "Plan", "Build", "Result"].includes(one.name)), build = jobs.find(one => one.name === "Build");
   const isKnown = parts.some(one => /^(rust|host)/.test(one.name)) || !build && parts.length > 0;
   return isKnown ? jobs.filter(one => one.status !== "completed").length : OF_A_CHECK;
 }
@@ -175,18 +187,20 @@ const placeOf = run => /in place ([1-4])$/.exec(run.display_title)?.[1];
 const isPlaying = job => job.status === "in_progress";
 /** Whether a job of a check waits for a computer, longer than each one does at first. */
 const isShort = (checks, now) => checks.flat().some(job => job.status === "queued" && now - Date.parse(job.created_at) > 20_000);
+/** How many of the places Macs have or get next. More of their jobs wait for a Mac and take no other computer. The last job of each needs seconds. */
+export const ofMacs = runs => Math.min(MOST_MACS, OF_A_MACS_PART * runs.filter(isOf("mac")).length);
 /** Which place a new try may take, or why there is none. `checks` has the jobs of each check that runs, and `ofMain` how many computers a whole run of `main` has. */
 export function freePlace(runs, checks, ofMain = 0, now = Date.now()) {
   if (isShort(checks, now)) return { by: "checks", isFull: true, why: "a job of a check waits for a computer" };
   const tries = runs.filter(isOf("try")), taken = tries.map(placeOf), place = ["1", "2", "3", "4"].find(one => !taken.includes(one));
   if (tries.length >= MOST || !place) return { by: "tries", why: `all ${MOST} places for tries are taken` };
-  const need = checks.reduce((sum, jobs) => sum + wants(jobs), ofMain);
-  return need + tries.length < PLACES ? { place } : { by: "checks", isFull: checks.flat().filter(isPlaying).length + ofMain + tries.length >= PLACES, why: `${checks.length} check${checks.length === 1 ? "" : "s"}${ofMain > 0 ? ` and a whole run of ${TRUNK}` : ""} may want ${need} of GitHub's ${PLACES} computers` };
+  const macs = ofMacs(runs), need = checks.reduce((sum, jobs) => sum + wants(jobs), ofMain + macs);
+  return need + tries.length < PLACES ? { place } : { by: "checks", isFull: checks.flat().filter(isPlaying).length + ofMain + macs + tries.length >= PLACES, why: `${checks.length} check${checks.length === 1 ? "" : "s"}${ofMain > 0 ? ` and a whole run of ${TRUNK}` : ""}${macs > 0 ? ` and ${macs} Macs` : ""} may want ${need} of GitHub's ${PLACES} computers` };
 }
 /** The youngest try, if it has to make room because a job of a check waits. After one that just went, that job needs a moment to take its place. */
 export function makesRoom(runs, checks, ofMain = 0, now = Date.now()) {
-  // Beside a single one there is room for all tries, so that one waits for something else.
-  if (checks.length + (ofMain > 0 ? 1 : 0) < 2 || !isShort(checks, now)) return undefined;
+  // One quick check leaves room for every try. A group can share the computers with whole tries.
+  if (!isShort(checks, now) || !runs.some(isGroup) && checks.length + (ofMain > 0 ? 1 : 0) < 2) return undefined;
   if (runs.some(run => run.path === ".github/workflows/try.yml" && run.conclusion === "cancelled" && now - Date.parse(run.updated_at) < 60_000)) return undefined;
   return runs.filter(isOf("try")).toSorted((a, b) => b.id - a.id)[0]?.id;
 }
@@ -218,10 +232,14 @@ function look(its, isRunning, isWhole = true) {
   const get = path => its.get(path, { maxAge: isRunning ? EVERY : 0 });
   // The whole of `main` holds its own jobs back, so one that is "queued" lacks no computer. One that is "pending" waits for the run before it.
   const isMain = run => run.event === "push", isHeld = run => run.status === "pending";
-  const { workflow_runs: runs } = get(RUNS), open = runs.filter(isOf("github")), ofChecks = open.filter(run => !(isMain(run) && isHeld(run)));
-  // One check alone leaves room for all tries, so only a second one needs a look at its jobs.
-  const all = !isWhole || isRunning && ofChecks.length < 2 ? [] : ofChecks.map(run => ({ run, jobs: isHeld(run) ? [] : get(`${A}/runs/${run.id}/jobs?per_page=100`).jobs }));
-  return { runs, checks: all.filter(({ run }) => !isMain(run)).map(one => one.jobs), ofMain: all.filter(({ run }) => isMain(run)).flatMap(one => one.jobs).filter(isPlaying).length, isTight: open.length > 1 };
+  const { workflow_runs: runs } = get(RUNS), open = runs.filter(run => isOf("github")(run) || isGroup(run));
+  const ofChecks = open.filter(run => !(isMain(run) && isHeld(run))), group = open.some(isGroup);
+  const all = !isWhole || isRunning && !group && ofChecks.length < 2 ? [] : ofChecks.map(run => {
+    const jobs = isHeld(run) ? [] : get(`${A}/runs/${run.id}/jobs?per_page=100`).jobs;
+    // Giving up Linux cannot free a Mac. Count the running Macs, too.
+    return { run, jobs: isGroup(run) ? jobs.filter(job => job.status !== "queued" || !job.labels?.some(label => label.startsWith("macos-"))) : jobs };
+  });
+  return { runs, checks: all.filter(({ run }) => !isMain(run)).map(one => one.jobs), ofMain: all.filter(({ run }) => isMain(run)).flatMap(one => one.jobs).filter(isPlaying).length, isTight: group || open.length > 1 };
 }
 
 const DOOR = join(cache, "door"), WAITS = join(cache, "waits.jsonl");
@@ -350,7 +368,7 @@ async function start(commit, what) {
  * a check needs a computer stops the youngest try, because the own script of that one can be gone.
  */
 async function wait(id) {
-  let wasTight = false;
+  let wasTight = false, gaveWay = false;
   for (let at = 0; ; at++) {
     await hub().untilNext();
     const { runs, checks, ofMain, isTight, mine } = await hub().answered((its) => {
@@ -362,18 +380,64 @@ async function wait(id) {
       if (mine.conclusion !== "cancelled") return mine;
       const { jobs: [job] } = await get(`${A}/runs/${id}/jobs`), hasBegun = job?.steps?.length > 0;
       // GitHub calls it cancelled too if it cut one at its limit, or somebody did by hand.
-      if (hasBegun && (!wasTight || Date.parse(job.completed_at) - Date.parse(job.started_at) > (LIMIT - 1) * 60_000)) return mine;
+      if (hasBegun && !gaveWay && (!wasTight || Date.parse(job.completed_at) - Date.parse(job.started_at) > (LIMIT - 1) * 60_000)) return mine;
       if (hasBegun) note("made room");
       return started = undefined;
     }
     if (!makesRoom(runs, checks, ofMain)) continue;
     const now = await hub().answered(its => look(its, false)), youngest = makesRoom(now.runs, now.checks, now.ofMain);
-    if (youngest) await stop(youngest);
+    if (youngest) {
+      await stop(youngest);
+      gaveWay ||= youngest === id;
+    }
   }
 }
 
+async function whole(number, mac) {
+  await hub().questions();
+  const launched = await hub().answered(its => {
+    const get = path => its.get("repos/{owner}/{repo}/" + path);
+    let head;
+    try {
+      head = request(number, get);
+    } catch (error) {
+      if (error.stderr !== undefined) throw error;
+      throw Object.assign(new Refused(error.message), { isOver: true });
+    }
+    const place = placeFor(its.get(RUNS).workflow_runs, mac);
+    if (!place || mac && macBusy(get)) return;
+    try {
+      // A lost dispatch answer might already have started a whole run. Never send it again automatically.
+      const answer = its.send("--method", "POST", A + "/workflows/whole.yml/dispatches", "-f", "ref=" + TRUNK, "-F", "return_run_details=true",
+        "-f", "inputs[number]=" + number, "-f", "inputs[head]=" + head, "-f", "inputs[place]=" + place, "-f", "inputs[mac]=" + mac);
+      if (!answer?.workflow_run_id) throw new Error("GitHub did not name the run.");
+      return { id: answer.workflow_run_id, head };
+    } catch (error) { throw Object.assign(error, { isOver: true }); }
+  });
+  if (!launched) return end(3, "No spare places for a whole try. Ask again later.");
+  const { id, head } = launched;
+  const url = A + "/runs/" + id;
+  let run = await get(url);
+  console.log(`Whole try of #${number} at ${head.slice(0, 7)}: ${run.html_url}. ${NO_CHECK}`);
+  while (run.status !== "completed") {
+    await hub().untilNext();
+    run = await get(url);
+  }
+  const { jobs } = await get(url + "/jobs?per_page=100"), report = jobs.find(job => job.name === "Whole report");
+  const log = report && report.conclusion !== "skipped" ? await hub().answered(() => logOf(words => ask("gh", words), report.id), true) : "";
+  const record = log.split("\n").map(one => one.replace(/\r$/, "").replace(/^\S+Z /, "")).findLast(one => one.startsWith("WHOLE {") && one.endsWith("}"));
+  if (!record) return end(3, "NO RESULT. See " + jobs.filter(job => !["success", "skipped"].includes(job.conclusion)).map(job => job.name).slice(0, 4).join(", ") + " in the run.");
+  const { commit, code, lines } = JSON.parse(record.slice("WHOLE ".length));
+  if (code === 0 && run.conclusion !== "success") return end(3, "NO RESULT. A job did not finish successfully.");
+  end(code, [`Joined commit ${commit}`, ...lines].join("\n"));
+}
+
 async function main() {
-  const { values: flags, positionals: tests } = parseArgs({ allowPositionals: true, options: { play: { type: "boolean" }, times: { type: "string" }, project: { type: "string" }, commit: { type: "string" }, waits: { type: "boolean" } } });
+  const { values: flags, positionals: tests } = parseArgs({ allowPositionals: true, options: { whole: { type: "string" }, mac: { type: "boolean" }, play: { type: "boolean" }, times: { type: "string" }, project: { type: "string" }, commit: { type: "string" }, waits: { type: "boolean" } } });
+  if (flags.whole !== undefined || flags.mac) {
+    if (!/^[1-9]\d*$/.test(flags.whole) || tests.length || Object.keys(flags).some(key => !["whole", "mac"].includes(key))) refuse("Use --whole <number> [--mac].");
+    return whole(flags.whole, !!flags.mac);
+  }
   if (flags.play) return play();
   if (flags.waits) return console.log(sayWaits(readOr(WAITS).split("\n").filter(Boolean).map(line => JSON.parse(line))));
   const what = { tests, ...(flags.times !== undefined && { times: Number(flags.times) }), ...(flags.project !== undefined && { project: flags.project }) }, { tests: its } = readWhat(what);

@@ -1,6 +1,5 @@
 //! Git, processes and agent tools for the Host. The README beside this crate says what each tool's
 //! sandbox does and does not stop.
-#![cfg_attr(on_a_mac_too, doc = "Other processes, sandbox, ports and locks")]
 
 mod adapter;
 mod agent_room;
@@ -27,6 +26,7 @@ pub mod room;
 mod run;
 mod sandbox;
 mod serve;
+mod short_way;
 pub mod stand_in;
 mod step;
 mod text;
@@ -53,7 +53,7 @@ pub use git::{
     Newer, NotRead, OneCommit, Onto, Opened, Place, Programs, Project, Reason, Repository, Request,
     SAVES_LEAVE, Said, Sent, SignIn, Size, Stood, TakenBack, Upstream, Words, WouldJoin, Written,
     author, begin_repository, halves, has_room, incoming, move_away, park, read_file, remove,
-    remove_what_moved, sweep_copy, take_back_repository,
+    remove_what_moved, sweep_copy, sweep_locks, take_back_repository,
 };
 pub use group::{Recorded, Seen, State, Stopped, stop_recorded, this_start};
 pub use guard::stop_guarded;
@@ -64,6 +64,7 @@ pub use private::{RunFolder, TOOL_LOG};
 pub use run::{Ended, Event, GuardCommand, Launch, Run, Waiting};
 pub use sandbox::{CheckRoom, Network, Sandbox};
 pub use serve::Served;
+pub use short_way::remove_short_way;
 pub use step::{Does, Edit, Step, StepState, Todo};
 pub use text::plain;
 pub use toolbox::{

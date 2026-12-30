@@ -1,6 +1,6 @@
 // Guards tap, data: what goes on after the tap stands there before, and an unknown answer says so
 import type { Locator, Page } from "@playwright/test";
-import { audit, dock, expect, needsYou, pick, sidebar, standing, test, type Orchard, takes, withoutAccounts } from "./orchard.ts";
+import { audit, dock, expect, needsYou, pick, sidebar, standing, test, type Orchard, takes, withoutAccounts, SEND } from "./orchard.ts";
 
 // In a paused project only the owner's own taps start anything, and nothing in it asks them.
 
@@ -441,9 +441,9 @@ test("the owner still writes to the Lead of a paused project, and the tap says t
   await page.getByRole("textbox", { name: "Write to the Lead" }).fill("Is the review skill too long?");
   mock.pause("prj-pack");
   await expect(page.getByRole("region", { name: "Write to the Lead" }).getByText(/project is paused/i)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Send", exact: true })).toHaveAccessibleDescription("Claude plan The project is paused.");
+  await expect(page.getByRole("button", { name: SEND })).toHaveAccessibleDescription("Claude plan The project is paused.");
   await audit(page);
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: SEND }).click();
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-pack/lead/messages", body: { pause: 1, working: false } });
   expect(mock.project("prj-pack").lead!.status).toBe("working");
 });
