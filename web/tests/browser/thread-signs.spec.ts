@@ -119,3 +119,25 @@ test("an answer after a quick visit stays unread while the older read arrives", 
   expect(orchard.mock.thread("h2").seen).toBe(4);
   expect(orchard.sent()).toEqual([]);
 });
+
+test("a new answer below the first ten working threads marks the rest", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  mock.thread("h2").status = "working";
+  for (let i = 0; i < 11; i++) mock.threads.start({ text: `Think about ${i}`, accountId: "acc-codex" });
+  await orchard.open("settings");
+  const nav = await sidebar(page);
+  const fold = nav.locator('[data-fold="threads working"]');
+  await expect(fold).toHaveAccessibleDescription("With a new answer");
+  await fold.click();
+  const more = nav.locator('[data-fold="threads working more"]');
+  await expect(more).toHaveAccessibleName(/^2 more threads ?, with a new answer ?, working$/);
+  await expect(mark(more)).toBeVisible();
+  await more.click();
+  await expect(mark(await row(page))).toBeVisible();
+  await expect(mark(more)).toHaveCount(0);
+  await more.click();
+  mock.threads.see(mock.thread("h2"), 4);
+  mock.changed([], [], ["h2"]);
+  await expect(mark(more)).toHaveCount(0);
+  await expect(more).not.toHaveAccessibleName(/new answer/);
+});
