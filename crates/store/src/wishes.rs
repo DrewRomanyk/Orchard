@@ -811,21 +811,25 @@ impl Store {
         if sent {
             return Ok(Wished::IsSent);
         }
-        // Other words are no other work, so what waits for the owner goes on to do so.
-        let left: Option<String> = sqlx::query_scalar(
-            "SELECT problem FROM create_wishes WHERE space=? AND task=? AND phase=? AND generation=? AND problem=?
-                AND state='open'",
+        // Other words are no other work, so what waits for the owner goes on to do so, also if a later step says it.
+        let left = wish(&mut tx, space, new.task)
+            .await?
+            .filter(|one| one.is_left && matches!(one.state, WishState::Asks | WishState::Waits));
+        let is_same: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM create_wishes w LEFT JOIN results o ON o.space=w.space AND o.phase=w.phase
+                    AND o.generation=w.generation
+                LEFT JOIN results n ON n.space=w.space AND n.phase=?3 AND n.generation=?4
+                WHERE w.space=?1 AND w.id=?2 AND ((w.phase,w.generation)=(?3,?4) OR o.files=n.files))",
         )
         .bind(space)
-        .bind(new.task)
+        .bind(left.map(|one| one.id))
         .bind(&phase)
         .bind(generation)
-        .bind(LEFT)
-        .fetch_optional(&mut *tx)
+        .fetch_one(&mut *tx)
         .await?;
         end(&mut tx, space, new.task, "replaced", by.name()).await?;
         let about = (new.task, &*phase, generation);
-        let words = (&*input, new.why, new.how, &*left.unwrap_or_default());
+        let words = (&*input, new.why, new.how, if is_same { LEFT } else { "" });
         let row = insert(&mut tx, space, about, (by, Some(&call)), words, now).await?;
         let there = view(&mut tx, space, &row).await?;
         tx.commit().await?;

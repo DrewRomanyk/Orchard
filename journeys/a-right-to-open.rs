@@ -761,6 +761,10 @@ async fn what_was_left_with_the_owner_holds_back_no_later_run() -> Result<()> {
         let of = office.due(&task).await?.expect("the right counts for it");
         let rests = (decided_anew > 0).then_some(CameBack::TakenUp);
         assert_eq!((&of.wish, of.came_back), (&None, rests));
+        if decided_anew == 0 {
+            let again = office.asks(&office.lead, &task, "Really.").await?;
+            assert!(!again.is_left, "it is the wish of that run");
+        }
     }
     Ok(())
 }
