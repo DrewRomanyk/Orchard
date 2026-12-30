@@ -640,7 +640,6 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(held_versions))",
         ),
         ("artifacts", "held_until", "INTEGER"),
-        ("artifacts", "same_as", "TEXT"),
         (
             "needs_person",
             "artifact",
@@ -842,9 +841,6 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             if column == "given" {
                 own_words::given_before(&mut tx, table).await?;
             }
-            if (table, column) == ("artifacts", "same_as") {
-                tx.execute(holds::SAME_SO_FAR).await?;
-            }
             never_said_where_undone |= (table, column) == ("workers", "undone_after");
             if (table, column) == ("sendings", "merge") {
                 // The repository told about each merge once, and that stayed.
@@ -919,7 +915,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     let made: Vec<(String, String)> = sqlx::query_as(
         "SELECT name, substr(sql,length('CREATE VIEW ')+1)||';' FROM sqlite_master WHERE type='view'
         AND name IN ('one_agent','parts_off','steps_off','step_yeses','phase_facts','task_results','left_out_now',
-            'link_phases','actions_for_owner')",
+            'link_phases','actions_for_owner','same_changes')",
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -928,10 +924,15 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             tx.execute(&*format!("DROP VIEW {view}")).await?;
         }
     }
+    let old = "SELECT NOT EXISTS(SELECT 1 FROM sqlite_master WHERE name='artifact_addresses')";
+    let no_addresses: bool = sqlx::query_scalar(old).fetch_one(&mut *tx).await?;
     // Also for this version. One from before there were numbers can have used the data since.
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
+    if no_addresses {
+        holds::addresses_so_far(&mut tx).await?;
+    }
     // What was opened as a draft before Orchard kept that.
     tx.execute(
         "UPDATE artifacts SET was_draft=1 WHERE was_draft=0 AND (space,id) IN
