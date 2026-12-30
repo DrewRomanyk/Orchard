@@ -2,17 +2,17 @@ import { cn } from "cn";
 import type { ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { About, ArtifactSummary, TaskSummary, Thread } from "../api/types.ts";
-import { List, Outside, Talk } from "../components/icons.tsx";
-import { Glyph, ThreadGlyph } from "../frame/Glyph.tsx";
+import { List, Outside } from "../components/icons.tsx";
+import { Glyph, threadSign } from "../frame/Glyph.tsx";
 import { PanelLink } from "../frame/SidePanel.tsx";
-import { statesOf, threadGroup } from "../frame/state.ts";
+import { statesOf } from "../frame/state.ts";
 import { plain, type Address } from "../text/inert.ts";
 import { Addresses, Inert } from "../text/Text.tsx";
 import { artifactAt, besideTask, inOneLine, ofArtifact, ofTask, ofThread, ownAt, taskAt, type ChipWords } from "../ui/chips.ts";
 import { menuOf, MoreAbout } from "../ui/more.tsx";
 import { href, usePlace } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
-import { stateWord, threadWord } from "../ui/words.ts";
+import { stateWord } from "../ui/words.ts";
 import { KindIcon } from "./Artifact.tsx";
 import { LinkOutside } from "./OpenLink.tsx";
 
@@ -76,11 +76,9 @@ export function TaskChip({ of, ...looks }: { of: TaskSummary } & Looks) {
 export function ThreadChip({ of, ...looks }: { of: Thread } & Looks) {
   const { path } = usePlace();
   const needs = useRead(paths.read.inbox).value?.threads;
-  const group = threadGroup(of, needs);
-  const word = (needs?.includes(of.id) && of.waits === undefined ? "Needs you" : threadWord(of))
-    ?? { yours: undefined, working: "Working", waiting: "Waiting", snoozed: "Snoozed", settled: "Settled" }[group];
+  const { sign, word } = threadSign(of, needs);
   const at = ["threads", of.id];
-  return <Chip of={{ ...ofThread(of, addressOf(at)), ...(word !== undefined && { state: { word } }) }} about={`thread.${of.id}`} {...(path[1] === of.id ? { to: href(at) } : { panel: `thread.${of.id}` })} icon={<Talk />} sign={<ThreadGlyph thread={of} needs={needs} />} untitled {...looks} />;
+  return <Chip of={{ ...ofThread(of, addressOf(at)), state: { word } }} about={`thread.${of.id}`} {...(path[1] === of.id ? { to: href(at) } : { panel: `thread.${of.id}` })} icon={sign} untitled {...looks} />;
 }
 
 /** What Orchard knows at this address, as a chip, or else `raw`. */
