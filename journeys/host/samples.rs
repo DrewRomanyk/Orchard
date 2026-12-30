@@ -2222,6 +2222,14 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "message": "m1", "was": "n", "text": "m", "publication": 1}),
         ),
         (
+            "InterruptWith",
+            json!({"requestId": "1", "message": "1", "was": "n", "generation": 1}),
+        ),
+        (
+            "InterruptWithNote",
+            json!({"requestId": "1", "message": "m1", "was": "n", "generation": 1, "publication": 1}),
+        ),
+        (
             "AddBranch",
             json!({"requestId": "1", "resultId": "r", "branch": "orchard/t-build"}),
         ),
