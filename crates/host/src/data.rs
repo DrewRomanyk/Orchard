@@ -37,7 +37,7 @@ const SOON: Duration = Duration::from_secs(2);
 #[derive(Debug)]
 pub struct DataFolder {
     path: PathBuf,
-    _lock: File,
+    lock: File,
     /// Each guard of the Host's own short commands shares it until all of its command has ended.
     programs: File,
     /// What this Host wrote into it.
@@ -114,25 +114,45 @@ impl DataFolder {
         old.unlock()?;
         Ok(Self {
             path,
-            _lock: lock,
+            lock,
             programs: old,
             word,
         })
     }
 
     /// Ends every short command of this Host that still runs, with all that it started, and lets none
-    /// begin any more. What has not ended in time, in words. Nothing else of the Host may run now. After
-    /// an error nobody told them, and they end as soon as this process has.
-    pub fn end_programs(&self) -> io::Result<Option<String>> {
-        own::close(&self.programs, &self.word)?;
+    /// begin any more. Returns what has not ended in time, or says which step failed.
+    pub fn end_programs(&self) -> Result<Option<String>, String> {
+        own::close(&self.programs, &self.word).map_err(|error| {
+            format!(
+                "Orchard could not tell what it started to end ({error}). It ends by itself once Orchard \
+                 is gone, and the next start waits for it."
+            )
+        })?;
         let limit = fault::limit("last programs", LAST_PROGRAMS);
-        if !matches!(have_ended(&self.programs, limit, || {}), Ok(true)) {
+        let ended = if fault::fails("check last programs") {
+            Err(io::Error::other("could not take the lock"))
+        } else {
+            have_ended(&self.programs, limit, || {})
+        };
+        let ended = ended.map_err(|error| {
+            format!("Orchard asked its commands to end but could not check whether they ended ({error}).")
+        })?;
+        if !ended {
             return Ok(Some(who(&self.programs)));
         }
         // What still comes, such as the end of a demo, may try to start one. That is refused and must not
         // wait for us.
-        let _ = self.programs.unlock();
+        self.programs.unlock().map_err(|error| {
+            format!("Orchard could not release the lock of its commands ({error}).")
+        })?;
         Ok(None)
+    }
+
+    /// Keep the Host lock until the system ends every remaining thread. Drop the programs file now
+    /// so that even a failed unlock cannot leave a demo waiting for itself during cleanup.
+    pub fn keep_until_exit(self) {
+        std::mem::forget(self.lock);
     }
 
     /// Before anything that Orchard starts by itself. Only once in a process.

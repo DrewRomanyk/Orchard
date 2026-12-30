@@ -335,14 +335,9 @@ fn serve(mut serve: Serve) -> Result<(), Stop> {
             "Something that Orchard started has not ended yet ({who}). It was told to, and the next \
              start waits for it."
         ),
-        Err(error) => eprintln!(
-            "Orchard could not tell what it started to end ({error}). It ends by itself once Orchard \
-             is gone, and the next start waits for it."
-        ),
+        Err(error) => eprintln!("{error}"),
     }
-    // The system gives the folder back when this process ends, and with it every thread that is left.
-    // The guards do not wait for that lock, so what comes now cannot wait for itself.
-    std::mem::forget(data);
+    data.keep_until_exit();
     outcome
 }
 

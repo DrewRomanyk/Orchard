@@ -805,6 +805,24 @@ fn a_host_that_closes_leaves_no_command_for_a_token_behind() {
     assert!(took.as_secs() < 8, "{took:?}");
 }
 
+#[test]
+fn a_failed_check_does_not_mean_a_command_is_left() {
+    let place = Place::lasting();
+    let (program, says) = place.program_that_writes_down_what_it_says();
+    let file = place.path("fail");
+    let fail = format!("check last programs={}", file.display());
+    let host = Orchard::start_with(&program, &place, &[("ORCHARD_FAIL_AT", &fail)]);
+    fs::write(file, "").unwrap();
+    host.stop();
+    let says = fs::read_to_string(says).unwrap();
+    assert!(
+        says.contains("could not check whether they ended"),
+        "{says}"
+    );
+    assert!(says.contains("could not take the lock"), "{says}");
+    assert!(!says.contains("has not ended yet"), "{says}");
+}
+
 /// Until then the old command could still act beside the new Host.
 #[cfg_attr(on_a_mac_too, doc = "What is left is found and named in another way")]
 #[test]

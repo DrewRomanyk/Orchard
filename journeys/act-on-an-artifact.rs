@@ -1185,7 +1185,7 @@ fn a_start_says_what_helps_if_nobody_can_name_what_is_left() {
 fn only_a_guard_of_the_same_data_is_named() {
     use orchard_host::data::DataFolder;
     let place = Place::new();
-    let all = ["Müller", "Müller/programs.lock extra"].map(|folder| {
+    let all = ["Müller[", "Müller[/programs.lock extra"].map(|folder| {
         let folder = DataFolder::open(&place.path(folder)).unwrap();
         let mut guard = std::process::Command::new(env!("CARGO_BIN_EXE_orchard"))
             .args(["guard-own", &word_of(folder.path())])
@@ -1212,7 +1212,7 @@ fn only_a_guard_of_the_same_data_is_named() {
     let looks = [
         &["grep", part.as_str()] as &[_],
         &["grep", "guard-own", word.as_str(), "-"],
-        &["grep", "-e", line.trim()],
+        &["grep", "-F", "-e", line.trim()],
     ];
     let looks = looks.map(|words| {
         let mut looks = std::process::Command::new(words[0]);
