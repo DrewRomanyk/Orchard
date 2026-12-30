@@ -136,6 +136,11 @@ for (const lookup of ["same commit", "new commit", "no answer", "another link"])
   mock.loseAnswers = true;
   await start(page).click();
   await expect(page.getByText("It is not known whether this review was created.")).toBeVisible();
+  // The transport retries a dropped connection before the page asks the owner.
+  const attempts = orchard.sent();
+  const first = attempts[0]!;
+  expect(first.body.requestId).toEqual(expect.any(String));
+  for (const attempt of attempts) expect(attempt).toEqual(first);
   mock.loseAnswers = false;
   await expect(start(page)).toHaveAttribute("aria-disabled", "false");
   await page.getByRole("link", { name: "Orchard", exact: true }).last().click();
@@ -152,16 +157,14 @@ for (const lookup of ["same commit", "new commit", "no answer", "another link"])
     : lookup === "new commit" ? `Earlier commit ${version.slice(0, 7)} was reviewed` : "GitHub did not answer.");
   const read = card(page).getByRole("button", { name: "I read what changed" });
   if (await read.isVisible()) await read.click();
+  expect(orchard.sent()).toEqual(attempts);
   await expect(start(page)).toHaveAttribute("aria-disabled", "false");
   await start(page).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Review #12 from somebody else's copy");
   const reviews = mock.world.tasks.filter((task) => task.review);
   expect(reviews.map((task) => task.review!.version)).toHaveLength(1);
   expect(reviews[0]!.phaseDetails[0]!.run!.generation).toBe(1);
-  const [first, second] = orchard.sent();
-  expect(orchard.sent()).toHaveLength(2);
-  expect(first!.body.requestId).toEqual(expect.any(String));
-  expect(second).toEqual(first);
+  expect(orchard.sent()).toEqual([...attempts, first]);
 });
 
 test("a slow review start explains why the owner is waiting", async ({ page, orchard }) => {
@@ -217,6 +220,10 @@ test("an unanswered review stays with its pull request until the owner chooses a
   await start(page).click();
   const unsure = page.getByText("It is not known whether this review was created.");
   await expect(unsure).toBeVisible();
+  const attempts = orchard.sent();
+  const first = attempts[0]!;
+  expect(first.body.requestId).toEqual(expect.any(String));
+  for (const attempt of attempts) expect(attempt).toEqual(first);
   mock.loseAnswers = false;
   await expect(start(page)).toHaveAttribute("aria-disabled", "false");
   await page.goto(`${orchard.url}#/${address(LINK.replace("/12", "/13"))}`);
@@ -228,7 +235,7 @@ test("an unanswered review stays with its pull request until the owner chooses a
   await expect(card(page)).toContainText("was reviewed");
   await expect(unsure).toBeVisible();
   await expect(card(page)).toContainText("Repository checks");
-  expect(orchard.sent()).toHaveLength(1);
+  expect(orchard.sent()).toEqual(attempts);
   await card(page).getByRole("button", { name: "Change it and add another one" }).click();
   await expect(unsure).toHaveCount(0);
   const read = card(page).getByRole("button", { name: "I read what changed" });
@@ -236,9 +243,11 @@ test("an unanswered review stays with its pull request until the owner chooses a
   await expect(card(page).getByRole("checkbox")).not.toBeChecked();
   await start(page).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Review #12 from somebody else's copy");
-  const [first, second] = orchard.sent();
-  expect(second!.body.requestId).not.toEqual(first!.body.requestId);
-  expect(second!.body).toMatchObject({ version: "f".repeat(40), checks: [] });
+  const second = orchard.sent().at(-1)!;
+  expect(orchard.sent()).toEqual([...attempts, second]);
+  expect(second.body.requestId).toEqual(expect.any(String));
+  expect(second.body.requestId).not.toEqual(first.body.requestId);
+  expect(second.body).toMatchObject({ version: "f".repeat(40), checks: [] });
   expect(mock.world.tasks.filter((task) => task.review)).toHaveLength(2);
 });
 
