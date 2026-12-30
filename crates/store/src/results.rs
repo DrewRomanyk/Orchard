@@ -17,7 +17,7 @@ use crate::{
     events::HostEvent,
     initiatives::open_for,
     interrupts::{Interrupting, give},
-    left_out::{comes_back, ends},
+    left_out::{OPENED, back_to_earlier, ends},
     own_words::DECIDED,
     pauses::For,
     read::HowToTry,
@@ -514,7 +514,13 @@ impl Store {
             return Ok(Refusal::Missing.into());
         };
         if !open_for(&mut tx, space, found.task(), undoes.opens).await?
-            || !comes_back(&mut tx, space, found.task(), undoes.left_out).await?
+            || !back_to_earlier(
+                &mut tx,
+                space,
+                found.task(),
+                (undoes.left_out, Some(OPENED)),
+            )
+            .await?
         {
             return Ok(Refusal::Outdated.into());
         }

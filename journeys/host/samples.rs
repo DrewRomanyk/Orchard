@@ -642,6 +642,24 @@ pub fn initiative() -> Initiative {
             unchecked: vec![warned("“Alarms” was done when Orchard last looked.")],
             waited_for_by: vec![s("t-3")],
         },
+        rules_rest: vec![rules_rest()],
+    }
+}
+
+pub fn rules_rest() -> RulesRest {
+    RulesRest {
+        task_id: s("t-1"),
+        title: s("Quiet hours"),
+        since: 7,
+        because: s("You took this task up again, so your rules ask you first."),
+        then: vec![RuleWould {
+            id: s("x-1"),
+            title: s("Merge"),
+            changes: Some(s("The pull request is merged.")),
+            artifact_id: Some(s("a-1")),
+            on: Some(s("Quiet hours")),
+            still_asks: Some(true),
+        }],
     }
 }
 
@@ -752,6 +770,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         pull_request: None,
         wish: None,
         said_no: None,
+        rules_rest: None,
         left_out: None,
         rest: None,
         drafted_by: None,
@@ -891,6 +910,7 @@ pub fn pausing() -> Pausing {
         title: s("Alarms on the watch"),
         phase_id: s("p-2"),
         name: s("Build"),
+        generation: 3,
         account_id: s("codex"),
         after_limit: detail.map(|_| true),
         detail: detail.map(s),
@@ -916,7 +936,11 @@ pub fn allowing() -> Allowing {
     let Pausing {
         starts, goes_on, ..
     } = pausing();
-    Allowing { starts, goes_on }
+    Allowing {
+        starts,
+        goes_on,
+        later: true,
+    }
 }
 
 pub fn archiving() -> Archiving {
@@ -953,6 +977,49 @@ pub fn archived_project() -> ArchivedProject {
         pause: 4,
         at: s(AT),
         by: s("Drew"),
+    }
+}
+
+pub fn clearable(is: Clears) -> Clearable {
+    Clearable {
+        is,
+        id: s("p1"),
+        of: s("Tide"),
+        bytes: 1_200_000_000,
+        version: 1_797_000_000_000,
+    }
+}
+
+pub fn storage() -> Storage {
+    let uses = StorageOf::ALL.iter();
+    Storage {
+        folder: s("/home/owner/.local/share/orchard"),
+        is_measuring: false,
+        is_clearing: false,
+        could_not_measure: false,
+        disk: Some(DiskNow {
+            free: 210_000_000_000,
+            whole: 500_000_000_000,
+            reserve: 10_000_000_000,
+        }),
+        measured: Some(Measured {
+            at: s(AT),
+            uses: uses
+                .map(|is| StorageUse {
+                    is: *is,
+                    bytes: 1_000_000,
+                })
+                .collect(),
+            is_short: false,
+            clearable: vec![clearable(Clears::Downloads), clearable(Clears::Copy)],
+        }),
+        cleared: Some(Cleared {
+            at: s(AT),
+            gone: 2,
+            bytes: 1_200_000_000,
+            later: 1,
+            stayed: 1,
+        }),
     }
 }
 
@@ -1804,7 +1871,9 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "LinkArtifact",
             json!({"requestId": "1", "kindId": "example/switch-file", "theirs": "/home/kim/shop/new-menu.switch.json", "place": "shop/menu",
             "taskId": "t-1", "role": "The switch of the new menu", "wants": [{"event": "test_failed", "how": "wake"}], "phaseId": "p-1",
-            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
+            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}],
+            "lead": [{"action": "merge", "title": "Merge", "shown": "c04d"}],
+            "worker": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
         ),
         (
             "ChangeLink",
@@ -1874,6 +1943,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         ("TakeBackReader", json!({"requestId": "1"})),
         (
+            "ClearStorage",
+            json!({"requestId": "1", "of": [{"is": "downloads", "id": "p1", "version": 7}]}),
+        ),
+        (
             "LetDraft",
             json!({"requestId": "1", "allow": true, "choice": 0}),
         ),
@@ -1903,7 +1976,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "SetBudget",
             json!({"requestId": "1", "budget": "no_limit", "was": "left",
-            "starts": [{"phaseId": "p", "approval": 4}]}),
+            "starts": [{"phaseId": "p", "approval": 4}], "goesOn": [{"phaseId": "p2", "generation": 3}], "later": true}),
         ),
         (
             "SetAtLimit",
@@ -2100,6 +2173,14 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "shown": {"id": "s", "tries": 1}, "problem": "n"}),
         ),
         (
+            "LetRulesAct",
+            json!({"requestId": "1", "tasks": [{"taskId": "t", "since": 7, "then": ["x"]}]}),
+        ),
+        (
+            "RestShown",
+            json!({"taskId": "t", "since": 7, "then": ["x"]}),
+        ),
+        (
             "TakeUpTask",
             json!({"requestId": "1", "publication": 1, "resultId": "r",
             "opens": {"id": "i", "version": 2}}),
@@ -2135,7 +2216,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("SeenSave", json!({"phaseId": "p", "number": 3})),
         (
             "PauseProject",
-            json!({"requestId": "1", "newest": 0, "stops": [{"phaseId": "p", "generation": 3}]}),
+            json!({"requestId": "1", "newest": 0, "stops": [{"phaseId": "p", "generation": 3}],
+            "waits": [{"phaseId": "p", "generation": 3}]}),
         ),
         (
             "ArchiveProject",
@@ -2153,7 +2235,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "pause": 1, "starts": [{"phaseId": "p", "approval": 4}]}),
         ),
         ("SeenStart", json!({"phaseId": "p", "approval": 4})),
-        ("InPause", json!({"requestId": "1", "pause": 1, "pace": 2})),
+        (
+            "InPause",
+            json!({"requestId": "1", "pause": 1, "pace": 2, "waits": [{"phaseId": "p", "generation": 3}]}),
+        ),
         (
             "Start",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1, "generation": 0,
@@ -2215,6 +2300,14 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "ChangeNote",
             json!({"requestId": "1", "message": "m1", "was": "n", "text": "m", "publication": 1}),
+        ),
+        (
+            "InterruptWith",
+            json!({"requestId": "1", "message": "1", "was": "n", "generation": 1}),
+        ),
+        (
+            "InterruptWithNote",
+            json!({"requestId": "1", "message": "m1", "was": "n", "generation": 1, "publication": 1}),
         ),
         (
             "AddBranch",
@@ -2647,6 +2740,7 @@ pub fn full_task() -> Task {
             problem: Some(s("No check ran on it.")),
             allowed: Some(true),
         }),
+        rules_rest: Some(rules_rest()),
         said_no: Some(SaidNo {
             id: s("w0"),
             by: s("Drew"),
@@ -2819,6 +2913,7 @@ pub fn kind() -> Kind {
         finds: vec![KindFinds {
             says: s("The full path of its file"),
             example: s("/home/kim/shop/new-menu.switch.json"),
+            starts: vec![s("/")],
         }],
         fields: vec![
             field("percent", "People who get it", FieldType::Number, &[]),
@@ -2987,6 +3082,7 @@ pub fn artifact_summary(state: ArtifactState) -> ArtifactSummary {
     ArtifactSummary {
         id: s("artifact-1"),
         kind_id: s("example/switch-file"),
+        theirs: s("/home/kim/shop/new-menu.switch.json"),
         kind: s("Switch in a file"),
         title: s("New menu"),
         state,
@@ -2998,6 +3094,7 @@ pub fn artifact_summary(state: ArtifactState) -> ArtifactSummary {
         unseen: 2,
         icon: Some(s("switch")),
         link: Some(s("https://shop.test/new-menu")),
+        place: Some(s("shop/new")),
         version: Some(s("9c1d")),
         acts_as: Some(s("kim")),
         read_at: Some(s(AT)),
@@ -3054,6 +3151,8 @@ pub fn made_by() -> MadeBy {
 pub fn would_act() -> WouldAct {
     WouldAct {
         by_itself: vec![acts_then()],
+        lead: vec![merges()],
+        worker: vec![acts_then()],
     }
 }
 
@@ -3153,12 +3252,12 @@ pub fn artifact() -> Artifact {
             link: Some(s("https://shop.test/deployments/7")),
         }],
         data: s("{\"history\":[5,10]}"),
+        rules_rest: vec![rules_rest()],
         panel: Some(PanelAt {
             address: s("p1"),
             version: s("f1"),
         }),
         began_again_at: Some(s(AT)),
-        place: Some(s("shop/new")),
         place_before: Some(s("shop/old")),
         by_itself: Some(vec![acts_then()]),
     }

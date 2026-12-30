@@ -148,7 +148,9 @@ pub fn why_asks(why: WhyAsks) -> String {
         WhyAsks::Over(why) => return ended_because(why),
         WhyAsks::Wanted => "you wanted that",
         WhyAsks::Rule(why) => why.words(),
-        WhyAsks::Changed => "the brief, the plan of the task or the work before it changed",
+        WhyAsks::Changed => {
+            "the task changed. Check the latest brief, what you approved, the plan and the work so far"
+        }
     })
 }
 
@@ -493,5 +495,18 @@ impl Orchard {
         lock(&self.stuck).remove(&one.phase);
         self.changed();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_brief_or_a_new_choice_can_end_the_wait() {
+        assert_eq!(
+            why_asks(WhyAsks::Changed),
+            "Orchard asks you, because the task changed. Check the latest brief, what you approved, the plan and the work so far."
+        );
     }
 }

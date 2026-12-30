@@ -622,14 +622,20 @@ test("a page that has room again gives the keyboard back to the field that they 
 
 test("a field that comes back later does not take the keyboard", async ({ page, orchard }) => {
   const { mock } = orchard;
-  const [phase] = mock.phase("t-pays-review");
+  const [phase, task] = mock.phase("t-pays-review");
   await orchard.open("tasks/t-pays?panel=talk.t-pays.t-pays-review");
   const field = page.getByRole("textbox", { name: "Tell the worker something" });
   await field.click();
+  // A question of the worker takes its place.
+  const asked = mock.world.tasks.flatMap(({ requests }) => requests).find(({ state }) => state === "open")!;
+  task.requests.push({ ...structuredClone(asked), id: "req-pays", taskId: task.id, phaseId: phase.id });
   phase.run!.endedAt = new Date().toISOString();
+  phase.status = "asks";
   mock.changed(["t-pays"]);
   await expect(field).toHaveCount(0);
   await page.waitForTimeout(100);
+  task.requests.pop();
+  phase.status = "working";
   delete phase.run!.endedAt;
   mock.changed(["t-pays"]);
   await expect(field).toBeVisible();

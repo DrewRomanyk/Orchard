@@ -6,7 +6,7 @@ import { eventReader } from "../../src/api/events.ts";
 import * as paths from "../../src/api/paths.ts";
 import { closest, compare, condense } from "../../src/ui/lines.ts";
 import { href, parse } from "../../src/ui/route.ts";
-import { joinCommand, modelWord, silence, splitCommand, sureSilence } from "../../src/ui/words.ts";
+import { joinCommand, modelWord, sayBytes, silence, splitCommand, sureSilence } from "../../src/ui/words.ts";
 
 test("events are read the same however the bytes are cut", () => {
   const stream = ': hello\r\n\r\nid: 1\r\ndata: {"a":1}\r\n\r\nevent: x\nid: 2\ndata: one\ndata: two\n\nid: 3\ndata: cut off';
@@ -134,4 +134,9 @@ test("a model that was only asked for is never said to have worked", () => {
 test("the text that has most of another one is found by its lines", () => {
   assert.equal(closest("a\nb\n\nc", ["x\n\n\n", "a\nb\nd", "a\nz"]), 1);
   assert.equal(closest("a", ["x", "y"]), 0);
+});
+
+test("room on the disk is said in the unit that one can compare", () => {
+  const said = [0, 999_999, 1_000_000, 38_400_000, 999_400_000, 999_600_000, 1_310_000_000, 9_960_000_000, 12_600_000_000, 500_000_000_000].map(sayBytes);
+  assert.deepEqual(said, ["less than 1 MB", "less than 1 MB", "1 MB", "38 MB", "999 MB", "1.0 GB", "1.3 GB", "10.0 GB", "13 GB", "500 GB"]);
 });

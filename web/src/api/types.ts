@@ -44,6 +44,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/projects/:id/archive          Archiving    What archiving it would be about now
  * POST   /api/projects/:id/archive ArchiveProject → ArchivedProject[]  Deletes nothing. It takes no tap until it is back
  * POST   /api/projects/:id/bring-back BringProjectBack → Project  It comes back paused
+ * GET    /api/storage                      Storage     What takes room on the disk. Measures again if that is older than five minutes, and answers before
+ * POST   /api/storage/clear ClearStorage → Storage  Clears what can be made again, and answers before it is gone
  * GET    /api/archived-projects             ArchivedProject[]  The newest first
  * POST   /api/projects/:id/delete DeleteProject → ArchivedProject[]  For good, and only an archived one of which nothing runs. The repository stays
  * POST   /api/tasks/:id/go-on    InPause → Task  This one goes on while its project stays paused
@@ -72,6 +74,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/initiatives/:id ChangeInitiative → Initiative
  * POST   /api/initiatives/:id/complete Complete → Initiative  Drops the open tasks and stops their workers
  * POST   /api/initiatives/:id/reopen OpenInitiative → Initiative
+ * POST   /api/initiatives/:id/let-rules-act LetRulesAct → Initiative  Rules act again for its tasks that came back
  * POST   /api/initiatives/:id/priority SetPriority → Initiative
  * POST   /api/tasks/:id/priority SetPriority → Task
  * POST   /api/tasks/:id/initiative MoveTask → Task
@@ -79,6 +82,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/tasks/:id/points SayPoint → Task  The owner says by hand that it is merged, for example
  * POST   /api/tasks/:id/drop  DropTask → Task  Stops its workers and keeps its work
  * POST   /api/tasks/:id/take-up TakeUpTask → Task
+ * POST   /api/tasks/:id/let-rules-act LetRulesAct → Task  The same for this one
  * POST   /api/tasks/:id/leave-out LeaveOut → Task  Goes on without its last phases, if those only read
  * POST   /api/tasks/:id/bring-back BringBack → Task
  * POST   /api/tasks/:id/pull-request SendPullRequest → Task  Sends it to GitHub, after the answer
@@ -101,7 +105,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/phases/:id/stop    {generation} → Task
  * POST   /api/phases/:id/notes   Note → Task
  * POST   /api/phases/:id/ask-at-limit {generation} → Task   After this run the owner is asked, whatever they chose for the limit
- * POST   /api/phases/:id/notes/change ChangeNote → Task   Another wording for the owner's note, or none, until an agent got it. Starts nothing, like the next two
+ * POST   /api/phases/:id/notes/change ChangeNote → Task   Another wording for the owner's note, or none, until an agent got it. Starts nothing, like the others that end in `change`
+ * POST   /api/phases/:id/notes/interrupt InterruptWithNote → Task   Ends the agent at work, which goes on once with this note that waits. So do the others of this name
  * POST   /api/phases/:id/result  ResultDecision → Task
  * POST   /api/phases/:id/result/take {resultId} → Task  The owner decides that result, which is with the Lead
  * POST   /api/phases/:id/reopen  Reopen → Task
@@ -125,6 +130,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects/:id/lead/refresh RefreshLead → LeadMessage[]  The Lead begins anew. Starts nothing
  * POST   /api/projects/:id/lead/messages WriteToLead → LeadMessage[]  Also starts the Lead, unless it is at work. `newInitiative` is made with it, or nothing happens
  * POST   /api/projects/:id/lead/messages/change ChangeWords → LeadMessage[]
+ * POST   /api/projects/:id/lead/messages/interrupt InterruptWith → LeadMessage[]
  * GET    /api/projects/:id/proposals      Proposal[]   The Lead's open lists of new tasks, one for each message, and the last decided ones
  * POST   /api/projects/:id/proposals/accept AcceptProposal → Proposal[]  Creates all of its tasks but those that the owner leaves out, or none
  * POST   /api/projects/:id/proposals/decline DeclineProposal → Proposal[]
@@ -187,6 +193,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/threads/:id/messages?before=n ThreadMessage[]   The newest 100, or the 100 before message n, oldest first. See below.
  * POST   /api/threads/:id/messages WriteInThread → Thread   Also starts an agent, unless one is at work
  * POST   /api/threads/:id/messages/change ChangeWords → Thread
+ * POST   /api/threads/:id/messages/interrupt InterruptWith → Thread
  * POST   /api/threads/:id/stop   {generation} → Thread
  * POST   /api/threads/:id/seen   SeeThread → Thread  The page showed the thread up to this message
  * POST   /api/threads/:id/away   PutAway → Thread    Settled, snoozed until a time, or back. A new message brings it back too

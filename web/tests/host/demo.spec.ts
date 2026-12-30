@@ -1,6 +1,6 @@
 // Guards nothing
 import type { Page, Response } from "@playwright/test";
-import { asksFor, needsYou, pick, pickProject, sidebar, tapRow, turning, turnIntoTask } from "../browser/orchard.ts";
+import { asksFor, needsYou, pick, pickProject, sidebar, tapRow, turning, turnIntoTask, SEND } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 /**
@@ -105,7 +105,7 @@ test("a thread gets an answer and becomes a task", async ({ page, start }) => {
   await turnIntoTask(page);
   await pickProject(page, "ridgeline-web");
   await page.getByLabel("What do you want from the Lead?").fill("Make a small first task of it.");
-  await turning(page).getByRole("button", { name: "Send", exact: true }).click();
+  await turning(page).getByRole("button", { name: SEND }).click();
   await expect(page.getByRole("complementary", { name: "The Lead" }).getByText("I left you a list with one new task: “Make a small first task of it”.")).toBeVisible();
 });
 

@@ -472,7 +472,7 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
                 moment(*at)
             ),
             Why::FlagUnknown => "Nobody can say who gets the flag now, so it stands still.".into(),
-            Why::Hold(Hold::Owner) => "You paused it. A crossed limit still turns it off.".into(),
+            Why::Hold(Hold::Owner) => "It is paused. A crossed limit still turns it off.".into(),
             Why::Hold(Hold::Project) => {
                 "Its project is paused. A crossed limit still turns it off.".into()
             }

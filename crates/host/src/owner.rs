@@ -214,6 +214,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/projects/{id}/rules", rules, id),
         show!("/api/projects/{id}/may-create", may_create, id),
         show!("/api/previews", previews),
+        show!("/api/storage", storage),
         show!("/api/projects/{id}/proposals", proposals, id),
         show!("/api/projects/{id}/pause", pausing, id),
         show!("/api/projects/{id}/archive", archiving, id),
@@ -385,6 +386,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         ),
         tap!("/api/threads/{id}/messages", write_in_thread),
         tap!("/api/threads/{id}/messages/change", change_words_in_thread),
+        tap!("/api/threads/{id}/messages/interrupt", interrupt_thread),
         tap!("/api/threads/{id}/stop", stop_thread),
         tap!("/api/threads/{id}/seen", see_thread),
         tap!("/api/threads/{id}/away", put_away),
@@ -392,6 +394,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             "/api/previews/stop",
             async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(stop)| {
                 app.desk.stop_preview(&by.owner, stop).await.map(Json)
+            },
+        ),
+        change(
+            "/api/storage/clear",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(clear)| {
+                app.desk.clear_storage(&by.owner, clear).await.map(Json)
             },
         ),
         tap!("/api/projects/{id}/settings", change_project),
@@ -425,6 +433,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             "/api/projects/{id}/lead/messages/change",
             change_words_to_lead
         ),
+        tap!("/api/projects/{id}/lead/messages/interrupt", interrupt_lead),
         tap!("/api/tasks/{id}/design", edit_design),
         tap!("/api/tasks/{id}/approve", approve),
         tap!("/api/tasks/{id}/start-by-itself", start_by_itself),
@@ -436,6 +445,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/phases/{id}/notes", add_note),
         tap!("/api/phases/{id}/ask-at-limit", ask_at_limit),
         tap!("/api/phases/{id}/notes/change", change_note),
+        tap!("/api/phases/{id}/notes/interrupt", interrupt_phase),
         tap!("/api/phases/{id}/result", decide_result),
         tap!("/api/phases/{id}/result/take", take_result),
         tap!("/api/phases/{id}/preview", start_preview),
@@ -462,6 +472,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/initiatives/{id}", change_initiative),
         tap!("/api/initiatives/{id}/complete", complete),
         tap!("/api/initiatives/{id}/reopen", open_initiative),
+        tap!("/api/initiatives/{id}/let-rules-act", let_rules_act_for_all),
         tap!("/api/tasks/{id}/initiative", move_task),
         tap!("/api/projects/{id}/priority", set_project_priority),
         tap!("/api/initiatives/{id}/priority", set_initiative_priority),
@@ -470,6 +481,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/tasks/{id}/points", say_point),
         tap!("/api/tasks/{id}/drop", drop_task),
         tap!("/api/tasks/{id}/take-up", take_up),
+        tap!("/api/tasks/{id}/let-rules-act", let_rules_act),
         tap!("/api/tasks/{id}/leave-out", leave_out),
         tap!("/api/tasks/{id}/bring-back", bring_back),
         tap!("/api/tasks/{id}/pull-request", send_pull_request),

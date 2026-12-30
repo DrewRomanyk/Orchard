@@ -161,6 +161,22 @@ words! {
     /// - `stopping`: Orchard ends its programs and removes its copy.
     /// - `ended`: nothing of it runs any more, unless `why` says so.
     enum PreviewState { Starting, Open, Stopping, Ended, }
+    /// What something on the disk is for. They come in this order.
+    ///
+    /// - `projects`: Orchard's own copies of the projects with every save, the Lead's notes and the edits
+    ///   of threads. It can be the only copy.
+    /// - `working`: the folders of agents and checks, what a tool keeps so that the same agent can go on,
+    ///   and what tools wrote about bad ends. All of it goes by itself.
+    /// - `record`: tasks, conversations, logs and evidence.
+    /// - `kept`: folders with something that no save can hold. The owner decides about them.
+    /// - `downloads`: what the owner prepared for checks.
+    /// - `copies`: Orchard's copies of folders that threads read.
+    /// - `before`: the way back from an update, and what going back left.
+    /// - `other`: everything else in Orchard's folder, also what the owner put there.
+    enum StorageOf { Projects, Working, Record, Kept, Downloads, Copies, Before, Other, }
+    /// What a tap can clear, because it can be made again. The owner's command brings `downloads` back, and
+    /// Orchard a `copy` by itself.
+    enum Clears { Downloads, Copy, }
     enum ResultVerdict { Accepted, SentBack, }
     /// - `clear`: nothing has to be repaired before going on.
     /// - `findings`: something has to be, or could not be checked. `gaps` and `findings` name each one.
@@ -404,6 +420,8 @@ sent! {
         /// Without an approval, because the news came that its agent waited for, and work may start by
         /// itself on this account.
         goes_on: Vec<GoesOnThen>,
+        /// Whether an agent there whose news comes only after that tap goes on by itself too.
+        later: bool,
     }
 
     /// What archiving the project would be about now. All of it goes back with the tap.
@@ -484,6 +502,8 @@ sent! {
         title: String,
         phase_id: Id,
         name: String,
+        /// The run whose agent goes on. A newer one of the same phase is another agent.
+        generation: i64,
         account_id: Id,
         ;
         /// True for one that ended at a limit. The others waited for news of something outside.
@@ -517,6 +537,69 @@ sent! {
         ;
         commit: String,
         output: String,
+    }
+
+    /// What takes room on the disk of this computer.
+    struct Storage {
+        /// Where all of it lies.
+        folder: String,
+        /// The next answer says something newer.
+        is_measuring: bool,
+        is_clearing: bool,
+        /// It could not be read the last time. Orchard tries again when somebody looks some minutes later.
+        could_not_measure: bool,
+        ;
+        /// Absent if the system does not say.
+        disk: DiskNow,
+        /// Absent until all of it was read, and once that failed or a tap found that it is not true any more.
+        measured: Measured,
+        /// What the last tap cleared since Orchard started.
+        cleared: Cleared,
+    }
+
+    /// In bytes, as everything about storage.
+    struct DiskNow {
+        free: i64,
+        whole: i64,
+        /// Nothing starts if less than this would stay free.
+        reserve: i64,
+    }
+
+    struct Measured {
+        at: String,
+        /// One for each use, also with nothing.
+        uses: Vec<StorageUse>,
+        /// Something could not be read, so it is more than this.
+        is_short: bool,
+        /// The largest first.
+        clearable: Vec<Clearable>,
+    }
+
+    struct StorageUse { is: StorageOf, bytes: i64, }
+
+    struct Clearable {
+        is: Clears,
+        id: Id,
+        /// The project, or the path of the folder that threads read. Not Orchard's words, so inert text.
+        of: String,
+        /// What the disk has again without it, at most: a copy can share its blocks with another file.
+        bytes: i64,
+        /// Another one once something in it changed.
+        version: i64,
+    }
+
+    struct Cleared {
+        /// The time of the tap.
+        at: String,
+        /// How many went.
+        gone: i64,
+        /// At most, as `Clearable.bytes`.
+        bytes: i64,
+        /// How many are cleared and still take room, because the system did not remove them. Orchard
+        /// tries that again by itself.
+        later: i64,
+        /// How many stayed, because somebody uses them, they changed or they may be the only copy.
+        stayed: i64,
     }
 
     /// What the owner runs so that checks find their downloads. Orchard never does.
@@ -820,12 +903,38 @@ sent! {
         wish: Wish,
         /// Absent once the owner sent something themselves, or let their right count here again.
         said_no: SaidNo,
+        /// The task came back, and a rule of the owner would do something for it now. Absent while none would.
+        rules_rest: RulesRest,
         /// What its workflow leaves to the owner. Absent if that is nothing. `phases` has only what is on.
         optional: Vec<Optional>,
         /// The steps that are off because of that. Absent if there are none.
         off_steps: Vec<OffStep>,
         /// What the newest version of the design says about flags, as long as Orchard has no right for it.
         rollout_plans: RolloutPlans,
+    }
+
+    /// The owner took this task up again, or opened its initiative again. So what their rules would do outside now is
+    /// asked first.
+    struct RulesRest {
+        task_id: Id,
+        title: String,
+        /// Send it back with the tap that lets them act again.
+        since: i64,
+        because: String,
+        then: Vec<RuleWould>,
+    }
+
+    struct RuleWould {
+        id: Id,
+        title: String,
+        ;
+        /// What is different after it, in the words of its kind.
+        changes: String,
+        artifact_id: Id,
+        /// The title of that.
+        on: String,
+        /// An agent proposed it, so it still waits for the owner's yes after that tap.
+        still_asks: bool,
     }
 
     /// A phase or a step of the workflow that is off until the owner switches it on in an approval. No
@@ -1137,6 +1246,7 @@ sent! {
         #[serde(flatten)]
         summary: InitiativeSummary,
         warning: CompletionWarning,
+        rules_rest: Vec<RulesRest>,
     }
 
     /// What completing it now would mean. All of it goes back with the tap.
@@ -3504,6 +3614,8 @@ received! {
         newest: i64,
         /// The workers on screen, to stop all of them now. Absent lets them finish.
         stops: Option<Vec<SeenWorker>>,
+        /// Workers shown waiting for disk space. Absent when none were shown.
+        waits: Option<Vec<SeenWorker>>,
     }
 
     /// Archives the project, with all of `Archiving` as it was on screen. Its workers
@@ -3554,6 +3666,8 @@ received! {
         pause: i64,
         /// `Task.pace` on screen.
         pace: i64,
+        /// Workers shown waiting for disk space. Absent when none were shown.
+        waits: Option<Vec<SeenWorker>>,
     }
 
     /// A phase's newest save as it was on screen.
@@ -3646,6 +3760,27 @@ received! {
         message: Id,
         was: String,
         text: Option<String>,
+        publication: i64,
+    }
+
+    /// The agent at work ends now and goes on with this message of the owner first, which waits already.
+    /// Refused if it got the message, if another agent is at work, or if it cannot go on. Then it works on.
+    struct InterruptWith {
+        request_id: RequestId,
+        /// As in `ChangeWords`.
+        message: String,
+        /// Its text on screen.
+        was: String,
+        /// Of the run at work on screen.
+        generation: i64,
+    }
+
+    /// The same with a note to a phase.
+    struct InterruptWithNote {
+        request_id: RequestId,
+        message: Id,
+        was: String,
+        generation: i64,
         publication: i64,
     }
 
@@ -3815,6 +3950,12 @@ received! {
         /// The completed initiative that this opens again, if its initiative is one.
         opens: Option<SeenInitiative>,
     }
+
+    /// From now on the owner's rules act for these tasks again, as they were on screen.
+    struct LetRulesAct { request_id: RequestId, tasks: Vec<RestShown>, }
+
+    /// `RulesRest` with the IDs of its `then`.
+    struct RestShown { task_id: Id, since: i64, then: Vec<Id>, }
 
     /// Adds one accepted result to the owner's repository.
     struct AddBranch {
@@ -4111,6 +4252,14 @@ received! {
 
     struct TakeBackReader { request_id: RequestId, }
 
+    struct ClearStorage {
+        request_id: RequestId,
+        /// `Measured.clearable` as it was on screen. If any of it changed since, nothing goes.
+        of: Vec<ClearThis>,
+    }
+
+    struct ClearThis { is: Clears, id: Id, version: i64, }
+
     /// Whether a connected tool may leave drafts from now on. Those that it left stay.
     struct LetDraft {
         request_id: RequestId,
@@ -4215,5 +4364,9 @@ received! {
         was: Budget,
         /// `Allowing.starts` on screen. Absent, nothing may start with it.
         starts: Option<Vec<SeenStart>>,
+        /// `Allowing.goesOn` on screen. Absent, nothing may go on with it.
+        goes_on: Option<Vec<SeenWorker>>,
+        /// `Allowing.later` on screen. Refused if it is true by now and was not there.
+        later: Option<bool>,
     }
 }

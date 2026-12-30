@@ -16,10 +16,11 @@ use cuts::cut_short;
 use desk::*;
 use orchard_core::{Budget, artifact::Values, handoff::Blocked, lead::Skip, phase::Status};
 use orchard_store::{
-    ActionEnd, ActionState, ActionWords, Agent, Aim, Archiving, Asks, Begin, Ending, Finished,
-    Given, In, KindProposes, Left, MadeArtifact, NewDraft, NewProject, NewSending, PauseShown,
-    Process, Progress, Receiver, Refusal, Running, Saving, SeenArchiving, SendingState, SetAside,
-    Stood, Store, TakingUp, Tap, Tapped, There, UpstreamView, Word, Worker,
+    ActionEnd, ActionState, ActionWords, Agent, Aim, Allows, Archiving, Asks, Begin, Ending,
+    Finished, Given, In, Interrupting, KindProposes, Left, MadeArtifact, NewDraft, NewProject,
+    NewSending, NewWords, OwnWords, PauseShown, Process, Progress, Receiver, Refusal, Running,
+    Saving, SeenArchiving, SendingState, SetAside, Stood, Store, TakingUp, Tap, Tapped, There,
+    UpstreamView, WaitingWords, Word, Worker,
 };
 use sqlx::Result;
 
@@ -286,7 +287,7 @@ async fn a_page_from_before_the_archive_changes_nothing() -> Result<()> {
     );
     assert_eq!(store.take(tap(), &question, 1).await?, no);
     assert_eq!(store.choose_task(tap(), &asks, pause).await?, no);
-    let held = store.hold_task(tap(), &asks, pause, &[]).await?;
+    let held = store.hold_task(tap(), &asks, pause, &[], &[]).await?;
     assert_eq!(held, Tapped::Refused(ARCHIVED));
     let up = TakingUp {
         publication: 1,
@@ -308,6 +309,35 @@ async fn a_page_from_before_the_archive_changes_nothing() -> Result<()> {
         .start(tap(), &phase, "base", &[], &[], order())
         .await?;
     assert_eq!(start.err(), ARCHIVED);
+    let to_the_worker = OwnWords::Note {
+        phase: &phase,
+        publication: 1,
+    };
+    for of in [OwnWords::Lead(&desk.project), to_the_worker] {
+        let (message, was) = (1, "Loud");
+        for says in [None, Some("Softer")] {
+            let change = NewWords {
+                of,
+                message,
+                was,
+                says,
+            };
+            let changed = store.change_words(tap(), change).await?;
+            assert_eq!(changed, no, "{change:?}");
+        }
+        let waiting = WaitingWords {
+            of,
+            message,
+            was,
+            generation: 1,
+        };
+        let now = Interrupting {
+            policy: order().policy,
+            signed_in: None,
+        };
+        let ended = store.interrupt_with_waiting(tap(), waiting, now).await?;
+        assert_eq!(ended.err(), ARCHIVED, "{waiting:?}");
+    }
 
     // What was delivered in time is there, and waits for the owner again.
     desk.bring_back().await?;
@@ -361,7 +391,11 @@ const STILL: &[(&str, &str)] = &[
     ("tell_thread", "a thread belongs to no project"),
     (
         "change_words",
-        "in a thread, and see `change-your-words` for the others",
+        "in a thread. For the others, see the case before",
+    ),
+    (
+        "interrupt_with_waiting",
+        "in a thread. For the others, see the case before",
     ),
     ("put_away", "a thread belongs to no project"),
     ("acted_before", "an artifact can belong to several projects"),
@@ -413,7 +447,8 @@ fn only_what_is_about_no_project_is_not_refused() {
         }
         let text = std::fs::read_to_string(&path).unwrap_or_default();
         for method in text.split(" async fn ").skip(1) {
-            if method.contains("Touches::NoWork)") {
+            // Where the owner wrote words says what these touch, and in a thread that is no project.
+            if method.contains("Touches::NoWork)") || method.contains("of.touches()") {
                 let name = method.split(['(', '<']).next().unwrap();
                 free.insert(name.to_owned());
             }
@@ -454,9 +489,19 @@ async fn allowing_an_account_names_nothing_of_an_archived_project() -> Result<()
         matches!(&*left, [(phase, _)] if *phase == stays),
         "{left:?}"
     );
-    let old = (desk.store).allow(tap(), "codex", Budget::NotSet, &both);
+    let allows = |starts| Allows {
+        starts,
+        goes_on: &[],
+        later: true,
+    };
+    let old = (desk.store).allow(tap(), "codex", Budget::NotSet, allows(&both), &|| 1);
     assert_eq!(old.await?, Tapped::Refused(Refusal::Outdated));
-    done((desk.store.allow(tap(), "codex", Budget::NotSet, &left)).await?);
+    done(
+        (desk
+            .store
+            .allow(tap(), "codex", Budget::NotSet, allows(&left), &|| 1))
+        .await?,
+    );
     Ok(())
 }
 
