@@ -402,11 +402,11 @@ impl Adapter for Claude {
         Self::let_git_pass(&assignment.folder)?;
         // Such as the project for a Lead. Toolchains are large, and nobody works in them.
         let tools = tool_folders(&env::home_dir().unwrap_or_default());
-        let others = assignment
+        let projects = assignment
             .readable
             .iter()
             .filter(|path| !tools.contains(path));
-        for folder in others.filter(|path| path.is_dir()) {
+        for folder in projects.clone().filter(|path| path.is_dir()) {
             instructions_stay_inside(folder, steers::CLAUDE)?;
         }
         let kept = assignment.conversation.as_ref();
@@ -451,9 +451,15 @@ impl Adapter for Claude {
         args.extend(["--append-system-prompt".into(), INSTRUCTIONS.into()]);
         args.extend(["--mcp-config".into(), text(&mcp)]);
         args.extend(["--settings".into(), text(&settings)]);
-        // It says of this flag that each one has to be a folder. Its commands read the single files,
-        // such as mise, through its sandbox, like its own program.
-        for path in assignment.readable.iter().filter(|path| path.is_dir()) {
+        // On Linux Claude Code can create .claude/.cc-writes in each --add-dir even with denyWrite.
+        // Two runs can then block each other in a shared tool folder. Commands read it through
+        // the sandbox like single files, until Claude Code leaves read-only folders alone.
+        // https://github.com/Zulbi-Labs/Orchard/actions/runs/52834471361/job/163555396574
+        #[cfg(target_os = "linux")]
+        let folders = projects;
+        #[cfg(not(target_os = "linux"))]
+        let folders = assignment.readable.iter();
+        for path in folders.filter(|path| path.is_dir()) {
             args.extend(["--add-dir".into(), text(path)]);
         }
         let first = self.by_use.as_ref().map(|by_use| &by_use.model);

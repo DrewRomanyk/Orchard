@@ -30,6 +30,7 @@ Agents reviewed and tested all of it, and an agent clicked through the older par
 - A new task is one prompt to the Lead, also for a new project
 - Several conversations beside a page, as tabs, and starting fresh with a new Lead
 - [One button](decisions/017-threads.md#words-to-an-agent-at-work) for your words while an agent works: they [steer it](decisions/008-runner-contract.md#how-orchard-steers) and it goes on with its work, they wait in the queue, or they [interrupt it](decisions/003-dispatch.md#the-owner-interrupts-an-agent) and the same agent goes on with them. What it does without another choice is a setting under "Agents and plans", and what no agent has read stands above the field. Antigravity can be neither steered nor interrupted. On Linux, you cannot steer an agent on an account paid by use.
+- On Linux, two Claude Code runs can build with the same tools without writing into their installation folders. An empty `.claude` folder from an earlier run may remain there. Orchard leaves it alone.
 - Several questions of an agent at once
 - Another model for the Lead, a project's settings in groups, and choices on a task without a window in the middle
 - The Lead's suggested tasks in the picture of what waits for what
