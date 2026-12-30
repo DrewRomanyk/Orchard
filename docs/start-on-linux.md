@@ -52,7 +52,7 @@ On 2026-12-27 Orchard's own tests ran with both steps on the same Ubuntu with an
 | 1 | It runs `unshare` in a room, which stays refused, for your tools too |
 | 1 | It was too slow for that kernel, whatever the profile |
 
-More than 30 others build the same rooms without that and are not among those that failed, also those where a room reaches its server and an agent closes in its own commands. **Nobody has tried yet** whether a real tool works in such a room on Ubuntu's own kernel. If one does not start there, or starts and then cannot do its work, please add what Orchard says to [issue 81](https://github.com/DrewRomanyk/Orchard/issues/81), with the lines of `sudo journalctl -k --no-hostname --grep DENIED` that name `bwrap`. They can name your programs and folders, so read them first.
+More than 30 others build the same rooms without that and are not among those that failed, also those where a room reaches its server and an agent closes in its own commands. **Nobody has tried yet** whether a real tool works in such a room on Ubuntu's own kernel. If one does not start there, or starts and then cannot do its work, please add what Orchard says to [issue 81](https://github.com/Zulbi-Labs/Orchard/issues/81), with the lines of `sudo journalctl -k --no-hostname --grep DENIED` that name `bwrap`. They can name your programs and folders, so read them first.
 
 ## 2. Get Orchard and build it
 
@@ -196,6 +196,7 @@ Until then, start no older program with this data, also not one that still reads
 - people whose comments go to an agent
 - kinds, with what you set differently there, and plugins with their accounts
 - connected tools: connect each of them again
+- flags that open step by step. Whoever has one keeps it, and nobody watches its numbers or turns it off until you say yes to it again. Look at each open flag now
 
 Checks that still waited do not run. Accepted work whose branch is not in your repository yet is open again, with the phases after it, if you opened it again, dropped it or put its project away since, or if the newer data cannot be read. **All else is as it was then.** A project that you paused or put away since is not, and an account that you removed since is there again. Look at these before you start work.
 

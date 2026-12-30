@@ -355,6 +355,8 @@ impl Team {
             snapshot: "{}",
             phases: &[phase("build"), phase("review"), phase("polish")],
             initiative: None,
+            optional: &[],
+            advice: &[],
         };
         let task = done(self.one.create_task(tap(), task, None).await?);
         done(self.approve(tap(), &task, 1, 0, &[]).await?);
@@ -385,6 +387,7 @@ impl Team {
             outdates: &screen.outdates,
             left_out: None,
             starts: None,
+            optional: &[],
             rollouts: &[],
         };
         self.one.approve(tap, task, shown).await
@@ -861,6 +864,7 @@ async fn an_answer_and_an_approval_at_once_leave_one_of_them() -> Result<()> {
             outdates: &[],
             left_out: None,
             starts: None,
+            optional: &[],
             rollouts: &[],
         };
         let yes = [choice(&question, Some(0), "")];
@@ -1064,6 +1068,7 @@ async fn an_approval_stops_work_and_outdates_results_and_leaves_finished_phases(
         outdates: &[],
         left_out: None,
         starts: None,
+        optional: &[],
         rollouts: &[],
     };
     let published = team.one.approve(named("p"), &team.task, shown).await?;
@@ -1540,6 +1545,8 @@ async fn nothing_starts_before_an_approval_or_against_the_accounts_limits() -> R
             skills: &["review".into()],
         }],
         initiative: None,
+        optional: &[],
+        advice: &[],
     };
     let draft = done(team.one.create_task(named("draft"), new, None).await?);
     let repeated = team.two.create_task(named("draft"), new, None).await?;
@@ -1620,18 +1627,18 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
     assert_eq!(states().await?, [CheckState::Waiting; 2]);
     assert_eq!(accept().await?, refusal, "none ran");
 
-    let first = team.one.start_check(unit).await?.unwrap();
+    let first = team.one.start_check(unit, build).await?.unwrap();
     // The Host restarted in the middle. The first attempt can no longer report.
-    let second = team.two.start_check(unit).await?.unwrap();
+    let second = team.two.start_check(unit, build).await?.unwrap();
     let end = |check, attempt, state| team.one.end_check(check, attempt, state, "out");
     assert!(!end(unit, first, CheckState::Pass).await?);
     assert!(!end(unit, second, CheckState::Running).await?, "not an end");
     assert_eq!(accept().await?, refusal, "one runs and one waits");
     assert!(end(unit, second, CheckState::Pass).await?);
     assert!(!end(unit, second, CheckState::Fail).await?, "it ended");
-    assert_eq!(team.one.start_check(unit).await?, None, "it ran");
+    assert_eq!(team.one.start_check(unit, build).await?, None, "it ran");
     assert_eq!(accept().await?, refusal, "one still waits");
-    let attempt = team.one.start_check(lint).await?.unwrap();
+    let attempt = team.one.start_check(lint, build).await?.unwrap();
     let long = format!("start{}é end", "x".repeat(40_000));
     let failed = CheckState::Fail;
     assert!(team.one.end_check(lint, attempt, failed, &long).await?);
@@ -1661,13 +1668,13 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
     assert_eq!(stale, refused(Refusal::Outdated));
     done(team.one.rerun_now(tap(), build, "c1").await?);
     assert_eq!(states().await?, [CheckState::Waiting; 2]);
-    let replaced = team.one.start_check(lint).await?.unwrap();
+    let replaced = team.one.start_check(lint, build).await?.unwrap();
     done(team.one.rerun_now(tap(), build, "c1").await?);
-    let attempt = team.one.start_check(lint).await?.unwrap();
+    let attempt = team.one.start_check(lint, build).await?.unwrap();
     assert!(!end(lint, replaced, CheckState::Pass).await?);
     assert!(end(lint, attempt, CheckState::Pass).await?);
     assert_eq!(accept().await?, refusal);
-    let attempt = team.one.start_check(unit).await?.unwrap();
+    let attempt = team.one.start_check(unit, build).await?.unwrap();
     // The override covers only what was on screen, and so does sending it back.
     let shown = async |unit, lint| {
         let mut checks = team.phase(build).await?.checks.into_iter().map(seen);
@@ -1712,12 +1719,12 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
     assert_eq!(held, 0, "and it is not kept from the worker as one");
     done(team.one.rerun_now(tap(), build, "c1").await?);
     for check in [unit, lint] {
-        let attempt = team.one.start_check(check).await?.unwrap();
+        let attempt = team.one.start_check(check, build).await?.unwrap();
         assert!(end(check, attempt, CheckState::Fail).await?);
     }
     done(team.one.rerun_now(tap(), build, "c1").await?);
     let waiting = team.phase(build).await?.waiting.len();
-    let attempt = team.one.start_check(unit).await?.unwrap();
+    let attempt = team.one.start_check(unit, build).await?.unwrap();
     let running = shown(CheckState::Running, CheckState::Waiting).await?;
     let before = shown(CheckState::Waiting, CheckState::Waiting).await?;
     let late = decide("late", &before, ANYWAY).await?;
@@ -1746,7 +1753,7 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
     for check in [unit, lint] {
         let attempt = match check.name {
             "unit" => attempt,
-            _ => team.one.start_check(check).await?.unwrap(),
+            _ => team.one.start_check(check, build).await?.unwrap(),
         };
         assert!(end(check, attempt, CheckState::Pass).await?);
     }
@@ -1771,7 +1778,11 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
     let rows = "UPDATE checks SET files='c2' WHERE files='moved'";
     sqlx::query(rows).execute(&team.raw).await?;
     for name in ["unit", "lint"] {
-        let attempt = team.one.start_check(check("c2", name)).await?.unwrap();
+        let attempt = team
+            .one
+            .start_check(check("c2", name), review)
+            .await?
+            .unwrap();
         assert!(end(check("c2", name), attempt, CheckState::Pass).await?);
     }
     done(team.decide(&result, "c2", ANYWAY, "").await?);
@@ -1793,7 +1804,7 @@ async fn a_check_result_alone_is_nothing_to_continue_for() -> Result<()> {
         commit: "c1",
         name: "unit",
     };
-    let attempt = team.one.start_check(check).await?.unwrap();
+    let attempt = team.one.start_check(check, build).await?.unwrap();
     team.one
         .end_check(check, attempt, CheckState::Fail, "")
         .await?;
@@ -2279,6 +2290,7 @@ async fn a_crash_during_a_tap_leaves_the_whole_change_or_none_of_it() -> Result<
                 outdates: &[],
                 left_out: None,
                 starts: None,
+                optional: &[],
                 rollouts: &[],
             };
             let request = format!("approve {task}");
@@ -5297,6 +5309,7 @@ async fn an_approval_stops_and_outdates_only_what_was_on_screen() -> Result<()> 
             outdates: &screen.outdates,
             left_out: None,
             starts: None,
+            optional: &[],
             rollouts: &[],
         };
         team.one.approve(tap(), &team.task, shown).await
@@ -5340,6 +5353,7 @@ async fn an_approval_stops_and_outdates_only_what_was_on_screen() -> Result<()> 
         outdates: &[],
         left_out: None,
         starts: None,
+        optional: &[],
         rollouts: &[],
     };
     done(team.one.approve(tap(), &team.task, again).await?);
@@ -5481,7 +5495,7 @@ async fn a_check_result_that_arrives_late_does_not_refuse_a_continue() -> Result
             commit: "c1",
             name,
         };
-        let attempt = team.one.start_check(on).await?.unwrap();
+        let attempt = team.one.start_check(on, build).await?.unwrap();
         let ended = team.one.end_check(on, attempt, CheckState::Fail, "no");
         assert!(ended.await?);
         Ok::<_, sqlx::Error>(ids(&team.phase(build).await?.waiting))

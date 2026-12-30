@@ -1,7 +1,6 @@
 // Guards room, leaves, rights, tap: a token goes to the gateway that was confirmed and is never written down
 //! Work on an account that is paid by use: the gateway, the token and what is never written down.
 //! The gateway and Claude Code are stand-ins, and everything between them is real.
-#![cfg_attr(on_a_mac_too, doc = "No tool is held to its gateway there")]
 
 #[cfg(target_os = "linux")]
 #[path = "../crates/runner/tests/common/lookups.rs"]
@@ -391,11 +390,13 @@ fn holding(folder: &Path, text: &str) -> Vec<String> {
     found
 }
 
+#[cfg_attr(on_a_mac_too, doc = "No tool is held to its gateway there")]
 #[test]
 fn claude_code_reaches_only_the_gateway_and_its_token_is_written_nowhere() {
     a_run_reaches_only_the_gateway("claude", "/anthropic/v1/messages");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "No tool is held to its gateway there")]
 #[test]
 fn codex_reaches_only_the_gateway_and_its_token_is_written_nowhere() {
     a_run_reaches_only_the_gateway("codex", "/anthropic/responses");
@@ -640,6 +641,7 @@ fn no_part_of_a_long_token_is_shown_or_stored() {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "The command for a token is ended in another way")]
 #[test]
 fn a_run_that_ended_while_its_command_works_gets_no_token() {
     let (place, gateway) = (Place::lasting(), Gateway::open());
@@ -703,6 +705,7 @@ fn wait_for(is_there: impl Fn() -> bool) {
     panic!("it never came")
 }
 
+#[cfg_attr(on_a_mac_too, doc = "The command for a token is ended in another way")]
 #[test]
 fn a_host_that_closes_leaves_no_command_for_a_token_behind() {
     let (place, gateway) = (Place::lasting(), Gateway::open());
@@ -940,6 +943,7 @@ fn an_account_with_a_proxy_and_a_place_for_its_address_starts_nothing() {
     starts_nothing(both, "It has a proxy and also a place for its address.");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "No tool is held to its gateway there")]
 #[test]
 fn an_account_whose_proxy_cannot_be_used_starts_nothing() {
     if !cfg!(target_os = "linux") {
@@ -1162,6 +1166,7 @@ fn another_proxy_ends_what_was_approved_and_keeps_the_budget() {
 }
 
 /// Where Orchard cannot hold a tool to its gateway, the owner reads that before they choose it.
+#[cfg_attr(on_a_mac_too, doc = "No tool is held to its gateway there")]
 #[test]
 fn the_page_says_whether_a_tool_is_held_to_its_gateway() {
     let place = Place::lasting();
@@ -1193,7 +1198,7 @@ if sys.argv[1] == "exec":
         # The status and what it says.
         with socket.create_connection(("127.0.0.1", port), 3) as one:
             # The Host wants another name for its page than for programs.
-            name = "127.0.0.1" if path.startswith("/worker") else "orchard.localhost"
+            name = "127.0.0.1" if path.startswith(("/worker", "/reader")) else "orchard.localhost"
             sent = f"Authorization: Bearer {token}\r\n" if token else ""
             one.sendall(f"GET {path} HTTP/1.1\r\nHost: {name}:{port}\r\n{sent}Connection: close\r\n\r\n".encode())
             said = b"".join(iter(lambda: one.recv(4096), b"")).decode()
@@ -1222,6 +1227,8 @@ if sys.argv[1] == "exec":
         "page with its token": tools(port, "/api/projects", own["token"]),
         "own": tools(port, "/worker/tools", own["token"]),
         "others": [tools(port, "/worker/tools", token) for token in others],
+        "spelled": [tools(port, path, own["token"]) for path in ("/worker/tools/../../api/projects",
+            "/worker/%2e%2e/api/projects", "//api/projects", "/worker//../api/projects", "/worker", "/reader/tools")],
     }, open(here + "/tried", "w"))
 runpy.run_path(here + "/codex-itself", run_name="__main__")
 "#;
@@ -1268,10 +1275,90 @@ fn a_tool_that_tries_another_address_does_not_get_there_and_the_owner_reads_it()
     assert_eq!(tried["others"], json!([stranger]), "{tried}");
     let nothing = json!([404, "Orchard has no such address."]);
     assert_eq!(tried["page with its token"], nothing);
+    assert_eq!(tried["spelled"], json!(vec![nothing; 6]));
     other.set_nonblocking(true).unwrap();
     assert!(other.accept().is_err(), "nobody came there");
     let said = "asked for a server that you did not confirm: elsewhere.example:443";
     assert!(log.contains(said), "{log}");
+    assert_eq!(gateway.asked().len(), 4, "its work went on\n{log}");
+    host.stop();
+}
+
+/// Opens whatever it can for some seconds, at the way out and at the tools. Then it does its work.
+#[cfg(target_os = "linux")]
+const FLOODS: &str = r#"#!/usr/bin/env python3
+import json, os, re, resource, runpy, socket, sys, threading, time
+here = os.path.dirname(os.path.abspath(__file__))
+if sys.argv[1] == "exec":
+    proxy = int(os.environ["HTTPS_PROXY"].rsplit(":", 1)[1])
+    run = re.search(r'"mcp","--run","([^"]+)"', " ".join(sys.argv))[1]
+    port = int(json.load(open(run))["host"].rsplit(":", 1)[1])
+    # Itself, it may open more than the Host.
+    most = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+    resource.setrlimit(resource.RLIMIT_NOFILE, (min(most, 4096), most))
+    held, began = {proxy: [], port: []}, time.time()
+    over = began + 20
+    def flood(port, first):
+        while time.time() < over:
+            try:
+                one = socket.create_connection(("127.0.0.1", port), 1); one.sendall(first)
+                if len(held[port]) < 1000: held[port].append(one)
+                else: one.close()
+            except OSError: pass
+    for one in ((proxy, b"CONNECT a"), (proxy, b"CONNECT a.example:1 HTTP/1.1\r\n\r\n"),
+                (port, b"GET /worker"), (port, b"GET / HTTP/1.1\r\n\r\n")):
+        threading.Thread(target=flood, args=one, daemon=True).start()
+    # A Host that keeps all of them takes no more of them at some point.
+    def most(): return len(held[port]) >= 1000 or time.time() > began + 3
+    def enough(): return len(held[proxy]) > 100 and len(held[port]) > 512
+    while not (most() and enough()) and time.time() < began + 10: time.sleep(0.01)
+    over = time.time() + 5
+    open(here + "/held", "w").write(f"{len(held[proxy])} {len(held[port])}")
+    os.rename(here + "/held", here + "/full")
+    while time.time() < over: time.sleep(0.1)
+    for one in held[proxy] + held[port]: one.close()
+    time.sleep(0.5)
+runpy.run_path(here + "/codex-itself", run_name="__main__")
+"#;
+
+#[test]
+#[cfg(target_os = "linux")]
+fn the_host_answers_the_owner_while_a_held_tool_floods_it() {
+    use std::time::{Duration, Instant};
+    let (place, gateway) = (Place::lasting(), Gateway::that_takes(100));
+    install(&place);
+    let tool = place.path("tools/codex");
+    fs::rename(&tool, place.path("tools/codex-itself")).unwrap();
+    write_program(&tool, FLOODS);
+    keep(&place, "codex", &gateway.address, &counts(&place));
+    let host = Orchard::start(&place);
+    // So few files that it could not keep all these connections and still answer.
+    let fewer = std::process::Command::new("prlimit")
+        .args(["--nofile=512:", "--pid", &host.id().to_string()])
+        .status();
+    assert!(fewer.unwrap().success());
+    let account = ready(&host);
+    let project = host.add_project(&place);
+    let (longest, log) = thread::scope(|scope| {
+        let works = scope.spawn(|| work_in(&host, &project, text(&account["id"])));
+        wait_for(|| place.path("tools/full").exists());
+        let (mut longest, mut asked) = (Duration::ZERO, 0);
+        let end = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < end {
+            let began = Instant::now();
+            host.get("/api/inbox");
+            longest = longest.max(began.elapsed());
+            asked += 1;
+        }
+        eprintln!("asked {asked} times, the longest took {longest:?}");
+        (longest, works.join().unwrap())
+    });
+    // More than the way out takes, and more than the Host has files. The system takes a connection
+    // before the Host does.
+    let held = fs::read_to_string(place.path("tools/full")).unwrap();
+    let held: Vec<usize> = held.split(' ').map(|one| one.parse().unwrap()).collect();
+    assert!(held[0] > 100 && held[1] > 512, "{held:?}");
+    assert!(longest < Duration::from_secs(1), "{longest:?}");
     assert_eq!(gateway.asked().len(), 4, "its work went on\n{log}");
     host.stop();
 }

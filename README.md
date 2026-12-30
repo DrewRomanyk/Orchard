@@ -6,7 +6,7 @@ Orchard runs coding agents such as Codex on your own computer and keeps the deci
 
 ## What you see
 
-Home shows what needs you: designs to approve, questions of agents, and results.
+Home shows what needs you: briefs to approve, questions of agents, and results.
 
 ![Home, with a list of designs, questions and stopped work of a bookshop](docs/img/home.png)
 
@@ -18,7 +18,7 @@ The same page in a narrow window:
 
 <img src="docs/img/home-narrow.png" width="300" alt="Home in a narrow window, with a question that can be answered in place">
 
-The pictures show Orchard's page with a made-up bookshop. No agent worked for them.
+The pictures show Orchard's page with a made-up bookshop. No agent worked for them. They are a little older, so they still call a brief a design.
 
 ## Try it
 
@@ -50,7 +50,7 @@ All five commands ran on a Mac on December 28, 2026, with the tools and packages
 1. Start it without `--demo`, and open the link: `mise exec -- target/release/orchard serve`
 2. Under Settings, look at Agents and plans. It names each agent tool that Orchard found, and whether it is signed in.
 3. Add the project: its folder, the branch that work starts from, and your check commands.
-4. Say what you want. Approve the design, and an agent begins.
+4. Say what you want. Approve the brief, and an agent begins.
 5. Read the result and accept it. Your repository then has a new branch, `orchard/<task>-<phase>`. Your files and other branches stay as they are.
 
 [Use Orchard](docs/use-it.md) has the details, and what to do if something does not work.
@@ -63,7 +63,6 @@ All five commands ran on a Mac on December 28, 2026, with the tools and packages
 | Antigravity | Your Google plan | Did real tasks on a Mac |
 | Claude Code | Your Claude plan | **Never run through Orchard so far.** Built from its documentation. |
 | Claude Code or Codex | By use, at their maker or [a gateway](docs/pay-by-use.md) | The real tools worked against a stand-in on Linux. No real gateway was tried. |
-| An agent in [T3 Code](runners/t3-code/README.md) | What you set up there | A plugin. Codex did real tasks through it. **It has no sandbox.** |
 
 Orchard starts the tool that you installed, with your own sign-in, and never copies the sign-in. **Whether your plan or your company allows that is for you to find out.** [What we read in the makers' terms](docs/decisions/003-dispatch.md#what-the-providers-say) has links and a date. It is no legal advice.
 
@@ -71,7 +70,7 @@ Orchard starts the tool that you installed, with your own sign-in, and never cop
 
 | Works | Not yet |
 |---|---|
-| A task from the design to an accepted branch, with checks, questions, and reviews by a second agent | Windows, and use from a phone. Another computer reaches Orchard only [through SSH](docs/start-on-linux.md#4-open-it-on-your-laptop). |
+| A task from the brief to an accepted branch, with checks, questions, and reviews by a second agent | Windows, and use from a phone. Another computer reaches Orchard only [through SSH](docs/start-on-linux.md#4-open-it-on-your-laptop). |
 | [Opening a pull request](docs/decisions/014-publishing.md) with a tap, and [following it](kinds/pull-request/README.md) and its deployment | An installer, releases, and updates by itself |
 | Work that goes on after Orchard was killed, and [the way back](docs/start-on-linux.md#go-back-to-the-older-orchard) to an older version | More than one person |
 | [A schedule](docs/decisions/020-rollout.md) for a feature flag, so far only with flags and numbers in files | Counting what an account costs that is paid by use |
@@ -94,9 +93,8 @@ Agents and checks run programs, so most of them get a closed room. The table say
 |---|---|---|
 | **A check** of your project, in Orchard's own sandbox (`sandbox-exec` on a Mac, bubblewrap on Linux). Without a sandbox no check runs. | Your home folder and sign-ins, the network, other programs, and what an earlier check left | The package caches that your projects share. On a Mac also most files outside of home folders, such as in `/opt`, and a program that hides from Orchard can outlive its check. If you allow a check this computer's own network, on a Mac it reaches every program that listens there, and other computers may reach the check. |
 | **The commands of an agent**, in the sandbox of its own tool | With Codex and Antigravity we tried this on a Mac: writing outside the worker's folder, reading your home folder and sign-ins, and the network | The package caches that your projects share, so code of your private packages in there can go to the agent's maker. Antigravity's commands can use `/tmp`. For Claude Code we only read what its sandbox does, and Anthropic itself says that it "isn't a security boundary". |
-| **An agent in T3 Code**, and its commands | Nothing. It has no sandbox and asks for nothing. | It can use your files, your sign-ins and the network. |
 | **The agent tool itself** | Nothing. It runs as you, with your sign-in. | It can reach what you can reach. On an account that is paid by use, Linux holds its network to the one gateway, but it can still send through programs such as Docker. A Mac does not hold it. |
-| **Plugins and artifact types** | Nothing. You agree to their files before they run. | They run as you. |
+| **Plugins and artifact types** | Nothing. You agree to their files before they run. | They run as you, and so can an agent that a plugin of your own starts. |
 
 The [runner's notes](crates/runner/README.md#what-each-tools-sandbox-stops) say what was tested, with which version, and what stays open. Found a hole? [Report it privately](SECURITY.md).
 

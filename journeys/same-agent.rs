@@ -232,6 +232,30 @@ fn an_agent_that_lost_its_brief_gets_all_of_it_again() {
     orchard.stop();
 }
 
+/// It reads why, and what to do now.
+#[test]
+fn a_result_from_before_the_owners_note_was_read_is_refused() {
+    let (story, orchard) = Story::with_a_result();
+    story.place.script("implement", "hang");
+    story.send_back(&orchard);
+    let part = phase(&orchard.until_status(&story.task, PART, "working"), PART).clone();
+    let done = json!({ "summary": "Done again", "gaps": [] });
+    let finish = || call(&story.place, &part, "finish_phase", &done);
+    call(&story.place, &part, "get_brief", &json!({})).unwrap();
+    let why = finish().unwrap_err();
+    assert!(
+        why.starts_with("A message came for you that you have not read."),
+        "{why}"
+    );
+    assert!(
+        why.contains("Call take_messages") && why.contains("your run goes on"),
+        "{why}"
+    );
+    call(&story.place, &part, "take_messages", &json!({})).unwrap();
+    finish().unwrap();
+    orchard.stop();
+}
+
 #[test]
 fn an_answer_and_a_stop_change_nothing_about_who_it_is() {
     let (story, orchard) = Story::new(&format!("remember the question\n{ASKS}"));
@@ -514,7 +538,7 @@ fn a_new_design_or_another_model_gets_a_new_agent() {
     orchard.tap(&path, &approval(&task));
     go_on(&orchard, &story.task, bigger);
     let (agent, _) = story.after(&orchard, "result");
-    assert_eq!(agent, a_new_one("a new design was approved"));
+    assert_eq!(agent, a_new_one("a new brief was approved"));
     orchard.stop();
 }
 

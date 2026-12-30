@@ -937,10 +937,34 @@ fn a_link_carries_the_rules_for_the_lead_and_the_worker_too() {
     assert_eq!((code, &*why), (409, no));
 
     // One fewer right than the page named holds no link back.
-    new["lead"] = does;
-    new["worker"] = none;
+    new["lead"] = does.clone();
+    new["worker"] = none.clone();
     desk.let_act("owner", json!({}));
     let linked = host.tap("/api/artifacts", &new);
     assert!(linked["id"].is_string(), "{linked}");
+
+    // For an artifact Orchard already knows, a rule or "Only me" exception scoped to that artifact
+    // alone counts when linking it to a second task of the project.
+    let second_task = host.add_task(&desk.project, "Second menu");
+    let artifact_id = linked["id"].clone();
+    desk.let_act("worker", json!({"artifactId": artifact_id}));
+    assert_eq!(
+        would(&second_task),
+        json!({"byItself": none, "lead": none, "worker": does})
+    );
+    let mut second = to_link(&desk.outside, "new-menu", &second_task);
+    let (code, why) = host.refused("/api/artifacts", &second);
+    assert_eq!((code, &*why), (409, no));
+
+    // A wider project worker rule is hidden by an "Only me" exception on this artifact alone.
+    desk.let_act("worker", json!({}));
+    desk.let_act("owner", json!({"artifactId": artifact_id}));
+    assert_eq!(
+        would(&second_task),
+        json!({"byItself": none, "lead": none, "worker": none})
+    );
+    second["worker"] = none;
+    let linked_again = host.tap("/api/artifacts", &second);
+    assert_eq!(linked_again["id"], artifact_id, "{linked_again}");
     desk.host.stop();
 }

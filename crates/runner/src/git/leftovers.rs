@@ -7,7 +7,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use super::{Chosen, Commit, Git, Project, owner::Repository};
+use super::{Chosen, Commit, Git, Project, folder::sweep_scratch, owner::Repository};
 use crate::error::Result;
 
 /// What a folder holds. No link in it is followed.
@@ -106,10 +106,12 @@ fn is_folder(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|found| found.is_dir())
 }
 
-/// Removes what a git that was ended by force left in a folder of Orchard's: files for objects that
-/// never got their names. No object of the project is in there, or git would have named it. `older`
-/// has to be longer than any git works. Returns how many went.
-pub fn sweep_unnamed(bare: &Path, older: Duration) -> usize {
+/// Removes what a crash left in a folder of git that is Orchard's own: what an Orchard that ended was
+/// making there, such as a look at a pull request, and files for objects that never got their names. No
+/// object of the project is in those, or git would have named it. `older` has to be longer than any git
+/// works. Returns how many of the files went.
+pub fn sweep_copy(bare: &Path, older: Duration) -> usize {
+    sweep_scratch(bare);
     let objects = bare.join("objects");
     if !is_folder(&objects) {
         return 0;
@@ -133,6 +135,33 @@ pub fn sweep_unnamed(bare: &Path, older: Duration) -> usize {
     unnamed
         .filter(|entry| fs::remove_file(entry.path()).is_ok())
         .count()
+}
+
+/// Removes the locks that a git which was ended by force left in a copy of Orchard's. Each says that a git is
+/// at work there, and nobody else takes it away, so that git would refuse the same step for good. Call this
+/// only while no git can be at work there, and never for a repository of the owner, whose own git may be.
+///
+/// No work is lost. What a git had not finished counts as not done, and Orchard does it again. No reference
+/// can have such a name. Returns how many went.
+pub fn sweep_locks(bare: &Path) -> usize {
+    let mut open = Vec::from_iter(is_folder(bare).then(|| bare.to_owned()));
+    let mut went = 0;
+    while let Some(folder) = open.pop() {
+        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let (place, kind) = (entry.path(), entry.file_type());
+            let is_in_refs = folder != bare || entry.file_name() == "refs";
+            match kind {
+                Ok(kind) if kind.is_dir() && is_in_refs => open.push(place),
+                Ok(kind)
+                    if kind.is_file() && place.extension().is_some_and(|end| end == "lock") =>
+                {
+                    went += usize::from(fs::remove_file(place).is_ok());
+                }
+                _ => {}
+            }
+        }
+    }
+    went
 }
 
 impl Project {
@@ -260,6 +289,7 @@ mod tests {
         }
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "Links, and what a file takes on its disk")]
     #[test]
     fn a_size_follows_no_link() {
         let dir = tempfile::tempdir().unwrap();
@@ -298,7 +328,7 @@ mod tests {
         fs::create_dir(&other).unwrap();
         fs::rename(objects.join("ab/tmp_obj_b"), other.join("tmp_obj_b")).unwrap();
         symlink(&other, objects.join("cd")).unwrap();
-        assert_eq!(sweep_unnamed(dir.path(), Duration::from_secs(500)), 1);
+        assert_eq!(sweep_copy(dir.path(), Duration::from_secs(500)), 1);
         assert!(!objects.join("pack/tmp_pack_a").exists());
         for stays in ["pack/tmp_pack_new", "pack/pack-1.pack", "ab/cdef"] {
             assert!(objects.join(stays).exists(), "{stays}");

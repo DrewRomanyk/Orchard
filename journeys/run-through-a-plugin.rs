@@ -27,6 +27,8 @@ product = json.loads((PLACE / "product.json").read_text())
 ask = json.loads(sys.stdin.readline())
 with (PLACE / "calls").open("a") as calls:
     calls.write(ask["call"] + "\n")
+with (PLACE / "when").open("a") as when:
+    when.write(f"{ask['call']} {int(time.time() * 1000)}\n")
 files = Path(ask.get("files", "/nowhere"))
 UNKNOWN = {"left": "unknown", "because": "detached", "why": "A program can have left the thread"}
 
@@ -56,6 +58,7 @@ def is_recorded(what):
 
 
 def describe():
+    time.sleep(product.get("silent", 0))
     if product.get("gone"):
         return {"format": 1, "name": "Workshop", "version": "1", "accounts": []}
     can = dict.fromkeys(("ownTools", "cleanSetup", "ownerSetup", "seesSent", "goesOn"), "yes")
@@ -162,6 +165,9 @@ def picture():
     ]
     ended = bool(said) and said[-1]["kind"] == "finished"
     said = [line for line in said if line["kind"] != "finished"]
+    if "parting" in product and not alive:
+        # So Orchard gets this line with the news of the end, and no earlier.
+        said.append({"kind": "said", "text": product["parting"]})
     lines = [{"kind": one["kind"], "text": one["text"][:4000], "sent": False} for one in said]
     # One look brings at most 200 of them.
     to = min(place + 200, len(lines))
@@ -305,6 +311,22 @@ impl Workshop {
         }
     }
 
+    /// How long after the news that the agent ended the Host made its next such call, by the times that
+    /// the Host and the plugin wrote down. It changes nothing how late this test comes to ask.
+    fn called_after(&self, parting: &str, call: &str) -> Duration {
+        let at = format!(
+            "SELECT '' || CAST(unixepoch(at, 'subsec') * 1000 AS INTEGER) FROM log_lines
+            WHERE text='{parting}' ORDER BY at"
+        );
+        let at: u64 = self.place.rows(&at)[0].parse().unwrap();
+        let when = fs::read_to_string(self.place.path("when")).unwrap();
+        let mut times = (when.lines().filter_map(|line| line.split_once(' ')))
+            .filter(|(its, _)| *its == call)
+            .map(|(_, time)| time.parse::<u64>().unwrap());
+        let next = times.find(|time| *time > at);
+        Duration::from_millis(next.expect("it calls once more") - at)
+    }
+
     /// What the task says about Orchard not seeing the agent.
     fn unseen(&self, task: &str) -> Value {
         phase_line(&self.host.task(task))["unseen"].clone()
@@ -399,10 +421,10 @@ impl Workshop {
         );
         let news = self.asks_about(task).to_string();
         assert!(news.contains(NOBODY_KNOWS), "{news}");
+        // The Host writes this line right after the detail.
+        self.until_said(task, "First look in Workshop and in the list of programs");
         let log = self.log(task);
         assert!(log.contains(NOBODY_KNOWS), "{log}");
-        let first = "First look in Workshop and in the list of programs";
-        assert!(log.contains(first), "{log}");
 
         let (path, mut body) = resume(&view, "Implement");
         self.host.choose(&mut body, &self.account);
@@ -505,7 +527,9 @@ fn has_no_token(log: &str) {
 
 #[test]
 fn a_phase_is_built_through_a_plugin_and_accepted() {
-    let mut shop = Workshop::new("yes", WORKS);
+    let parting = "It left the workshop.";
+    let product = json!({ "proves": "yes", "parting": parting });
+    let mut shop = Workshop::like(&product, WORKS);
     shop.host.stop();
     shop.host = Orchard::start_as(&shop.place, REAL_LIMITS);
     let is_ready = |plugin: &Value| !plugin["accounts"][0].is_null();
@@ -530,14 +554,13 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     shop.host
         .tap(&format!("/api/accounts/{account}/budget"), &budget);
     // Its lines come about once a second, so they can be later than its result.
-    shop.until_said(&task, "I am done.");
-    let last_line = Instant::now();
+    shop.until_said(&task, parting);
     shop.host.accept(&task, "Implement", false);
-    assert_eq!(shop.starts(), 1);
     shop.until_clean();
+    let stopped = shop.called_after(parting, "stop");
     assert!(
-        last_line.elapsed().as_secs() >= 4,
-        "no time for a last call"
+        stopped.as_secs() >= 4,
+        "no time for a last call: {stopped:?}"
     );
     // Nothing follows now, and each line is there once.
     let log = shop.log(&task);
@@ -547,6 +570,8 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     has_no_token(&log);
     // Nobody tapped again.
     shop.host.until_status(&task, "Verify", "result");
+    let began = shop.called_after(parting, "go");
+    assert!(began > stopped, "it began beside the last calls: {began:?}");
     assert_eq!(shop.starts(), 2);
     shop.host.stop();
 }
@@ -2137,6 +2162,29 @@ fn a_host_that_dies_before_it_noted_the_failed_start_does_not_forget_it() {
     until_the_owner_looked(shop, &task, &agent);
 }
 
+/// The next Host ends the run before it has asked any plugin for its name, and what it writes then stays.
+#[test]
+fn an_agent_in_doubt_is_looked_for_by_the_name_that_the_owner_knows() {
+    let product = |silent: u64| json!({ "proves": "yes", "stuck": "fails", "silent": silent });
+    let in_doubt = |shop: &Workshop| {
+        let agent = begun_only(shop);
+        while shop.host.try_get("/api/inbox").is_some() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if cfg!(target_os = "linux") {
+            // The guard ends the agent there and is sure of it. Here it is not.
+            let mark = shop.place.data().join("private/runs/p3-1/start");
+            let start = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+            fs::write(mark, start.trim()).unwrap();
+        }
+        behaves(&shop.place, &product(5));
+        agent
+    };
+    let (shop, task, _agent) = dies_after_a_start(&product(0), "say Hello.\nhang", in_doubt);
+    shop.until_lost(&task);
+    shop.host.stop();
+}
+
 /// It noted its agent before it failed. So it can find and end it, and nobody has to be asked.
 #[test]
 fn a_plugin_that_noted_its_agent_before_it_failed_can_prove_the_end() {
@@ -2790,7 +2838,9 @@ fn an_agent_whose_plugin_is_missing_needs_the_owner() {
     assert!(lives(&agent));
     shop.host.stop();
 
-    fs::rename(&away, &there).unwrap();
+    // Brought back as Git does it: the same words in files that are new.
+    let copied = Command::new("cp").arg("-R").args([&away, &there]).status();
+    assert!(copied.unwrap().success());
     shop.host = Orchard::start(&shop.place);
     shop.host.until_status(&task, "Implement", "stopped");
     shop.until_clean();

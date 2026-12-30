@@ -30,7 +30,7 @@ use orchard_store::{self as store, NextAfterLimit};
 
 use super::{
     Reply, asks, attached::quoted, brief, checks::Now, limits, merges::StartsWithout, newer,
-    rollouts, runs::OutOfSight, upstream::Asked,
+    optional, rollouts, runs::OutOfSight, upstream::Asked,
 };
 use crate::{
     desk::{HandedThread, TalkLine},
@@ -304,12 +304,14 @@ fn out_of_sight<'a>(
 
 fn task_plan(task: &store::TaskSummary) -> TaskPlan {
     let plan = &task.plan;
+    let steps = task.steps();
     let waits = plan.waits.iter().map(|one| {
         let (step, phase) = match one.wait.step {
             Step::Designing => (StepKind::Designing, None),
-            Step::Phase(position) => {
-                let phase = &task.phases[position as usize - 1];
-                (StepKind::Phase, Some(phase.name.clone()))
+            // Also one that is off, or the next change of the waits would lose it.
+            Step::Phase(number) => {
+                let name = steps[number as usize - 1];
+                (StepKind::Phase, Some(name.into()))
             }
             Step::Merging => (StepKind::Merging, None),
         };
@@ -703,6 +705,8 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             last: rest.last.clone(),
         }),
         review: view.review.as_ref().map(super::reviews::shown),
+        optional: optional::of_task(view, snapshot.as_ref().ok()),
+        off_steps: optional::off(design),
     }
 }
 
@@ -909,7 +913,7 @@ fn phase(
         status: status(line.status),
         blocked_by: match line.status {
             Status::Blocked(why) => Some(match why {
-                Blocker::NotApproved => "The design is not approved yet.".into(),
+                Blocker::NotApproved => "The brief is not approved yet.".into(),
                 Blocker::PreviousPhase => {
                     let before = position.saturating_sub(1);
                     let name = &view.summary.phases[before].name;
@@ -919,8 +923,7 @@ fn phase(
                 Blocker::OtherTask => (view.summary.plan.says.clone())
                     .unwrap_or_else(|| "It still waits for another task.".into()),
                 Blocker::ReadAgain => {
-                    "Another design that this one builds on has changed. Read this one again."
-                        .into()
+                    "Another brief that this one builds on has changed. Read this one again.".into()
                 }
             }),
             _ => None,
@@ -1141,11 +1144,56 @@ pub fn run(run: &store::RunView) -> Run {
         set_aside: run.set_aside.as_ref().map(|aside| SetAside {
             reference: aside.reference.clone(),
             files: aside.files,
+            goes_along: (run.edits_to == Some(store::EditsTo::Next)).then_some(true),
+            taken_by: match run.edits_to {
+                Some(store::EditsTo::Run(next)) => Some(next),
+                _ => None,
+            },
         }),
         kept: None,
+        interrupted: run.interrupt.as_ref().map(interrupted),
         closing: (run.ended_at.is_some() && !run.settled).then_some(true),
         models: run.models.as_deref().map(models),
     }
+}
+
+fn interrupted(what: &store::InterruptView) -> Interrupted {
+    match what {
+        store::InterruptView::GoesOn => Interrupted {
+            goes_on: true,
+            why: None,
+        },
+        store::InterruptView::Over(over, says) => Interrupted {
+            goes_on: false,
+            why: Some(not_gone_on(*over, says)),
+        },
+    }
+}
+
+/// Why nothing goes on because of an interrupt. The page adds that the words wait.
+fn not_gone_on(over: store::Over, says: &str) -> String {
+    use store::Over;
+    let why = match over {
+        Over::Stopped => "You stopped it.",
+        Over::Paused => "The project was paused.",
+        Over::Dropped => "The task was dropped.",
+        Over::NewDesign => "Another brief was approved.",
+        Over::LeadChanged => "The Lead of the project was changed.",
+        Over::Refreshed => "You refreshed the Lead.",
+        Over::Changed => "What it worked from has changed.",
+        Over::Overtaken => "Another run began first.",
+        Over::TakenBack => "You took your words back.",
+        Over::Limit => "Its account has reached its limit.",
+        Over::SignedIn => "Another person is signed in to its account now, or nobody can say who.",
+        Over::NotConfirmed => "It is not confirmed that it ended.",
+        Over::TooLate => "Orchard was closed for too long meanwhile.",
+        Over::Edits => "What it had not saved is not all there.",
+        Over::NotSame => "The same agent could not go on.",
+        Over::Refused if says.is_empty() => "Its account cannot be used now.",
+        Over::Refused => says,
+        Over::GoneBack => "Orchard went back to older data.",
+    };
+    why.into()
 }
 
 fn result(result: &store::ResultView) -> PhaseResult {
@@ -1282,7 +1330,7 @@ pub fn message(message: &store::MessageView) -> Message {
         }
         DESIGN => (
             MessageKind::Design,
-            format!("The owner approved the design again. Approval {text} is the current one."),
+            format!("The owner approved the brief again. Approval {text} is the current one."),
         ),
         QUESTION => (MessageKind::Question, text.clone()),
         _ if message.outdated => (MessageKind::Note, format!("{text}\n\n{OUTDATED}")),
@@ -1439,7 +1487,7 @@ pub fn request(request: &store::RequestView, around: &Around) -> HelpRequest {
             note: said(lead).1,
         }),
         closed_because: request.closed_by.map(|_| {
-            "You approved the design again. If it still matters, the next worker asks again.".into()
+            "You approved the brief again. If it still matters, the next worker asks again.".into()
         }),
         original: request.original.as_ref().map(|own| Original {
             goal: own.wording.goal.clone(),
@@ -1750,6 +1798,7 @@ pub fn at_work(
             project_id: one.project,
             task_id: one.task,
             thread_id: thread.map(|thread| thread.id.clone()),
+            waits: None,
         }
     });
     running.collect()
@@ -1791,15 +1840,33 @@ pub fn archived_project(one: store::ArchivedProject) -> ArchivedProject {
     }
 }
 
-/// `starts` and `goes_on` have the reason of each one that cannot start at once, and `goes_on` says of
-/// each whether it ended at a limit. `tasks` are all of the project.
+/// What starts and what goes on once the owner lets it, each with the reason if that is not at once.
+/// The second says of each whether it ended at a limit.
+type Starting = Vec<(store::ToStart, Option<String>)>;
+type GoingOn = Vec<(store::ToContinue, bool, Option<String>)>;
+
+/// `tasks` are all of the project.
 pub fn pausing(
     pause: &store::PauseView,
     running: Vec<store::AtWork>,
-    starts: Vec<(store::ToStart, Option<String>)>,
-    goes_on: Vec<(store::ToContinue, bool, Option<String>)>,
+    starts: Starting,
+    goes_on: GoingOn,
     tasks: &[store::TaskLine],
 ) -> Pausing {
+    let (starts, goes_on) = then(starts, goes_on, tasks);
+    Pausing {
+        newest: pause.number,
+        running: at_work(running, tasks, &[]),
+        starts,
+        goes_on,
+    }
+}
+
+pub fn then(
+    starts: Starting,
+    goes_on: GoingOn,
+    tasks: &[store::TaskLine],
+) -> (Vec<StartsThen>, Vec<GoesOnThen>) {
     let title = |id: &str| title_of(tasks, id);
     let name = |id: &str| {
         let mut phases = tasks.iter().flat_map(|task| &task.phases);
@@ -1827,12 +1894,7 @@ pub fn pausing(
             after_limit: after_limit.then_some(true),
             detail,
         });
-    Pausing {
-        newest: pause.number,
-        running: at_work(running, tasks, &[]),
-        starts: starts.collect(),
-        goes_on: goes_on.collect(),
-    }
+    (starts.collect(), goes_on.collect())
 }
 
 pub fn model(model: orchard_runner::Model) -> OfferedModel {
@@ -1914,33 +1976,40 @@ fn suggested(accept: &packs::Accept) -> Option<SuggestedAccept> {
     })
 }
 
+pub fn workflow_step(step: &packs::Step) -> WorkflowPhase {
+    WorkflowPhase {
+        name: step.name.clone(),
+        purpose: step.purpose.clone(),
+        proof: step.proof.clone(),
+        read_only: step.read_only,
+        skills: step.skills.clone(),
+        part_of: step.phase.clone(),
+        shares_agent: step.shares_agent().then_some(true),
+        review: step.review,
+        optional: (step.optional.is_some() || step.phase_optional.is_some()).then_some(true),
+        accept: step.accept.as_ref().and_then(suggested),
+    }
+}
+
 pub fn pack(pack: &packs::Pack, from: PackFrom, own: &packs::Pack) -> Pack {
     let skills = pack.skills.iter().map(|skill| Skill {
         name: skill.name.clone(),
         description: skill.description.clone(),
     });
-    let workflows = pack.workflows.iter().map(|workflow| Workflow {
-        id: workflow.id.clone(),
-        name: workflow.name.clone(),
-        version: workflow.version.clone(),
-        description: workflow.description.clone(),
-        fingerprint: brief::kept(pack, &workflow.id, own)
-            .expect("the pack has its own workflows")
-            .fingerprint,
-        design_template: workflow.design_template.clone(),
-        phases: (workflow.steps.iter())
-            .map(|phase| WorkflowPhase {
-                name: phase.name.clone(),
-                purpose: phase.purpose.clone(),
-                proof: phase.proof.clone(),
-                read_only: phase.read_only,
-                skills: phase.skills.clone(),
-                part_of: phase.phase.clone(),
-                shares_agent: phase.shares_agent().then_some(true),
-                review: phase.review,
-                accept: phase.accept.as_ref().and_then(suggested),
-            })
-            .collect(),
+    let workflows = pack.workflows.iter().map(|workflow| {
+        let phases: Vec<_> = workflow.steps.iter().map(workflow_step).collect();
+        Workflow {
+            id: workflow.id.clone(),
+            name: workflow.name.clone(),
+            version: workflow.version.clone(),
+            description: workflow.description.clone(),
+            fingerprint: brief::kept(pack, &workflow.id, own)
+                .expect("the pack has its own workflows")
+                .fingerprint,
+            design_template: workflow.design_template.clone(),
+            optional: optional::of(&optional::parts(workflow), &phases, &[], &[]),
+            phases,
+        }
     });
     Pack {
         from,
@@ -1964,9 +2033,10 @@ pub fn blocked(why: Blocked) -> &'static str {
         Blocked::EditsNotKept => "Orchard is still keeping the last worker's unfinished edits.",
         Blocked::OtherPhaseRuns => {
             "The agent of another phase of this task may still be working, so nothing starts here \
-             before that is settled. The log of that phase says why. If nobody can prove that it \
-             has ended, you can accept that once for its account, on the Agents and plans page. \
-             If its start broke off, look there for what to do about that one run."
+             before that is settled. The log of that phase says why, unless you left the phase out \
+             since. If nobody can prove that it has ended, you can accept that once for its account, \
+             on the Agents and plans page. If its start broke off, look there for what to do about \
+             that one run."
         }
         Blocked::AskOwner => "This needs your tap.",
         Blocked::Paused => "The project is paused.",
@@ -1991,8 +2061,9 @@ pub fn slug(text: &str, most: usize) -> String {
 
 /// The two parts of a phase's branch. The task's ID comes first, because titles repeat.
 pub fn branch_parts(task: &store::TaskSummary, position: usize) -> (String, String) {
-    let names = task.phases.iter().map(|phase| &*phase.name);
-    let phase = phase_parts(names).swap_remove(position);
+    // Also those that are off, or a branch would have another name once the owner switches one on.
+    let number = task.phases[position].number as usize;
+    let phase = phase_parts(task.steps().into_iter()).swap_remove(number - 1);
     (task_part(&task.id, &task.title), phase)
 }
 
@@ -2049,6 +2120,17 @@ pub fn inbox(
     let mut items: Vec<_> = (tasks.clone())
         .flat_map(|task| about(task, &known.tasks, around))
         .collect();
+    for one in &around.rollouts {
+        let task = known.put_away.iter().find(|task| task.id == one.task);
+        let detail = task.and_then(|task| {
+            let names = (task.title.as_str(), task.project_name.as_str());
+            rollouts::asks_although_put_away(one, &around.outside, names)
+        });
+        items.extend(
+            task.zip(detail)
+                .map(|(task, detail)| flag_asks(task, one, detail)),
+        );
+    }
     // What they looked at stands with its task.
     items.retain(|item| {
         let request = item.request_id.as_ref();
@@ -2529,6 +2611,21 @@ fn item(task: &store::TaskSummary) -> InboxItem {
     }
 }
 
+fn flag_asks(task: &store::TaskSummary, one: &store::RolloutView, detail: String) -> InboxItem {
+    InboxItem {
+        id: format!("{}:rollout:{}", task.id, one.id),
+        section: Section::NeedsYou,
+        kind: InboxKind::Rollout,
+        title: match one.flag_title == task.title {
+            true => "Its flag stands still".into(),
+            false => format!("The flag {} stands still", one.flag_title),
+        },
+        detail,
+        at: moment(one.stands.as_ref().map_or(one.set_at, |(_, since)| *since)),
+        ..item(task)
+    }
+}
+
 fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around) -> Vec<InboxItem> {
     let approved = task.publication.as_ref().map(|p| p.revision);
     let mut items = Vec::new();
@@ -2606,21 +2703,9 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
         });
     }
     for one in around.rollouts.iter().filter(|one| one.task == task.id) {
-        let Some(detail) = rollouts::asks_owner(one, &around.outside) else {
-            continue;
-        };
-        items.push(InboxItem {
-            id: format!("{}:rollout:{}", task.id, one.id),
-            section: Section::NeedsYou,
-            kind: InboxKind::Rollout,
-            title: match one.flag_title == task.title {
-                true => "Its flag stands still".into(),
-                false => format!("The flag {} stands still", one.flag_title),
-            },
-            detail,
-            at: moment(one.stands.as_ref().map_or(one.set_at, |(_, since)| *since)),
-            ..item(task)
-        });
+        items.extend(
+            rollouts::asks_owner(one, &around.outside).map(|detail| flag_asks(task, one, detail)),
+        );
     }
     for news in around.news.iter().filter(|news| news.task == task.id) {
         let Some((many, since)) = asks_for(news, task.plan.stage) else {
@@ -2831,7 +2916,17 @@ fn phase_item(
         ..item(task)
     };
     let ended = run.map(|run| run.detail.clone()).filter(|d| !d.is_empty());
-    let left = ended.unwrap_or_else(|| "It ended without a result.".into());
+    let not_gone_on = run.and_then(|run| match run.interrupt.as_ref()? {
+        store::InterruptView::Over(over, says) => Some(format!(
+            "You interrupted it, and it did not go on. {}",
+            not_gone_on(*over, says)
+        )),
+        store::InterruptView::GoesOn => None,
+    });
+    let left = not_gone_on
+        .clone()
+        .or(ended)
+        .unwrap_or_else(|| "It ended without a result.".into());
     // Orchard looks at it before the owner has to, unless it cannot go on.
     if let Next::Later | Next::Again(_) = &phase.tries.next
         && (!phase.tries.is_due() || around.stuck(&phase.id).is_none())
@@ -2856,6 +2951,18 @@ fn phase_item(
                 _ => "Its checks run.".into(),
             },
             at: ended.max(result).unwrap_or(base.at),
+            ..base
+        });
+    }
+    let interrupt = run.and_then(|run| run.interrupt.as_ref());
+    if let Some(store::InterruptView::GoesOn) = interrupt {
+        return Some(InboxItem {
+            section: Section::Working,
+            kind: InboxKind::Waiting,
+            detail:
+                "You interrupted it. It goes on with your words as soon as its end is confirmed."
+                    .into(),
+            at: run.and_then(|run| run.ended_at.clone()).unwrap_or(base.at),
             ..base
         });
     }
@@ -2963,6 +3070,7 @@ fn phase_item(
                 kind: InboxKind::Continue,
                 detail: stuck
                     .or(ended.map(goes_no_more))
+                    .or(not_gone_on)
                     .or(why)
                     .or(asks)
                     .or_else(|| around.stuck(&phase.id))
@@ -2987,7 +3095,7 @@ fn phase_item(
             let ended = task.plan.starts.as_ref().filter(|one| one.ended.is_some());
             let detail = stuck
                 .or_else(|| ended.map(|one| one.says.clone()))
-                .unwrap_or_else(|| format!("Design r{approved} is approved."));
+                .unwrap_or_else(|| format!("Brief r{approved} is approved."));
             InboxItem {
                 kind: InboxKind::Start,
                 detail,

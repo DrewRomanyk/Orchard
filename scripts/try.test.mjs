@@ -3,11 +3,12 @@
 // What may be tried on GitHub's computers, when a try has to wait or go, and what is said of it. GitHub is played here.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { askerOf } from "./github/asks.mjs";
 import { commandsOf, endOf, freePlace, LIMIT, makesRoom, MOST, OF_A_CHECK, readWhat, sayEnd, sayWaits, unmetOf, wants } from "./try.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url)), SHA = "a".repeat(40);
@@ -73,6 +74,10 @@ test("no words of a try sound like a check that passed, and nothing without a te
   assert.match(sayEnd({ ...END, notTried: ["Not tried: x needs y"] }, SHA).text, /\nNot tried: x needs y$/);
   const line = end => `2026-12-29T02:00:00.1234567Z TRIED ${JSON.stringify(end)}`;
   assert.equal(endOf(`${line(END)}\n${line({ ...END, failed: 1 })}\r\n`).failed, 1, "a test can print such a line, and the last one is ours");
+  for (const end of ["\u2028", "\u2029"]) {
+    assert.equal(endOf(`${line(END)}\n${line({ ...END, failed: 1, why: `left${end}right` })}\n`).failed, 1, "a pattern would see two lines there");
+    assert.equal(endOf(`x${end}${line(END)}\n`), undefined, "nor does one begin there");
+  }
   assert.equal(endOf("x\n"), undefined);
 });
 
@@ -127,13 +132,29 @@ test("whoever stands behind a try that waits for checks waits for them too", asy
 
 test("only the youngest try goes, and only if a job of a check waits longer than a moment", () => {
   const now = Date.parse("2026-12-29T00:01:00Z"), waits = [[job("rust:1/3", "queued")]], runs = [check(), tried(5, 1), tried(6, 2), tried(7, 3, "completed")];
-  assert.equal(makesRoom(runs, [...waits, []], now), 6);
-  assert.equal(makesRoom(runs, waits, now), undefined, "beside one check there is room for all, and GitHub is only slow");
-  assert.deepEqual([freePlace([check()], waits, now).by, freePlace([check()], waits, now - 50_000).place], ["checks", "1"], "but nothing begins then");
-  assert.equal(makesRoom(runs, [...waits, []], now - 50_000), undefined, "it only just came");
-  assert.equal(makesRoom(runs, [[job("rust:1/3")], []], now), undefined);
+  assert.equal(makesRoom(runs, [...waits, []], 0, now), 6);
+  assert.equal(makesRoom(runs, waits, 0, now), undefined, "beside one check there is room for all, and GitHub is only slow");
+  assert.deepEqual([freePlace([check()], waits, 0, now).by, freePlace([check()], waits, 0, now - 50_000).place], ["checks", "1"], "but nothing begins then");
+  assert.equal(makesRoom(runs, [...waits, []], 0, now - 50_000), undefined, "it only just came");
+  assert.equal(makesRoom(runs, [[job("rust:1/3")], []], 0, now), undefined);
   const gone = seconds => [...runs, { ...tried(8, 4, "completed"), conclusion: "cancelled", updated_at: new Date(now - seconds * 1000).toISOString() }];
-  assert.deepEqual([makesRoom(gone(10), [...waits, []], now), makesRoom(gone(90), [...waits, []], now)], [undefined, 6], "one place at a time");
+  assert.deepEqual([makesRoom(gone(10), [...waits, []], 0, now), makesRoom(gone(90), [...waits, []], 0, now)], [undefined, 6], "one place at a time");
+});
+
+/** The whole of `main` as GitHub listed run 52488080662 at 9:24 on 2026-12-29: it holds three parts back by `max-parallel`, one for eight minutes. */
+const OF_MAIN = [["Plan", "completed"], ["Build", "completed"], ["pages:2/3"], ["plugins", "queued"], ["lint"], ["small", "completed"], ["pages:1/3"], ["pages:3/3"], ["host"], ["rust:3/5"], ["rust:4/5", "queued"], ["rust:1/5"], ["rust:5/5", "queued"], ["rust:2/5"]].map(one => job(...one));
+/** One that waits for the run before it has no job there. */
+const main = (id, status = "in_progress") => ({ ...check(id, status), event: "push", jobs: status === "pending" ? [] : OF_MAIN });
+test("what the whole of main holds back by itself lacks no computer, and what it has still counts", () => {
+  const now = Date.parse("2026-12-29T00:01:00Z"), playing = OF_MAIN.filter(one => one.status === "in_progress").length, begins = [job("Plan", "completed"), job("Build")], waits = [job("rust:1/3", "queued")];
+  assert.equal(playing, 8);
+  assert.deepEqual(freePlace([], [], playing, now), { place: "1" });
+  assert.deepEqual(freePlace([tried(5, 1), tried(6, 2), tried(7, 3)], [], playing, now), { place: "4" });
+  // 8 and 11 leave one.
+  assert.deepEqual(freePlace([], [begins], playing, now), { place: "1" });
+  assert.match(freePlace([tried(5, 1)], [begins], playing, now).why, /^1 check and a whole run of main may want 19 of GitHub's 20 computers$/);
+  assert.deepEqual([freePlace([tried(5, 1)], [Array.from({ length: 11 }, (_, at) => job(`rust:${at}/11`))], playing, now).isFull, freePlace([tried(5, 1)], [begins], playing, now).isFull], [true, false]);
+  assert.deepEqual([makesRoom([tried(5, 1)], [], playing, now), makesRoom([tried(5, 1)], [waits], playing, now), makesRoom([tried(5, 1)], [waits], 0, now)], [undefined, 5, undefined]);
 });
 
 const flow = readFileSync(join(ROOT, ".github/workflows/try.yml"), "utf8").replaceAll(/^ *#.*$/gm, "");
@@ -161,7 +182,11 @@ test("what is played comes from the commit, and who reads the order from main", 
   const [, fetch] = /name: Fetch\n[^]*?run: \|\n([^]*?)\n {6}- name/.exec(flow);
   assert(fetch.indexOf('[[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || {') < fetch.indexOf("git init"), "looked at before anything uses it");
   assert.match(fetch, /worktree add --quiet --detach "\$RUNNER_TEMP\/own" "\$GITHUB_SHA"/);
-  assert.match(flow, /exec "\$RUNNER_TEMP\/own\/scripts\/github\/ready\.sh" \$room/);
+  assert.match(flow, /exec "\$RUNNER_TEMP\/own\/scripts\/github\/ready\.sh" \$needs/);
+  // A page against its stand-in needs only Node, and all else what a check has.
+  const chooses = /^ +(case \$WHAT in .* esac)$/m.exec(flow)[1];
+  for (const [what, needs] of [["crates/store/src/lib.rs", "room"], ["scripts/try.test.mjs", "room"], ["web/tests/host/a.spec.ts", "room"], ["web/tests/a.spec.ts", "web"], ["web/tests/a.spec.ts web/tests/host/a.spec.ts", "room"]])
+    assert.equal(execFileSync("bash", ["-c", `${chooses}; echo $needs`], { env: { ...process.env, WHAT: what }, encoding: "utf8" }).trim(), needs, what);
   assert.match(flow, /run: exec mise exec -- node "\$RUNNER_TEMP\/own\/scripts\/try\.mjs" --play/);
 });
 
@@ -179,7 +204,7 @@ beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "orchard-try-")));
   repo = join(root, "repo");
   for (const folder of ["bin", "home", "repo/scripts", "repo/journeys"]) mkdirSync(join(root, folder), { recursive: true });
-  for (const name of readdirSync(join(ROOT, "scripts")).filter(name => /(?<!\.test)\.mjs$/.test(name))) writeFileSync(join(repo, "scripts", name), readFileSync(join(ROOT, "scripts", name)));
+  cpSync(join(ROOT, "scripts"), join(repo, "scripts"), { recursive: true, filter: from => statSync(from).isDirectory() || from.endsWith(".mjs") });
   writeFileSync(join(repo, "journeys/a.rs"), "");
   git("init", "--quiet");
   git("add", ".");
@@ -192,25 +217,42 @@ function gitHub(file) {
   const fs = process.getBuiltinModule("node:fs"), hub = JSON.parse(fs.readFileSync(file, "utf8")), args = process.argv.slice(2), path = args.find(one => one.startsWith("repos/")), said = [];
   // At once, because a test reads it at any moment.
   const put = () => { fs.writeFileSync(`${file}.new`, JSON.stringify(hub)); fs.renameSync(`${file}.new`, file); };
-  hub.asked.push(args.join(" "));
+  const known = /^If-None-Match: (.*)$/.exec(args.find(one => one.startsWith("If-None-Match: ")))?.[1], isWhole = args.includes("-i"), left = hub.left?.length > 1 ? hub.left.shift() : hub.left?.[0];
+  // The new hour is counted from the first look with few questions, however slow this computer is.
+  if (left <= 500) hub.reset ??= Math.ceil(Date.now() / 1000) + hub.seconds;
+  hub.asked.push(args.filter(one => one !== "-i" && one !== "-H" && !one.startsWith("If-None-Match: ")).join(" "));
   // So many answers of this kind are bad ones.
   const bad = Object.keys(hub.breaks ?? {}).find(one => path.includes(one) && hub.breaks[one]-- > 0);
-  if (bad) { put(); console.error(`gh: ${{ "/logs": "Not Found (HTTP 404)", "/runs/100/jobs": "API rate limit exceeded (HTTP 403)" }[bad] ?? "Bad Gateway (HTTP 502)"}`); process.exit(1); }
+  if (bad) { put(); console.error(`gh: ${bad === "/logs" ? "Not Found (HTTP 404)" : bad.endsWith("/jobs") ? "API rate limit exceeded (HTTP 403)" : "Bad Gateway (HTTP 502)"}`); process.exit(1); }
   const run = id => hub.runs.find(one => one.id === Number(id));
   const [, id, what] = /\/actions\/runs\/(\d+)(?:\/(\w+))?/.exec(path) ?? [];
   if (/\/git\/commits\//.test(path)) { if (hub.isUnknown) { console.error("gh: Not Found (HTTP 404)"); process.exitCode = 1; } }
   else if (/dispatches$/.test(path)) {
     const place = args.find(one => one.startsWith("inputs[place]=")).at(-1), id = 100 + hub.runs.length;
     hub.runs.push({ id, status: "in_progress", path: ".github/workflows/try.yml", display_title: `Try, which is no check, in place ${place}`, repository: { full_name: "a/b" }, ...hub.next.shift() });
-    said.push({ workflow_run_id: id });
+    if (!hub.isMute) said.push({ workflow_run_id: id });
+    // The order arrived, and its answer got lost.
+    if (hub.lost-- > 0) { put(); console.error("gh: Bad Gateway (HTTP 502)"); process.exit(1); }
   } else if (/\/actions\/runs\?/.test(path)) {
     said.push({ workflow_runs: structuredClone(hub.runs) });
-    for (const [at, how] of Object.entries(hub.then.shift() ?? {})) if (run(at)) Object.assign(run(at), how);
+    // What is about a run that nobody has started yet comes once it is there.
+    if (Object.keys(hub.then[0] ?? {}).every(run)) for (const [at, how] of Object.entries(hub.then.shift() ?? {})) Object.assign(run(at), how);
   } else if (what === "cancel") Object.assign(run(id), { status: "completed", conclusion: "cancelled" });
   else if (what === "jobs") said.push({ jobs: run(id).jobs ?? [{ id: 9, conclusion: "success", started_at: "2026-12-29T00:00:05Z", steps: [{ name: "Tools", conclusion: "success", started_at: "2026-12-29T00:00:05Z", completed_at: "2026-12-29T00:00:35Z" }] }] });
-  else if (/\/logs$/.test(path)) process.stdout.write(hub.log);
+  else if (/\/logs$/.test(path)) {
+    // In the words of 2.86.0 and of 2.108.0.
+    const more = "--allow-escape-sequences", isAsked = args.includes(more);
+    const no = hub.isOld ? isAsked && `unknown flag: ${more}` : hub.log.includes("\x1b") && !isAsked && `the response contains terminal escape sequences; pass ${more} to output it anyway`;
+    if (no) { console.error(no); process.exitCode = 1; } else process.stdout.write(hub.log);
+  }
   else said.push(run(id));
-  if (said.length > 0) console.log(JSON.stringify(said[0]));
+  const text = said.length > 0 ? JSON.stringify(said[0]) : "", tag = `"${process.getBuiltinModule("node:crypto").createHash("sha256").update(text).digest("hex")}"`, isSame = known === tag;
+  if (isWhole && !process.exitCode) {
+    // As gh 2.108.0 writes it, which ends with 1 if nothing changed.
+    console.log(`HTTP/2.0 ${isSame ? "304 Not Modified" : "200 OK"}\r\nEtag: ${tag}\r\n${left === undefined ? "" : `X-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: ${left}\r\nX-Ratelimit-Reset: ${hub.reset ?? Math.ceil(Date.now() / 1000) + 3600}\r\nX-Ratelimit-Resource: core\r\n`}\r`);
+    if (isSame) { (hub.free ??= []).push(path); console.error("gh: HTTP 304"); process.exitCode = 1; }
+  }
+  if (text && !isSame) console.log(text);
   put();
 }
 /** Half a minute takes a few milliseconds here. `then` has what changes at GitHub after each look at its runs. */
@@ -218,12 +260,14 @@ function tries({ runs = [], next = [], then = [], log = "", ...more }, ...args) 
   const file = join(root, "hub.json");
   writeFileSync(file, JSON.stringify({ runs, next, then, log, asked: [], ...more }));
   program("gh", `#!${process.execPath}\n(${gitHub})(${JSON.stringify(file)});\n`);
-  const quick = `data:text/javascript,import timers from "node:timers/promises"; import { syncBuiltinESMExports } from "node:module"; const real = timers.setTimeout; timers.setTimeout = ms => real(ms / 500); syncBuiltinESMExports();`;
+  writeFileSync(join(root, "pauses"), "");
+  const quick = `data:text/javascript,import timers from "node:timers/promises"; import { appendFileSync } from "node:fs"; import { syncBuiltinESMExports } from "node:module"; const real = timers.setTimeout; timers.setTimeout = (ms) => { appendFileSync(${JSON.stringify(join(root, "pauses"))}, ms + " "); return real(ms / 500); }; syncBuiltinESMExports();`;
   const child = spawn(process.execPath, ["--import", quick, "scripts/try.mjs", ...args], { cwd: repo, env: { ...process.env, HOME: join(root, "home"), PATH: `${join(root, "bin")}${delimiter}${process.env.PATH}` } }), said = [];
   for (const out of [child.stdout, child.stderr]) out.on("data", part => said.push(part));
   const over = new Promise(done => child.on("close", code => done({ code, said: Buffer.concat(said).toString(), asked: JSON.parse(readFileSync(file, "utf8")).asked })));
   return Object.assign(over, { child, hub: () => JSON.parse(readFileSync(file, "utf8")) });
 }
+const finished = async one => ({ ...await one, hub: one.hub() });
 const DONE = { status: "completed", conclusion: "success" }, logOf = end => `2026-12-29T00:00:00Z x\n2026-12-29T00:00:00Z TRIED ${JSON.stringify(end)}\n`;
 
 test("a try is started for exactly this commit and says in a few lines what failed", async () => {
@@ -237,7 +281,7 @@ test("a try is started for exactly this commit and says in a few lines what fail
 
 test("a try waits while two checks need the computers, and goes if one comes back to need them", async () => {
   const wait = [{ ...job("rust:1/2", "queued") }], both = [{ ...check(1), jobs: [job("Build")] }, { ...check(2), jobs: [job("Build")] }];
-  const first = await tries({ runs: both, then: [{ 2: DONE }, {}, {}, { 2: { status: "in_progress", jobs: wait } }, {}, { 2: DONE }, {}, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
+  const first = await tries({ runs: both, then: [{ 2: DONE }, {}, {}, { 2: { status: "in_progress", jobs: wait } }, {}, {}, {}, { 2: DONE }, {}, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
   assert.equal(first.code, 0, first.said);
   assert.match(first.said, /^Waits: 2 checks may want 22 of GitHub's 20 computers\.\nTries .*\nIt lost its place, most likely to a check, and waits for one again\.\nTries .*\nNothing failed/);
   assert.equal(first.asked.filter(one => one.includes("runs/102/cancel")).length, 1);
@@ -273,13 +317,39 @@ test("a script makes room with the youngest try, also if that is another one's, 
   const both = [1, 2].map(id => ({ ...check(id), jobs: [job("rust:1/2")] })), waits = { 2: { jobs: [job("rust:1/2", "queued")] } }, runs2 = { 2: { jobs: [job("rust:1/2")] } };
   // Its own script is gone, and it is younger than the one that begins here.
   const other = { ...tried(900, 4), jobs: [] };
-  const first = await tries({ runs: [...both, other], then: [{}, {}, waits, runs2, runs2, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
+  const first = await tries({ runs: [...both, other], then: [{}, {}, waits, {}, {}, runs2, runs2, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
   assert.equal(first.code, 0, first.said);
   assert(first.asked.some(one => one.includes("runs/900/cancel")) && !first.asked.some(one => one.includes("runs/103/cancel")), first.asked.join("\n"));
   const taken = { status: "completed", conclusion: "cancelled", jobs: [{ id: 9, conclusion: "cancelled", started_at: "2026-12-29T00:00:00Z", completed_at: "2026-12-29T00:02:00Z", steps: [{ name: "Try", conclusion: "cancelled" }] }] };
   const second = await tries({ runs: both, then: [{}, {}, {}, { 102: taken }, {}, {}, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
   assert.equal(second.code, 0, second.said);
   assert.match(second.said, /It lost its place, most likely to a check, and waits for one again\./);
+});
+
+test("a try begins beside the whole of main, also if a second one waits, and stops no other try for it", async () => {
+  const other = { ...tried(900, 4), jobs: [] };
+  // Beside 8 that play and 11 that a check may want there is one place, and not if what waits by itself counts too.
+  for (const runs of [[main(1), other], [main(1), main(2, "pending"), other], [main(1), { ...check(2), event: "pull_request", jobs: [job("Build")] }]]) {
+    const at = 100 + runs.length, { code, said, asked } = await tries({ runs, then: [{}, {}, {}, {}, {}, { [at]: DONE }], log: logOf(END) }, "journeys/a.rs");
+    assert.equal(code, 0, said);
+    assert.doesNotMatch(said, /Waits:|lost its place/);
+    assert(!asked.some(one => one.includes("/cancel")), asked.join("\n"));
+    const isAlone = runs[1].event !== "pull_request", later = asked.slice(asked.findIndex(one => one.includes("dispatches")));
+    assert.equal(asked.some(one => one.includes("runs/2/jobs")), !isAlone, "one that waits has nothing to say");
+    assert.equal(later.some(one => one.includes("runs/1/jobs")), !isAlone, "beside one run alone nobody has to ask again and again");
+  }
+});
+
+test("beside the whole of main a check that waits still makes room, and no try begins until it has its computers", async () => {
+  const jobs = is => [job("Build", "completed"), job("rust:1/2", is)], asks = { ...check(2), event: "pull_request" }, other = { ...tried(900, 4), jobs: [] };
+  const { code, said, asked } = await tries({ runs: [main(1), { ...asks, jobs: jobs("queued") }, other], then: [{}, { 2: { jobs: jobs() } }, {}, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(code, 0, said);
+  const order = asked.filter(one => /cancel|dispatches/.test(one));
+  assert.deepEqual([order.length, order[0].includes("runs/900/cancel"), order[1].includes("dispatches")], [2, true, true], order.join("\n"));
+  // One that waits for the run before it, as after a push, lacks no computer either.
+  const held = await tries({ runs: [main(1), { ...asks, status: "pending", jobs: [job("Plan", "queued")] }, other], then: [{}, { 2: DONE }, {}, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(held.code, 0, held.said);
+  assert(!held.asked.some(one => one.includes("/cancel")), held.asked.join("\n"));
 });
 
 test("one that waits makes room for a check too, and takes the place only once that has its computer", async () => {
@@ -289,6 +359,22 @@ test("one that waits makes room for a check too, and takes the place only once t
   const order = asked.filter(one => /cancel|dispatches/.test(one));
   assert.deepEqual([order.length, order[0].includes("runs/900/cancel"), order[1].includes("dispatches")], [2, true, true], order.join("\n"));
   assert.match(said, /^Waits: a job of a check waits for a computer\.$/m);
+});
+
+test("a try that plays beside the whole of main goes for a check that comes later, and starts again, also if an older script stopped it", async () => {
+  const asks = jobs => ({ ...check(2), event: "pull_request", jobs }), waits = { 2: { jobs: [job("Build", "completed"), job("rust:1/2", "queued")] } };
+  const first = await tries({ runs: [main(1), asks([job("Build", "completed"), job("rust:1/2")])], then: [{}, {}, waits, {}, {}, {}, { 2: DONE }, {}, {}, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(first.code, 0, first.said);
+  assert.equal(first.asked.filter(one => one.includes("runs/102/cancel")).length, 1);
+  // An older one takes a second run of main that waits for a check.
+  const taken = { status: "completed", conclusion: "cancelled", jobs: [{ id: 9, conclusion: "cancelled", started_at: "2026-12-29T00:00:00Z", completed_at: "2026-12-29T00:00:17Z", steps: [{ name: "Try", conclusion: "cancelled" }] }] };
+  const second = await tries({ runs: [main(1), main(2, "pending")], then: [{}, {}, {}, { 102: taken }, {}, {}, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(second.code, 0, second.said);
+  assert.match(second.said, /It lost its place, most likely to a check, and waits for one again\./);
+  // With 8 of main, 11 that a check may want and one try there is no place left.
+  const third = await tries({ runs: [main(1), asks([job("Build")]), { ...tried(900, 4), jobs: [] }], then: [{}, { 2: DONE }, {}, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(third.code, 0, third.said);
+  assert.match(third.said, /^Waits: 1 check and a whole run of main may want 19 of GitHub's 20 computers\.$/m);
 });
 
 test("nobody waits for good behind a door that a dead script left", async () => {
@@ -315,6 +401,142 @@ test("a few bad answers of GitHub lose no try, and if it stays silent there is n
   assert.equal(silent.code, 3, silent.said);
   assert.match(silent.said, /\nNO RESULT, because this script could not go on: gh: Not Found/);
   assert(silent.asked.some(one => one.includes("runs/100/cancel")), "nobody would read it any more");
+  assert(!silent.asked.some(one => one.includes("--allow-escape-sequences")), "a missing log is no refusal");
+});
+
+/** So many questions are left at each answer, and a new hour begins so many seconds after there are few. */
+const few = (seconds, ...left) => ({ left, seconds });
+const UNTIL = /^Only 400 questions to GitHub are left for everybody in this hour, and those are for whoever merges\. This asks again at \d\d:\d\d\.$/m;
+
+const LIST = "repos/{owner}/{repo}/actions/runs?per_page=100&exclude_pull_requests=true";
+/** What another script of this computer asked just now. */
+const hears = (path, said, whose) => askerOf(() => `HTTP/2.0 200 OK\r\n\r\n${JSON.stringify(said)}`, join(root, "home/.cache/orchard/tries/asked"), whose).get(path);
+
+test("nobody begins by what another script heard, however new that is", async () => {
+  hears(LIST, { workflow_runs: [] });
+  const { code, said } = await tries({ runs: [1, 2].map(id => ({ ...check(id), jobs: [job("Build")] })), then: [{ 2: DONE }, {}, {}, {}, { 102: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(code, 0, said);
+  assert.match(said, /^Waits: 2 checks may want 22 of GitHub's 20 computers\.$/m);
+});
+
+test("whoever only waits for an end hears it from another script, and asks nothing for that", async () => {
+  // GitHub itself never says it here.
+  const one = tries({ next: [{ jobs: [{ id: 9, conclusion: "success", started_at: "2026-12-29T00:00:05Z", steps: [{ name: "Try", conclusion: "success" }] }] }], then: Array(400).fill({}), log: logOf(END) }, "journeys/a.rs"), over = one.then(() => true);
+  let ends;
+  do {
+    if (existsSync(join(root, "home/.cache/orchard/tries/asked"))) hears(LIST, { workflow_runs: [{ ...tried(100, 1), ...DONE, repository: { full_name: "a/b" } }] });
+    ends = await Promise.race([over, new Promise(done => setTimeout(done, 5))]);
+  } while (!ends);
+  const { code, said } = await one;
+  assert.equal(code, 0, said);
+  assert.equal(one.hub().runs[0].status, "in_progress");
+});
+
+test("no try is stopped by a look that is over, only by one that finds the same a moment later", async () => {
+  const jobs = is => [job("rust:1/2", is)], { code, said, asked } = await tries({ runs: [1, 2].map(id => ({ ...check(id), jobs: jobs() })), then: [{}, {}, { 2: { jobs: jobs("queued") } }, { 2: { jobs: jobs() } }, {}, { 102: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(code, 0, said);
+  assert(!asked.some(one => one.includes("/cancel")), asked.join("\n"));
+});
+
+test("a refused order is not sent again before a new look, because somebody else can have the place by then", async () => {
+  const { code, said, asked } = await tries({ breaks: { dispatches: 1 }, then: [{}, {}, {}, { 100: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(code, 0, said);
+  const [first, second] = asked.flatMap((one, at) => one.includes("dispatches") ? [at] : []);
+  assert(asked.slice(first, second).some(one => one.includes("/actions/runs?")), asked.join("\n"));
+});
+
+const placesIn = asked => asked.filter(one => one.includes("dispatches")).map(one => /inputs\[place\]=(\d)/.exec(one)[1]);
+test("an order whose answer was lost goes to the same place again, where GitHub lets only one play", async () => {
+  const lost = await tries({ lost: 1, then: [{}, {}, {}, { 100: DONE }, { 101: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(lost.code, 0, lost.said);
+  assert.deepEqual(placesIn(lost.asked), ["1", "1"]);
+  // Another one that took a place does not count as the lost one.
+  const beside = await tries({ lost: 1, runs: [1, 2, 3].map(place => tried(900 + place, place)), then: [{}, {}, {}, { 103: DONE }, { 104: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(beside.code, 0, beside.said);
+  assert.deepEqual(placesIn(beside.asked), ["4", "4"]);
+  const mute = await tries({ isMute: true, log: logOf(END) }, "journeys/a.rs");
+  assert.deepEqual([mute.code, placesIn(mute.asked)], [3, ["1"]], mute.said);
+  assert.match(mute.said, /GitHub took the order and does not say which run it is/);
+});
+
+test("a pause in the middle of a look begins it again, before anybody takes a place or stops a try", async () => {
+  // Place 1 was free when it asked who runs, and no more once GitHub said what the check needs.
+  const begins = await tries({ breaks: { "/runs/1/jobs": 1 }, runs: [{ ...check(1), jobs: [job("Build")] }, tried(900, 1, "completed")], then: [{ 900: { status: "in_progress" } }, {}, {}, { 102: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(begins.code, 0, begins.said);
+  assert.deepEqual(placesIn(begins.asked), ["2"]);
+  // A job of the first check lacked a computer, and has it once GitHub says what the second one needs.
+  const both = [1, 2].map(id => ({ ...check(id), jobs: [job("rust:1/2", id === 1 ? "queued" : "in_progress")] }));
+  const stops = await tries({ breaks: { "/runs/2/jobs": 1 }, runs: [...both, { ...tried(900, 4), jobs: [] }], then: [{ 1: { jobs: [job("rust:1/2")] } }, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(stops.code, 0, stops.said);
+  assert(!stops.asked.some(one => one.includes("/cancel")), stops.asked.join("\n"));
+});
+
+test("how a try ended is asked at GitHub, whatever another script heard", async () => {
+  const path = "repos/{owner}/{repo}/actions/runs/100/jobs", of = (conclusion, more) => ({ id: 9, conclusion, started_at: "2026-12-29T00:00:00Z", completed_at: "2026-12-29T00:02:00Z", steps: [{ name: "Try", conclusion }], ...more });
+  hears(path, { jobs: [of("failure")] });
+  const good = await tries({ then: [{}, {}, { 100: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(good.code, 0, good.said);
+  // The other one says that it never began, so it would begin once more. GitHub says that its time was over.
+  hears(path, { jobs: [] });
+  const cut = await tries({ then: [{}, {}, { 100: { status: "completed", conclusion: "cancelled", jobs: [of("cancelled", { completed_at: "2026-12-29T00:20:05Z" })] } }], log: logOf(END) }, "journeys/a.rs");
+  assert.deepEqual([cut.code, placesIn(cut.asked).length], [3, 1], cut.said);
+});
+
+test("a copy of another repository is not heard", async () => {
+  git("remote", "add", "origin", "https://github.com/a/b.git");
+  const { code, said } = await tries({ then: [{}, {}, { 100: DONE }], log: logOf(END) }, "journeys/a.rs"), folder = join(root, "home/.cache/orchard/tries/asked");
+  assert.equal(code, 0, said);
+  const whose = readdirSync(folder).map(name => JSON.parse(readFileSync(join(folder, name), "utf8")).whose);
+  assert.deepEqual([...new Set(whose)], ["https://github.com/a/b.git"]);
+});
+
+test("whoever waits for a place looks less often if few questions are left", async () => {
+  const runs = [1, 2].map(id => ({ ...check(id), jobs: [job("Build")] })), { code, said } = await tries({ ...few(3600, 950), left: [950], runs, then: [{ 2: DONE }, {}, {}, {}, { 102: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(code, 0, said);
+  const [first] = readFileSync(join(root, "pauses"), "utf8").match(/^(30000 )+/);
+  assert.equal(first.split(" ").filter(Boolean).length % 4, 0, "two minutes each time");
+});
+
+test("a look at what did not change costs no question", async () => {
+  const { code, said, hub } = await finished(tries({ then: [{}, {}, {}, {}, {}, { 100: DONE }], log: logOf(END) }, "journeys/a.rs"));
+  assert.equal(code, 0, said);
+  const looks = hub.asked.filter(one => one.includes("/actions/runs?")).length;
+  assert(looks >= 6 && hub.free.filter(one => one.includes("/actions/runs?")).length >= looks - 3, `${looks}: ${hub.free.join("\n")}`);
+});
+
+test("with few questions left no try begins before there are new ones, and it keeps its place at the door", async () => {
+  const door = join(root, "home/.cache/orchard/tries/door"), one = tries({ ...few(6, 400, 400, 5000), then: [{}, {}, { 100: DONE }], log: logOf(END) }, "journeys/a.rs");
+  // It opens the door first and then writes its number.
+  while (!existsSync(door) || readFileSync(door, "utf8") === "") await new Promise(done => setTimeout(done, 5));
+  const old = new Date(Date.now() - 6 * 60_000);
+  utimesSync(door, old, old);
+  while (statSync(door).mtimeMs < old.getTime() + 60_000) await new Promise(done => setTimeout(done, 5));
+  assert(Date.now() < one.hub().reset * 1000, "it still waits, and says that it lives");
+  assert.deepEqual(one.hub().asked.length, 1, "only whether GitHub has the commit");
+  const { code, said } = await one;
+  assert.equal(code, 0, said);
+  assert(Date.now() >= one.hub().reset * 1000);
+  assert.match(said, UNTIL);
+});
+
+test("with few questions left a try that plays is not looked at before there are new ones", async () => {
+  const one = tries({ ...few(2, 5000, 5000, 5000, 5000, 5000, 400), log: logOf(END), then: [{}, {}, {}, { 100: DONE }] }, "journeys/a.rs"), { code, said } = await one;
+  assert.equal(code, 0, said);
+  assert(Date.now() >= one.hub().reset * 1000, said);
+  assert.match(said, UNTIL);
+});
+
+test("a log with colours is read with every gh, one that refuses them and one that knows no switch for them", async () => {
+  const green = "2026-12-29T00:00:00Z \x1b[32mgreen\x1b[0m \x9b31mred \x1b]0;title\x07 \x08end\r\n", good = { then: [{}, {}, { 100: DONE }], log: green + logOf(END) };
+  for (const isOld of [false, true]) {
+    const { code, said, asked } = await tries({ ...good, isOld }, "journeys/a.rs");
+    assert.equal(code, 0, said);
+    assert.equal(asked.filter(one => one.includes("/logs")).length, isOld ? 1 : 2, "it asks at once, and waits for nothing");
+    assert(readFileSync(join(root, "home/.cache/orchard/tries/100.log"), "utf8").startsWith("2026-12-29T00:00:00Z green red  end\r\n"), "nothing in it steers a terminal");
+  }
+  const { code, said } = await tries({ ...good, log: logOf({ ...END, passed: 0, failed: 1, code: 1, tests: ["a it_\x1b[2Jbreaks"], why: "left\x9b31m\nright\x07" }) }, "journeys/a.rs");
+  assert.equal(code, 1, said);
+  assert.match(said, /\n {2}a it_breaks\n\nleft\nright\n/);
 });
 
 test("whoever stops the script stops its try too, and leaves the door", async () => {

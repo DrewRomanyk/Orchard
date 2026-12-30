@@ -280,7 +280,8 @@ test("what linking allows comes from the Host, notices live Lead and worker rule
   await expect(meaning).not.toContainText("Run CI");
 
   // Adding a worker rule while the card stands triggers "Changed while you were here", blocks the tap, and travels with it after reading.
-  const commentAction = artifacts.allKinds().attached.find((k) => k.id === "orchard/pull-request")!.actions.find((a) => a.name === "comment")!;
+  const actionsNow = artifacts.allKinds().attached.find((k) => k.id === "orchard/pull-request")!.actions;
+  const commentAction = actionsNow.find((a) => a.name === "comment")!;
   artifacts.change(["projects", "", "rules"], {
     requestId: "r-worker", kindId: "orchard/pull-request", action: "comment", who: "worker",
     conditions: [], input: [], shown: commentAction.shown, number: 0,
@@ -292,16 +293,95 @@ test("what linking allows comes from the Host, notices live Lead and worker rule
   await box.getByRole("button", { name: "I read what changed" }).click();
   await expect(add).toBeEnabled();
 
+  // Adding a Lead rule while the card stands also triggers "Changed while you were here" and blocks the tap until read.
+  const answerAction = actionsNow.find((a) => a.name === "answer")!;
+  artifacts.change(["projects", "", "rules"], {
+    requestId: "r-lead", kindId: "orchard/pull-request", action: "answer", who: "lead",
+    conditions: [], input: [], shown: answerAction.shown, number: 0,
+  } as never, projectId);
+  notify();
+  await expect(box.getByText("Changed while you were here: what the Lead may do.")).toBeVisible();
+  await expect(meaning).toContainText("By your rules, the Lead may then do “Answer a comment on a line” and “Merge” without asking you.");
+  await expect(add).toBeDisabled();
+  await box.getByRole("button", { name: "I read what changed" }).click();
+  await expect(add).toBeEnabled();
+
   await add.click();
   await expect(page.getByRole("region", { name: "Artifact overview" })).toBeVisible();
   expect(orchard.sent().findLast(({ path }) => path === "/api/artifacts")).toMatchObject({
     body: {
       kindId: "orchard/pull-request",
       theirs: "other/repo#55",
-      lead: [expect.objectContaining({ action: "merge", title: "Merge" })],
+      lead: [
+        expect.objectContaining({ action: "answer", title: "Answer a comment on a line" }),
+        expect.objectContaining({ action: "merge", title: "Merge" }),
+      ],
       worker: [expect.objectContaining({ action: "comment", title: "Write a comment" })],
     },
   });
+});
+
+test("a late-loading known list does not steal focus when the owner moved to Search, and focuses it when they waited", async ({ page, orchard }) => {
+  orchard.mock.artifacts.fill();
+  let release = () => {};
+  const hold = () => new Promise<void>((done) => { release = done; });
+  let waiting = hold();
+  let held = true;
+  await page.route("**/api/artifacts", async (route) => {
+    if (route.request().method() === "GET" && held) await waiting;
+    await route.continue();
+  });
+
+  await orchard.open("tasks/t-late");
+  await more(page, "Add an artifact…");
+  const box = panel(page);
+  await box.getByRole("region", { name: "Choose by type" }).getByRole("button", { name: /^Pull request/ }).click();
+  await expect(box.getByText("Loading what Orchard already read…")).toBeVisible();
+
+  // Open Search and start typing while `/api/artifacts` is still in flight; releasing it must not hijack focus or press Space on the list.
+  await page.keyboard.press("Control+k");
+  const search = page.getByRole("combobox", { name: "Search" });
+  await expect(search).toBeFocused();
+  await page.keyboard.type("men");
+  held = false;
+  release();
+  await expect(box.locator('[aria-label="Known Pull request in this project"]')).toBeVisible();
+  await page.keyboard.type("u of");
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("menu of");
+
+  // Closing Search confirms the late list did not pick an artifact or swallow letters into its role.
+  await page.keyboard.press("Escape");
+  await expect(search).toHaveCount(0);
+  await expect(box.getByLabel("What it is here")).toHaveCount(0);
+
+  // Moving focus elsewhere on the page (with nothing on top) also prevents a late list from stealing focus.
+  await box.getByRole("button", { name: "All types" }).click();
+  held = true;
+  waiting = hold();
+  await page.reload();
+  await expect(box.getByRole("region", { name: "Choose by type" })).toBeVisible();
+  await box.getByRole("region", { name: "Choose by type" }).getByRole("button", { name: /^Pull request/ }).click();
+  await expect(box.getByText("Loading what Orchard already read…")).toBeVisible();
+  const closePanel = page.getByRole("button", { name: "Close the panel" });
+  await closePanel.focus();
+  await expect(closePanel).toBeFocused();
+  held = false;
+  release();
+  await expect(box.getByRole("list", { name: "Known Pull request in this project" })).toBeVisible();
+  await expect(closePanel).toBeFocused();
+
+  // When the owner waits without moving elsewhere or opening anything on top, a late list moves focus cleanly into it.
+  await box.getByRole("button", { name: "All types" }).click();
+  held = true;
+  waiting = hold();
+  await page.reload();
+  await expect(box.getByRole("region", { name: "Choose by type" })).toBeVisible();
+  await box.getByRole("region", { name: "Choose by type" }).getByRole("button", { name: /^Pull request/ }).click();
+  await expect(box.getByText("Loading what Orchard already read…")).toBeVisible();
+  held = false;
+  release();
+  await expect(box.getByRole("list", { name: "Known Pull request in this project" }).getByRole("button").first()).toBeFocused();
 });
 
 test("both places that link an artifact open the same part", async ({ page, orchard }) => {

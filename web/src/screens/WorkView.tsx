@@ -138,7 +138,7 @@ export function WorkView({ work, of }: { work: Work; of: Of }) {
 
 function Nothing({ filtered }: { filtered: boolean }) {
   const { path } = usePlace();
-  return filtered ? <p>No task here. <a href={href(path)} className="text-primary">Show every initiative</a></p> : <p className="text-muted-foreground">No tasks yet. A task is one outcome with a design you approve.</p>;
+  return filtered ? <p>No task here. <a href={href(path)} className="text-primary">Show every initiative</a></p> : <p className="text-muted-foreground">No tasks yet. A task is one outcome with a brief you approve.</p>;
 }
 
 const LEVELS = { urgent: 0, high: 1, normal: 2, low: 3 };

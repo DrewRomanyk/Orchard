@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { cn } from "cn";
 import * as paths from "../api/paths.ts";
 import type { ActsThen as WillAct, Artifact, ArtifactSummary, FoundArtifact, Kind, LinkArtifact as LinkBody, Task } from "../api/types.ts";
@@ -7,7 +7,8 @@ import { ArrowLeft, ChevronRight } from "../components/icons.tsx";
 import { Input } from "../components/input.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert, Where } from "../text/Text.tsx";
-import { ofArtifact } from "../ui/chips.ts";
+import { ofArtifact, openableAddress } from "../ui/chips.ts";
+import { arrive, fades, isUnheard, onTab, onTop, writesElsewhere } from "../ui/focus.ts";
 import { asFound, classifyAddress, knownForProject, linkMeaning, shortKindName } from "../ui/linkArtifact.ts";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
@@ -15,6 +16,7 @@ import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead } from "../ui/use.ts";
 import { actsMore, count, list } from "../ui/words.ts";
 import { actsChanged, ActsThen, KindIcon } from "./Artifact.tsx";
+import { OpenLink, OpenOutside } from "./OpenLink.tsx";
 
 // One shared panel for linking an artifact: live local kind recognition while typing, a guided choice without
 // an address, and a plain statement of what linking actually allows before the tap (answered by the Host).
@@ -50,12 +52,14 @@ export function LinkArtifact({ task, open }: { task: Task; open: (id: string) =>
   const artifacts = useRead(paths.read.artifacts).value;
   const projects = useRead(paths.read.projects).value;
   const projectTasks = useRead(paths.read.tasks(task.projectId)).value;
+  const rootRef = useRef<HTMLDivElement>(null);
   const addressRef = useRef<HTMLInputElement>(null);
   const allTypesRef = useRef<HTMLButtonElement>(null);
   const knownListRef = useRef<HTMLUListElement>(null);
   const kindsListRef = useRef<HTMLUListElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
-  const moveFocus = useRef<FocusTarget | undefined>(undefined);
+  const moveFocus = useRef<{ target: FocusTarget; late: boolean } | undefined>(undefined);
+  const wantFocus = (target: FocusTarget, late = false) => { moveFocus.current = { target, late }; };
 
   const attached = kinds?.attached ?? [];
   const enabled = attached.filter(({ agreedAt }) => agreedAt !== undefined);
@@ -78,47 +82,44 @@ export function LinkArtifact({ task, open }: { task: Task; open: (id: string) =>
   // so newly arriving artifacts never replace an empty focused input mid-keystroke.
   useEffect(() => {
     if (selectedKind && selectedKind.agreedAt !== undefined && !picked && !typing && text.length === 0 && guidedKnown !== undefined && guidedKnown.available.length === 0) {
-      if (moveFocus.current === "list") moveFocus.current = "address";
+      if (moveFocus.current?.target === "list") moveFocus.current = { ...moveFocus.current, target: "address" };
       save({ text: "", guidedKind: selectedKind.id, typing: true });
     }
   }, [selectedKind?.id, selectedKind?.agreedAt, picked?.id, typing, text.length, guidedKnown?.available.length]);
 
   // Restore keyboard focus cleanly after every step transition instead of letting unmounted controls drop focus to BODY.
+  // If the target arrives late (after an async load), move focus only when the owner is still here or nowhere and nothing lies on top.
   useEffect(() => {
-    const target = moveFocus.current;
-    if (!target) return;
-    if (target === "address") {
-      if (!addressRef.current) return;
-      moveFocus.current = undefined;
-      addressRef.current.focus();
-    } else if (target === "list") {
-      const button = knownListRef.current?.querySelector<HTMLButtonElement>("button");
-      if (!button) return;
-      moveFocus.current = undefined;
-      button.focus();
-    } else if (target === "card") {
-      const el = cardRef.current?.querySelector<HTMLElement>("input, [data-open]") ?? cardRef.current?.querySelector<HTMLElement>("button");
-      if (!el) return;
-      moveFocus.current = undefined;
-      el.focus();
-    } else if (target === "back") {
-      if (!allTypesRef.current) return;
-      moveFocus.current = undefined;
-      allTypesRef.current.focus();
-    } else if ("picked" in target) {
-      const button = knownListRef.current?.querySelector<HTMLButtonElement>(`[data-artifact="${CSS.escape(target.picked)}"]`)
-        ?? knownListRef.current?.querySelector<HTMLButtonElement>("button")
-        ?? addressRef.current;
-      if (!button) return;
-      moveFocus.current = undefined;
-      button.focus();
-    } else if ("kind" in target) {
-      const button = kindsListRef.current?.querySelector<HTMLButtonElement>(`[data-kind="${CSS.escape(target.kind)}"]`)
-        ?? addressRef.current;
-      if (!button) return;
-      moveFocus.current = undefined;
-      button.focus();
+    const pending = moveFocus.current;
+    if (!pending) return;
+    const { target } = pending;
+    const el: HTMLElement | null | undefined = target === "address"
+      ? addressRef.current
+      : target === "list"
+        ? knownListRef.current?.querySelector<HTMLButtonElement>("button")
+        : target === "card"
+          ? cardRef.current?.querySelector<HTMLElement>("input, [data-open]") ?? cardRef.current?.querySelector<HTMLElement>("button")
+          : target === "back"
+            ? allTypesRef.current
+            : "picked" in target
+              ? knownListRef.current?.querySelector<HTMLButtonElement>(`[data-artifact="${CSS.escape(target.picked)}"]`)
+                ?? knownListRef.current?.querySelector<HTMLButtonElement>("button")
+                ?? addressRef.current
+              : kindsListRef.current?.querySelector<HTMLButtonElement>(`[data-kind="${CSS.escape(target.kind)}"]`)
+                ?? addressRef.current;
+    if (!el) {
+      pending.late = true;
+      return;
     }
+    moveFocus.current = undefined;
+    if (pending.late) {
+      const active = document.activeElement;
+      const stillHere = active === null || active === document.body || active === document.documentElement || (rootRef.current?.contains(active) ?? false);
+      if (!stillHere || onTop() || fades() || writesElsewhere() || onTab() || isUnheard(el)) return;
+    } else if (onTop() || fades() || isUnheard(el)) {
+      return;
+    }
+    arrive(el);
   });
 
   const hintExample = (selectedKind ?? enabled[0])?.finds[0]?.example;
@@ -167,7 +168,7 @@ export function LinkArtifact({ task, open }: { task: Task; open: (id: string) =>
     && (classified.state === "none" || (classified.state === "uncertain" && asked !== wanted));
 
   return (
-    <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-4">
+    <div ref={rootRef} className="grid w-full grid-cols-[minmax(0,1fr)] gap-4">
       {selectedKind && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
           <div className="flex min-w-0 items-center gap-2">
@@ -181,7 +182,7 @@ export function LinkArtifact({ task, open }: { task: Task; open: (id: string) =>
             size="sm"
             className="touch:min-h-touch"
             onClick={() => {
-              moveFocus.current = text.length > 0 ? "address" : { kind: selectedKind.id };
+              wantFocus(text.length > 0 ? "address" : { kind: selectedKind.id });
               save(text.length > 0 ? { text } : undefined);
             }}
           >
@@ -208,7 +209,7 @@ export function LinkArtifact({ task, open }: { task: Task; open: (id: string) =>
             keep={save}
             open={open}
             back={() => {
-              moveFocus.current = { picked: picked.id };
+              wantFocus({ picked: picked.id });
               save({ text: "", guidedKind: picked.kindId });
             }}
           />
@@ -221,11 +222,11 @@ export function LinkArtifact({ task, open }: { task: Task; open: (id: string) =>
           known={guidedKnown}
           listRef={knownListRef}
           onPick={(one) => {
-            moveFocus.current = "card";
+            wantFocus("card");
             save({ text: "", guidedKind: selectedKind.id, pickedId: one.id });
           }}
           onPaste={() => {
-            moveFocus.current = "address";
+            wantFocus("address");
             save({ text: "", guidedKind: selectedKind.id, typing: true });
           }}
         />
@@ -294,7 +295,7 @@ export function LinkArtifact({ task, open }: { task: Task; open: (id: string) =>
                 size="sm"
                 className="touch:min-h-touch"
                 onClick={() => {
-                  moveFocus.current = "list";
+                  wantFocus("list");
                   save({ text: "", guidedKind: selectedKind.id });
                 }}
               >
@@ -342,7 +343,7 @@ export function LinkArtifact({ task, open }: { task: Task; open: (id: string) =>
                     onClick={() => {
                       const nextKnown = kind.agreedAt !== undefined ? knownOf(kind.id) : undefined;
                       const empty = kind.agreedAt !== undefined && nextKnown !== undefined && nextKnown.available.length === 0;
-                      moveFocus.current = kind.agreedAt === undefined ? "back" : empty ? "address" : "list";
+                      wantFocus(kind.agreedAt === undefined ? "back" : empty ? "address" : "list", kind.agreedAt !== undefined && nextKnown === undefined);
                       save({ text: "", guidedKind: kind.id, ...(empty && { typing: true }) });
                     }}
                   >
@@ -512,6 +513,8 @@ function LinkCard({ one, kind, task, draft, keep, open, back }: {
   const title = kind?.title ?? one.kindId;
   const role = draft.role ?? `The ${title.toLowerCase()} of this task`;
   const there = task.artifacts.some(({ artifact }) => artifact.id === one.artifactId);
+  const [outside, openOutside] = useState<string>();
+  const address = openableAddress(one.link);
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3 rounded-lg border border-border bg-background px-3.5 py-3">
       <div className="flex items-start gap-3">
@@ -520,8 +523,12 @@ function LinkCard({ one, kind, task, draft, keep, open, back }: {
           <p className="font-semibold wrap-anywhere"><Inert text={one.title} /></p>
           <p className="text-sm text-muted-foreground"><Inert text={title} />, <Where text={one.link?.replace(/^https:\/\//, "") ?? one.theirs} /></p>
         </div>
-        {back && <Button type="button" variant="ghost" size="sm" className="shrink-0 touch:min-h-touch" onClick={back}>Change</Button>}
+        <span className="flex shrink-0 items-center gap-1">
+          {address !== undefined && <OpenOutside address={address} about={one.title} onOpen={openOutside} />}
+          {back && <Button type="button" variant="ghost" size="sm" className="shrink-0 touch:min-h-touch" onClick={back}>Change</Button>}
+        </span>
       </div>
+      <OpenLink url={outside} close={() => openOutside(undefined)} />
       {there ? <Button data-open="" variant="outline" className="justify-self-start" onClick={() => open(one.artifactId!)}>It is on this task. Open it</Button> : (
         <>
           <Field label="What it is here" hint="An agent reads this too.">{(ids) => <Input {...ids} value={role} onChange={(e) => keep({ ...draft, role: e.target.value })} />}</Field>

@@ -1,10 +1,11 @@
 use orchard_core::{RunFor, lead::Skip};
-use sqlx::{Result, SqliteConnection, SqlitePool};
+use sqlx::{Executor, Result, Sqlite, SqliteConnection};
 
 use crate::{
     Store,
     beforehand::started_for,
     commands::{Refusal, Tap, Tapped, Touches},
+    interrupts::{self, Over},
     leads::{Which, hand_up},
     limits,
     plugins::Yes,
@@ -235,7 +236,10 @@ impl Store {
             phase: phase.into(),
             generation,
         };
-        if !stop_by_owner(&mut tx, &worker).await? {
+        // One that the owner interrupted has stopped already, and only its going on is left to stop.
+        if !stop_by_owner(&mut tx, &worker).await?
+            && !interrupts::end(&mut tx, &worker, Over::Stopped, "").await?
+        {
             return Ok(Refusal::Outdated.into());
         }
         tap.record(&mut tx, &what, phase, facts.is_for.project())
@@ -430,6 +434,18 @@ pub(crate) async fn close_run(
     close_run_for(tx, worker, ending, None, "", None).await
 }
 
+/// The end of a run of which nothing began, so nothing has to be waited for. Its log says it too.
+pub(crate) async fn end_unbegun(
+    tx: &mut SqliteConnection,
+    worker: &Worker,
+    detail: &str,
+) -> Result<()> {
+    if close_run_for(tx, worker, Ending::Stopped, None, detail, None).await? {
+        add_lines(tx, worker, &[(LogKind::Orchard, detail).into()]).await?;
+    }
+    Ok(())
+}
+
 async fn close_run_for(
     tx: &mut SqliteConnection,
     worker: &Worker,
@@ -467,7 +483,10 @@ async fn close_run_for(
     let facts = PhaseFacts::read(tx, &worker.space, &worker.phase).await?;
     // The end of an older run says nothing about questions the next Lead has.
     let newest = facts.filter(|facts| facts.generation == worker.generation);
-    if let Some(RunFor::Lead { project }) = newest.map(|facts| facts.is_for) {
+    if let Some(RunFor::Lead { project }) = newest.map(|facts| facts.is_for)
+        // The same Lead goes on with them in a moment, or whoever ends that hands them up.
+        && !interrupts::waits(tx, &worker.space, &worker.phase).await?
+    {
         // A normal end leaves the questions that came by themselves meanwhile for the next run.
         let which = match ending {
             Ending::Finished => Which::Its,
@@ -482,6 +501,7 @@ async fn close_run_for(
 /// Whose workers something is about.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Of<'a> {
+    Phase(&'a str),
     Task(&'a str),
     /// With its Lead.
     Project(&'a str),
@@ -492,6 +512,7 @@ impl<'a> Of<'a> {
     /// What selects them from `workers w` with their phases `p`, and the one value it needs as `?2`.
     fn sql(self) -> (&'static str, &'a str) {
         match self {
+            Self::Phase(id) => ("p.id=?2", id),
             Self::Task(id) => ("p.task=?2", id),
             Self::Project(id) => ("p.project=?2", id),
             Self::Yes(Yes::Account(id)) => (
@@ -523,7 +544,11 @@ pub struct AtWork {
 }
 
 /// Every worker that is at work, the Leads and threads last, also one whose agent the Host still prepares.
-pub(crate) async fn at_work(db: &SqlitePool, space: &str, of: Of<'_>) -> Result<Vec<AtWork>> {
+pub(crate) async fn at_work<'e>(
+    db: impl Executor<'e, Database = Sqlite>,
+    space: &str,
+    of: Of<'_>,
+) -> Result<Vec<AtWork>> {
     let (which, id) = of.sql();
     type Row = (String, i64, Option<String>, Option<String>, String);
     let found: Vec<Row> = sqlx::query_as(&format!(
@@ -545,6 +570,24 @@ pub(crate) async fn at_work(db: &SqlitePool, space: &str, of: Of<'_>) -> Result<
         name,
     });
     Ok(found.collect())
+}
+
+/// Ends those of `waits`, each phase with its generation, that are still at work here. They wait for
+/// room on the disk, and nothing of them was made.
+pub(crate) async fn end_waiting(
+    tx: &mut SqliteConnection,
+    space: &str,
+    of: Of<'_>,
+    waits: &[(String, i64)],
+) -> Result<Vec<Worker>> {
+    let mut ended = vec![];
+    for one in at_work(&mut *tx, space, of).await? {
+        let mut waits = waits.iter();
+        if waits.any(|(phase, generation)| (phase, *generation) == (&one.phase, one.generation)) {
+            ended.extend(cut_off(tx, space, Of::Phase(&one.phase)).await?);
+        }
+    }
+    Ok(ended)
 }
 
 impl Store {

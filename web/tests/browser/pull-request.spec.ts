@@ -1,7 +1,8 @@
 // Guards tap, leaves, data: what is sent stands there before the tap, and there is no second one
 import type { Locator, Page } from "@playwright/test";
+import { amid } from "./typing.ts";
 import type { ActsThen, PullRequest } from "../../src/api/types.ts";
-import { audit, dock, doing, expect, more, type Orchard, sidebar, standing, step, tapRow, test } from "./orchard.ts";
+import { asItFades, audit, dock, doing, expect, more, NOTHING_SENT, type Orchard, presses, reads, rested, sidebar, standing, step, tapRow, test } from "./orchard.ts";
 
 const PATH = "/api/tasks/t-index/pull-request";
 
@@ -94,6 +95,31 @@ test("the form is pre-filled with quiet destination, shows warnings only when ne
   task.stage = "on_its_way";
   mock.changed([task.id], [task.projectId]);
   await expect(step(page, "Merged"), "nobody got there yet").toHaveText(/, later$/);
+});
+
+test("news in the middle of typing the pull request title leaves both edits on screen and in the request", async ({ page, orchard }) => {
+  const { comes, types } = await amid(page);
+  const task = accepted(orchard);
+  const part = await look(page, orchard);
+  const title = part.getByLabel("Title");
+  const text = part.getByLabel("Text", { exact: true });
+  const mine = { title: "One index for all journeys", text: "My own words" };
+  await expect(title).toHaveValue(task.title);
+  await title.selectText();
+  await comes("/api/tasks/t-index", () => orchard.mock.changed([task.id], [task.projectId]));
+  await types(mine.title);
+  expect.soft(await title.inputValue()).toBe(mine.title);
+  await text.fill(mine.text);
+
+  await page.goto(`${orchard.url}#/projects`);
+  await expect(part).toHaveCount(0);
+  await page.goBack();
+  await expect(text).toHaveValue(mine.text);
+  expect.soft(await title.inputValue()).toBe(mine.title);
+  expect(orchard.sent()).toEqual([]);
+  await part.getByRole("button", { name: "Open pull request" }).click();
+  await expect.poll(() => orchard.sent().length).toBe(1);
+  expect(orchard.sent()[0]).toMatchObject({ path: PATH, body: mine });
 });
 
 function sends() {
@@ -584,6 +610,59 @@ test("the filled button is what helps now: more work while something is wrong th
   expect(orchard.sent()).toEqual([]);
 });
 
+/** It is open on GitHub, and nothing stands in the way of its merge. */
+function mergeable(orchard: Orchard): string {
+  const task = accepted(orchard);
+  const { mock } = orchard;
+  task.pullRequest = {
+    shown: { id: "s", tries: 1 }, letBe: false, state: "opened", stands: "open", resultId: "res-index-r", host: "github.com", repository: "tide/timer", notLinked: false, number: 7,
+    base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false,
+  };
+  mock.linked(task);
+  const one = mock.artifacts.get(task.pullRequest.artifactId!);
+  one.fields = [...one.fields.filter(({ name }) => name !== "checks" && name !== "merge"), { name: "checks", title: "Checks", type: "choice", value: "passed", tone: "good" }, { name: "merge", title: "Merge", type: "choice", value: "ready", tone: "good" }];
+  mock.artifacts.changed(one);
+  return one.id;
+}
+
+const asksToMerge = (page: Page) => page.getByRole("dialog").getByRole("heading", { name: /merge/i }).first();
+
+test("the question before a merge is gone when a panel had hidden its page meanwhile, and nothing was merged", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  mergeable(orchard);
+  await orchard.open("tasks/t-index");
+  const merge = dock(page).getByRole("button", { name: "Merge…" });
+  await page.goto(`${orchard.url}#/tasks/t-index?panel=task.t-index`);
+  await expect(merge).toHaveCount(0);
+  await page.goBack();
+  await merge.click();
+  await expect(asksToMerge(page)).toBeVisible();
+  await page.goForward();
+  await expect(asksToMerge(page)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(merge).toBeVisible();
+  // It would come a moment later.
+  await reads(page, "/api/inbox", () => orchard.mock.changed());
+  await expect(page.locator("[role=dialog]")).toHaveCount(0);
+  await merge.click();
+  await expect(asksToMerge(page)).toBeVisible();
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("a question in a panel opens, also if a menu of the page behind it never finished closing", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  const id = mergeable(orchard);
+  await orchard.open("tasks/t-index");
+  await page.locator("#more").click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await asItFades(page, `Object.assign(document.createElement("a"), { href: "#/tasks/t-index?panel=artifact.t-index.${id}" }).click()`);
+  const overview = page.getByRole("region", { name: "Artifact overview" });
+  await expect(overview).toBeVisible();
+  await expect(page.locator("[role=menu][data-closed]")).toBeHidden();
+  await overview.getByRole("button", { name: "Merge…" }).click();
+  await expect(asksToMerge(page)).toBeVisible();
+});
+
 test("reopening says before the tap what becomes of the pull request", async ({ page, orchard }) => {
   const task = accepted(orchard);
   const { mock } = orchard;
@@ -723,6 +802,38 @@ test("a rule that begins after the page showed what can happen holds the send ba
   await expect(part).toContainText("Opening on tide/timer…");
 });
 
+test("a tap during which the button begins to send something else does not count, also if it says the same", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = accepted(orchard);
+  byItself(mock, "merge");
+  byItself(mock, "close");
+  mock.github = "lost";
+  const part = await look(page, orchard);
+  await part.getByRole("button", { name: "Open pull request" }).click();
+  await expect(part).toContainText("Opening on tide/timer…");
+  mock.sent(task);
+  await expect(part).toContainText("Close without a merge and Merge can then happen");
+  const finish = part.getByRole("button", { name: "Finish" });
+  await expect(finish).toBeEnabled();
+  await rested(finish);
+  const before = orchard.sent().length;
+  const { x, y } = (await finish.boundingBox())!;
+  const lift = await presses(page, { x: x + 20, y: y + 20 });
+  // A rule that ended takes nothing from what the owner read, so the button stays on.
+  task.pullRequest!.becomes!.byItself.shift();
+  mock.changed([task.id], [task.projectId]);
+  await expect(part).not.toContainText("Close without a merge");
+  await expect(finish).toBeEnabled();
+  await rested(finish);
+  await lift();
+  await expect(part.getByText(NOTHING_SENT)).toBeVisible();
+  expect(orchard.sent()).toHaveLength(before);
+  mock.github = "takes";
+  await rested(finish);
+  await finish.click();
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: expect.stringMatching(/\/pull-request\/finish$/), body: { byItself: [{ action: "merge" }] } });
+});
+
 test("who opens it can change while the owner reads, and then nothing is sent", async ({ page, orchard }) => {
   const { mock } = orchard;
   accepted(orchard);
@@ -788,6 +899,24 @@ test("how the owner wants it opened at this repository stands before the tap, an
   await part.getByRole("button", { name: "Open draft" }).click();
   await expect(part).toContainText("Opening on tide/timer…");
   expect(orchard.sent().at(-1)!.body).toMatchObject({ draft: true, text: "Ask @kim. Fixes #12", sends: { becomes: { opens: true, shown: expect.stringContaining("for the shop") } } });
+});
+
+test("a proposal that becomes a draft has to be read first, also if a key was down already", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = accepted(orchard);
+  const part = await look(page, orchard);
+  await part.getByRole("button", { name: "Open pull request" }).focus();
+  await page.keyboard.down("Space");
+  mock.wouldSend = { draft: true };
+  // The page asks for the proposal again, because an agent will want one later. That is nothing to read yet.
+  mock.asks(task, {}, { state: "waits" });
+  await expect(part.getByRole("button", { name: "Open draft" })).toBeFocused();
+  await page.keyboard.up("Space");
+  await expect(part).toContainText("Changed while you were here: whether it opens as a draft. Nothing was sent.");
+  expect(orchard.sent()).toEqual([]);
+  await part.getByRole("button", { name: "I read what changed" }).click();
+  await part.getByRole("button", { name: "Open draft" }).click();
+  await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ draft: true });
 });
 
 test("one that begins as a draft can be sent as none, and a fixed text stays", async ({ page, orchard }) => {

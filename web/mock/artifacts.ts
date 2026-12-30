@@ -418,7 +418,10 @@ export class Artifacts {
     const base = body.kindId === PULL ? pullRequest() : body.kindId === PLACE ? deployment() : flag();
     const kind = this.kinds.find(({ id }) => id === body.kindId);
     const fallbackTitle = body.kindId === FLAG ? body.theirs.split("#").at(-1)! : body.theirs;
-    const one: Kept = this.#known(body) ?? { ...base, id: `art ${body.theirs}`, kindId: body.kindId, theirs: body.theirs, kind: kind?.title ?? base.kind, ...(kind?.icon !== undefined && { icon: kind.icon }), title: fallbackTitle, news: [], actions: [], entries: [], links: [], seen: 0, over: 0, ...(body.place !== undefined && { place: this.readAt ?? body.place, ...(this.readAt !== undefined && { placeBefore: body.place }) }) };
+    const [repo, num] = body.kindId === PULL ? body.theirs.split("#") : [];
+    const host = body.place?.split("/")[0] ?? "github.example";
+    const link = body.kindId === PULL && repo && num ? `https://${host}/${repo}/pull/${num}` : undefined;
+    const one: Kept = this.#known(body) ?? { ...base, id: `art ${body.theirs}`, kindId: body.kindId, theirs: body.theirs, kind: kind?.title ?? base.kind, ...(kind?.icon !== undefined && { icon: kind.icon }), title: fallbackTitle, ...(link !== undefined ? { link } : {}), news: [], actions: [], entries: [], links: [], seen: 0, over: 0, ...(body.place !== undefined && { place: this.readAt ?? body.place, ...(this.readAt !== undefined && { placeBefore: body.place }) }) };
     if (one.place === undefined && body.place !== undefined) one.place = body.place;
     if (one.links.some(({ taskId }) => taskId === body.taskId)) throw this.#refuse("blocked", "It is linked to this task already.");
     one.links.push({ id: `link-${randomUUID()}`, taskId: body.taskId, role: body.role, wants: body.wants, by: "owner", confirmed: true, number: 1, ...(body.phaseId !== undefined && { phaseId: body.phaseId }) });

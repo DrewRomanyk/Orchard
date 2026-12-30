@@ -1,6 +1,5 @@
 //! What the owner wants from a project that has no Lead yet, or that is not there yet. One tap makes
 //! what is missing and starts the Lead with their words.
-#![cfg_attr(on_a_mac_too, doc = "A name that is not text makes no folder there")]
 
 use std::{
     env,
@@ -152,18 +151,7 @@ impl Orchard {
                 return Err(invalid("A new project has no initiative yet."));
             }
         }
-        let aim = match &new.new_initiative {
-            Some(_) if new.initiative.is_some() => {
-                return Err(invalid("Name an initiative, or a new one. Not both."));
-            }
-            Some(aim) => Some(plans::aim(
-                &aim.name,
-                &aim.goal,
-                &aim.reached_when,
-                &aim.wanted_by,
-            )?),
-            None => None,
-        };
+        let aim = plans::new_aim(&new.new_initiative, &new.initiative)?;
         let tap = tap(owner, &new.request_id);
         let asks = asks::asked(new.asks.as_ref());
         if !self.store.was_made(tap).await? {
@@ -218,9 +206,9 @@ impl Orchard {
                 }),
                 about: None,
                 initiative: new.initiative.as_deref(),
+                aim,
                 draft: new.draft,
             },
-            aim,
             base: base.as_str(),
             order: store::Order {
                 pause: pause_shown(new.pause, None),
@@ -229,8 +217,8 @@ impl Orchard {
         };
         let begun = self.store.begin_with_lead(tap, begin).await;
         let begun = begun.map_err(Refusal::from).and_then(did);
-        let project = match begun {
-            Ok(Did::Before(project)) => project,
+        let (project_id, initiative_id) = match begun {
+            Ok(Did::Before(made)) => self.store.begun(SPACE, made).await?,
             Ok(Did::Now(begun)) => {
                 fault::point("lead started");
                 // The run looks for its beginning there, and this is the first one.
@@ -241,7 +229,7 @@ impl Orchard {
                     );
                 }
                 self.launch(begun.handed.worker, account.id, new.signed_in);
-                begun.project
+                (begun.project, begun.initiative)
             }
             Err(why) => {
                 // Without a project nobody would find the folder, and the next tap could not take it.
@@ -257,7 +245,8 @@ impl Orchard {
             self.everything_changed();
         }
         Ok(Begun {
-            project_id: project,
+            project_id,
+            initiative_id,
         })
     }
 
@@ -344,6 +333,7 @@ mod tests {
         assert_eq!(next, dir.path().join("garden-5"));
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "Its temporary folders have two names")]
     #[test]
     fn a_new_folder_has_a_full_path_in_one_that_is_there() {
         let dir = tempfile::tempdir().unwrap();

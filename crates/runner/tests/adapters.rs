@@ -1,6 +1,5 @@
 // Guards room, leaves: what each tool of an agent is forbidden, and no token shows
 //! Command lines and output of each tool. No tool is started here.
-#![cfg_attr(on_a_mac_too, doc = "Tools get the words of another sandbox")]
 
 #[path = "common/written_program.rs"]
 mod written_program;
@@ -122,6 +121,7 @@ fn shown(dir: &TempDir, adapter: &dyn Adapter) -> String {
     launch.args.join("\n").replace(root.to_str().unwrap(), "/R")
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Tools get the words of another sandbox")]
 #[test]
 fn the_codex_command_line() {
     let dir = tempfile::tempdir().unwrap();
@@ -137,6 +137,7 @@ fn the_codex_command_line() {
 
 /// The script of npm and pnpm starts a program from the package beside it. npm links to the script,
 /// pnpm writes another one that names it, and keeps each package in a place of its own.
+#[cfg_attr(on_a_mac_too, doc = "Links, and folders with two names")]
 #[test]
 fn codex_from_npm_or_pnpm_can_start_itself_in_its_sandbox() {
     use std::os::unix::fs::symlink;
@@ -178,6 +179,7 @@ fn codex_from_npm_or_pnpm_can_start_itself_in_its_sandbox() {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Tools get the words of another sandbox")]
 #[test]
 fn the_claude_command_line_and_settings() {
     let dir = tempfile::tempdir().unwrap();
@@ -240,6 +242,7 @@ fn the_claude_command_line_and_settings() {
 
 /// Every name that is not there gets an empty file while a command runs, so there are only as many
 /// as the disk needs. Git in the worker's folder passes over them.
+#[cfg_attr(on_a_mac_too, doc = "One name in two spellings")]
 #[test]
 fn claude_code_gets_no_more_forbidden_names_than_the_disk_needs() {
     let dir = tempfile::tempdir().unwrap();
@@ -410,6 +413,7 @@ fn the_antigravity_command_line_and_settings() {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Tools get the words of another sandbox")]
 #[test]
 fn a_token_or_the_task_never_shows_in_arguments_or_environment() {
     let dir = tempfile::tempdir().unwrap();
@@ -453,6 +457,8 @@ fn text_that_could_add_a_rule_or_a_flag_is_refused() {
     fs::create_dir(&odd).unwrap();
     let link = root.join("link");
     std::os::unix::fs::symlink("/", &link).unwrap();
+    let folder = root.join("folder");
+    fs::create_dir(&folder).unwrap();
     for tool in tools() {
         let refuse = |change: &dyn Fn(&mut Assignment)| {
             let mut assignment = assignment(&dir);
@@ -464,12 +470,19 @@ fn text_that_could_add_a_rule_or_a_flag_is_refused() {
         refuse(&|a| a.readable.push(link.clone()));
         refuse(&|a| a.files.push(odd.clone()));
         refuse(&|a| a.files.push(link.clone()));
+        refuse(&|a| a.files.push(folder.clone()));
         refuse(&|a| a.folder = "relative".into());
         refuse(&|a| a.scratch = a.run.path().into());
         // A folder that is open to the worker cannot hold the private one either.
         refuse(&|a| a.folder = root.clone());
         refuse(&|a| a.readable.push(root.clone()));
-        refuse(&|a| a.files.push(root.clone()));
+        // Nor is a single file in there open.
+        let mut inside = assignment(&dir);
+        let file = inside.private.join("orchard.db");
+        fs::write(&file, "private").unwrap();
+        inside.files.push(file);
+        let why = tool.prepare(&inside).unwrap_err().to_string();
+        assert!(why.contains("must be apart"), "{:?}: {why}", tool.kind());
         refuse(&|a| a.readable.push(a.run.path().into()));
         refuse(&|a| a.model = Some("--dangerously-skip-permissions".into()));
         refuse(&|a| a.model = Some("x\" y".into()));
@@ -573,6 +586,7 @@ fn antigravity_refuses_a_project_that_could_run_code_in_it() {
     tool.prepare(&assignment).unwrap();
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Links, and folders with two names")]
 #[test]
 fn a_link_out_of_the_project_is_refused_where_a_tool_reads_instructions() {
     let dir = tempfile::tempdir().unwrap();
@@ -873,6 +887,48 @@ fn an_error_claude_code_recovered_from_is_forgotten() {
     assert_eq!(failure(reader.end(DONE)), Failure::Connection);
 }
 
+/// Orchard can stop a run right after the tool named its limit, and before it said how it ended.
+#[test]
+fn a_limit_is_known_before_the_tool_says_how_it_ended() {
+    let sample = |name: &str| {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/samples/");
+        fs::read_to_string(folder.to_owned() + name).unwrap()
+    };
+    let limit = |tool: &dyn Adapter, lines: &[&str]| {
+        let mut reader = tool.reader();
+        for line in lines {
+            reader.line(Stream::Out, line.as_bytes());
+        }
+        reader.limit().map(failure)
+    };
+    let claude = Claude::installed("");
+    let all = sample("claude-usage-limit.documentation.jsonl");
+    let all: Vec<_> = all.lines().collect();
+    let resets = Some(Reset::At(1_798_000_000));
+    let reached = Some(Failure::UsageLimit { resets });
+    assert_eq!(limit(&claude, &all[..2]), reached);
+    // The event alone can be about a request that is then paid in another way.
+    assert_eq!(limit(&claude, &all[..1]), None);
+    let goes_on =
+        r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Going on"}]}}"#;
+    assert_eq!(limit(&claude, &[all[0], all[1], goes_on]), None);
+    let pause = r#"{"type":"assistant","error":"rate_limit","message":{"content":[{"type":"text","text":"Slow down"}]}}"#;
+    assert_eq!(limit(&claude, &[pause]), None, "a short pause");
+    // Without a reset time its words can still say so.
+    let by_its_words = limit(&claude, &all[1..2]);
+    assert!(matches!(by_its_words, Some(Failure::UsageLimit { .. })));
+
+    let codex = Codex::installed("");
+    let all = sample("codex-usage-limit.capture.jsonl");
+    let until_error = |line: &&str| !line.contains("turn.failed");
+    let before: Vec<_> = all.lines().take_while(until_error).collect();
+    let resets = Some(Reset::Said("at 11:08 PM".into()));
+    let reached = Some(Failure::UsageLimit { resets });
+    assert_eq!(limit(&codex, &before), reached);
+    let goes_on = r#"{"type":"item.started","item":{"id":"i9","type":"command_execution","command":"ls","status":"in_progress"}}"#;
+    assert_eq!(limit(&codex, &[&before[..], &[goes_on]].concat()), None);
+}
+
 /// A time that nobody can name would come back as an error wherever it is read.
 #[test]
 fn a_limit_of_claude_code_resets_at_a_real_time_or_at_none() {
@@ -942,6 +998,7 @@ fn hook_allows(tool: &str, input: Value) -> bool {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Its hook reads with a program of Apple")]
 #[test]
 fn antigravity_gets_only_the_tools_that_orchard_knows() {
     let nothing = || serde_json::json!({});
@@ -995,6 +1052,7 @@ fn antigravity_gets_only_the_tools_that_orchard_knows() {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Its hook reads with a program of Apple")]
 #[test]
 fn antigravity_writes_nothing_that_it_takes_setup_from_at_any_depth() {
     let write = |tool: &str, key: &str, path: &str| {
@@ -1143,6 +1201,7 @@ fn a_folder_that_a_tool_takes_its_setup_from_is_found_at_any_depth() {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Tools get the words of another sandbox")]
 #[test]
 fn claude_code_may_not_change_or_read_what_steers_it() {
     let dir = tempfile::tempdir().unwrap();
