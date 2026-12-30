@@ -197,6 +197,16 @@ fn the_page_has_the_types_of_the_host() {
     if may_write(env::var("ORCHARD_WRITE_TYPES").ok().as_deref()) {
         fs::write(FILE, &text).unwrap();
     }
+    if fs::read_to_string(FILE).unwrap_or_default() != text {
+        let written = std::process::Command::new(env::current_exe().unwrap())
+            .args(["--exact", "types::page::the_page_has_the_types_of_the_host"])
+            .env("ORCHARD_WRITE_TYPES", "1")
+            .output().unwrap();
+        assert!(written.status.success());
+        let diff = std::process::Command::new("git").args(["diff", "--", FILE]).output().unwrap();
+        assert!(diff.status.success());
+        panic!("The checked-in contract differs from the generator.\n{}\nEnd of contract diff", String::from_utf8(diff.stdout).unwrap());
+    }
     assert!(
         fs::read_to_string(FILE).unwrap_or_default() == text,
         "web/src/api/generated.ts is not what the Host has now. The top of {} says how to write it.",
