@@ -639,7 +639,7 @@ test("a whole try uses the exact clean tree of this head and main, in this order
 
 test("a whole try never starts on a fork, a closed or conflicting change, another base or without write access", async () => {
   for (const other of [{ head: { ...pull.head, repo: { id: 2 } } }, { head: { repo: null } }, { state: "closed" }, { base: { ...pull.base, ref: "next" } }, { mergeable: false }])
-    assert.throws(() => request("12", () => ({ ...pull, ...other })), /open pull|conflicts/);
+    assert.throws(() => request("12", path => path === "pulls/12" ? { ...pull, ...other } : { permission: "write" }), /open pull|conflicts/);
   for (const args of [["--mac"], ["--whole", "-1"], ["--whole", "12", "journeys/a.rs"], ["--whole", "12", "--times", "2"], ["--whole", "12"]]) {
     const { code, asked } = await tries({ pull, permission: "read" }, ...args);
     assert.equal(code, 2);
