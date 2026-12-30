@@ -59,6 +59,7 @@ mod rollouts;
 mod runs;
 mod sending;
 mod show;
+mod steering;
 mod storage;
 mod threads;
 mod tool_logs;

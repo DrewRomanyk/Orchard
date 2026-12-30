@@ -25,10 +25,14 @@ use serde::{Deserialize, Serialize};
 #[cfg(not(target_os = "linux"))]
 use crate::hidden::Traces;
 use crate::{
-    adapter::{Answered, Ending, Exit, Failure, Heard, LineKind, LogLine, Reader, Stream},
+    adapter::{
+        Answered, Became, Ending, Exit, Failure, Heard, LineKind, LogLine, OwnerWords, Reader,
+        Steered, Stream,
+    },
     error::{Result, failed},
     group::{Recorded, Stopped, Table, Tree, has_ended, is_stopped, spawning},
     guard::agent_ended,
+    mouth::Mouth,
     room::{Fits, Room},
     step::short,
     text::plain,
@@ -65,6 +69,10 @@ pub struct Launch {
     pub folder: PathBuf,
     /// A file to read as input. Without one there is no input.
     pub stdin: Option<PathBuf>,
+    /// `stdin` is a named pipe, see `RunFolder::pipe`. The Host writes to it as long as the
+    /// tool works, and its end is the end of the input.
+    #[serde(default)]
+    pub talks: bool,
 }
 
 /// How to run [`crate::guard::main`], such as `orchard guard`. The path of its record is added.
@@ -87,6 +95,8 @@ pub enum Event {
     AsksFor(String),
     /// Orchard's own tools gave the agent this, and its tool printed it.
     Heard(Heard),
+    /// What became of the owner's words that went to the agent at work, see [`Run::steer`].
+    Steered(Steered),
     /// The tool made room in the conversation, so the agent may have lost anything of it.
     Shortened,
     /// Always the last event, and always sent.
@@ -194,6 +204,9 @@ impl Waiting {
         let mut line = serde_json::to_vec(launch)
             .or_else(|_| failed("Every path and argument must be plain text"))?;
         line.push(b'\n');
+        // Before the guard looks for it. Without anybody who writes there the input has ended.
+        let way_in = launch.stdin.as_ref().filter(|_| launch.talks);
+        let mouth = way_in.map(|path| Mouth::open(path)).transpose()?;
         let Some((child, mut stdin)) = self.guard.take() else {
             return failed("The guard has started something already");
         };
@@ -203,6 +216,7 @@ impl Waiting {
         }
         let (events, received) = channel();
         let shared = Arc::new(Shared::default());
+        lock(&shared.state).listens = mouth.is_some();
         let run = Run {
             shared: Arc::clone(&shared),
             recorded: self.recorded.clone(),
@@ -213,6 +227,7 @@ impl Waiting {
             record: self.record.clone(),
             child,
             stdin,
+            mouth,
             log: Log::new(reader, events, launch.folder.clone()),
             shared,
             #[cfg(not(target_os = "linux"))]
@@ -242,11 +257,26 @@ struct Shared {
 struct Progress {
     stop: Option<Duration>,
     ended: Option<Stopped>,
+    /// Whether words still get to the tool.
+    listens: bool,
+    words: Vec<OwnerWords>,
 }
 
 impl Run {
     pub fn recorded(&self) -> &Recorded {
         &self.recorded
+    }
+
+    /// Gives the owner's words to the agent at work. False if this run takes none, or none any more: then
+    /// nothing of them went out. Otherwise [`Event::Steered`] says what became of them. If the run ends
+    /// before that, nobody knows.
+    pub fn steer(&self, words: OwnerWords) -> bool {
+        let mut state = lock(&self.shared.state);
+        let takes = state.listens && state.stop.is_none() && state.ended.is_none();
+        if takes {
+            state.words.push(words);
+        }
+        takes
     }
 
     /// Forces it after `grace`. Only a confirmed stop means that nothing of the group is left.
@@ -284,6 +314,8 @@ struct Watcher {
     /// Held open: the guard takes its end as the end of the Host.
     #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
     stdin: ChildStdin,
+    /// `None` if nothing is said to this tool while it works, or nothing any more.
+    mouth: Option<Mouth>,
     recorded: Recorded,
     record: PathBuf,
     tree: Tree,
@@ -319,6 +351,7 @@ impl Watcher {
             && !overdue(agent)
             && stood_still < STARVED
         {
+            self.talk();
             pump(&mut out, &mut err, &mut self.log);
             self.log.besides(false);
             if looked.elapsed() >= LOOK {
@@ -341,6 +374,8 @@ impl Watcher {
             ended = has_ended(guard).unwrap_or(true);
             asked = lock(&self.shared.state).stop;
         }
+        // Whoever asks from now on hears that nothing goes out any more.
+        self.hears_no_more();
         // Whatever the agent left running goes too, so the next worker has the folder alone.
         let stopped = self.stop(asked.unwrap_or(LEFTOVER_GRACE), &mut out, &mut err);
         // Only now, because until then nobody else can get its number.
@@ -354,6 +389,7 @@ impl Watcher {
         }
         out.finish(&mut self.log);
         err.finish(&mut self.log);
+        self.log.steered();
         self.log.besides(true);
 
         let exit = Exit {
@@ -400,6 +436,37 @@ impl Watcher {
         drop(log);
         // A guard that is not done yet ends later, and only its Host can collect it.
         let _ = child.wait();
+    }
+
+    /// What was not passed on yet surely never gets there.
+    fn hears_no_more(&mut self) {
+        let mut state = lock(&self.shared.state);
+        state.listens = false;
+        for OwnerWords { id, .. } in std::mem::take(&mut state.words) {
+            let why = "The agent ended before they went out".into();
+            let became = Became::Refused(why);
+            self.log.send(Event::Steered(Steered { id, became }));
+        }
+        drop(state);
+        self.mouth = None;
+    }
+
+    /// Says to the tool what its reader wants to say, and the owner's words. Never waits for the tool.
+    fn talk(&mut self) {
+        let Some(mouth) = &mut self.mouth else { return };
+        let mut state = lock(&self.shared.state);
+        for words in std::mem::take(&mut state.words) {
+            self.log.reader.steer(words);
+        }
+        mouth.say(&self.log.reader.says());
+        let is_over = self.log.reader.has_said_all() && mouth.is_done() || mouth.is_broken;
+        if is_over {
+            // Together with the look at the words, so that none is taken that nobody passes on.
+            state.listens = false;
+            self.mouth = None;
+        }
+        drop(state);
+        self.log.steered();
     }
 
     fn stop(&mut self, grace: Duration, out: &mut Pipe, err: &mut Pipe) -> Stopped {
@@ -640,6 +707,14 @@ impl Log {
             self.send(Event::Shortened);
         }
         self.take(lines);
+        self.steered();
+    }
+
+    fn steered(&mut self) {
+        // Taken apart from the lines, because a refusal can come without any.
+        for one in self.reader.steered() {
+            self.send(Event::Steered(one));
+        }
     }
 
     fn besides(&mut self, over: bool) {

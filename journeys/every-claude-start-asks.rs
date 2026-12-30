@@ -240,6 +240,17 @@ struct World {
     project: String,
 }
 
+/// On a Mac a Host that is stopped in the middle of a run leaves the short link to its scratch folder.
+impl Drop for World {
+    fn drop(&mut self) {
+        drop(self.host.take());
+        let runs = fs::read_dir(self.place().data().join("scratch"));
+        for run in runs.into_iter().flatten().flatten() {
+            let _ = orchard_runner::remove_short_way(&run.path());
+        }
+    }
+}
+
 impl World {
     fn new() -> Self {
         let outside = Outside::at(Place::lasting());
@@ -597,14 +608,40 @@ fn a_question_starts_no_lead() {
     }
 }
 
+/// What Claude Code received at one start.
+struct Received {
+    flags: Vec<String>,
+    /// Without the folders that are exactly this start's own.
+    settings: String,
+    /// By which it reaches its scratch folder. On a Mac this is a short link.
+    temporary: String,
+    scratch: String,
+}
+
 /// Each run gets fresh folders and its own connection to Orchard. Compare the settings and
 /// command line as Claude Code receives them, apart from those names and the conversation ID.
-fn claude_rights(world: &World) -> (Vec<String>, Value) {
+/// The names have to be those of exactly this start.
+fn received(world: &World, task: &str, start: u32) -> Received {
     let launch = fs::read_to_string(world.place().path("tools/launch")).unwrap();
     let mut args = launch.split_terminator('\0');
     let folder = args.next().unwrap();
-    let scratch = args.next().unwrap();
-    assert!(!folder.is_empty() && !scratch.is_empty());
+    let temporary = args.next().unwrap();
+    let shown = world.host().task(task);
+    let run = format!("{}-{start}", text(&phase(&shown, BUILD)["id"]));
+    let data = world.place().data();
+    let own = |kind: &str| data.join(kind).join(&run).to_str().unwrap().to_owned();
+    let scratch = own("scratch");
+    assert_eq!(folder, own("work"));
+    let mut reads = vec![json!(folder), json!(scratch)];
+    if cfg!(target_os = "linux") {
+        assert_eq!(temporary, scratch);
+    } else {
+        // Claude Code passes over a longer one.
+        let name = temporary.strip_prefix("/private/tmp/orch-");
+        assert_eq!(name.map(str::len), Some(8), "{temporary}");
+        assert_eq!(fs::read_link(temporary).unwrap(), Path::new(&scratch));
+        reads.push(json!(temporary));
+    }
     let mut settings = None;
     let mut flags = Vec::new();
     while let Some(arg) = args.next() {
@@ -616,22 +653,51 @@ fn claude_rights(world: &World) -> (Vec<String>, Value) {
             "--model" => assert_eq!(args.next(), Some("claude-opus-5-6")),
             "--settings" => {
                 let file = fs::read_to_string(args.next().unwrap()).unwrap();
-                let same = file.replace(folder, "WORK").replace(scratch, "TEMP");
-                settings = Some(serde_json::from_str(&same).unwrap());
+                let mut given: Value = serde_json::from_str(&file).unwrap();
+                let files = &mut given["sandbox"]["filesystem"];
+                assert_eq!(files["allowWrite"].take(), json!([scratch]));
+                let more = files["allowRead"].as_array_mut().unwrap();
+                assert_eq!(more.drain(..reads.len()).collect::<Vec<_>>(), reads);
+                // Two starts that both reach the folders of all runs look the same.
+                for all in [data.as_path(), Path::new(temporary).parent().unwrap()] {
+                    let reaches = |path: &Path| path.starts_with(all) || all.starts_with(path);
+                    assert!(!more.iter().any(|path| reaches(Path::new(text(path)))));
+                }
+                let rest = given.to_string();
+                assert!(!rest.contains("ITS WORK") && !rest.contains("/.."));
+                // A path, and a rule, which has one slash more.
+                let rest = rest.replace(&format!("\"{folder}/"), "\"ITS WORK/");
+                settings = Some(rest.replace(&format!("(/{folder}/"), "(ITS WORK/"));
             }
             _ => flags.push(arg.to_owned()),
         }
     }
-    (flags, settings.unwrap())
+    let settings = settings.unwrap();
+    // Neither this run nor another one is named anywhere else.
+    let all = format!("{settings}{}", flags.concat());
+    for runs in [
+        data.join("work"),
+        data.join("scratch"),
+        "/private/tmp/orch-".into(),
+    ] {
+        assert!(!all.contains(runs.to_str().unwrap()), "{}", runs.display());
+    }
+    Received {
+        flags,
+        settings,
+        temporary: temporary.to_owned(),
+        scratch,
+    }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Only there a link leads to the scratch folder")]
 #[test]
 fn an_answer_gives_claude_the_owners_words_and_no_more_access() {
     let world = World::new();
     let task = world.task("Test the change");
     world.starts(&task, BUILD, CLAUDE);
     world.until_began(&[CLAUDE]);
-    let before = claude_rights(&world);
+    let before = received(&world, &task, 1);
     let brief = world.asks(&task, BUILD, "get_brief", &json!({}));
     let grant = "Grant Bash for this phase";
     let asks = json!({
@@ -655,9 +721,16 @@ fn an_answer_gives_claude_the_owners_words_and_no_more_access() {
     host.tap(&path, &body);
 
     world.until_began(&[CLAUDE, CLAUDE]);
-    let after = claude_rights(&world);
-    assert!(after.0 == before.0, "Claude’s access flags changed");
-    assert!(after.1 == before.1, "Claude’s sandbox settings changed");
+    let after = received(&world, &task, 2);
+    assert!(after.flags == before.flags, "Claude’s access flags changed");
+    let same = after.settings == before.settings;
+    assert!(same, "Claude’s sandbox settings changed");
+    let earlier = fs::canonicalize(&before.temporary).ok();
+    assert_ne!(
+        earlier,
+        Some(after.scratch.into()),
+        "each start has its own"
+    );
     world.asks(&task, BUILD, "get_brief", &json!({}));
     let heard = world.asks(&task, BUILD, "take_messages", &json!({}));
     assert_eq!(heard["messages"][0]["chosen"]["label"], grant, "{heard}");

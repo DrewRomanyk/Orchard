@@ -34,7 +34,7 @@ const DECIDES = [
       "projects|proposals|read|readers|requests|requests_outside|results|reviews|rollouts|sendings|sessions|talk|tasks|threads|who_accepts|wishes|words"].join("|")),
     host("bridge|crowd|door|evidence_file|feed|files|guard|lib|link|main|own_parts|owner|panel|proof|reader|room_tools|run_file|schema|secret|server|tools|turns"),
     host(`orchard/(${["accepts|acting|agents_outside|artifacts|brief|bundles|came_back|downloads|drafts|evidence|fits|follow|found|incoming|interrupts|kinds|kinds_copied|kinds_different|left_by_plugins|limits|lists|may_create|merges|mod|moments|named_entries|newer|optional",
-      "owner|plans|projects|readers|reading|review_text|reviews|rollouts|sending|show|storage|threads|tool_logs|trials|upstream|who_may"].join("|")})`),
+      "owner|plans|projects|readers|reading|review_text|reviews|rollouts|sending|show|steering|storage|threads|tool_logs|trials|upstream|who_may"].join("|")})`),
     /^crates\/runner\/src\/git\//, /^crates\/packs\/src\//, /^extensions\/.+\.(mjs|json)$/,
     // What Orchard reads, sends and merges elsewhere. The panel of a kind stands in a closed frame and only suggests.
     /^kinds\/[^/]+\/(?!(check|stand-in)\.\w+$|example\.json$|panel\.html$|cases\/)/,
@@ -48,7 +48,7 @@ const DECIDES = [
     SCRIPTS],
   ["start", core("beforehand|handoff|lead|lib|limit|phase|point|room|run_for|same_agent|tries|wait"),
     store("artifact_links|beforehand|begin|board|checks|conversations|host|interrupts|leads|limits|optional|pauses|plugins|projects|proposals|read|runs|threads|tries|values|waits|without_plugins|workers"),
-    host("by_use|worker|orchard/(accounts|asks|beforehand|begin|checks|conversations|disk_room|fault|first|interrupts|lead|left_by_plugins|limits|merges|mod|optional|owner|places|previews|programs|repair|runs|threads|trials|worker)"),
+    host("by_use|worker|orchard/(accounts|asks|beforehand|begin|checks|conversations|disk_room|fault|first|interrupts|lead|left_by_plugins|limits|merges|mod|optional|owner|places|previews|programs|repair|runs|steering|threads|trials|worker)"),
     /^crates\/runner\/src\/(?!git\/|(adapter\/)?stand_in\.rs$)/, /^crates\/runner\/src\/git\/command\.rs$/,
     // A release without a profile of its own has no points where it fails on purpose, and those can keep a closed room off.
     /^Cargo\.toml$/],

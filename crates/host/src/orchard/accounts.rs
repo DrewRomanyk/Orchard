@@ -1078,7 +1078,16 @@ impl Tools {
                 until: limit.until.clone(),
                 guessed: limit.guessed,
             }),
-            cannot: cannot(kind, tool.map(|tool| &tool.how)),
+            cannot: if account.plugin.is_some() {
+                // Its kind says who paid. A run waiting for the owner has no tool to tell.
+                let why = "Orchard cannot send words to an agent that a plugin started.";
+                Cannot {
+                    steer: Some(why.into()),
+                    interrupt: Some(why.into()),
+                }
+            } else {
+                cannot(kind, tool.map(|tool| &tool.how))
+            },
             plugin: account.plugin.clone(),
             // Orchard looks for a program and at its own folder only when it starts.
             needs_restart: tool
@@ -1095,16 +1104,15 @@ impl Tools {
     }
 }
 
-/// Every tool is started once with all that it gets, and nothing can be sent to it after that. What
-/// each of them could do instead stands in decision 008.
+/// What holds for each run on such an account. For Codex each run says it itself, see `Run.hears`. What the
+/// others could do stands in decision 008.
 fn cannot(kind: AccountKind, how: Option<&How>) -> Cannot {
     let steer = match kind {
-        AccountKind::Codex => "The way Orchard runs Codex today, it takes no words while it works.",
+        AccountKind::Codex | AccountKind::StandIn => None,
         AccountKind::Claude => {
-            "The way Orchard runs Claude Code today, it takes no words while it works."
+            Some("The way Orchard runs Claude Code today, it takes no words while it works.")
         }
-        AccountKind::Antigravity => "Antigravity takes no words before it has finished.",
-        AccountKind::StandIn => "A stand-in takes no words while it works.",
+        AccountKind::Antigravity => Some("Antigravity takes no words before it has finished."),
     };
     let goes_on = match how {
         Some(How::Installed(adapter)) => adapter.goes_on(),
@@ -1115,7 +1123,7 @@ fn cannot(kind: AccountKind, how: Option<&How>) -> Cannot {
     let interrupt = "Orchard cannot let this tool go on in the same thread yet. You can stop the \
                      agent and then write.";
     Cannot {
-        steer: steer.into(),
+        steer: steer.map(Into::into),
         interrupt: (!goes_on).then(|| interrupt.into()),
     }
 }

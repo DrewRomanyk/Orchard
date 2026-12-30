@@ -381,6 +381,20 @@ test("whoever usually interrupts is asked before their words start an agent, onc
   expect(taps(orchard).map(({ body }) => body)).toEqual([expect.objectContaining({ text: "Leave that and look at the test", working: false })]);
 });
 
+test("whoever usually interrupts is not asked where the tool cannot be interrupted, because their words were to stop nobody", async ({ page, orchard }) => {
+  const one = begun(orchard);
+  for (const account of orchard.mock.world.accounts) account.cannot = CANNOT_GO_ON;
+  await usually(page, "interrupt");
+  await orchard.open("threads/h3");
+  await page.getByRole("textbox", { name: "Write back" }).fill("Look at the test too");
+  await expect(send(page)).toHaveText("Queue");
+  orchard.mock.threads.ends(one, "finished");
+  orchard.mock.changed([], [], [one.id]);
+  await expect(send(page)).toHaveText("Send");
+  await send(page).click();
+  await expect.poll(() => taps(orchard).map(({ body }) => body)).toEqual([expect.objectContaining({ text: "Look at the test too", working: false })]);
+});
+
 test("whoever usually interrupts is asked too if the page was loaded again since and does not know whom they wrote to", async ({ page, orchard }) => {
   const lead = orchard.mock.project("prj-orchard").lead!;
   await usually(page, "interrupt");
@@ -543,6 +557,8 @@ test("a tap at the place where Interrupt now has just come stops no agent", asyn
   await expect(words.getByRole("button")).toHaveText(["Change", "Take back"]);
   await staysGuarded(page);
   const was = (await back.boundingBox())!;
+  // Stop went when the agent ended, and for half a second after that every new button rests. This is about later.
+  await page.waitForFunction((from) => performance.now() - from > 500, await page.evaluate(() => performance.now()));
 
   // Somebody lets the agent go on in another window. Take back makes room for the button that stops it.
   orchard.mock.threads.goesOn(one);

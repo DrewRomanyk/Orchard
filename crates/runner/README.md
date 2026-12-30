@@ -43,6 +43,8 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 
 The `orchard` program has a subcommand for each helper process: `limited`, `guard`, `leash`, `room` and `stand-in`. The [scripts](scripts) for the stand-in cover finish, ask, crash and hang.
 
+**A run that hears** (`Launch::talks`) has a named pipe as its input. The Host opens it before `go` and the guard gives only the reading end to the tool, so if the Host dies, the input ends, and the guard ends the run as always. The Host closes it once the turn is over and nothing is left to say. Then the tool ends by itself.
+
 ## Trying a real tool
 
 Whatever a scripted model can show uses no real one. A real run that only shows that Orchard works with a tool takes **the cheapest model that can do it, a basic task, low effort and as few runs as possible.** It tests Orchard and not the model. A fault of Orchard is repaired and tested with a scripted model before the next real run. The owner decided this for every maker on 2026-12-29.
@@ -122,6 +124,7 @@ An agent carries on without Orchard's tools if the bridge does not start, so a r
 
 Sources: [non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode), [permissions](https://learn.chatgpt.com/docs/permissions), [configuration](https://learn.chatgpt.com/docs/config-file/config-reference).
 
+- **Two ways to run it.** `Adapter::talks` runs `codex app-server`, which hears the owner while it works, and `prepare` runs `codex exec` where the first one would not be as closed ([why](../../docs/decisions/008-runner-contract.md#what-codex-needs-for-it)). `words_to_codex` tries the first one with the real Codex and a played model.
 - `--strict-config` and `--disable` fail on a name that Codex does not know, so an update cannot drop a limit in silence.
 - **On Linux, Node's `execSync` and `execFileSync` throw `EPERM`** in its sandbox although the program ran to its end. `status` is still right. The adapter tells the worker. This can go when [Codex has repaired it](https://github.com/openai/codex/issues/41175): then the test `the_usual_programs_run_in_the_sandbox_of_codex` fails, which runs only by hand.
 

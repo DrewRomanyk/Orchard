@@ -911,7 +911,7 @@ async fn what_an_agent_asked_for_before_the_work_was_accepted_waits_too() -> Res
         assert!(!there.problem.is_empty(), "the page says why");
         assert_eq!(office.due(&task).await?, None, "nobody said yes to it");
         let asks = store.wishes_that_ask("home").await?;
-        assert!(asks.iter().any(|one| one.id == wish.id));
+        assert!(asks.iter().any(|(_, one)| one.id == wish.id));
         // They take the newer words off the page, and those from before hold nothing back in secret.
         done(store.put_wish_away(tap(), &task, &wish.id, None).await?);
         let of = office.due(&task).await?;
@@ -1048,7 +1048,7 @@ async fn is_the_question_again(taps: Taps, is_same: bool, then: Then) -> Result<
     assert_eq!((&there.why, there.state), (why, WishState::Asks));
     assert!(there.is_left && !there.problem.is_empty(), "{there:?}");
     let asks = store.wishes_that_ask("home").await?;
-    assert!(asks.iter().any(|one| one.id == there.id));
+    assert!(asks.iter().any(|(_, one)| one.id == there.id));
     assert_eq!(office.due(&task).await?, None);
     let same = office.wish(&task).await?.expect("the same");
     assert_eq!(same.id, there.id, "it asks once");

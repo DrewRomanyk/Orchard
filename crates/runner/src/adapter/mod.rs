@@ -78,6 +78,13 @@ pub trait Adapter: Send + Sync {
     }
     fn prepare(&self, assignment: &Assignment) -> Result<Launch>;
     fn reader(&self) -> Box<dyn Reader>;
+    /// The same run in the way in which the tool also hears the owner while it works. It has to be as closed
+    /// as with [`Adapter::prepare`], or the answer is no. Takes a second or two, over a minute if the tool
+    /// hangs, and makes no model call.
+    fn talks(&self, _: &Assignment) -> Result<Talks> {
+        let why = "Orchard cannot give words to this tool while it works yet";
+        Ok(Talks::No(why.into()))
+    }
     /// Whether it can go on with a conversation of an earlier run. That is proven for each tool, with
     /// the folder, the sandbox and the token of the new run.
     fn goes_on(&self) -> bool {
@@ -108,6 +115,12 @@ pub trait Adapter: Send + Sync {
     fn inside(&self, _: &Assignment, _: &Path, _: &[String]) -> Result<Option<Launch>> {
         Ok(None)
     }
+}
+
+pub enum Talks {
+    Yes(Launch, Box<dyn Reader>),
+    /// Why, in plain words without a full stop at the end. The usual way still works.
+    No(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -369,6 +382,9 @@ pub enum Failure {
     Refusal,
     /// The connection or the provider failed, after the tool's own retries.
     Connection,
+    /// The tool's own settings changed between Orchard's look and its start, so no agent began. This says
+    /// nothing against the conversation, and the next try looks again.
+    Changed,
     Unknown,
 }
 
@@ -398,6 +414,28 @@ pub struct Heard {
     pub text: String,
 }
 
+/// The owner's, for an agent at work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnerWords {
+    /// Of the message. The tool repeats it.
+    pub id: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Steered {
+    pub id: String,
+    pub became: Became,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Became {
+    /// The tool said that the agent has them.
+    Got,
+    /// It is certain that the agent never gets them, for this reason in plain words.
+    Refused(String),
+}
+
 /// Turns one tool's output into log lines and an ending. Lines arrive without their line break.
 pub trait Reader: Send {
     fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine>;
@@ -425,6 +463,20 @@ pub trait Reader: Send {
             text: step.got.clone()?,
         })
         .filter(|_| went_well && line.kind == LineKind::Orchard)
+    }
+    /// The owner's words for the agent at work. What becomes of them is in [`Reader::steered`].
+    fn steer(&mut self, _: OwnerWords) {}
+    /// What to say to the tool now, for a launch that [`Launch::talks`]. Asked often.
+    fn says(&mut self) -> Vec<u8> {
+        vec![]
+    }
+    /// Whether the tool needs to hear nothing more, so that it can end.
+    fn has_said_all(&self) -> bool {
+        true
+    }
+    /// What became of words since the last time. "Got" only if the tool itself repeated them.
+    fn steered(&mut self) -> Vec<Steered> {
+        vec![]
     }
     /// Whether the last line said that the tool replaced a part of the conversation with a summary.
     fn shortened(&mut self) -> bool {

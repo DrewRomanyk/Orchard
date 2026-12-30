@@ -528,6 +528,34 @@ fn a_lead_and_a_thread_that_a_plugin_left_wait_for_the_owner_too() {
     );
     let now = orchard.get(&thread);
     assert_eq!(now["isEnding"], true, "{now:#}");
+    // A tap from before the upgrade must not silently become a message for another agent.
+    for (path, table, newest) in [
+        (lead, "lead_messages", json!(1)),
+        (
+            format!("{thread}/messages"),
+            "thread_messages",
+            now["newest"].clone(),
+        ),
+    ] {
+        let kept = || {
+            place
+                .number(&format!("SELECT count(*) FROM {table}"))
+                .unwrap()
+        };
+        let before = kept();
+        for how in ["steer", "interrupt"] {
+            let message = json!({
+                "text": "Look at the flag.", "accountId": "of-t3", "generation": 1,
+                "working": true, "newest": newest, (how): true,
+            });
+            let (_, why) = orchard.refused(&path, &message);
+            assert_eq!(
+                why,
+                "Orchard cannot send words to an agent that a plugin started."
+            );
+            assert_eq!(kept(), before);
+        }
+    }
     let write = json!({
         "text": "And then?", "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 1,
         "working": false, "newest": now["newest"],

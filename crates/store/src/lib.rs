@@ -62,7 +62,7 @@ pub use action_rules::{
     Allowed, AskedByRule, ByRule, Draft, NewRule, NotNow, PreparedAction, RuleHere, RulePlace,
     RuleView, RulesFor, ToActFor,
 };
-pub use archives::{ArchivedProject, Archiving, Deleted, OpenPullRequest, SeenArchiving};
+pub use archives::{ArchivedProject, Archiving, Deleted, Deleting, OpenPullRequest, SeenArchiving};
 pub use artifact_actions::{
     ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,
     SentYes, Wanted, WantedAction,

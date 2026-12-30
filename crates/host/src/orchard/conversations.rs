@@ -139,7 +139,7 @@ impl Orchard {
         (talk, ended): (&Talk, &Ended),
         told: &watch::Receiver<Option<Told>>,
     ) -> Reply<Option<Talk>> {
-        // A limit, a sign-in or a connection has nothing to do with the conversation.
+        // A limit, a sign-in, a connection or a change of settings has nothing to do with the conversation.
         let because_of_it = matches!(
             &ended.ending,
             Exit::Failed {
