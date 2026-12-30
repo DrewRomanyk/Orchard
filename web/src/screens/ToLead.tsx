@@ -20,7 +20,7 @@ import { leadPanel } from "./about.ts";
 import { NotListed } from "./AgentLine.tsx";
 import { askingFirst } from "./AskAgain.tsx";
 import { sentAsks } from "./Asks.tsx";
-import { accountsChanged, chosenAccount, notReady, pauseFor, terms, whoGets } from "./facts.ts";
+import { accountsChanged, billChanged, chosenAccount, notReady, pauseFor, terms, whoGets } from "./facts.ts";
 import { aimMeant, guessed, IntentFields, sentAim, wrongAim, type Intent } from "./InitiativeForm.tsx";
 import { theLead, useToLead } from "./LeadRun.tsx";
 import { LeadTool } from "./LeadTalk.tsx";
@@ -302,7 +302,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
     accounts: accounts.map(terms), agent, pause: pause && { pause: pause.pause }, where: { project: project?.id, name: fresh ? name.trim() : undefined, folder: fresh ? folder : undefined, own },
     newest: said?.at(-1)?.n ?? 0, thread: thread && { newest: tapped?.body.thread?.newest ?? thread.newest }, initiative: initiative && { id: initiative.id, name: initiative.name }, aim,
   }, {
-    accounts: (was, now) => (idle ? undefined : accountsChanged(was, now, agent?.accountId ?? "")),
+    accounts: (was, now) => (idle ? billChanged(was.find(({ id }) => id === agent?.accountId), now.find(({ id }) => id === agent?.accountId)) : accountsChanged(was, now, agent?.accountId ?? "")),
     // These the owner chooses themselves, right here. A tap here starts only this Lead.
     agent: () => undefined, pause: () => undefined, newest: () => undefined, aim: () => undefined,
     where: (was, now) => (idle || was.project !== now.project || was.name !== now.name || was.own !== now.own || now.own || was.folder === undefined || now.folder === undefined || was.folder === now.folder ? undefined : "the folder of the new project"),

@@ -9,6 +9,7 @@ test("the page says how to pay by use, and an account that is gone only says tha
   const why = "It was not among your accounts when Orchard started.";
   orchard.mock.world.accounts.push({
     id: "by-use-0123456789ab", name: "Old work", kind: "codex", cannot: CANNOT, available: false, why, budget: "not_set", starts: "ask", pays: "", billed: "by_use", reach: "",
+    runsAs: "Orchard cannot tell who is signed in to Old work, so it runs as whoever that is then.",
   });
   await orchard.open("accounts");
   await page.getByText("Details", { exact: true }).click();
@@ -17,6 +18,7 @@ test("the page says how to pay by use, and an account that is gone only says tha
   const gone = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Old work" }) });
   await expect(gone).toContainText(why);
   await expect(gone).not.toContainText("Who pays");
+  await expect(gone).not.toContainText("it runs as");
   await expect(gone.getByRole("button", { name: "Allow without a limit" })).toHaveCount(0);
   await expect(gone).toContainText("Paid by use");
   await expect(gone.getByText("Access and billing")).toHaveCount(0);
@@ -38,6 +40,11 @@ test("beside each account one word says whose money it is, and the rest is folde
   await row("Codex").getByText("Access and billing", { exact: true }).click();
   for (const words of ["Who pays", "Can reach", "When you tap, or where you approved it beforehand."]) await expect(row("Codex")).toContainText(words);
   await expect(row("Work")).toContainText("Can reachIts own copy of the repository.");
+  // While nobody knows who pays, both stand in front of that yes too.
+  Object.assign(orchard.mock.world.accounts.find(({ id }) => id === "acc-claude")!, { billed: "unknown", budget: "not_set" });
+  orchard.mock.changed();
+  await expect(row("Claude Code")).toContainText(/^Claude Code\s*Payer unknown/);
+  for (const words of ["Would pay", "Can reach"]) await expect(row("Claude Code")).toContainText(words);
   await audit(page);
 });
 

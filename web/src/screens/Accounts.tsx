@@ -132,7 +132,7 @@ function Row({ account, accounts }: { account: Account; accounts: Account[] }) {
   const backs = accounts.filter(({ atLimit }) => atLimit?.holds && atLimit.step === "backup" && atLimit.accountId === account.id
     && atLimit.backups.some(({ accountId, taps }) => accountId === account.id && !taps));
   // Who gets a bill, and where the account leads, stands in front of the yes to it.
-  const bill = [payRow(account), ...reachRow(account)], shows = hasBill(account);
+  const bill = [payRow(account), ...reachRow(account)], shows = hasBill(account) || (account.billed === "unknown" && account.budget === "not_set");
   return (
     <li>
       <div className="flex flex-wrap items-baseline gap-x-2">
@@ -143,10 +143,10 @@ function Row({ account, accounts }: { account: Account; accounts: Account[] }) {
       {!account.available && !account.limit && <p className="note">{!account.asking && "Not available. "}<Inert text={account.why ?? ""} /></p>}
       <Kept account={account} />
       <AskAgain account={account} useful={!account.needsRestart && !takenBack && (account.kept !== undefined || (!account.available && !account.limit))} />
-      <RunsAs account={account} />
       {/* One that is gone has nothing to say, but earlier work still names it. */}
       {account.pays !== "" && (
         <>
+          <RunsAs account={account} />
           <Facts rows={[
             ...(shows ? bill : []),
             ["Budget", budgetWord[account.budget]],

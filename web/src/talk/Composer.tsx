@@ -8,7 +8,7 @@ import { ArrowUp, Close, Square } from "../components/icons.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { AskAgain, askingFirst, Kept, RunsAs } from "../screens/AskAgain.tsx";
 import type { Takes } from "../screens/Asks.tsx";
-import { chosenAccount, notReady, onClaudePlan, whoGets, type Terms } from "../screens/facts.ts";
+import { billChanged, chosenAccount, notReady, onClaudePlan, whoGets, type Terms } from "../screens/facts.ts";
 import { COPYING } from "../screens/Folder.tsx";
 import { Limit } from "../screens/Limit.tsx";
 import { guess, UNNAMED_INITIATIVE } from "../screens/named.ts";
@@ -367,7 +367,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
   // The inbox can be ahead of what is read here, which still says that it is at work: nothing to decide on yet.
   const starts = !atWork;
   const text = written.text.trim();
-  // Until there is something to send, nobody decides about anything, so nothing can change under them.
+  // Until there is something to send, nobody decides about anything, so nothing can change under them but the bill.
   const idle = !text && !draft && (without !== undefined || isGoingOn(run) || thread !== undefined || !(starts && talk.some(isWaiting)));
   const silent = () => undefined;
   const shown = useShown(account ? {
@@ -375,7 +375,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
     about: about && { ...about.of, says: about.says }, mark: markBelow(talk), draft: draft && { number: draft.number },
     initiative: initiative && { id: initiative.id, name: initiative.name }, begins: begins?.aim,
   } : undefined, {
-    payer: (was, now) => (idle ? undefined : payer.changed(was, now, starts)),
+    payer: (was, now) => (idle ? (starts ? billChanged(payer.of(was), payer.of(now)) : undefined) : payer.changed(was, now, starts)),
     // How the last run ended stands in the conversation.
     run: silent, newest: silent,
     // A line across the conversation says it too.

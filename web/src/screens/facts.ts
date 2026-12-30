@@ -128,6 +128,10 @@ export const chosenAccount = ({ id, signedIn }: Terms) => ({ accountId: id, ...(
 export const termsChanged = (was: Terms | undefined, now: Terms | undefined) =>
   (was && now && !was.ready ? !same(withoutAnswer(was), withoutAnswer(now)) : !same(was, now));
 
+/** Who gets another bill now. That has to be read also before anything is written, because the word beside the field says only that there is one. */
+export const billChanged = (was: Terms | undefined, now: Terms | undefined): string | undefined =>
+  (was && now && was.id === now.id && was.pays !== now.pays && now.billed !== "plan" && now.billed !== "nobody" ? `what ${now.name} costs or may do` : undefined);
+
 /** Who gets the owner's words and on what terms, as `Act` wants it, with all that the page says about it. */
 export const whoGets = (account: Terms | undefined, ...more: unknown[]): string => JSON.stringify([account, ...more]);
 

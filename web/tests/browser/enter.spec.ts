@@ -73,7 +73,7 @@ test("Enter after another account began to pay sends nothing until the owner has
  * Presses Enter in the words, or taps or presses a key on the button, in the very moment in which the page first says `says`, faster than anybody can read that. With
  * `words` it writes them first.
  */
-const sendAtOnce = (page: Page, says: string | undefined, { words, button: by }: { words?: string; button?: "tap" | "Enter" | " " | "held" | "before" | "longer" | "menu" } = {}) => page.evaluate(({ says, words, by }) => {
+const sendAtOnce = (page: Page, says: string, { words, button: by }: { words?: string; button?: "tap" | "Enter" | " " | "held" | "before" | "longer" | "menu" } = {}) => page.evaluate(({ says, words, by }) => {
   const press = (kind: string, on: HTMLElement, key: string) => on.dispatchEvent(new KeyboardEvent(kind, { key, bubbles: true, cancelable: true }));
   if (by === "before") {
     const button = [...document.querySelectorAll<HTMLElement>("[data-slot=words] button")].find((one) => one.textContent === "Send")!;
@@ -84,9 +84,7 @@ const sendAtOnce = (page: Page, says: string | undefined, { words, button: by }:
     const fields = [...document.querySelectorAll<HTMLTextAreaElement>("[data-slot=words] textarea")];
     const field = fields.find((one) => one === document.activeElement) ?? fields[0];
     // The panel stands beside the page, and what it is about stands in the page.
-    if (!field) return;
-    if (says === undefined ? !field.closest("[data-slot=words]")!.querySelector("button[data-new]")
-      : ![document.querySelector("main"), field.closest("aside")].some((one) => one?.textContent!.includes(says))) return;
+    if (!field || ![document.querySelector("main"), field.closest("aside")].some((one) => one?.textContent!.includes(says))) return;
     look.disconnect();
     // Only once the news was drawn, or the button would already say something else when the page looks at it.
     requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -119,7 +117,7 @@ const sendAtOnce = (page: Page, says: string | undefined, { words, button: by }:
       }, 30);
     }));
   });
-  look.observe(document.body, says === undefined ? { subtree: true, attributeFilter: ["data-new"] } : { subtree: true, childList: true, characterData: true });
+  look.observe(document.body, { subtree: true, childList: true, characterData: true });
 }, { says, words, by });
 
 /** That it was no other rule that held it back, and that the words stay. */
@@ -197,22 +195,35 @@ test("Enter right after the page could first say who becomes the Lead sends noth
   await heldBack(page, orchard.sent);
 });
 
-test("Enter right after the first Lead began to cost more, while nothing was written yet, sends nothing", async ({ page, orchard }) => {
-  const { mock } = orchard;
-  withoutLead(mock);
-  const codex = mock.world.accounts.find(({ id }) => id === "acc-codex")!;
-  codex.byUse = { mark: "m", number: 1 };
-  codex.billed = "by_use";
-  await orchard.open("projects/prj-pack/new");
-  await takes(page, /^Codex/);
-  await rested(send(page));
-  // The full bill now stands inside the picker. Only Send becomes new beside the field.
-  await sendAtOnce(page, undefined, { words: "Ring by day" });
-  codex.pays = "Costs ten times as much now.";
-  mock.changed();
-  await heldBack(page, orchard.sent);
-  await expect(await picker(page)).toContainText(codex.pays);
-});
+for (const [where, address] of [["the first Lead", "projects/prj-pack/new"], ["the Lead", "projects/prj-pack?panel=lead.prj-pack"], ["a new thread", "threads/new"]] as const)
+  test(`another bill for ${where} has to be read before Enter sends, also if it came while nothing was written yet`, async ({ page, orchard }) => {
+    const { mock } = orchard;
+    const codex = mock.world.accounts.find(({ id }) => id === "acc-codex")!;
+    Object.assign(codex, { byUse: { mark: "m", number: 1 }, billed: "by_use", pays: "Your company, by use." });
+    if (where === "the first Lead") withoutLead(mock);
+    else mock.project("prj-pack").lead!.accountId = codex.id;
+    await orchard.open(address);
+    if (where !== "the Lead") await takes(page, /^Codex/);
+    const field = page.locator("[data-slot=words] textarea"), read = page.getByRole("button", { name: "I read what changed" });
+    // Beside the field stands one word for both, and the whole bill behind it.
+    await expect(page.getByText("Paid by use", { exact: true }).first()).toBeVisible();
+    await expect(read).toHaveCount(0);
+    codex.pays = "Costs ten times as much now.";
+    mock.changed();
+    await expect(read).toBeVisible();
+    await expect(await picker(page)).toContainText(codex.pays);
+    await page.keyboard.press("Escape");
+    await field.fill("Ring by day");
+    await rested(send(page));
+    await field.press("Enter");
+    await expect(page.getByText("Send was off when you pressed Enter, so nothing was sent.")).toBeVisible();
+    await expect(field).toHaveValue("Ring by day");
+    expect(orchard.sent()).toEqual([]);
+    await read.click();
+    await rested(send(page));
+    await field.press("Enter");
+    await expect.poll(() => orchard.sent().length).toBe(1);
+  });
 
 test("Enter right after the page could first say where a new project comes sends nothing", async ({ page, orchard }) => {
   const { mock } = orchard;
