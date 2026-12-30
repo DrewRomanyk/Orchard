@@ -1729,11 +1729,13 @@ impl OwnerDesk for Orchard {
             }
             done => did(done)?,
         };
+        if matches!(done, Did::Now(_)) {
+            self.archive_preview(project);
+        }
         self.end_cut_off(done, "archive recorded", Why::Archived)
             .await?;
         // A check notices it by itself, and starts over when the project is back.
         self.stop_trials(project);
-        self.stop_preview_of(project);
         self.changed();
         self.archived_projects().await
     }
@@ -1876,10 +1878,7 @@ impl OwnerDesk for Orchard {
     }
 
     async fn previews(&self) -> Reply<Vec<Preview>> {
-        let archived = self.store.archived_projects(SPACE).await?;
-        let mut all = self.all_previews();
-        all.retain(|one| archived.iter().all(|gone| gone.id != one.project_id));
-        Ok(all)
+        Ok(self.all_previews())
     }
 
     async fn start_preview(
