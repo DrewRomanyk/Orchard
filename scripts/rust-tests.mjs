@@ -119,7 +119,9 @@ const empty = programs.filter(one => one.tests.length === 0 && which.includes(on
 for (const { name } of empty) console.log(`Not tried: ${name} has no test that runs on this computer by itself.`);
 /** Each test once, by the file of its program, because two crates can have a program of the same name. */
 const all = programs.flatMap(program => program.tests.map(name => ({ program, name, is: `${program.name} ${name}`, key: `${program.source} ${name}` })));
-const mine = flags.part ? share(all, readPart(`rust:${flags.part}`), { keyOf: one => one.key, secondsOf: one => secondsOfRust(one.is) }) : all;
+// Each fills up to four demos with work, which is more than a computer can do for several of these beside the others.
+const isDemo = ({ name }) => /(^|_)demo(_|$)/.test(name);
+const mine = flags.part ? share(all, readPart(`rust:${flags.part}`), { keyOf: one => one.key, alone: isDemo, secondsOf: one => secondsOfRust(one.is) }) : all;
 const tests = mine.flatMap(one => Array.from({ length: times }, () => ({ ...one })));
 const rankOf = ({ program, name }) => flags.only.findIndex((one) => {
   const [source, chosen] = one.split(" ");
@@ -150,8 +152,6 @@ for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     setTimeout(() => signal("SIGKILL"), 2000).unref();
   });
 }
-// Each fills up to four demos with work, which is more than a computer can do for several of these beside the others.
-const isDemo = ({ name }) => /(^|_)demo(_|$)/.test(name);
 const begun = new Set();
 /** Whether there is time for it as often as it has to run. Once it began, it also runs the other times. */
 const hasTime = ({ is, rank }) => end === undefined || rank < flags.always || begun.has(is) || Date.now() + (before[is] ?? UNTIMED.rust) * 1000 * Math.ceil(times / atOnce) <= end;
@@ -240,7 +240,7 @@ if (flags.write) {
   }]));
   // In one order, because Cargo names the programs as it built them, and each of GitHub's Macs builds them itself.
   // Without `isWhole` nobody can say of those that did not fail that they passed.
-  writeFileSync(flags.write, JSON.stringify({ isWhole: !stopped && missing.length === 0, files, ...(flags.part && { share: { all: all.map(one => one.key).sort(), ran: [...new Set(ran.filter(test => !test.isCut).map(test => test.key))], late: late.map(test => test.key), untried: [...new Set(ran.filter(test => test.passed && /Not tried: /.test(test.said)).map(test => test.is))] } }), ...(end !== undefined && { late: late.map(({ program, name, rank }) => ({ source: program.source, name, rank })), untried: untried.map(({ source, name }) => ({ source, name })) }) }));
+  writeFileSync(flags.write, JSON.stringify({ isWhole: !stopped && missing.length === 0, files, ...(flags.part && { share: { all: all.map(one => one.key).sort(), ran: ran.filter(test => !test.isCut).map(test => test.key), late: late.map(test => test.key), untried: [...new Set(ran.filter(test => test.passed && /Not tried: /.test(test.said)).map(test => test.is))] } }), ...(end !== undefined && { late: late.map(({ program, name, rank }) => ({ source: program.source, name, rank })), untried: untried.map(({ source, name }) => ({ source, name })) }) }));
 }
 
 if (!stopped) {

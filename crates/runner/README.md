@@ -156,6 +156,9 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 - It opens parts of `~/.claude` to its commands again, such as skills. On Linux `/tmp/claude` can be read too. Nothing private belongs in either.
 - On Linux its commands see the time in UTC, and an empty `/tmp`.
 - **While a command runs, empty files stand in the worker's folder** on Linux, one for each forbidden name, such as `.bashrc`. Orchard writes them into `.git/info/exclude`, and a save passes over them. If `git add .` fails there after an update, add the new names to `FORBIDDEN`.
+- **A path of more than 44 characters is too long for its temporary folder.** So on a Mac a link of Orchard, `/private/tmp/orch-` and eight characters, leads to the run's own folder. It goes with the run.
+- **`Bash` is both allowed and to be asked about.** The first lets loops and groups run in the sandbox. The second refuses whatever would run outside of it, because nobody is there to answer. On Linux it still refuses a loop that names a path outside of the worker's folder to read there, such as `cat /etc/hosts`. By itself that works.
+- [`tests/claude_commands.rs`](tests/claude_commands.rs) tries all of this with the real program and a scripted model. An exception that an organization manages was not tried.
 - If its commands fail at once in a first run, look at its temporary folder first.
 
 ## Only the gateway
