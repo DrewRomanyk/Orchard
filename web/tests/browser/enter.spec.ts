@@ -294,6 +294,7 @@ const newOpus = (mock: Mock) => { mock.offers.set("acc-claude", [{ name: "opus",
 
 /** What the tool takes if nobody asks it for a model. */
 const usual = (mock: Mock, standsFor: string) => { mock.offers.set("acc-claude", [{ name: "opus", title: "Opus", standsFor, isDefault: true }]); mock.changed(); };
+const twoNames = (mock: Mock, standsFor: string) => { mock.offers.set("acc-claude", ["opus", "opus-fast"].map((name) => ({ name, standsFor }))); mock.changed(); };
 const answers = (mock: Mock, name: string) => { (mock.phase("t-pays-review")[0].run!.models ??= []).push({ name, answered: true }); };
 
 /** Everything else that decides who gets the words, what they read or what that costs, and what the page says about it. */
@@ -348,6 +349,15 @@ const NEWS: Record<string, { at: string; before?: (mock: Mock) => void; ready?: 
   "the model of a new thread became another one": {
     at: "threads/new", before: (mock) => { Object.assign(mock.threads.list()[0]!.run, { accountId: "acc-claude", asks: { model: "opus" } }); },
     ready: (page) => expect(page.locator("[data-slot=words]")).toContainText("Opus 9"), says: "Opus 10", comes: newOpus,
+  },
+  // A tap sends only the short name then, because the long one would be both.
+  "one of two names in a thread stood for another model": {
+    at: "threads/h2", before: (mock) => { mock.thread("h2").run.asks = { model: "opus" }; twoNames(mock, "claude-opus-9"); },
+    ready: (page) => expect(page.locator("[data-slot=words]")).toContainText("Opus 9 (opus)"), says: "Opus 10 (opus)", comes: (mock) => twoNames(mock, "claude-opus-10"),
+  },
+  "one of two names in a new thread stood for another model": {
+    at: "threads/new", before: (mock) => { Object.assign(mock.threads.list()[0]!.run, { accountId: "acc-claude", asks: { model: "opus" } }); twoNames(mock, "claude-opus-9"); },
+    ready: (page) => expect(page.locator("[data-slot=words]")).toContainText("Opus 9 (opus)"), says: "Opus 10 (opus)", comes: (mock) => twoNames(mock, "claude-opus-10"),
   },
   "the thread for a Lead got an answer": { at: "threads/h2/task?project=prj-pack", says: "Twice a day.", comes: (mock) => mock.agentReplies("h2", "Twice a day.") },
   "the thread for a first Lead got an answer": {

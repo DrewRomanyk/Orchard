@@ -139,7 +139,7 @@ export interface Payer {
   of: (was: Payer["facts"]) => Terms | undefined;
   /** Why it cannot be this one now. */
   off?: string | undefined;
-  /** With which model and effort it starts, as the page says it, if that is kept elsewhere and a tap here does not send it. */
+  /** With which model and effort it starts, as the page says it. A tap here can send less than that, or nothing of it. */
   says?: string;
   /** What to send besides, of what the owner read. */
   more?: (was: Payer["facts"]) => Pick<WriteInThread, "asks">;
