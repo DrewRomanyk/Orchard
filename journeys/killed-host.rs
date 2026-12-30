@@ -1727,3 +1727,42 @@ fn what_hides_from_a_dead_host_is_found_by_the_next_one() {
     assert_eq!(alive, (false, true));
     host.stop();
 }
+
+#[test]
+fn deleting_checks_that_delivered_work_is_still_on_a_local_branch() {
+    let place = Place::new();
+    git(
+        place.repo().parent().unwrap(),
+        &["clone", "--no-local", "repo", "fresh"],
+    );
+    place.script(
+        "implement",
+        "write quiet.txt Hush.\ncall finish_phase {\"summary\": \"Quiet\", \"gaps\": []}\nfinish\n",
+    );
+    let host = Orchard::start(&place);
+    let project = host.add_project_with(&place, &json!([]));
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, "Implement");
+    host.until_status(&task, "Implement", "result");
+    host.accept(&task, "Implement", false);
+    let view = host.until(&task, "Implement", |p| {
+        p["delivery"]["state"] == "delivered"
+    });
+    let branch = text(&phase(&view, "Implement")["branch"]);
+    assert_eq!(
+        place.git(&["show", &format!("{branch}:quiet.txt")]),
+        "Hush."
+    );
+    let shown = archive(&host, &project);
+    assert_eq!(shown["onlyHere"], 0);
+    place.git(&["branch", "-m", branch, "renamed"]);
+    let read = || host.get("/api/archived-projects")[0].clone();
+    assert_eq!(read()["onlyHere"], 0);
+
+    fs::remove_dir_all(place.repo()).unwrap();
+    fs::rename(place.path("fresh"), place.repo()).unwrap();
+    let now = read();
+    let stale = delete(&host, &shown).map(|(status, _)| status);
+    assert_eq!((&now["onlyHere"], stale), (&json!(1), Some(409)));
+    assert_eq!(delete(&host, &now), None);
+}
