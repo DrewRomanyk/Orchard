@@ -1036,6 +1036,7 @@ function atGitHub(...args) {
   return { code: status, out: stdout, error: stderr };
 }
 test("GitHub's Macs are asked for exactly the last commit, once, and only for what may run here, also on a Mac", () => {
+  trunk({ ".github/workflows/mac.yml": "name: Mac\n" });
   const head = pull(), titles = () => hub().runs.map(one => one.display_title), clean = hub();
   assert.match(atGitHub("1").out, new RegExp(`^GitHub's Macs play ${head.slice(0, 7)}: https://example\\.test/actions/runs/100\\n.*node scripts/wait\\.mjs run 100$`, "m"));
   assert.deepEqual([titles(), ofMac(head)], [[`The Mac's part of ${head}`], ["pending The Mac's part runs on GitHub's Macs, or waits for one"]]);
@@ -1059,6 +1060,15 @@ test("GitHub's Macs are asked for exactly the last commit, once, and only for wh
   assert.match(run("mac", "1", "--somewhere").error, /^After the number, .* only --at-github can stand\.$/m);
   assert.match(run("mac", "1", "--at-github", "2").error, /^After the number, /m);
   assert.deepEqual([titles(), ofMac(head)], [[], []], "nobody was asked");
+});
+
+test("a commit from before GitHub's Macs could play it starts none and gets no red, until it has trunk, also on a Mac", () => {
+  const before = git("rev-parse", "origin/trunk"), old = pull(), now = trunk({ ".github/workflows/mac.yml": "name: Mac\n" }), said = /^\w{7} is older than \.github\/workflows\/mac\.yml, and five of its tests would fail .* take in trunk first, or it plays on an owner's Mac: /m;
+  for (const what of ["1", before]) assert.match(atGitHub(what).error, said);
+  assert.deepEqual([hub().runs, ofMac(old), ofMac(before)], [[], [], []], "nobody was asked");
+  const joined = merged(old, now);
+  assert.match(atGitHub("1").out, new RegExp(`^GitHub's Macs play ${joined.slice(0, 7)}: `, "m"));
+  assert(readFileSync(join(repo, ".git/FETCH_HEAD"), "utf8").includes(joined), "whoever starts it can lack the commit");
 });
 
 test("a yes of GitHub's Macs counts only if mac.yml of trunk said it of this very commit, and a red one whoever said it, also on a Mac", () => {

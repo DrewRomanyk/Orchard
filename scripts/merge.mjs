@@ -363,6 +363,9 @@ function commitOfTrunk(commit) {
 }
 /** Lets GitHub's Macs play it. They only get the ID of the commit, and mac.yml writes the result there. Whoever starts it needs no Mac and waits for nothing. */
 function atGitHub(commit) {
+  fetch(commit);
+  // The tests that hold there although macOS protects nothing came in together with this file. Without them five fail there each time, and that red would stay.
+  if (!git("ls-tree", "--name-only", commit, FLOW)) refuse(`${short(commit)} is older than ${FLOW}, and five of its tests would fail on GitHub's Macs whatever it changes. Its branch has to take in ${TRUNK} first, or it plays on an owner's Mac: the same command there without --at-github.`);
   const FLOWS = "repos/{owner}/{repo}/actions/workflows/mac.yml", open = JSON.parse(gh("api", `${FLOWS}/runs?event=workflow_dispatch&per_page=100`)).workflow_runs.find(one => one.status !== "completed" && one.display_title === nameOfRun(commit));
   if (open) refuse(`GitHub's Macs already play ${short(commit)}: ${open.html_url}`);
   const { workflow_run_id: id, html_url: url } = JSON.parse(gh("api", `${FLOWS}/dispatches`, "--method", "POST", "-f", `ref=${TRUNK}`, "-F", "return_run_details=true", "-f", `inputs[commit]=${commit}`));
