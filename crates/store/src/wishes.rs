@@ -250,8 +250,8 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
 
 /// Why these files wait for the owner, if something spoke against sending them by a right before. That
 /// stays so for the same files, whoever hands them in and whoever asks for them. But that the task came back is only the
-/// question of the wish `own`, and what is [`LEFT`] is only left while the run whose agent asked still stands. Once another
-/// run handed the same in, nobody asks either any more, and the next look has to.
+/// question of the wish `own`, and what is [`LEFT`] is only left while the run whose agent asked still stands and the owner
+/// did not put it away. Once another run handed the same in, nobody asks either any more, and the next look has to.
 async fn kept_for_owner(
     tx: &mut SqliteConnection,
     space: &str,
@@ -262,13 +262,15 @@ async fn kept_for_owner(
         "SELECT w.problem, w.phase, w.generation FROM create_wishes w JOIN results o
             ON o.space=w.space AND o.phase=w.phase AND o.generation=w.generation
         WHERE w.space=? AND w.task=? AND o.files=? AND w.problem<>''
-            AND (w.id=? OR w.problem NOT IN (SELECT value FROM json_each(?))) ORDER BY w.turn DESC",
+            AND (w.id=? OR w.problem NOT IN (SELECT value FROM json_each(?)))
+            AND (w.problem<>? OR w.state<>'put_away') ORDER BY w.turn DESC",
     )
     .bind(space)
     .bind(task)
     .bind(files)
     .bind(own)
     .bind(json(&CameBack::ALL.map(CameBack::says)))
+    .bind(LEFT)
     .fetch_all(&mut *tx)
     .await?;
     for (problem, phase, generation) in all {
@@ -653,14 +655,17 @@ pub(crate) async fn rests_no_more(
     task: &str,
 ) -> Result<()> {
     let sentences = json(&CameBack::ALL.map(CameBack::says));
-    if let Some((id, true)) = asks_for_rest(tx, space, task).await? {
-        sqlx::query("UPDATE create_wishes SET problem=? WHERE space=? AND id=?")
-            .bind(LEFT)
-            .bind(space)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-    }
+    // Also while the work is open again. The triggers in `schema.sql` do the same.
+    sqlx::query(
+        "UPDATE create_wishes SET problem=? WHERE space=? AND task=? AND state='open' AND by<>'rule'
+            AND problem IN (SELECT value FROM json_each(?))",
+    )
+    .bind(LEFT)
+    .bind(space)
+    .bind(task)
+    .bind(&sentences)
+    .execute(&mut *tx)
+    .await?;
     for sql in [
         // Nobody asked for it but the right, and that does not have to ask now.
         "UPDATE create_wishes SET state='replaced', ended_by='rule',

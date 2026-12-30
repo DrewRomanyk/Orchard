@@ -113,6 +113,15 @@ impl Office {
         self.desk.store.wish("home", task).await
     }
 
+    /// Most agents ask while they work on an earlier step, and what is sent is the result of the last one.
+    async fn is_of_an_earlier_step(&self, task: &str, wish: &WishView) -> Result<()> {
+        let sql = "UPDATE create_wishes SET (phase, generation)=(SELECT r.phase, r.generation FROM results r
+            JOIN phases p ON p.id=r.phase WHERE p.task=? ORDER BY p.position LIMIT 1 OFFSET 1) WHERE id=?";
+        let moved = sqlx::query(sql).bind(task).bind(&wish.id);
+        assert_eq!(moved.execute(&self.desk.raw).await?.rows_affected(), 1);
+        Ok(())
+    }
+
     async fn declines(&self, task: &str, wish: &str) -> Result<()> {
         done(self.desk.store.decline_wish(tap(), task, wish).await?);
         Ok(())
@@ -601,11 +610,7 @@ async fn what_an_agent_asked_for_waits_for_the_owner_after_their_rules_act_again
             desk.drop(&task).await?;
             desk.take_up(&task).await?;
             let wish = office.asks(&office.lead, &task, "It is done.").await?;
-            // Most ask while they work on an earlier step, and what is sent is the result of the last one.
-            let earlier = "UPDATE create_wishes SET (phase, generation)=(SELECT r.phase, r.generation FROM results r
-                JOIN phases p ON p.id=r.phase WHERE p.task=? ORDER BY p.position LIMIT 1 OFFSET 1) WHERE id=?";
-            let earlier = sqlx::query(earlier).bind(&task).bind(&wish.id);
-            assert_eq!(earlier.execute(&desk.raw).await?.rows_affected(), 1);
+            office.is_of_an_earlier_step(&task, &wish).await?;
             let asks = (HOW, CameBack::TakenUp.says());
             let of = office.due(&task).await?.expect("a question");
             let waits = store.wait_for_owner("home", &of, Some(&wish.id), asks, 5);
@@ -631,6 +636,37 @@ async fn what_an_agent_asked_for_waits_for_the_owner_after_their_rules_act_again
             assert_eq!(office.due(&task).await?, None);
         }
     }
+    Ok(())
+}
+
+/// The owner opened the last step again when they let their rules act, so nothing asked in that moment. The wish of the
+/// earlier step still stands, and it waits for their yes once the work is accepted again.
+#[tokio::test]
+async fn what_an_agent_asked_for_waits_also_if_the_work_was_open_at_the_tap() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let task = office.accepted("A").await?;
+    desk.drop(&task).await?;
+    desk.take_up(&task).await?;
+    let wish = office.asks(&office.lead, &task, "It is done.").await?;
+    office.is_of_an_earlier_step(&task, &wish).await?;
+    let asks = (HOW, CameBack::TakenUp.says());
+    let of = office.due(&task).await?.expect("a question");
+    let waits = store.wait_for_owner("home", &of, Some(&wish.id), asks, 5);
+    assert!(waits.await?);
+    desk.take_back(&task).await?;
+    let rest = store.resting_rules("home", RestsAt::Task(&task)).await?;
+    assert_eq!(rest[0].then, [], "nothing would be opened now");
+    desk.lets_rules_act(&task).await?;
+    desk.accept_all(&task).await?;
+    assert_eq!(office.due(&task).await?, None, "nobody said yes to it");
+    let there = office.wish(&task).await?.expect("it stays");
+    assert_eq!((&there.id, there.state), (&wish.id, WishState::Asks));
+
+    // It is out of date, so they take it off the page. Then it holds nothing back any more.
+    done(store.put_wish_away(tap(), &task, &wish.id, None).await?);
+    let of = office.due(&task).await?.expect("the right counts");
+    assert_eq!((of.wish, of.came_back), (None, None));
     Ok(())
 }
 
