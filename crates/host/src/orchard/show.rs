@@ -1890,6 +1890,7 @@ pub fn then(
             task_id: one.task,
             name: name(&one.phase),
             phase_id: one.phase,
+            generation: one.generation,
             account_id: one.account,
             after_limit: after_limit.then_some(true),
             detail,

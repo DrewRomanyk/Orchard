@@ -414,6 +414,8 @@ impl Visitor {
             budget: BudgetChoice::NoLimit,
             was: Budget::NotSet,
             starts: None,
+            goes_on: None,
+            later: Some(true),
         };
         let done = self.orchard.set_budget(&self.owner, account, budget).await;
         done.map(drop)

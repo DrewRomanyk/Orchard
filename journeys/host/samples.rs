@@ -891,6 +891,7 @@ pub fn pausing() -> Pausing {
         title: s("Alarms on the watch"),
         phase_id: s("p-2"),
         name: s("Build"),
+        generation: 3,
         account_id: s("codex"),
         after_limit: detail.map(|_| true),
         detail: detail.map(s),
@@ -916,7 +917,11 @@ pub fn allowing() -> Allowing {
     let Pausing {
         starts, goes_on, ..
     } = pausing();
-    Allowing { starts, goes_on }
+    Allowing {
+        starts,
+        goes_on,
+        later: true,
+    }
 }
 
 pub fn archiving() -> Archiving {
@@ -1950,7 +1955,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "SetBudget",
             json!({"requestId": "1", "budget": "no_limit", "was": "left",
-            "starts": [{"phaseId": "p", "approval": 4}]}),
+            "starts": [{"phaseId": "p", "approval": 4}], "goesOn": [{"phaseId": "p2", "generation": 3}], "later": true}),
         ),
         (
             "SetAtLimit",
