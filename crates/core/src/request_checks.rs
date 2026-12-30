@@ -144,7 +144,7 @@ impl Stands {
     pub fn words(&self) -> Option<String> {
         match self {
             Self::NotThere => None,
-            Self::Waits => Some("The checks of the pull request have not all ended.".into()),
+            Self::Waits => Some("Orchard still waits for the checks of the pull request.".into()),
             Self::Passed => Some("The checks of the pull request passed.".into()),
             Self::NotRun(names) => Some(did_not_run(names)),
             Self::Failed(_) | Self::Asks(_) => self.doubt(),

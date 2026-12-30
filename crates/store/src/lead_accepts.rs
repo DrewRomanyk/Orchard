@@ -10,6 +10,7 @@ use orchard_core::{
     lead::MINUTES,
     needs_person::Action,
     phase::Status,
+    request_checks::Stands,
     review::Word,
     touched::Touched,
 };
@@ -624,7 +625,12 @@ async fn why_owner(
     let all = doubts(&offered.setting.accepts.needs, &seen);
     let of_request = request_checks::of_result(tx, space, found.task(), &found.phase).await?;
     let words = all.iter().map(|doubt| doubt.words());
-    let words: Vec<_> = words.chain(of_request.doubt()).collect();
+    // Orchard gives the Lead no result that still waits, so one began again since. It comes only once.
+    let of_request = match of_request {
+        Stands::Waits => of_request.words(),
+        _ => of_request.doubt(),
+    };
+    let words: Vec<_> = words.chain(of_request).collect();
     Ok((!words.is_empty()).then(|| words.join(" ")))
 }
 

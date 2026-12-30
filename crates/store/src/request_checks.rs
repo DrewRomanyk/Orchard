@@ -22,13 +22,19 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct OfStep {
     pub stands: Stands,
-    /// What those that failed said, by name. `None` until Orchard asked.
+    /// What those that failed said, by name. `None` while Orchard still asks for it.
     why: Option<Vec<(String, String)>>,
+    /// The commit, once it is there.
+    there: Option<String>,
 }
 
 impl OfStep {
     fn only(stands: Stands) -> Self {
-        Self { stands, why: None }
+        Self {
+            stands,
+            why: None,
+            there: None,
+        }
     }
 
     /// Whether something about them can still come. What failed waits for its words.
@@ -128,23 +134,35 @@ pub(crate) async fn read_on(
 }
 
 /// How they stand for the newest result of this step, by what `one` says. A step before the last one that
-/// changes files has nothing to do with them.
+/// changes files has nothing to do with them. A yes that ended waits for nothing any more, and what they
+/// said against the work still counts.
 pub(crate) async fn of_step(
     tx: &mut SqliteConnection,
     space: &str,
     one: &Beforehand,
     phase: &str,
 ) -> Result<OfStep> {
+    let of = now(tx, space, one, phase).await?;
+    Ok(match one.ended {
+        Some(_) if of.stands == Stands::Waits => OfStep::only(Stands::NotThere),
+        _ => of,
+    })
+}
+
+async fn now(
+    tx: &mut SqliteConnection,
+    space: &str,
+    one: &Beforehand,
+    phase: &str,
+) -> Result<OfStep> {
     let nothing = OfStep::only(Stands::NotThere);
-    let Some((change, _)) = one
-        .change
-        .as_ref()
-        .filter(|_| one.request_checks && one.ended.is_none())
-    else {
+    let Some((change, _)) = one.change.as_ref().filter(|_| one.request_checks) else {
         return Ok(nothing);
     };
-    let found: Option<(String, String, i64)> = sqlx::query_as(
-        "SELECT p.task, r.files, coalesce(w.waited,0)
+    type Waited = (String, String, i64, i64, bool, Option<String>, Option<i64>);
+    let found: Option<Waited> = sqlx::query_as(
+        "SELECT p.task, r.files, coalesce(w.waited,0), coalesce(w.at,0),
+            coalesce(w.open,1), w.sent, w.arrived
         FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
         JOIN results r ON r.space=f.space AND r.phase=f.phase AND r.generation=f.generation
         LEFT JOIN request_waits w ON w.space=r.space AND w.result=r.id
@@ -156,8 +174,13 @@ pub(crate) async fn of_step(
     .bind(change)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((task, files, waited)) = found else {
+    let Some((task, files, waited, counted, still, arrived_as, arrived)) = found else {
         return Ok(nothing);
+    };
+    // How long it waited since this commit is there, or since it should go there.
+    let waited_for = |there: Option<&str>| match arrived_as.as_deref() == there {
+        true => waited,
+        false => 0,
     };
     let sent = sending(tx, space, &task).await?;
     let is_there = sent.is_some();
@@ -168,7 +191,7 @@ pub(crate) async fn of_step(
             Some((one, _)) => {
                 let kept = one.needs.is_some()
                     || kept_for_owner(tx, space, &task, &files).await?.is_some();
-                stands_unsent(kept, waited)
+                stands_unsent(kept, waited_for(None))
             }
             // Something of the task is there, and these files will not get there by themselves.
             None if is_there => Stands::Asks(Why::NotSent),
@@ -178,11 +201,18 @@ pub(crate) async fn of_step(
     let SendingState::Opened { .. } = sent.state else {
         let goes_on = matches!(sent.state, SendingState::Sending)
             || sent.allowed.as_ref().is_some_and(|one| one.goes_on);
-        return Ok(OfStep::only(stands_unsent(!goes_on, waited)));
+        return Ok(OfStep::only(stands_unsent(!goes_on, waited_for(None))));
+    };
+    let there = Some(sent.what.commit.clone());
+    let waited = waited_for(there.as_deref());
+    let arrived = arrived.filter(|_| arrived_as == there);
+    let only = |stands| OfStep {
+        there: there.clone(),
+        ..OfStep::only(stands)
     };
     let Some(artifact) = &sent.artifact else {
         // The link follows at once if some kind can read it.
-        return Ok(OfStep::only(match waited >= QUIET {
+        return Ok(only(match waited >= QUIET {
             true => Stands::Asks(Why::CannotTell),
             false => Stands::Waits,
         }));
@@ -195,14 +225,15 @@ pub(crate) async fn of_step(
         Option<String>,
         String,
         i64,
+        i64,
         Option<String>,
     );
-    let (linked, readable, same, later, said, names, quiet, why): Row = sqlx::query_as(
+    let (linked, readable, same, later, said, names, since, quiet, why): Row = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM artifact_links l WHERE l.space=a.space AND l.artifact=a.id
                 AND l.task=?4 AND l.ended IS NULL),
             a.why IS NULL AND a.gone=0 AND a.read_at IS NOT NULL, a.version=?3,
             coalesce(a.read_at>=?5,0), c.said, coalesce(c.names,''),
-            coalesce(c.read_at-c.since,0), c.why
+            coalesce(c.since,0), coalesce(c.read_at-c.since,0), c.why
         FROM artifacts a LEFT JOIN request_checks c ON c.space=a.space AND c.artifact=a.id
             AND c.version=a.version WHERE a.space=?1 AND a.id=?2",
     )
@@ -210,32 +241,38 @@ pub(crate) async fn of_step(
     .bind(artifact)
     .bind(&sent.what.commit)
     .bind(&task)
-    .bind(sent.what.at * 1000 + QUIET)
+    .bind(arrived.map(|at| at + QUIET))
     .fetch_one(&mut *tx)
     .await?;
     // Nobody looks at it for this task any more.
     if !linked {
-        return Ok(OfStep::only(Stands::Asks(Why::CannotTell)));
+        return Ok(only(Stands::Asks(Why::CannotTell)));
     }
-    // A reading from right after the sending can still have what was there before it.
+    // A reading from right after it arrived can still have what was there before it.
     if readable && !same && later {
-        return Ok(OfStep::only(Stands::Asks(Why::NotSent)));
+        return Ok(only(Stands::Asks(Why::NotSent)));
     }
     let said = match said.filter(|_| readable && same) {
         Some(said) => match named(&said, names) {
             Some(said) => said,
-            None => return Ok(OfStep::only(Stands::Asks(Why::CannotTell))),
+            None => return Ok(only(Stands::Asks(Why::CannotTell))),
         },
         None => Said::Unknown,
     };
+    // What began after the wait was over has its own time.
+    let waited = if !still && since > counted { 0 } else { waited };
     let why = match why {
         Some(why) => Some(from_json(&why)?),
-        // It goes back with the names alone.
-        None => (waited >= LONGEST).then(Vec::new),
+        // Without a try nobody asks for the words. Else it goes back with the names alone at last.
+        None => {
+            let nobody_reads = waited >= LONGEST && counted - since >= QUIET;
+            (one.tries == 0 || one.ended.is_some() || nobody_reads).then(Vec::new)
+        }
     };
     Ok(OfStep {
         stands: stands(&said, quiet, waited),
         why,
+        there,
     })
 }
 
@@ -280,6 +317,29 @@ fn stands_unsent(kept: bool, waited: i64) -> Stands {
     }
 }
 
+/// Whether Orchard asked the owner about the newest result of this step because of a check, under this yes.
+/// Then it stays theirs, whatever a check says later.
+pub(crate) async fn is_left(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+    yes: i64,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM phase_facts f JOIN results r ON r.space=f.space
+            AND r.phase=f.phase AND r.generation=f.generation
+        LEFT JOIN request_waits w ON w.space=r.space AND w.result=r.id
+        LEFT JOIN check_looks l ON l.space=r.space AND l.result=r.id
+        WHERE f.space=?1 AND f.phase=?2
+        AND (w.left_by=?3 OR l.beforehand=?3 AND l.owner_because IS NOT NULL))",
+    )
+    .bind(space)
+    .bind(phase)
+    .bind(yes)
+    .fetch_one(tx)
+    .await
+}
+
 /// A result whose wait for the checks of its pull request is over, one way or the other.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WaitOver {
@@ -307,12 +367,18 @@ impl Store {
             String,
             String,
             String,
-            Option<i64>,
+            i64,
+            i64,
+            bool,
+            Option<String>,
             Option<i64>,
             bool,
         );
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT r.id, r.phase, f.task, f.project, w.waited, w.at, coalesce(w.open,0)
+            "SELECT r.id, r.phase, f.task, f.project, coalesce(w.waited,0), coalesce(w.at,0),
+                coalesce(w.open,0), w.sent, w.left_by,
+                NOT EXISTS (SELECT 1 FROM check_states c WHERE c.space=f.space AND c.phase=f.phase
+                    AND c.counts=1 AND c.state IN ('waiting','running','fail'))
             FROM beforehand b JOIN phase_facts f ON f.space=b.space AND f.task=b.task
             JOIN results r ON r.space=f.space AND r.phase=f.phase AND r.generation=f.generation
                 AND r.decision IS NULL AND r.superseded=0
@@ -327,24 +393,38 @@ impl Store {
         .fetch_all(&mut *tx)
         .await?;
         let mut over = vec![];
-        for (result, phase, task, project, waited, at, was_open) in rows {
+        for (result, phase, task, project, waited, at, was_open, sent, left_by, own_fine) in rows {
             let Some(one) = read(&mut tx, space, Some(&task)).await?.remove(&task) else {
                 continue;
             };
-            let open = of_step(&mut tx, space, &one, &phase).await?.is_open();
-            if !open && !was_open {
+            let of = of_step(&mut tx, space, &one, &phase).await?;
+            let open = of.is_open();
+            // As long as a check of the project says no or runs, that one decides whose turn it is.
+            let is_left = own_fine && matches!(of.stands, Stands::Asks(_));
+            let newly_left = is_left && left_by != Some(one.number);
+            if !open && !was_open && !newly_left {
                 continue;
             }
-            let more = at.filter(|_| was_open).map_or(0, |at| now - at);
+            let begins = of.there != sent || open && !was_open;
+            let waited = match begins {
+                true => 0,
+                false if was_open => waited + (now - at).clamp(0, MOST_AT_ONCE),
+                false => waited,
+            };
             sqlx::query(
-                "INSERT INTO request_waits(space,result,waited,at,open) VALUES (?1,?2,?3,?4,?5)
-                ON CONFLICT DO UPDATE SET waited=?3, at=?4, open=?5",
+                "INSERT INTO request_waits(space,result,waited,at,open,sent,arrived,left_by)
+                VALUES (?1,?2,?3,?4,?5,?6,iif(?6 IS NULL,NULL,?4),?7)
+                ON CONFLICT DO UPDATE SET waited=?3, at=?4, open=?5, sent=?6,
+                    arrived=iif(sent IS ?6, arrived, excluded.arrived),
+                    left_by=coalesce(?7, left_by)",
             )
             .bind(space)
             .bind(&result)
-            .bind(waited.unwrap_or(0) + more.clamp(0, MOST_AT_ONCE))
+            .bind(waited)
             .bind(now)
             .bind(open)
+            .bind(&of.there)
+            .bind(is_left.then_some(one.number))
             .execute(&mut *tx)
             .await?;
             if !open {

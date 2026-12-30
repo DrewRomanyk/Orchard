@@ -653,6 +653,9 @@ async fn one_that_failed_goes_back_also_if_nobody_ever_reads_its_words() -> Resu
     trial.waits("its words can still come").await?;
     trial.now += MINUTE;
     trial.counts().await?;
+    trial.waits("it failed just now").await?;
+    trial.now += QUIET;
+    trial.counts().await?;
     let (name, again, _) = trial.starts().await?;
     assert_eq!((&*name, again), ("Implement", true));
     let tries = trial.step(&task, 0).await?.tries.all;
@@ -703,6 +706,100 @@ async fn only_the_time_in_which_orchard_could_look_counts() -> Result<()> {
     Ok(())
 }
 
+/// Nobody knew for a while whether the push arrived. What was read meanwhile is older than it, and the link
+/// to a new one comes a moment later.
+#[tokio::test]
+async fn the_time_counts_from_when_the_commit_is_there() -> Result<()> {
+    let made = "UPDATE sendings SET at=at-1200";
+    for linked in [true, false] {
+        let trial = &mut Trial::open().await?;
+        let task = trial.task(true, true, 0).await?;
+        trial.does("Implement", "one").await?;
+        trial.waited(2 * QUIET).await?;
+        trial.is_sent(&task, "one").await?;
+        sqlx::query(made).execute(&trial.desk.raw).await?;
+        if linked {
+            trial.sees("an older one", PASSED, 0).await?;
+        } else {
+            let gone = "UPDATE sendings SET artifact=NULL";
+            sqlx::query(gone).execute(&trial.desk.raw).await?;
+        }
+        trial.waits("it is there since now").await?;
+        trial.counts().await?;
+        trial.waits("and nobody looked since").await?;
+        if linked {
+            trial.sees("sent one", PASSED, MINUTE).await?;
+            trial.sees("sent one", PASSED, SETTLES).await?;
+            assert_eq!(trial.looks(&task, 0).await?, None);
+        }
+    }
+    Ok(())
+}
+
+/// Without a try nobody asks what it said, so there is nothing to wait for. One that runs again after
+/// that begins its own time.
+#[tokio::test]
+async fn one_that_failed_without_a_try_ends_the_wait() -> Result<()> {
+    let (mut trial, _) = sent(0).await?;
+    trial.sees("sent one", RUNNING, MINUTE).await?;
+    trial.waited(LONGEST - MINUTE).await?;
+    trial.sees("sent one", FAILED, MINUTE).await?;
+    assert_eq!(trial.counts().await?, 1, "the owner has it now");
+    trial.sees("sent one", RUNNING, MINUTE).await?;
+    trial.counts().await?;
+    trial.now += MINUTE;
+    trial.counts().await?;
+    trial.waits("it runs for two minutes").await
+}
+
+/// The owner has it, for whatever reason, and nobody takes it from them.
+#[tokio::test]
+async fn what_was_left_to_the_owner_does_not_go_back_by_itself() -> Result<()> {
+    // They read it on the page, and the checks did not look yet.
+    let (mut trial, _) = sent(3).await?;
+    trial.sees("sent one", RUNNING, MINUTE).await?;
+    trial.waited(LONGEST).await?;
+    assert_eq!(trial.counts().await?, 1);
+    let why = Some("no");
+    (trial.sees_with("sent one", FAILED, MINUTE, why, &kind())).await?;
+    trial.nothing_starts().await?;
+
+    // The checks passed, and it changes what agents follow.
+    let (mut trial, task) = sent(3).await?;
+    trial.sees("sent one", PASSED, MINUTE).await?;
+    trial.sees("sent one", PASSED, SETTLES).await?;
+    let one = trial.store().results_for_checks("home").await?.remove(0);
+    let touched = Touched {
+        steering: vec!["AGENTS.md".into()],
+        ..Touched::default()
+    };
+    let accepts = (trial.store()).accept_by_checks("home", &one, Some(&touched));
+    assert!(!accepts.await?);
+    trial.sees("sent one", RUNNING, MINUTE).await?;
+    let step = trial.step(&task, 0).await?;
+    assert_eq!(step.tries.next, orchard_core::tries::Next::Nothing);
+    (trial.sees_with("sent one", FAILED, MINUTE, why, &kind())).await?;
+    trial.nothing_starts().await?;
+
+    // As long as a check of the project says no, nobody was asked, and it goes back.
+    let trial = Trial::open().await?;
+    let task = trial.task(true, true, 3).await?;
+    let at = NeedsAt::Project(&trial.desk.project);
+    let keeps = trial.store().always_needs_person(tap(), at, Action::Push);
+    done(keeps.await?);
+    let (_, _, handed) = trial.starts().await?;
+    trial.hands_in(&handed, "one", None).await?;
+    trial.counts().await?;
+    trial.check(CheckState::Fail).await?;
+    trial.counts().await?;
+    let step = trial.step(&task, 0).await?;
+    assert!(matches!(
+        step.tries.next,
+        orchard_core::tries::Next::Again(_)
+    ));
+    Ok(())
+}
+
 /// Nobody waits for a dropped task, and nobody looks at its pull request.
 #[tokio::test]
 async fn a_dropped_task_counts_no_time() -> Result<()> {
@@ -724,7 +821,16 @@ async fn a_dropped_task_counts_no_time() -> Result<()> {
 #[tokio::test]
 async fn the_lead_accepts_nothing_past_them() -> Result<()> {
     let failed = "Checks of the pull request failed: unit.";
-    for (first, then) in [(FAILED, FAILED), (PASSED, FAILED), (NOT_RUN, NOT_RUN)] {
+    let waits = "Orchard still waits for the checks of the pull request.";
+    for (first, then, ended, because) in [
+        (FAILED, FAILED, false, failed),
+        (PASSED, FAILED, false, failed),
+        (PASSED, RUNNING, false, waits),
+        (NOT_RUN, NOT_RUN, false, ""),
+        // A yes that ended waits for nothing, and a no stays one.
+        (NOT_RUN, FAILED, true, failed),
+        (NOT_RUN, NOT_RUN, true, ""),
+    ] {
         let mut trial = Trial::open().await?;
         trial.lead_accepts().await?;
         let task = trial.task(true, true, 0).await?;
@@ -750,6 +856,11 @@ async fn the_lead_accepts_nothing_past_them() -> Result<()> {
         trial.is_sent(&task, "one").await?;
         trial.sees("sent one", RUNNING, 0).await?;
         assert_eq!(new(&trial).await?, [], "one still runs");
+        if ended {
+            let ends = "UPDATE beforehand SET ended='account'";
+            sqlx::query(ends).execute(&trial.desk.raw).await?;
+            assert_eq!(new(&trial).await?.len(), 1, "nothing counts how long");
+        }
         trial.sees("sent one", first, MINUTE).await?;
         trial.sees("sent one", first, QUIET).await?;
         let one = new(&trial).await?.remove(0);
@@ -771,12 +882,12 @@ async fn the_lead_accepts_nothing_past_them() -> Result<()> {
             panic!("no Lead")
         };
         trial.store().lease(&lead.worker, policy).await?;
-        // One can run again and fail while the Lead reads.
+        // One can run again while the Lead reads, and fail.
         trial.sees("sent one", then, MINUTE).await?;
         let yes = (trial.store()).accept_as_lead(&lead.worker, &one.result, "Good.", policy);
         let answer = yes.await?;
-        if then == FAILED {
-            assert_eq!(answer, LeadAnswer::OwnerHasIt(failed.into()));
+        if !because.is_empty() {
+            assert_eq!(answer, LeadAnswer::OwnerHasIt(because.into()));
         } else {
             assert_eq!(answer, LeadAnswer::Done);
             let decided = trial.step(&task, 0).await?.result.unwrap().decision;
@@ -790,6 +901,7 @@ async fn the_lead_accepts_nothing_past_them() -> Result<()> {
 async fn a_commit_that_is_not_there_asks_the_owner() -> Result<()> {
     // Somebody put another one on top.
     let (mut trial, task) = sent(0).await?;
+    trial.counts().await?;
     trial.sees("somebody else's", PASSED, MINUTE).await?;
     trial.waits("the look can be older than the push").await?;
     trial.sees("somebody else's", PASSED, QUIET).await?;

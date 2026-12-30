@@ -205,14 +205,22 @@ async fn next_of(
         changed |= unsaved || files.is_some_and(|files| files != from);
     }
     let before = rows.iter().map(no).collect::<Result<Vec<_>>>()?;
-    Ok(next(Standing {
+    let next = next(Standing {
         allowed: one.tries,
         used: one.used,
         ended: &ended,
         last_to_change: row.try_get("last_to_change")?,
         before: &before,
         changed,
-    }))
+    });
+    // What Orchard left to the owner stays theirs, also if a check runs again and fails.
+    if matches!(next, Next::Again(_) | Next::Later)
+        && matches!(ended, Ended::Result(_))
+        && request_checks::is_left(tx, space, phase, one.number).await?
+    {
+        return Ok(Next::Nothing);
+    }
+    Ok(next)
 }
 
 async fn checks(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<Vec<Check>> {

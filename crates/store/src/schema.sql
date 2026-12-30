@@ -620,15 +620,23 @@ CREATE TABLE IF NOT EXISTS request_checks (
 ) STRICT;
 
 -- For how many milliseconds a result waited for the checks of its pull request while Orchard ran, up to
--- `at`. `open` is 0 once nothing about them can come any more. See `request_checks`.
+-- `at`. `open` is 0 once nothing about them can come any more, and the time begins anew if something can
+-- again. `sent` is the commit that Orchard found there at `arrived`, and the time counts from then. A
+-- reading from before that says nothing about it. `left_by` is the yes under which the owner was asked
+-- because of them, so the work does not go back by itself any more. See `request_checks`.
 CREATE TABLE IF NOT EXISTS request_waits (
     space TEXT NOT NULL,
     result TEXT NOT NULL,
     waited INTEGER NOT NULL,
     at INTEGER NOT NULL,
     open INTEGER NOT NULL CHECK (open IN (0, 1)),
+    sent TEXT,
+    arrived INTEGER,
+    left_by INTEGER,
     PRIMARY KEY (space, result),
-    FOREIGN KEY (space, result) REFERENCES results (space, id)
+    FOREIGN KEY (space, result) REFERENCES results (space, id),
+    FOREIGN KEY (left_by) REFERENCES beforehand (number),
+    CHECK ((sent IS NULL) = (arrived IS NULL))
 ) STRICT;
 
 -- Every entry that was ever read. `here` is 0 once its source does not have it any more.
