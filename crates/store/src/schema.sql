@@ -632,6 +632,8 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     runs TEXT,
     -- What its program was told besides the input.
     settings TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(settings)),
+    -- The words of the rule that would have done it, if it only asks because the task came back.
+    rests TEXT,
     -- The project of its task was deleted, and another one still has the artifact.
     task_gone INTEGER NOT NULL DEFAULT 0 CHECK (task_gone IN (0, 1)),
     PRIMARY KEY (space, id),
@@ -854,6 +856,110 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_action_rule ON action_rules
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_create_rule ON action_rules (space, project)
     WHERE ended_at IS NULL AND binds IS NOT NULL;
+
+-- What a rule only asks, because the task came back, rests on that rule, on its kind as the owner agreed to it and on
+-- what is different there for the owner. The same step that changes one of them takes the question back, so nobody
+-- says yes to words that count no more. The next look asks anew, with those that count then.
+-- A rule for another task or artifact changes nothing here, and neither does one that a narrower one comes before.
+CREATE TRIGGER IF NOT EXISTS asked_by_other_rule AFTER INSERT ON action_rules BEGIN
+    UPDATE artifact_actions SET rests = iif(by = 'rule', rests, ''), state = iif(by = 'rule', 'outdated', state),
+        why = iif(by = 'rule', 'Your rule is a different one now.', why),
+        ended_at = iif(by = 'rule', CAST(unixepoch('subsec') * 1000 AS INTEGER), ended_at)
+    WHERE space = new.space AND state = 'asks' AND rests IS NOT NULL AND action = new.action
+        AND (new.task IS NULL OR new.task = task) AND (new.artifact IS NULL OR new.artifact = artifact)
+        AND task IN (SELECT id FROM tasks WHERE space = new.space AND project = new.project)
+        AND artifact IN (SELECT id FROM artifacts WHERE space = new.space AND kind = new.kind)
+        AND NOT EXISTS (SELECT 1 FROM action_rules r WHERE r.space = new.space AND r.project = new.project
+            AND r.kind = new.kind AND r.action = new.action AND r.ended_at IS NULL AND r.binds IS NULL
+            AND (r.task IS NULL OR r.task = artifact_actions.task)
+            AND (r.artifact IS NULL OR r.artifact = artifact_actions.artifact)
+            AND (r.artifact IS NULL, r.task IS NULL) < (new.artifact IS NULL, new.task IS NULL));
+END;
+
+CREATE TRIGGER IF NOT EXISTS asked_by_ended_rule AFTER UPDATE OF ended_at ON action_rules
+WHEN new.ended_at IS NOT NULL AND old.ended_at IS NULL BEGIN
+    UPDATE artifact_actions SET rests = iif(by = 'rule', rests, ''), state = iif(by = 'rule', 'outdated', state),
+        why = iif(by = 'rule', 'Your rule is a different one now.', why),
+        ended_at = iif(by = 'rule', CAST(unixepoch('subsec') * 1000 AS INTEGER), ended_at)
+    WHERE space = new.space AND state = 'asks' AND rests IS NOT NULL AND action = new.action
+        AND (new.task IS NULL OR new.task = task) AND (new.artifact IS NULL OR new.artifact = artifact)
+        AND task IN (SELECT id FROM tasks WHERE space = new.space AND project = new.project)
+        AND artifact IN (SELECT id FROM artifacts WHERE space = new.space AND kind = new.kind)
+        AND NOT EXISTS (SELECT 1 FROM action_rules r WHERE r.space = new.space AND r.project = new.project
+            AND r.kind = new.kind AND r.action = new.action AND r.ended_at IS NULL AND r.binds IS NULL
+            AND (r.task IS NULL OR r.task = artifact_actions.task)
+            AND (r.artifact IS NULL OR r.artifact = artifact_actions.artifact)
+            AND (r.artifact IS NULL, r.task IS NULL) < (new.artifact IS NULL, new.task IS NULL));
+END;
+
+-- The same for the right to open something. The two sentences are those of `CameBack::says`.
+CREATE TRIGGER IF NOT EXISTS asked_by_ended_right AFTER UPDATE OF ended_at ON action_rules
+WHEN new.ended_at IS NOT NULL AND old.ended_at IS NULL AND new.binds IS NOT NULL BEGIN
+    UPDATE create_wishes SET problem = iif(by <> 'rule' AND state = 'open',
+            'An agent asked for this while your rules rested, so it waits for you.', ''),
+        ended_by = iif(by = 'rule' AND state = 'open', 'rule', ended_by),
+        ended_at = iif(by = 'rule' AND state = 'open', CAST(unixepoch('subsec') * 1000 AS INTEGER), ended_at),
+        state = iif(by = 'rule' AND state = 'open', 'replaced', state)
+    WHERE space = new.space AND task IN (SELECT id FROM tasks WHERE space = new.space AND project = new.project)
+        AND problem IN ('You took this task up again, so your rules ask you first.',
+            'You opened the initiative of this task again, so your rules ask you first.');
+END;
+
+CREATE TRIGGER IF NOT EXISTS asked_before_other_yes AFTER UPDATE OF ended_at ON kind_yes
+WHEN new.ended_at IS NOT NULL AND old.ended_at IS NULL BEGIN
+    UPDATE artifact_actions SET rests = iif(by = 'rule', rests, ''), state = iif(by = 'rule', 'outdated', state),
+        why = iif(by = 'rule', 'What its kind does was decided anew.', why),
+        ended_at = iif(by = 'rule', CAST(unixepoch('subsec') * 1000 AS INTEGER), ended_at)
+    WHERE space = new.space AND state = 'asks' AND rests IS NOT NULL
+        AND artifact IN (SELECT id FROM artifacts WHERE space = new.space AND kind = new.kind);
+    UPDATE create_wishes SET problem = iif(by <> 'rule' AND state = 'open',
+            'An agent asked for this while your rules rested, so it waits for you.', ''),
+        ended_by = iif(by = 'rule' AND state = 'open', 'rule', ended_by),
+        ended_at = iif(by = 'rule' AND state = 'open', CAST(unixepoch('subsec') * 1000 AS INTEGER), ended_at),
+        state = iif(by = 'rule' AND state = 'open', 'replaced', state)
+    WHERE space = new.space AND task IN (SELECT t.id FROM tasks t JOIN action_rules r ON r.space = t.space
+            AND r.project = t.project WHERE t.space = new.space AND r.kind = new.kind AND r.binds IS NOT NULL
+            AND r.ended_at IS NULL)
+        AND problem IN ('You took this task up again, so your rules ask you first.',
+            'You opened the initiative of this task again, so your rules ask you first.');
+END;
+
+CREATE TRIGGER IF NOT EXISTS asked_before_override AFTER INSERT ON kind_overrides BEGIN
+    UPDATE artifact_actions SET rests = iif(by = 'rule', rests, ''), state = iif(by = 'rule', 'outdated', state),
+        why = iif(by = 'rule', 'What its kind does was decided anew.', why),
+        ended_at = iif(by = 'rule', CAST(unixepoch('subsec') * 1000 AS INTEGER), ended_at)
+    WHERE space = new.space AND state = 'asks' AND rests IS NOT NULL
+        AND artifact IN (SELECT id FROM artifacts WHERE space = new.space AND kind = new.kind);
+    UPDATE create_wishes SET problem = iif(by <> 'rule' AND state = 'open',
+            'An agent asked for this while your rules rested, so it waits for you.', ''),
+        ended_by = iif(by = 'rule' AND state = 'open', 'rule', ended_by),
+        ended_at = iif(by = 'rule' AND state = 'open', CAST(unixepoch('subsec') * 1000 AS INTEGER), ended_at),
+        state = iif(by = 'rule' AND state = 'open', 'replaced', state)
+    WHERE space = new.space AND task IN (SELECT t.id FROM tasks t JOIN action_rules r ON r.space = t.space
+            AND r.project = t.project WHERE t.space = new.space AND r.kind = new.kind AND r.binds IS NOT NULL
+            AND r.ended_at IS NULL)
+        AND problem IN ('You took this task up again, so your rules ask you first.',
+            'You opened the initiative of this task again, so your rules ask you first.');
+END;
+
+CREATE TRIGGER IF NOT EXISTS asked_before_ended_override AFTER UPDATE OF ended_at ON kind_overrides
+WHEN new.ended_at IS NOT NULL AND old.ended_at IS NULL BEGIN
+    UPDATE artifact_actions SET rests = iif(by = 'rule', rests, ''), state = iif(by = 'rule', 'outdated', state),
+        why = iif(by = 'rule', 'What its kind does was decided anew.', why),
+        ended_at = iif(by = 'rule', CAST(unixepoch('subsec') * 1000 AS INTEGER), ended_at)
+    WHERE space = new.space AND state = 'asks' AND rests IS NOT NULL
+        AND artifact IN (SELECT id FROM artifacts WHERE space = new.space AND kind = new.kind);
+    UPDATE create_wishes SET problem = iif(by <> 'rule' AND state = 'open',
+            'An agent asked for this while your rules rested, so it waits for you.', ''),
+        ended_by = iif(by = 'rule' AND state = 'open', 'rule', ended_by),
+        ended_at = iif(by = 'rule' AND state = 'open', CAST(unixepoch('subsec') * 1000 AS INTEGER), ended_at),
+        state = iif(by = 'rule' AND state = 'open', 'replaced', state)
+    WHERE space = new.space AND task IN (SELECT t.id FROM tasks t JOIN action_rules r ON r.space = t.space
+            AND r.project = t.project WHERE t.space = new.space AND r.kind = new.kind AND r.binds IS NOT NULL
+            AND r.ended_at IS NULL)
+        AND problem IN ('You took this task up again, so your rules ask you first.',
+            'You opened the initiative of this task again, so your rules ask you first.');
+END;
 
 -- What the last action rested on that happened by itself, or that the owner did where a rule could do
 -- it by itself, so that another version alone never repeats it. `last` is that action. It is `settled`
@@ -2391,6 +2497,47 @@ CREATE TABLE IF NOT EXISTS drops (
 
 CREATE UNIQUE INDEX IF NOT EXISTS dropped_once ON drops (space, task) WHERE taken_up IS NULL;
 
+-- The owner took this task up again at `at`, on the one clock, or opened its complete `initiative` again.
+-- Until they let their rules act for it once more, which takes the row away, a rule only asks them. If it came back more
+-- than once until then, `began` is the first time.
+CREATE TABLE IF NOT EXISTS resting_rules (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    began INTEGER NOT NULL,
+    initiative TEXT,
+    PRIMARY KEY (space, task),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    FOREIGN KEY (space, initiative) REFERENCES initiatives (space, id)
+) STRICT;
+
+-- What rules did not ask about when the owner let them act for the task again, so nobody saw it. Such a rule still asks
+-- while the artifact is the `same` as then for every look, or if it was `unread` then. A rule with a higher number than
+-- `rules` came later. What an override allows everywhere has no number, so it counts as from before. `seen` lists the
+-- actions that the owner did see, and `asked` those that a rule asked about since and that wait for the next such tap.
+-- With an empty `artifact` it is about opening something for `result`, also as the action, and `sending` is one that no
+-- rule tries once more, and `opened` one that may have opened something by then which was not linked. Once it is, that
+-- artifact gets a row of its own.
+CREATE TABLE IF NOT EXISTS still_resting (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    initiative TEXT,
+    stands TEXT NOT NULL DEFAULT 'same' CHECK (stands IN ('same', 'unread', 'other')),
+    result TEXT,
+    sending TEXT,
+    opened TEXT,
+    rules INTEGER NOT NULL DEFAULT 0,
+    seen TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(seen)),
+    asked TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(asked)),
+    PRIMARY KEY (space, task, artifact),
+    CHECK ((artifact = '') = (result IS NOT NULL)),
+    CHECK (artifact = '' OR sending IS NULL AND opened IS NULL),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    FOREIGN KEY (space, initiative) REFERENCES initiatives (space, id)
+) STRICT;
+
 CREATE TRIGGER IF NOT EXISTS drafts_of_dropped_task AFTER INSERT ON drops BEGIN
     UPDATE artifact_actions SET state = 'outdated', why = 'Its task was dropped.'
     WHERE space = new.space AND task = new.task AND state = 'asks';
@@ -2896,6 +3043,18 @@ END;
 CREATE TRIGGER IF NOT EXISTS drops_update AFTER UPDATE ON drops BEGIN
     INSERT INTO changes (space, project) SELECT space, project FROM tasks
         WHERE space = new.space AND id = new.task;
+END;
+
+CREATE TRIGGER IF NOT EXISTS resting_rules_insert AFTER INSERT ON resting_rules BEGIN
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS resting_rules_update AFTER UPDATE ON resting_rules BEGIN
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS resting_rules_delete AFTER DELETE ON resting_rules BEGIN
+    INSERT INTO changes (space, task) VALUES (old.space, old.task);
 END;
 
 CREATE TRIGGER IF NOT EXISTS members_insert AFTER INSERT ON members BEGIN

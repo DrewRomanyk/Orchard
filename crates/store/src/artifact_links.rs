@@ -1140,9 +1140,9 @@ async fn came_since(
     Ok(())
 }
 
-/// The owner put this work aside and takes it up again, which starts nothing. So no agent of the task goes on by
-/// itself for what it waited for, whether that came or not. The news stays for whoever comes next, also what
-/// nobody got while the phase was left out. With `only` it is about that phase of the task.
+/// The owner puts this work aside and takes it up again, or goes back to earlier work. That starts nothing, so no
+/// agent of the task goes on by itself for what it waited for, whether that came or not. The news stays for whoever
+/// comes next, also what nobody got while the phase was left out. With `only` it is about that phase of the task.
 pub(crate) async fn ends_waits(
     tx: &mut SqliteConnection,
     space: &str,

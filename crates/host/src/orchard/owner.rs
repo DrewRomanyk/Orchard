@@ -16,7 +16,7 @@ use orchard_runner::{Becomes, Commit, is_a_model};
 use orchard_store::{
     self as store, Accept, Allows, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
     LeadSetting, LeadShown, NewPhase, Order, OwnWords, PauseShown, Plan, ProjectView, Ranks,
-    Receiver, Refusal as No, RolloutsOf, Running, Says, SeenArchiving, Settings, Shown,
+    Receiver, Refusal as No, RestsAt, RolloutsOf, Running, Says, SeenArchiving, Settings, Shown,
     StartsByItself, StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView, Undoes, Word,
 };
 
@@ -568,6 +568,7 @@ impl Orchard {
         }
         shown.wish = self.wish_on_page(&view, &project).await?;
         shown.said_no = self.no_on_page(&view.summary.id, &project.id).await?;
+        shown.rules_rest = self.rules_rest(RestsAt::Task(task)).await?.pop();
         let shown = self.with_rollouts(shown).await?;
         self.with_artifacts(shown).await
     }
@@ -1177,7 +1178,10 @@ impl OwnerDesk for Orchard {
         let found = self.store.initiative(SPACE, initiative).await?;
         let found = found.ok_or_else(|| nothing_here("initiative"))?;
         self.project_view(&found.project).await?;
-        Ok(show::initiative(&found))
+        Ok(Initiative {
+            rules_rest: self.rules_rest(RestsAt::Initiative(initiative)).await?,
+            ..show::initiative(&found)
+        })
     }
 
     async fn news(&self, part: LogPart) -> Reply<Vec<NewsLine>> {
@@ -1706,6 +1710,8 @@ impl OwnerDesk for Orchard {
         for artifact in self.store.stopped_actions(SPACE, project).await? {
             self.rules_soon(&artifact);
         }
+        // Nothing was asked in the pause.
+        self.asks_anew_soon().await?;
         self.full_project(project).await
     }
 
@@ -2675,6 +2681,9 @@ impl OwnerDesk for Orchard {
         let done = (self.store).reopen(tap, &reopen.result_id, undoes, &reopen.note);
         did(done.await?)?;
         self.changed();
+        if let Some(opened) = &reopen.opens {
+            self.rules_ask_soon(RestsAt::Initiative(&opened.id)).await?;
+        }
         self.full_task(&task).await
     }
 
@@ -3205,6 +3214,17 @@ impl OwnerDesk for Orchard {
         let tap = tap(owner, &open.request_id);
         did(self.store.open_initiative(tap, id, open.version).await?)?;
         self.changed();
+        self.rules_ask_soon(RestsAt::Initiative(id)).await?;
+        self.initiative(id).await
+    }
+
+    async fn let_rules_act_for_all(
+        &self,
+        owner: &str,
+        id: &str,
+        rests: LetRulesAct,
+    ) -> Reply<Initiative> {
+        self.let_act(owner, RestsAt::Initiative(id), rests).await?;
         self.initiative(id).await
     }
 
@@ -3377,6 +3397,15 @@ impl OwnerDesk for Orchard {
         did(self.store.take_up(tap, task, shown).await?)?;
         self.changed();
         self.check(&self.task_view(task).await?.summary.project);
+        self.rules_ask_soon(RestsAt::Task(task)).await?;
+        if let Some(opened) = &up.opens {
+            self.rules_ask_soon(RestsAt::Initiative(&opened.id)).await?;
+        }
+        self.full_task(task).await
+    }
+
+    async fn let_rules_act(&self, owner: &str, task: &str, rests: LetRulesAct) -> Reply<Task> {
+        self.let_act(owner, RestsAt::Task(task), rests).await?;
         self.full_task(task).await
     }
 }
