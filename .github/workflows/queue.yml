@@ -1,0 +1,110 @@
+# One required check on the pull request and on the commit that GitHub intends to merge.
+name: Merge queue
+on:
+  pull_request:
+    branches: [main]
+    types: [labeled]
+  merge_group:
+    branches: [main]
+    types: [checks_requested]
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  statuses: read
+  actions: read
+cache-mode: none
+defaults:
+  run:
+    shell: bash
+jobs:
+  review:
+    if: github.event_name == 'merge_group'
+    name: Review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mac: ${{ steps.ask.outputs.mac }}
+    steps:
+      - &base
+        name: Only main's scripts decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet
+          git config remote.origin.url "https://github.com/$GITHUB_REPOSITORY.git"
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          git checkout --quiet --detach refs/remotes/origin/main
+      - &node
+        name: Node
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: exec scripts/github/ready.sh web
+      - id: ask
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: exec mise exec -- node scripts/merge.mjs gate before
+  linux:
+    needs: review
+    name: Linux
+    uses: ./.github/workflows/github.yml
+    permissions: &linux
+      contents: read
+      actions: read
+      statuses: write
+      checks: write
+    with:
+      round: first
+  retry:
+    needs: [review, linux]
+    if: always() && !cancelled() && needs.review.result == 'success' && (needs.linux.outputs.state == 'error' || needs.linux.outputs.state == '')
+    name: Linux again
+    uses: ./.github/workflows/github.yml
+    permissions: *linux
+    with:
+      round: second
+  mac:
+    needs: review
+    if: needs.review.outputs.mac == 'yes'
+    name: Mac
+    uses: ./.github/workflows/mac.yml
+    permissions: &mac
+      contents: read
+      statuses: write
+    with:
+      round: first
+  second:
+    needs: [review, mac]
+    if: always() && !cancelled() && needs.review.result == 'success' && needs.review.outputs.mac == 'yes' && (needs.mac.outputs.state == 'error' || needs.mac.outputs.state == '')
+    name: Mac again
+    uses: ./.github/workflows/mac.yml
+    permissions: *mac
+    with:
+      round: second
+  decision:
+    # A skipped check counts as green. Always require positive answers from every job we needed.
+    if: always()
+    needs: [review, linux, retry, mac, second]
+    name: Orchard queue
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      actions: read
+      statuses: write
+      checks: write
+    steps:
+      - name: Check the origin before fetching anything
+        env:
+          HERE: ${{ github.event_name == 'merge_group' || github.event.pull_request.head.repo.id == github.event.repository.id }}
+        run: test "$HERE" = true
+      - *base
+      - *node
+      - name: Read again before merging
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOBS: ${{ toJSON(needs) }}
+          WHEN: ${{ github.event_name == 'merge_group' && 'after' || 'admit' }}
+        run: exec mise exec -- node scripts/merge.mjs gate "$WHEN"
