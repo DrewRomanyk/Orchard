@@ -32,8 +32,13 @@ pub struct LeftRun {
     pub go_at: String,
     /// The name of its account.
     pub account: String,
-    /// See [`OfPlugin::product`].
+    /// See [`OfPlugin::product`]. The owner can have confirmed the account once more since this run began, and
+    /// then with another one.
     pub product: Option<String>,
+    /// That last confirmation: when it was, a space, and all that it said.
+    pub confirmed: Option<String>,
+    /// A mark of the confirmation that the run worked for, if one was kept.
+    pub signed_in: Option<String>,
     /// Where the plugin was attached from, if that is known.
     pub folder: Option<String>,
 }
@@ -148,9 +153,12 @@ impl Store {
             String,
             Option<String>,
             Option<String>,
+            Option<String>,
+            Option<String>,
         );
         let sql = format!(
-            "SELECT phase,generation,o.plugin,o.go_at,a.name,{PRODUCT},g.folder
+            "SELECT phase,generation,o.plugin,o.go_at,a.name,{PRODUCT},p.confirmed_at||' '||p.shown,
+                r.signed_in,g.folder
             FROM workers w JOIN plugin_runs o USING(space,phase,generation)
             JOIN runs r USING(space,phase,generation)
             LEFT JOIN unproven_ends u USING(space,phase,generation)
@@ -162,17 +170,21 @@ impl Store {
         );
         let rows: Vec<Row> = sqlx::query_as(&sql).bind(space).fetch_all(&self.0).await?;
         let left = rows.into_iter().map(
-            |(phase, generation, plugin, go_at, account, product, folder)| LeftRun {
-                worker: Worker {
-                    space: space.into(),
-                    phase,
-                    generation,
-                },
-                plugin,
-                go_at,
-                account,
-                product,
-                folder,
+            |(phase, generation, plugin, go_at, account, product, confirmed, signed_in, folder)| {
+                LeftRun {
+                    worker: Worker {
+                        space: space.into(),
+                        phase,
+                        generation,
+                    },
+                    plugin,
+                    go_at,
+                    account,
+                    product,
+                    confirmed,
+                    signed_in,
+                    folder,
+                }
             },
         );
         Ok(left.collect())

@@ -3256,6 +3256,8 @@ async fn a_run_that_a_plugin_left_keeps_its_place_until_the_owner_looked() -> Re
         go_at: WENT.into(),
         account: "codex".into(),
         product: None,
+        confirmed: None,
+        signed_in: None,
         folder: None,
     };
     assert_eq!(two.left_by_plugins("home").await?, [left]);

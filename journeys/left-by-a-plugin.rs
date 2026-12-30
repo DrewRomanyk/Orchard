@@ -124,7 +124,7 @@ fn a_worker_that_a_plugin_left_blocks_its_task_until_the_owner_looked() {
         "through T3 Code",
         "cannot ask",
         "does not know which conversation",
-        "the title \"Quiet hours: Implement\"",
+        "a title like \"Quiet hours: Implement\", with the names that these had",
     ] {
         assert!(says.contains(part), "{says}");
     }
@@ -227,35 +227,57 @@ fn a_run_that_a_plugin_left_is_over_before_anything_else_can_fail() {
     orchard.stop();
 }
 
-/// A plugin can have any name, so only what the owner confirmed for this account says which product it used.
+/// A plugin can have any name, and the owner can have confirmed its account again, with another product, while
+/// this agent worked. So only the confirmation that the run was for says where to look.
 #[test]
-fn the_product_is_the_one_that_the_owner_confirmed_and_never_a_guess() {
+fn the_product_is_the_one_that_the_owner_confirmed_for_this_run_and_never_a_guess() {
     let place = Place::new();
-    let (orchard, _) = at_work(&place);
+    let (orchard, task) = at_work(&place);
     orchard.signal("-KILL");
     orchard.died();
     give_to_a_plugin(&place);
     place.sql("UPDATE plugins SET name = 't3-code'");
-    place.sql("UPDATE plugin_accounts SET shown = json_set(shown, '$.product', 'Another one')");
-    let orchard = Orchard::start(&place);
-    let says = |orchard: &Orchard| text(&the_left_run(orchard)["says"]).to_owned();
-    let said = says(&orchard);
-    assert!(
-        said.contains("through Another one.") && said.contains("First look in Another one"),
-        "{said}"
-    );
-    orchard.stop();
-
+    let says = || {
+        let orchard = Orchard::start(&place);
+        let run = the_left_run(&orchard);
+        soon("told", || {
+            let log = orchard.log_text(phase(&orchard.task(&task), BUILD));
+            log.contains("Nothing else starts in this task")
+                .then_some(())
+        });
+        let log = orchard.log_text(phase(&orchard.task(&task), BUILD));
+        orchard.stop();
+        (text(&run["says"]).to_owned(), log)
+    };
+    let nobody_knows =
+        "through the plugin mine-1. Orchard does not know in which product that was.";
+    // The same words, confirmed a second time, are another confirmation too.
+    let confirmed = [
+        ("confirmed_at = '2026-12-24T09:00:00.000Z'", "T3 Code"),
+        (
+            "shown = json_set(shown, '$.product', 'Another one')",
+            "Another one",
+        ),
+    ];
+    for (again, last) in confirmed {
+        place.sql(&format!("UPDATE plugin_accounts SET {again}"));
+        let (said, log) = says();
+        assert!(said.contains(nobody_knows), "{said}");
+        let hint = format!("The last one that you confirmed for its account is {last}, and it can");
+        assert!(
+            said.contains(&hint) && said.contains("First look in that product"),
+            "{said}"
+        );
+        assert!(
+            log.contains("through the plugin mine-1 and") && !log.contains(last),
+            "{log}"
+        );
+    }
     for unknown in ["", "[1]", r#"{"name": "Codex"}"#, r#"{"product": 7}"#] {
         place.sql(&format!("UPDATE plugin_accounts SET shown = '{unknown}'"));
-        let orchard = Orchard::start(&place);
-        let said = says(&orchard);
-        assert!(
-            said.contains("through the plugin mine-1. Orchard does not know which product"),
-            "{unknown}: {said}"
-        );
-        assert!(!said.contains("T3 Code"), "{unknown}: {said}");
-        orchard.stop();
+        let (said, _) = says();
+        assert!(said.contains(nobody_knows), "{unknown}: {said}");
+        assert!(!said.contains("The last one"), "{unknown}: {said}");
     }
 }
 

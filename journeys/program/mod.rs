@@ -505,26 +505,34 @@ pub fn has_an_account_of_a_plugin(place: &Place) {
     let add = r#"INSERT INTO plugins (space, id, folder, name, agreed, agreed_at)
             VALUES ('home', 'mine-1', '/gone/mine', 'mine', '{}', '2026-12-20T09:00:00.000Z');
         INSERT INTO accounts (space, id, name, kind) VALUES ('home', 'of-t3', 'Codex there', 'codex');
-        INSERT INTO plugin_accounts (space, account, plugin, theirs, pays, reach, shown)
-            VALUES ('home', 'of-t3', 'mine-1', 'x', '', '', '{"name": "Codex", "product": "T3 Code"}')"#;
+        INSERT INTO plugin_accounts (space, account, plugin, theirs, pays, reach, shown, confirmed_at)
+            VALUES ('home', 'of-t3', 'mine-1', 'x', '', '', '{"name": "Codex", "product": "T3 Code"}',
+                '2026-12-20T09:00:00.000Z')"#;
     place.in_database(async |database| {
         sqlx::raw_sql(add).execute(database).await.unwrap();
     });
 }
 
+/// What the Orchard of then kept with a run on `of-t3`: the hash of when the owner confirmed that account, a
+/// space, and what they read.
+const WORKED_FOR: &str = "c1984a899dc1cb38dc57a4df0358deb794cecacca1e41c2a443e3f95ab0fcd4f";
+
 /// Turns every run at work into one whose agent that plugin started, as the last Orchard that had plugins left
 /// it. No Host may be there.
 pub fn give_to_a_plugin(place: &Place) {
     has_an_account_of_a_plugin(place);
-    let give = "INSERT INTO plugin_runs (space, phase, generation, plugin, run, go_at)
+    let give = format!(
+        "INSERT INTO plugin_runs (space, phase, generation, plugin, run, go_at)
             SELECT space, phase, generation, 'mine-1', phase || '-' || generation, started_at
             FROM runs JOIN workers USING (space, phase, generation) WHERE state = 'active';
-        UPDATE runs SET process_group = NULL, process_started = NULL, account = 'of-t3'
+        UPDATE runs SET process_group = NULL, process_started = NULL, account = 'of-t3',
+                signed_in = '{WORKED_FOR}'
             WHERE EXISTS (SELECT 1 FROM plugin_runs p WHERE p.phase = runs.phase
                 AND p.generation = runs.generation);
-        PRAGMA user_version = 73";
+        PRAGMA user_version = 73"
+    );
     place.in_database(async |database| {
-        sqlx::raw_sql(give).execute(database).await.unwrap();
+        sqlx::raw_sql(&give).execute(database).await.unwrap();
     });
 }
 

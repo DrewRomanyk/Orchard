@@ -12,7 +12,10 @@ use super::{
     owner::{did, tap},
     places,
 };
-use crate::types::{LeftRun, Looked, Problem, Refusal};
+use crate::{
+    secret,
+    types::{LeftRun, Looked, Problem, Refusal},
+};
 
 /// What the agents of each plugin ran in, by its ID, as the owner confirmed it with each account. A plugin
 /// is left out if nobody knows that, or if its accounts do not agree.
@@ -34,6 +37,14 @@ pub(super) fn products(accounts: &[OfPlugin]) -> BTreeMap<String, String> {
 
 pub(super) fn of_plugin(plugin: &str) -> String {
     format!("the plugin {plugin}")
+}
+
+/// The product that this run was started in. Only the confirmation that it worked for says that, and the
+/// Orchard of then kept a hash of it with the run.
+fn product_then(left: &Left) -> Option<&str> {
+    let is_the_same =
+        left.signed_in.is_some() && left.signed_in == left.confirmed.as_deref().map(secret::hash);
+    left.product.as_deref().filter(|_| is_the_same)
 }
 
 impl Orchard {
@@ -67,7 +78,11 @@ impl Orchard {
                     RunFor::Lead { .. } => "This Lead does not start again",
                     RunFor::Thread => "This thread does not go on",
                 };
-                let product = self.product_of(&run.plugin);
+                // This line stays, so it says no product of which that is not sure.
+                let mut left = self.store.left_by_plugins(SPACE).await?.into_iter();
+                let left = left.find(|left| left.worker == *worker);
+                let product = left.as_ref().and_then(product_then);
+                let product = product.map_or_else(|| of_plugin(&run.plugin), Into::into);
                 let line = format!(
                     "Orchard started this agent through {product} and cannot ask any more whether it \
                      still works. {nobody} before you looked and said so on the Agents and plans page."
@@ -85,11 +100,6 @@ impl Orchard {
         }
     }
 
-    pub(super) fn product_of(&self, plugin: &str) -> String {
-        let known = self.products.get(plugin).cloned();
-        known.unwrap_or_else(|| of_plugin(plugin))
-    }
-
     pub(super) async fn show_left_runs(&self) -> Reply<Vec<LeftRun>> {
         let mut shown = vec![];
         for left in self.store.left_by_plugins(SPACE).await? {
@@ -99,13 +109,15 @@ impl Orchard {
     }
 
     async fn show_left_run(&self, left: Left) -> Reply<LeftRun> {
+        let then = product_then(&left).map(str::to_owned);
         let Left {
             worker,
             plugin,
             go_at,
             account,
-            product,
+            product: last,
             folder: came_from,
+            ..
         } = left;
         let standing = self.standing(&worker).await?;
         let (what, title) = match &standing.is_for {
@@ -122,15 +134,23 @@ impl Orchard {
             }
             RunFor::Thread => ("a thread".into(), Some("Thread".into())),
         };
-        let through = product.clone().unwrap_or_else(|| of_plugin(&plugin));
-        let nobody_knows = match product {
-            Some(_) => "",
-            None => " Orchard does not know which product that plugin used.",
+        let through = then.clone().unwrap_or_else(|| of_plugin(&plugin));
+        let nobody_knows = match (&then, last) {
+            (Some(_), _) => String::new(),
+            (None, Some(last)) => format!(
+                " Orchard does not know in which product that was. The last one that you confirmed for its \
+                 account is {last}, and it can have been another one when this agent started."
+            ),
+            (None, None) => " Orchard does not know in which product that was.".into(),
         };
+        // From the names of today. Nobody kept those of then.
         let title = title.map_or_else(String::new, |title: String| {
-            format!(" It had asked for the title \"{title}\".")
+            format!(
+                " It asked for a title like \"{title}\", with the names that these had when the agent \
+                 started."
+            )
         });
-        let there = product.as_deref().unwrap_or("that product");
+        let there = then.as_deref().unwrap_or("that product");
         let notes = self.places.plugin_notes().join(places::run_name(&worker));
         let notes = fs::symlink_metadata(&notes)
             .is_ok_and(|one| one.is_dir())
