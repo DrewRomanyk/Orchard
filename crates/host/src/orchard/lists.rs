@@ -123,19 +123,33 @@ fn line(task: ProposedTask, workflows: &Workflows) -> Reply<Line> {
 
 /// At the tap we also know which drafts were handed to the Lead, including copies sent as text.
 pub fn check_plan(line: &Line, workflows: &Workflows, drafts: &[GivenDraft]) -> Result<(), String> {
-    if !line.accept || line.is_brief || line.workflow != brief::SMALL_CHANGE {
+    if line.is_brief || line.workflow != brief::SMALL_CHANGE {
+        return Ok(());
+    }
+    // Pasting the words instead of naming the draft would lose its origin on the new task.
+    if line.draft.is_none()
+        && drafts
+            .iter()
+            .any(|d| d.draft.design.trim() == line.design.trim())
+    {
+        return Err(format!(
+            "Ask the Lead to name the draft for “{}” or write a new plan.",
+            line.title
+        ));
+    }
+    if !line.accept {
         return Ok(());
     }
     let snapshot = workflows
         .get(&line.workflow)
         .and_then(|one| serde_json::from_str::<Snapshot>(&one.snapshot).ok())
         .ok_or("Orchard cannot read the workflow.")?;
-    let imported = line.draft.is_some()
-        || drafts
-            .iter()
-            .any(|d| d.draft.design.trim() == line.design.trim());
-    brief::check_plan(&snapshot.workflow.design_template, &line.design, imported)
-        .map_err(|why| format!("“{}” — {why}", line.title))
+    brief::check_plan(
+        &snapshot.workflow.design_template,
+        &line.design,
+        line.draft.is_some(),
+    )
+    .map_err(|why| format!("“{}” — {why}", line.title))
 }
 
 fn wait(wait: ProposedWait, title: &str, workflow: &Workflow) -> Reply<LineWait> {

@@ -24,7 +24,7 @@ The Host refuses the whole list, and says which line and why, if
 - it does not say which message it is for, or no Lead of the project has read that one,
 - something it names does not exist, was dropped, or is not open to this project or this run, such as a draft that the owner gave to no Lead of it, or one without a design,
 - the waits break a rule of [waits](../waits/README.md), for example with a circle,
-- a Small change asks to approve a tool’s draft, or lacks a written Outcome, Approach, Scope or Acceptance check. Ask what is missing or offer Build a change,
+- a Small change asks to approve a tool’s draft or asks for approval without a written Outcome, Approach, Scope or Acceptance check. Ask what is missing or offer Build a change,
 - `design.accept` is `true` and designing still waits for something that the same tap does not settle,
 - `design.optional` names something that the workflow does not have or does not mark as optional, names one twice, or leaves one out,
 - `starts` names a step that `design.optional` leaves off, or with a `brief` one that comes after the design,
@@ -35,7 +35,7 @@ A missing budget or a signed-out tool is no reason to refuse it. The owner sees 
 
 **Each message of the owner has at most one open list, and a newer one for the same message replaces it.** So a second wish never erases the first, and the owner decides about each alone. `read_plan` names the message of each open list, and a Lead that changes a list names that one again. Lists without a message, such as those from before data number 46, replace each other in the same way. A list waits under Needs you, also after its Lead's run ended. It keeps the workflows and the project's checks as they were when it was made.
 
-**If the owner gave a draft with that message, the list says what became of it.** The Host compares the texts and never asks the Lead. Where a line has the design word for word, it says so. Where none has, each line shows what differs from the draft, open and above the button. A Lead can ask back first and send its list for the next message, so a draft that came with an earlier one is named too, with the difference one tap away, until the owner accepts a list that showed it.
+**If the owner gave a draft with that message, the list says what became of it.** For Small change, take an unchanged draft by number with `accept: false`. Pasting the same text would lose its origin, so the owner cannot take that line. The Host compares the texts and never asks the Lead. Where a line has the design word for word, it says so. Where none has, each line shows what differs from the draft, open and above the button. A Lead can ask back first and send its list for the next message, so a draft that came with an earlier one is named too, with the difference one tap away, until the owner accepts a list that showed it.
 
 ## What the owner taps
 

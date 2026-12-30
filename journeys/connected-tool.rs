@@ -1213,3 +1213,42 @@ fn a_draft_that_nobody_opens_is_thrown_away_after_thirty_days() {
         assert!(orchard.stop().success());
     }
 }
+
+#[test]
+fn copying_a_tools_plan_as_text_cannot_hide_its_origin() {
+    let place = Place::new();
+    place.script("lead", "call take_messages {}\nhang\n");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.add_lead(&project);
+    let reader = connect(&orchard, "Bells");
+    let_draft(&orchard, &reader, true);
+    let mut client = Client::start(&reader);
+    let mut imported = draft(&project, "Quiet hours");
+    imported["design"] = DESIGN.into();
+    client.call("draft_task", &imported).unwrap();
+    let write = json!({
+        "draft": 1, "accountId": STAND_IN, "signedIn": orchard.signed_in(STAND_IN),
+        "generation": 0, "working": false, "newest": 0,
+    });
+    let talk = orchard.tap(&format!("/api/projects/{project}/lead/messages"), &write);
+    let lead = wait_for_the_lead(&place);
+    let message = talk[0]["n"].clone();
+    call(&place, &lead, "take_messages", &json!({})).unwrap();
+    let accept = format!("/api/projects/{project}/proposals/accept");
+    for approves in [true, false] {
+        let list = json!({ "message": message, "why": "Nights are loud.", "tasks": [{
+            "key": "quiet", "title": "Quiet hours", "outcome": "At night nothing rings.",
+            "workflow": SMALL_CHANGE, "waits": [],
+            "design": { "text": DESIGN, "accept": approves },
+        }] });
+        let sent = call(&place, &lead, "propose_tasks", &list).unwrap();
+        let tap = json!({
+            "proposal": sent["proposal"], "starts": [], "base": "main", "flags": [],
+            "startsFrom": orchard.starts_from(&json!({ "projectId": project })),
+        });
+        let (_, why) = orchard.refused(&accept, &tap);
+        assert!(why.contains("draft"), "{why}");
+        assert_eq!(place.number("SELECT count(*) FROM tasks"), Some(0));
+    }
+}
