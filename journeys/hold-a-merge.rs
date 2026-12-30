@@ -1887,7 +1887,7 @@ async fn data_from_before_takes_a_hold() -> Result<()> {
         .fetch_one(&change.desk.raw)
         .await?;
     let before = "DROP TRIGGER draft_yes_sent_back; DROP TRIGGER draft_yes_brought_back;
-        DROP VIEW changes_of_artifacts; DROP VIEW actions_for_owner;
+        DROP VIEW link_phases; DROP VIEW changes_of_artifacts; DROP VIEW actions_for_owner;
         CREATE VIEW actions_for_owner AS SELECT x.space, x.id, x.artifact FROM open_actions x
             WHERE x.state IN ('asks', 'unsure');
         DROP TRIGGER needs_person_insert; DROP TRIGGER needs_person_update;

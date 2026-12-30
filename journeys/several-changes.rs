@@ -1282,7 +1282,10 @@ async fn the_agent_of_the_next_change_hears_nothing_that_was_for_the_last_one() 
             ?1||'-1')";
     let sent = sqlx::query(sql).bind(&task).bind(&result);
     sent.execute(&desk.raw).await?;
-    let ids = outside::link(&desk.store, "home", outside::letter("7", &task)).await?;
+    let mut its = outside::letter("7", &task);
+    let address = Some("https://github.com/tide/timer/pull/7");
+    its.link = address;
+    let ids = outside::link(&desk.store, "home", its).await?;
     sqlx::query("UPDATE sendings SET artifact=?")
         .bind(&ids.artifact)
         .execute(&desk.raw)
@@ -1302,6 +1305,7 @@ async fn the_agent_of_the_next_change_hears_nothing_that_was_for_the_last_one() 
         .summary
         .phases;
     let mut again = outside::letter("seven", &task);
+    again.link = address;
     (again.kind, again.about.phase) = ("card", Some(phases[3].id.as_str()));
     let twin = outside::link(&desk.store, "home", again).await?.artifact;
     let whose: Vec<Option<String>> = sqlx::query_scalar("SELECT phase FROM link_phases")
