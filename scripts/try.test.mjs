@@ -9,7 +9,7 @@ import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { askerOf } from "./github/asks.mjs";
-import { ofACheck, placesOf, triesOf } from "./places.mjs";
+import { ofACheck, placesOf, triesOf, WIDEST } from "./places.mjs";
 import { commandsOf, endOf, freePlace, LIMIT, makesRoom, readWhat, sayEnd, sayWaits, unmetOf, wants } from "./try.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url)), SHA = "a".repeat(40);
@@ -89,7 +89,7 @@ const repeated = (id, status = "in_progress") => ({ id, status, path: ".github/w
 test("a try begins only if every check that runs can still have all that it may want", () => {
   const begins = [job("Plan", "completed"), job("Build"), job("plugins"), job("small")], behind = [job("Build", "completed"), job("small", "completed"), ...[1, 2, 3].map(at => job(`rust:${at}/3`))];
   assert.deepEqual([wants([job("Plan")]), wants([]), wants(begins), wants(behind), wants([job("Plan", "completed"), job("small")])], [18, 18, 18, 3, 1]);
-  assert.deepEqual([6, 11, 12, 39, 40, 60].map(places => [ofACheck(places), wants([], places)]), [14, 14, 18, 18, 23, 23].map(many => [many, many]));
+  assert.deepEqual([6, 11, 12, 39, 40, 60].map(places => [ofACheck(places), wants([], ofACheck(places))]), [14, 14, 18, 18, 23, 23].map(many => [many, many]));
   assert.deepEqual(freePlace([], []), { place: "1" });
   assert.deepEqual(freePlace([tried(5, 1), tried(6, 3), tried(7, 2, "completed")], []), { place: "2" });
   assert.deepEqual(freePlace([check(), tried(5, 1), tried(7, 2, "completed")], [begins]), { place: "2" });
@@ -137,6 +137,11 @@ test("with few places a try begins only where no check wants them, and goes as s
   assert.deepEqual([[tried(5, 1)], [tried(5, 1), repeated(9)], [tried(5, 1), repeated(9, "completed")], [repeated(9)]].map(runs => room(runs, queued, 0, 19)), [undefined, 5, undefined, undefined]);
   assert.deepEqual([free([], [begins], 0, 19), free([repeated(9, "completed")], [begins], 0, 19), free([repeated(9)], [begins], 0, 20)], [{ place: "1" }, { place: "1" }, { place: "1" }]);
   assert.deepEqual([free([repeated(9)], [begins], 0, 19), free([repeated(8), repeated(9)], [ends(4)])], [{ by: "checks", isFull: false, why: "1 check and 1 repeat may want 19 of GitHub's 19 computers" }, { by: "checks", isFull: true, why: "1 check and 2 repeats may want 6 of GitHub's 6 computers" }]);
+  // A check that was planned with 40 places has up to 23 jobs, also if somebody says 21 since. Here 18 of them play, beside one of main, a repeat and a try.
+  const wide = [[...ends(18), job("host:3/3", "queued")]], rest = [tried(5, 1), repeated(9)];
+  assert.deepEqual([makesRoom(rest, wide, 1, now, 21), makesRoom(rest, wide, 1, now, 21, WIDEST)], [undefined, 5]);
+  assert.deepEqual([freePlace([], [begins], 0, now, 21), freePlace([], [begins], 0, now, 21, WIDEST).why], [{ place: "1" }, "1 check may want 23 of GitHub's 21 computers"]);
+  assert.equal(WIDEST, Math.max(...Array.from({ length: 55 }, (_, at) => ofACheck(at + 6))));
   // All four go for a single check, one after the other.
   assert.deepEqual([4, 3, 2, 1].map(many => room([5, 6, 7, 8].slice(0, many).map(at => tried(at, at - 4)), [waits])), [8, 7, 6, 5]);
 });
@@ -279,7 +284,7 @@ function gitHub(file) {
   const run = id => hub.runs.find(one => one.id === Number(id)), isUnset = path.endsWith("/variables/PLACES") && hub.places === undefined;
   const [, id, what] = /\/actions\/runs\/(\d+)(?:\/(\w+))?/.exec(path) ?? [];
   if (isUnset) { console.error("gh: Not Found (HTTP 404)"); process.exitCode = 1; }
-  else if (path.endsWith("/variables/PLACES")) said.push({ name: "PLACES", value: [hub.places].flat().at(0) }), hub.places.length > 1 && Array.isArray(hub.places) && hub.places.shift();
+  else if (path.endsWith("/variables/PLACES")) said.push({ name: "PLACES", value: [hub.places].flat().at(0), updated_at: hub.changed }), hub.places.length > 1 && Array.isArray(hub.places) && hub.places.shift();
   else if (/\/git\/commits\//.test(path)) { if (hub.isUnknown) { console.error("gh: Not Found (HTTP 404)"); process.exitCode = 1; } }
   else if (/dispatches$/.test(path)) {
     const place = args.find(one => one.startsWith("inputs[place]=")).slice("inputs[place]=".length), id = 100 + hub.runs.length;
@@ -322,6 +327,7 @@ function tries({ runs = [], next = [], then = [], log = "", hours = 0, ...more }
   return Object.assign(over, { child, hub: () => JSON.parse(readFileSync(file, "utf8")) });
 }
 const finished = async one => ({ ...await one, hub: one.hub() });
+const BEFORE = "2026-12-29T01:00:00Z", CHANGED = "2026-12-29T02:00:00Z", AFTER = "2026-12-29T03:00:00Z";
 const DONE = { status: "completed", conclusion: "success" }, logOf = end => `2026-12-29T00:00:00Z x\n2026-12-29T00:00:00Z TRIED ${JSON.stringify(end)}\n`;
 
 test("a try is started for exactly this commit and says in a few lines what failed", async () => {
@@ -366,6 +372,35 @@ test("a try goes by the variable of the repository, and asks for it once", async
   assert.equal(asks(later) > 1, true, "asked only once");
 });
 
+test("a try that began with more places goes for a check, also beside a repeat or a check from before", async () => {
+  const waits = { status: "in_progress", conclusion: null, jobs: [job("rust:1/2", "queued")] };
+  // There were many places when it began, so that more of them play than now may. The other script stops it at the moment when the check comes.
+  // And if a repeat has the computer that would do for both.
+  const ended = { status: "completed", conclusion: "cancelled", jobs: [{ steps: [{ name: "Try" }], started_at: "2026-12-29T00:00:05Z", completed_at: "2026-12-29T00:01:05Z" }] };
+  const stops = () => ({ 1: waits }), isStopped = id => ({ 1: { ...waits, jobs: [job("Build")] }, [id]: ended });
+  // And if the check was planned with another number of places.
+  for (const [many, places, comes, more = [], changed] of [[9, "24", stops], [6, "24", isStopped], [0, "19", stops, [repeated(30)]], [0, "23", isStopped, [repeated(30)]], [0, "20", stops, [], CHANGED], [0, "24", isStopped, [], CHANGED]]) {
+    const others = [...Array.from({ length: many }, (_, at) => tried(at + 10, at + 1)), ...more], id = 101 + others.length;
+    const then = [{}, {}, {}, comes(id), {}, {}, {}, {}, Object.fromEntries([1, ...others.map(one => one.id)].map(id => [id, DONE])), {}, {}, {}, { [id + 1]: DONE }];
+    rmSync(join(root, "home/.cache/orchard/tries/asked"), { recursive: true, force: true });
+    const fewer = await tries({ changed, runs: [{ ...check(1, "completed"), created_at: BEFORE }, ...others], then, log: logOf(END), places: ["60", places], hours: 1 }, "journeys/a.rs");
+    assert.equal(fewer.code, 0, fewer.said);
+    assert.match(fewer.said, /\nIt lost its place, most likely to a check, and waits for one again\.\n/);
+    assert(fewer.asked.some(one => one.includes(`inputs[place]=${many + 1}`)), "a place can have two digits");
+    const gone = fewer.asked.filter(one => one.includes("/cancel")).map(one => Number(/runs\/(\d+)/.exec(one)[1]));
+    assert.deepEqual([gone[0], gone.includes(30), new Set(gone).size], [comes === stops ? id : undefined, false, gone.length], "itself first, each once, and never the repeat");
+  }
+});
+
+test("a try waits beside a check that can have been planned with more places than there are now", async () => {
+  for (const [created_at, begins] of [[BEFORE, /^Waits: 1 check may want 23 of GitHub's 21 computers\.\nTries /], [AFTER, /^Tries /]]) {
+    rmSync(join(root, "home/.cache/orchard/tries/asked"), { recursive: true, force: true });
+    const { code, said } = await tries({ runs: [{ ...check(1), created_at, jobs: [job("Build")] }], then: [{}, {}, { 1: DONE }, {}, { 101: DONE }], log: logOf(END), places: "21", changed: CHANGED }, "journeys/a.rs");
+    assert.equal(code, 0, said);
+    assert.match(said, begins);
+  }
+});
+
 test("whoever may not read the variable goes by 20, and one with no questions left does not", async () => {
   const one = [{ ...check(1), jobs: [job("Build")] }], then = [{}, {}, { 1: DONE }, {}, { 101: DONE }];
   for (const [words, begins] of [["Resource not accessible by personal access token (HTTP 403)", /^Tries /], ["API rate limit exceeded for user ID 1. (HTTP 403)", /^GitHub takes no more questions .*\nWaits: 1 check may want 14 of GitHub's 6 computers\.\nTries /], ["Bad Gateway (HTTP 502)", /^Waits: 1 check may want 14 of GitHub's 6 computers\.\nTries /]]) {
@@ -392,21 +427,6 @@ test("with few places a single check gets the computer of a try, and an answer t
   assert.equal(other.code, 0, other.said);
   assert.match(other.said, /\nIt lost its place, most likely to a check, and waits for one again\.\n/);
   assert.equal(other.asked.filter(one => one.includes("/cancel")).length, 0);
-  // Also if there were many places when it began, so that more of them play than now may. The other script stops it at the moment when the check comes.
-  // And if a repeat has the computer that would do for both.
-  const ended = { status: "completed", conclusion: "cancelled", jobs: [{ steps: [{ name: "Try" }], started_at: "2026-12-29T00:00:05Z", completed_at: "2026-12-29T00:01:05Z" }] };
-  const stops = () => ({ 1: waits }), isStopped = id => ({ 1: { ...waits, jobs: [job("Build")] }, [id]: ended });
-  for (const [many, places, comes, more = []] of [[9, "24", stops], [6, "24", isStopped], [0, "19", stops, [repeated(30)]], [0, "23", isStopped, [repeated(30)]]]) {
-    const others = [...Array.from({ length: many }, (_, at) => tried(at + 10, at + 1)), ...more], id = 101 + others.length;
-    const then = [{}, {}, {}, comes(id), {}, {}, {}, {}, Object.fromEntries([1, ...others.map(one => one.id)].map(id => [id, DONE])), {}, {}, {}, { [id + 1]: DONE }];
-    rmSync(join(root, "home/.cache/orchard/tries/asked"), { recursive: true });
-    const fewer = await tries({ runs: [check(1, "completed"), ...others], then, log: logOf(END), places: ["60", places], hours: 1 }, "journeys/a.rs");
-    assert.equal(fewer.code, 0, fewer.said);
-    assert.match(fewer.said, /\nIt lost its place, most likely to a check, and waits for one again\.\n/);
-    assert(fewer.asked.some(one => one.includes(`inputs[place]=${many + 1}`)), "a place can have two digits");
-    const gone = fewer.asked.filter(one => one.includes("/cancel")).map(one => Number(/runs\/(\d+)/.exec(one)[1]));
-    assert.deepEqual([gone[0], gone.includes(30), new Set(gone).size], [comes === stops ? id : undefined, false, gone.length], "itself first, each once, and never the repeat");
-  }
   // Whoever waits for a place stops one too, because the script of that one can be gone.
   rmSync(join(root, "home/.cache/orchard/tries/asked"), { recursive: true });
   const waiting = await tries({ runs: [{ ...check(1), jobs: waits.jobs }, tried(900, 1)], then: [{}, { 1: DONE, 900: DONE }, {}, {}, {}, { 102: DONE }], log: logOf(END), places: "6" }, "journeys/a.rs");

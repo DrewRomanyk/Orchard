@@ -25,7 +25,7 @@ import { parseArgs } from "node:util";
 import { askerOf, patientOf } from "./github/asks.mjs";
 import { logOf, plain } from "./github/logs.mjs";
 import { outside } from "./lane.mjs";
-import { eachOf, ofACheck, placesOf, triesOf, VARIABLE } from "./places.mjs";
+import { eachOf, ofACheck, placesOf, triesOf, VARIABLE, WIDEST } from "./places.mjs";
 import { TRUNK } from "./trunk.mjs";
 import { count, failedTests, last, whyFailed } from "./what-ran.mjs";
 
@@ -167,10 +167,10 @@ export function sayEnd(end, commit) {
 export const LIMIT = 20;
 const isOf = name => run => run.path === `.github/workflows/${name}.yml` && run.status !== "completed";
 /** How many computers a check may still want. Which parts come after its build shows only once they are there. One without a build lists it as skipped. */
-export function wants(all, places = placesOf()) {
+export function wants(all, most = ofACheck(placesOf())) {
   const jobs = all.filter(one => one.conclusion !== "skipped"), parts = jobs.filter(one => !["Plan", "Build", "Result"].includes(one.name)), build = jobs.find(one => one.name === "Build");
   const isKnown = parts.some(one => /^(rust|host)/.test(one.name)) || !build && parts.length > 0;
-  return isKnown ? jobs.filter(one => one.status !== "completed").length : ofACheck(places);
+  return isKnown ? jobs.filter(one => one.status !== "completed").length : most;
 }
 /** Repeats of a test that failed once on trunk have a computer each, see repeat.yml. Nobody stops them, because they decide whether merging stays open. */
 const repeatsOf = runs => runs.filter(isOf("repeat")).length;
@@ -178,20 +178,20 @@ const placeOf = run => /in place (\d+)$/.exec(run.display_title)?.[1];
 const isPlaying = job => job.status === "in_progress";
 /** Whether a job of a check waits for a computer, longer than each one does at first. */
 const isShort = (checks, now) => checks.flat().some(job => job.status === "queued" && now - Date.parse(job.created_at) > 20_000);
-/** Which place a new try may take, or why there is none. `checks` has the jobs of each check that runs, `ofMain` how many computers a whole run of `main` has, and `places` how many there are for everybody. */
-export function freePlace(runs, checks, ofMain = 0, now = Date.now(), places = placesOf()) {
+/** Which place a new try may take, or why there is none. `checks` has the jobs of each check that runs, `ofMain` how many computers a whole run of `main` has, `places` how many there are for everybody, and `ofOne` how many a check may want. */
+export function freePlace(runs, checks, ofMain = 0, now = Date.now(), places = placesOf(), ofOne = ofACheck(places)) {
   if (isShort(checks, now)) return { by: "checks", isFull: true, why: "a job of a check waits for a computer" };
   const tries = runs.filter(isOf("try")), taken = tries.map(placeOf), most = triesOf(places), place = eachOf(most).find(one => !taken.includes(one));
   if (tries.length >= most || !place) return { by: "tries", why: `all ${most} places for tries are taken` };
-  const repeats = repeatsOf(runs), need = checks.reduce((sum, jobs) => sum + wants(jobs, places), ofMain + repeats);
+  const repeats = repeatsOf(runs), need = checks.reduce((sum, jobs) => sum + wants(jobs, ofOne), ofMain + repeats);
   return need + tries.length < places ? { place } : { by: "checks", isFull: checks.flat().filter(isPlaying).length + ofMain + repeats + tries.length >= places, why: `${checks.length} check${checks.length === 1 ? "" : "s"}${ofMain > 0 ? ` and a whole run of ${TRUNK}` : ""}${repeats > 0 ? ` and ${repeats} repeat${repeats === 1 ? "" : "s"}` : ""} may want ${need} of GitHub's ${places} computers` };
 }
 /** By the tries that run and not by those that may, because more can run if somebody set a lower number since. */
-const isRoomFor = (checks, runs, places, ofMain = 0) => checks * ofACheck(places) + ofMain + repeatsOf(runs) + runs.filter(isOf("try")).length <= places;
+const isRoomFor = (checks, runs, places, ofOne, ofMain = 0) => checks * ofOne + ofMain + repeatsOf(runs) + runs.filter(isOf("try")).length <= places;
 /** The youngest try, if it has to make room because a job of a check waits. After one that just went, that job needs a moment to take its place. */
-export function makesRoom(runs, checks, ofMain = 0, now = Date.now(), places = placesOf()) {
+export function makesRoom(runs, checks, ofMain = 0, now = Date.now(), places = placesOf(), ofOne = ofACheck(places)) {
   // Where there is room for all tries that run as well, a job waits for something else.
-  if (isRoomFor(checks.length, runs, places, ofMain) || !isShort(checks, now)) return undefined;
+  if (isRoomFor(checks.length, runs, places, ofOne, ofMain) || !isShort(checks, now)) return undefined;
   if (runs.some(run => run.path === ".github/workflows/try.yml" && run.conclusion === "cancelled" && now - Date.parse(run.updated_at) < 60_000)) return undefined;
   return runs.filter(isOf("try")).toSorted((a, b) => b.id - a.id)[0]?.id;
 }
@@ -215,16 +215,16 @@ const get = path => hub().answered(its => its.get(path));
 const A = "repos/{owner}/{repo}/actions", RUNS = `${A}/runs?per_page=100&exclude_pull_requests=true`;
 const FOR_NOW = 10 * 60_000;
 let heard;
-/** How many places there are. That changes slowly, so nobody asks for it more than once in ten minutes. Whoever may not read it counts as if nobody had set it. */
+/** How many places there are, and since when. That changes slowly, so nobody asks for it more than once in ten minutes. Whoever may not read it counts as if nobody had set it. */
 function placesNow(its) {
-  if (heard && Math.abs(Date.now() - heard.at) < FOR_NOW) return heard.places;
+  if (heard && Math.abs(Date.now() - heard.at) < FOR_NOW) return heard;
   let said;
   try {
-    said = its.get(`${A}/variables/${VARIABLE}`, { maxAge: FOR_NOW })?.value;
+    said = its.get(`${A}/variables/${VARIABLE}`, { maxAge: FOR_NOW });
   } catch (error) {
     if (!/HTTP 40[34]/.test(error.stderr ?? "") || /rate limit/i.test(error.stderr)) throw error;
   }
-  return (heard = { at: Date.now(), places: placesOf(said) }).places;
+  return heard = { at: Date.now(), places: placesOf(said?.value), since: Date.parse(said?.updated_at ?? "") };
 }
 /**
  * Who runs now, asked in one question of `answered`, and with `isWhole` the jobs of the checks too, which costs one more question for each.
@@ -238,8 +238,10 @@ function look(its, isRunning, isWhole = true) {
   const isMain = run => run.event === "push", isHeld = run => run.status === "pending";
   const { workflow_runs: runs } = get(RUNS), open = runs.filter(isOf("github")), ofChecks = open.filter(run => !(isMain(run) && isHeld(run)));
   // Where checks leave room for all tries that run anyway, nobody needs a look at their jobs.
-  const places = placesNow(its), all = !isWhole || isRunning && isRoomFor(ofChecks.length, runs, places) ? [] : ofChecks.map(run => ({ run, jobs: isHeld(run) ? [] : get(`${A}/runs/${run.id}/jobs?per_page=100`).jobs }));
-  return { runs, places, checks: all.filter(({ run }) => !isMain(run)).map(one => one.jobs), ofMain: all.filter(({ run }) => isMain(run)).flatMap(one => one.jobs).filter(isPlaying).length, isTight: open.length * ofACheck(places) + repeatsOf(runs) + Math.max(triesOf(places), runs.filter(isOf("try")).length + 1) > places };
+  // A check goes by the division of its plan to its end, so one that began before the number changed can want more than those from now on.
+  const { places, since } = placesNow(its), ofOne = open.some(run => Date.parse(run.created_at) <= since) ? WIDEST : ofACheck(places);
+  const all = !isWhole || isRunning && isRoomFor(ofChecks.length, runs, places, ofOne) ? [] : ofChecks.map(run => ({ run, jobs: isHeld(run) ? [] : get(`${A}/runs/${run.id}/jobs?per_page=100`).jobs }));
+  return { runs, places, ofOne, checks: all.filter(({ run }) => !isMain(run)).map(one => one.jobs), ofMain: all.filter(({ run }) => isMain(run)).flatMap(one => one.jobs).filter(isPlaying).length, isTight: open.length * ofOne + repeatsOf(runs) + Math.max(triesOf(places), runs.filter(isOf("try")).length + 1) > places };
 }
 
 const DOOR = join(cache, "door"), WAITS = join(cache, "waits.jsonl");
@@ -332,7 +334,7 @@ async function start(commit, what) {
       await hub().questions();
       // If GitHub refuses the order, others can have the place by the next time, so it looks again as well.
       const { place, why, by, isFull, id } = await hub().answered(async (its) => {
-        const { runs, checks, ofMain, places } = look(its, false), now = Date.now(), free = freePlace(perhaps ? runs.filter(run => placeOf(run) !== perhaps) : runs, checks, ofMain, now, places), inTheWay = makesRoom(runs, checks, ofMain, now, places);
+        const { runs, checks, ofMain, places, ofOne } = look(its, false), now = Date.now(), free = freePlace(perhaps ? runs.filter(run => placeOf(run) !== perhaps) : runs, checks, ofMain, now, places, ofOne), inTheWay = makesRoom(runs, checks, ofMain, now, places, ofOne);
         if (inTheWay) await stop(inTheWay);
         if (!free.place) return free;
         const place = perhaps ?? free.place;
@@ -371,7 +373,7 @@ async function wait(id) {
   let wasTight = false;
   for (let at = 0; ; at++) {
     await hub().untilNext();
-    const { runs, checks, ofMain, places, isTight, mine } = await hub().answered((its) => {
+    const { runs, checks, ofMain, places, ofOne, isTight, mine } = await hub().answered((its) => {
       const seen = look(its, true, at % 2 === 0);
       return { ...seen, mine: seen.runs.find(run => run.id === id) ?? its.get(`${A}/runs/${id}`) };
     });
@@ -384,8 +386,8 @@ async function wait(id) {
       if (hasBegun) note("made room");
       return started = undefined;
     }
-    if (!makesRoom(runs, checks, ofMain, Date.now(), places)) continue;
-    const now = await hub().answered(its => look(its, false)), youngest = makesRoom(now.runs, now.checks, now.ofMain, Date.now(), now.places);
+    if (!makesRoom(runs, checks, ofMain, Date.now(), places, ofOne)) continue;
+    const now = await hub().answered(its => look(its, false)), youngest = makesRoom(now.runs, now.checks, now.ofMain, Date.now(), now.places, now.ofOne);
     if (youngest) await stop(youngest);
   }
 }

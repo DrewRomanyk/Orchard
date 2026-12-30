@@ -81,6 +81,12 @@ export function shortestFirst(names, times = timesOfRust()) {
 
 export const keyOfPage = ({ file, titles, project }) => `[${project}] ${file} › ${titles.join(" › ")}`;
 
+/**
+ * Whether a file wants all of its tests in one worker of Playwright, one after the other. Some look for what the one before left behind, so
+ * apart from it they pass and prove nothing. The report of Playwright does not say that.
+ */
+export const staysInOneWorker = text => /\bmode:\s*["'`](?:serial|default)["'`]|\bdescribe\.serial\b/.test(text);
+
 /** Each test in a report of Playwright, once for each screen, or in what `--list` says. `seconds` is there if it ran. */
 export function testsInReport(root, report) {
   const found = [];
