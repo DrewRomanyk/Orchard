@@ -4,10 +4,10 @@ import type { ChangeInitiative, Initiative, InitiativeSummary, NewInitiative, Pr
 import { Button } from "../components/button.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Day, Fields, useEdit } from "../ui/form.tsx";
-import { Act, Create, Facts, Field, More, Title, Unsure, WaitPage } from "../ui/parts.tsx";
+import { Act, Facts, Field, More, Title, Unsure, WaitPage } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useNothingShown } from "../ui/shown.ts";
-import { focusOn, useChange, useDraft, useRead, useSent, useUnsure } from "../ui/use.ts";
+import { focusOn, useChange, useCreation, useDraft, useRead } from "../ui/use.ts";
 import { dayOf } from "../ui/words.ts";
 import { guess } from "./named.ts";
 
@@ -121,19 +121,16 @@ export function NewInitiativeForm({ project, from = "", next, done }: { project:
   const key = `new-initiative ${project.id}`;
   const path = paths.project(project.id) + "/initiatives";
   const [intent = {}, keep] = useDraft<Intent>(key);
-  const change = useChange(undefined, true);
-  const unsure = useUnsure(path);
-  // Until its end is known this is what was sent, also if it would be called otherwise by now.
-  const sent = useSent<NewInitiative>(path);
+  const { change, unsure, sent, send, forget } = useCreation<Initiative, NewInitiative>(path, key);
   const aim = sent ? { ...EMPTY, ...sent } : meant(intent, from);
   const wanted = trimmed(aim);
   return (
     <>
       <p className="text-muted-foreground">An initiative joins several tasks of this project to one goal. Orchard asks you whether it is complete once nothing in it is open.</p>
       <Fields change={change} unsure={unsure}><AimFields begins={intent} empty={from !== ""} aim={aim} set={(part) => keep(kept({ ...intent, ...part }))} /></Fields>
-      {unsure && <Unsure at={path} what="initiative" where="the project" />}
-      <Create<object, NewInitiative> at={path} change={change} shown={useNothingShown()} off={wanted.name || wanted.goal || intent.name !== undefined ? wrongAim(wanted) : "Write what it is about first."} make={() => sentAim(wanted)}
-        send={(body) => void change.send<Initiative, NewInitiative>(path, body, { say: "Initiative created. Nothing has started.", sent: key, ...(next && { next }), ...(done && { done }) })}>Create initiative</Create>
+      {unsure && <Unsure at={path} what="initiative" where="the project" onForget={forget} />}
+      <Act look="go" change={change} shown={useNothingShown()} off={wanted.name || wanted.goal || intent.name !== undefined ? wrongAim(wanted) : "Write what it is about first."}
+        onAct={() => send(sentAim(wanted), { say: "Initiative created. Nothing has started.", ...(next && { next }), ...(done && { done }) })}>Create initiative</Act>
     </>
   );
 }

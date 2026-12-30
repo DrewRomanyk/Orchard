@@ -9,10 +9,10 @@ import { Segmented } from "../components/segmented.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { Fields } from "../ui/form.tsx";
-import { Act, Create, Field, Summary, ToCopy, Unsure, Wait, When } from "../ui/parts.tsx";
+import { Act, Field, Summary, ToCopy, Unsure, Wait, When } from "../ui/parts.tsx";
 import { NEEDS_YOU } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
-import { useChange, useDraft, useRead, useUnsure } from "../ui/use.ts";
+import { useChange, useCreation, useDraft, useRead } from "../ui/use.ts";
 import { count, inShell } from "../ui/words.ts";
 import { Drafts } from "./Drafts.tsx";
 
@@ -64,8 +64,7 @@ function Connect({ connected }: { connected: (id: string, kind: ToolKind) => voi
   const [draft = FIRST, set] = useDraft<typeof FIRST>(DRAFT);
   // What stood there at first is nothing that could be lost.
   const keep = (next: typeof FIRST) => set(next.kind === FIRST.kind && next.name === FIRST.name ? undefined : next);
-  const change = useChange(undefined, true);
-  const unsure = useUnsure(paths.readers);
+  const { change, unsure, send, forget } = useCreation<Reader[], AllowReader>(paths.readers, DRAFT);
   const clean = draft.name.trim();
   const off = !clean ? "Give it a name." : [...clean].length > NAME ? `The name has ${[...clean].length} characters. At most ${NAME} are possible.` : undefined;
 
@@ -84,26 +83,13 @@ function Connect({ connected }: { connected: (id: string, kind: ToolKind) => voi
       <p className="text-sm text-muted-foreground">
         Shares names, titles, questions and summaries from every project with your model provider.
       </p>
-      {unsure && <Unsure at={paths.readers} what="connection" where="the list below" />}
-      <Create<object, AllowReader>
-        at={paths.readers}
-        change={change}
-        shown={useNothingShown()}
-        off={off}
-        make={() => ({ name: clean })}
-        send={(body) => {
-          const kind = draft.kind;
-          void change.send<Reader[], AllowReader>(paths.readers, body, {
-            say: `${body.name} may read now.`,
-            sent: DRAFT,
-            shows: paths.read.readers,
-            done: (all) => connected(all.at(-1)!.id, kind),
-            focus: (all) => [`tool-${all.at(-1)!.id}`],
-          });
-        }}
-      >
-        Allow reading
-      </Create>
+      {unsure && <Unsure at={paths.readers} what="connection" where="the list below" onForget={forget} />}
+      <Act look="go" change={change} shown={useNothingShown()} off={off} onAct={() => send({ name: clean }, {
+        say: `${clean} may read now.`,
+        shows: paths.read.readers,
+        done: (all) => connected(all.at(-1)!.id, draft.kind),
+        focus: (all) => [`tool-${all.at(-1)!.id}`],
+      })}>Allow reading</Act>
     </section>
   );
 }

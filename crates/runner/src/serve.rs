@@ -191,6 +191,7 @@ mod tests {
         }
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "A program is ended in another way")]
     #[test]
     fn dropping_it_ends_it_and_the_last_words_stay_until_then() {
         // All in one stream. Of two, either can be read last and push the other one out.
