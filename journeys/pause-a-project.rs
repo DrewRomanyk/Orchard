@@ -1133,3 +1133,14 @@ async fn data_of_number_17_can_be_paused() -> Result<()> {
     assert!(desk.store.to_start("home").await?.is_empty());
     Ok(())
 }
+
+#[tokio::test]
+async fn a_wait_reported_after_resume_still_ended_at_the_pause() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.ready("Still waiting").await?;
+    let worker = done(desk.start(&task, 0).await?).worker;
+    done(desk.pause(Running::MayFinish).await?);
+    done(desk.go_on().await?);
+    assert_eq!(desk.store.begins_now(&worker).await?, Begins::Paused);
+    Ok(())
+}

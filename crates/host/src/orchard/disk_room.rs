@@ -183,6 +183,9 @@ impl Orchard {
         told: &mut watch::Receiver<Option<Why>>,
         again: bool,
     ) -> Door {
+        if again {
+            fault::point("back for room");
+        }
         let note = self.places.waits(worker);
         // By the last Host, which wrote it into the log too.
         let mut said = note.exists();
@@ -254,7 +257,12 @@ impl Orchard {
     /// What a run may take counts only from when there is room. True if it ended instead, because the
     /// owner paused since they started it.
     async fn is_paused_since(&self, worker: &Worker) -> bool {
-        match self.store.begins_now(worker).await {
+        let begins = if fault::fails("compare pause") {
+            Err(orchard_store::Error::PoolTimedOut)
+        } else {
+            self.store.begins_now(worker).await
+        };
+        match begins {
             Ok(Begins::Paused) => {
                 fault::point("ended by the pause");
                 self.forget_wait(worker);

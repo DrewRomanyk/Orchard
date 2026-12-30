@@ -1330,3 +1330,130 @@ async fn an_account_from_before_keeps_nothing() -> Result<()> {
     assert_eq!(known(&desk).await?.keeps, Some(30));
     Ok(())
 }
+
+#[tokio::test]
+async fn a_late_default_does_not_retry_the_same_model() -> Result<()> {
+    let mut desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let task = desk.ready("Default").await?;
+    let worker = desk.starts_as(&task, BOTH.own.unwrap()).await?;
+    desk.hits(&worker, desk.soon().await?).await?;
+    let named = Named {
+        model: SMALL.into(),
+        answered: false,
+    };
+    assert!(desk.store.name_model(&worker, &named).await?);
+    let before = desk.next(&task).await?;
+    desk.time_goes_by().await?;
+    desk.restart().await?;
+    let after = desk.next(&task).await?;
+    let started = desk.go_on().await?.len();
+    let asks = rule(Rule::SameModel);
+    assert_eq!((before, after, started), (asks.clone(), asks, 0));
+    Ok(())
+}
+
+async fn approve_one(desk: &Desk, order: Order<'_>, who: &str) -> Result<String> {
+    let task = desk.ready("Waiting").await?;
+    let phase = desk.phases(&task).await?.remove(0).0;
+    let plan = desk.plan(&task).await?;
+    let shown = orchard_store::StartsByItself {
+        starts: orchard_store::ByItself {
+            account: order.account,
+            phases: &[(phase.clone(), 0)],
+            policy: order.policy,
+            signed_in: Some(who),
+            before: plan.starts_shown,
+            asks: order.asks,
+            pause: desk.sees(&task).await?,
+            keep: false,
+            starts_from: &desk.starts_from().await?,
+            tries: 0,
+        },
+        publication: 1,
+        newest: 1,
+        plan: plan.version,
+    };
+    done(desk.store.start_by_itself(tap(), &task, shown).await?);
+    Ok(phase)
+}
+
+#[tokio::test]
+async fn another_organization_neither_inherits_nor_clears_the_limit() -> Result<()> {
+    let mut desk = desk().await?;
+    let mut plan = Order {
+        account: "claude",
+        ..order()
+    };
+    plan.policy.route = AccountKind::Claude.route();
+    let manual = async |who: &str| -> Result<Handed> {
+        let task = desk.ready("By hand").await?;
+        let phase = desk.phases(&task).await?.remove(0).0;
+        let run = done(
+            desk.store
+                .start(tap(), &phase, "base", &[], &[], plan)
+                .await?,
+        );
+        desk.store.runs_for(&run.worker, who).await?;
+        Ok(run)
+    };
+    let hit = manual("personal").await?;
+    desk.hits(&hit.worker, desk.soon().await?).await?;
+    let team = approve_one(&desk, plan, "team").await?;
+    let inherited = desk.store.to_start("home").await?.remove(0);
+    assert_eq!(inherited.phase, team);
+    desk.minutes_go_by(1).await?;
+    let retry = manual("team").await?;
+    desk.finish(&retry).await?;
+    desk.restart().await?;
+    let own = approve_one(&desk, plan, "personal").await?;
+    let started = desk
+        .store
+        .start_approved("home", &own, "base", plan, Some("personal"))
+        .await?;
+    assert_eq!((inherited.limited, started.is_ok()), (false, false));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_manual_lighter_run_does_not_release_the_original_model() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let who = BOTH.own.unwrap();
+    let heavy = Order {
+        asks: &model("heavy"),
+        ..order()
+    };
+    let phase = approve_one(&desk, heavy, who).await?;
+    let hit = desk
+        .store
+        .start_approved("home", &phase, "base", heavy, Some(who))
+        .await?
+        .unwrap();
+    desk.store.runs_for(&hit.worker, who).await?;
+    desk.hits(&hit.worker, desk.soon().await?).await?;
+    let fallback = desk.go_on().await?.remove(0);
+    desk.finish(&fallback).await?;
+    let waiting = approve_one(&desk, heavy, who).await?;
+    assert!(desk.store.to_start("home").await?.remove(0).limited);
+    desk.minutes_go_by(1).await?;
+    let task = desk.ready("Try anyway").await?;
+    let phase = desk.phases(&task).await?.remove(0).0;
+    let light = Order {
+        asks: &model(SMALL),
+        ..order()
+    };
+    let run = done(
+        desk.store
+            .start(tap(), &phase, "base", &[], &[], light)
+            .await?,
+    );
+    desk.store.runs_for(&run.worker, who).await?;
+    desk.finish(&run).await?;
+    let start = desk
+        .store
+        .start_approved("home", &waiting, "base", heavy, Some(who))
+        .await?;
+    assert_eq!(start, Err(Refusal::Handoff(Blocked::Denied)));
+    Ok(())
+}

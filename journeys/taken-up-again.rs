@@ -602,3 +602,40 @@ async fn a_question_of_a_task_that_is_taken_up_starts_no_lead() -> Result<()> {
     assert!(store.request("home", &question).await?.unwrap().with_lead);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_cancelled_wait_cannot_wake_the_next_one_from_a_second_batch() -> Result<()> {
+    let desk = free().await?;
+    let store = &desk.store;
+    let task = desk.ready("Letters").await?;
+    let a = Waits::for_event(&desk, task.clone(), 0, "longer").await?;
+    for _ in 0..50 {
+        outside::draft(store, "home", &a.phase).await?;
+    }
+    a.news_comes(store).await?;
+    desk.drop(&task).await?;
+    desk.take_up(&task).await?;
+    let next = done(desk.start(&task, 0).await?);
+    let batch = store.lease(&next.worker, order().policy).await?.unwrap();
+    assert_eq!(events(&batch), ["drafted"; 50]);
+    let b = outside::followed(store, "home", &a.phase, &Letter::default()).await?;
+    let on = [WaitsFor {
+        artifact: b.artifact.clone(),
+        reading: 1,
+        events: vec!["signed".into()],
+    }];
+    let saving = Saving {
+        after: next.after,
+        files: "base",
+        note: "",
+        handled: &batch.ids,
+    };
+    assert_eq!(
+        store.wait_for(&next.worker, saving, &on, 7, 3).await?,
+        Waiting::Began
+    );
+    assert!(store.confirm_stopped(&next.worker).await?);
+    host_looks(store).await?;
+    assert_eq!(store.to_continue("home").await?, []);
+    Ok(())
+}

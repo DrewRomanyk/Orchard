@@ -1748,3 +1748,66 @@ fn a_new_orchard_finishes_what_a_crash_left_and_follows_no_link() {
     assert!(whole(&outside) && theirs.exists());
     world.stop();
 }
+
+#[test]
+fn a_failed_comparison_does_not_admit_a_paused_worker() {
+    let mut world = World::new(PLENTY);
+    world.stop();
+    let (at, hold) = Hold::at(&world.place, "back for room");
+    let fail = world.place.path("fail");
+    let fails = format!("compare pause={}", fail.display());
+    world.start(&[("ORCHARD_HOLD_AT", &at), ("ORCHARD_FAIL_AT", &fails)]);
+    let (fills, disk) = (world.place.path("fills"), world.place.path("disk"));
+    world.place.before_git(&format!(
+        "if [ -e '{fills}' ]; then case \"$*\" in *read-tree*--reset*) /bin/rm '{fills}'; \
+         echo '{LITTLE} 500000' > '{disk}.new'; /bin/mv '{disk}.new' '{disk}'; exit 128;; esac; fi",
+        fills = fills.display(),
+        disk = disk.display(),
+    ));
+    let host = world.host();
+    let project = world.project();
+    let task = host.add_task(&project, "Quiet hours");
+    hold.on();
+    fs::write(fills, "").unwrap();
+    host.start_phase(&task, BUILD);
+    hold.until_there();
+    host.tap(
+        &format!("/api/projects/{project}/pause"),
+        &json!({ "newest": 0 }),
+    );
+    world.free(PLENTY);
+    fs::write(&fail, "").unwrap();
+    hold.go_on();
+    let ended = host.until(&task, BUILD, |one| one["status"] != "working");
+    assert!(!fail.exists());
+    assert_eq!(
+        phase(&ended, BUILD)["run"]["detail"],
+        "Stopped because you paused its project.",
+        "{}",
+        phase(&ended, BUILD)["status"]
+    );
+}
+
+#[test]
+fn pause_refuses_if_a_waiter_on_screen_has_begun() {
+    let world = World::new(LITTLE);
+    let host = world.host();
+    let project = world.project();
+    let task = host.add_task(&project, "Quiet hours");
+    let path = format!("/api/projects/{project}/pause");
+    world.place.script(
+        "implement",
+        &format!("write began yes\n{}{FINISH}", world.until_go()),
+    );
+    host.start_phase(&task, BUILD);
+    until("it waits", || waits(&host.task(&task)).is_some());
+    let shown = host.get(&path);
+    assert_eq!(shown["running"][0]["waits"], true);
+    let pause = json!({ "newest": shown["newest"] });
+    world.free(PLENTY);
+    until("the agent has begun", || has(&world.data("work"), "began"));
+    let (status, _) = host.try_tap(&path, &pause).unwrap();
+    let active = phase(&host.task(&task), BUILD)["status"].clone();
+    world.go();
+    assert_eq!((status, active), (409, json!("working")));
+}
