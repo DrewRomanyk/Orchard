@@ -2058,3 +2058,60 @@ fn new_readers_or_another_account_on_the_held_token_stop_the_push() {
         orchard.stop();
     }
 }
+
+#[test]
+fn a_restart_keeps_the_draft_the_owner_chose_when_accepting() {
+    the_owner_still_sends(true);
+}
+
+#[test]
+fn a_failed_second_write_keeps_the_draft_the_owner_chose_when_accepting() {
+    the_owner_still_sends(false);
+}
+
+fn the_owner_still_sends(restart: bool) {
+    let (desk, orchard, project) = begun(None);
+    let (task, path, mut body) = last_of(&orchard, &project);
+    allow(&orchard, &project, ("by_itself", false, false));
+    body["sends"]["draft"] = true.into();
+    body["sends"]["title"] = "For discussion".into();
+    let orchard = if restart {
+        orchard.stop();
+        let orchard = Orchard::start_and_die_at(&desk.place, Some("accept recorded"));
+        assert_eq!(orchard.try_tap(&path, &body), None);
+        orchard.died();
+        Orchard::start(&desk.place)
+    } else {
+        desk.place.sql(
+            "CREATE TRIGGER fail_write BEFORE INSERT ON sendings WHEN NEW.id LIKE '%.2'
+            BEGIN SELECT RAISE(ABORT, 'cannot record the sending'); END",
+        );
+        let (_, why) = orchard.refused(&path, &body);
+        assert!(
+            why.starts_with("The result is accepted. Nothing was sent yet:"),
+            "{why}"
+        );
+        desk.place.sql("DROP TRIGGER fail_write");
+        orchard
+    };
+    assert_eq!(orchard.task(&task)["stage"], "on_its_way");
+    for _ in 0..2 {
+        pause(&orchard, &project);
+        go_on(&orchard, &project);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    if !orchard.task(&task)["pullRequest"].is_null() {
+        let sent = desk.is_there_once(&orchard, &task);
+        assert_eq!(
+            (&sent["draft"], &sent["title"]),
+            (&json!(true), &body["sends"]["title"])
+        );
+    }
+    for _ in 0..2 {
+        orchard.tap(&path, &body);
+    }
+    let sent = desk.is_there_once(&orchard, &task);
+    assert_eq!(sent["draft"], true);
+    assert_eq!(sent["title"], body["sends"]["title"]);
+    assert_eq!(desk.asked("create").len(), 1);
+}
