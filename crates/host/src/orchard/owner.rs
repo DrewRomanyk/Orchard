@@ -261,12 +261,20 @@ pub(super) fn refused(why: No) -> Refusal {
             };
             return Refusal::new(Problem::Blocked, words);
         }
-        No::HalfSent(title) => {
-            let words = format!(
-                "The pull request of “{title}” did not get to its end. Finish it or leave it as it \
-                 is, on the page of that task. Then you can archive the project."
-            );
-            return Refusal::new(Problem::Blocked, words);
+        No::ArchiveBlocked { half_sent, flags } => {
+            let mut why = match (half_sent.first(), flags.first()) {
+                (Some(request), _) => Refusal::new(
+                    Problem::Blocked,
+                    format!(
+                        "The pull request of “{}” did not get to its end. Finish it or leave it as it is first.",
+                        request.title
+                    ),
+                ),
+                (_, Some(flag)) => refused(No::FlagIsOpen(flag.flag.clone())),
+                _ => return outdated("Something in this project changed meanwhile."),
+            };
+            why.archive_blocked = Some(show::archive_blocked(half_sent, flags));
+            return why;
         }
         No::HasStarted(phase) => {
             let words = format!("{phase} has already started. Stop it there.");

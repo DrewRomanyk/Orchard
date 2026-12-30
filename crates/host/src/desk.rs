@@ -15,6 +15,7 @@ impl Refusal {
             error,
             message: message.into(),
             archived_project: None,
+            archive_blocked: None,
         }
     }
 }

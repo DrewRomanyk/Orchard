@@ -966,7 +966,25 @@ pub fn archiving() -> Archiving {
             url: s("https://github.com/tide/timer/pull/12"),
         }],
         waited_for_by: vec![other("t-7", "Alarms on the watch")],
-        half_sent: vec![other("t-2", "Bells")],
+        half_sent: vec![UnfinishedRequest {
+            task_id: s("t-2"),
+            title: s("Bells"),
+            shown: SendingShown {
+                id: s("s1"),
+                tries: 2,
+            },
+            state: SendingState::Half,
+        }],
+        flags: vec![WatchedFlag {
+            task_id: s("t-3"),
+            title: s("Ringing"),
+            id: s("r1"),
+            artifact_id: s("a1"),
+            flag: s("loud"),
+            revision: 4,
+            shown: s("shown"),
+            share: Some(s("20%")),
+        }],
     }
 }
 

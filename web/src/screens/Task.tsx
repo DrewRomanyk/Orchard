@@ -18,6 +18,7 @@ import { useSwitched } from "./Approve.tsx";
 import { DesignView } from "./DesignView.tsx";
 import { Dropped } from "./Drop.tsx";
 import { useAccounts } from "./Limit.tsx";
+import { flagHeading } from "./MovedFlag.tsx";
 import { arriveAt, leadTo, Part } from "./Part.tsx";
 import { PausedTask } from "./Pause.tsx";
 import { Rollout, ROLLOUT } from "./Rollout.tsx";
@@ -126,6 +127,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   /** `next` over what is open now. Whatever only belongs to another place goes. */
   const address = (next: Params = {}) => {
     const all: Params = { ...Object.fromEntries(params), beside: undefined, view: undefined, ...next };
+    if (all.show !== ROLLOUT) delete all.flag;
     if (all.show !== "design") { delete all.rev; delete all.read; }
     return href(["tasks", task.id], all);
   };
@@ -156,7 +158,8 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     if (moved) go(address({ panel: moved, show: undefined, phase: undefined, of: undefined, since: undefined }), { replace: true });
   }, [moved]);
   // An address leads to its part, also from a link on this page. Back has a place of its own.
-  const place = JSON.stringify([leads, named?.id, params.get("rev"), params.get("read")]);
+  const flag = leads === ROLLOUT && params.get("flag");
+  const place = JSON.stringify([leads, flag, named?.id, params.get("rev"), params.get("read")]);
   const last = useRef(place);
   useEffect(() => {
     // One that a panel had hidden comes back at the same place, and its title takes the focus by itself.
@@ -164,6 +167,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     last.current = place;
     if (cameBack() || moved) return;
     if (leads === "changes" && named) arriveAt(`r-${named.id}`, CHANGES);
+    else if (flag) arriveAt(flagHeading(flag), ROLLOUT);
     else if (leads) arriveAt(leads);
     else if (isNew && !params.has("question")) focusOn("title");
   }, [place]);

@@ -28,9 +28,11 @@ const NOT_CONFIRMED = "You took back your yes to this account. Nothing starts on
 
 class Refused extends Error {
   readonly error: T.Refusal["error"];
-  constructor(error: T.Refusal["error"], message: string) {
+  readonly archiveBlocked: T.ArchiveBlocked | undefined;
+  constructor(error: T.Refusal["error"], message: string, archiveBlocked?: T.ArchiveBlocked) {
     super(message);
     this.error = error;
+    this.archiveBlocked = archiveBlocked;
   }
 }
 
@@ -1088,14 +1090,17 @@ export class Mock {
       pullRequests: sent.filter(({ pullRequest }) => pullRequest.stands === "open")
         .map(({ taskId, title, pullRequest }) => ({ taskId, title, number: pullRequest.number!, url: pullRequest.address! })),
       waitedForBy: this.world.tasks.filter((task) => task.projectId !== projectId && elsewhere.has(task.id)).map(({ id: taskId, title }) => ({ taskId, title })),
-      halfSent: sent.filter(({ pullRequest: { state, letBe } }) => (state === "sending" || state === "half") && !letBe).map(({ taskId, title }) => ({ taskId, title })),
+      halfSent: sent.filter(({ pullRequest: { state, letBe } }) => (state === "sending" || state === "half") && !letBe)
+        .map(({ taskId, title, pullRequest: { shown, state } }) => ({ taskId, title, shown, state })),
+      flags: mine.flatMap(({ id: taskId, title, rollouts }) => rollouts.filter(({ state, share, can }) => !["over", "left", "replaced"].includes(state) && (share !== "0%" || can.includes("off")))
+        .map(({ id, artifactId, flag, shown, share }) => ({ taskId, title, id, artifactId, flag, shown, revision: Number(shown.slice(1)), ...(share !== undefined && { share }) }))),
     };
   }
 
   #archive(projectId: string, body: T.ArchiveProject): void {
     const now = this.#archiving(projectId);
-    const [half] = now.halfSent;
-    if (half) throw new Refused("blocked", `The pull request of “${half.title}” did not get to its end. Finish it or leave it as it is, on the page of that task. Then you can archive the project.`);
+    const { halfSent, flags } = now;
+    if (halfSent.length || flags.length) throw new Refused("blocked", "This project cannot be archived yet.", { halfSent, flags });
     if (now.openTasks !== body.openTasks || now.pullRequests.length !== body.pullRequests.length || now.waitedForBy.length !== body.waitedForBy.length) throw outdated("Something in this project changed meanwhile. Look at it again.");
     delete this.project(projectId).paused;
     this.pause(projectId, body);
@@ -1288,7 +1293,7 @@ export class Mock {
       return reply(200, answer);
     } catch (error) {
       if (!(error instanceof Refused)) throw error;
-      return reply(STATUS[error.error], { error: error.error, message: error.message } satisfies T.Refusal);
+      return reply(STATUS[error.error], { error: error.error, message: error.message, ...(error.archiveBlocked && { archiveBlocked: error.archiveBlocked }) } satisfies T.Refusal);
     }
   }
 

@@ -5,7 +5,7 @@ import type { LetMove, MoveRollout, NumberIs, ReadPlan, Rollout, RolloutDoes, Ro
 import { Check } from "../components/icons.tsx";
 import { Sign } from "../frame/Glyph.tsx";
 import { Inert } from "../text/Text.tsx";
-import { Act, More, When } from "../ui/parts.tsx";
+import { Act, More, Place, When } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
 import { KindIcon } from "./Artifact.tsx";
@@ -13,8 +13,8 @@ import { tapped, type Opens } from "./Artifacts.tsx";
 import { approved } from "./facts.ts";
 import { useStanding } from "./TaskHead.tsx";
 
-const CARD = "grid grid-cols-[minmax(0,1fr)] gap-3 rounded-lg border border-border px-4 py-2.5";
-const headingOf = (id: string) => `flag-${id}`;
+const CARD = "grid scroll-mt-16 grid-cols-[minmax(0,1fr)] gap-3 rounded-lg border border-border px-4 py-2.5";
+export const flagHeading = (id: string) => `flag-${id}`;
 
 /** The steps of a schedule as one bar. What nobody approved yet has none that is reached. */
 function Steps({ steps, flag, still }: { steps: RolloutStep[]; flag: string; still: boolean }) {
@@ -44,7 +44,7 @@ export const isOver = ({ state }: Rollout) => state === "replaced" || state === 
 /** One flag that Orchard moves by the schedule of the design: where it is, why, and the ways to stop it. */
 export function MovedFlag({ task, of, chosen, open, to }: { task: Task; of: Rollout } & Opens) {
   const { id, artifactId, flag, state, steps, share, was, now, since, numbers, moves, notEnough, cleanUp, says, by, at, can, paused } = of;
-  const heading = headingOf(id);
+  const heading = flagHeading(id);
   const change = useChange();
   // Stopping counts whatever changed on screen since.
   const stops = useShown({ id }, { id: "which flag this is" });
@@ -101,14 +101,35 @@ export function MovedFlag({ task, of, chosen, open, to }: { task: Task; of: Roll
 
 const HOW_FAR = "how far the flag is, or whether it is paused";
 
-/** A tap that rests on where the flag is. It begins to be read with this pause or without one, so the owner's own is no news here. */
-function Rests({ of: { id, shown: mark }, ...rest }: { of: Rollout } & Omit<ComponentProps<typeof Act<{ id: string; shown: string }>>, "shown">) {
-  return <Act {...rest} shown={useShown({ id, shown: mark }, { id: "which flag this is", shown: HOW_FAR })} />;
+function useFlagShown(id: string, shown: string) {
+  return useShown({ id, shown }, { id: "which flag this is", shown: HOW_FAR });
 }
 
-const LEAVES = "If you move this flag yourself, Orchard stops watching its numbers. It stays as it is now.";
+/** A tap that rests on where the flag is. It begins to be read with this pause or without one, so the owner's own is no news here. */
+function Rests({ of: { id, shown: mark }, ...rest }: { of: Rollout } & Omit<ComponentProps<typeof Act<{ id: string; shown: string }>>, "shown">) {
+  return <Act {...rest} shown={useFlagShown(id, mark)} />;
+}
 
-const NotEnough = ({ why }: { why: string }) => <p className="note"><b>Turning it off is not enough:</b> <Inert text={why} /></p>;
+/** Turning off always applies to this rollout. Taking over needs the exact state the owner read. */
+export function ResolveFlag({ taskId, of, focus }: { taskId: string; of: Pick<Rollout, "id" | "shown" | "can">; focus: string }) {
+  const change = useChange();
+  const taking = useFlagShown(of.id, of.shown);
+  const stops = useShown({ id: of.id }, { id: "which flag this is" });
+  const does = (what: "off" | "leave") => ({ id, ...was }: { id: string; shown?: string }) =>
+    void change.send<Task, MoveRollout>(paths.rollout(id), { does: what, ...was }, { say: SAID[what], shows: paths.read.task(taskId), focus });
+  const leave = of.can.includes("leave");
+  if (!leave && !of.can.includes("off")) return <Place id={change.place} />;
+  return (
+    <>
+      {of.can.includes("off") && <Act look="stop" change={change} second={leave} shown={stops} onAct={does("off")}>Turn off for everyone</Act>}
+      {leave && <Act shown={taking} change={change} onAct={does("leave")}>Move it myself</Act>}
+    </>
+  );
+}
+
+export const LEAVES = "Taking over leaves the flag as it is. Orchard stops watching it.";
+
+export const NotEnough = ({ why }: { why: string }) => <p className="note"><b>Turning it off is not enough:</b> <Inert text={why} /></p>;
 
 /** The flags of a task that wait for an answer of the owner. Only the inbox says which. */
 export function FlagsAsk({ task, lead }: { task: Task; lead: () => void }) {
@@ -122,8 +143,6 @@ function FlagAsks({ task, of, lead }: { task: Task; of: Rollout; lead: () => voi
   const { id, flag, now, asks, notEnough, can, shown: mark } = of;
   const change = useChange();
   const shown = useShown({ id, asks: asks?.id, now, shown: mark }, { id: "which flag this is", asks: "what is asked", now: "why it stands still", shown: HOW_FAR });
-  const stops = useShown({ id }, { id: "which flag this is" });
-  const does = (what: "off" | "leave") => ({ id: which, ...was }: { id: string; shown?: string }) => void change.send<Task, MoveRollout>(paths.rollout(which), { does: what, ...was }, { say: SAID[what], shows: paths.read.task(task.id), focus: headingOf(id) });
   return (
     <div role="group" aria-label={`Flag ${flag}`} className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2">
       <p className="font-semibold"><Sign state="rollout">The flag <Inert text={flag} /> waits for you</Sign></p>
@@ -131,9 +150,8 @@ function FlagAsks({ task, of, lead }: { task: Task; of: Rollout; lead: () => voi
       {notEnough && <NotEnough why={notEnough} />}
       {!asks?.yes && <p>It goes on by itself once that is over. {can.includes("leave") && LEAVES}</p>}
       <div className="flex flex-wrap items-start gap-2">
-        {!asks?.yes && can.includes("off") && <Act look="stop" change={change} shown={stops} onAct={does("off")}>Turn off for everyone</Act>}
-        {!asks?.yes && can.includes("leave") && <Rests of={of} change={change} second={can.includes("off")} onAct={does("leave")}>Move it myself</Rests>}
-        {asks?.yes && <Act look="go" change={change} shown={shown} onAct={(was) => void change.send<Task, MoveRollout>(paths.rollout(was.id), { does: "yes", asks: was.asks!, shown: was.shown }, { say: SAID.yes, shows: paths.read.task(task.id), focus: headingOf(id) })}>{asks.yes}</Act>}
+        {!asks?.yes && <ResolveFlag taskId={task.id} of={of} focus={flagHeading(id)} />}
+        {asks?.yes && <Act look="go" change={change} shown={shown} onAct={(was) => void change.send<Task, MoveRollout>(paths.rollout(was.id), { does: "yes", asks: was.asks!, shown: was.shown }, { say: SAID.yes, shows: paths.read.task(task.id), focus: flagHeading(id) })}>{asks.yes}</Act>}
         <button type="button" className="link min-h-8 touch:min-h-touch" onClick={lead}>See its numbers and steps</button>
       </div>
     </div>
