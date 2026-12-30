@@ -1748,3 +1748,133 @@ fn a_new_orchard_finishes_what_a_crash_left_and_follows_no_link() {
     assert!(whole(&outside) && theirs.exists());
     world.stop();
 }
+
+#[test]
+fn cleanup_keeps_dated_albums_beside_interrupted_work() {
+    let mut world = World::new(PLENTY);
+    world.stop();
+    let limits = at_once();
+    world.start(&[("ORCHARD_LIMITS", &limits)]);
+    let work = world.data("work");
+    let albums = ["old", "new"].map(|end| work.join(format!(".photos.2026-12.{end}")));
+    let halves = ["old", "new"].map(|end| work.join(format!(".p7-1.12-0.{end}")));
+    fs::create_dir_all(&work).unwrap();
+    for folder in albums.iter().chain(&halves) {
+        let staging = world.place.path("ready");
+        fs::create_dir(&staging).unwrap();
+        fs::write(staging.join("file"), "Original").unwrap();
+        fs::rename(staging, folder).unwrap();
+    }
+    until("a sweep removes the old work", || !halves[0].exists());
+    world.stop();
+    assert!(halves[1].exists());
+    let intact = || {
+        albums
+            .each_ref()
+            .map(|one| fs::read_to_string(one.join("file")).ok())
+    };
+    let swept = intact();
+    let says = world.says_while_it_starts(&[]);
+    assert!(!halves[1].exists());
+    let both = [Some("Original".into()), Some("Original".into())];
+    assert_eq!([swept, intact()], [both.clone(), both]);
+    for album in albums {
+        assert!(says.contains(&album.display().to_string()), "{says}");
+    }
+}
+
+#[test]
+fn cleanup_recovers_only_downloads_that_orchard_set_aside() {
+    let mut world = World::new(PLENTY);
+    world.stop();
+    let root = world.data("prepared");
+    let keep = [
+        "j7.notes.aside",
+        "j8.1.2.aside",
+        "other.123.aside",
+        "j09.123.aside",
+        "j11.123.aside",
+        "j12.012.aside",
+        "j9.123.aside",
+        "j9",
+    ];
+    fs::create_dir_all(root.join("j11")).unwrap();
+    for name in keep.into_iter().chain(["j10.123.aside"]) {
+        fs::create_dir_all(root.join(name)).unwrap();
+        fs::write(root.join(name).join("file"), name).unwrap();
+    }
+    world.start(&[("ORCHARD_LIMITS", &at_once())]);
+    until("the interrupted move is undone", || {
+        root.join("j10/file").exists()
+    });
+    world.stop();
+    assert_eq!(
+        fs::read_to_string(root.join("j10/file")).unwrap(),
+        "j10.123.aside"
+    );
+    let found = keep.map(|name| fs::read_to_string(root.join(name).join("file")).ok());
+    assert_eq!(found, keep.map(|name| Some(name.to_owned())));
+}
+
+#[test]
+fn cleanup_after_a_success_keeps_logs_of_no_run() {
+    let world = World::new(PLENTY);
+    let host = world.host();
+    let task = host.add_task(&world.project(), "Quiet hours");
+    let task_now = host.task(&task);
+    let id = text(&phase(&task_now, BUILD)["id"]);
+    let folder = world.data("private/tool-logs");
+    fs::create_dir_all(&folder).unwrap();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    let logs = ["log", "new"].map(|end| folder.join(format!("{id}-0.{end}")));
+    for log in &logs {
+        fs::write(log, "Original").unwrap();
+    }
+    host.start_phase(&task, BUILD);
+    host.until_status(&task, BUILD, "result");
+    until("the run is cleaned up", || world.made().is_empty());
+    assert_eq!(
+        logs.map(|log| fs::read_to_string(log).ok()),
+        [Some("Original".into()), Some("Original".into())]
+    );
+}
+
+#[test]
+fn cleanup_after_a_success_checks_each_earlier_run_before_removing_its_logs() {
+    let world = World::new(PLENTY);
+    let host = world.host();
+    world.place.script("implement", "crash 3\n");
+    let task = host.add_task(&world.project(), "Quiet hours");
+    host.start_phase(&task, BUILD);
+    let stopped = host.until_status(&task, BUILD, "stopped");
+    let id = text(&phase(&stopped, BUILD)["id"]);
+    until("the first run is cleaned up", || world.made().is_empty());
+    host.resume(&task, BUILD);
+    host.until_status(&task, BUILD, "stopped");
+    until("the second run is cleaned up", || world.made().is_empty());
+    let folder = world.data("private/tool-logs");
+    fs::create_dir_all(&folder).unwrap();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    let logs =
+        |generation| ["log", "new"].map(|end| folder.join(format!("{id}-{generation}.{end}")));
+    for log in logs(1).into_iter().chain(logs(2)) {
+        fs::write(log, "Original").unwrap();
+    }
+    world
+        .place
+        .script("implement", &format!("{}{FINISH}", world.until_go()));
+    host.resume(&task, BUILD);
+    world.place.sql(&format!(
+        "UPDATE runs SET asked_effort=CAST(x'ff' AS TEXT) WHERE phase='{id}' AND generation=1"
+    ));
+    world.go();
+    host.until_status(&task, BUILD, "result");
+    until("the successful run is cleaned up", || {
+        world.made().is_empty()
+    });
+    assert!(logs(2).iter().all(|log| !log.exists()));
+    assert_eq!(
+        logs(1).map(|log| fs::read_to_string(log).ok()),
+        [Some("Original".into()), Some("Original".into())]
+    );
+}
