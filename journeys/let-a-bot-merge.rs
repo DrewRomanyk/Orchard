@@ -483,7 +483,11 @@ export const { send, Refused } = await import("./writer.mjs");
     };
     let first = until("the first answer", || {
         let now = doors.host.get(&at);
-        settled(&now).then_some(now.clone()).ok_or(now)
+        if settled(&now) {
+            return Ok(now);
+        }
+        doors.host.tap(&format!("{at}/look"), &json!({}));
+        Err(now["actions"].clone())
     });
     assert_eq!(doors.orders(number), ["/merge"]);
     if first["actions"][0]["request"]["nextAt"].is_string() {
