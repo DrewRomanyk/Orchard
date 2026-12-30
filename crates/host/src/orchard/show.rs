@@ -1825,7 +1825,7 @@ pub fn archiving(now: store::Archiving, tasks: &[store::TaskLine]) -> Archiving 
     }
 }
 
-pub fn archived_project(one: store::ArchivedProject) -> ArchivedProject {
+pub fn archived_project(one: store::ArchivedProject, only_here: i64) -> ArchivedProject {
     ArchivedProject {
         id: one.id,
         name: one.name,
@@ -1835,7 +1835,7 @@ pub fn archived_project(one: store::ArchivedProject) -> ArchivedProject {
         base: one.base,
         open_tasks: one.open_tasks,
         tasks: one.tasks,
-        only_here: one.only_here,
+        only_here,
         pause: one.pause,
         at: moment(one.at),
         by: one.by,

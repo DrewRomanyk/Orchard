@@ -3,6 +3,7 @@
 //! is stored, and it is no evidence. See `docs/decisions/015-try-it.md`.
 
 use std::{
+    collections::BTreeSet,
     ops::RangeInclusive,
     process::ExitStatus,
     sync::{
@@ -62,13 +63,32 @@ const SILENT: &str = "The program does not listen any more.";
 const NOBODY_KNOWS: &str = "Something it started may still be running, and Orchard could not find \
     out. It cannot reach your work or your files. Restart your computer to end it.";
 
-/// There is one at most. The last one stays here until the next.
+/// There is one at most. Archiving retires it even if the owner later restores the project.
 #[derive(Default)]
-pub struct Previews(Mutex<Option<One>>);
+pub struct Previews(Mutex<Slot>);
+
+#[derive(Default)]
+struct Slot {
+    one: Option<One>,
+    // After an archive the list can be empty again. A repeat of a start that saw an empty
+    // list would otherwise pass the newest check and run the program a second time.
+    from_empty: BTreeSet<String>,
+}
 
 struct One {
     preview: Preview,
     stop: Arc<AtomicBool>,
+    archived: bool,
+}
+
+impl One {
+    fn stop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if goes_on(&self.preview) {
+            self.preview.state = PreviewState::Stopping;
+            self.preview.address = None;
+        }
+    }
 }
 
 /// What to start, as it was on screen.
@@ -94,19 +114,37 @@ enum Look {
 }
 
 impl Orchard {
-    /// The owner archives its project.
-    pub(super) fn stop_preview_of(&self, project: &str) {
-        let of = |one: &Preview| (one.project_id == project).then(|| one.id.clone());
-        let id = lock(&self.previews.0)
+    /// Hide it at once, but keep its port and folders reserved until cleanup finishes.
+    pub(super) fn archive_preview(&self, project: &str) {
+        let mut slot = lock(&self.previews.0);
+        if let Some(one) = slot
+            .one
+            .as_mut()
+            .filter(|one| one.preview.project_id == project)
+        {
+            one.stop();
+            if goes_on(&one.preview) {
+                one.archived = true;
+            } else {
+                slot.one = None;
+            }
+        }
+    }
+
+    pub(super) fn preview_uses(&self, project: &str) -> bool {
+        let slot = lock(&self.previews.0);
+        slot.one
             .as_ref()
-            .and_then(|one| of(&one.preview));
-        // Another one that began meanwhile is not of this project, because nothing in it starts.
-        let _ = id.map(|id| self.end_preview(&id));
+            .is_some_and(|one| one.preview.project_id == project && goes_on(&one.preview))
     }
 
     pub(super) fn all_previews(&self) -> Vec<Preview> {
-        let one = lock(&self.previews.0);
-        one.iter().map(|one| one.preview.clone()).collect()
+        let slot = lock(&self.previews.0);
+        slot.one
+            .iter()
+            .filter(|one| !one.archived)
+            .map(|one| one.preview.clone())
+            .collect()
     }
 
     /// Returns at once. A repeat of the tap starts nothing.
@@ -115,9 +153,19 @@ impl Orchard {
         let _turn = self.owner_turn.lock().await;
         let (view, position) = self.phase_in_task(phase).await?;
         let id = start.request_id.as_str().to_owned();
-        let shown = lock(&self.previews.0)
-            .as_ref()
-            .map(|one| one.preview.clone());
+        let (shown, repeated) = {
+            let slot = lock(&self.previews.0);
+            if slot.one.as_ref().is_some_and(|one| one.archived) {
+                return Err(Refusal::new(
+                    Problem::Blocked,
+                    "The previous preview is still stopping. Try again shortly.",
+                ));
+            }
+            (
+                slot.one.as_ref().map(|one| one.preview.clone()),
+                slot.from_empty.contains(&id),
+            )
+        };
         if let Some(one) = shown.as_ref().filter(|one| one.id == id) {
             let sent = (phase, &start.result_id, &start.commit, &start.how_to_try);
             let known = (&*one.phase_id, &one.result_id, &one.commit, &one.how_to_try);
@@ -130,7 +178,7 @@ impl Orchard {
             );
             return Err(Refusal::new(Problem::Blocked, why));
         }
-        if shown.map(|one| one.id) != start.newest {
+        if repeated || shown.map(|one| one.id) != start.newest {
             return Err(outdated("Another result was tried since."));
         }
         if view.review.is_some() {
@@ -175,7 +223,17 @@ impl Orchard {
             output: None,
         };
         let stop = wanted.stop.clone();
-        *lock(&self.previews.0) = Some(One { preview, stop });
+        {
+            let mut slot = lock(&self.previews.0);
+            if start.newest.is_none() {
+                slot.from_empty.insert(preview.id.clone());
+            }
+            slot.one = Some(One {
+                preview,
+                stop,
+                archived: false,
+            });
+        }
         self.tell_project(&wanted.project);
         self.spawn(|orchard| orchard.run_preview(wanted));
         Ok(())
@@ -184,13 +242,9 @@ impl Orchard {
     /// The owner stops the one on screen. One that has ended is what they wanted.
     pub(super) fn end_preview(&self, id: &str) -> Reply<()> {
         let mut held = lock(&self.previews.0);
-        let one = held.as_mut().filter(|one| one.preview.id == id);
+        let one = held.one.as_mut().filter(|one| one.preview.id == id);
         let one = one.ok_or_else(|| nothing_here("page to stop"))?;
-        one.stop.store(true, Ordering::SeqCst);
-        if goes_on(&one.preview) {
-            one.preview.state = PreviewState::Stopping;
-            one.preview.address = None;
-        }
+        one.stop();
         let project = one.preview.project_id.clone();
         drop(held);
         // Another page still shows the link, and the program can take long to end.
@@ -403,11 +457,14 @@ impl Orchard {
 
     /// `set` also hears whether the owner stopped it. Stopping waits for the same lock.
     fn set_preview(&self, id: &str, project: &str, set: impl FnOnce(&mut Preview, bool)) {
-        let mut one = lock(&self.previews.0);
-        if let Some(one) = one.as_mut().filter(|one| one.preview.id == id) {
+        let mut slot = lock(&self.previews.0);
+        if let Some(one) = slot.one.as_mut().filter(|one| one.preview.id == id) {
             set(&mut one.preview, one.stop.load(Ordering::SeqCst));
+            if one.archived && !goes_on(&one.preview) {
+                slot.one = None;
+            }
         }
-        drop(one);
+        drop(slot);
         self.tell_project(project);
     }
 }
