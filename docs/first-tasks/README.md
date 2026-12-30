@@ -131,6 +131,14 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 
 ### Merge a change
 
+**When `node scripts/merge.mjs status` shows a queue**, builders use [tries](#try-single-tests-at-github) while waiting. After the review below, the keeper runs `mise exec -- node scripts/merge.mjs queue <number>` from current `main`. It requests the entry check with the `check` label and asks for auto-merge at the reviewed head. GitHub builds one joined commit at a time. See the [queue decision](../decisions/005-join.md#the-merge-queue). For a failure that passed twenty times, run `node scripts/merge.mjs chance <joined commit>` to open or renew its issue, including when a previous issue blocked the change.
+
+If GitHub’s test merge still has old workflows, `queue` stops before requesting the check. Update the branch with current `main`, wait for GitHub to refresh the test merge and ask again. A clean merge made by Git keeps the reviews.
+
+After an hour with `main` red, only a repair may enter. Take in the red commits and run `mise exec -- node scripts/merge.mjs queue <number> --repairs "<how>"`. It writes the explanation on the pull request. Each gate checks that somebody with write access gave it for this head and these red commits.
+
+**While the queue is off**, use the quick check and manual merge below. Never request auto-merge until the queue and required check are both active.
+
 [`merge.mjs`](../../scripts/merge.mjs) merges one pull request into `main` and refuses with one sentence that says what is missing. Run it in a copy that stands at `origin/main`. `status` shows what is in the way of each open one, and which commit of `main` passed everything, among the last 50.
 
 `merge` and `mac` take only an open pull request from a branch of this repository, opened by somebody who may write to it. `mac` also takes `main` and each commit that `main` itself once was at, but none from inside a branch that was merged. Do not name one from before 2026-12-27: most have no Mac's part yet, and they leave files behind that stop the next run. Without `--at-github`, `mac` runs that code on your own computer. If GitHub does not answer, that is a no. Somebody else's work comes in on a branch of your own, once you have read it.
@@ -195,7 +203,8 @@ A whole check runs each test that failed again, in at least five copies at once,
 - After two days without a repair each report lists it as late.
 - The check of `main` stays red, but one that is `Red by chance only` stops no merge. `node scripts/merge.mjs chance main` opens the issues of what it says.
 - Only tests of Rust and of the page run again. Another step that fails has no names of tests to try.
-- A test may fail by chance only if `MAY_BE_CHANCE` in [`chance.mjs`](../../scripts/chance.mjs) has its file. Those are ten files about looks and focus. A test about what a tap decides or starts, or about a stranger's text, goes into another file.
+- In a joint check outside the queue, a test may fail by chance only if `MAY_BE_CHANCE` in [`chance.mjs`](../../scripts/chance.mjs) has its file. Those are ten files about looks and focus. A test about what a tap decides or starts, or about a stranger's text, goes into another file.
+- In the queue, even a guard or a test the change brings or alters may pass after twenty clean tries. At most three distinct named Linux failures qualify and an open issue for any of them stops the merge. A Mac failure stays red.
 - A test of Rust that hangs is stopped after 15 minutes and has failed.
 
 ### The lane
@@ -220,6 +229,10 @@ mise exec -- node scripts/lane.mjs --branch <name> --commit "$(git rev-parse HEA
 
 ### Try single tests at GitHub
 
+With the queue on, `mise exec -- node scripts/try.mjs --whole 123` tries pull request 123 as it would join the current `main`. Add `--mac` to include the Mac tests. The change must be open, from this repository, by someone with write access. A conflict or a changed head or base needs a new try. The command prints the run link, the joined commit and a short result. No try counts for a merge.
+
+Two whole tries can run beside the queue. Each uses at most three Linux jobs. If the places are taken, try again later. The optional Mac jobs give up their places when a group needs them. The Linux tests run to completion.
+
 If the places of your own computer are taken, [`try.mjs`](../../scripts/try.mjs) plays single tests on one of GitHub's. Push the commit first, to a branch without a pull request or to a draft, which starts no check. Then start one of these in the background, go on with something else and read its few lines once it ended:
 
 ```sh
@@ -229,7 +242,7 @@ mise exec -- node scripts/try.mjs web/tests/browser/ask.spec.ts --project phone 
 mise exec -- node scripts/try.mjs "scripts/merge.test.mjs nothing merges that is a draft"
 ```
 
-- **It is no check.** It writes nothing at the commit, and no merge counts it. Whatever it says, the change still needs its quick check.
+- **It is no check.** It writes nothing at the commit, and no merge counts it. Whatever it says, the change still needs the checks for merging.
 - Nobody has to ask GitHub how far it is. The script waits, until the next hour if everybody together asked GitHub too much, and ends with 0 if nothing failed, 1 if something did, 2 if the order was wrong and 3 without a result. It names the failed tests, and each name that fitted no test, which is no result. The whole log is in `~/.cache/orchard/tries`.
 - A test in Rust has to build first, each time from nothing. On 2026-12-28 a program of ten journeys took 4.1 minutes, of which 2 for the tools, 1.8 to build and 20 seconds to play. A file of the page five times took 1.2 minutes, and all tests of `merge.mjs` 1.8. None waited for a computer.
 - At most four run at once for everybody. None begins while the running checks may want all of GitHub's computers, and the youngest one ends if a job of a check has to wait. It then starts again by itself. The whole of `main` counts only with the computers that it has, because it holds its other jobs back on purpose. `node scripts/try.mjs --waits` says how many tries of a computer had to wait for checks, and how long.
@@ -276,7 +289,7 @@ Do not start a check to hand off, and do not wait for one in a shell. Push, then
 - One check runs at a time on each of the two computers, also with those that somebody starts by hand in the lane.
 - **Once the repository is public, a pull request is checked on [GitHub's own computers](../decisions/005-join.md#githubs-own-computers-check-pull-requests),** and the job `Result` says how it ended. Its log names a part that is missing. Each part has a job with its own log. The Mac's part [plays apart from it](#the-macs-part-at-github). Everything above stays true but for the computer.
   - To run one part by hand, for example the second of five with the tests in Rust: `mise exec -- node scripts/check.mjs --quick --browser --part rust:2/5 --tell <file>`. It counts as no check.
-  - A pull request from a fork gets its result only in the log, and no status, so it cannot be merged. Read it, push it to a branch here and open a pull request from that.
+  - The suite skips a pull request from a fork and it cannot be merged. Read it, push it to a branch here and open a pull request from that.
   - A new step of `check.mjs` needs a place in [`divide.mjs`](../../scripts/divide.mjs), or every divided check stops.
 - **`main` is red if one of its two whole runs is,** and only a later pass of the same one ends that. `merge.mjs status` names which it is. "On GitHub's computers" means the run "GitHub's computers" of that commit: its job `Result` has the failed tests, and the job of the part has their whole output.
 - **Whether both played the same:** `mise exec -- node scripts/github/names.mjs <commit>` writes the tests of each run with how they ended into a file, and says what stands in only one of them. The sums in the status can match although the tests differ. `light` always differs, because GitHub's computers have too few processors. The tests of Orchard as a service are only there, and it says so without counting them.
