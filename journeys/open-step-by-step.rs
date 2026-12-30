@@ -2179,6 +2179,41 @@ async fn in_an_archived_project_no_flag_goes_up() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn held_words_during_a_rollout_still_need_permission_for_an_open_phase() -> Result<()> {
+    use orchard_core::artifact::{Event, How, When};
+    let mut menu = Menu::designed(&design(&block(STEPS))).await?;
+    done(menu.approve(1, 1, 0, true).await?);
+    let mut kind = flags();
+    kind.events.push(orchard_store::OfEvent {
+        event: Event {
+            name: "variant_changed".into(),
+            when: When::Changes("variant".into()),
+        },
+        says: "The variant changed.".into(),
+        suggests: How::Batch,
+    });
+    let fields = vec![("variant", Value::Text("another".into()))];
+    let reading = look("menu", "next".into(), fields, None);
+    menu.keep(&menu.flag, &kind, Seen::Reading(&reading))
+        .await?;
+    let store = &menu.desk.store;
+    let page = store.news_on_page("home", &menu.task, false).await?;
+    let flag = page
+        .iter()
+        .find(|one| one.link.artifact == menu.flag)
+        .unwrap();
+    assert_eq!(flag.held.len(), 1);
+    assert_eq!(flag.held[0].event, "variant_changed");
+    let inbox = store.news_for_owner("home").await?;
+    assert_eq!(inbox.len(), 1);
+    assert_eq!(inbox[0].artifact, menu.flag);
+    assert_eq!(inbox[0].since, flag.held[0].at);
+    let raw = store.news_of_task("home", &menu.task).await?;
+    assert_eq!(raw, page, "looking gave nothing to the agent");
+    Ok(())
+}
+
 /// The place changes with each deployment of anybody, for as long as the flag opens.
 #[tokio::test]
 async fn what_orchard_looks_at_itself_is_no_news_for_the_owner() -> Result<()> {
@@ -2187,7 +2222,15 @@ async fn what_orchard_looks_at_itself_is_no_news_for_the_owner() -> Result<()> {
     let many = async |menu: &Menu| {
         let all = menu.desk.store.news_for_owner("home").await?;
         assert!(all.iter().all(|one| one.artifact == menu.place));
-        Ok::<_, sqlx::Error>(all.iter().map(|one| one.many).sum::<i64>())
+        let count = all.iter().map(|one| one.many).sum::<i64>();
+        let page = menu
+            .desk
+            .store
+            .news_on_page("home", &menu.task, false)
+            .await?;
+        let held = page.iter().flat_map(|one| &one.held);
+        assert_eq!(held.count(), usize::try_from(count).unwrap());
+        Ok::<_, sqlx::Error>(count)
     };
     menu.runs = Contains::No;
     menu.look_at_place().await?;
@@ -2195,6 +2238,17 @@ async fn what_orchard_looks_at_itself_is_no_news_for_the_owner() -> Result<()> {
     menu.runs = Contains::Yes;
     menu.look_at_place().await?;
     assert_eq!(many(&menu).await?, before, "the change is there");
+    // The same arrival can instead be the event that wakes a wait.
+    let wake = "UPDATE link_news SET wakes=? WHERE seq=
+        (SELECT max(seq) FROM artifact_news WHERE event='change.arrived')";
+    for wakes in [true, false] {
+        let changed = sqlx::query(wake)
+            .bind(wakes)
+            .execute(&menu.desk.raw)
+            .await?;
+        assert_eq!(changed.rows_affected(), 1);
+        assert_eq!(many(&menu).await?, before + i64::from(wakes));
+    }
     menu.runs = Contains::No;
     menu.look_at_place().await?;
     assert_eq!(many(&menu).await?, before + 1, "it was taken back");

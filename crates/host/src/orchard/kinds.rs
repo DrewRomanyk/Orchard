@@ -690,6 +690,7 @@ fn show(
             .map(|one| KindFinds {
                 says: one.says.clone(),
                 example: one.example.clone(),
+                starts: one.starts.clone(),
             })
             .collect(),
         fields: shown_fields(known.fields_in(Place::Everywhere)),

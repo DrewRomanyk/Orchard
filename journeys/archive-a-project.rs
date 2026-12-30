@@ -287,7 +287,7 @@ async fn a_page_from_before_the_archive_changes_nothing() -> Result<()> {
     );
     assert_eq!(store.take(tap(), &question, 1).await?, no);
     assert_eq!(store.choose_task(tap(), &asks, pause).await?, no);
-    let held = store.hold_task(tap(), &asks, pause, &[]).await?;
+    let held = store.hold_task(tap(), &asks, pause, &[], &[]).await?;
     assert_eq!(held, Tapped::Refused(ARCHIVED));
     let up = TakingUp {
         publication: 1,

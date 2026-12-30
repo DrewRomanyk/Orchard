@@ -214,6 +214,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/projects/{id}/rules", rules, id),
         show!("/api/projects/{id}/may-create", may_create, id),
         show!("/api/previews", previews),
+        show!("/api/storage", storage),
         show!("/api/projects/{id}/proposals", proposals, id),
         show!("/api/projects/{id}/pause", pausing, id),
         show!("/api/projects/{id}/archive", archiving, id),
@@ -393,6 +394,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             "/api/previews/stop",
             async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(stop)| {
                 app.desk.stop_preview(&by.owner, stop).await.map(Json)
+            },
+        ),
+        change(
+            "/api/storage/clear",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(clear)| {
+                app.desk.clear_storage(&by.owner, clear).await.map(Json)
             },
         ),
         tap!("/api/projects/{id}/settings", change_project),

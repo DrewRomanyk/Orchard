@@ -897,8 +897,8 @@ impl OwnerDesk for Orchard {
         self.task_view(task).await?;
         let all = self.all_kinds().await?;
         let known = all.usable(kind)?;
-        let (by_itself, _) = self.acts_once_linked(known, (theirs, place), task).await?;
-        Ok(WouldAct { by_itself })
+        let (would, _) = self.rules_once_linked(known, (theirs, place), task).await?;
+        Ok(would)
     }
 
     async fn artifact(&self, artifact: &str) -> Reply<Artifact> {
@@ -1668,22 +1668,21 @@ impl OwnerDesk for Orchard {
     async fn pause(&self, owner: &str, project: &str, pause: PauseProject) -> Reply<Project> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &pause.request_id);
-        let stops = pause.stops.map(|stops| {
-            let stops = stops.into_iter();
-            stops
-                .map(|w| (w.phase_id, w.generation))
-                .collect::<Vec<_>>()
-        });
+        let stops = pause.stops.as_deref().map(workers);
+        let shown = workers(pause.waits.as_deref().unwrap_or_default());
         let waits = self.live.did_not_begin();
         let running = match &stops {
             Some(stops) => Running::Stop(stops),
-            None => Running::MayFinishBut(&waits),
+            None => Running::MayFinishBut {
+                waits: &waits,
+                shown: &shown,
+            },
         };
         let done = self.store.pause(tap, project, pause.newest, running);
         let done = match done.await? {
             Tapped::Refused(No::Outdated) => {
                 return Err(outdated(
-                    "The project was paused by another tap, or other workers run in it now.",
+                    "The pause or the workers that would stop have changed.",
                 ));
             }
             done => did(done)?,
@@ -1840,7 +1839,11 @@ impl OwnerDesk for Orchard {
             pace: hold.pace,
         };
         let waits = self.live.did_not_begin();
-        let done = self.store.hold_task(tap, task, shown, &waits).await?;
+        let seen = workers(hold.waits.as_deref().unwrap_or_default());
+        let done = self
+            .store
+            .hold_task(tap, task, shown, &waits, &seen)
+            .await?;
         self.end_cut_off(did(done)?, "hold recorded", Why::Paused)
             .await?;
         self.changed();
@@ -1886,6 +1889,15 @@ impl OwnerDesk for Orchard {
     async fn stop_trial(&self, _: &str, project: &str, stop: StopTrial) -> Reply<Vec<Trial>> {
         Self::stop_trial(self, project, &stop.trial_id)?;
         Ok(self.trials_of(project))
+    }
+
+    async fn storage(&self) -> Reply<Storage> {
+        Ok(self.storage_now())
+    }
+
+    async fn clear_storage(&self, _: &str, clear: ClearStorage) -> Reply<Storage> {
+        self.begin_to_clear(clear).await?;
+        Ok(self.storage_now())
     }
 
     async fn previews(&self) -> Reply<Vec<Preview>> {

@@ -2240,3 +2240,35 @@ fn new_readers_or_another_account_on_the_held_token_stop_the_push() {
         orchard.stop();
     }
 }
+
+#[test]
+fn reconnecting_never_sends_what_was_accepted_offline() {
+    let (desk, orchard, project) = begun(None);
+    works(&desk, "", None);
+    let choice = ("by_itself", true, false);
+    allow(&orchard, &project, choice);
+    let path = format!("/api/projects/{project}/upstream");
+    let at = goes_to(&orchard);
+    orchard.tap(&path, &json!({ "was": at }));
+    let old = orchard.add_task(&project, "Offline");
+    accept_all(&orchard, &old);
+    orchard.stop();
+
+    let orchard = Orchard::start(&desk.place);
+    nothing_left(&desk);
+    orchard.tap(&path, &json!({ "upstream": at }));
+    orchard.stop();
+    let orchard = Orchard::start(&desk.place);
+    until("the right ended or sent the work", || {
+        orchard.get(&may_create(&project))["number"] == 0
+            || orchard.task(&old)["pullRequest"]["state"] == "opened"
+    });
+    nothing_left(&desk);
+    allow(&orchard, &project, choice);
+    let later = orchard.add_task(&project, "Later");
+    accept_all(&orchard, &later);
+    desk.is_there_once(&orchard, &later);
+    assert_eq!(desk.asked("create").len(), 1);
+    assert_eq!(orchard.task(&old)["pullRequest"], Value::Null);
+    orchard.stop();
+}

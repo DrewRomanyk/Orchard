@@ -137,7 +137,10 @@
         "finds": [
           {
             "example": "/home/kim/shop/new-menu.switch.json",
-            "says": "The full path of its file"
+            "says": "The full path of its file",
+            "starts": [
+              "/"
+            ]
           }
         ],
         "folder": "/Users/drew/kinds/switch-file",
@@ -283,7 +286,10 @@
           "finds": [
             {
               "example": "/home/kim/shop/new-menu.switch.json",
-              "says": "The full path of its file"
+              "says": "The full path of its file",
+              "starts": [
+                "/"
+              ]
             }
           ],
           "folder": "/Users/drew/kinds/switch-file",

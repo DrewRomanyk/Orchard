@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -177,6 +177,25 @@ export const test = base.extend<{ web: string; packs: string | undefined; prepar
 export { expect };
 
 export const CHECK = 'echo "The notes say: $(cat notes.md)"\ngrep -q right notes.md\n';
+
+/** Begins a check that waits until `letGo`. It sees only its own copy of the files, so it waits there until the test takes this away. */
+export const HELD = "touch held\nwhile [ -e held ]; do sleep 0.2; done\n";
+
+/** Lets the one check that waits go on. */
+export async function letGo({ dir }: Orchard) {
+  let at: string[] = [];
+  await expect.poll(() => {
+    try {
+      at = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith("/held"));
+    } catch (error) {
+      // Orchard clears a folder while this reads it. The next look sees the rest.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      at = [];
+    }
+    return at.length;
+  }, { timeout: 90_000 }).toBe(1);
+  rmSync(join(dir, at[0]!));
+}
 
 /** A new task whose only check passes on the word "right", and the page on which its design waits. */
 export async function toApprove(page: Page, orchard: Orchard, runs: string[], check = CHECK) {

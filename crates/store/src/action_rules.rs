@@ -658,9 +658,10 @@ impl Store {
         Ok(all)
     }
 
-    /// The rules that let something happen by itself for a project or task, at an artifact or where none is yet.
-    /// `kind` is as it is at that place. Whether anything holds them back now is another question.
-    pub async fn by_itself_at(
+    /// The rules that let somebody other than the owner act for a project or task, at an artifact or
+    /// where none is yet. `kind` is as it is at that place. Whether anything holds them back now is
+    /// another question.
+    pub async fn rules_at(
         &self,
         space: &str,
         at: RulesFor<'_>,
@@ -688,9 +689,22 @@ impl Store {
             };
             let rule = counts(&mut tx, place, name, of_kind).await?;
             all.extend(
-                rule.filter(|rule| rule.choice.who == Who::ByItself && rule.digest == act.digest),
+                rule.filter(|rule| rule.choice.who != Who::Owner && rule.digest == act.digest),
             );
         }
+        Ok(all)
+    }
+
+    /// The rules that let something happen by itself for a project or task, at an artifact or where none is yet.
+    /// `kind` is as it is at that place. Whether anything holds them back now is another question.
+    pub async fn by_itself_at(
+        &self,
+        space: &str,
+        at: RulesFor<'_>,
+        kind: (&str, &OfKind),
+    ) -> Result<Vec<RuleView>> {
+        let mut all = self.rules_at(space, at, kind).await?;
+        all.retain(|rule| rule.choice.who == Who::ByItself);
         Ok(all)
     }
 

@@ -543,8 +543,6 @@ export type Artifact = {
    * before is not in the news.
    */
   beganAgainAt?: string,
-  /** Where it is, as its kind says it. */
-  place?: string,
   /**
    * It was here before. What is different for the owner at `place` lets nobody act until they
    * confirm it with `ConfirmPlace`.
@@ -557,6 +555,8 @@ export type Artifact = {
   byItself?: Array<ActsThen>,
   id: string,
   kindId: string,
+  /** The kind's own ID of it. */
+  theirs: string,
   /** The title of its kind. */
   kind: string,
   title: string,
@@ -579,6 +579,8 @@ export type Artifact = {
   unseen: number,
   icon?: string,
   link?: string,
+  /** Where it is, as its kind says it. */
+  place?: string,
   version?: string,
   /** The account under which an action appears there. Say it in each question. */
   actsAs?: string,
@@ -725,6 +727,8 @@ export type ArtifactStep = {
 export type ArtifactSummary = {
   id: string,
   kindId: string,
+  /** The kind's own ID of it. */
+  theirs: string,
   /** The title of its kind. */
   kind: string,
   title: string,
@@ -747,6 +751,8 @@ export type ArtifactSummary = {
   unseen: number,
   icon?: string,
   link?: string,
+  /** Where it is, as its kind says it. */
+  place?: string,
   version?: string,
   /** The account under which an action appears there. Say it in each question. */
   actsAs?: string,
@@ -1212,6 +1218,51 @@ export type ChosenPerson = {
   name: string,
 };
 
+export type ClearStorage = {
+  requestId: string,
+  /** `Measured.clearable` as it was on screen. If any of it changed since, nothing goes. */
+  of: Array<ClearThis>,
+};
+
+export type ClearThis = {
+  is: Clears,
+  id: string,
+  version: number,
+};
+
+export type Clearable = {
+  is: Clears,
+  id: string,
+  /** The project, or the path of the folder that threads read. Not Orchard's words, so inert text. */
+  of: string,
+  /** What the disk has again without it, at most: a copy can share its blocks with another file. */
+  bytes: number,
+  /** Another one once something in it changed. */
+  version: number,
+};
+
+export type Cleared = {
+  /** The time of the tap. */
+  at: string,
+  /** How many went. */
+  gone: number,
+  /** At most, as `Clearable.bytes`. */
+  bytes: number,
+  /**
+   * How many are cleared and still take room, because the system did not remove them. Orchard
+   * tries that again by itself.
+   */
+  later: number,
+  /** How many stayed, because somebody uses them, they changed or they may be the only copy. */
+  stayed: number,
+};
+
+/**
+ * What a tap can clear, because it can be made again. The owner's command brings `downloads` back, and
+ * Orchard a `copy` by itself.
+ */
+export type Clears = "downloads" | "copy";
+
 /** What Orchard puts around an agent that works through a plugin, and all that is in there. */
 export type ClosedRoom = {
   /** What runs in it, with its arguments. */
@@ -1461,6 +1512,14 @@ export type DesignRevision = {
   number: number,
   /** Markdown. Show it as inert text: no HTML, images or remote content. */
   text: string,
+};
+
+/** In bytes, as everything about storage. */
+export type DiskNow = {
+  free: number,
+  whole: number,
+  /** Nothing starts if less than this would stay free. */
+  reserve: number,
 };
 
 /** What the owner runs so that checks find their downloads. Orchard never does. */
@@ -1891,6 +1950,8 @@ export type InPause = {
   pause: number,
   /** `Task.pace` on screen. */
   pace: number,
+  /** Workers shown waiting for disk space. Absent when none were shown. */
+  waits?: Array<SeenWorker>,
 };
 
 export type Inbox = {
@@ -2312,6 +2373,7 @@ export type KindField = {
 export type KindFinds = {
   says: string,
   example: string,
+  starts: Array<string>,
 };
 
 export type KindInput = {
@@ -2659,6 +2721,10 @@ export type LinkArtifact = {
   phaseId?: string,
   /** `WouldAct.byItself` as on screen. The Host refuses if more can happen by itself now. */
   byItself?: Array<ActsThen>,
+  /** `WouldAct.lead` as on screen. The Host refuses if the Lead can trigger something else now. */
+  lead?: Array<ActsThen>,
+  /** `WouldAct.worker` as on screen. The Host refuses if a worker can trigger something else now. */
+  worker?: Array<ActsThen>,
 };
 
 export type ListFor = {
@@ -2758,6 +2824,16 @@ export type MayCreateNow = {
   at: string,
   /** Why it does nothing now. */
   rests?: string,
+};
+
+export type Measured = {
+  at: string,
+  /** One for each use, also with nothing. */
+  uses: Array<StorageUse>,
+  /** Something could not be read, so it is more than this. */
+  isShort: boolean,
+  /** The largest first. */
+  clearable: Array<Clearable>,
 };
 
 /**
@@ -3162,6 +3238,8 @@ export type PauseProject = {
   newest: number,
   /** The workers on screen, to stop all of them now. Absent lets them finish. */
   stops?: Array<SeenWorker>,
+  /** Workers shown waiting for disk space. Absent when none were shown. */
+  waits?: Array<SeenWorker>,
 };
 
 /**
@@ -5147,6 +5225,43 @@ export type StopTrial = {
   trialId: string,
 };
 
+/** What takes room on the disk of this computer. */
+export type Storage = {
+  /** Where all of it lies. */
+  folder: string,
+  /** The next answer says something newer. */
+  isMeasuring: boolean,
+  isClearing: boolean,
+  /** It could not be read the last time. Orchard tries again when somebody looks some minutes later. */
+  couldNotMeasure: boolean,
+  /** Absent if the system does not say. */
+  disk?: DiskNow,
+  /** Absent until all of it was read, and once that failed or a tap found that it is not true any more. */
+  measured?: Measured,
+  /** What the last tap cleared since Orchard started. */
+  cleared?: Cleared,
+};
+
+/**
+ * What something on the disk is for. They come in this order.
+ * - `projects`: Orchard's own copies of the projects with every save, the Lead's notes and the edits
+ * of threads. It can be the only copy.
+ * - `working`: the folders of agents and checks, what a tool keeps so that the same agent can go on,
+ * and what tools wrote about bad ends. All of it goes by itself.
+ * - `record`: tasks, conversations, logs and evidence.
+ * - `kept`: folders with something that no save can hold. The owner decides about them.
+ * - `downloads`: what the owner prepared for checks.
+ * - `copies`: Orchard's copies of folders that threads read.
+ * - `before`: the way back from an update, and what going back left.
+ * - `other`: everything else in Orchard's folder, also what the owner put there.
+ */
+export type StorageOf = "projects" | "working" | "record" | "kept" | "downloads" | "copies" | "before" | "other";
+
+export type StorageUse = {
+  is: StorageOf,
+  bytes: number,
+};
+
 export type SuggestedAccept = {
   by: SuggestedWho,
   /** What has to hold for exactly the commit of the result. */
@@ -5293,9 +5408,9 @@ export type Task = {
 export type TaskArtifact = {
   linkId: string,
   artifact: ArtifactSummary,
-  /** What the owner has to look at, oldest first. After the last phase that is all news. */
+  /** Updates that need the owner, oldest first. */
   held: Array<ArtifactNews>,
-  /** What the next agent gets. */
+  /** Other pending updates, including observations during a rollout. */
   waiting: Array<ArtifactNews>,
   /** After ten batches in a row that went by themselves, the owner is asked again. */
   asksAgain: boolean,
@@ -5916,9 +6031,13 @@ export type WorkflowUse = {
   earlier: number,
 };
 
-/** What rules of the owner let happen by itself at an artifact as soon as it is linked to a task. */
+/** What rules of the owner allow at an artifact as soon as it is linked to a task. */
 export type WouldAct = {
   byItself: Array<ActsThen>,
+  /** What the owner's rules let the Lead trigger without asking. */
+  lead: Array<ActsThen>,
+  /** What the owner's rules let a worker trigger without asking. */
+  worker: Array<ActsThen>,
 };
 
 /** What Continue would bring into the work with one `newerBase`. It is refused if nobody can tell. */
@@ -6063,6 +6182,10 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   CheckThen: { state: "CheckState" },
   ChosenBefore: { asks: "Asks" },
   ChosenOptional: { part: "OptionalPart" },
+  ClearStorage: { of: "ClearThis" },
+  ClearThis: { is: "Clears" },
+  Clearable: { is: "Clears" },
+  Clears: ["downloads", "copy"],
   ClosedRoom: { readable: "RoomPath", servers: "RoomServer" },
   Complete: { open: "SeenTask", unchecked: "SeenTask" },
   CompletionWarning: { open: "WarnedTask", unchecked: "WarnedTask" },
@@ -6102,6 +6225,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   HelpRequest: { kind: "HelpKind", state: "HelpState", with: "With", options: "HelpOption", original: "Original", answer: "Answered", corrected: "Corrected" },
   HelpState: ["open", "answered", "closed"],
   How: ["observe", "batch", "wake"],
+  InPause: { waits: "SeenWorker" },
   Inbox: { items: "InboxItem", sorted: "Sorted", lines: "InboxLine", proposals: "ListWaits", paused: "WaitsThere" },
   InboxItem: { section: "Section", kind: "InboxKind", step: "LatestStep" },
   InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "unseen", "action", "news", "wish", "to_open", "rollout", "to_settle"],
@@ -6136,12 +6260,13 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LineOf: ["item", "initiative", "list", "lead", "thread", "draft"],
   LineOptional: { chosen: "ChosenOptional" },
   LineStart: { kind: "AccountKind", asks: "Asks" },
-  LinkArtifact: { wants: "Wanted", byItself: "ActsThen" },
+  LinkArtifact: { wants: "Wanted", byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
   LogKind: ["said", "ran", "edited", "orchard", "room", "problem"],
   LogLine: { kind: "LogKind", step: "AgentStep" },
   MarkKind: ["refreshed", "changed"],
   MayCreate: { choices: "CreateChoice", now: "MayCreateNow" },
   MayCreateNow: { who: "WhoMay" },
+  Measured: { uses: "StorageUse", clearable: "Clearable" },
   Message: { kind: "MessageKind", check: "CheckNews", fate: "Fate" },
   MessageKind: ["decision", "interpretation", "note", "check", "design", "question", "artifact"],
   Models: { models: "OfferedModel" },
@@ -6164,7 +6289,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Pack: { from: "PackFrom", skills: "Skill", workflows: "Workflow" },
   PackFrom: ["orchard", "bundle", "folder"],
   PartKind: ["extension", "kind", "connector", "runner"],
-  PauseProject: { stops: "SeenWorker" },
+  PauseProject: { stops: "SeenWorker", waits: "SeenWorker" },
   Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen" },
   Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", afterLimit: "AfterLimit", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait", sameAgent: "RunOfTask" },
   PhaseLine: { status: "PhaseStatus", unseen: "Unseen" },
@@ -6257,6 +6382,9 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SteeredWord: ["yes", "unknown", "not_yet"],
   StepIs: ["over", "now", "next"],
   StepKind: ["designing", "phase", "merging"],
+  Storage: { disk: "DiskNow", measured: "Measured", cleared: "Cleared" },
+  StorageOf: ["projects", "working", "record", "kept", "downloads", "copies", "before", "other"],
+  StorageUse: { is: "StorageOf" },
   SuggestedAccept: { by: "SuggestedWho", needs: "AcceptNeed" },
   SuggestedWho: ["lead_when_sure", "lead"],
   TakeBackYes: { stops: "SeenWorker" },
@@ -6297,7 +6425,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Word: { by: "SaidBy", point: "Point" },
   Workflow: { phases: "WorkflowPhase", optional: "Optional" },
   WorkflowPhase: { accept: "SuggestedAccept" },
-  WouldAct: { byItself: "ActsThen" },
+  WouldAct: { byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
   WriteInThread: { asks: "Asks" },
   WriteToLead: { thread: "UpTo", about: "About", newInitiative: "NewAim" },
 };

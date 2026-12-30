@@ -80,6 +80,20 @@ test("the workflow says which steps are one phase, and what follows it ends the 
   assert.deepEqual(says(task([phase("look", "working", { partOf: "Look" })], { onlyReads: true, review: {} })), ["Look: Look now, Your OK later"], "its own name counts, also for a review");
 });
 
+test("the flag's schedule follows the work in Rollout even when another phase comes last", () => {
+  const work = task([
+    phase("prepare", "done", { partOf: "ROLLOUT", run: run("2026-12-21T09:00:00Z") }),
+    phase("write", "working", ends),
+  ], { rolloutPlans: { plans: [{ flag: "timer", steps: [{ share: "10%" }, { share: "100%" }] }] } });
+  const phases = phasesOf(work, github);
+  assert.deepEqual(phases.map(({ word }) => word), ["Brief", "ROLLOUT", "Look back"]);
+  assert.equal(phases[1]!.talk?.id, "prepare");
+  assert.deepEqual(says(work, github).slice(1), [
+    "ROLLOUT: Prepare past, 10% later, 100% later",
+    "Look back: Write now, Your OK later, Pull request later, Merged later",
+  ]);
+});
+
 test("a phase has the conversation of its agent, and only the steps of that agent go on in it", () => {
   const work = [
     phase("reproduce", "done", { ...build, run: run("2026-12-21T09:00:00Z") }), phase("fix", "done", { ...build, run: run("2026-12-21T10:00:00Z") }),

@@ -210,9 +210,9 @@ const EXACT: u64 = (1 << 53) - 1;
 /// Orchard, git or GitHub counts these, one step at a time. With a step in every microsecond that
 /// takes 285 years.
 const COUNTED: &str = "added after approval asks attempt choice commits draft drafts earlier ended everyHours \
-    files generation had holdsUp id mark message more n newest news now number numbers of onlyHere onto openTasks \
+    files generation gone had holdsUp id later mark message more n newest news now number numbers of onlyHere onto openTasks \
     others override pace pause plan plugins proposal publication questions reading removed revision rule run save setting \
-    steering takenBy tasks tries triesUsed unseen version wording wordings working";
+    stayed steering takenBy tasks tries triesUsed unseen version wording wordings working";
 
 /// An agent can write any number here, so its contract has the bound.
 const WRITTEN: &str = "line";
@@ -226,6 +226,9 @@ const SMALL: &str = "code even left minutes percent";
 
 /// Of a file that a worker attached. `evidence_file.rs` refuses a larger one before it is kept.
 const SHOWN: &str = "height size width";
+
+/// Sizes on the disk. `storage.rs` ends them at [`EXACT`].
+const BYTES: &str = "bytes free reserve whole";
 
 /// A moment in milliseconds, which the page sends. The Host refuses one that is more than a year away.
 const MOMENT: &str = "until";
@@ -257,6 +260,7 @@ fn no_number_loses_digits_in_the_page() {
     let known = (COUNTED.split_whitespace())
         .chain(SMALL.split_whitespace())
         .chain(SHOWN.split_whitespace())
+        .chain(BYTES.split_whitespace())
         .chain([WRITTEN, MOMENT, CLOCK])
         .chain(outside)
         .collect();

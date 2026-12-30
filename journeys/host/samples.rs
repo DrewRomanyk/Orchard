@@ -980,6 +980,49 @@ pub fn archived_project() -> ArchivedProject {
     }
 }
 
+pub fn clearable(is: Clears) -> Clearable {
+    Clearable {
+        is,
+        id: s("p1"),
+        of: s("Tide"),
+        bytes: 1_200_000_000,
+        version: 1_797_000_000_000,
+    }
+}
+
+pub fn storage() -> Storage {
+    let uses = StorageOf::ALL.iter();
+    Storage {
+        folder: s("/home/owner/.local/share/orchard"),
+        is_measuring: false,
+        is_clearing: false,
+        could_not_measure: false,
+        disk: Some(DiskNow {
+            free: 210_000_000_000,
+            whole: 500_000_000_000,
+            reserve: 10_000_000_000,
+        }),
+        measured: Some(Measured {
+            at: s(AT),
+            uses: uses
+                .map(|is| StorageUse {
+                    is: *is,
+                    bytes: 1_000_000,
+                })
+                .collect(),
+            is_short: false,
+            clearable: vec![clearable(Clears::Downloads), clearable(Clears::Copy)],
+        }),
+        cleared: Some(Cleared {
+            at: s(AT),
+            gone: 2,
+            bytes: 1_200_000_000,
+            later: 1,
+            stayed: 1,
+        }),
+    }
+}
+
 pub fn accept_by(who: AcceptWho) -> AcceptBy {
     AcceptBy {
         phase: s("Review"),
@@ -1828,7 +1871,9 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "LinkArtifact",
             json!({"requestId": "1", "kindId": "example/switch-file", "theirs": "/home/kim/shop/new-menu.switch.json", "place": "shop/menu",
             "taskId": "t-1", "role": "The switch of the new menu", "wants": [{"event": "test_failed", "how": "wake"}], "phaseId": "p-1",
-            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
+            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}],
+            "lead": [{"action": "merge", "title": "Merge", "shown": "c04d"}],
+            "worker": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
         ),
         (
             "ChangeLink",
@@ -1897,6 +1942,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "name": "Claude Code"}),
         ),
         ("TakeBackReader", json!({"requestId": "1"})),
+        (
+            "ClearStorage",
+            json!({"requestId": "1", "of": [{"is": "downloads", "id": "p1", "version": 7}]}),
+        ),
         (
             "LetDraft",
             json!({"requestId": "1", "allow": true, "choice": 0}),
@@ -2167,7 +2216,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("SeenSave", json!({"phaseId": "p", "number": 3})),
         (
             "PauseProject",
-            json!({"requestId": "1", "newest": 0, "stops": [{"phaseId": "p", "generation": 3}]}),
+            json!({"requestId": "1", "newest": 0, "stops": [{"phaseId": "p", "generation": 3}],
+            "waits": [{"phaseId": "p", "generation": 3}]}),
         ),
         (
             "ArchiveProject",
@@ -2185,7 +2235,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "pause": 1, "starts": [{"phaseId": "p", "approval": 4}]}),
         ),
         ("SeenStart", json!({"phaseId": "p", "approval": 4})),
-        ("InPause", json!({"requestId": "1", "pause": 1, "pace": 2})),
+        (
+            "InPause",
+            json!({"requestId": "1", "pause": 1, "pace": 2, "waits": [{"phaseId": "p", "generation": 3}]}),
+        ),
         (
             "Start",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1, "generation": 0,
@@ -2860,6 +2913,7 @@ pub fn kind() -> Kind {
         finds: vec![KindFinds {
             says: s("The full path of its file"),
             example: s("/home/kim/shop/new-menu.switch.json"),
+            starts: vec![s("/")],
         }],
         fields: vec![
             field("percent", "People who get it", FieldType::Number, &[]),
@@ -3028,6 +3082,7 @@ pub fn artifact_summary(state: ArtifactState) -> ArtifactSummary {
     ArtifactSummary {
         id: s("artifact-1"),
         kind_id: s("example/switch-file"),
+        theirs: s("/home/kim/shop/new-menu.switch.json"),
         kind: s("Switch in a file"),
         title: s("New menu"),
         state,
@@ -3039,6 +3094,7 @@ pub fn artifact_summary(state: ArtifactState) -> ArtifactSummary {
         unseen: 2,
         icon: Some(s("switch")),
         link: Some(s("https://shop.test/new-menu")),
+        place: Some(s("shop/new")),
         version: Some(s("9c1d")),
         acts_as: Some(s("kim")),
         read_at: Some(s(AT)),
@@ -3095,6 +3151,8 @@ pub fn made_by() -> MadeBy {
 pub fn would_act() -> WouldAct {
     WouldAct {
         by_itself: vec![acts_then()],
+        lead: vec![merges()],
+        worker: vec![acts_then()],
     }
 }
 
@@ -3200,7 +3258,6 @@ pub fn artifact() -> Artifact {
             version: s("f1"),
         }),
         began_again_at: Some(s(AT)),
-        place: Some(s("shop/new")),
         place_before: Some(s("shop/old")),
         by_itself: Some(vec![acts_then()]),
     }
