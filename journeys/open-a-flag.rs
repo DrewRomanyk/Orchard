@@ -686,3 +686,45 @@ fn a_source_that_hangs_holds_up_no_tap_and_the_owner_hears_the_way_out() {
     fs::remove_file(shop.path("hangs")).unwrap();
     host.stop();
 }
+
+#[test]
+fn a_step_with_no_traffic_of_its_own_cannot_reach_the_minimum() {
+    use orchard_core::moment::moment;
+    use std::fmt::Write;
+
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+    host.stop();
+
+    let start = shop.place.number("SELECT since FROM rollouts").unwrap();
+    let mut rows = String::new();
+    // All 500 requests came in the first half of the minute that straddles the start.
+    for i in 0..=DAY / MINUTE + 1 {
+        let time = moment(start - MINUTE / 2 + i * MINUTE);
+        let (count, value) = if i == 1 { (500, "0.01") } else { (0, "null") };
+        writeln!(
+            rows,
+            r#"{{"time":"{time}","count":{count},"value":{value}}}"#
+        )
+        .unwrap();
+    }
+    fs::write(shop.path("errors.jsonl"), rows).unwrap();
+    fs::write(
+        shop.place.scripts().join("clock"),
+        (shop.turned() + DAY + MINUTE).to_string(),
+    )
+    .unwrap();
+    let host = shop.host();
+    let now = until_seen(&host, &task, |one| {
+        let says = text(&one["now"]);
+        shop.flag().1 > 10 || says.contains("waits for more") || says.contains("Nobody knows")
+    });
+    assert_eq!(shop.flag(), (true, 10), "{now}");
+    host.stop();
+}
