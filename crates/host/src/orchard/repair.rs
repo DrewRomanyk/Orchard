@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use orchard_runner::{Attempt, CheckRoom, Recorded};
+use orchard_runner::{Attempt, CheckRoom, Recorded, sweep_locks};
 use orchard_store::{Ending, LogKind, Loose, Reason};
 use tokio::{task::JoinHandle, time::timeout};
 
@@ -20,6 +20,14 @@ impl Orchard {
     /// Call this once nothing of the last Host can write any more, and before anyone can reach
     /// this one.
     pub async fn repair(&self) -> Reply<()> {
+        // Before anything asks a git.
+        let places = self.places.clone();
+        blocking(move || {
+            for copy in places.copies() {
+                sweep_locks(&copy);
+            }
+        })
+        .await?;
         // Listed first, so nothing of this Host is in it, and removed last, when the processes
         // of the last one are gone.
         let unused = self.places.unused();

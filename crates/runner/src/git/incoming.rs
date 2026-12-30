@@ -877,6 +877,7 @@ mod tests {
         }
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "It has its own git")]
     #[test]
     fn a_strangers_pull_request_comes_here_at_exactly_its_commit() {
         let there = There::new();
@@ -1173,6 +1174,7 @@ mod tests {
     }
 
     /// Before anybody can ask how large it is, git has to unpack it.
+    #[cfg_attr(on_a_mac_too, doc = "It has its own git")]
     #[test]
     fn one_endless_commit_does_not_fill_the_memory_while_it_arrives() {
         let there = There::new();

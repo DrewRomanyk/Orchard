@@ -1,3 +1,5 @@
+#![cfg_attr(on_a_mac_too, doc = "Only a Mac has processes that hide")]
+
 use std::{
     collections::HashMap,
     fs, io,

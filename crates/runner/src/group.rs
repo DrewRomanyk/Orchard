@@ -843,6 +843,7 @@ impl Tree {
 }
 
 #[cfg(all(test, not(target_os = "linux")))]
+#[cfg_attr(on_a_mac_too, doc = "Its table of processes comes from ps")]
 #[test]
 fn starts_are_compared_by_the_calendar() {
     let earlier = moment("Thu Dec 31 23:59:59 2026").unwrap();
@@ -1159,6 +1160,7 @@ mod tests {
 mod tests {
     use super::*;
 
+    #[cfg_attr(on_a_mac_too, doc = "Its table of processes comes from ps")]
     #[test]
     fn processes_of_others_do_not_count_for_the_owner() {
         // As `ps` prints them. No check in a sandbox may start it, so `tests/process.rs` does.
@@ -1182,8 +1184,16 @@ mod tests {
         assert_eq!(table.started(20), Some("Wed Dec 23 07:54:01 2026"));
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "It names a start of the computer in another way")]
+    #[test]
+    fn a_start_of_the_computer_has_one_name() {
+        let name = this_start().unwrap();
+        assert_eq!((name.len(), &name), (36, &this_start().unwrap()));
+    }
+
     /// Else a short answer would say that everything ended.
     #[cfg(not(target_os = "linux"))]
+    #[cfg_attr(on_a_mac_too, doc = "Its table of processes comes from ps")]
     #[test]
     fn a_list_without_its_own_reader_is_none() {
         let line = |pid: u32| format!("{pid} 1 {pid} S 501 Sun Dec 27 10:07:00 2026\n");
