@@ -78,6 +78,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `words_to_codex` | The same, and it starts Codex under Orchard's guard. |
 | `words_to_claude` | Python, which plays Claude Code. No real one starts. |
 | `conversations` | A local port, and Codex. Without Codex it leaves out the three tests that need it. |
+| `claude_commands` | A local port, to start a sandbox, and Claude Code. Without Claude Code it tries nothing and says so. |
 | `real` | A real agent tool. Only started by hand. |
 | `as-a-service` | A systemd that runs for you, where it makes units of its own. So checks play it only on GitHub's computers, and you start it by hand. On macOS it is empty. |
 | `self_check` | The network, and to start a sandbox. Only started by hand. |

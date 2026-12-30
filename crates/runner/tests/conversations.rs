@@ -21,7 +21,7 @@ use model::{answered_by, in_place_of_a_model};
 use orchard_runner::{
     Adapter, Antigravity, Assignment, ByUse, Claude, Codex, Conversation, Ending, Exit, Failure,
     LogLine, McpCommand, Name, Person, Reader, RunFolder, StandIn, Stream, Talks, TokenCommand,
-    Toolbox,
+    Toolbox, remove_short_way,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -64,10 +64,15 @@ impl Place {
         }
     }
 
+    fn scratch(&self, n: u8) -> PathBuf {
+        self.root.join(format!("scratch-{n}"))
+    }
+
     fn assignment(&self, n: u8, task: &str, conversation: Option<Conversation>) -> Assignment {
         let private = self.make("private");
         // Otherwise Codex looks for instructions in the folders above, which are closed to it.
         self.make(&format!("work-{n}/.git"));
+        fs::create_dir_all(self.scratch(n)).unwrap();
         let run = RunFolder::open(&private, &Name::new(&format!("run-{n}")).unwrap()).unwrap();
         let token = run.write_token(&format!("token-{n}")).unwrap();
         let path = env::var("PATH").unwrap();
@@ -81,7 +86,7 @@ impl Place {
         ];
         Assignment {
             folder: self.root.join(format!("work-{n}")),
-            scratch: self.make(&format!("scratch-{n}")),
+            scratch: self.scratch(n),
             private,
             run,
             generation: n.into(),
@@ -115,6 +120,14 @@ impl Place {
 
     fn calls(&self) -> String {
         self.root.join("calls").display().to_string()
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        for n in 1..=3 {
+            let _ = remove_short_way(&self.scratch(n));
+        }
     }
 }
 

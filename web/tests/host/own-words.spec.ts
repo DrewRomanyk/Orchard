@@ -153,6 +153,7 @@ test("a note that waits stands right above the field, below what the worker said
   await expect(said).toBeVisible();
   const field = page.getByRole("textbox", { name: "Tell the worker something" });
   await field.fill("Leave the tests alone");
+  await expect(page.getByRole("button", { name: SEND })).toHaveText("Queue");
   await page.getByRole("button", { name: SEND }).click();
   const note = mine(page, "Leave the tests alone");
   await expect(note).toContainText("Waits in line");
