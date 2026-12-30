@@ -2188,6 +2188,21 @@ test("what is not waited for, and says again and again that the page is signed o
   assert.deepEqual(waited, [250, 500, 1000, 2000, 4000]);
 });
 
+test("a lost first tap gets a quick look even on a new page, and repeated losses back off", async () => {
+  const [wire, waited] = [new Wire(), [] as number[]];
+  const host = new Host({ keep: wire.keep, fetch: wire.fetch, tabs: tab(), now: () => new Date(0), wait: async (ms) => { waited.push(ms); } });
+  wire.held.add("POST /api/act");
+  await host.open();
+  await settle();
+  for (let i = 0; i < 3; i++) {
+    const lost = host.change("/api/act", { i });
+    wire.calls.at(-1)!.drop();
+    assert.deepEqual(await lost, { kind: "unknown" });
+    await settle();
+  }
+  assert.deepEqual(waited, [250, 500, 1000]);
+});
+
 test("a healthy stream between lost taps brings the short wait back", async () => {
   let now = 0;
   const [wire, waited] = [new Wire(), [] as number[]];
