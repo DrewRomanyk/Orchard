@@ -188,21 +188,21 @@ for (const next of ["stopped", "result"] as const) test(`an interrupt whose answ
 const CAME_BACK = "You wrote this for something that changed since.";
 const thread = (page: Page, orchard: Orchard) => page.goto(`${orchard.url}#/tasks/t-late?panel=talk.t-late.${ID}`);
 
-for (const arrived of [undefined, "with the result", "among its messages"]) test(`words for a result that Orchard sends back by itself ${arrived ? `are not offered again if they stand ${arrived} although the answer was lost` : "come back to the thread, and go out only once the owner uses them"}`, async ({ page, orchard }) => {
+for (const [arrived, tapped = arrived !== undefined] of [[undefined], [undefined, true], ["with the result"], ["among its messages"]] as [string | undefined, boolean?][]) test(`words for a result that Orchard sends back by itself ${arrived ? `are not offered again if they stand ${arrived} although the answer was lost` : `come back to the thread${tapped ? " also if a tap with them never arrived" : ""}, and go out only once the owner uses them`}`, async ({ page, orchard }) => {
   const { phase, task, result, ends } = await atWork(page, orchard);
   await field(page).fill(WORDS);
+  // An earlier worker had the same words, and that says nothing about these.
+  if (!arrived) phase.takenUp.push({ id: "m-before", kind: "note", text: WORDS, at: new Date().toISOString() });
   ends("result", { result });
   await button(page, "Ask for changes…").click();
   const change = page.getByRole("textbox", { name: "What should change?" });
   await expect(change).toHaveValue(WORDS);
-  if (arrived) {
+  if (tapped) {
     await page.route("**/result", (route) => route.abort());
     await dock(page).getByRole("button", { name: "Ask for changes", exact: true }).click();
     await expect(page.getByText(/not known whether/).first()).toBeVisible();
     await page.unroute("**/result");
   }
-  // An earlier worker had the same words, and that says nothing about these.
-  else phase.takenUp.push({ id: "m-before", kind: "note", text: WORDS, at: new Date().toISOString() });
   // Its check failed, and the next worker is there already.
   if (arrived === "among its messages") {
     delete phase.result;
@@ -224,6 +224,8 @@ for (const arrived of [undefined, "with the result", "among its messages"]) test
   await expect(page.getByText(CAME_BACK)).toBeVisible();
   await audit(page);
   expect(taps(orchard)).toEqual([]);
+  // On a phone the notice of the lost answer lies above the field.
+  if (tapped) await page.getByRole("alert").getByRole("button", { name: "Dismiss" }).click();
   await button(page, "Use it here").click();
   await expect(field(page)).toHaveValue(WORDS);
   await sendAs(page, "Queue");
