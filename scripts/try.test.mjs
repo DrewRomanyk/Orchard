@@ -90,6 +90,13 @@ const group = id => ({ ...check(id), path: ".github/workflows/queue.yml", event:
 const playingAtOnce = n => Array.from({ length: n }, (_, at) => job(`rust:${at}/${n}`));
 const tried = (id, place, status = "in_progress") => ({ id, status, path: ".github/workflows/try.yml", display_title: `Try, which is no check, in place ${place}` });
 test("a try begins only if every check that runs can still have all that it may want", () => {
+  for (const prefix of ["Group on Linux / ", "Group on Linux again / "]) {
+    const build = job(prefix + "Build");
+    assert.equal(wants([job("Review")]), 30);
+    assert.equal(wants([build, job(prefix + "pages:1/9")]), 30);
+    assert.equal(wants([job(prefix + "Build", "completed"), job(prefix + "rust:1/12")]), 1);
+    assert.equal(freePlace([group(1), group(2)], [[build], [build]]).by, "checks");
+  }
   assert.equal(wants([job("Check request", "completed"), job("Plan")]), OF_A_CHECK);
   const begins = [job("Plan", "completed"), job("Build"), job("plugins"), job("small")], behind = [job("Build", "completed"), job("small", "completed"), ...[1, 2, 3].map(at => job(`rust:${at}/3`))];
   assert.deepEqual([wants([job("Plan")]), wants([]), wants(begins), wants(behind), wants([job("Plan", "completed"), job("small")])], [OF_A_CHECK, OF_A_CHECK, OF_A_CHECK, 3, 1]);

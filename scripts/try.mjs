@@ -27,7 +27,7 @@ import { askerOf, patientOf } from "./github/asks.mjs";
 import { macBusy, placeFor, request } from "./github/whole.mjs";
 import { logOf, plain } from "./github/logs.mjs";
 import { outside } from "./lane.mjs";
-import { isGroup, MACS, PLACES, SINGLES } from "./places.mjs";
+import { isGroup, LINUX, MACS, PLACES, SINGLES } from "./places.mjs";
 import { TRUNK } from "./trunk.mjs";
 import { count, failedTests, last, whyFailed } from "./what-ran.mjs";
 
@@ -172,7 +172,14 @@ export const LIMIT = 20;
 const isOf = name => run => run.path === `.github/workflows/${name}.yml` && run.status !== "completed";
 /** How many computers a check may still want. Which parts come after its build shows only once they are there. One without a build lists it as skipped. */
 export function wants(all) {
-  const jobs = all.filter(one => one.conclusion !== "skipped"), parts = jobs.filter(one => !["Check request", "Plan", "Build", "Result"].includes(one.name)), build = jobs.find(one => one.name === "Build");
+  const jobs = all.filter(one => one.conclusion !== "skipped");
+  const group = /^Group on Linux( again)? \/ /;
+  if (jobs.some(one => group.test(one.name) || one.name === "Review")) {
+    const count = jobs.filter(one => one.status !== "completed").length;
+    const building = jobs.some(one => group.test(one.name) && one.name.endsWith(" / Build") && one.status !== "completed");
+    return !building && jobs.some(one => /^Group on Linux( again)? \/ (rust|host)/.test(one.name)) ? count : Math.max(count, LINUX);
+  }
+  const parts = jobs.filter(one => !["Check request", "Plan", "Build", "Result"].includes(one.name)), build = jobs.find(one => one.name === "Build");
   const isKnown = parts.some(one => /^(rust|host)/.test(one.name)) || !build && parts.length > 0;
   return isKnown ? jobs.filter(one => one.status !== "completed").length : OF_A_CHECK;
 }

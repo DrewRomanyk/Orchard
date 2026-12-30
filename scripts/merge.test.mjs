@@ -47,7 +47,7 @@ function gitHub(path) {
     answer({ workflow_run_id: id, html_url: `https://example.test/actions/runs/${id}` });
   } else if (what.includes("/workflows/mac.yml/runs?")) answer({ workflow_runs: now.runs });
   else if (group === "api" && now.isSilent?.some(one => what.includes(one))) process.exit(1);
-  else if (what === "graphql" && fields.query.includes("mergeQueue(") && fields.query.includes("id position state baseCommit{oid} headCommit{oid} pullRequest{number headRefOid}")) answer({ data: { repository: { mergeQueue: now.queue && { entries: { nodes: now.queue, pageInfo: {} } } } } });
+  else if (what === "graphql" && fields.query.includes("mergeQueue(") && fields.query.includes("id position state baseCommit{oid} headCommit{oid} pullRequest{number headRefOid}")) answer({ data: { repository: { mergeQueue: now.queue && { entries: { nodes: now.stale?.shift() ?? now.queue, pageInfo: {} } } } } });
   else if (what.endsWith("/rules/branches/trunk")) answer(now.rules ?? []);
   else if (what.endsWith("/check-runs")) now.checks.push({ sha: fields.head_sha, output: { text: fields["output[text]"] } });
   else if (what === "graphql") {
@@ -1312,10 +1312,30 @@ test("two groups can be requested separately, and the last job accepts a live pa
   });
   assert.match(gate("after", group, jobs).said, /queue changed/);
   git("push", "--quiet", "origin", parent.head_sha + ":refs/heads/trunk");
+  change(now => {
+    now.stale = [[{ id: "one", position: 1, state: "MERGEABLE", baseCommit: { oid: parent.base_sha }, headCommit: { oid: parent.head_sha }, pullRequest: { number: 1, headRefOid: a } }, { ...now.queue[0], position: 2 }]];
+    now.queue[0].baseCommit.oid = parent.base_sha;
+  });
   const landed = gate("after", group, jobs);
   assert.equal(landed.status, 0, landed.said);
   trunk({ "other": "different" }, parent.head_sha);
   assert.match(gate("after", group, jobs).said, /trunk moved/);
+});
+
+test("two groups keep a Mac failure on the join until the parent lands", () => {
+  const { group, parent, b } = two(), jobs = passed(group.head_sha);
+  says(group.head_sha, "failure", "Failed: a_guard", { context: "Mac" });
+  const red = () => hub().statuses.some(one => one.sha === b && one.context === "Mac" && one.state === "failure");
+  assert.match(gate("after", group, jobs).said, /Failed: a_guard/);
+  assert.equal(red(), false);
+  change(now => {
+    now.queue.shift();
+    now.queue[0].position = 1;
+    now.pulls[0].state = "MERGED";
+  });
+  git("push", "--quiet", "origin", parent.head_sha + ":refs/heads/trunk");
+  assert.match(gate("after", group, jobs).said, /Failed: a_guard/);
+  assert.equal(red(), true);
 });
 
 test("two groups need live ordered entries, the same reviews and heads, and a rule that lands one at a time", () => {

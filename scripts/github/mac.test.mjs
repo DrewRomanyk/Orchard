@@ -252,10 +252,17 @@ test("the last job writes one status to exactly this commit, with its own addres
     { context: "Mac", state: "success", description: "Passed the Mac's part: 28 tests, 3 skipped, in 12 min, on GitHub's Macs", target_url: "https://github.test/a/b/actions/runs/100" }]);
   const red = good();
   Object.assign(stepOf(red, "rust:1/3"), FAILED);
-  const base = "b".repeat(40), branch = "c".repeat(40), env = { GITHUB_EVENT_NAME: "merge_group", BASE: base };
+  const base = "b".repeat(40), branch = "c".repeat(40), env = { GITHUB_EVENT_NAME: "merge_group", BASE: base, JUDGE: base };
   const group = runs(["say"], { told: red, env, gh: `case "$2" in */git/commits/*) echo '{"parents":[{"sha":"${base}"},{"sha":"${branch}"}]}' ;; esac` });
   assert.deepEqual(group.asked.filter(one => one.includes("/statuses/")), [`repos/a/b/statuses/${SHA}`, `repos/a/b/statuses/${branch}`]);
   assert.deepEqual([group.status, group.output], [1, `said=yes\nstate=failure\ncommit=${SHA}\n`]);
+  for (const main of [base, "d".repeat(40)]) {
+    const redGroup = runs(["say"], { told: red, env: { ...env, JUDGE: "d".repeat(40) }, gh: `case "$2" in
+      */git/commits/*) echo '{"parents":[{"sha":"${base}"},{"sha":"${branch}"}]}' ;;
+      */git/ref/heads/${TRUNK}) echo '{"object":{"sha":"${main}"}}' ;; esac` });
+    assert.deepEqual(redGroup.asked.filter(one => one.includes("/statuses/")), (main === base ? [SHA, branch] : [SHA]).map(sha => "repos/a/b/statuses/" + sha));
+    assert.equal(redGroup.state, "failure");
+  }
   const retry = runs(["say"], { told: good(), previous: red, env, gh: `case "$2" in */git/commits/*) echo '{"parents":[{"sha":"${base}"},{"sha":"${branch}"}]}' ;; esac` });
   assert.equal(retry.state, "failure");
   assert.match(retry.stdout, /First attempt: Failed: a_guard[^]*Second attempt: Passed/);

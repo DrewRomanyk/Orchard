@@ -389,8 +389,15 @@ function remaining({ judge, links }, trunk) {
   return links.slice(at);
 }
 function confirm(chain) {
-  const live = prefixOf(chain.links.at(-1).number), rest = remaining(chain, headOf(TRUNK));
-  if (JSON.stringify(live) !== JSON.stringify(rest)) refuse("The queue changed. This result belongs to the old group.");
+  // The ref and the queue can learn about a landing a moment apart. Neither alone proves it.
+  return again(() => {
+    const live = prefixOf(chain.links.at(-1).number), trunk = headOf(TRUNK), rest = remaining(chain, trunk);
+    if (live.length !== rest.length || live.some(({ id, number, head, commit, base }, i) => {
+      const link = rest[i], parent = rest[i - 1]?.commit ?? trunk;
+      return id !== link.id || number !== link.number || head !== link.head || commit !== link.commit || ![chain.judge, parent].includes(base);
+    })) refuse("The queue changed. This result belongs to the old group.");
+    return rest;
+  });
 }
 
 function entry({ base_ref, base_sha, head_sha, head_ref }, previous) {
@@ -402,7 +409,7 @@ function entry({ base_ref, base_sha, head_sha, head_ref }, previous) {
   const chain = previous ?? { judge: trunk, links: prefixOf(number) }, { judge, links } = chain;
   const last = links.at(-1), parent = links.at(-2)?.commit ?? judge;
   if (last.number !== number || last.commit !== head_sha || ![parent, judge].includes(base_sha)) refuse(`${TRUNK} moved or the event names another group.`);
-  if (previous) confirm(chain);
+  const active = previous ? confirm(chain) : remaining(chain, trunk);
   if (links.length > 1) {
     const rule = rulesOf().find(one => one.type === "merge_queue")?.parameters;
     if (rule?.grouping_strategy !== "ALLGREEN" || rule.merge_method !== "MERGE" || rule.max_entries_to_merge !== 1)
@@ -411,7 +418,7 @@ function entry({ base_ref, base_sha, head_sha, head_ref }, previous) {
     const paths = ["scripts", ".github", ".config", ".mise*", "mise*", ".tool-versions", ".npmrc"];
     if (git("diff", "--name-only", judge, parent, "--", ...paths)) refuse("An earlier group changes how checks run. Wait for it to land.");
   }
-  const active = remaining(chain, trunk), data = [];
+  const data = [];
   let base = judge, change;
   for (const link of links) {
     if (![base, judge].includes(link.base)) refuse(`${TRUNK} moved or a queue link is missing.`);
@@ -477,7 +484,7 @@ function gate(when) {
   const needsMac = areas.includes("start") || mac.canMiss;
   const statuses = statusesOf(commit), red = statuses.find(one => one.context === "Mac" && one.state === "failure");
   if (red) {
-    if (when === "after") sayStatus(head, "Mac", "failure", red.description);
+    if (when === "after" && (parent === chain.judge || parent === headOf(TRUNK))) sayStatus(head, "Mac", "failure", red.description);
     refuse(red.description);
   }
   if (when === "before") {
