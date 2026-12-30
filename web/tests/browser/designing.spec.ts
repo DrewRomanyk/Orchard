@@ -240,7 +240,7 @@ test("where nobody can review yet the page says why, and only offers to go witho
   task.startsItself = { number: 1, accountId: "acc-claude", phaseIds: [reads!.id], by: "Drew", at: AT, holds: true, tries: 0, triesUsed: 0, says: "It starts after the step before it." };
   orchard.mock.changed([task.id]);
   await orchard.open("tasks/t-guide");
-  await expect(page.getByRole("region", { name: "Review v1" })).toContainText("You wrote it yourself. An agent can review it only after the agent before it has handed one in.");
+  await expect(page.getByRole("region", { name: "Review v1" })).toContainText("You wrote it yourself, and only a design from an agent can be reviewed so far.");
   await expect(asked(page).getByText("Waits for you too"), "nobody waits for the agent that the owner did without").toHaveCount(0);
   await expect(step(page, "Read the design"), "nobody left it out yet").toHaveText(/, later$/);
   await expect(dock(page).getByRole("link", { name: /review/i })).toHaveCount(0);

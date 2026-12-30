@@ -1428,11 +1428,14 @@ async fn an_upgrade_leaves_a_review_of_the_newest_design_and_an_approved_one() -
     done(work.writes("v2", 2).await?);
     leaves_it_done(&work, &review).await?;
     done(work.approves(tap(), 3).await?);
-    let was = work.status(REVIEW).await?;
+    // After the approval the step looks the same either way, so this reads what is stored.
+    let stands = "SELECT count(*) FROM results WHERE phase=? AND superseded=0";
     for number in [DRAFT, BEFORE] {
         sqlx::raw_sql(number).execute(raw).await?;
         Store::open(&work.desk.file).await?.close().await;
-        assert_eq!(work.status(REVIEW).await?, was, "{number}");
+        let stands = sqlx::query_scalar(stands).bind(&review);
+        let stands: i64 = stands.fetch_one(raw).await?;
+        assert_eq!(stands, 1, "{number}");
     }
     Ok(())
 }

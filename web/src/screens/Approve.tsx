@@ -71,7 +71,7 @@ function NoReview({ view: { task }, shown: revision, write, go }: Approves & { g
   return (
     <section aria-label={`Review ${name}`} id="approve" tabIndex={-1} className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-3">
       <p><b>No review of this design is complete.</b> {reads ? "An agent is still at work on one." : canCome ? "An agent that did not write it can look for what is wrong or missing in it. You approve it after that."
-        : textAt(task, "design").newest && !task.designing!.versions.some(({ wrote }) => wrote) ? "You wrote it yourself. An agent can review it only after the agent before it has handed one in." : "The step before its review is not done."}</p>
+        : textAt(task, "design").newest && !task.designing!.versions.some(({ wrote }) => wrote) ? "You wrote it yourself, and only a design from an agent can be reviewed so far." : "The step before its review is not done."}</p>
       <Decide about={<span>Design {name}</span>}>
         {write && <Button variant="outline" onClick={write}>Edit the design</Button>}
         <Button variant="outline" onClick={go}>Approve without a review</Button>
