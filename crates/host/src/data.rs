@@ -86,12 +86,18 @@ impl DataFolder {
             eprintln!("What an earlier Orchard started has not ended yet ({who}). Waiting for it.");
         })?;
         if !ended {
+            let who = who(&old);
+            let end = match &*who {
+                UNKNOWN => "Restart your computer, which ends it, and",
+                _ => {
+                    "Look at what that process runs. End that first and then the process, if need be \
+                     with kill -9, and"
+                }
+            };
             return Err(refused(format!(
-                "What an earlier Orchard started has still not ended ({}). Orchard uses {} only \
+                "What an earlier Orchard started has still not ended ({who}). Orchard uses {} only \
                  after that, because both could change the same files. Orchard never ends what it \
-                 did not start itself, so only you can. Look at what that process runs. End that \
-                 first and then the process, if need be with kill -9, and start again.",
-                who(&old),
+                 did not start itself, so only you can. {end} start again.",
                 path.display()
             )));
         }
@@ -202,11 +208,13 @@ fn have_ended(programs: &File, limit: Duration, still_waits: impl FnOnce()) -> i
     }
 }
 
+const UNKNOWN: &str = "nobody can tell which process it is";
+
 fn who(programs: &File) -> String {
     let ids = own::left(programs).unwrap_or_default();
     let ids: Vec<_> = ids.iter().map(ToString::to_string).collect();
     match &*ids {
-        [] => "nobody can tell which process it is".into(),
+        [] => UNKNOWN.into(),
         [one] => format!("process {one}"),
         more => format!("processes {}", more.join(", ")),
     }

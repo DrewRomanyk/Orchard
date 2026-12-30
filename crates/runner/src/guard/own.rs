@@ -94,8 +94,9 @@ fn is_open(lock: &File, word: &str) -> bool {
     said_in(lock).is_ok_and(|said| said.strip_suffix(OPEN) == Some(word))
 }
 
-/// The guards of the Host that wrote its word into this lock last. Only its own can hold the lock, because
-/// it began after all others had ended.
+/// The guards of the Host that wrote its word into this lock last. None of an earlier one keeps the lock,
+/// but one that was too slow has it until it has read the word. And an Orchard from before 2026-12-30 left
+/// no word. Nobody can tell which process it is then.
 pub fn left(lock: &File) -> io::Result<Vec<u32>> {
     let said = said_in(lock)?;
     let word = word_of(&said);

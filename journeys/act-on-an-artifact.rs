@@ -1136,7 +1136,35 @@ fn a_guard_starts_nothing_for_a_host_that_closes_or_is_gone() {
     let _next = DataFolder::open(&data).unwrap();
     // Its parent is still there, as the one of a guard can be while that is just ending.
     refused(&first);
-    assert!(guarded(&word_of(&data)).success());
+    let now = word_of(&data);
+    assert!(guarded(&now).success());
+    fs::remove_file(&ran).unwrap();
+    // It waits for the lock while the word is still its own, and has it only under the next one.
+    let lock = data.join("programs.lock");
+    let lock = fs::File::options().read(true).write(true).open(lock);
+    let lock = lock.unwrap();
+    lock.lock().unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| refused(&now));
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        orchard_runner::guard::own::begin(&lock).unwrap();
+        lock.unlock().unwrap();
+    });
+}
+
+/// As with a guard that an Orchard without words left behind.
+#[test]
+fn a_start_says_what_helps_if_nobody_can_name_what_is_left() {
+    let place = Place::new();
+    Orchard::start(&place).stop();
+    let left = fs::File::open(place.data().join("programs.lock")).unwrap();
+    left.lock_shared().unwrap();
+    let says = Orchard::refuses(&place, &[("ORCHARD_LIMITS", "old programs=100")]);
+    assert!(says.contains("nobody can tell which process"), "{says}");
+    assert!(
+        says.contains("so only you can. Restart your computer"),
+        "{says}"
+    );
 }
 
 /// A person has to end it, so they have to hear which one it is, and never one of another Orchard.
