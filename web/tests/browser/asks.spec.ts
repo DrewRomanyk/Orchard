@@ -682,7 +682,7 @@ test("whoever lets a Lead start by itself on an account that is paid by use read
   await page.reload();
   await page.getByRole("button", { name: "Change the Lead" }).click();
   await expect(panel.getByRole("checkbox", { name: /may start the Lead/ })).toBeChecked();
-  await expect(panel).toContainText("Who pays: By use, whoever gets the bill of gateway.example.");
+  await expect(panel).toContainText("Who paysBy use, whoever gets the bill of gateway.example.Can reach");
 });
 
 test("a chosen model is named while the tool's list loads and when it is refused", async ({ page, orchard }) => {

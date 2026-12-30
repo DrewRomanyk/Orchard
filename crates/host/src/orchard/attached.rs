@@ -1108,16 +1108,6 @@ impl Orchard {
         })
     }
 
-    /// Whether the last thing that the plugin said is that whoever the owner confirmed still pays.
-    fn pays_as_confirmed(&self, known: &PluginAccount) -> bool {
-        let told = self.plugin_called(&known.plugin).ok();
-        let told = told.and_then(|one| Some(one.answer().ok()?.told));
-        told.is_some_and(|told| {
-            let mut accounts = told.accounts.iter();
-            accounts.any(|one| *one.id == *known.theirs && word(&one.pays) == known.pays)
-        })
-    }
-
     /// What its agents run in, such as T3 Code.
     pub(super) fn product_of(&self, plugin: &str) -> String {
         let told = self.plugin_called(plugin).ok();
@@ -1164,8 +1154,10 @@ impl Orchard {
             false => reach(reached.unwrap_or(Reached::Unknown)),
         };
         let paid = PAYS.into_iter().find(|one| word(one) == known.pays);
+        // While anything is in the way, nobody can count on what the plugin said before.
+        let broken = self.why_no_plugin(&known);
         shown.billed = paid
-            .filter(|_| known.holds && self.pays_as_confirmed(&known))
+            .filter(|_| broken.is_none())
             .map_or(Billed::Unknown, billed);
         shown.pays = paid.map_or_else(String::new, pays);
         shown.confirmed_at = known.holds.then(|| known.confirmed_at.clone());
@@ -1193,7 +1185,6 @@ impl Orchard {
         // The account's ID stands for who is signed in. The plugin watches that, see decision 008.
         shown.runs_as = None;
         shown.signed_in = self.mark_of(&account.id);
-        let broken = self.why_no_plugin(&known);
         // Waiting does not help against anything else.
         let limit = account.limit.as_ref().filter(|_| broken.is_none());
         shown.why = broken.or_else(|| limit.map(|limit| limit.said.clone()));

@@ -132,7 +132,7 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
   const [full, setFull] = useState<Record<string, boolean>>({});
   const [late, setLate] = useState<number>();
   const later = late === list.number;
-  const { usual, sure } = useUsualIn(project.id, { own: project.agent, project, projectUnread: false, accounts }, whyNotItself);
+  const { usual, sure, worked } = useUsualIn(project.id, { own: project.agent, project, projectUnread: false, accounts }, whyNotItself);
   // What the owner chose, or else the Lead's suggestion, or else the same agent as on a task's page.
   const starter = (line: ProposalLine): Starter => (!line.starts ? null : Object.hasOwn(chosen, line.key) ? chosen[line.key] : suggested(line, usual) ?? usual);
   const starters = lines.map(starter);
@@ -180,7 +180,7 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
             starts={<>
               {open && line.approves && line.optional && <Switches of={line.optional} steps={list.tasks[i]!.workflow.phases} switched={switchedAt(line.key)} approved={false} disabled={change.busy} set={(next) => setMine({ ...mine, switched: { ...switched, [line.key]: next } })} />}
               {list.state === "accepted" && line.starts?.accountId !== undefined && <p>You let <Inert text={both(line.starts.phases)} /> start by {line.starts.phases.length === 1 ? "itself" : "themselves"} with <Inert text={accountName(accounts, line.starts.accountId)} />.</p>}
-              {open && <Starting line={line} accounts={accounts} usual={usual} own={project.agent !== undefined} starter={starter(line)} sure={sure} later={later} why={wants.find((one) => one.line === line)?.why} disabled={change.busy} choose={(next) => setMine({ ...mine, agents: { ...chosen, [line.key]: next } })} />}
+              {open && <Starting line={line} accounts={accounts} usual={usual} from={project.agent ? "Project default" : worked ? "As last time" : "The only one that is ready"} starter={starter(line)} sure={sure} later={later} why={wants.find((one) => one.line === line)?.why} disabled={change.busy} choose={(next) => setMine({ ...mine, agents: { ...chosen, [line.key]: next } })} />}
             </>}>
             <Design line={line} cut={cut(line)} open={open} showAll={() => setFull({ ...full, [at(line.key)]: true })} />
           </Task>
@@ -391,8 +391,8 @@ function Design({ line: { design, approves, untouched }, cut, open, showAll }: {
 }
 
 /** What starts by itself in one task, and the same line about who does it as at any start. The phases change only with a new list. */
-function Starting({ line, accounts, usual, own, starter, sure, later, why, disabled, choose }: {
-  line: ProposalLine; accounts: Account[] | undefined; usual: Agent | undefined; /** The project names one for new tasks. */ own: boolean; starter: Starter; sure: boolean; later: boolean; why: string | undefined; disabled: boolean; choose: (next: Agent | null) => void;
+function Starting({ line, accounts, usual, from, starter, sure, later, why, disabled, choose }: {
+  line: ProposalLine; accounts: Account[] | undefined; usual: Agent | undefined; /** Where the usual one comes from. */ from: string; starter: Starter; sure: boolean; later: boolean; why: string | undefined; disabled: boolean; choose: (next: Agent | null) => void;
 }) {
   const { starts } = line;
   const box = useRef<HTMLDivElement>(null);
@@ -411,7 +411,7 @@ function Starting({ line, accounts, usual, own, starter, sure, later, why, disab
             <ModelPicker alone called={`Who starts “${line.title}”`} accounts={accounts} chosen={starter ?? undefined} onPick={choose} whyNot={whyNotItself} disabled={disabled}
               others={[{ title: "Ask me first", says: "You start each phase with a tap.", chosen: starter === null, onPick: () => choose(null) }]} {...(lead && { before: { title: "The Lead suggests", agents: [lead] } })} />
             {account && starter && <span className="text-sm"><PaidBy account={account} /></span>}
-            {starter && <span className="text-sm">{lead && starter.accountId === lead.accountId ? "The Lead suggests this" : !same(starter, usual) ? "Your choice" : own ? "Project default" : "As last time"}</span>}
+            {starter && <span className="text-sm">{same(starter, lead) ? "The Lead suggests this" : same(starter, usual) ? from : "Your choice"}</span>}
           </div>
           {account && starter && <NotListed account={account} asks={starter.asks} alone />}
           {starter !== null && why !== undefined && <p className="text-muted-foreground">{account && <><Inert text={account.name} />: </>}<Inert text={why} /> Nothing of it starts.</p>}
