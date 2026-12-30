@@ -12,7 +12,7 @@ import { openRequest, requestNeedsYou, requestSaid } from "../ui/asked.ts";
 import { changesSaid, clean, fixedNow, fromWord, impossible, notSo, valueSaid, versionSaid, wrong } from "../ui/kinds.ts";
 import { Act, Facts, Field, More, Quote, When } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
-import { useChange, useDraft } from "../ui/use.ts";
+import { useChange, useDraft, useRead } from "../ui/use.ts";
 import { CameOf } from "./CameOf.tsx";
 import { KindInputs } from "./KindInputs.tsx";
 import type { Answered } from "./Panel.tsx";
@@ -171,10 +171,11 @@ function Dismiss({ draft, done }: { draft: ArtifactAction; done?: () => void }) 
  * The reason of a rule is Orchard's own sentence, and that of anybody else is a quote. Rules of two projects can ask the same here,
  * and a no to one of them is none to the other, so with several tasks it says for which one.
  */
-function WhyDraft({ draft: { id, by, why }, artifact: { links, rulesRest } }: { draft: ArtifactAction; artifact: Pick<Artifact, "links" | "rulesRest"> }) {
+function WhyDraft({ draft: { by, why, taskId }, artifact: { links } }: { draft: ArtifactAction; artifact: Pick<Artifact, "links"> }) {
+  const tasks = useRead(paths.read.allTasks);
   if (why === undefined) return null;
   if (by !== "rule") return <Quote text={why} />;
-  const of = links.length > 1 ? rulesRest.find(({ then }) => then.some((one) => one.id === id)) : undefined;
+  const of = links.length > 1 ? tasks.value?.find(({ id }) => id === taskId) : undefined;
   return <>{of && <>For “<Inert text={of.title} />”: </>}<Inert text={why} /></>;
 }
 

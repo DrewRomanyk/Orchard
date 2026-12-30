@@ -670,6 +670,34 @@ async fn what_an_agent_asked_for_waits_also_if_the_work_was_open_at_the_tap() ->
     Ok(())
 }
 
+/// An agent asks while the work was never accepted so far, so nobody could ask the owner about it yet. They let their
+/// rules act for something else there, and that is no yes to this.
+#[tokio::test]
+async fn what_an_agent_asked_for_before_the_work_was_accepted_waits_too() -> Result<()> {
+    for who in [Who::ByItself, Who::Lead] {
+        println!("{who:?}");
+        let office = Office::open(who).await?;
+        let (desk, store) = (&office.desk, &office.desk.store);
+        let task = desk.ready("A").await?;
+        desk.accept(&task, 0).await?;
+        desk.drop(&task).await?;
+        desk.take_up(&task).await?;
+        let wish = office.asks(&office.lead, &task, "It is done.").await?;
+        assert_eq!((wish.state, wish.is_left), (WishState::Waits, false));
+        desk.lets_rules_act(&task).await?;
+        let there = office.wish(&task).await?.expect("it stays");
+        assert!(there.is_left, "the page says that it waits for their tap");
+        desk.accept_all(&task).await?;
+        let there = office.wish(&task).await?.expect("it stays");
+        assert_eq!((&there.id, there.state), (&wish.id, WishState::Asks));
+        assert!(!there.problem.is_empty(), "the page says why");
+        assert_eq!(office.due(&task).await?, None, "nobody said yes to it");
+        let asks = store.wishes_that_ask("home").await?;
+        assert!(asks.iter().any(|one| one.id == wish.id));
+    }
+    Ok(())
+}
+
 /// What was left with the owner was the wish of that run. Another one hands in the same files, and the right counts for
 /// them as for any others, whatever was decided in between.
 #[tokio::test]

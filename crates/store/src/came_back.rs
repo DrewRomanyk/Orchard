@@ -90,11 +90,9 @@ pub struct LetAct {
     /// Not from the screen: what the Host just looked at, so if it is still due, it opens nothing. Another one would,
     /// and nobody saw it.
     pub looked_at: Vec<ToCreate>,
-    /// The number of the reading of each artifact and [`ArtifactView::is_unread`], from before the Host looked what rules
-    /// would do there. Another one can let another rule act, and nobody saw that either.
-    ///
-    /// [`ArtifactView::is_unread`]: crate::ArtifactView::is_unread
-    pub read: Vec<(String, i64, bool)>,
+    /// What [`Store::rules_rest_on`] gave before the Host looked what rules would do there. Anything else can let another
+    /// rule act, and nobody saw that either.
+    pub rests_on: String,
 }
 
 /// From now on rules rest for this task.
@@ -244,7 +242,40 @@ async fn then(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Vec<
     Ok(all)
 }
 
+/// Everything at which a rule could begin to act for this task, beside the time: how its artifacts are and what holds
+/// rules back there, and what the owner lets them do. Only to compare.
+async fn rest_on(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<String> {
+    sqlx::query_scalar(
+        "WITH project AS (SELECT project AS id FROM tasks WHERE space=?1 AND id=?2)
+        SELECT json_array(
+            (SELECT json_group_array(json_array(l.id, l.confirmed, a.reading,
+                a.gone=0 AND (a.why IS NOT NULL OR a.read_at IS NULL), a.in_a_row, a.place, a.place_before,
+                (SELECT count(*) FROM rollouts r WHERE r.space=a.space AND r.artifact=a.id AND r.ended IS NULL),
+                (SELECT group_concat(x.id || x.state) FROM artifact_actions x WHERE x.space=a.space AND x.artifact=a.id
+                    AND x.state IN ('running','unsure','asked'))))
+                FROM (SELECT * FROM artifact_links WHERE space=?1 AND task=?2 AND ended IS NULL ORDER BY id) l
+                JOIN artifacts a ON a.space=l.space AND a.id=l.artifact),
+            (SELECT json_group_array(number) FROM (SELECT number FROM action_rules
+                WHERE space=?1 AND project=(SELECT id FROM project) AND ended_at IS NULL ORDER BY number)),
+            (SELECT json_array(max(number), count(ended_at)) FROM pauses
+                WHERE space=?1 AND project=(SELECT id FROM project)),
+            (SELECT json_group_array(number) FROM (SELECT number FROM kind_yes
+                WHERE space=?1 AND ended_at IS NULL ORDER BY number)),
+            (SELECT json_group_array(json_array(kind, number)) FROM (SELECT kind, number FROM kind_overrides
+                WHERE space=?1 AND ended_at IS NULL ORDER BY kind)))",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_one(tx)
+    .await
+}
+
 impl Store {
+    /// For [`LetAct::rests_on`].
+    pub async fn rules_rest_on(&self, space: &str, task: &str) -> Result<String> {
+        rest_on(&mut *self.0.acquire().await?, space, task).await
+    }
+
     /// The tasks there for which rules rest, also if no rule would do anything for them now.
     pub async fn resting_rules(&self, space: &str, at: RestsAt<'_>) -> Result<Vec<RestView>> {
         rests(&mut *self.0.begin().await?, space, at).await
@@ -290,15 +321,7 @@ impl Store {
             if missed.is_some_and(|due| !one.looked_at.contains(&due)) {
                 return Ok(Refusal::Outdated.into());
             }
-            let there: Vec<(String, i64, bool)> = sqlx::query_as(
-                "SELECT DISTINCT a.id, a.reading, a.gone=0 AND (a.why IS NOT NULL OR a.read_at IS NULL) FROM artifact_links l JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
-                WHERE l.space=? AND l.task=? AND l.ended IS NULL",
-            )
-            .bind(space)
-            .bind(&one.task)
-            .fetch_all(&mut *tx)
-            .await?;
-            if !there.iter().all(|read| one.read.contains(read)) {
+            if rest_on(&mut tx, space, &one.task).await? != one.rests_on {
                 return Ok(Refusal::Outdated.into());
             }
         }
@@ -308,8 +331,9 @@ impl Store {
                 .bind(task)
                 .execute(&mut *tx)
                 .await?;
+            // Also one that an agent proposed a moment ago, of which nobody asked its rule yet.
             sqlx::query(
-                "UPDATE artifact_actions SET rests='' WHERE space=? AND task=? AND by<>'rule' AND rests IS NOT NULL",
+                "UPDATE artifact_actions SET rests='' WHERE space=? AND task=? AND by<>'rule' AND state='asks'",
             )
             .bind(space)
             .bind(task)

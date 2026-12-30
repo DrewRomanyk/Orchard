@@ -69,7 +69,7 @@ function Whole({ initiative, tasks, all, work, asks }: { initiative: Initiative;
       </div>
       {over && <Over initiative={initiative} />}
       {initiative.rulesRest.length > 0 && (
-        <section className={cardVariants({ tone: "needs" })} aria-label="Your rules ask first"><RestingRules rests={initiative.rulesRest} path={paths.initiative(initiative.id)} focus="main" /></section>
+        <section className={cardVariants({ tone: "needs" })} aria-label="Your rules ask first"><RestingRules rests={initiative.rulesRest} path={paths.initiative(initiative.id)} focus="main" names /></section>
       )}
       {ends && (
         <section className={cardVariants({ tone: asks ? "needs" : "calm" })} aria-labelledby="complete">

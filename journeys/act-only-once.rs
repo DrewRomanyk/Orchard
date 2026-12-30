@@ -20,8 +20,8 @@ use orchard_core::{
 use orchard_store::{
     About, ActionEnd, ActionState, ActionView, ActionWords, Aim, Allowed, ByRule, CameBack,
     ChosenOver, Completing, Draft, Ending, LeadStarted, LinkIds, MadeArtifact, NewAction, NewRule,
-    NotNow, OfKind, Refusal, RestsAt, RulePlace, Saving, Seen, Store, Tapped, ToActFor, Waiting,
-    WaitsFor, Wanted, WantedAction, Worker, Would,
+    NotNow, OfKind, Refusal, RestsAt, RulePlace, Running, Saving, Seen, Store, Tapped, ToActFor,
+    Waiting, WaitsFor, Wanted, WantedAction, Worker, Would,
 };
 use outside::{Letter, link, see};
 use sqlx::Result;
@@ -1200,6 +1200,90 @@ async fn an_agent_also_waits_for_the_owner_in_a_task_that_came_back() -> Result<
     let next = post.wants(&worker).await?;
     assert_ne!(next, draft);
     began(post.by_rule(Some(of(&next, &worker)), 4).await?);
+    Ok(())
+}
+
+/// An agent proposed it, and the look before its rule is asked takes a while. Meanwhile the owner lets their rules act for
+/// what the page lists, and this is not on that list.
+#[tokio::test]
+async fn what_an_agent_proposed_right_before_the_tap_waits_for_the_owner() -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    post.let_act(Who::Worker).await?;
+    desk.drop(task).await?;
+    desk.take_up(task).await?;
+    let worker = done(desk.start(task, 0).await?).worker;
+    let draft = post.wants(&worker).await?;
+    let rest = desk
+        .store
+        .resting_rules("home", RestsAt::Task(task))
+        .await?;
+    assert_eq!(rest[0].then, [], "its rule was not asked yet");
+    desk.lets_rules_act(task).await?;
+    let left = Allowed::No(NotNow::AskedOwner);
+    assert_eq!(post.by_rule(Some(of(&draft, &worker)), 2).await?, left);
+    // The next one goes.
+    post.see(&signed(2)).await?;
+    let next = post.wants(&worker).await?;
+    began(post.by_rule(Some(of(&next, &worker)), 3).await?);
+    Ok(())
+}
+
+/// Something else decides by now what rules do at another artifact, and none of them asked there yet. So the tap is late,
+/// although the list and every reading are the same.
+#[tokio::test]
+async fn to_let_rules_act_is_late_once_something_else_counts() -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    let store = &desk.store;
+    post.let_act(Who::ByItself).await?;
+    let other = link(store, "home", outside::letter("two", task)).await?;
+    see(store, "home", &other.artifact, 1, &signed(1)).await?;
+    let here = RulePlace::Artifact(&other.artifact);
+    post.set_rule_at((here, 0), Some(&if_signed(Who::Owner)), "Only me.")
+        .await?;
+    desk.drop(task).await?;
+    desk.take_up(task).await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    assert_eq!(post.by_rule(None, 2).await?, rests);
+    let at = RestsAt::Task(task);
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    for what in ["rule", "pause", "yes", "different", "count", "link"] {
+        let before = desk.as_shown(rest.clone()).await?;
+        let sql = match what {
+            "rule" => {
+                let rules = store.rules("home", &desk.project).await?;
+                let only_me = rules.iter().find(|one| one.says == "Only me.").unwrap();
+                let place = (here, only_me.number);
+                post.set_rule_at(place, Some(&if_signed(Who::ByItself)), "By itself.")
+                    .await?;
+                ""
+            }
+            "pause" => {
+                let pause = store.pause(tap(), &desk.project, 0, Running::MayFinish);
+                done(pause.await?);
+                done(store.go_on(tap(), &desk.project, 1, &[]).await?);
+                ""
+            }
+            "yes" => {
+                "INSERT INTO kind_yes(space,kind,digest,files,at,by) VALUES ('home','else','d','[]',1,'owner')"
+            }
+            "different" => {
+                "INSERT INTO kind_overrides(space,kind,number,text,files,set_by,set_at)
+                VALUES ('home','else',1,'{}','files','owner',1)"
+            }
+            "count" => "UPDATE artifacts SET in_a_row=in_a_row+1",
+            _ => "UPDATE artifact_links SET confirmed=1-confirmed",
+        };
+        if !sql.is_empty() {
+            sqlx::query(sql).execute(&desk.raw).await?;
+        }
+        let now = store.resting_rules("home", at).await?.remove(0);
+        assert_eq!(now, rest, "the list is the same: {what}");
+        let late = store.let_rules_act(tap(), at, &[before]).await?;
+        assert_eq!(late, Tapped::Refused(Refusal::Outdated), "{what}");
+    }
+    desk.lets_rules_act(task).await?;
     Ok(())
 }
 

@@ -384,6 +384,7 @@ impl Orchard {
                 let rests = !self.store.resting_rules(SPACE, at).await?.is_empty();
                 wish.problem.is_empty()
                     && !rests
+                    && !wish.is_left
                     && no.is_none()
                     && rule.is_some_and(|rule| wish.by.may(rule.right.who))
             }

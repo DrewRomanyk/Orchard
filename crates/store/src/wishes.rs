@@ -97,6 +97,8 @@ pub struct WishView {
     pub how: String,
     /// Why it waits for the owner although a rule of theirs covers it, or empty.
     pub problem: String,
+    /// It stays with the owner after they let their rules act again, also before anybody can send it.
+    pub is_left: bool,
     /// What its worker handed in, once it did.
     pub files: Option<String>,
     pub state: WishState,
@@ -240,6 +242,7 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
         why: row.try_get("why")?,
         how: row.try_get("how")?,
         problem: problem.unwrap_or_default(),
+        is_left: row.try_get::<&str, _>("problem")? == LEFT,
         files: own,
         at: row.try_get("at")?,
         turn: row.try_get("turn")?,
@@ -655,10 +658,11 @@ pub(crate) async fn rests_no_more(
     task: &str,
 ) -> Result<()> {
     let sentences = json(&CameBack::ALL.map(CameBack::says));
-    // Also while the work is open again. The triggers in `schema.sql` do the same.
+    // Also while the work is open again, or was never accepted so far, so that nobody asked about it yet. The triggers in
+    // `schema.sql` do the same for what was asked.
     sqlx::query(
         "UPDATE create_wishes SET problem=? WHERE space=? AND task=? AND state='open' AND by<>'rule'
-            AND problem IN (SELECT value FROM json_each(?))",
+            AND (problem='' OR problem IN (SELECT value FROM json_each(?)))",
     )
     .bind(LEFT)
     .bind(space)

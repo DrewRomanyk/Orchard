@@ -1,13 +1,13 @@
 //! The owner's rules rest for a task that came back, see [`orchard_store::RestView`]. What they would do now is asked like
 //! everything else that waits for a yes, and here is the one tap that lets them act for the task again.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::artifact::Who;
-use orchard_store::{self as store, ArtifactView, LetAct, RestsAt, Would};
+use orchard_store::{self as store, LetAct, RestsAt, Would};
 
 use super::{
-    Orchard, Reply, SPACE,
+    Orchard, Reply, SPACE, fault,
     owner::{did, outdated, tap},
     runs::now,
 };
@@ -77,8 +77,9 @@ impl Orchard {
         Ok(asks)
     }
 
-    /// The artifacts of this task at which a rule may act by itself and has not asked, because nobody knows how they are
-    /// now. The first look that can read them again would let it act.
+    /// The artifacts of this task at which a rule may act by itself, and nobody knows how they are now. The first look
+    /// that can read them again would let it act, also where it asked or the owner said no before: that was about what
+    /// was read last.
     async fn unread(&self, task: &str) -> Reply<Vec<RuleWould>> {
         let mut there = self.store.artifacts(SPACE).await?;
         there.retain(|one| one.is_unread() && one.links.iter().any(|link| link.task == task));
@@ -93,15 +94,14 @@ impl Orchard {
             };
             let of_kind = known.of_kind(&one);
             let here = self.store.rules_here(SPACE, &one.id, &of_kind, now());
-            let acts = |here: &store::RuleHere| {
-                here.task == task && here.rule.choice.who == Who::ByItself && !here.asked_owner
-            };
+            let acts =
+                |here: &store::RuleHere| here.task == task && here.rule.choice.who == Who::ByItself;
             if here.await?.iter().any(acts) {
                 unread.push(RuleWould {
                     id: format!("{UNREAD}{}", one.id),
                     title: "What your rules allow".into(),
                     changes: Some(
-                        "Orchard does not know how it is now. Your rules act there as soon as it can read it."
+                        "Orchard does not know how it is now. Your rules can act there as soon as it can read it."
                             .into(),
                     ),
                     artifact_id: Some(one.id),
@@ -123,21 +123,19 @@ impl Orchard {
     }
 
     async fn rules_soon_for(&self, task: &str) -> Reply<()> {
-        for (artifact, ..) in self.artifacts_of(&[task]).await? {
+        for artifact in self.artifacts_of(&[task]).await? {
             self.rules_soon(&artifact);
         }
         Ok(())
     }
 
-    /// Each with the number of its reading and whether nobody knows how it is now.
-    async fn artifacts_of(&self, tasks: &[&str]) -> Reply<Vec<(String, i64, bool)>> {
+    async fn artifacts_of(&self, tasks: &[&str]) -> Reply<Vec<String>> {
         let all = self.store.artifacts(SPACE).await?.into_iter();
         let theirs = all.filter(|one| {
             let mut links = one.links.iter();
             links.any(|link| tasks.contains(&&*link.task))
         });
-        let read = |one: ArtifactView| (one.id.clone(), one.reading, one.is_unread());
-        Ok(theirs.map(read).collect())
+        Ok(theirs.map(|one| one.id).collect())
     }
 
     pub(super) async fn let_act(
@@ -149,11 +147,16 @@ impl Orchard {
         // What a rule would do and has not asked yet is not on screen either, so it asks now and the tap is late.
         // Before the turn, because the programs of kinds take their time.
         let tasks: Vec<_> = shown.tasks.iter().map(|one| &*one.task_id).collect();
-        let read = self.artifacts_of(&tasks).await?;
-        for (artifact, ..) in &read {
-            self.only_ask(artifact).await;
+        let mut rests_on = BTreeMap::new();
+        for task in &tasks {
+            let now = self.store.rules_rest_on(SPACE, task).await?;
+            rests_on.insert((*task).to_owned(), now);
+        }
+        for artifact in self.artifacts_of(&tasks).await? {
+            self.only_ask(&artifact).await;
         }
         let looked_at = self.only_ask_to_open(&tasks).await?;
+        fault::point("rules asked before the tap");
         // Whatever else says what rules may do comes before this or after it.
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &shown.request_id);
@@ -167,11 +170,11 @@ impl Orchard {
                 return Err(outdated("What your rules would do has changed since."));
             }
             let_act.push(LetAct {
+                rests_on: rests_on.get(&one.task_id).cloned().unwrap_or_default(),
                 task: one.task_id,
                 since: one.since,
                 then,
                 looked_at: looked_at.clone(),
-                read: read.clone(),
             });
         }
         let shown = let_act;

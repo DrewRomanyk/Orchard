@@ -558,15 +558,12 @@ impl Desk {
     }
 
     pub async fn as_shown(&self, rest: RestView) -> Result<LetAct> {
-        let all = self.store.artifacts("home").await?.into_iter();
         Ok(LetAct {
+            rests_on: self.store.rules_rest_on("home", &rest.task).await?,
             task: rest.task,
             since: rest.since,
             then: rest.then.into_iter().map(|(id, _)| id).collect(),
             looked_at: vec![],
-            read: all
-                .map(|one| (one.id.clone(), one.reading, one.is_unread()))
-                .collect(),
         })
     }
 

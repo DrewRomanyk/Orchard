@@ -870,7 +870,10 @@ fn what_nobody_can_read_now_is_on_the_list_of_what_rules_do() {
     std::fs::write(&asked, "{").unwrap();
     assert!(look(host, &artifact)["why"].is_string());
     let names = host.task(&desk.task)["rulesRest"].clone();
-    assert_eq!(named(&names), both, "its question says it already");
+    let mut names = named(&names);
+    names.sort_unstable();
+    let twice = ["new-menu", "new-menu", "old-menu"];
+    assert_eq!(names, twice, "its question is about what was read last");
     std::fs::write(&asked, there).unwrap();
     look(host, &artifact);
     let says = text(&rests["then"][1]["changes"]);
@@ -887,6 +890,72 @@ fn what_nobody_can_read_now_is_on_the_list_of_what_rules_do() {
     std::fs::write(&file, switch.to_string()).unwrap();
     look(host, &older);
     until("acted there", || (desk.percents()[1] == 50).then_some(()));
+    desk.host.stop();
+}
+
+/// The owner said no to what a rule would do there, and that was about the version of then. Now nobody can read it, and it
+/// can be another one.
+#[test]
+fn a_no_does_not_hide_what_nobody_can_read_now() {
+    let outside = Outside::new();
+    outside.switch("old-menu", 10, "running");
+    let desk = Desk::open(outside, Orchard::start);
+    let host = &desk.host;
+    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    let older = link(host, &desk.outside, "old-menu", &desk.task);
+    desk.let_act("by_itself", if_passed(50));
+    desk.comes_back(&desk.task);
+    desk.older_passes(&older);
+    let asked = desk.would(&Value::Null);
+    let id = text(&asked["then"][0]["id"]);
+    host.tap(&format!("/api/actions/{id}/decline"), &json!({}));
+    desk.passes(&artifact);
+    let one = desk.would(&Value::Null);
+    assert_eq!(
+        named(&one),
+        ["new-menu"],
+        "the owner answered the other one"
+    );
+    fs::write(desk.outside.file("old-menu"), "{").unwrap();
+    assert!(look(host, &older)["why"].is_string());
+    let path = format!("/api/tasks/{}/let-rules-act", desk.task);
+    assert_eq!(host.refused(&path, &lets(&one)).0, 409);
+    let both = desk.would(&one);
+    assert_eq!(named(&both), ["new-menu", "old-menu"]);
+    assert_eq!(desk.acts(), 0, "nobody tapped");
+    desk.host.stop();
+}
+
+/// The owner decides something in another window while Orchard asks every rule for this tap. What was asked before that is
+/// no answer any more.
+#[test]
+fn to_let_rules_act_is_late_if_the_owner_decided_something_meanwhile() {
+    let mut hold = None;
+    let desk = Desk::open(Outside::new(), |place| {
+        let (host, held) = Orchard::start_and_hold_at(place, "rules asked before the tap");
+        hold = Some(held);
+        host
+    });
+    let (hold, host) = (hold.unwrap(), &desk.host);
+    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    desk.let_act("by_itself", if_passed(50));
+    desk.comes_back(&desk.task);
+    desk.passes(&artifact);
+    let rests = desk.would(&Value::Null);
+    let path = format!("/api/tasks/{}/let-rules-act", desk.task);
+    hold.on();
+    std::thread::scope(|scope| {
+        let tap = scope.spawn(|| host.refused(&path, &lets(&rests)).0);
+        hold.until_there();
+        desk.pauses();
+        desk.goes_on();
+        hold.go_on();
+        assert_eq!(tap.join().unwrap(), 409);
+    });
+    assert_eq!(desk.acts(), 0, "nobody tapped");
+    assert_eq!(desk.would(&Value::Null), rests, "it is the same list");
+    host.tap(&path, &lets(&rests));
+    until("acted", || (desk.acts() == 1).then_some(()));
     desk.host.stop();
 }
 
