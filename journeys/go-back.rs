@@ -1795,3 +1795,49 @@ fn early_projects_without_a_repository_wait_for_it_before_upgrade() {
     assert_eq!(before, 0, "the repository could not be identified");
     assert!(String::from_utf8_lossy(&done.stderr).contains("Bells"));
 }
+
+#[test]
+fn restoring_early_data_leaves_the_source_alone_and_reopens_later_work() {
+    let mut errors = vec![];
+    for (version, schema) in [
+        (0, include_str!("from-c5306848d.sql")),
+        (1, include_str!("from-4c25f23f8.sql")),
+        (2, include_str!("from-7d4258448.sql")),
+    ] {
+        for work in [false, true] {
+            let place = early_data(schema, work);
+            assert_eq!(number(&place), version);
+            upgrade_before_delivery(&place);
+            if work {
+                place.sql("UPDATE results SET superseded=1 WHERE id IN ('r2','r3')");
+            }
+            let source = before(&place).join(format!("data-{version}/orchard.db"));
+            let bytes = fs::read(&source).unwrap();
+            let back = go_back(&place, &[&version.to_string()], "", "");
+            assert_eq!(fs::read(source).unwrap(), bytes);
+            let menu = String::from_utf8(back.stdout).unwrap();
+            assert!(menu.contains(&format!("  {version:<4} made ")), "{menu}");
+            if !back.status.success() {
+                assert_eq!(number(&place), orchard_store::VERSION);
+                assert!(newer(&place).is_empty());
+                errors.push(format!(
+                    "data {version}, work {work}: {}",
+                    String::from_utf8_lossy(&back.stderr)
+                ));
+                continue;
+            }
+            assert_eq!(number(&place), version);
+            if work {
+                assert_eq!(
+                    place.number("SELECT count(*) FROM results WHERE superseded=0"),
+                    Some(0)
+                );
+                assert_eq!(
+                    place.number("SELECT redo_after FROM phases WHERE id='p4'"),
+                    Some(1)
+                );
+            }
+        }
+    }
+    assert!(errors.is_empty(), "{errors:#?}");
+}
