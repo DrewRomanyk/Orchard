@@ -1532,17 +1532,18 @@ for (const how of ["the news comes before the key", "the news comes while the ta
   });
 }
 
-test("a new session behind this tab's back drops the old token, keeps the same owner's words and says that the page is old", async ({ page, orchard }) => {
+for (const saved of [true, false]) test(`a new session behind this tab's back drops the old token and keeps the same owner's words ${saved ? "across a reload" : "on the old page when another tab has written first"}`, async ({ page, orchard }) => {
   await orchard.open("projects/new");
-  await useRepository(page);
-  await page.getByLabel("Repository folder").fill("Half a name");
   const key = () => page.evaluate(() => localStorage.getItem("orchard.page-key"));
   const old = await key();
   // Another tab, whose news does not arrive here.
   const other = await page.context().newPage();
   await other.addInitScript(() => { BroadcastChannel.prototype.postMessage = () => {}; });
-  await other.goto(`${orchard.url}#/settings`);
+  await other.goto(`${orchard.url}#/projects/new`);
   await expect(other.locator("#main")).toBeVisible();
+  if (!saved) await other.getByLabel("Name", { exact: true }).fill("Another project");
+  await useRepository(page);
+  await page.getByLabel("Repository folder").fill("Half a name");
   // Orchard starts again, and this tab gets no answer until the owner is signed in again. Had they signed out, their words would go.
   await page.route("**/api/**", (route) => route.abort());
   orchard.mock.endSessions();
@@ -1554,8 +1555,15 @@ test("a new session behind this tab's back drops the old token, keeps the same o
   await expect(page.getByText("this page is from before"), "nobody told this tab").toHaveCount(0);
   const sent: (string | undefined)[] = [];
   page.on("request", (request) => { if (request.method() === "POST") sent.push(request.headers()["x-orchard-page-key"]); });
+  const loaded = saved && page.waitForEvent("load");
   await page.unroute("**/api/**");
-  await expect(page.getByText("this page is from before")).toBeVisible({ timeout: 10_000 });
+  if (loaded) {
+    await loaded;
+    await expect(page.getByText("this page is from before")).toHaveCount(0);
+  } else {
+    await expect(page.getByText("this page is from before")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole("status").filter({ hasText: "this page is from before" })).toContainText("Send what you are writing or copy it");
+  }
   await expect(page.getByLabel("Repository folder")).toHaveValue("Half a name");
   await page.getByLabel("Repository folder").fill("/a");
   await page.getByLabel("Name", { exact: true }).fill("Next");
