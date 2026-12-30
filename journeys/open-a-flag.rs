@@ -686,3 +686,54 @@ fn a_source_that_hangs_holds_up_no_tap_and_the_owner_hears_the_way_out() {
     fs::remove_file(shop.path("hangs")).unwrap();
     host.stop();
 }
+
+#[test]
+fn a_pause_does_not_hide_the_loss_of_the_only_measurement() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+    shop.passes(HOUR, 0.01);
+    let open = until_seen(&host, &task, |one| one["numbers"][0]["is"] == "good");
+    taps(&host, &open, "pause");
+    let kinds = host.get("/api/kinds");
+    let number = kinds["attached"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|one| one["id"] == NUMBER)
+        .unwrap();
+    host.tap(
+        "/api/kinds/orchard%2Fnumber-file/take-back",
+        &json!({"at":number["yesAt"]}),
+    );
+    until_seen(&host, &task, |one| {
+        one["paused"] == true && one["numbers"][0]["is"] == "unknown"
+    });
+    shop.passes(14 * MINUTE, 0.01);
+    let seen = |host: &Orchard| {
+        let after = shop.now();
+        until_seen(host, &task, |_| {
+            !shop
+                .place
+                .rows(&format!(
+                    "SELECT id FROM rollouts WHERE asked_at >= {after}"
+                ))
+                .is_empty()
+        })
+    };
+    seen(&host);
+    assert!(waits_for_owner(&host).is_empty());
+    host.stop();
+    let host = shop.host();
+    shop.passes(2 * MINUTE, 0.01);
+    let paused = seen(&host);
+    assert_eq!(shop.flag(), (true, 10));
+    assert_eq!(paused["paused"], true);
+    assert_eq!(paused["numbers"][0]["is"], "unknown");
+    assert_eq!(waits_for_owner(&host).len(), 1);
+}
