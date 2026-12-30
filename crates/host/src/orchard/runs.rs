@@ -1999,6 +1999,7 @@ impl Orchard {
             return Err(Refusal::new(Problem::Failed, "A test wants this to fail."));
         }
         blocking(move || {
+            orchard_runner::remove_short_way(&used[0])?;
             used.iter()
                 .try_for_each(|folder| orchard_runner::remove(folder))
         })
