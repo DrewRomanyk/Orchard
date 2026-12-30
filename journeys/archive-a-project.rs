@@ -1375,8 +1375,30 @@ async fn deleting_a_project_does_not_clear_a_limit_in_another() -> Result<()> {
     })
     .await?;
     desk.archive().await?;
+    sqlx::raw_sql(
+        "DROP VIEW limit_hits; DROP VIEW limit_recoveries;
+        DROP TABLE kept_limits; DROP TABLE kept_recoveries; PRAGMA user_version=72;",
+    )
+    .execute(&desk.raw)
+    .await?;
+    desk.restart().await?;
     let before = desk.store.to_start("home").await?.remove(0);
     assert!(before.limited);
+    sqlx::query(
+        "CREATE TRIGGER fail_deletion BEFORE DELETE ON projects
+        BEGIN SELECT raise(ABORT,'project stays'); END",
+    )
+    .execute(&desk.raw)
+    .await?;
+    let error = delete_archived(&desk).await.unwrap_err();
+    assert!(error.to_string().contains("project stays"), "{error}");
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM kept_limits")
+        .fetch_one(&desk.raw)
+        .await?;
+    assert_eq!(kept, 0);
+    sqlx::query("DROP TRIGGER fail_deletion")
+        .execute(&desk.raw)
+        .await?;
     delete_archived(&desk).await?;
     assert!(desk.store.to_start("home").await?.remove(0).limited);
     desk.restart().await?;
