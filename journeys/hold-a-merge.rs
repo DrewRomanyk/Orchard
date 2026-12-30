@@ -2100,6 +2100,14 @@ async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<
     change
         .rests_as(Merging::Opposed, "a no of another change")
         .await?;
+    // Its repository moved, and a new one with the old name has another pull request with this number.
+    let new = change.letter("9", OTHER).await?;
+    let sent =
+        "UPDATE sendings SET artifact=(SELECT id FROM artifacts WHERE theirs='8') WHERE id='s-2'";
+    change.sql(sent).await?;
+    let its = "SELECT artifact FROM changes_of_artifacts WHERE line LIKE '%-2'";
+    let its: Vec<String> = sqlx::query_scalar(its).fetch_all(&change.desk.raw).await?;
+    assert!(its.contains(&change.id) && !its.contains(&new), "{its:?}");
     Ok(())
 }
 
