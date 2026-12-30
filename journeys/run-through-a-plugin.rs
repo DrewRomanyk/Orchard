@@ -100,12 +100,13 @@ def go():
     command = [ORCHARD, "stand-in", "--script", PLACE / "scripts" / script,
                "--run", str(len((PLACE / "starts").read_text().split())),
                "--mcp", tools["program"], *tools["args"]]
+    bare = ["/usr/bin/env", "-i"] if product.get("shows") else []
     if product.get("agent") == "hides":
-        command = ["/bin/sleep", "600"]  # macOS shows nobody what its own programs have.
+        command = [*bare, "/bin/sleep", "600"]  # macOS shows nobody what its own programs have.
     if product.get("agent") == "is kept":
         # What started it hides as well, goes on and works elsewhere.
-        keeps = 'cd /; (cd "$0" && exec /bin/sleep 600) & echo $! > "$1"; wait'
-        command = ["/bin/sh", "-c", keeps, place["folder"], PLACE / "kept"]
+        keeps = f'cd /; (cd "$0" && exec {" ".join(bare)} /bin/sleep 600) & echo $! > "$1"; wait'
+        command = [*bare, "/bin/sh", "-c", keeps, place["folder"], PLACE / "kept"]
     if product.get("agent") == "hops":
         # It becomes another process all the time, and each one before has ended.
         command = [sys.executable, "-c", """
@@ -549,7 +550,7 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     assert_eq!(shop.host.refused(&path, &ask).0, 409);
     shop.host.choose(&mut ask, &shop.account);
     shop.host.tap(&path, &ask);
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     let account = &shop.account;
     shop.host
         .tap(&format!("/api/accounts/{account}/budget"), &budget);
@@ -587,7 +588,7 @@ fn what_the_page_says_about_a_claude_plan_is_what_happens() {
         "The plugin says: your Claude plan, within its limits. It runs only what you start, \
          approve or answer."
     );
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     let path = format!("/api/accounts/{}/budget", shop.account);
     shop.host.tap(&path, &budget);
     let project = shop.host.add_project(&shop.place);
@@ -1278,7 +1279,7 @@ fn an_end_that_nobody_can_prove_counts_once_the_owner_accepted_that() {
 #[test]
 fn an_approved_next_phase_does_not_start_beside_an_agent_that_nobody_noted() {
     let mut shop = Workshop::like(&json!({ "proves": "yes", "stuck": "fails" }), WORKS);
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     let path = format!("/api/accounts/{}/budget", shop.account);
     shop.host.tap(&path, &budget);
     let task = shop.begin();
@@ -1965,8 +1966,9 @@ fn an_agent_whose_start_was_not_over_ends_with_the_host() {
 #[cfg(target_os = "macos")]
 #[test]
 fn an_agent_that_hides_from_the_guard_is_not_taken_for_ended() {
+    let shows = protection::is_off();
     for agent in ["hides", "is kept"] {
-        let product = json!({ "proves": "yes", "stuck": "waits", "between": true, "agent": agent });
+        let product = json!({ "proves": "yes", "stuck": "waits", "between": true, "agent": agent, "shows": shows });
         let mut shop = Workshop::like(&product, "hang");
         let task = shop.begin();
         let begun = begun_only(&shop);

@@ -414,6 +414,8 @@ impl Visitor {
             budget: BudgetChoice::NoLimit,
             was: Budget::NotSet,
             starts: None,
+            goes_on: None,
+            later: Some(true),
         };
         let done = self.orchard.set_budget(&self.owner, account, budget).await;
         done.map(drop)
@@ -898,6 +900,7 @@ impl Visitor {
                     .map(|mark| mark.n),
                 pause: None,
                 interrupt: None,
+                steer: None,
             };
             match desk.write_to_lead(&self.owner, project, write).await {
                 Err(refusal) if is_for_now(&refusal) => sleep(BETWEEN).await,
@@ -939,6 +942,7 @@ impl Visitor {
                         working: false,
                         newest: before.newest,
                         interrupt: None,
+                        steer: None,
                     };
                     let id = &before.id;
                     desk.write_in_thread(owner, id, write).await?
@@ -997,6 +1001,8 @@ impl Visitor {
         let then = then.await?;
         let link = LinkArtifact {
             by_itself: Some(then.by_itself),
+            lead: Some(then.lead),
+            worker: Some(then.worker),
             request_id: Self::tap(),
             kind_id: one.kind_id,
             theirs: one.theirs,

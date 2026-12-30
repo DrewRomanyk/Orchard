@@ -286,6 +286,7 @@ fn run_a_real_tool(task: impl Fn(&Path) -> String, script: impl Fn(&Path) -> Str
                 | Event::Conversation(_)
                 | Event::AsksFor(_)
                 | Event::Heard(_)
+                | Event::Steered(_)
                 | Event::Shortened,
             ) => {}
             Ok(Event::Ended(ended)) => break ended,

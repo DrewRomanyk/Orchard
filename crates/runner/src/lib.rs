@@ -19,6 +19,7 @@ mod hidden;
 pub mod in_room;
 pub mod leash;
 pub mod limits;
+mod mouth;
 mod only_gateway;
 mod port;
 mod private;
@@ -26,6 +27,7 @@ pub mod room;
 mod run;
 mod sandbox;
 mod serve;
+mod short_way;
 pub mod stand_in;
 mod step;
 mod text;
@@ -38,21 +40,22 @@ mod way_out;
 mod written_program;
 
 pub use adapter::{
-    Adapter, Answer, Answered, Antigravity, Assignment, Availability, ByUse, Claude, Codex,
+    Adapter, Answer, Answered, Antigravity, Assignment, Availability, Became, ByUse, Claude, Codex,
     Conversation, Effort, Ending, Exit, Failure, Heard, Kind, LONGEST_ANSWER, LONGEST_CALL, LeftOf,
-    LineKind, LogLine, McpCommand, Model, Person, Reader, Reset, StandIn, Stream, TokenCommand,
-    WhatIsLeft, WhyNot, is_a_model, is_an_id, run_to_end, steers, told_to_stop, tool_log_says_why,
+    LineKind, LogLine, McpCommand, Model, OwnerWords, Person, Reader, Reset, StandIn, Steered,
+    Stream, Talks, TokenCommand, WhatIsLeft, WhyNot, is_a_model, is_an_id, run_to_end, steers,
+    told_to_stop, tool_log_says_why,
 };
 pub use agent_room::{AgentRoom, Needs, end_room};
-pub use attempt::Attempt;
+pub use attempt::{Attempt, is_a_try};
 pub use error::{Error, Result};
 pub use git::{
     Account, Apart, Aside, Becomes, Branch, ChangedName, Changes, Chosen, Commit, FileChange,
     Found, Got, Half, Held, Joined, Kept, Known, LeftOut, Leftover, Looked, Misplaced, Name, Named,
     Newer, NotRead, OneCommit, Onto, Opened, Place, Programs, Project, Reason, Repository, Request,
-    SAVES_LEAVE, Said, Sent, SignIn, Size, Stood, TakenBack, Upstream, Words, WouldJoin, Written,
-    author, begin_repository, halves, has_room, incoming, move_away, park, read_file, remove,
-    remove_what_moved, sweep_copy, sweep_locks, take_back_repository,
+    SAVES_LEAVE, Said, Sent, SignIn, Size, Stood, TakenBack, Tally, Upstream, Words, WouldJoin,
+    Written, author, begin_repository, halves, has_room, incoming, move_away, park, read_file,
+    remove, remove_what_moved, sweep_copy, sweep_locks, take_back_repository,
 };
 pub use group::{Recorded, Seen, State, Stopped, stop_recorded, this_start};
 pub use guard::stop_guarded;
@@ -63,6 +66,7 @@ pub use private::{RunFolder, TOOL_LOG};
 pub use run::{Ended, Event, GuardCommand, Launch, Run, Waiting};
 pub use sandbox::{CheckRoom, Network, Sandbox};
 pub use serve::Served;
+pub use short_way::remove_short_way;
 pub use step::{Does, Edit, Step, StepState, Todo};
 pub use text::plain;
 pub use toolbox::{

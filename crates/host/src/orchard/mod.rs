@@ -16,6 +16,7 @@ mod beforehand;
 mod begin;
 mod brief;
 mod bundles;
+mod came_back;
 mod checks;
 mod conversations;
 mod demo;
@@ -61,6 +62,8 @@ mod rooms;
 mod runs;
 mod sending;
 mod show;
+mod steering;
+mod storage;
 mod threads;
 mod through;
 mod tool_logs;
@@ -94,6 +97,7 @@ use crate::{
     Feed, Host, HostKey, RoomTools,
     by_use::{All, BY_USE, Is, Kept, Tokens},
     desk::Reply,
+    guard::unless_cut_off,
     panel::Panels,
     types::{Changed, Problem, Refusal},
 };
@@ -181,6 +185,7 @@ pub struct Parts {
     offering: checks::OneEach,
     trials: trials::Trials,
     previews: previews::Previews,
+    storage: storage::Known,
     /// When each connected tool read last, in Unix milliseconds, by its ID.
     readers_used: Mutex<HashMap<String, i64>>,
     heads: Mutex<HashMap<String, projects::Head>>,
@@ -262,7 +267,7 @@ fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// Git, processes and files block, so they get a thread of their own.
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Reply<T> {
-    let done = tokio::task::spawn_blocking(work).await;
+    let done = unless_cut_off(tokio::task::spawn_blocking(work)).await;
     done.map_err(|_| Refusal::new(Problem::Failed, "Orchard could not finish this."))
 }
 
@@ -414,6 +419,7 @@ impl Orchard {
             offering: checks::OneEach::default(),
             trials: trials::Trials::default(),
             previews: previews::Previews::default(),
+            storage: storage::Known::default(),
             readers_used: Mutex::default(),
             heads: Mutex::default(),
             upstreams: Mutex::default(),
@@ -794,4 +800,19 @@ impl Orchard {
 
 fn nothing_here(what: &str) -> Refusal {
     Refusal::new(Problem::NotFound, format!("Orchard has no such {what}."))
+}
+
+/// A change can still get this far after the Host has stopped.
+#[tokio::test]
+async fn work_that_a_stop_kept_from_beginning_has_not_failed() {
+    let host = tokio::runtime::Runtime::new().unwrap();
+    let late = host.handle().clone();
+    host.shutdown_background();
+    let mut work = Box::pin(blocking(|| ()));
+    {
+        let _inside = late.enter();
+        assert!(crate::guard::begun(work.as_mut()).is_pending());
+    }
+    let told = tokio::time::timeout(Duration::from_millis(300), work).await;
+    assert!(told.is_err(), "it said {told:?}");
 }

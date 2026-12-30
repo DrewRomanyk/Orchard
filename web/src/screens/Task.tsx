@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Phase, Project, Task } from "../api/types.ts";
 import { Covered, DockPlace, type Covers } from "../frame/Bar.tsx";
+import { staysThere } from "../ui/focus.ts";
 import { Place, WaitPage, When } from "../ui/parts.tsx";
 import { namedBy } from "../talk/models.ts";
 import { hasRollout, phasesOf } from "../ui/phases.ts";
@@ -102,9 +103,13 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
 }) {
   const [draft] = useDraft(`design ${task.id}`);
   const { switched } = useSwitched(task);
+  const { latest, publication, edit } = task.design;
   const rev = Number(params.get("rev")) || undefined;
-  // What was switched before stays, but where nothing can be switched, the page must not say that somebody does.
-  const switches = switched !== undefined && canChooseAgain(task) && (rev ?? task.design.latest.number) === task.design.latest.number;
+  // A newer revision is offered, never swapped in under a tap.
+  const [reading, read] = useState(latest.number);
+  const shown = rev ?? reading;
+  const canSwitch = shown === latest.number && !draft && canChooseAgain(task);
+  const switches = canSwitch && switched !== undefined;
   const { at, phase, named, leads, made } = placeIn(task, project, params, draft !== undefined || switches);
   const question = useNamed(task, params.get("question"), params.has("correct"));
   useNoneOver(task);
@@ -116,6 +121,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   const wanted = !dropped && at === "design" || leads === "design";
   const [design, setDesign] = useState({ wanted, open: wanted });
   if (design.wanted !== wanted) setDesign({ wanted, open: wanted || design.open });
+  if (!design.open && reading !== latest.number) read(latest.number);
   const unfold = (open: boolean) => setDesign((now) => ({ ...now, open }));
 
   /** `next` over what is open now. Whatever only belongs to another place goes. */
@@ -152,21 +158,22 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   }, [moved]);
   // An address leads to its part, also from a link on this page. Back has a place of its own.
   const place = JSON.stringify([leads, named?.id, params.get("rev"), params.get("read")]);
-  const first = useRef(true);
+  const last = useRef(place);
   useEffect(() => {
-    const begins = first.current;
-    first.current = false;
+    // One that a panel had hidden comes back at the same place, and its title takes the focus by itself.
+    const isNew = last.current !== place;
+    last.current = place;
     if (cameBack() || moved) return;
     if (leads === "changes" && named) arriveAt(`r-${named.id}`, CHANGES);
     else if (leads) arriveAt(leads);
-    else if (!begins && !params.has("question")) focusOn("title");
+    // This also runs when the page comes back from behind a panel, and then the owner can be writing in that.
+    else if (isNew && !params.has("question") && !staysThere()) focusOn("title");
   }, [place]);
 
   const asks = at !== "design" && hasBar(question, task);
   const waits = typeof at === "string" ? at === "ok" : phase?.status === "result";
   const bar = !dropped && !asks && waits && phase?.result && !phase.result.decision ? phase : undefined;
   const covers = coversIn(panel, task, bar);
-  const { latest, publication, edit } = task.design;
   const parts = {
     design: { to: address({ show: "design" }), lead: toDesign },
     build: { to: address({ show: "build" }), lead: () => leadTo(CHANGES) },
@@ -188,11 +195,11 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
               <Asked view={view} at={at} phase={phase} named={question} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />
               {!task.review && (
                 <Part id={DESIGN} title="Brief" folds={{ open: design.open, set: unfold }} says={!publication ? `r${latest.number}, not approved yet` : edit ? `r${latest.number} waits for your yes, r${publication.revision} counts` : <>r{publication.revision}, approved by you <When at={publication.at} /></>}>
-                  <DesignView view={view} revision={rev} exact={exact} bar={at === "design"} />
+                  <DesignView view={view} reading={{ revision: rev, shown, read, canSwitch }} exact={exact} bar={at === "design"} />
                 </Part>
               )}
               <Changes view={view} artifacts={artifacts} bar={bar} merges={!dropped && at === "merged"} named={named} asked={typeof at === "string" && at !== "design" && at !== "ok" ? undefined : phase} />
-              {hasRollout(task) && <Rollout task={task} project={project} artifacts={artifacts} />}
+              {hasRollout(task) && <Rollout task={task} artifacts={artifacts} />}
               <ArtifactsPart task={task} {...artifacts} />
             </Covered>
           </div>

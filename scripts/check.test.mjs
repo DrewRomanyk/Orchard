@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after as atEnd, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { staysInOneWorker } from "./budget.mjs";
+import { GROUP } from "./places.mjs";
 import { gaps, partsOf, result } from "./github/parts.mjs";
 import { ALSO_ON_A_MAC } from "./on-a-mac.mjs";
 import { whatToCheck } from "./what-to-check.mjs";
@@ -930,6 +932,47 @@ test("a change repeats its tests, and a joint commit only those that no pull req
   }
 });
 
+test("page tests that one worker has to play one after the other stay in one part, in every division", () => {
+  const files = { "browser/fresh": 5, "browser/notices": 4, "host/prepared": 2, "browser/app": 9, "host/thread": 4 }, together = ["browser/fresh", "browser/notices", "host/prepared"], added = "browser/a-new-one";
+  const lists = Object.entries({ ...files, [added]: 4 }).flatMap(([file, many]) => (file.startsWith("host") ? ["desktop"] : ["desktop", "phone"]).flatMap(project => Array.from({ length: many }, (_, at) => ({ file: `tests/${file}.spec.ts`, title: `${file} ${at}`, line: at + 1, project }))));
+  // Those that say so in their text, and no others.
+  const said = Object.keys(files).filter(file => staysInOneWorker(readFileSync(join(here, `web/tests/${file}.spec.ts`), "utf8")));
+  assert.deepEqual(said, together);
+  // Playwright takes all of these for the same. What this cannot tell for sure stays together.
+  const of = (...words) => words.map(one => staysInOneWorker(`test.describe${one}`));
+  assert.deepEqual(of('.configure({ mode: "serial" })', '.configure({ "mode": "serial" })', '.configure({ mode : "default" })', '.configure({ mode: /* why */ "serial" })', ".configure(ONE)", '["configure"](ONE)', ".serial(", '["serial"](', '.configure({ timeout: 1, mode: "serial" })', ".configure({ timeout: 1_000 }); test.describe.configure(ONE)"), Array(10).fill(true));
+  assert.deepEqual(of(".configure({ timeout: 180_000 })", '("one", () => {}); fetch("/", { mode: "no-cors" })'), [false, false]);
+  assert.deepEqual(["fullyParallel: true", "fullyParallel: false", "test.describe.configure(ONE)"].map(shared => staysInOneWorker("", shared)), [false, true, true]);
+  writeFileSync(join(root, `web/tests/${added}.spec.ts`), 'test.describe.configure({ "mode": "serial" });\n');
+  together.push(added);
+  const tell = root + "-tell.json", most = { pages: new Set(), host: new Set() };
+  const partsFor = (kind, name, of) => Array.from({ length: of }, (_, at) => {
+    // Nothing plays here, so the step says at its end that files are missing. What counts is what it was given.
+    runWith({ lists }, [], "--part", `${kind}:${at + 1}/${of}`, "--tell", tell);
+    return JSON.parse(readFileSync(tell, "utf8")).steps.find(one => one.name === name).share.ran;
+  });
+  for (const kind of ["host", "pages"]) most[kind].add(GROUP[kind]).add(2);
+  for (const [kind, name] of [["pages", "Browser: test:browser"], ["host", "Browser: test:host"]]) for (const of of most[kind]) {
+    const parts = partsFor(kind, name, of);
+    const all = lists.filter(one => one.file.startsWith(`tests/${kind === "pages" ? "browser" : "host"}/`));
+    assert.deepEqual([parts.flat().length, new Set(parts.flat()).size], [all.length, all.length]);
+    for (const file of together) for (const project of ["desktop", "phone"]) {
+      const start = `[${project}] web/tests/${file}.spec.ts `;
+      if (all.some(one => `[${one.project}] web/${one.file} ` === start)) assert.equal(parts.filter(ran => ran.some(one => one.startsWith(start))).length, 1, `${start} of ${of}`);
+    }
+  }
+  // Any file can get it from what all of them use.
+  const withThread = () => partsFor("host", "Browser: test:host", 3).filter(ran => ran.some(one => one.includes("tests/host/thread.spec.ts"))).length;
+  assert.equal(withThread() > 1, true, "each test by itself where nothing says otherwise");
+  for (const file of ["web/tests/host/orchard.ts", "web/playwright.host.config.ts"]) {
+    const before = readFileSync(join(root, file), "utf8");
+    appendFileSync(join(root, file), "\ntest.describe.configure(ONE);\n");
+    assert.equal(withThread(), 1, file);
+    writeFileSync(join(root, file), before);
+  }
+  rmSync(join(root, `web/tests/${added}.spec.ts`));
+});
+
 test("the parts of a divided check run together exactly what the whole one runs", () => {
   const page = (file, title, line, project) => ({ file: `tests/${file}.spec.ts`, title, line, project });
   const lists = ["decisions", "app", "journey", "artifacts"].flatMap(name => ["desktop", "phone"].flatMap(project => [1, 2, 3].map(line => page(`browser/${name}`, `${name} ${line}`, line, project))))
@@ -1056,16 +1099,39 @@ test("the parts of all of trunk run together exactly what one computer runs, and
     }
 
     // Of a page and of Rust. Both pass each time after that.
-    const pages = partOf("pages:1/2", [" --grep ", 0, pageReport(Array(5).fill([MAY, "a", "expected"]))], ["test:browser", 1, pageReport([...names.map(name => [`web/tests/browser/${name}.spec.ts`, "good", "expected"]), [MAY, "a", "unexpected"]])]);
+    const ranOf = part => part.steps.find(step => step.name === "Browser: test:browser").share.ran, before = told.find(one => one.part === "pages:1/2");
+    // Playwright names only files of this part. One whose tests stay together can be in the other one.
+    const itsFiles = [...new Set(ranOf(before).map(one => /^\[\w+\] (\S+) /.exec(one)[1]))];
+    assert(itsFiles.includes(MAY) && itsFiles.length < names.length);
+    const pages = partOf("pages:1/2", [" --grep ", 0, pageReport(Array(5).fill([MAY, "a", "expected"]))], ["test:browser", 1, pageReport([...itsFiles.map(file => [file, "good", "expected"]), [MAY, "a", "unexpected"]])]);
     const ofRust = partOf("rust:1/2", [" --limit ", 0, rustReport([[HELD, [], 6]])], rust(1, ["it_breaks"]));
     for (const [its, name] of [[pages, "group › a"], [ofRust, "it_breaks"]]) {
       assert.equal(its.status, 1, its.said);
       assert.deepEqual([its.told.failures.map(({ name, is, tries, commit }) => [name, is, tries.passed === tries.of, commit]), its.told.unnamed], [[[name, "held", true, head()]], []], its.said);
     }
     assert.match(ofRust.began.find(line => line.includes(" --limit ")), / --times 6 .* --built \S+\/target\/check\/built\.json /, "nobody builds there");
+    git("update-ref", "refs/remotes/origin/next", head());
+    try {
+      for (const times of [19, 20]) {
+        const replay = runWith(more, [[" --limit ", 0, rustReport([[HELD, [], times]])], rust(1, ["it_breaks"])], "--row", "--part", "rust:1/2", "--tell", tell);
+        const calls = replay.began.filter(line => !line.startsWith("ended: ") && line.includes(" --limit "));
+        assert.equal(calls.length, 1, replay.said);
+        assert.match(calls[0], / --times 20 .* --only \S+ it_breaks /);
+        const [failure] = JSON.parse(readFileSync(tell, "utf8")).failures;
+        assert.deepEqual([failure.is, failure.tries.passed, failure.tries.of], [times === 20 ? "held" : "real", times, 20]);
+      }
+      runWith(more, [[" --limit ", 1, rustReport([[HELD, ["it_breaks"], 20]])], rust(1, ["it_breaks"])], "--row", "--part", "rust:1/2", "--tell", tell);
+      assert.equal(JSON.parse(readFileSync(tell, "utf8")).failures[0].tries.passed, 19);
+      runWith(more, [[" --limit ", 0, rustReport([[HELD, [], 20]]), "Not tried: Claude Code is not installed."], rust(1, ["it_breaks"])], "--row", "--part", "rust:1/2", "--tell", tell);
+      assert.equal(JSON.parse(readFileSync(tell, "utf8")).failures[0].is, "real", "twenty exits cannot replace a missing client");
+      const replay = runWith(more, [[" --grep ", 0, pageReport(Array(20).fill([MAY, "a", "expected"]))], ["test:browser", 1, pageReport([...itsFiles.map(file => [file, "good", "expected"]), [MAY, "a", "unexpected"]])]], "--row", "--part", "pages:1/2", "--tell", tell);
+      assert.match(replay.began.find(line => line.includes(" --grep ")), / --repeat-each 20 /);
+      assert.equal(JSON.parse(readFileSync(tell, "utf8")).failures[0].tries.passed, 20);
+    } finally {
+      git("update-ref", "-d", "refs/remotes/origin/next");
+    }
     // The stand-in for Playwright reports only some of the tests, and a real one all of its share.
-    const ranOf = part => part.steps.find(step => step.name === "Browser: test:browser").share.ran;
-    ranOf(pages.told).push(...ranOf(told.find(one => one.part === pages.told.part)));
+    pages.told.steps.find(step => step.name === "Browser: test:browser").share.ran = ranOf(before);
     const red = part => told.map(one => one.part === part.told.part ? part.told : one);
     assert.match(result({ plan, told: red(pages), commit: head(), seconds: 1, what: "the whole" }).title, /^Red by chance only: 1 test passed in all tries$/);
   } finally {

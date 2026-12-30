@@ -13,6 +13,7 @@ import { Inert, OneLine } from "../text/Text.tsx";
 import { writesElsewhere } from "../ui/focus.ts";
 import { toSettings } from "../ui/groups.ts";
 import { Place, Summary, Title, Wait } from "../ui/parts.tsx";
+import { Setting } from "../ui/setting.tsx";
 import { ProjectLine, ProjectName } from "../ui/project.tsx";
 import { href, NEW, promptAt } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
@@ -25,9 +26,10 @@ import { ConnectedToolsSection } from "./ConnectedTools.tsx";
 import { Size } from "./Files.tsx";
 import { KindsSection } from "./Kinds.tsx";
 import { PacksSection } from "./Packs.tsx";
+import { StorageSection } from "./Storage.tsx";
 import { Wrong } from "./Wrong.tsx";
 
-export type Section = "appearance" | "notifications" | "accounts" | "connected-tools" | "packs" | "kinds" | "projects";
+export type Section = "appearance" | "notifications" | "accounts" | "connected-tools" | "packs" | "kinds" | "projects" | "storage";
 
 const SECTIONS: { label: string; to: string; section: Section }[] = [
   { label: "Appearance", to: href(["settings", "appearance"]), section: "appearance" },
@@ -37,6 +39,7 @@ const SECTIONS: { label: string; to: string; section: Section }[] = [
   { label: "Workflows", to: href(["packs"]), section: "packs" },
   { label: "Artifact types", to: href(["kinds"]), section: "kinds" },
   { label: "Projects", to: href(["settings", "projects"]), section: "projects" },
+  { label: "Storage", to: href(["settings", "storage"]), section: "storage" },
 ];
 
 const SCHEMES = { system: "System", light: "Light", dark: "Dark" };
@@ -117,19 +120,6 @@ function Sample({ theme }: { theme: string }) {
 function hourChoices(): Record<"12" | "24", string> {
   const at = new Date(2020, 0, 1, 14, 37);
   return { 12: clock(at, 12, at), 24: clock(at, 24, at) };
-}
-
-function Setting({ name, about, children }: { name: string; about?: string; children: (names: { "aria-labelledby": string; "aria-describedby"?: string }) => ReactNode }) {
-  const id = useId();
-  return (
-    <section aria-labelledby={id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 py-4 first:pt-0">
-      <div className="min-w-0 max-w-96">
-        <h2 id={id} className="text-sm font-semibold">{name}</h2>
-        {about && <p id={`${id}-about`} className="text-sm text-muted-foreground">{about}</p>}
-      </div>
-      {children({ "aria-labelledby": id, ...(about && { "aria-describedby": `${id}-about` }) })}
-    </section>
-  );
 }
 
 function Appearance() {
@@ -274,6 +264,7 @@ const PAGES: Record<Section, [title: string, page: (of: { params: URLSearchParam
   appearance: ["Appearance", Appearance], notifications: ["Notifications", Notifications],
   accounts: ["Agents and plans", AccountsSection], packs: ["Workflows", PacksSection],
   "connected-tools": ["Connected tools", ConnectedToolsSection], kinds: ["Artifact types", KindsSection], projects: ["Projects", Projects],
+  storage: ["Storage", StorageSection],
 };
 
 const HEADING = "font-sans text-xl font-bold tracking-tight";

@@ -257,6 +257,10 @@ impl Adapter for Antigravity {
         Kind::Antigravity
     }
 
+    fn why_deaf(&self) -> Option<&'static str> {
+        Some("Antigravity takes no words before it has finished")
+    }
+
     fn available(&self) -> Availability {
         let Some(version) = probe::version(&self.program) else {
             return Availability {
@@ -367,6 +371,7 @@ impl Adapter for Antigravity {
             env: environment(assignment, &[]),
             folder: assignment.folder.clone(),
             stdin: Some(run.write("task", format!("{message}\n").as_bytes())?),
+            talks: false,
         })
     }
 

@@ -2,6 +2,7 @@
 
 use std::{
     collections::BTreeSet,
+    io,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -28,9 +29,7 @@ use super::{
     owner::{outdated, refused},
     places, runner, sentence, show,
 };
-use crate::types::{
-    CheckCommand, CheckState, Preview, PreviewState, Problem, ProjectIdentity, Refusal, Trial,
-};
+use crate::types::{CheckCommand, CheckState, Problem, ProjectIdentity, Refusal, Trial};
 
 /// How long the newest commit of a base branch is believed for showing it. Before work starts it
 /// is always read again.
@@ -239,14 +238,51 @@ fn connected<'a>(repo: &'a Path, git: &'a Path) -> orchard_runner::Result<Chosen
 }
 
 impl Orchard {
+    /// A receipt only tells us where the work once was. Without a fresh answer the owner
+    /// must be warned, even if the whole repository is missing.
+    pub(super) async fn on_branches(&self, project: &store::ArchivedProject) -> BTreeSet<String> {
+        let commits: Vec<_> = project
+            .delivered()
+            .into_iter()
+            .filter_map(|id| Commit::parse(id).ok())
+            .collect();
+        if commits.is_empty() {
+            return BTreeSet::new();
+        }
+        let (repo, git) = (PathBuf::from(&project.repo), PathBuf::from(&project.git));
+        // A filesystem read can outlive the timeout. It holds its own trial folder and the
+        // project's reading turn, so it neither races cleanup nor piles up with later looks.
+        let window = self.places.project(&places::trial());
+        let until = Instant::now() + SOON;
+        let lookup = async {
+            let reading = self.reading(&project.id).lock_owned().await;
+            runner(move || {
+                let _reading = reading;
+                let owner = connected(&repo, &git)?;
+                let left = until.saturating_duration_since(Instant::now());
+                let found = Repository::on_local_branches(owner, &window, &commits, left)?;
+                Ok(commits
+                    .into_iter()
+                    .zip(found)
+                    .filter(|(_, there)| *there)
+                    .map(|(commit, _)| commit.to_string())
+                    .collect())
+            })
+            .await
+        };
+        match tokio::time::timeout_at(until, lookup).await {
+            Ok(Ok(found)) => found,
+            _ => BTreeSet::new(),
+        }
+    }
+
     /// Whether something that Orchard started for it still reads or writes there. Its workers are in the
     /// store.
     pub(super) fn uses_its_folders(&self, project: &str) -> bool {
         // Checks that wait for room use nothing, and deleting a project can make that room.
         let checks = self.checks.is_busy(project) && self.checks_wait(project).is_none();
         let tried = |trial: &Trial| trial.state == CheckState::Running;
-        let shown = |one: &Preview| one.project_id == project && one.state != PreviewState::Ended;
-        checks || self.trials_of(project).iter().any(tried) || self.all_previews().iter().any(shown)
+        checks || self.trials_of(project).iter().any(tried) || self.preview_uses(project)
     }
 
     fn looking_at(&self, project: &str) -> Arc<RwLock<()>> {
@@ -311,13 +347,19 @@ impl Orchard {
                 let mut open = self.copies.lock().await;
                 folders.iter().for_each(|folder| drop(open.remove(folder)));
                 drop(open);
+                let scratch: Vec<_> = runs.iter().map(|run| self.places.scratch(run)).collect();
                 // One that cannot go keeps none of the others here.
                 let gone = blocking(move || {
+                    let ways = scratch
+                        .iter()
+                        .map(|one| orchard_runner::remove_short_way(one));
+                    let ways: Vec<_> = ways.collect();
                     let away: Vec<_> = folders.iter().map(|one| move_away(one)).collect();
                     fault::point("deleted folders moved away");
                     let gone: Vec<_> = folders.iter().map(|one| remove_what_moved(one)).collect();
                     away.into_iter().try_for_each(|one| one.map(drop))?;
-                    gone.into_iter().collect::<orchard_runner::Result<()>>()
+                    gone.into_iter().collect::<orchard_runner::Result<()>>()?;
+                    Ok::<_, orchard_runner::Error>(ways.into_iter().collect::<io::Result<()>>()?)
                 });
                 gone.await??;
                 forgotten?;

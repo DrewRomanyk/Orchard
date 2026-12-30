@@ -9,6 +9,9 @@ pub mod alone;
 mod lasting;
 #[path = "../../crates/runner/tests/common/own_program.rs"]
 mod own_program;
+#[cfg(target_os = "macos")]
+#[path = "../../crates/runner/tests/common/protection.rs"]
+pub mod protection;
 #[path = "../../crates/runner/tests/common/written_program.rs"]
 pub mod written_program;
 
@@ -500,6 +503,19 @@ pub fn keep_account(place: &Place, program: &str, address: &str, script: &str) {
     fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
 }
 
+/// A made-up Claude Code that works until it is ended. It writes the folder for temporary files that it
+/// was given into the file that this names.
+pub fn claude_that_waits(place: &Place) -> PathBuf {
+    let given = place.path("given");
+    made_up(place, "claude")(&format!(
+        "case \"$*\" in *--mcp-config*) echo \"$CLAUDE_CODE_TMPDIR\" > '{0}.new'
+           mv '{0}.new' '{0}'; exec sleep 600 ;; esac\n\
+         echo '{{\"loggedIn\": true, \"authMethod\": \"claude.ai\", \"email\": \"a@example.invalid\"}}'",
+        given.display()
+    ));
+    given
+}
+
 /// The contract's fake as the owner would attach it, with a sign-in of its own.
 pub fn attach_the_fake(place: &Place) {
     let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/runner/fake");
@@ -903,7 +919,7 @@ impl Orchard {
     pub fn allow_spending(&self) {
         self.tap(
             "/api/accounts/stand-in/budget",
-            &json!({ "budget": "no_limit", "was": "not_set" }),
+            &json!({ "budget": "no_limit", "was": "not_set", "later": true }),
         );
     }
 
@@ -1357,9 +1373,25 @@ pub fn told(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<S
         sleep(Duration::from_millis(30));
     };
     let run = orchard_host::RunFile::read(path).unwrap();
+    tool_reply(&run, "worker", tool, given)
+}
+
+pub fn reader_needs(reader: &Value) -> Value {
+    let path = Path::new(text(&reader["command"][3]));
+    let run = orchard_host::RunFile::read(path).unwrap();
+    let said = tool_reply(&run, "reader", "what_needs_me", &json!({})).unwrap();
+    serde_json::from_str(said.rsplit_once("\n\n").unwrap().0).unwrap()
+}
+
+fn tool_reply(
+    run: &orchard_host::RunFile,
+    who: &str,
+    tool: &str,
+    given: &Value,
+) -> Result<String, String> {
     let (host, token, body) = (run.host, &run.token, given.to_string());
     let request = format!(
-        "POST /worker/tools/{tool} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n\
+        "POST /{who}/tools/{tool} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n\
          X-Orchard-Call: {}\r\nX-Orchard-Nonce: 0123456789abcdef\r\n\
          Content-Type: application/json\r\nConnection: close\r\n\
          Content-Length: {}\r\n\r\n{body}",

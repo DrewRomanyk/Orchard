@@ -162,6 +162,7 @@
               ]
             }
           ],
+          "place": "shop/new",
           "readAt": "2026-12-21T22:20:00Z",
           "reading": 3,
           "state": "known",
@@ -172,6 +173,7 @@
               "title": "Tested"
             }
           ],
+          "theirs": "/home/kim/shop/new-menu.switch.json",
           "title": "New menu",
           "unseen": 2,
           "version": "9c1d",
@@ -576,6 +578,11 @@
             "model": "big"
           },
           "generation": 2,
+          "hears": {
+            "notTold": "The agent takes no more messages in this run.",
+            "notToldAt": "2026-12-21T22:20:00Z",
+            "toldAt": "2026-12-21T22:20:00Z"
+          },
           "lastSign": "2026-12-21T22:20:00Z",
           "ownLogins": true,
           "publication": 3,
@@ -1145,6 +1152,22 @@
         "was": "10%"
       }
     ],
+    "rulesRest": {
+      "because": "You took this task up again, so your rules ask you first.",
+      "since": 7,
+      "taskId": "t-1",
+      "then": [
+        {
+          "artifactId": "a-1",
+          "changes": "The pull request is merged.",
+          "id": "x-1",
+          "on": "Quiet hours",
+          "stillAsks": true,
+          "title": "Merge"
+        }
+      ],
+      "title": "Quiet hours"
+    },
     "saidNo": {
       "at": "2026-12-21T22:20:00Z",
       "by": "Drew",

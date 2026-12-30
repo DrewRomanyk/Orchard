@@ -9,17 +9,20 @@ use serde_json::{Value, json};
 
 use super::{
     Adapter, Answered, Assignment, Availability, ByUse, Conversation, Ending, Exit, Failure, Kind,
-    LineKind, LogLine, Model, Reader, Reset, Stream, Trouble, WhyNot, answer_in, at, called, check,
-    environment, failure, gateway, has, installed, instructions_stay_inside, is_a_model, is_an_id,
-    models, probe, remove_named, spellings, steers, takes_any_case, text, whole,
+    LineKind, LogLine, Model, Reader, Reset, Stream, Talks, Trouble, WhyNot, answer_in, at, called,
+    check, environment, failure, gateway, has, installed, instructions_stay_inside, is_a_model,
+    is_an_id, models, probe, remove_named, spellings, steers, takes_any_case, text, whole,
 };
 use crate::{
     claude_names::STEERS,
     error::{Result, refused},
     run::Launch,
+    short_way,
     step::{Does, Edit, Step, StepState, Todo, Words},
     toolbox::tool_folders,
 };
+
+mod talk;
 
 /// Anthropic's Claude Code. Checked against 2.1.354 without a model run, so the limits below are
 /// what its documentation says. The owner's tap that every run needs is the Host's to enforce.
@@ -27,12 +30,21 @@ pub struct Claude {
     pub program: PathBuf,
     /// `None` for the owner's own plan.
     pub by_use: Option<ByUse>,
+    /// Whether it gets the owner's words while it works. Off until a real run has shown that it does.
+    pub hears: bool,
 }
+
+const NOT_TRIED: &str = "Orchard has not tried with a real Claude Code yet whether words reach it while \
+    it works";
 
 const OWN: &[&str] = &["CLAUDE_CONFIG_DIR"];
 
 /// The only tools of its own it gets. Leaving out `Agent` leaves out subagents.
 const TOOLS: &str = "Bash,Read,Edit,Write";
+
+/// Both allowed and to be asked about. Its sandbox lets commands pass the second rule, so only those
+/// inside run. Outside it would ask, and [`ALONE`] makes that a no.
+const COMMANDS: &str = "Bash";
 
 const KEEPS_NOTHING: &str = "--no-session-persistence";
 
@@ -98,8 +110,11 @@ const QUIET: &[(&str, &str)] = &[
 impl Claude {
     pub fn installed(path: &str) -> Self {
         let program = installed("claude", path);
-        let by_use = None;
-        Self { program, by_use }
+        Self {
+            program,
+            by_use: None,
+            hears: false,
+        }
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -216,7 +231,8 @@ impl Claude {
         Ok(fs::rename(new, info.join("exclude"))?)
     }
 
-    fn settings(&self, assignment: &Assignment) -> Result<Value> {
+    /// `temporary` is the run's scratch folder by the path that its commands get.
+    fn settings(&self, assignment: &Assignment, temporary: &Path) -> Result<Value> {
         // Two slashes start an absolute path in a permission rule.
         let rule = |tool: &str, path| format!("{tool}(/{}/**)", text(path));
         let private = &assignment.private;
@@ -226,15 +242,25 @@ impl Claude {
         let tools = assignment.mcp.tools.iter();
         let mut allow: Vec<String> = tools.map(|t| format!("mcp__orchard__{t}")).collect();
         allow.extend(["Read".into(), rule("Edit", &assignment.folder)]);
+        // Without this it asks about some commands in the sandbox, such as a loop, and nobody answers.
+        allow.push(COMMANDS.into());
         let home = env::home_dir().unwrap_or_else(|| "/Users".into());
         let mut open = vec![text(&assignment.folder), text(&assignment.scratch)];
+        if temporary != assignment.scratch {
+            open.push(text(temporary));
+        }
         open.extend(assignment.readable.iter().map(|p| text(p)));
         // Whoever can write into the private folder can sign in as the owner.
         let mut deny_write = vec![text(private)];
         deny_write.extend(assignment.readable.iter().map(|p| text(p)));
-        // Its sandbox opens this again if it is there, whatever else is closed.
+        // Its sandbox opens these again if they are there, whatever else is closed.
         #[cfg(target_os = "linux")]
         deny_write.push("/tmp/claude".into());
+        #[cfg(not(target_os = "linux"))]
+        deny_write.extend([
+            "/private/tmp/claude".into(),
+            format!("/private/tmp/claude-{}", short_way::me()),
+        ]);
         // Each name that is not there gets an empty file on Linux while a command runs, so there are
         // no more names than the disk needs.
         let any_case = takes_any_case(&assignment.folder);
@@ -256,6 +282,7 @@ impl Claude {
             "permissions": {
                 "allow": allow,
                 "deny": deny,
+                "ask": [COMMANDS],
                 "blockReadsOutsideWorkingDirectories": true,
                 "blockWritesOutsideWorkingDirectories": true,
                 "disableBypassPermissionsMode": "disable",
@@ -397,7 +424,8 @@ impl Adapter for Claude {
             "args": assignment.mcp.args,
         }}});
         let mcp = run.write("claude-mcp.json", mcp.to_string().as_bytes())?;
-        let mut settings = self.settings(assignment)?;
+        let temporary = short_way::to(&assignment.scratch)?;
+        let mut settings = self.settings(assignment, &temporary)?;
         let mut env = match &self.by_use {
             None => environment(assignment, OWN),
             Some(by_use) => {
@@ -442,7 +470,7 @@ impl Adapter for Claude {
             args.extend(["--effort".into(), effort.clone()]);
         }
         // Otherwise its own temporary files are in /tmp, which its commands cannot read then.
-        env.push(("CLAUDE_CODE_TMPDIR".into(), text(&assignment.scratch)));
+        env.push(("CLAUDE_CODE_TMPDIR".into(), text(&temporary)));
         env.extend(QUIET.iter().map(|(k, v)| ((*k).into(), (*v).into())));
         Ok(Launch {
             program: self.program.clone(),
@@ -450,11 +478,29 @@ impl Adapter for Claude {
             env,
             folder: assignment.folder.clone(),
             stdin: Some(run.write("task", assignment.task.as_bytes())?),
+            talks: false,
         })
     }
 
     fn reader(&self) -> Box<dyn Reader> {
         Box::new(ClaudeReader::default())
+    }
+
+    fn why_deaf(&self) -> Option<&'static str> {
+        (!self.hears).then_some(NOT_TRIED)
+    }
+
+    /// Only the input is another one, so the run is as closed as every other.
+    fn talks(&self, assignment: &Assignment) -> Result<Talks> {
+        if let Some(why) = self.why_deaf() {
+            return Ok(Talks::No(why.into()));
+        }
+        let mut launch = self.prepare(assignment)?;
+        launch.args.extend(talk::HEARS.map(Into::into));
+        launch.stdin = Some(assignment.run.pipe()?);
+        launch.talks = true;
+        let reader = talk::TalkReader::new(&assignment.task);
+        Ok(Talks::Yes(launch, Box::new(reader)))
     }
 }
 

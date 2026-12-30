@@ -79,8 +79,12 @@ impl Places {
 
     /// Orchard's own copy of a repository that threads read. `git` is where its branches really are.
     pub fn read_by_threads(&self, git: &str) -> PathBuf {
-        let name = format!("{}.git", secret::hash(git));
-        self.private().join("folders").join(name)
+        self.read_copy(&secret::hash(git))
+    }
+
+    /// The same by the name that it has there.
+    pub fn read_copy(&self, name: &str) -> PathBuf {
+        self.private().join("folders").join(format!("{name}.git"))
     }
 
     pub fn runs(&self) -> PathBuf {
@@ -231,6 +235,26 @@ impl Places {
         entries.flatten().flatten().map(|one| one.path()).collect()
     }
 
+    /// Whatever a crash left half made or half removed where that can be, see
+    /// [`orchard_runner::halves`]. Of a project's own copy and the Lead's notes only a deletion moves
+    /// something away, and it finds that itself.
+    pub fn halves(&self) -> Vec<orchard_runner::Leftover> {
+        let runs = |name: &str| run_named(name).is_some_and(|(phase, _)| numbered(&phase, 'p'));
+        let mut found = Vec::new();
+        let mut take = |folder: PathBuf, ours: fn(&str) -> bool| {
+            found.extend(halves(&folder).into_iter().filter(|half| ours(&half.of)));
+        };
+        for folder in self.of_runs() {
+            take(folder, runs);
+        }
+        take(self.private().join("conversations"), runs);
+        take(self.checks(), orchard_runner::is_a_try);
+        take(self.root().join("prepared"), super::downloads::is_prepared);
+        take(self.private().join("folders"), is_read_copy);
+        take(self.private().join("projects"), is_trial);
+        found
+    }
+
     /// Copies for trials that a dead Host left, and what it had half made or half removed.
     pub fn unused(&self) -> Vec<PathBuf> {
         let projects = self.inside(&self.private().join("projects")).into_iter();
@@ -292,7 +316,23 @@ impl Places {
         let of_copies = of_copies.filter(|half| is_copy(&half.of));
         let halves = self.halves().into_iter().chain(of_copies);
         let halves: Vec<_> = halves.map(|half| half.place).collect();
-        let all = runs.chain(checks).chain(copies);
+        let prepared = self.root.join("prepared");
+        let others = [
+            self.private().join("folders"),
+            self.private().join("conversations"),
+            prepared.clone(),
+        ];
+        let uncertain = others
+            .iter()
+            .flat_map(|folder| self.inside(folder))
+            .filter(|one| {
+                let name = name_of(one);
+                (name.starts_with('.') && (name.ends_with(".old") || name.ends_with(".new")))
+                    || (one.parent() == Some(prepared.as_path())
+                        && name.ends_with(".aside")
+                        && !super::downloads::is_prepared(name))
+            });
+        let all = runs.chain(checks).chain(copies).chain(uncertain);
         all.filter(|one| !halves.contains(one)).collect()
     }
 }
@@ -316,8 +356,18 @@ pub fn run_named(name: &str) -> Option<(String, i64)> {
     let (phase, generation) = name.rsplit_once('-')?;
     let generation: i64 = generation.parse().ok()?;
     // `p1-01` is not the folder of `p1-1`.
-    let is_run = !phase.is_empty() && !phase.starts_with('.');
+    let is_run = generation > 0 && !phase.is_empty() && !phase.starts_with('.');
     (is_run && name == format!("{phase}-{generation}")).then(|| (phase.into(), generation))
+}
+
+/// The spelling that the store gives the next ID.
+pub(super) fn numbered(name: &str, prefix: char) -> bool {
+    let Some(number) = name.strip_prefix(prefix) else {
+        return false;
+    };
+    number
+        .parse::<i64>()
+        .is_ok_and(|n| n > 0 && n.to_string() == number)
 }
 
 /// The name of a copy that a repository is tried in, before it is a project.
