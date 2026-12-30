@@ -17,14 +17,15 @@ import { Time } from "./Time.tsx";
 
 // What became of the owner's words to an agent, and what the owner can still do with them. The Host says both.
 
-/** An agent is told once for all that waits then, whatever way each of them was sent. */
-const wasTold = (run: Run | undefined, written: string) => run?.hears?.toldAt !== undefined && Date.parse(written) <= Date.parse(run.hears.toldAt);
+/** An agent is told once for all that waits then, whatever way each of them was sent. A try that did not reach it takes nothing back from an earlier one. */
+const before = (written: string, at: string | undefined) => at !== undefined && Date.parse(written) <= Date.parse(at);
 
 /** Completes the line that says when the owner wrote it. `run` is the newest one. `over`: nobody gets it again, because the step is done. */
 export function Became({ fate, written, run, atWork, over = false }: { fate: Fate; written: string; run: Run | undefined; atWork: boolean; over?: boolean | undefined }) {
   const { state, at } = fate;
   switch (state) {
-    case "waits": return atWork && wasTold(run, written) ? run?.hears?.notTold === undefined ? "On its way. The agent reads it at its next step" : <><b className="font-semibold text-foreground">Not delivered.</b> <Inert text={run.hears.notTold} /> It waits in line</>
+    case "waits": return atWork && before(written, run?.hears?.toldAt) ? "On its way. The agent reads it at its next step"
+      : atWork && before(written, run?.hears?.notToldAt) ? <><b className="font-semibold text-foreground">Not delivered.</b> <Inert text={run!.hears!.notTold!} /> It waits in line</>
       : atWork || isGoingOn(run) ? "Waits in line" : run?.endedAt && run.endedAt > written ? `Not read. The agent ${howItEnded(run)}` : "Not read yet";
     case "got": return <>The agent got it{at && <> at <Time at={at} /></>}</>;
     case "read": return <>Read{at && <> <Time at={at} /></>}</>;

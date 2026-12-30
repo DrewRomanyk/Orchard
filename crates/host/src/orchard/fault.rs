@@ -213,6 +213,28 @@ pub fn disk(real: orchard_core::room::Disk) -> orchard_core::room::Disk {
     real
 }
 
+/// Whether a Claude Code at work gets the owner's words, because `ORCHARD_STEERS_CLAUDE` is set. Goes once a
+/// real run has shown that they reach it.
+pub fn steers_claude() -> bool {
+    is_tried("ORCHARD_STEERS_CLAUDE")
+}
+
+/// The only gate for what no release may do yet.
+fn is_tried(name: &str) -> bool {
+    opens(cfg!(debug_assertions), std::env::var_os(name).is_some())
+}
+
+fn opens(is_debug: bool, is_set: bool) -> bool {
+    is_debug && is_set
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_debug_build_can_try_steering_claude() {
+    assert!(opens(true, true) && !opens(true, false));
+    assert!(!opens(false, true) && !opens(false, false));
+}
+
 /// Whether what a tool said is old at once, because `ORCHARD_ANSWERS_AGE` is set.
 #[cfg(debug_assertions)]
 pub fn answers_age() -> bool {
