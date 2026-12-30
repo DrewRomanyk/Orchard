@@ -1283,6 +1283,78 @@ async fn an_older_answer_never_says_how_a_request_went() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn an_old_success_never_answers_for_a_failed_request() -> Result<()> {
+    for failure in ["retry", "real", "refused", "previous version"] {
+        let world = World::by_itself().await?;
+        world.changed.set(Some(20));
+        let Allowed::Now { id, .. } = world.begins(MERGE).await? else {
+            panic!("it is ready");
+        };
+        if failure == "refused" {
+            world.ends(&id, ActionState::Refused).await?;
+        } else {
+            world.ends(&id, ActionState::Asked).await?;
+            let reason = if failure == "real" || failure == "previous version" {
+                "action_required"
+            } else {
+                "timed_out"
+            };
+            world.job("1", PartState::Failed, Some(reason)).await?;
+        }
+        let store = &world.desk.store;
+        let failed = async || {
+            let one = store.action("home", &id).await?.unwrap();
+            let expected = if failure == "refused" {
+                ActionState::Refused
+            } else {
+                ActionState::Asked
+            };
+            assert_eq!(one.state, expected);
+            assert_eq!(one.request.unwrap().state, Some(State::Failed), "{failure}");
+            Ok::<_, sqlx::Error>(())
+        };
+        if failure == "previous version" {
+            world.version.set(2);
+            world.changed.set(Some(21));
+            world.look().await?;
+            assert!(world.needs_owner().await?.is_empty());
+        }
+        let before = world.told().await?;
+        world.changed.set(Some(10));
+        world.state.set("merged");
+        for minutes in [0, 60, 1] {
+            world.wait(minutes);
+            world.look().await?;
+            failed().await?;
+        }
+        assert_eq!(world.needs_owner().await?, [&*id]);
+        let news = world.told().await?;
+        assert_eq!(news.len(), 1);
+        if before.is_empty() {
+            assert_eq!(news, [told(FAILED, Some("last_try"))]);
+        } else {
+            assert_eq!(news, before);
+        }
+        let why = async || {
+            let there = store.artifact("home", &world.ids.artifact).await?;
+            Ok::<_, sqlx::Error>(there.unwrap().artifact.why)
+        };
+        assert_eq!(why().await?.as_deref(), Some(orchard_store::OLDER));
+        done(
+            store
+                .settle_action(tap(), &id, false, world.now.get())
+                .await?,
+        );
+        world.look().await?;
+        assert_eq!(why().await?, None);
+        failed().await?;
+        assert_eq!(world.told().await?, news);
+        assert!(world.needs_owner().await?.is_empty());
+    }
+    Ok(())
+}
+
 /// Another version is there only in the old state, so the count does not begin anew. The owner hears of it
 /// and decides.
 #[tokio::test]

@@ -1444,6 +1444,54 @@ async fn what_a_rule_could_do_at_the_tap_and_was_not_listed_still_asks() -> Resu
     Ok(())
 }
 
+#[tokio::test]
+async fn an_old_answer_and_the_return_from_it_let_no_unlisted_rule_act() -> Result<()> {
+    for unread in [false, true] {
+        let post = Post::open().await?;
+        let Post {
+            desk, task, ids, ..
+        } = &post;
+        let read = async |now, draft, at| {
+            let letter = Letter {
+                at: Some(at),
+                ..signed(draft)
+            };
+            see(&desk.store, "home", &ids.artifact, now, &letter).await
+        };
+        read(1, 1, 20).await?;
+        post.let_act(Who::ByItself).await?;
+        desk.drop(task).await?;
+        desk.take_up(task).await?;
+        if unread {
+            sqlx::query("UPDATE artifacts SET why='Nobody answers.', why_since=1")
+                .execute(&desk.raw)
+                .await?;
+        }
+        desk.lets_rules_act_as_listed(task).await?;
+        read(2, 2, 10).await?;
+        let hour = 3_600_002;
+        read(hour, 2, 10).await?;
+        let there = desk.store.artifact("home", &ids.artifact).await?.unwrap();
+        assert_eq!(there.artifact.version, "draft-2");
+        assert_eq!(there.artifact.why, None);
+        assert!(post.question().await?.is_none());
+        for (now, draft, at) in [(hour, 2, 10), (hour + 1, 1, 20)] {
+            read(now, draft, at).await?;
+            let rules = desk
+                .store
+                .rules_here("home", &ids.artifact, &post.kind, now)
+                .await?;
+            assert_eq!(rules[0].came_back, Some(CameBack::TakenUp));
+        }
+        let held = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+        assert_eq!(post.by_rule(None, hour + 2).await?, held);
+        assert!(post.question().await?.is_some());
+        desk.lets_rules_act_as_listed(task).await?;
+        began(post.by_rule(None, hour + 3).await?);
+    }
+    Ok(())
+}
+
 /// Nobody could know at the tap what an agent proposes later, so its rule counts for that, also at the same version.
 #[tokio::test]
 async fn what_an_agent_proposes_after_the_tap_goes_by_the_rules() -> Result<()> {

@@ -337,22 +337,6 @@ pub(crate) async fn holds(
     .await
 }
 
-/// Whether something was asked for here of which nobody knows yet how it went.
-pub(crate) async fn is_open(
-    tx: &mut SqliteConnection,
-    space: &str,
-    artifact: &str,
-) -> Result<bool> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM action_requests WHERE space=? AND artifact=? AND replaced=0
-            AND state IN ('sending','asked','running','no_answer'))",
-    )
-    .bind(space)
-    .bind(artifact)
-    .fetch_one(tx)
-    .await
-}
-
 /// In the step that lets the program of this action start, so that no crash loses which runs were
 /// there before.
 pub(crate) async fn begin(
@@ -606,20 +590,27 @@ pub(crate) async fn read_on(
     Ok(())
 }
 
-/// A state is taken that may be from before, so it can have another version without a new one being there.
-/// Then no try that was still to come goes on by itself, and somebody has to hear of that.
-pub(crate) async fn end_tries(
+/// After an hour an old answer still cannot say how a request went, even one that failed.
+/// End a pending retry once. Whoever already heard of a failure gets no second notice.
+pub(crate) async fn needs_answer(
     tx: &mut SqliteConnection,
     here: (&str, &str),
     now: i64,
-) -> Result<()> {
+) -> Result<bool> {
+    let mut needs = false;
     for one in newest(tx, here.0, here.1, None).await? {
-        if one.next_at.is_some() {
+        if one.state == Some(State::Happened) {
+            continue;
+        }
+        needs = true;
+        if one.state == Some(State::Failed) {
             stop(tx, here.0, &one.action, Stopped::LastTry).await?;
-            tell_failed(tx, here, &one, Stopped::LastTry, now).await?;
+            if one.next_at.is_some() {
+                tell_failed(tx, here, &one, Stopped::LastTry, now).await?;
+            }
         }
     }
-    Ok(())
+    Ok(needs)
 }
 
 /// The same for a look that could not read the artifact. Then nobody can answer in time.

@@ -394,8 +394,8 @@ impl Store {
         // never says how something went that was asked for here.
         let refused = older
             && (!before.only_older_for_long(now)?
-                || artifact_links::is_waited_for(&mut tx, space, id).await?
-                || requests_outside::is_open(&mut tx, space, id).await?);
+                || requests_outside::needs_answer(&mut tx, (space, id), now).await?
+                || artifact_links::is_waited_for(&mut tx, space, id).await?);
         let seen = match refused {
             true => Seen::Unknown(OLDER, None),
             false => seen,
@@ -619,10 +619,7 @@ async fn keep_reading(
     .bind(next.source_at)
     .execute(&mut *tx)
     .await?;
-    if older {
-        requests_outside::end_tries(tx, (space, id), now).await?;
-    }
-    came_back::looked(tx, space, id, !same).await?;
+    came_back::looked(tx, space, id, !same, older).await?;
     requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;
     settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let own = new_actions(tx, space, id, kind).await?;

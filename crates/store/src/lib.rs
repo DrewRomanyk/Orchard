@@ -739,6 +739,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("tasks", "number", "INTEGER"),
         ("artifacts", "source_at", "INTEGER"),
         ("artifacts", "older_since", "INTEGER"),
+        ("still_resting", "uncertain_through", "INTEGER"),
         (
             "workers",
             "undone_after",
@@ -840,7 +841,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     // of the one of now, so its end has to be the same too.
     let made: Vec<(String, String)> = sqlx::query_as(
         "SELECT name, substr(sql,length('CREATE VIEW ')+1)||';' FROM sqlite_master WHERE type='view'
-        AND name IN ('steps_off','phase_facts','task_results')",
+        AND name IN ('steps_off','phase_facts','task_results','actions_for_owner')",
     )
     .fetch_all(&mut *tx)
     .await?;

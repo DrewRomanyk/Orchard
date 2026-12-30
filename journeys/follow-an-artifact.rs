@@ -559,7 +559,10 @@ async fn data_from_73_learns_the_time_with_its_next_reading() -> Result<()> {
     desk.see(&ids, 2, &wrong(2, Some(20), 0)).await?;
     let path = desk.dir.path().join("orchard.db");
     let raw = sqlx::SqlitePool::connect(&format!("sqlite://{}", path.display())).await?;
-    let old = "ALTER TABLE artifacts DROP COLUMN source_at;
+    let old = "DROP VIEW actions_for_owner;
+        CREATE VIEW actions_for_owner AS SELECT space,id,artifact FROM open_actions;
+        ALTER TABLE still_resting DROP COLUMN uncertain_through;
+        ALTER TABLE artifacts DROP COLUMN source_at;
         ALTER TABLE artifacts DROP COLUMN older_since; PRAGMA user_version = 73";
     sqlx::raw_sql(old).execute(&raw).await?;
     let host = Host::open(&path).await?;

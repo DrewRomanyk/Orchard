@@ -200,7 +200,7 @@ pub(crate) async fn still_asks(
         WHERE space=?1 AND task=?2 AND artifact=?3 AND ?5<=rules
             AND NOT EXISTS (SELECT 1 FROM json_each(seen) WHERE value=?4)
             AND (EXISTS (SELECT 1 FROM json_each(asked) WHERE value=?4)
-                OR iif(artifact='', result=?6, stands<>'other'))",
+                OR iif(artifact='', result=?6, stands<>'other' OR ?5<=uncertain_through))",
     )
     .bind(space)
     .bind(task)
@@ -285,7 +285,21 @@ pub(crate) async fn looked(
     space: &str,
     artifact: &str,
     differs: bool,
+    older: bool,
 ) -> Result<()> {
+    // Neither taking an old state nor returning from it proves a change since the tap.
+    // Keep the cutoff of that tap even after another look. Only a listed action gets a yes.
+    if older {
+        sqlx::query(
+            "UPDATE still_resting SET uncertain_through=rules
+            WHERE space=? AND artifact=? AND stands<>'other'",
+        )
+        .bind(space)
+        .bind(artifact)
+        .execute(tx)
+        .await?;
+        return Ok(());
+    }
     sqlx::query(
         "UPDATE still_resting SET stands=iif(stands='unread','same','other')
         WHERE space=? AND artifact=? AND (stands='unread' OR stands='same' AND ?)",

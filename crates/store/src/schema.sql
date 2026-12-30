@@ -815,7 +815,8 @@ UNION ALL
 SELECT r.space, r.action, r.artifact FROM action_requests r
 JOIN artifacts a ON a.space = r.space AND a.id = r.artifact
 WHERE r.replaced = 0 AND (r.state = 'no_answer'
-    OR (r.state = 'failed' AND r.stopped = 'last_try' AND a.gone = 0 AND a.version = r.version));
+    OR (r.state = 'failed' AND r.stopped = 'last_try'
+        AND ((a.gone = 0 AND a.version = r.version) OR a.older_since IS NOT NULL)));
 
 -- Who may trigger an action without a tap of the owner. `choice` is what has to hold and what each
 -- input may be, and `says` the same in words. An exception is for one task or one artifact, and the
@@ -2534,6 +2535,7 @@ CREATE TABLE IF NOT EXISTS still_resting (
     sending TEXT,
     opened TEXT,
     rules INTEGER NOT NULL DEFAULT 0,
+    uncertain_through INTEGER,
     seen TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(seen)),
     asked TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(asked)),
     PRIMARY KEY (space, task, artifact),
