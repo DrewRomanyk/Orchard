@@ -365,7 +365,7 @@ impl Store {
     /// The worker a token was given to, also after it ended. Only for reading what it did.
     pub async fn once_admitted(&self, hash: &str) -> Result<Option<(Worker, Role)>> {
         let found: Option<Admitted> = sqlx::query_as(
-            "SELECT s.space, s.phase, s.generation, p.project, p.task, p.designs, p.review
+            "SELECT s.space, s.phase, s.generation, p.project, p.task, p.designs, p.review, p.rollout
             FROM worker_sessions s
             JOIN phases p ON p.space=s.space AND p.id=s.phase WHERE s.hash=?",
         )
@@ -396,6 +396,7 @@ impl Store {
         type Row = (
             Option<String>,
             Option<String>,
+            Option<String>,
             String,
             bool,
             bool,
@@ -411,7 +412,7 @@ impl Store {
             bool,
         );
         let row: Option<Row> = sqlx::query_as(
-            "SELECT p.project, p.task, r.account, p.read_only, p.designs, p.review,
+            "SELECT p.project, p.task, p.rollout, r.account, p.read_only, p.designs, p.review,
             r.publication,
             (SELECT coalesce(max(number),0) FROM saves a WHERE a.space=p.space AND a.phase=p.id),
             r.base, s.files, w.automatic, r.asked_model, r.asked_effort,
@@ -444,6 +445,7 @@ impl Store {
             |(
                 project,
                 task,
+                rollout,
                 account,
                 read_only,
                 designs,
@@ -458,7 +460,7 @@ impl Store {
                 before,
                 interrupts,
             )| Standing {
-                is_for: is_for(project, task),
+                is_for: is_for((project, task, rollout)),
                 account,
                 read_only,
                 designs,
@@ -613,7 +615,7 @@ impl Store {
             return Ok(Reported::Fenced);
         }
         let facts = PhaseFacts::read(&mut tx, &worker.space, &worker.phase).await?;
-        if facts.is_some_and(|facts| facts.is_for == RunFor::Thread) {
+        if facts.is_some_and(|facts| matches!(facts.is_for, RunFor::Thread | RunFor::Logs { .. })) {
             return Ok(Reported::WrongRole);
         }
         let earlier: i64 = sqlx::query_scalar(

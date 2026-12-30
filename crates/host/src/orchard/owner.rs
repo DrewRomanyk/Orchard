@@ -603,7 +603,9 @@ impl Orchard {
         let place = self.store.place(SPACE, phase).await?;
         match place {
             Some(RunFor::Task { task, .. }) => Ok(task),
-            Some(RunFor::Lead { .. } | RunFor::Thread) | None => Err(nothing_here("phase")),
+            Some(RunFor::Lead { .. } | RunFor::Thread | RunFor::Logs { .. }) | None => {
+                Err(nothing_here("phase"))
+            }
         }
     }
 
@@ -961,6 +963,10 @@ impl OwnerDesk for Orchard {
 
     async fn let_move(&self, owner: &str, task: &str, new: LetMove) -> Reply<Task> {
         self.let_move_by_owner(owner, task, new).await
+    }
+
+    async fn let_logs_go(&self, owner: &str, task: &str, new: LetLogsGo) -> Reply<Task> {
+        self.let_logs_go_by_owner(owner, task, &new).await
     }
 
     async fn move_rollout(&self, owner: &str, rollout: &str, new: MoveRollout) -> Reply<Task> {

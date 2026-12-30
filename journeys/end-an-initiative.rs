@@ -1112,6 +1112,10 @@ const STILL: &[(&str, &str)] = &[
         "starts nothing, and a dropped task has nothing that would go on",
     ),
     ("allow_reader", "about a connected tool"),
+    (
+        "let_logs_go",
+        "which provider may read a log of the project",
+    ),
     ("renew_reader", "about a connected tool"),
     ("take_back_reader", "about a connected tool"),
     ("start_thread", "about a thread, which has no task"),

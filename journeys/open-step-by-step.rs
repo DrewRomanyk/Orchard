@@ -9,6 +9,7 @@ mod cuts;
 mod desk;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod outside;
+mod with_logs;
 
 use std::collections::BTreeMap;
 
@@ -25,9 +26,9 @@ use orchard_core::{
 };
 use orchard_store::{
     About, ActionEnd, ActionState, ActionWords, Aim, Allowed, Approve, AtPlace, ByRule, Completing,
-    Dropping, FlagMove, Kept, Looked, MayMove, NeedsAt, NewLink, NewPhase, NewTask, NotNow, OfKind,
-    Refusal, RolloutEnd, RolloutTap, RolloutView, Running, Seen, SeenArchiving, TakingUp, Tapped,
-    ToActFor, Told, Way,
+    Dropping, FlagMove, Kept, LogsHere, Looked, MayMove, NeedsAt, NewLink, NewPhase, NewTask,
+    NotNow, OfKind, Refusal, RolloutEnd, RolloutTap, RolloutView, Running, Seen, SeenArchiving,
+    TakingUp, Tapped, ToActFor, Told, Way,
 };
 use outside::link;
 use sqlx::Result;
@@ -128,6 +129,8 @@ struct Menu {
     is_usable: bool,
     /// Each write to the flag outside, as its share.
     wrote: Vec<f64>,
+    /// Whoever reads a log before each step.
+    logs: Option<with_logs::Reading>,
 }
 
 impl Menu {
@@ -171,6 +174,7 @@ impl Menu {
             digest: DIGEST,
             is_usable: true,
             wrote: vec![],
+            logs: None,
         };
         menu.look_at_flag().await?;
         menu.look_at_place().await?;
@@ -241,6 +245,7 @@ impl Menu {
             flag: &self.flag,
             place: Some(&self.place),
             numbers: std::slice::from_ref(&self.errors),
+            logs: self.logs.as_ref().map(with_logs::Reading::chosen),
             says: SAYS,
             digest: DIGEST,
             name: Some("menu"),
@@ -413,10 +418,17 @@ impl Menu {
     async fn decide_after(&self, turn: i64, flag: i64, place: AtPlace) -> Result<FlagMove> {
         let one = self.view().await?;
         let moved = self.decide_with(turn, flag, place, one.may_be_open).await;
-        match moved? {
-            FlagMove::LookAtNumbers => self.decide_with(turn, flag, place, true).await,
-            moved => Ok(moved),
+        let mut moved = moved?;
+        if moved == FlagMove::LookAtNumbers {
+            moved = self.decide_with(turn, flag, place, true).await?;
         }
+        if let FlagMove::LookAtLogs(from) = moved {
+            let fetched = self.logs.as_ref().unwrap().fetched(from, self.now);
+            moved = self
+                .decide_reading(turn, flag, place, LogsHere::Here(fetched))
+                .await?;
+        }
+        Ok(moved)
     }
 
     async fn decide_with(
@@ -425,6 +437,27 @@ impl Menu {
         flag: i64,
         place: AtPlace,
         measures: bool,
+    ) -> Result<FlagMove> {
+        self.decide_as(turn, flag, place, (measures, LogsHere::NotYet))
+            .await
+    }
+
+    async fn decide_reading(
+        &self,
+        turn: i64,
+        flag: i64,
+        place: AtPlace,
+        logs: LogsHere<'_>,
+    ) -> Result<FlagMove> {
+        self.decide_as(turn, flag, place, (true, logs)).await
+    }
+
+    async fn decide_as(
+        &self,
+        turn: i64,
+        flag: i64,
+        place: AtPlace,
+        (measures, logs): (bool, LogsHere<'_>),
     ) -> Result<FlagMove> {
         let one = self.view().await?;
         let numbers = [self.measured(one.at.read_to)];
@@ -437,6 +470,7 @@ impl Menu {
             flag: self.outside.share.map(|_| flag),
             place,
             measured: measures.then_some(&numbers),
+            logs,
             way: self.is_usable.then_some(Way {
                 share: &share,
                 with: &with,
@@ -501,6 +535,10 @@ impl Menu {
                 FlagMove::Stands => break,
                 FlagMove::Stale | FlagMove::LookAgain => {}
                 FlagMove::LookAtPlace => place = AtPlace::Looked(self.look_at_place().await?),
+                FlagMove::Reads(handed) => {
+                    self.logs.as_mut().unwrap().reads = Some(handed.worker);
+                    break;
+                }
                 moved => {
                     let FlagMove::Now { id, .. } = &moved else {
                         unreachable!()
@@ -548,6 +586,36 @@ impl Menu {
         sqlx::query_scalar(all).fetch_one(&self.desk.raw).await
     }
 
+    async fn is_archived(&self) -> Result<()> {
+        let (store, project) = (&self.desk.store, &self.desk.project);
+        let shown = store.archiving("home", project).await?;
+        let seen = SeenArchiving {
+            newest: shown.newest,
+            stops: &[],
+            open_tasks: shown.open_tasks,
+            pull_requests: &[],
+            waited_for_by: &[],
+        };
+        done(store.archive_project(tap(), project, seen).await?);
+        Ok(())
+    }
+
+    /// The archived project, with what the page shows of it now.
+    async fn deletes(&self) -> Result<Tapped<()>> {
+        let store = &self.desk.store;
+        let one = store.archived_projects("home").await?.remove(0);
+        store
+            .delete_project(
+                tap(),
+                &one.id,
+                one.pause,
+                &one.name,
+                one.only_here(&Default::default()),
+                Default::default(),
+            )
+            .await
+    }
+
     /// Ten of a hundred have it, and nothing was wrong until now.
     async fn at_ten() -> Result<Self> {
         let mut menu = Self::open().await?;
@@ -582,6 +650,7 @@ fn look(
         contains: has,
         place: None,
         measured: None,
+        logs: None,
     }
 }
 
@@ -2395,6 +2464,7 @@ async fn a_schedule_moves_nothing_that_is_a_draft() -> Result<()> {
         let with = Values::from([("variant".into(), Value::Text("new".into()))]);
         let shows = BTreeMap::from([("variant".to_owned(), "variant".to_owned())]);
         let looked = Looked {
+            logs: LogsHere::NotYet,
             rollout: &one.id,
             turn: one.turn,
             flag: Some(flag),
@@ -2892,31 +2962,11 @@ async fn a_project_with_an_open_flag_is_not_deleted() -> Result<()> {
     let mut menu = Menu::designed(&design(&block(STEPS))).await?;
     done(menu.approve(1, 1, 0, true).await?);
     menu.tick().await?;
-    let (store, project) = (&menu.desk.store, menu.desk.project.clone());
-    let shown = store.archiving("home", &project).await?;
-    let seen = SeenArchiving {
-        newest: shown.newest,
-        stops: &[],
-        open_tasks: shown.open_tasks,
-        pull_requests: &[],
-        waited_for_by: &[],
-    };
-    done(store.archive_project(tap(), &project, seen).await?);
+    menu.is_archived().await?;
     for (share, may) in [(30.0, false), (0.0, true)] {
         menu.by_hand(share);
         menu.sees_who_has().await?;
-        let store = &menu.desk.store;
-        let one = store.archived_projects("home").await?.remove(0);
-        let deleted = store
-            .delete_project(
-                tap(),
-                &one.id,
-                one.pause,
-                &one.name,
-                one.only_here(&Default::default()),
-                Default::default(),
-            )
-            .await?;
+        let deleted = menu.deletes().await?;
         match may {
             true => done(deleted),
             false => assert!(matches!(deleted, Tapped::Refused(Refusal::FlagIsOpen(_)))),

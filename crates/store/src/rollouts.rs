@@ -8,8 +8,8 @@ use orchard_core::{
     needs_person::Action,
     point::{Point, Reading, Source},
     rollout::{
-        Ask, At, Crossed, Ended, Hold, Live, Next, Now, Off, Schedule, Tried, Why, is, may_be_open,
-        named, next, open_at_most, percent,
+        Ask, At, Crossed, Ended, Hold, Live, Logs, Next, Now, Off, Read, Says, Schedule, Tried,
+        Why, is, may_be_open, named, next, open_at_most, percent,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -24,11 +24,13 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     contained,
     drafted::drafted,
+    log_readers::{self, LogReader, LogsHere, LogsView, Reader},
     needs_person::{self, About, NeedsPerson},
     tasks::project_of,
     values::{from_json, json, new_id},
     waits::{By, NewWait, Plan, set},
     words::Report,
+    workers::Handed,
 };
 
 const MOST_MOVES: i64 = 30;
@@ -46,6 +48,8 @@ pub struct MayMove<'a> {
     pub place: Option<&'a str>,
     /// One for each number of the schedule, in that order.
     pub numbers: &'a [String],
+    /// Set if the schedule names a log, and only then.
+    pub logs: Option<LogReader<'a>>,
     /// The sentence that the owner read.
     pub says: &'a str,
     /// Stands for what the actions of the kind do, see [`crate::CanAct::digest`]: the one that sets the
@@ -78,6 +82,9 @@ pub struct FlagBefore {
     /// Its next step waited for the owner because a person opens flags there. An approval is no answer to
     /// that.
     pub waited: bool,
+    /// What an agent found in the logs, as long as the owner did not answer, and at which share. Ask
+    /// [`FlagBefore::unanswered`] whether it still counts.
+    pub found: Option<(f64, String)>,
     /// The ID of that right.
     pub rollout: String,
 }
@@ -91,6 +98,13 @@ impl FlagBefore {
             off: self.tried.is_some_and(|tried| tried.to <= 0.0),
             ..At::given(share, now)
         })
+    }
+
+    /// What waits for the owner also in the next right, if the flag has this share now. A schedule that
+    /// ended there answered nothing.
+    pub fn unanswered(&self, share: f64) -> Option<&str> {
+        let (at, words) = self.found.as_ref()?;
+        (self.at.is_some() || is(*at, share)).then_some(words)
     }
 }
 
@@ -145,6 +159,10 @@ pub struct RolloutView {
     pub moves: Vec<MoveView>,
     /// The owner keeps its steps for a person. Turning it off after a crossed limit needs none.
     pub needs: Option<NeedsPerson>,
+    /// Set if the schedule names a log.
+    pub logs: Option<LogsView>,
+    /// See [`FlagBefore::found`].
+    pub found: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -182,6 +200,7 @@ pub struct Looked<'a> {
     pub place: AtPlace,
     /// `None` if nobody asked, because as far as Orchard knew nobody has the flag.
     pub measured: Option<&'a [Option<Measured>]>,
+    pub logs: LogsHere<'a>,
     /// `None` if its kind cannot do it any more.
     pub way: Option<Way<'a>>,
     pub kind: &'a OfKind,
@@ -225,6 +244,10 @@ pub enum FlagMove {
     /// The numbers were also about the time before the step, or before a gap. Now they can be asked for
     /// the step alone.
     LookAgain,
+    /// It would go up once somebody read the logs since this time.
+    LookAtLogs(i64),
+    /// It is saved that this agent reads them, and the Host has to launch it.
+    Reads(Handed),
     /// It is saved as running, and its program may start.
     Now {
         id: String,
@@ -295,11 +318,15 @@ fn stored(said: &Next) -> Stands {
     match said {
         Next::Done => word("done"),
         Next::Up(to) => share("up", *to),
+        // Saved only together with the agent that reads them, which says something else.
+        Next::Reads(_) => word("logs_are_read"),
         Next::Off(None) => word("off"),
         Next::Off(Some(crossed)) => number("off", *crossed),
         Next::Asks(ask) => match ask {
             Ask::IsLive(change) => says("is_live", change),
             Ask::NextStep(to) => share("next_step", *to),
+            Ask::LogsFound(to) => share("logs_found", *to),
+            Ask::LogsUnknown(to) => share("logs_unknown", *to),
             Ask::Again(to) => share("again", *to),
             Ask::MovedByHand(to) => share("moved_by_hand", *to),
             Ask::ChangedByHand => word("changed_by_hand"),
@@ -346,6 +373,12 @@ fn stored(said: &Next) -> Stands {
                 },
             ),
             Why::ClockWentBack => word("clock_went_back"),
+            Why::LogsAreFetched => word("logs_are_fetched"),
+            Why::LogsAreRead => word("logs_are_read"),
+            Why::LogsUnknown(at) => Stands {
+                at: Some(*at),
+                ..word("nobody_read_logs")
+            },
         },
     }
 }
@@ -371,6 +404,8 @@ fn read(text: &str) -> Result<Next> {
         "off" => Next::Off(number().ok()),
         "is_live" => Next::Asks(Ask::IsLive(says())),
         "next_step" => Next::Asks(Ask::NextStep(share()?)),
+        "logs_found" => Next::Asks(Ask::LogsFound(share()?)),
+        "logs_unknown" => Next::Asks(Ask::LogsUnknown(share()?)),
         "again" => Next::Asks(Ask::Again(share()?)),
         "moved_by_hand" => Next::Asks(Ask::MovedByHand(share()?)),
         "changed_by_hand" => Next::Asks(Ask::ChangedByHand),
@@ -396,6 +431,9 @@ fn read(text: &str) -> Result<Next> {
             has: share()?,
         }),
         "clock_went_back" => Next::Stands(Why::ClockWentBack),
+        "logs_are_fetched" => Next::Stands(Why::LogsAreFetched),
+        "logs_are_read" => Next::Stands(Why::LogsAreRead),
+        "nobody_read_logs" => Next::Stands(Why::LogsUnknown(one.at.ok_or_else(other)?)),
         _ => return Err(other()),
     })
 }
@@ -483,9 +521,15 @@ pub(crate) fn moves(rollouts: &[MayMove<'_>]) -> String {
     let all = rollouts
         .iter()
         .map(|one| (one.says, one.digest, one.before));
+    let readers = rollouts.iter().map(|one| {
+        let agent = one.logs.map(|logs| logs.agent)?;
+        Some((&agent.account, &agent.asks.model, &agent.asks.effort))
+    });
+    let readers: Vec<_> = readers.collect();
     match rollouts {
         [] => String::new(),
-        _ => json(&("rollouts", all.collect::<Vec<_>>())),
+        _ if readers.iter().all(Option::is_none) => json(&("rollouts", all.collect::<Vec<_>>())),
+        _ => json(&("rollouts", all.collect::<Vec<_>>(), readers)),
     }
 }
 
@@ -525,14 +569,18 @@ async fn flags_before(
             // Then what was measured since says nothing about whoever has it now.
             at.read_to = i64::MAX;
         }
+        let found: Option<String> = row.try_get("found")?;
         all.push(FlagBefore {
             flag: row.try_get("artifact")?,
-            shown: json(&(&id, &ended, on_screen(&row)?, stands)),
+            shown: json(&(&id, &ended, on_screen(&row)?, stands, &found)),
             paused: !is_over && is_paused,
             off_by_owner: !is_over && row.try_get("off_by_owner")?,
             at: (!is_over).then_some(at),
             tried,
             waited: !is_over && waited_for(&row)?.is_some(),
+            found: found
+                .filter(|_| ended.as_deref() != Some("left"))
+                .map(|words| (at.share, words)),
             rollout: id,
         });
     }
@@ -634,8 +682,10 @@ pub(crate) async fn begin(
     .await?;
     for (one, schedule) in rights.iter().zip(&schedules) {
         let fits = one.numbers.len() == schedule.watch.len()
-            && one.place.is_some() == schedule.runs_in.is_some();
-        let parts = [Some(one.flag), one.place].into_iter().flatten();
+            && one.place.is_some() == schedule.runs_in.is_some()
+            && one.logs.is_some() == schedule.logs.is_some();
+        let log = one.logs.map(|logs| logs.artifact);
+        let parts = [Some(one.flag), one.place, log].into_iter().flatten();
         let parts: Vec<_> = parts.chain(one.numbers.iter().map(|id| &**id)).collect();
         if !fits || !are_linked(tx, space, task, &parts).await? {
             return Ok(Err(Refusal::Outdated));
@@ -669,9 +719,9 @@ pub(crate) async fn begin(
         sqlx::query(
             "INSERT INTO rollouts(space,id,task,publication,newest,artifact,place,numbers,schedule,
                 says,digest,set_by,set_at,seen,share,since,read_to,asked_at,is_off,off_by_owner,paused,
-                waited_for)
+                waited_for,found)
             SELECT ?1,?2,?3,?4,max(number),?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,
-                iif(?20,0,NULL),?21 FROM revisions WHERE space=?1 AND task=?3",
+                iif(?20,0,NULL),?21,?22 FROM revisions WHERE space=?1 AND task=?3",
         )
         .bind(space)
         .bind(&id)
@@ -694,8 +744,16 @@ pub(crate) async fn begin(
         .bind(before.is_some_and(|before| before.off_by_owner))
         .bind(before.is_some_and(|before| before.paused))
         .bind(waits)
+        .bind(before.and_then(|before| before.unanswered(one.share)))
         .execute(&mut *tx)
         .await?;
+        if let Some(logs) = one.logs {
+            let project = project_of(tx, space, task).await?.unwrap_or_default();
+            if !log_readers::begin(tx, space, (&project, &id), logs).await? {
+                let why = "The agent that you chose may not read these logs by itself.";
+                return Ok(Err(Refusal::Schedule(why.into())));
+            }
+        }
         if let Some(before) = before.filter(|before| before.tried.is_some()) {
             take_over(tx, space, &before.rollout, &id).await?;
         }
@@ -937,6 +995,7 @@ async fn held(tx: &mut SqliteConnection, row: &SqliteRow, digest: &str) -> Resul
     let parts = [
         Some(row.try_get::<&str, _>("artifact")?),
         row.try_get("place")?,
+        row.try_get("log")?,
     ];
     let parts = parts.into_iter().flatten();
     let parts: Vec<_> = parts.chain(numbers.iter().map(|id| &**id)).collect();
@@ -1115,7 +1174,8 @@ const COLUMNS: &str = concat!(
     "SELECT r.*, t.project, a.title, ",
     can_be_open!(),
     " AS may_be_open,
-        (SELECT max(m.number) FROM rollout_moves m WHERE m.space=r.space AND m.rollout=r.id) AS moved
+        (SELECT max(m.number) FROM rollout_moves m WHERE m.space=r.space AND m.rollout=r.id) AS moved,
+        (SELECT l.artifact FROM log_readers l WHERE l.space=r.space AND l.rollout=r.id) AS log
     FROM rollouts r
     JOIN tasks t ON t.space=r.space AND t.id=r.task
     JOIN artifacts a ON a.space=r.space AND a.id=r.artifact"
@@ -1166,10 +1226,23 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
     };
     let stands: Option<&str> = row.try_get("stands")?;
     let stands = stands.map(|text| Ok::<_, Error>((read(text)?, row.try_get("stands_since")?)));
-    let needs = needs(tx, row).await?;
+    let mut needs = needs(tx, row).await?;
     let mut at = at_of(row)?;
     at.next = has_yes(tx, row).await?;
+    let logs = match Reader::read(tx, space, &id).await? {
+        Some(reader) => {
+            if reader.kept && matches!(stands, Some(Ok((Next::Asks(Ask::LogsUnknown(_)), _)))) {
+                let task = About::Task(row.try_get("task")?);
+                needs = needs_person::held(tx, space, Action::Start, task)
+                    .await?
+                    .or(needs);
+            }
+            Some(reader.view(tx).await?)
+        }
+        None => None,
+    };
     Ok(RolloutView {
+        logs,
         needs,
         id,
         task: row.try_get("task")?,
@@ -1194,6 +1267,7 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
         stands: stands.transpose()?,
         measured: measured_of(row.try_get("measured")?)?,
         moves: moves.collect::<Result<_>>()?,
+        found: row.try_get("found")?,
     })
 }
 
@@ -1410,9 +1484,19 @@ impl Store {
         // A setting that is newer than the yes takes it away.
         let lost = stood.next && !has_yes(&mut tx, &row).await?;
         stood.next &= !lost;
-        let given = Now {
+        let reader = Reader::read(&mut tx, space, looked.rollout).await?;
+        let mut logs = match (&reader, &schedule.logs) {
+            (Some(reader), Some(logs)) => {
+                let step = (stood.share, stood.since);
+                reader.known(&mut tx, step, logs.most, now).await?
+            }
+            _ => Logs::default(),
+        };
+        logs.found = row.try_get::<Option<&str>, _>("found")?.is_some();
+        let mut given = Now {
             now,
             at: stood,
+            logs,
             share: there.share,
             as_agreed: there.as_agreed,
             live: &live,
@@ -1432,7 +1516,51 @@ impl Store {
         {
             return Ok(FlagMove::LookAtNumbers);
         }
-        let (at, said) = next(&schedule, &given);
+        let (at, mut said) = next(&schedule, &given);
+        let mut reading = None;
+        // A log reader cannot be started by hand. Give the owner the step instead, before
+        // fetching the log. Taking the setting away does not answer that question.
+        if let (Next::Reads(to), Some(reader)) = (&said, &reader) {
+            let task = About::Task(row.try_get("task")?);
+            if reader.kept
+                || needs_person::held(&mut tx, space, Action::Start, task)
+                    .await?
+                    .is_some()
+            {
+                if !reader.kept {
+                    sqlx::query("UPDATE log_readers SET kept=1 WHERE space=? AND rollout=?")
+                        .bind(space)
+                        .bind(looked.rollout)
+                        .execute(&mut *tx)
+                        .await?;
+                }
+                said = Next::Asks(Ask::LogsUnknown(*to));
+            }
+        }
+        if matches!((&said, looked.logs), (Next::Reads(_), LogsHere::Coming)) {
+            said = Next::Stands(Why::LogsAreFetched);
+        }
+        if let (Next::Reads(_), Some(reader)) = (&said, &reader) {
+            let fetched = match looked.logs {
+                LogsHere::Here(fetched) if fetched.from == at.since => fetched,
+                _ => return Ok(FlagMove::LookAtLogs(at.since)),
+            };
+            let project: &str = row.try_get("project")?;
+            let agent = reader.may_begin(&mut tx, project, &fetched).await?;
+            let failed = given.logs.last.filter(|last| last.says == Says::CannotTell);
+            let read = Read {
+                says: match agent {
+                    Err(_) => Says::CannotTell,
+                    Ok(_) => Says::Reads,
+                },
+                until: fetched.until,
+                at: now,
+                tries: failed.map_or(0, |last| last.tries) + 1,
+            };
+            given.logs.last = Some(read);
+            said = next(&schedule, &given).1;
+            reading = Some((read, agent));
+        }
         // Whoever waits for the change asks for it as well, or it would wait for a look by chance.
         let needs_place = matches!(
             said,
@@ -1483,6 +1611,29 @@ impl Store {
         .bind(waits)
         .execute(&mut *tx)
         .await?;
+        let mut handed = None;
+        if let Some(reader) = &reader {
+            let waits_since = reader.waits_since;
+            let waits_since = match &said {
+                Next::Stands(Why::LogsAreFetched | Why::LogsAreRead | Why::LogsUnknown(_))
+                | Next::Asks(Ask::LogsUnknown(_)) => waits_since.or(Some(now)),
+                // It can pass, and says nothing about the logs.
+                Next::Stands(Why::FlagUnknown | Why::NumberUnknown(_)) => waits_since,
+                _ => None,
+            };
+            reader.waits(&mut tx, waits_since).await?;
+            // After what changes the step, because that stops whoever reads.
+            if let Some((read, agent)) = &reading {
+                let step = (at.share, at.since);
+                let agent = agent.as_ref().copied().map_err(|why| &**why);
+                let begun = reader.begin(&mut tx, step, *read, agent);
+                handed = begun.await?;
+            }
+        }
+        if let Some(handed) = handed {
+            tx.commit().await?;
+            return Ok(FlagMove::Reads(handed));
+        }
         let moved = match &said {
             Next::Up(to) => {
                 begin_move(&mut tx, &row, &looked, &there, (at, *to, &said), now).await?
@@ -1661,7 +1812,7 @@ impl Store {
                 };
                 match asked {
                     Ask::IsLive(_) => is_live = live(&mut tx, &row).await?.1,
-                    Ask::NextStep(_) => at.next = true,
+                    Ask::NextStep(_) | Ask::LogsFound(_) | Ask::LogsUnknown(_) => at.next = true,
                     Ask::Again(_) => (at.off, by_owner, at.share) = (false, false, 0.0),
                     Ask::MovedByHand(share) => {
                         (at.off, by_owner, at.share) = (false, false, share);
@@ -1673,7 +1824,11 @@ impl Store {
                     }
                     Ask::Unsure | Ask::CannotMove => {}
                 }
-                if !matches!(asked, Ask::NextStep(_)) {
+                let goes_up = matches!(
+                    asked,
+                    Ask::NextStep(_) | Ask::LogsFound(_) | Ask::LogsUnknown(_)
+                );
+                if !goes_up {
                     close_last(&mut tx, (space, id)).await?;
                     // What was not read yet can still cross a limit. Beginning again names its first step.
                     (at.since, at.next) = (now, matches!(asked, Ask::Again(_)));

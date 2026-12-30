@@ -2,6 +2,7 @@
 //! A flag in a file opens by the schedule of its design, through the whole program. A file is the flag,
 //! another one has its number, and a small kind says what runs. The test turns the clock.
 
+mod logs_are_read;
 mod places;
 mod program;
 mod shop;

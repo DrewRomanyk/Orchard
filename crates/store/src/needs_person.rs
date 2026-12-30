@@ -102,7 +102,7 @@ async fn holders(
 ) -> Result<Vec<NeedsPerson>> {
     let (tasks, project, id, also) = match about {
         About::Phase(id) => (
-            "SELECT task FROM phases WHERE space=?1 AND id=?3",
+            "SELECT task FROM phase_owners WHERE space=?1 AND phase=?3",
             "SELECT project FROM phases WHERE space=?1 AND id=?3",
             id,
             "",
@@ -233,9 +233,9 @@ impl Store {
             phase,
             generation,
         } = worker;
-        let mut tx = self.0.begin().await?;
-        let (automatic, lead): (bool, bool) = sqlx::query_as(
-            "SELECT w.automatic, p.task IS NULL AND p.project IS NOT NULL FROM workers w
+        let mut tx = self.write().await?;
+        let (automatic, lead, logs): (bool, bool, bool) = sqlx::query_as(
+            "SELECT w.automatic, p.task IS NULL AND p.project IS NOT NULL, p.rollout IS NOT NULL FROM workers w
             JOIN phases p ON p.space=w.space AND p.id=w.phase
             WHERE w.space=? AND w.phase=? AND w.generation=?",
         )
@@ -248,6 +248,22 @@ impl Store {
             return Ok(None);
         }
         let mut kept = held(&mut tx, space, Action::Start, About::Phase(phase)).await?;
+        if logs && kept.is_some() {
+            // The reader was handed out before the setting changed. A retry must leave
+            // this same step with the owner too, even if the setting goes away meanwhile.
+            sqlx::query(
+                "UPDATE log_readers SET kept=1 WHERE space=?1 AND phase=?2 AND EXISTS
+                (SELECT 1 FROM log_readings g WHERE g.space=?1 AND g.rollout=log_readers.rollout
+                AND g.generation=?3 AND g.says IS NULL)",
+            )
+            .bind(space)
+            .bind(phase)
+            .bind(generation)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            return Ok(kept);
+        }
         if !lead || kept.is_some() {
             return Ok(kept);
         }

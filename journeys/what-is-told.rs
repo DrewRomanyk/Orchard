@@ -2180,6 +2180,12 @@ fn tap_a_flag(left: &mut Vec<taps::Tap>) {
         let (status, why) = orchard.refused(&format!("{path}/approve"), &approve);
         assert_eq!(status, 409, "{why}");
     }
+    shop::agree(&orchard, shop::LOG);
+    shop.logs_at(shop.now(), "The shop opens");
+    let log = shop.link(&orchard, shop::LOG, "shop.log", &task);
+    let goes = json!({ "artifactId": log, "accountId": "stand-in", "yes": true });
+    let route = "POST /api/tasks/:id/log-readers";
+    taps.tap(route, &format!("{path}/log-readers"), &goes);
     orchard.tap(&format!("{path}/approve"), &approval(&shown));
     let body = json!({ "publication": 1, "revision": 1, "rollouts": read });
     let route = "POST /api/tasks/:id/rollouts";

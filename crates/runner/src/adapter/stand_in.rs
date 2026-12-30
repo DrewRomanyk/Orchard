@@ -68,6 +68,9 @@ impl Adapter for StandIn {
                 args.extend(["--resume".into(), id.into()]);
             }
         }
+        if assignment.only_orchard {
+            args.push("--only-orchard".into());
+        }
         args.push("--mcp".into());
         args.push(text(&assignment.mcp.program));
         args.extend(assignment.mcp.args.iter().cloned());

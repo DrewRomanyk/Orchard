@@ -1041,6 +1041,7 @@ impl Visitor {
                             says: plan.says.clone(),
                             shown: plan.shown.clone().unwrap_or_default(),
                             before: plan.before.clone(),
+                            reader: None,
                         })
                         .collect(),
                 };

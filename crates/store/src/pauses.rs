@@ -301,8 +301,8 @@ pub(crate) async fn pace(
     let (held, id, about) = match start {
         For::Thread | For::Nothing => return Ok(Pace::Runs),
         For::Phase(id) => (
-            "SELECT EXISTS (SELECT 1 FROM held_tasks h JOIN phases p USING(space,task)
-                WHERE p.space=? AND p.id=?)",
+            "SELECT EXISTS (SELECT 1 FROM held_tasks h JOIN phase_owners p USING(space,task)
+                WHERE p.space=? AND p.phase=?)",
             id,
             About::Phase(id),
         ),

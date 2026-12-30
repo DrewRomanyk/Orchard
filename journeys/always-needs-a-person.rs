@@ -787,6 +787,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
     (
         ByItself::Asks(&[Action::Start]),
         &[
+            "start_is_kept",
             "start_approved",
             "continue_awaited",
             "go_on_after_limit",
@@ -804,10 +805,8 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
         ByItself::Asks(&[Action::Answer, Action::Merge, Action::Flag, Action::Outside]),
         &["begin_by_rule", "prepare_action", "send_prepared"],
     ),
-    (
-        ByItself::Asks(&[Action::Flag]),
-        &["move_on", "may_still_move"],
-    ),
+    (ByItself::Asks(&[Action::Flag]), &["may_still_move"]),
+    (ByItself::Asks(&[Action::Flag, Action::Start]), &["move_on"]),
     (
         ByItself::No("always gets a blocker, because Orchard replaces no worker"),
         &["replace"],
@@ -923,6 +922,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
         SAYS,
         &[
             "account_changed",
+            "answer_logs",
             "end_action",
             "cut_off_actions",
             "sent",

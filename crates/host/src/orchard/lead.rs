@@ -245,6 +245,7 @@ impl Orchard {
                     let is_for = self.standing(&worker).await.map(|found| found.is_for);
                     let why = match is_for {
                         Ok(RunFor::Thread) => Why::ThreadTooLate,
+                        Ok(RunFor::Logs { .. }) => Why::LogsOver,
                         _ => Why::TooLate,
                     };
                     self.halt(&worker, why);
@@ -254,13 +255,16 @@ impl Orchard {
         }
     }
 
-    /// A Lead that ended may have questions that arrived meanwhile.
+    /// A Lead that ended may have questions that arrived meanwhile, and a flag waits for whoever reads its
+    /// logs.
     pub(super) async fn after_run(&self, worker: &Worker) {
         let Ok(standing) = self.standing(worker).await else {
             return;
         };
-        if let RunFor::Lead { project } = standing.is_for {
-            self.wake_lead(&project).await;
+        match standing.is_for {
+            RunFor::Lead { project } => self.wake_lead(&project).await,
+            RunFor::Logs { rollout } => self.move_and_say(&rollout).await,
+            RunFor::Task { .. } | RunFor::Thread => {}
         }
     }
 }

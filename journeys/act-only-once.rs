@@ -2720,8 +2720,28 @@ impl NewsRests {
         })
     }
 
-    /// The phase before it is opened again.
+    /// An earlier Orchard reopened the phase before this one without cancelling its wait.
+    /// Exercise those records too, after checking that reopening today does cancel it.
     async fn turn_goes_away(&self, desk: &Desk) -> Result<()> {
+        let came: bool = sqlx::query_scalar("SELECT by_news FROM news_waits WHERE phase=?")
+            .bind(&self.phase)
+            .fetch_one(&desk.raw)
+            .await?;
+        self.reopen(desk).await?;
+        if came {
+            let old =
+                sqlx::query("UPDATE news_waits SET by_news=1, why=NULL WHERE phase=? AND why=?")
+                    .bind(&self.phase)
+                    .bind("You opened earlier work again meanwhile.")
+                    .execute(&desk.raw)
+                    .await?;
+            assert_eq!(old.rows_affected(), 1);
+        }
+        assert_eq!(desk.store.to_continue("home").await?, []);
+        Ok(())
+    }
+
+    async fn reopen(&self, desk: &Desk) -> Result<()> {
         let result = desk.phases(&self.task).await?[0].3.clone().unwrap();
         let undoes = Undoes {
             publication: 1,
@@ -2755,6 +2775,18 @@ impl NewsRests {
         done(ended.await?);
         Ok(then.continues)
     }
+}
+
+#[tokio::test]
+async fn reopening_today_ends_the_wait_even_when_a_setting_also_holds_it() -> Result<()> {
+    let post = Post::open().await?;
+    let desk = &post.desk;
+    let rests = NewsRests::begin(&post, true).await?;
+    rests.reopen(desk).await?;
+    assert_eq!(rests.setting_ends(desk, true).await?, []);
+    desk.accept(&rests.task, 0).await?;
+    assert_eq!(desk.store.to_continue("home").await?, []);
+    Ok(())
 }
 
 /// The news came and its phase rested. Then its turn went away, and comes again after the owner ended the

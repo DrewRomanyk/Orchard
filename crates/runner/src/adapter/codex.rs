@@ -63,6 +63,11 @@ const OFF: &[&str] = &[
 /// No Codex knows it. It is asked for where a name that is passed over would open the most.
 const NO_NAME: &str = "no_codex_knows_this";
 
+/// With [`Assignment::only_orchard`]. Models that call their tools from a script keep that one, which
+/// has no files and no network of its own, and in it a tool that edits files. [`Codex::permissions`] stops
+/// that one. `tests/long_answers.rs` tries it.
+const ITS_OWN_TOOLS: &[&str] = &["shell_tool", "sleep_tool", "unified_exec", "view_image"];
+
 /// Also when it is only asked something.
 const QUIET: &[&str] = &[
     "check_for_update_on_startup=false",
@@ -227,13 +232,19 @@ impl Codex {
         // Codex starts itself in the sandbox to read and change files.
         rules.extend(itself(program).iter().map(|p| (text(p), "read")));
         rules.push((text(&assignment.private), "deny"));
-        rules.extend(assignment.readable.iter().map(|p| (text(p), "read")));
+        if !assignment.only_orchard {
+            rules.extend(assignment.readable.iter().map(|p| (text(p), "read")));
+        }
         let rules: Vec<String> = rules
             .iter()
             .map(|(path, access)| format!("{}=\"{access}\"", quoted(path)))
             .collect();
+        let base = match assignment.only_orchard {
+            true => ":read-only",
+            false => ":workspace",
+        };
         format!(
-            "permissions.orchard={{extends=\":workspace\",filesystem={{{}}},network={{enabled=false}}}}",
+            "permissions.orchard={{extends=\"{base}\",filesystem={{{}}},network={{enabled=false}}}}",
             rules.join(",")
         )
     }
@@ -312,7 +323,8 @@ impl Codex {
         for setting in settings.chain(own).chain(provider).chain(effort) {
             args.extend(["--config".into(), setting]);
         }
-        for feature in OFF {
+        let own = ITS_OWN_TOOLS.iter().filter(|_| assignment.only_orchard);
+        for feature in OFF.iter().chain(own) {
             args.extend(["--disable".into(), (*feature).into()]);
         }
         Ok((args, env))
@@ -370,7 +382,7 @@ fn asks<const N: usize>(
 /// The task, and what every agent there has to know.
 fn told(assignment: &Assignment) -> String {
     let mut task = assignment.task.clone();
-    if cfg!(target_os = "linux") {
+    if cfg!(target_os = "linux") && !assignment.only_orchard {
         task.push_str(ON_LINUX);
     }
     task

@@ -212,7 +212,7 @@ const EXACT: u64 = (1 << 53) - 1;
 const COUNTED: &str = "accepted added after approval asks attempt choice commits design draft drafts earlier ended everyHours \
     files generation gone had holdsUp id later leftRuns mark message more n newest news now number numbers of onlyHere onto openTasks \
     others override pace pause plan proposal publication questions reading removed revision rule run save setting \
-    stayed steering takenBy tasks tries triesUsed unseen version wording wordings working yes";
+    stayed steering takenBy tasks tries triesUsed unseen used version wording wordings working yes";
 
 /// An agent can write any number here, so its contract has the bound.
 const WRITTEN: &str = "line";
@@ -221,8 +221,9 @@ const WRITTEN: &str = "line";
 /// `contracts/artifact/answer.schema.json` has it.
 const OUTSIDE: &str = "again atLeast atMost is step value was";
 
-/// The runner and the rule of the pace hold these in one or four bytes, and the store the last one in four.
-const SMALL: &str = "code even left minutes percent";
+/// The runner and the rule of the pace hold these in one or four bytes, and the store the last one in four. A design
+/// with a larger `most` is refused.
+const SMALL: &str = "code even left minutes most percent";
 
 /// Of a file that a worker attached. `evidence_file.rs` refuses a larger one before it is kept.
 const SHOWN: &str = "height size width";

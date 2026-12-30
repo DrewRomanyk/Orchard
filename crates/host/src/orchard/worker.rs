@@ -143,6 +143,7 @@ fn role(holds: Holds) -> Role {
         Holds::DesignReview => Role::DesignReviewer,
         Holds::Lead => Role::Lead,
         Holds::Thread => Role::Thread,
+        Holds::Logs => Role::Logs,
     }
 }
 
@@ -722,6 +723,9 @@ impl WorkerDesk for Orchard {
         let Some((worker, role)) = found.map(|(worker, holds)| (worker, role(holds))) else {
             return Ok(None);
         };
+        if role == Role::Logs {
+            return self.said_before(&worker).await;
+        }
         let Some(made) = self.made(&worker, call).await? else {
             return Ok(None);
         };
@@ -1450,6 +1454,10 @@ impl WorkerDesk for Orchard {
         };
         self.changed();
         Ok(Replied { message })
+    }
+
+    async fn answer_logs(&self, worker: &Worker, answer: AnswerLogs) -> Reply<LogsAnswered> {
+        self.says_of_logs(&holder(worker), answer).await
     }
 
     async fn finish(&self, worker: &Worker, call: &str, finish: Finish) -> Reply<Saved> {

@@ -369,6 +369,7 @@ impl OwnerDesk for Desk {
         tap decline_proposal(DeclineProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap change_project(ChangeProject) -> Project = samples::project(None);
         tap let_move(LetMove) -> Task = samples::full_task();
+        tap let_logs_go(LetLogsGo) -> Task = samples::full_task();
         tap move_rollout(MoveRollout) -> Task = samples::full_task();
         tap set_agent(SetAgent) -> Project = samples::project(None);
         tap set_upstream(SetUpstream) -> Project = samples::project(None);
@@ -653,6 +654,7 @@ impl WorkerDesk for Desk {
             project_files: None,
             skills: vec![],
             artifacts: vec![],
+            logs: None,
         })
     }
 
@@ -901,6 +903,11 @@ impl WorkerDesk for Desk {
             Ok(Waits { commit, left_out })
         };
         self.change(by, call, Tool::WaitFor, work).await
+    }
+
+    async fn answer_logs(&self, _: &Worker, answer: AnswerLogs) -> Reply<LogsAnswered> {
+        self.note(format!("answer_logs {}", answer.words));
+        Ok(LogsAnswered { says: answer.says })
     }
 
     async fn finish(&self, by: &Worker, call: &str, finish: Finish) -> Reply<Saved> {

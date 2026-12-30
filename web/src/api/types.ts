@@ -100,6 +100,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/tasks/:id/wish/decline DeclineWish → Task  Opens nothing that somebody asked for, and no right opens anything for the task any more
  * POST   /api/tasks/:id/wish/put-away PutWishAway → Task  Takes one off the page that is out of date
  * POST   /api/tasks/:id/rollouts LetMove → Task      Orchard moves the flags of the approved design from now on
+ * POST   /api/tasks/:id/log-readers LetLogsGo → Task  Lets the provider of an account have the words of a log, or takes that back
  * POST   /api/rollouts/:id       MoveRollout → Task    Pause, go on, yes, off or leave. Off answers once that was tried
  * POST   /api/tasks/:id/wish/let-rule-count LetRuleCount → Task  The right counts for the task again, after a no
  * POST   /api/tasks/:id/pull-request/leave LeavePullRequest → Task  Leaves that one as it is

@@ -12,13 +12,13 @@ use orchard_core::{
     artifact::{Input, Measured, Type, Value, Values},
     effective::Effective,
     rollout::{
-        self as rule, Ask, CleanUp, Crossed, Ended, Hold, Live, Next, Now, Off, Schedule, Why,
-        long, percent,
+        self as rule, Ask, CleanUp, Crossed, Ended, Hold, Live, Logs, Next, Now, Off, Says,
+        Schedule, Why, long,
     },
 };
 use orchard_store::{
-    self as store, ArtifactView, AtPlace, FlagBefore, FlagMove, Looked, MayMove, MoveView, OfKind,
-    RolloutEnd, RolloutTap, RolloutView, RolloutsOf, Tap,
+    self as store, ArtifactView, AtPlace, FlagBefore, FlagMove, LogReader, LogsHere, Looked,
+    MayMove, MoveView, OfKind, ReadingView, RolloutEnd, RolloutTap, RolloutView, RolloutsOf, Tap,
 };
 
 use tokio::{
@@ -29,9 +29,12 @@ use tokio::{
 use super::{
     Orchard, Reply, SPACE,
     acting::{Asked, Last, account_of, operation, words},
-    fault,
+    artifacts::Over,
+    asks, fault,
     kinds::{AllKinds, Known},
-    lock, nothing_here,
+    lock,
+    log_readers::ToHand,
+    nothing_here,
     owner::{Did, did, outdated, tap},
     plans,
     runs::now,
@@ -39,10 +42,12 @@ use super::{
 };
 use crate::types::*;
 
+pub(super) use orchard_core::rollout::percent;
+
 /// How often it reads the numbers of a flag that somebody has.
 const EVERY: i64 = 60_000;
 /// How often it decides in one go, such as before and after a move.
-const IN_ONE_GO: usize = 6;
+const IN_ONE_GO: usize = 8;
 
 /// How long a tap waits for the look at a flag. The page gives up after 40 seconds and then says nothing
 /// of the flag, and a kind may take minutes.
@@ -162,6 +167,7 @@ pub(super) struct Ready {
     name: String,
     place: Option<String>,
     numbers: Vec<String>,
+    logs: Option<String>,
     digest: String,
     share: f64,
     before: Option<String>,
@@ -236,6 +242,12 @@ fn plan(
             })
         })
         .collect();
+    let log = schedule.logs.as_ref().map(|logs| {
+        find("the log", &logs.of, &|known, _| {
+            let no = "Its kind cannot hand over a log.";
+            (!known.kind.logs).then(|| no.into())
+        })
+    });
     let title = |there: Option<&ArtifactView>, text: &str| match there {
         Some(there) if !there.title.is_empty() => there.title.clone(),
         _ => text.to_owned(),
@@ -248,6 +260,11 @@ fn plan(
     let number_titles: Vec<_> = (numbers.iter().zip(&schedule.watch))
         .map(|(there, watch)| title(*there, &watch.of))
         .collect();
+    let log_title = log.map(|there| {
+        let text = schedule.logs.as_ref().map_or("", |logs| &logs.of);
+        title(there, text)
+    });
+    let log = log.flatten();
     let share = flag_way
         .as_ref()
         .zip(flag)
@@ -257,6 +274,7 @@ fn plan(
         &flag_title,
         (is_merged, place_title.as_deref()),
         &number_titles,
+        log_title.as_deref(),
         share.unwrap_or(0.0),
     );
     let before = flag.and_then(|flag| before.iter().find(|one| one.flag == flag.id));
@@ -273,6 +291,7 @@ fn plan(
             name: name_of(&flag.title),
             place: place.flatten().map(|there| there.id.clone()),
             numbers: numbers.iter().flatten().map(|one| one.id.clone()).collect(),
+            logs: log.map(|there| there.id.clone()),
             digest: way.digest,
             share,
             before: before.map(|before| before.shown.clone()),
@@ -289,6 +308,11 @@ fn plan(
             missing,
             clean_up: clean_up(&schedule),
             not_enough: schedule.not_enough.clone(),
+            logs: log.zip(log_title).map(|(there, title)| PlanLogs {
+                artifact_id: there.id.clone(),
+                title,
+                agents: vec![],
+            }),
         },
         schedule,
         ready,
@@ -313,6 +337,7 @@ fn says(
     flag: &str,
     (is_merged, place): (bool, Option<&str>),
     numbers: &[String],
+    log: Option<&str>,
     share: f64,
 ) -> String {
     let mut says = vec![format!(
@@ -351,6 +376,16 @@ fn says(
         ));
         says.push("If a limit is crossed, it turns the flag off at once and asks you.".into());
     }
+    if let Some((logs, title)) = schedule.logs.as_ref().zip(log) {
+        says.push(format!(
+            "Before each further step, the agent that you choose reads what {} has since the step began. It \
+             starts without another tap, {} times at most. It can only hold the flag back. If it finds \
+             something, or if nobody could read that for {}, Orchard asks you.",
+            quoted(title),
+            logs.most,
+            long(logs.asks_after)
+        ));
+    }
     if let Some(why) = &schedule.not_enough {
         says.push(format!(
             "Turning it off is not enough. The schedule says: {}.",
@@ -376,6 +411,7 @@ fn what_stays(
         as_agreed,
         live: &Live::Yes,
         numbers: &[],
+        logs: Logs::default(),
         hold: None,
         tried: before.tried,
         off: Off::Agreed,
@@ -420,7 +456,10 @@ fn what_stays(
     };
     let paused = "This flag stays paused. You let it go on yourself.";
     let paused = before.paused.then(|| paused.into());
-    held.into_iter().chain(paused).collect()
+    let found =
+        "What an agent found in the logs still waits for your answer before this flag goes up.";
+    let found = (before.unanswered(share).is_some() && !at.off).then(|| found.into());
+    held.into_iter().chain(found).chain(paused).collect()
 }
 
 /// `at` is the share of now, and `None` before anybody approved it.
@@ -460,16 +499,16 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
     match said {
         Next::Done => "All of its steps are over.".into(),
         Next::Up(to) => format!("Orchard moves it to {}.", percent(*to)),
+        Next::Reads(to) => format!("An agent reads the logs before it goes to {}.", percent(*to)),
         Next::Off(None) => "Orchard turns it off.".into(),
         Next::Off(Some(Crossed { watch, value })) => {
             format!("{} was {value}, so Orchard turns it off.", title(*watch))
         }
         Next::Stands(why) => match why {
             Why::Moving => "Orchard moves it, and waits until the flag shows that.".into(),
-            Why::TriesAt(at) => format!(
-                "The last try did not work.{} Orchard tries again at {}.",
-                last_said(one),
-                moment(*at)
+            Why::TriesAt(_) => format!(
+                "The last try did not work.{} Orchard tries again.",
+                last_said(one)
             ),
             Why::FlagUnknown => "Nobody can say who gets the flag now, so it stands still.".into(),
             Why::Hold(Hold::Owner) => "It is paused. A crossed limit still turns it off.".into(),
@@ -486,7 +525,7 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
                     .into()
             }
             Why::Hold(Hold::LinkEnded) => {
-                "The flag, its place or a number is not linked to this task any more.".into()
+                "The flag, its place, its log or a number is not linked to this task any more.".into()
             }
             // It never stands still for this, but goes on measuring and then asks.
             Why::Hold(Hold::NeedsPerson) => "Its next step needs your tap.".into(),
@@ -501,10 +540,23 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
             Why::Watching { over, of } => {
                 let then = match one.schedule.after(one.at.share) {
                     None => "Then all of its steps are over.".into(),
-                    Some(step) if one.schedule.watch.is_empty() || one.needs.is_some() => {
-                        format!("Then it asks you about {}.", percent(step.share))
+                    Some(step) => {
+                        let step = percent(step.share);
+                        match (one.schedule.watch.is_empty() || one.needs.is_some(), one.schedule.logs.is_some()) {
+                            _ if one.found.is_some() => {
+                                format!("Then it asks you about {step}, because of what an agent found in \
+                                     the logs.")
+                            }
+                            (true, false) => format!("Then it asks you about {step}."),
+                            (true, true) => {
+                                format!("Then an agent reads the logs, and it asks you about {step}.")
+                            }
+                            (false, false) => format!("Then it goes to {step}."),
+                            (false, true) => {
+                                format!("Then an agent reads the logs before it goes to {step}.")
+                            }
+                        }
                     }
-                    Some(step) => format!("Then it goes to {}.", percent(step.share)),
                 };
                 let good = match one.schedule.watch.is_empty() {
                     true => "It has been there for",
@@ -528,6 +580,12 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
                 "The time is over, but only {has} were measured for {}. It waits for more.",
                 title(*watch)
             ),
+            Why::LogsAreFetched => "Orchard gets the logs of this step for the agent that reads them.".into(),
+            Why::LogsAreRead => "An agent reads the logs of this step. If they are clear, it goes on.".into(),
+            Why::LogsUnknown(_) => format!(
+                "Nobody knows yet what the logs say.{} If that stays so, Orchard asks you.",
+                last_of_logs(one, "The last try")
+            ),
             Why::ClockWentBack => {
                 "The clock of this computer went back, so the time of this step begins again.".into()
             }
@@ -549,6 +607,23 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
                 "The time of this step is over, and no number says how it went. Shall it go to {}?",
                 percent(*to)
             ),
+            Ask::LogsFound(to) => format!(
+                "It did not go up, because of the logs.{} Shall it go to {} all the same?",
+                one.found.as_ref().map_or_else(String::new, |words| {
+                    format!(" The agent that read them said: {}", quoted(words))
+                }),
+                percent(*to)
+            ),
+            Ask::LogsUnknown(to) => {
+                let why = one.needs.as_ref().filter(|one| {
+                    one.action == orchard_core::needs_person::Action::Start
+                });
+                let why = match why {
+                    Some(kept) => format!("{} Nobody read the logs.", kept.says()),
+                    None => format!("Nobody could say what the logs say.{}", last_of_logs(one, "The last try")),
+                };
+                format!("{why} Shall it go to {} all the same?", percent(*to))
+            }
             Ask::Again(to) => {
                 // Only what turned it off this time.
                 let crossed = turned_off(one).find_map(|one| one.crossed);
@@ -603,11 +678,20 @@ fn last_said(one: &RolloutView) -> String {
     })
 }
 
+fn last_of_logs(one: &RolloutView, who: &str) -> String {
+    let readings = one.logs.iter().flat_map(|logs| &logs.readings);
+    let mut said = readings.filter(|one| one.says != Says::Reads && !one.words.is_empty());
+    said.next().map_or_else(String::new, |one| {
+        format!(" {who} said: {}", quoted(&one.words))
+    })
+}
+
 fn yes_to(said: &Next) -> Option<String> {
     let Next::Asks(ask) = said else { return None };
     Some(match ask {
         Ask::IsLive(_) => "It runs".into(),
         Ask::NextStep(to) => format!("Go to {}", percent(*to)),
+        Ask::LogsFound(to) | Ask::LogsUnknown(to) => format!("Go to {} all the same", percent(*to)),
         Ask::Again(to) => format!("Begin again with {}", percent(*to)),
         Ask::MovedByHand(share) => format!("Go on from {}", percent(*share)),
         Ask::Unsure => "I looked, go on".into(),
@@ -631,7 +715,12 @@ fn state(one: &RolloutView) -> RolloutState {
         _ if one.at.off && one.at.share > 0.0 => RolloutState::Off,
         Some(Next::Asks(_)) => RolloutState::Asks,
         _ if one.at.share <= 0.0 => RolloutState::Waits,
-        Some(Next::Stands(Why::Watching { .. } | Why::Moving) | Next::Up(_)) => RolloutState::Opens,
+        Some(
+            Next::Stands(
+                Why::Watching { .. } | Why::Moving | Why::LogsAreFetched | Why::LogsAreRead,
+            )
+            | Next::Up(_),
+        ) => RolloutState::Opens,
         _ => RolloutState::Stands,
     }
 }
@@ -760,6 +849,10 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
         shown: one.shown.clone(),
         can: can(one),
         since: said.map(|(_, since)| moment(*since)),
+        next_at: said.and_then(|(said, _)| match said {
+            Next::Stands(Why::TriesAt(at) | Why::LogsUnknown(at)) => Some(moment(*at)),
+            _ => None,
+        }),
         asks: said.and_then(|said| {
             Some(RolloutAsks {
                 id: store::asks(said)?,
@@ -770,6 +863,31 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
         kept: (one.needs.as_ref())
             .filter(|_| one.ended.is_none())
             .map(super::needs_person::kept),
+        logs: one.logs.as_ref().map(|logs| RolloutLogs {
+            artifact_id: logs.artifact.clone(),
+            title: title(&logs.artifact),
+            account_id: logs.agent.account.clone(),
+            used: logs.used,
+            most: one.schedule.logs.as_ref().map_or(0, |logs| logs.most),
+            // Whoever shows it says so.
+            gets_them: false,
+            readings: logs.readings.iter().map(reading).collect(),
+            asks: asks::shown(&logs.agent.asks),
+        }),
+    }
+}
+
+fn reading(one: &ReadingView) -> LogReading {
+    LogReading {
+        share: percent(one.share),
+        says: match one.says {
+            Says::Reads => LogsWere::Reads,
+            Says::Clear => LogsWere::Clear,
+            Says::Found => LogsWere::Found,
+            Says::CannotTell => LogsWere::CannotTell,
+        },
+        at: moment(one.at),
+        words: Some(one.words.clone()).filter(|words| !words.is_empty()),
     }
 }
 
@@ -810,7 +928,7 @@ pub(super) fn asks_although_put_away(
 impl Orchard {
     /// The time that counts for a rollout. A demo and a test can turn it forward by the milliseconds in
     /// this file, because nobody waits for days there. Without stand-ins there is no such file.
-    fn clock(&self) -> i64 {
+    pub(super) fn clock(&self) -> i64 {
         let turned = self.options.stand_in.as_ref();
         let turned = turned.and_then(|place| fs::read_to_string(place.join("clock")).ok());
         now()
@@ -928,8 +1046,12 @@ impl Orchard {
         }
     }
 
-    async fn move_and_say(&self, id: &str) {
-        if let Err(refusal) = self.move_flag(id).await {
+    pub(super) async fn move_and_say(&self, id: &str) {
+        self.move_with(id, None).await;
+    }
+
+    async fn move_with(&self, id: &str, to_hand: Option<ToHand>) {
+        if let Err(refusal) = self.move_flag(id, to_hand).await {
             eprintln!("A flag could not be moved: {}", refusal.message);
         }
         if let Err(error) = self.store.report_flags(SPACE, id).await {
@@ -939,10 +1061,25 @@ impl Orchard {
         self.maybe_free.notify_one();
     }
 
-    async fn move_flag(&self, id: &str) -> Reply<()> {
+    /// In a task of its own, because the source of a log can take minutes, and meanwhile a limit can be
+    /// crossed or the owner can turn the flag off.
+    fn fetch_soon(&self, all: AllKinds, one: RolloutView, from: i64) {
+        if lock(&self.fetching).insert(one.id.clone()) {
+            self.spawn(|orchard| async move {
+                let to_hand = orchard.fetch_logs(&all, &one, from).await;
+                fault::point("logs fetched");
+                orchard.move_with(&one.id, Some(to_hand)).await;
+            });
+        }
+    }
+
+    async fn move_flag(&self, id: &str, mut to_hand: Option<ToHand>) -> Reply<()> {
         // Nobody else waits for this one, so whoever has it can wait for the turn of an artifact.
         let _own = self.artifacts.turn(&format!("rollout {id}")).await;
         let (mut place, mut may_be_open) = (AtPlace::NotYet, false);
+        if to_hand.is_some() {
+            lock(&self.fetching).remove(id);
+        }
         for _ in 0..IN_ONE_GO {
             if self.is_closing() {
                 return Ok(());
@@ -980,6 +1117,17 @@ impl Orchard {
                 let words = words(&action, &input, there.acts_as.clone());
                 Ok((input, words))
             };
+            // An agent that it writes down is looked after within one turn.
+            let own = match &to_hand {
+                Some(_) => Some(self.owner_turn.lock().await),
+                None => None,
+            };
+            if let Some(to) = &mut to_hand
+                && !self.still_may_read(to).await?
+            {
+                to_hand = None;
+                continue;
+            }
             let operation = operation();
             let looked = Looked {
                 rollout: id,
@@ -987,6 +1135,11 @@ impl Orchard {
                 flag: look,
                 place,
                 measured: measured.as_deref(),
+                logs: match &to_hand {
+                    Some(to_hand) => LogsHere::Here(to_hand.for_store()),
+                    None if lock(&self.fetching).contains(id) => LogsHere::Coming,
+                    None => LogsHere::NotYet,
+                },
                 way: way.as_ref().map(Way::for_store),
                 kind: &of_kind,
                 digest: way.as_ref().map_or("", |way| &way.digest),
@@ -994,6 +1147,8 @@ impl Orchard {
                 words: &said,
             };
             let moved = self.store.move_on(SPACE, looked, now).await?;
+            // Whoever has this turn never waits for that of an artifact.
+            let _own = own.filter(|_| matches!(moved, FlagMove::Reads(_)));
             let (id, action, version, input) = match moved {
                 FlagMove::Stands => return Ok(()),
                 FlagMove::Stale | FlagMove::LookAgain => continue,
@@ -1013,6 +1168,18 @@ impl Orchard {
                         }
                     };
                     continue;
+                }
+                FlagMove::LookAtLogs(from) => {
+                    drop(turn);
+                    to_hand = None;
+                    self.fetch_soon(all, one, from);
+                    continue;
+                }
+                FlagMove::Reads(handed) => {
+                    if let Some(to_hand) = to_hand {
+                        self.begin_to_read(&one, handed.worker, to_hand);
+                    }
+                    return Ok(());
                 }
                 FlagMove::Now {
                     id,
@@ -1047,11 +1214,12 @@ impl Orchard {
     /// How a number was in this time. `None` if nobody can say it, whatever the reason.
     async fn measure(&self, all: &AllKinds, id: &str, from: i64, until: i64) -> Option<Measured> {
         let turn = self.artifacts.turn(id).await;
-        let looked = self
-            .look_measuring(&turn, all, id, Some((from, until)))
-            .await;
-        match looked {
-            Ok((_, measured)) => measured,
+        let over = Over {
+            number: Some((from, until)),
+            logs: None,
+        };
+        match self.look_over(&turn, all, id, over).await {
+            Ok((_, then)) => then.number,
             Err(refusal) => {
                 eprintln!("Nobody could look at a number: {}", refusal.message);
                 None
@@ -1071,7 +1239,12 @@ impl Orchard {
         let (there, now) = ((&*linked, &*before), self.clock());
         let plans = schedules.into_iter();
         let plans = plans.map(|one| plan(one, task, is_merged, &all, there, now));
-        Ok(plans.collect())
+        let mut plans: Vec<_> = plans.collect();
+        for logs in plans.iter_mut().filter_map(|one| one.shown.logs.as_mut()) {
+            let project = self.task_view(task).await?.summary.project;
+            logs.agents = self.log_agents(&project, &logs.artifact_id).await?;
+        }
+        Ok(plans)
     }
 
     /// The part of a task about its flags.
@@ -1109,7 +1282,17 @@ impl Orchard {
         }
         if !all.is_empty() {
             let titles = self.titles_of_artifacts().await?;
-            task.rollouts = all.iter().map(|one| shown(one, &titles)).collect();
+            for one in &all {
+                let mut shown = shown(one, &titles);
+                if let Some(logs) = &mut shown.logs {
+                    let agents = self.log_agents(&one.project, &logs.artifact_id).await?;
+                    let mut own = agents
+                        .iter()
+                        .filter(|one| one.account_id == logs.account_id);
+                    logs.gets_them = own.any(|one| one.gets_them);
+                }
+                task.rollouts.push(shown);
+            }
         }
         Ok(task)
     }
@@ -1124,23 +1307,37 @@ impl Orchard {
         read: &'a [ReadPlan],
     ) -> Reply<Rights<'a>> {
         if read.is_empty() || self.store.was_made(tap).await? {
-            return Ok(Rights::ReadBefore(read));
+            let readers = read.iter().map(|one| one.reader.clone().map(asks::agent));
+            return Ok(Rights::ReadBefore(read, readers.collect()));
         }
         let design = self.store.revision(SPACE, task, revision).await?;
         let design = design.ok_or_else(|| nothing_here("revision"))?;
         let schedules = rule::named(&design);
         let schedules = schedules.map_err(|why| Refusal::new(Problem::Invalid, why))?;
         let mut all = Vec::new();
+        let mut readers = read.iter().map(|one| one.reader.clone().map(asks::agent));
         for one in self.planned(task, schedules).await? {
             let ready = one.ready.ok_or_else(|| {
                 let why = one.shown.missing.join(" ");
                 Refusal::new(Problem::Blocked, why)
             })?;
-            all.push((one.schedule, ready, one.shown.says));
+            let reader = readers.next().flatten();
+            match (&reader, &ready.logs) {
+                (Some(agent), Some(_)) => {
+                    self.can_ask_later(tap, &agent.account, &agent.asks).await?;
+                }
+                (None, None) => {}
+                (None, Some(_)) => {
+                    let why = "Choose the agent that reads the logs before each step.";
+                    return Err(Refusal::new(Problem::Invalid, why));
+                }
+                (Some(_), None) => return Err(outdated("No agent reads logs for this flag.")),
+            }
+            all.push((one.schedule, ready, one.shown.says, reader));
         }
         let read = read.iter().map(|one| (&one.says, &one.shown, &one.before));
         let of_now = all.iter();
-        let of_now = of_now.map(|(_, ready, says)| (says, &ready.digest, &ready.before));
+        let of_now = of_now.map(|(_, ready, says, _)| (says, &ready.digest, &ready.before));
         if !read.eq(of_now) {
             return Err(outdated("What Orchard would do with a flag has changed."));
         }
@@ -1212,18 +1409,22 @@ impl Orchard {
 }
 
 pub(super) enum Rights<'a> {
-    New(Vec<(Schedule, Ready, String)>, i64),
+    New(Vec<(Schedule, Ready, String, Option<store::Agent>)>, i64),
     /// For the same tap once more. Only what the owner read says whether it is the same.
-    ReadBefore(&'a [ReadPlan]),
+    ReadBefore(&'a [ReadPlan], Vec<Option<store::Agent>>),
 }
 
-fn read_before(read: &ReadPlan) -> MayMove<'_> {
+fn read_before<'a>((read, reader): (&'a ReadPlan, &'a Option<store::Agent>)) -> MayMove<'a> {
     MayMove {
         schedule: "",
         flag: "",
         name: None,
         place: None,
         numbers: &[],
+        logs: reader.as_ref().map(|agent| LogReader {
+            artifact: "",
+            agent,
+        }),
         says: &read.says,
         digest: &read.shown,
         share: 0.0,
@@ -1236,14 +1437,18 @@ impl Rights<'_> {
     pub fn given(&self) -> Vec<MayMove<'_>> {
         let (all, now) = match self {
             Self::New(all, now) => (all.iter(), *now),
-            Self::ReadBefore(read) => return read.iter().map(read_before).collect(),
+            Self::ReadBefore(read, readers) => {
+                return read.iter().zip(readers).map(read_before).collect();
+            }
         };
-        all.map(|(schedule, ready, says)| MayMove {
+        all.map(|(schedule, ready, says, reader)| MayMove {
             schedule: &schedule.text,
             flag: &ready.flag,
             name: Some(&ready.name),
             place: ready.place.as_deref(),
             numbers: &ready.numbers,
+            logs: (ready.logs.as_deref().zip(reader.as_ref()))
+                .map(|(artifact, agent)| LogReader { artifact, agent }),
             says,
             digest: &ready.digest,
             share: ready.share,
@@ -1306,6 +1511,8 @@ mod tests {
             stands: Some((said, 0)),
             measured: vec![None],
             moves: vec![],
+            logs: None,
+            found: None,
         }
     }
 
@@ -1416,6 +1623,20 @@ mod tests {
         assert_eq!(last(&one), Some(StepIs::Over));
     }
 
+    /// The page writes a time as its owner reads it, so no sentence has one.
+    #[test]
+    fn what_comes_at_a_time_says_it_beside_the_sentence() {
+        for (why, ends) in [
+            (Why::TriesAt(1_000), "Orchard tries again."),
+            (Why::LogsUnknown(1_000), "Orchard asks you."),
+        ] {
+            let page = page(&at(10.0, Next::Stands(why)));
+            assert!(page.now.ends_with(ends), "{}", page.now);
+            assert_eq!(page.next_at, Some(moment(1_000)));
+        }
+        assert_eq!(page(&at(10.0, Next::Up(100.0))).next_at, None);
+    }
+
     #[test]
     fn it_says_what_comes_after_the_step() {
         let watching = Next::Stands(Why::Watching {
@@ -1456,7 +1677,14 @@ mod tests {
         let lines = LINES.replace("off is enough: yes", enough);
         let schedule = Schedule::read(&lines).unwrap();
         let place = (false, Some(forged));
-        let says = says(&schedule, forged, place, &[forged.into()], 0.0);
+        let says = says(
+            &schedule,
+            forged,
+            place,
+            &[forged.into()],
+            Some(forged),
+            0.0,
+        );
         let mut outside = String::new();
         let mut open = false;
         for c in says.chars() {
@@ -1485,6 +1713,7 @@ mod tests {
                 "menu",
                 (is_merged, None),
                 &["errors".into()],
+                None,
                 0.0,
             )
         };
@@ -1506,6 +1735,7 @@ mod tests {
             off_by_owner: false,
             at: Some(At::given(10.0, 0)),
             tried: None,
+            found: None,
             rollout: "o1".into(),
             waited: false,
         };
@@ -1550,6 +1780,15 @@ mod tests {
         };
         let stays = "This flag stays paused. You let it go on yourself.";
         assert!(says(&paused, 10.0, true).ends_with(stays));
+
+        let found = FlagBefore {
+            found: Some((10.0, "Prices are missing.".into())),
+            ..good.clone()
+        };
+        assert!(says(&found, 10.0, true).contains("waits for your answer"));
+        let was_done = FlagBefore { at: None, ..found };
+        assert!(says(&was_done, 10.0, true).contains("waits for your answer"));
+        assert_eq!(says(&was_done, 30.0, true), "");
 
         let off = |share| FlagBefore {
             at: Some(At {

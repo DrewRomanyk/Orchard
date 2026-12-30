@@ -38,6 +38,7 @@
 //! | `shorten` | Says that its tool replaced a part of the conversation with a summary |
 //! | `recall` | Says what its conversation holds, one line for each run and for each `remember` |
 //! | `resumed STEP` | Does the step only if it goes on with an earlier conversation |
+//! | `alone STEP` | Does the step only if Orchard says that it gets no tools beside those of Orchard. It keeps all of its own here, so a case can try them. |
 //! | `crash CODE` | Ends at once with that code |
 //! | `limit SECONDS` | Ends because its plan is used up, which starts again in that many seconds. Without a number it names no time. |
 //! | `hang` | Never ends |
@@ -71,7 +72,7 @@ use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
 type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
 
-/// `--script FILE [--run N] [--session NAME] [--conversations FOLDER [--resume ID]] [--mcp PROGRAM ARGS...]`. With a name it says with each
+/// `--script FILE [--run N] [--session NAME] [--conversations FOLDER [--resume ID]] [--only-orchard] [--mcp PROGRAM ARGS...]`. With a name it says with each
 /// call which session it is, as Codex does.
 pub fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
@@ -103,6 +104,7 @@ fn follow(args: &[String]) -> Fallible<u8> {
         skips_brief: false,
         kept: None,
         goes_on: false,
+        is_alone: args.iter().any(|arg| arg == "--only-orchard"),
     };
     let home = after("--conversations").map(Path::new);
     actor.keep(home, after("--resume"), run)?;
@@ -161,6 +163,7 @@ struct Actor<'a> {
     /// Held open for as long as it runs, so that nobody else goes on with the same one.
     kept: Option<fs::File>,
     goes_on: bool,
+    is_alone: bool,
 }
 
 impl Actor<'_> {
@@ -321,6 +324,11 @@ impl Actor<'_> {
             "shorten" => tell("shortened", "")?,
             "resumed" => {
                 if self.goes_on {
+                    return self.act(rest);
+                }
+            }
+            "alone" => {
+                if self.is_alone {
                     return self.act(rest);
                 }
             }
@@ -746,6 +754,7 @@ mod tests {
             skips_brief: false,
             kept: None,
             goes_on: false,
+            is_alone: false,
         };
         for before in ["old", "new", "newer"] {
             fs::write(&file, format!("{before}\n")).unwrap();

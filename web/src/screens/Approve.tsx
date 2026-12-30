@@ -19,6 +19,7 @@ import { Starting, starting, startingFacts, startingNames, unfinished, useStarti
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
 import { approved as approvedOf, designChanged, DESIGNS, isHeld, LEFT_OUT, leftOut, olderOf, undecided, yesFor } from "./facts.ts";
 import { OPTIONAL_CHANGED, Switches } from "./Optional.tsx";
+import { useLogReaders } from "./LogReader.tsx";
 import { isOver, isReady, Plans, readPlans } from "./MovedFlag.tsx";
 import { draftsChanged, OpensDraft, useDrafts, yesTo } from "./OpensDraft.tsx";
 import { leadTo } from "./Part.tsx";
@@ -97,6 +98,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const plans = !again && isNewest ? task.rolloutPlans?.plans ?? [] : [];
   const wrong = isNewest ? task.rolloutPlans?.wrong : undefined;
   const moves = isReady(plans) && !alone;
+  const readers = useLogReaders(task, plans, accounts);
   // Without a yes for it nobody would watch such a flag any more, so the Host refuses that.
   const watched = moves || again ? [] : task.rollouts.filter(({ can }) => can.includes("off"));
   const { kept, lapsed, switched = {}, set: setSwitched } = useSwitched(task);
@@ -127,7 +129,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
     running: publication || designing ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: p.name, accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
     leftOut: leftOut(task), optional: task.optional, drafts: drafts.facts, found: reviewOf(task, revision), unread: designing?.needsReview,
-    rollouts: plans.map(({ says, shown, before, missing }) => ({ says, shown, before, missing })), wrong,
+    rollouts: plans.map(({ says, shown, before, missing }) => ({ says, shown, before, missing })), wrong, readers: readers.takes,
   };
   const { chosen, agent: { draft, picked, keeps, receipt } } = itself;
   const [refused, setRefused] = useState(false);
@@ -146,7 +148,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
     checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked), ...(!begins && { agent: () => undefined, takes: () => undefined }),
     closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT, optional: OPTIONAL_CHANGED, found: "what the review found", unread: (was, now) => (was && !now ? "that a review of it is complete" : "that no review of it is complete"),
     drafts: draftsChanged,
-    rollouts: "what Orchard would do with a flag", wrong: "what Orchard reads of the flags in it",
+    rollouts: "what Orchard would do with a flag", wrong: "what Orchard reads of the flags in it", readers: (was, now) => (moves ? readers.news(was, now) : undefined),
   }, before);
   const hasRead = before !== undefined && shown.facts !== undefined && !shown.changed.length;
   useLayoutEffect(() => { if (hasRead) setSwitched(lapsed ? undefined : switched); }, [hasRead]);
@@ -161,7 +163,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   }, [own, read, round]);
   // A step that was switched on in a phase that is off again is no news.
   const nothingNew = again && same(optional, chosenOf(task.optional ?? [], {}, true, steps));
-  const notYet = closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : wrong !== undefined ? "Off until the schedule of its flag can be read." : watched.length > 0 ? `Off until ${watched.length === 1 ? "that flag is" : "those flags are"} off, or yours.` : off || nothingNew && "Nothing is switched yet.";
+  const notYet = closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : wrong !== undefined ? "Off until the schedule of its flag can be read." : watched.length > 0 ? `Off until ${watched.length === 1 ? "that flag is" : "those flags are"} off, or yours.` : off || moves && readers.off || nothingNew && "Nothing is switched yet.";
   const approve = (was: typeof now, startsItself?: ByItself) => {
     setRefused(false);
     void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
@@ -170,10 +172,10 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
       // It can be about a version before, and the page says so.
       ...(was.found && { review: was.found.review.resultId }),
       ...(was.unread && { withoutReview: true }),
-      ...(startsItself && { startsItself }), ...(was.optional && { optional: chosenFor(was.optional) }), ...(moves && { rollouts: readPlans(was.rollouts) }), ...yesTo(was.drafts),
+      ...(startsItself && { startsItself }), ...(was.optional && { optional: chosenFor(was.optional) }), ...(moves && { rollouts: readPlans(was.rollouts, was.readers) }), ...yesTo(was.drafts),
     }, {
       say: (now) => `Approved ${designing ? `design ${name}` : name}. ${startsItself ? (now.startsItself?.says ?? "It has started.") + receipt(agent?.name ?? "") : "Nothing has started."}`,
-      shows: paths.read.task(task.id), sent: draft, done: () => setSwitched(undefined), next: () => view.open(), refused: () => setRefused(startsItself !== undefined),
+      shows: paths.read.task(task.id), sent: draft, done: () => { setSwitched(undefined); readers.drop(); }, next: () => view.open(), refused: () => setRefused(startsItself !== undefined),
     });
   };
   const agent = accounts?.find((a) => a.id === chosen.accountId);
@@ -211,7 +213,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
       {wrong !== undefined && <p className="note"><b>Orchard cannot read the schedule of a flag in this {word}:</b> <Inert text={wrong} /></p>}
       {plans.length > 0 && (
         <>
-          <Plans plans={plans} />
+          <Plans task={task} plans={plans} readers={readers} decided={alone} />
           {isReady(plans) ? <Tick checked={!alone} onTick={(yes) => moveAlone(!yes)}>Let Orchard move {plans.length === 1 ? "this flag" : "these flags"} by {plans.length === 1 ? "this schedule" : "these schedules"}</Tick>
             : watched.length === 0 && <p className="text-sm text-muted-foreground">You can approve the {word} now and say yes to this later, under Rollout.</p>}
         </>

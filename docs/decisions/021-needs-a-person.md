@@ -8,7 +8,7 @@ One rule in [core](../../crates/core/src/needs_person.rs): any level is enough, 
 
 | Action | Who asks |
 |---|---|
-| Start an agent | A start that was approved before, one after an answer, one after news, one after a usage limit, a try, and the Lead for a question or a result |
+| Start an agent | A start that was approved before, one after an answer, one after news, one after a usage limit, a try, a log reader before a flag opens further, and the Lead for a question or a result |
 | Accept a result | The Lead's yes, and giving it a result at all |
 | Push a commit, open a pull request | The right to open something new, before it is written down, before the push and before the opening. It pushes first, so either of the two is enough. |
 | Answer on a pull request, merge it, anything else outside | Rules for artifacts, for themselves, the Lead and a worker. See [what counts as a merge](#what-counts-as-a-merge-and-as-a-flag). |
@@ -36,7 +36,7 @@ An agent that runs goes on. The setting is about what happens next, and to stop 
 
 It does not end, it rests, and the page says in one sentence which setting keeps it, with the way there.
 
-- **What has an owner's question of its own becomes one, and stays one.** A question for the Lead, a result, a pull request and what a rule would do wait under "Needs you", with the exact words that would have gone out. Loosening takes nothing back from there, because the owner may be reading it. A rule asks once for each version, and its question goes away if the rule does not want it any more. If it wants the same version again, it asks again, also without the setting. What an agent proposed stays with the owner as well, however often the agent asks, also if it went there because nobody could look. A draft says which of the eight it is, so a setting about something else does not touch it.
+- **What has an owner's question of its own becomes one, and stays one.** A step whose log reader needs a person, a question for the Lead, a result, a pull request and what a rule would do wait under "Needs you", with the exact words that would have gone out. Loosening takes nothing back from there, because the owner may be reading it. A rule asks once for each version, and its question goes away if the rule does not want it any more. If it wants the same version again, it asks again, also without the setting. What an agent proposed stays with the owner as well, however often the agent asks, also if it went there because nobody could look. A draft says which of the eight it is, so a setting about something else does not touch it.
 - **An approved start, the news that an agent waited for and what they chose for a usage limit** rest where they are. After a limit the page has the agent ready that they chose.
 - **A flag does not stand still.** It is still watched, and asks before each step. One yes is for one step, and only until the owner turns on another setting that holds it.
 

@@ -224,6 +224,19 @@
                 }
               }
             },
+            "logs": {
+              "description": "What the log has of the time that `logs` of the question names. Left out if the program knows nothing of that time.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["text", "whole"],
+              "properties": {
+                "text": { "type": "string", "maxLength": 200000 },
+                "whole": {
+                  "description": "Nothing of that time is missing, also not because the text was too long.",
+                  "type": "boolean"
+                }
+              }
+            },
             "measured": {
               "description": "How the number was in the time that `measure` of the question names. Left out if the program does not know it for sure.",
               "type": "object",

@@ -52,6 +52,7 @@ fn now(numbers: &[Option<Measured>]) -> Now<'_> {
         hold: None,
         tried: None,
         off: Off::Agreed,
+        logs: Logs::default(),
     }
 }
 
@@ -885,4 +886,236 @@ fn a_number_can_be_worse_when_it_is_lower() {
     assert_eq!(said(99.5), Next::Up(50.0));
     assert!(matches!(said(99.0), Next::Stands(Why::NotGood(_))));
     assert!(matches!(said(98.9), Next::Off(Some(_))));
+}
+
+/// An agent reads a log before each step, twice at most, and the owner is asked after 2 hours.
+fn with_logs(numbers: bool) -> Schedule {
+    let watch = BLOCK.lines().find(|line| line.starts_with(WATCH)).unwrap();
+    let logs = "logs: /work/shop.log, at most 2 reads, ask me after 2 hours";
+    let watched = match numbers {
+        true => format!("{watch}\n{logs}"),
+        false => format!("watch: ask me\n{logs}"),
+    };
+    Schedule::read(&BLOCK.replace(watch, &watched)).unwrap()
+}
+
+fn read(says: Says) -> Logs {
+    Logs {
+        found: false,
+        last: Some(Read {
+            says,
+            until: NOW - 60_000,
+            at: NOW - 1,
+            tries: 1,
+        }),
+        waits_since: Some(NOW - HOUR),
+        left: 1,
+    }
+}
+
+fn unasked(left: i64) -> Logs {
+    Logs {
+        left,
+        ..Logs::default()
+    }
+}
+
+fn with(schedule: &Schedule, logs: Logs) -> Next {
+    let numbers = [Some(good())];
+    let given = Now {
+        logs,
+        ..now(&numbers)
+    };
+    next(schedule, &given).1
+}
+
+#[test]
+fn only_a_clear_word_about_the_logs_lets_it_go_up() {
+    let schedule = with_logs(true);
+    let asks_at = NOW + HOUR;
+    let unknown = Next::Stands(Why::LogsUnknown(asks_at));
+    for (logs, said) in [
+        (unasked(2), Next::Reads(50.0)),
+        (read(Says::Reads), Next::Stands(Why::LogsAreRead)),
+        (read(Says::Clear), Next::Up(50.0)),
+        (read(Says::Found), Next::Asks(Ask::LogsFound(50.0))),
+        (read(Says::CannotTell), unknown.clone()),
+        (unasked(0), Next::Stands(Why::LogsUnknown(NOW + 2 * HOUR))),
+    ] {
+        assert_eq!(with(&schedule, logs), said, "{logs:?}");
+    }
+    // What a log says is asked only where nothing else holds it.
+    let numbers = [Some(Measured {
+        samples: 1.0,
+        ..good()
+    })];
+    let few = Now {
+        logs: unasked(2),
+        ..now(&numbers)
+    };
+    let said = next(&schedule, &few).1;
+    assert!(matches!(said, Next::Stands(Why::TooLittle { .. })));
+    assert_eq!(with(&self::schedule(), unasked(2)), Next::Up(50.0));
+}
+
+#[test]
+fn what_an_agent_found_holds_it_until_the_owner_answers() {
+    let found = |last: Logs| Logs {
+        found: true,
+        ..last
+    };
+    let asks = Next::Asks(Ask::LogsFound(50.0));
+    for last in [unasked(2), read(Says::Clear)] {
+        assert_eq!(with(&with_logs(true), found(last)), asks, "{last:?}");
+    }
+    assert_eq!(with(&schedule(), found(unasked(0))), asks, "without a log");
+    let numbers = [Some(good())];
+    let mut given = now(&numbers);
+    given.logs = found(unasked(2));
+    given.at.next = true;
+    assert_eq!(next(&schedule(), &given).1, Next::Up(50.0));
+}
+
+#[test]
+fn the_logs_never_delay_off() {
+    let bad = [Some(Measured {
+        highest: 0.3,
+        ..good()
+    })];
+    for says in [Says::Reads, Says::Clear, Says::Found, Says::CannotTell] {
+        let given = Now {
+            logs: read(says),
+            ..now(&bad)
+        };
+        let (at, said) = next(&with_logs(true), &given);
+        assert!(at.off && matches!(said, Next::Off(Some(_))), "{says:?}");
+    }
+}
+
+#[test]
+fn nobody_reads_logs_before_the_first_step() {
+    let first = Now {
+        at: At::given(0.0, NOW),
+        share: Some(0.0),
+        logs: unasked(2),
+        ..now(&[])
+    };
+    assert_eq!(next(&with_logs(true), &first).1, Next::Up(10.0));
+}
+
+#[test]
+fn what_nobody_could_say_is_tried_again_and_then_the_owner_is_asked() {
+    let schedule = with_logs(true);
+    let failed = |tries, ago, waits, left| Logs {
+        found: false,
+        last: Some(Read {
+            says: Says::CannotTell,
+            until: NOW - ago,
+            at: NOW - ago,
+            tries,
+        }),
+        waits_since: Some(NOW - waits),
+        left,
+    };
+    let minute = 60_000;
+    let said = |logs| with(&schedule, logs);
+    let waits = Next::Stands(Why::LogsUnknown(NOW + HOUR));
+    assert_eq!(said(failed(1, minute, HOUR, 1)), Next::Reads(50.0));
+    assert_eq!(
+        said(failed(2, minute, HOUR, 1)),
+        waits,
+        "each pause is longer"
+    );
+    assert_eq!(said(failed(1, minute, HOUR, 0)), waits, "no start is left");
+    let asks = Next::Asks(Ask::LogsUnknown(50.0));
+    assert_eq!(
+        said(failed(1, minute, 2 * HOUR, 1)),
+        asks,
+        "nothing starts then"
+    );
+    assert_eq!(said(failed(1, minute, 2 * HOUR, 0)), asks);
+    // One that found something is not asked again until it answers something else.
+    let found = Logs {
+        waits_since: Some(NOW - 3 * HOUR),
+        ..read(Says::Found)
+    };
+    assert_eq!(said(found), Next::Asks(Ask::LogsFound(50.0)));
+}
+
+#[test]
+fn a_clear_word_is_about_the_time_that_was_read() {
+    let clear = |until| Logs {
+        found: false,
+        last: Some(Read {
+            says: Says::Clear,
+            until,
+            at: until,
+            tries: 0,
+        }),
+        waits_since: Some(NOW - HOUR),
+        left: 1,
+    };
+    let schedule = with_logs(true);
+    assert_eq!(with(&schedule, clear(NOW - LOGS_COUNT)), Next::Up(50.0));
+    let old = NOW - LOGS_COUNT - 1;
+    assert_eq!(with(&schedule, clear(old)), Next::Reads(50.0));
+    assert_eq!(with(&schedule, clear(NOW + 1)), Next::Reads(50.0));
+    // Without a number the owner decides, and nothing starts again and again until they do.
+    let asks = Next::Asks(Ask::NextStep(50.0));
+    assert_eq!(with(&with_logs(false), clear(old)), asks);
+}
+
+#[test]
+fn a_yes_in_spite_of_the_logs_is_over_once_the_time_begins_again() {
+    let schedule = with_logs(true);
+    let numbers = [Some(good())];
+    let yes = |logs| Now {
+        at: At { next: true, ..at() },
+        logs,
+        ..now(&numbers)
+    };
+    for says in [Says::Found, Says::CannotTell] {
+        assert_eq!(next(&schedule, &yes(read(says))).1, Next::Up(50.0));
+    }
+    let bad = [Some(Measured {
+        highest: 0.15,
+        ..good()
+    })];
+    let gap = [Some(Measured {
+        from: NOW - HOUR,
+        ..good()
+    })];
+    let given = yes(read(Says::Found));
+    for (what, given) in [
+        (
+            "a number",
+            Now {
+                numbers: &bad,
+                ..given.clone()
+            },
+        ),
+        (
+            "a gap",
+            Now {
+                numbers: &gap,
+                ..given.clone()
+            },
+        ),
+        (
+            "a pause",
+            Now {
+                hold: Some(Hold::Owner),
+                ..given.clone()
+            },
+        ),
+        (
+            "a clock",
+            Now {
+                now: NOW - DAY,
+                ..given.clone()
+            },
+        ),
+    ] {
+        assert!(!next(&schedule, &given).0.next, "{what}");
+    }
 }

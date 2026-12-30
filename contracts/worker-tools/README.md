@@ -4,7 +4,8 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 
 | Tool | Role | Ends the run |
 |---|---|---|
-| `get_brief`, `take_messages`, both with a [part](read_part.schema.json) | every | no |
+| `get_brief`, with a [part](read_part.schema.json) | every | no |
+| `take_messages`, with a [part](read_part.schema.json) | all but whoever reads logs | no |
 | [save_progress](save_progress.schema.json) | worker, designer, Lead | no |
 | [attach_evidence](attach_evidence.schema.json) | worker | no |
 | [request_help](../request-help/README.md) | worker, designer | yes |
@@ -24,6 +25,7 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 | [reply_to_owner](reply_to_owner.schema.json) | Lead, [thread](../../docs/decisions/017-threads.md) | no |
 | [finish](finish.schema.json) | Lead, thread | yes |
 | [submit_feedback](../submit-feedback/README.md) | worker, designer, Lead | no |
+| [answer_logs](answer_logs.schema.json) | whoever [reads the logs](../../docs/decisions/020-rollout.md#an-agent-reads-the-logs) of a flag | yes |
 
 - **A designer has only the tools that name it.** It works before the owner approved anything, see [022](../../docs/decisions/022-design-phase.md). Whoever reviews its design has the same ones without `write_design`. A new tool is refused there until somebody adds it, so never add one that reaches anybody outside of Orchard.
 - No field names a sender, a recipient, a phase or a kind of authority. The Host takes those from the run's token. In a closed room the tools work for one session: the first one that calls a tool has them until the room ends.
@@ -81,7 +83,7 @@ If the owner [lets the Lead accept results](../../docs/decisions/012-who-decides
 Codex and Claude Code are [told to take 500,000 bytes whole](../../crates/runner/README.md#long-answers-from-orchard). For every other tool, and for anything longer, `get_brief`, `take_messages` and `read_plan` come in parts of less than 20,000 bytes. The agent calls without `part` first, and each part names the call that brings the next.
 
 - **All parts belong to one text.** If the brief changed since part 1, the agent is told to begin again. Messages and plan stay as they were at part 1.
-- **Nothing ends without the brief, nor before the last part was handed out.** `finish_phase` and `finish` are refused until then, and no message can be marked as handled or answered. An agent can still ask for help.
+- **Nothing ends without the brief, nor before the last part was handed out.** `finish_phase` and `finish` are refused until then, as is a `clear` of `answer_logs`, and no message can be marked as handled or answered. An agent can still ask for help.
 - Orchard keeps in memory what was read, so after a restart the agent begins again. That a part was handed out does not prove that a model read it.
 
 ## The brief again

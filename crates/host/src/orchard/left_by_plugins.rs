@@ -76,6 +76,7 @@ impl Orchard {
                 let nobody = match self.standing(worker).await?.is_for {
                     RunFor::Task { .. } => "Nothing else starts in this task",
                     RunFor::Lead { .. } => "This Lead does not start again",
+                    RunFor::Logs { .. } => "No other agent reads these logs",
                     RunFor::Thread => "This thread does not go on",
                 };
                 // This line stays, so it says no product of which that is not sure.
@@ -132,6 +133,7 @@ impl Orchard {
                 let title = project.map(|project| format!("Lead of {}", project.name));
                 ("a Lead".into(), title)
             }
+            RunFor::Logs { .. } => ("a log reader".into(), None),
             RunFor::Thread => ("a thread".into(), Some("Thread".into())),
         };
         let through = then.clone().unwrap_or_else(|| of_plugin(&plugin));

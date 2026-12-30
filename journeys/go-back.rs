@@ -1013,8 +1013,77 @@ fn going_back_brings_no_used_or_withdrawn_yes_back() {
     orchard.stop();
 }
 
-/// The owner approved a start, and then kept every start for a person. The older Orchard knows only the
-/// first of the two.
+/// Restore the two views as well. An upgrade must replace their old definitions before a
+/// reader can belong to the task of its flag.
+fn before_log_readers(place: &Place) {
+    let view = |name| {
+        place
+            .rows(&format!(
+                "SELECT sql FROM sqlite_schema WHERE name='{name}'"
+            ))
+            .remove(0)
+    };
+    let facts = view("phase_facts").replace("p.rollout, ", "");
+    place.rows(&format!("DROP VIEW phase_facts; {facts}"));
+    place.rows(
+        "DROP VIEW phase_owners;
+        CREATE VIEW phase_owners AS
+        SELECT p.space, p.id AS phase, coalesce(p.task, '') AS task,
+            iif(p.task IS NULL, coalesce(p.project, t.id, ''), '') AS project
+        FROM phases p LEFT JOIN threads t ON t.space = p.space AND t.phase = p.id",
+    );
+    for change in [
+        "DROP TRIGGER logs_of_another_step",
+        "DROP TRIGGER found_is_answered",
+        "DROP TABLE log_readings",
+        "DROP TABLE log_readers",
+        "DROP TABLE logs_go_to",
+        "ALTER TABLE phases DROP COLUMN rollout",
+        "ALTER TABLE rollouts DROP COLUMN found",
+    ] {
+        place.rows(change);
+    }
+}
+
+#[test]
+fn going_back_before_log_readers_restores_the_previous_views_and_data() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.stop();
+    let previous = make_older(&place);
+    before_log_readers(&place);
+    let schema = || {
+        place.rows(
+            "SELECT sql FROM sqlite_schema WHERE name IN
+        ('phases','rollouts','log_readings','log_readers','logs_go_to','phase_owners','phase_facts')
+        ORDER BY name",
+        )
+    };
+    let old = schema();
+    assert_eq!(old.len(), 4);
+    let orchard = Orchard::start(&place);
+    assert_eq!(copies(&place), [format!("data-{previous}")].into());
+    let now = schema();
+    assert_eq!(now.len(), 7);
+    for view in ["phase_owners", "phase_facts"] {
+        assert!(now.iter().any(
+            |sql| sql.starts_with(&format!("CREATE VIEW {view} ")) && sql.contains("p.rollout")
+        ));
+    }
+    assert!(place.rows("SELECT provider FROM logs_go_to").is_empty());
+    assert_eq!(orchard.task(&task)["id"], task);
+    orchard.stop();
+    went_back(&place, &[], &format!("{previous}\n"));
+    assert_eq!(schema(), old);
+    assert_eq!(number(&place), previous);
+    let orchard = start_older(&place);
+    assert_eq!(orchard.task(&task)["id"], task);
+    orchard.stop();
+}
+
+/// The older Orchard knows about the approved start but cannot see the later setting.
 #[test]
 fn going_back_starts_nothing_that_was_kept_for_a_person() {
     let place = Place::new();
@@ -1031,7 +1100,9 @@ fn going_back_starts_nothing_that_was_kept_for_a_person() {
     let (path, body) = by_itself(&orchard, &orchard.task(&task), STAND_IN, &["Verify"]);
     orchard.tap(&path, &body);
     orchard.stop();
-    let number = make_older(&place);
+    let number = make_older(&place) - 1;
+    place.rows(&format!("PRAGMA user_version = {number}"));
+    before_log_readers(&place);
     for change in [
         "DROP TABLE needs_person",
         "DROP TABLE opening_needed_person",

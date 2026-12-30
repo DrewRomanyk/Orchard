@@ -178,6 +178,16 @@ pub struct Look {
     pub contains: Option<Vec<Contained>>,
     /// `None` if nobody asked, or its source knows nothing about that time.
     pub measured: Option<Measured>,
+    /// The same for the text of a log.
+    pub logs: Option<Logs>,
+}
+
+/// What a log says between two moments. Strangers can have written any of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Logs {
+    pub text: String,
+    /// Nothing of that time is missing, as its source says it.
+    pub whole: bool,
 }
 
 /// How a number was between two moments, as its source says it.
