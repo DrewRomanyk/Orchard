@@ -2,6 +2,7 @@ import { createContext, Fragment, memo, useContext, useId, useRef, type ReactNod
 import { cn } from "cn";
 import { Button } from "../components/button.tsx";
 import { useCopy } from "../ui/copy.ts";
+import { KINDS, type Parts } from "./colors.ts";
 import { addresses, blocks, inline, inName, pieces, plain, type Address, type Piece } from "./inert.ts";
 
 function Marks({ text, of = pieces }: { text: string; of?: (text: string) => Piece[] }): ReactNode {
@@ -26,10 +27,27 @@ export const InertLinked = memo(function InertLinked({ text }: { text: string })
   return <span className="inert" dir="auto"><Linked text={text} /></span>;
 });
 
-/** Any text Orchard did not write itself. Line breaks are kept. */
-export const Inert = memo(function Inert({ text }: { text: string }) {
-  return <span className="inert" dir="auto"><Marks text={text} /></span>;
+const COLORS: Record<(typeof KINDS)[number], string | undefined> = {
+  plain: undefined, comment: "text-code-comment", keyword: "text-code-keyword", string: "text-code-string", value: "text-code-value", name: "text-code-name",
+};
+
+/** Any text Orchard did not write itself. Line breaks are kept. `parts` gives code its colors, and what they leave out is there without one. */
+export const Inert = memo(function Inert({ text, parts = [] }: { text: string; parts?: Parts | undefined }) {
+  const colored: ReactNode[] = [];
+  let at = 0;
+  for (let i = 0; i < parts.length; i += 2) {
+    const piece = <Marks text={text.slice(at, (at += parts[i]!))} />;
+    const color = COLORS[KINDS[parts[i + 1]!] ?? "plain"];
+    colored.push(color ? <span key={i} className={color}>{piece}</span> : <Fragment key={i}>{piece}</Fragment>);
+  }
+  return <span className="inert" dir="auto">{colored}<Marks text={text.slice(at)} /></span>;
 });
+
+/** A line of a change with its sign, which is a word for who does not see it. */
+export function ChangedLine({ text, parts }: { text: string; parts: Parts | undefined }) {
+  const word = text.startsWith("+") ? "Added: " : text.startsWith("-") ? "Removed: " : undefined;
+  return <>{word && <span className="unseen">{word}</span>}<Inert text={text || " "} parts={parts} /></>;
+}
 
 /** Where something is, such as `github.com/tide/timer`. A line ends behind a slash, and within a name only if that is longer than a line. */
 export const Where = ({ text }: { text: string }) => (
