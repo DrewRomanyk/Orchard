@@ -2990,6 +2990,33 @@ async fn opening_the_work_again_ends_the_yes_under_every_kind() -> Result<()> {
     office.nothing_acts("the work is open again").await
 }
 
+/// Another kind goes from one pull request to that of another change, and stays with the first one until it is
+/// read again. A repair of the other change is a later commit for it all the same.
+#[tokio::test]
+async fn a_yes_ends_also_where_an_entry_names_another_pull_request_since() -> Result<()> {
+    let (office, task, other) = with_a_rule().await?;
+    let mine = office.adds(&other, KIND, "8", EIGHT).await?;
+    let card = office.adds(&other, OTHER_KIND, "eight", EIGHT).await?;
+    let first = office.hands_in(&task, "one").await?;
+    let of = office.due(&task).await?.expect("it is due");
+    let sent = office.is_open(&of, "one").await?;
+    let eights = office.hands_in(&other, "eight").await?;
+    let sql = format!(
+        "CREATE TEMP TABLE its AS SELECT * FROM sendings;
+        UPDATE its SET id='s-8', task='{other}', line='{other}-1', result='{eights}', number=8,
+            branch='orchard/eight', commit_id='eight', files='eight', artifact='{mine}';
+        INSERT INTO sendings SELECT * FROM its; DROP TABLE its;"
+    );
+    sqlx::raw_sql(&sql).execute(&office.desk.raw).await?;
+
+    office.reads(&card, ADDRESS, "sent", Some(false)).await?;
+    office.is_linked(&sent).await?;
+    done(office.says_yes(&card, "sent").await?);
+    assert_eq!(office.acts().await?, [&*other]);
+    office.repairs(&task, &first).await?;
+    office.nothing_acts("a repair of the other change").await
+}
+
 /// The tap is for the commit on screen, so Orchard adds none while it is at work. What was on its way before
 /// it refuses the tap.
 #[tokio::test]
