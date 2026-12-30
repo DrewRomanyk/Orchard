@@ -9,7 +9,11 @@ set -euo pipefail
 asks=${GITHUB_TOKEN:-}
 unset GITHUB_TOKEN
 version=2026.10.25
-[ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] || { echo "Nobody wrote down the sum of mise for this computer."; exit 1; }
+case $(uname -s)-$(uname -m) in
+  Linux-x86_64) kind=linux-x64 sum=5d362ecc578dc7c146679b841dda949d6472cbf86ff5635db7afdca1b6b3fd87 ;;
+  Darwin-arm64) kind=macos-arm64 sum=8a3ef00765b009278197aba627ac00d6e9c63f6aeb04d4f4b2cfe0e59ddc2fd6 ;;
+  *) echo "Nobody wrote down the sum of mise for this computer."; exit 1 ;;
+esac
 # Now and then such a computer reaches nothing for a while. mise tries again for 5 seconds only, and a part that has no tools makes
 # a whole run of `main` worth nothing. So whatever is downloaded here gets two minutes more.
 patiently() {
@@ -27,12 +31,12 @@ beside() {
   "$@" &
   all+=("$!")
 }
-kind=linux-x64 sum=5d362ecc578dc7c146679b841dda949d6472cbf86ff5635db7afdca1b6b3fd87
 bin=$HOME/.local/bin
 mkdir -p "$bin"
 # Else a program that begins before all tools are there would load the rest itself, a second time.
 export MISE_EXEC_AUTO_INSTALL=false
-if [ "${1:-}" = room ]; then
+# A Mac already has all that its rooms need.
+if [ "${1:-}" = room ] && [ "$(uname -s)" = Linux ]; then
   # Ubuntu lets no program do much in a namespace of its own, and these tests need it as on a Linux without that limit. Its narrower
   # way, in docs/start-on-linux.md, is not enough for the tests that play a network. An owner never needs this and should not do it.
   sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
@@ -68,14 +72,20 @@ rust() {
 beside rust "${1:-}"
 GITHUB_TOKEN=$asks patiently "$bin/mise" install node pnpm uv
 if [ "${1:-}" = room ]; then
-  # Two programs of tests run the real Codex against a played model. Without it they say "Not tried". It may not stand beside Node,
-  # where the journeys want no agent. npm ends well without the program for this system, so only a Codex that answers counts.
-  codex() {
-    rm -rf "$HOME/.local/share/codex" && "$bin/mise" exec -- npm install --global --prefix "$HOME/.local/share/codex" --silent --ignore-scripts @openai/codex@0.179.0 \
-      && "$bin/mise" exec -- "$HOME/.local/share/codex/bin/codex" --version > /dev/null
+  # Tests use public clients against a scripted server. Keep them away from Node, where some journeys expect no agents.
+  # npm can silently skip a platform package. Both programs must answer before a test starts.
+  tools="$HOME/.local/share/orchard-check-tools"
+  claude="$tools/node_modules/@anthropic-ai/claude-code-${kind/macos/darwin}/claude"
+  clients() {
+    rm -rf "$tools" && mkdir -p "$tools" &&
+      cp "${0%/*}/tools/package.json" "${0%/*}/tools/package-lock.json" "$tools/" &&
+      "$bin/mise" exec -- npm ci --prefix "$tools" --ignore-scripts --no-audit --no-fund --silent &&
+      "$bin/mise" exec -- "$tools/node_modules/.bin/codex" --version > /dev/null &&
+      chmod +x "$claude" && "$bin/mise" exec -- "$claude" --version > /dev/null
   }
-  patiently codex
-  ln -s "$HOME/.local/share/codex/bin/codex" "$bin/codex"
+  patiently clients
+  ln -s "$tools/node_modules/.bin/codex" "$bin/codex"
+  ln -s "$claude" "$bin/claude"
 fi
 for one in "${all[@]}"; do wait "$one"; done
 # Whatever else mise.toml names one day.

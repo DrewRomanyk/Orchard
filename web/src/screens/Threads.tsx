@@ -20,7 +20,7 @@ import { go, href } from "../ui/route.ts";
 import { useClock, useSettings } from "../ui/settings.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { lastDay, laterFrom, MORNING, timeOn, TIMES } from "../ui/snooze.ts";
-import { useChange, useDemo, useDraft, useHost, useRead, useSending, useStatus, useUnsure } from "../ui/use.ts";
+import { useChange, useCreation, useDemo, useDraft, useHost, useRead, useSending, useStatus } from "../ui/use.ts";
 import { accountName, clockOnly, isGoingOn, tooLong } from "../ui/words.ts";
 import { NotListed } from "./AgentLine.tsx";
 import { askingFirst } from "./AskAgain.tsx";
@@ -53,14 +53,8 @@ export function NewThreadPage() {
 function Begin({ last }: { last: Thread | undefined }) {
   const [draft = { text: "" }, keep] = useDraft<Draft>("new-thread");
   const accounts = useAccounts().value;
-  const change = useChange(undefined, true);
+  const { change, unsure, sent: told, send, forget } = useCreation<Thread, StartThread>(paths.threads, "new-thread");
   const tap = useRef<HTMLButtonElement>(null);
-  const unsure = useUnsure(paths.threads);
-  const sending = useSending(paths.threads);
-  // What was sent, as long as nobody knows what became of it. Only the very same is safe to repeat: anything else would be a second thread.
-  const [told, tell] = useDraft<Omit<StartThread, "requestId">>("new-thread sent");
-  const over = told !== undefined && !unsure && !sending;
-  useEffect(() => { if (over) tell(undefined); }, [over, tell]);
   useEffect(() => arriveToWrite("new-thread"), []);
   const set = (more: Partial<Draft>) => {
     const next = { ...draft, ...more };
@@ -88,11 +82,10 @@ function Begin({ last }: { last: Thread | undefined }) {
   const [leadsTo, confirm] = useState<string>();
   const { git } = folder.found.value ?? {};
   const confirmed = sure && leadsTo === git;
-  const off = tooLong("The message", text, LONGEST_MESSAGE) ?? (!text ? "Write your message first."
+  // A repeat can find a thread that was started before the account or the folder changed.
+  const off = told ? undefined : tooLong("The message", text, LONGEST_MESSAGE) ?? (!text ? "Write your message first."
     : !account ? "Choose who answers first."
-    : notReady(account) ?? payer.off
-    // What was sent once is asked for again as it was, wherever the folder stands by now.
-    ?? (told ? undefined : notFound(folder, confirmed)));
+    : notReady(account) ?? payer.off ?? notFound(folder, confirmed));
   const closed = change.busy || unsure;
   const tries = Boolean(text && account?.limit);
   const reading = (told ?? draft).folder ?? "";
@@ -106,13 +99,12 @@ function Begin({ last }: { last: Thread | undefined }) {
           const { path, git, commit } = was.folder ?? {};
           const reads = path !== undefined && git !== undefined && commit !== undefined && { folder: path, git, commit };
           const now = told ?? { text, ...chosenAccount(by), ...payer.more?.(was.payer), ...reads };
-          tell(now);
-          void change.send<Thread, StartThread>(paths.threads, now, {
-            say: "The agent has started and gets your message", sent: "new-thread", copies: now.folder !== undefined, done: () => { tell(undefined); choosing.drop(); }, refused: () => tell(undefined), next: ({ id }) => go(href(["threads", id])),
+          send(now, {
+            say: "The agent has started and gets your message", copies: now.folder !== undefined, done: choosing.drop, next: ({ id }) => go(href(["threads", id])),
           });
         }}>{tries ? "Try anyway" : SEND}</Act>
       </Field>
-      {unsure && <Unsure at={paths.threads} what="thread" where="the threads" />}
+      {unsure && <Unsure at={paths.threads} what="thread" where="the threads" onForget={forget} />}
       {!demo && (
         <fieldset disabled={closed}>
           <FolderField typed={reading} told={told} unsure={unsure} account={account} folder={folder} onType={(folder) => set({ folder })} confirmed={confirmed} mayConfirm={!shown.changed.length}
@@ -139,7 +131,7 @@ function ThreadTool({ accounts, of: { payer: { account }, choosing, agent }, sen
 
 export const theAgent = ({ id, status, run }: Thread): Answers => ({
   is: "agent", talk: paths.read.threadTalk(id), answers: paths.read.thread(id), log: paths.read.threadLog(id), atWork: status === "working", run,
-  stop: { path: `${paths.thread(id)}/stop`, shows: paths.read.thread(id) }, rewords: { path: `${paths.read.threadTalk(id)}/change`, shows: paths.read.thread(id), longest: LONGEST_MESSAGE },
+  stop: { path: `${paths.thread(id)}/stop`, shows: paths.read.thread(id) }, rewords: { path: `${paths.read.threadTalk(id)}/change`, interrupts: `${paths.read.threadTalk(id)}/interrupt`, shows: paths.read.thread(id), longest: LONGEST_MESSAGE },
 });
 
 export function ThreadPage({ id }: { id: string }) {

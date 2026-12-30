@@ -539,8 +539,6 @@ export type Artifact = {
    * before is not in the news.
    */
   beganAgainAt?: string,
-  /** Where it is, as its kind says it. */
-  place?: string,
   /**
    * It was here before. What is different for the owner at `place` lets nobody act until they
    * confirm it with `ConfirmPlace`.
@@ -553,6 +551,8 @@ export type Artifact = {
   byItself?: Array<ActsThen>,
   id: string,
   kindId: string,
+  /** The kind's own ID of it. */
+  theirs: string,
   /** The title of its kind. */
   kind: string,
   title: string,
@@ -575,6 +575,8 @@ export type Artifact = {
   unseen: number,
   icon?: string,
   link?: string,
+  /** Where it is, as its kind says it. */
+  place?: string,
   version?: string,
   /** The account under which an action appears there. Say it in each question. */
   actsAs?: string,
@@ -721,6 +723,8 @@ export type ArtifactStep = {
 export type ArtifactSummary = {
   id: string,
   kindId: string,
+  /** The kind's own ID of it. */
+  theirs: string,
   /** The title of its kind. */
   kind: string,
   title: string,
@@ -743,6 +747,8 @@ export type ArtifactSummary = {
   unseen: number,
   icon?: string,
   link?: string,
+  /** Where it is, as its kind says it. */
+  place?: string,
   version?: string,
   /** The account under which an action appears there. Say it in each question. */
   actsAs?: string,
@@ -1885,6 +1891,8 @@ export type InPause = {
   pause: number,
   /** `Task.pace` on screen. */
   pace: number,
+  /** Workers shown waiting for disk space. Absent when none were shown. */
+  waits?: Array<SeenWorker>,
 };
 
 export type Inbox = {
@@ -2102,6 +2110,29 @@ export type InputValue = {
   value: string | number | boolean,
 };
 
+/**
+ * The agent at work ends now and goes on with this message of the owner first, which waits already.
+ * Refused if it got the message, if another agent is at work, or if it cannot go on. Then it works on.
+ */
+export type InterruptWith = {
+  requestId: string,
+  /** As in `ChangeWords`. */
+  message: string,
+  /** Its text on screen. */
+  was: string,
+  /** Of the run at work on screen. */
+  generation: number,
+};
+
+/** The same with a note to a phase. */
+export type InterruptWithNote = {
+  requestId: string,
+  message: string,
+  was: string,
+  generation: number,
+  publication: number,
+};
+
 /** The owner's words stand among the others in any case, and the next run gets them. */
 export type Interrupted = {
   /** The same agent goes on with them by itself, as soon as the end of this run is certain. */
@@ -2282,6 +2313,7 @@ export type KindField = {
 export type KindFinds = {
   says: string,
   example: string,
+  starts: Array<string>,
 };
 
 export type KindInput = {
@@ -2623,6 +2655,10 @@ export type LinkArtifact = {
   phaseId?: string,
   /** `WouldAct.byItself` as on screen. The Host refuses if more can happen by itself now. */
   byItself?: Array<ActsThen>,
+  /** `WouldAct.lead` as on screen. The Host refuses if the Lead can trigger something else now. */
+  lead?: Array<ActsThen>,
+  /** `WouldAct.worker` as on screen. The Host refuses if a worker can trigger something else now. */
+  worker?: Array<ActsThen>,
 };
 
 export type ListFor = {
@@ -3126,6 +3162,8 @@ export type PauseProject = {
   newest: number,
   /** The workers on screen, to stop all of them now. Absent lets them finish. */
   stops?: Array<SeenWorker>,
+  /** Workers shown waiting for disk space. Absent when none were shown. */
+  waits?: Array<SeenWorker>,
 };
 
 /**
@@ -5842,9 +5880,13 @@ export type WorkflowUse = {
   earlier: number,
 };
 
-/** What rules of the owner let happen by itself at an artifact as soon as it is linked to a task. */
+/** What rules of the owner allow at an artifact as soon as it is linked to a task. */
 export type WouldAct = {
   byItself: Array<ActsThen>,
+  /** What the owner's rules let the Lead trigger without asking. */
+  lead: Array<ActsThen>,
+  /** What the owner's rules let a worker trigger without asking. */
+  worker: Array<ActsThen>,
 };
 
 /** What Continue would bring into the work with one `newerBase`. It is refused if nobody can tell. */
@@ -6028,6 +6070,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   HelpRequest: { kind: "HelpKind", state: "HelpState", with: "With", options: "HelpOption", original: "Original", answer: "Answered", corrected: "Corrected" },
   HelpState: ["open", "answered", "closed"],
   How: ["observe", "batch", "wake"],
+  InPause: { waits: "SeenWorker" },
   Inbox: { items: "InboxItem", sorted: "Sorted", lines: "InboxLine", proposals: "ListWaits", paused: "WaitsThere" },
   InboxItem: { section: "Section", kind: "InboxKind", step: "LatestStep" },
   InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "unseen", "action", "news", "wish", "to_open", "rollout", "to_settle"],
@@ -6061,7 +6104,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LineOf: ["item", "initiative", "list", "lead", "thread", "draft"],
   LineOptional: { chosen: "ChosenOptional" },
   LineStart: { kind: "AccountKind", asks: "Asks" },
-  LinkArtifact: { wants: "Wanted", byItself: "ActsThen" },
+  LinkArtifact: { wants: "Wanted", byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
   LogKind: ["said", "ran", "edited", "orchard", "room", "problem"],
   LogLine: { kind: "LogKind", step: "AgentStep" },
   MarkKind: ["refreshed", "changed"],
@@ -6089,7 +6132,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Pack: { from: "PackFrom", skills: "Skill", workflows: "Workflow" },
   PackFrom: ["orchard", "bundle", "folder"],
   PartKind: ["extension", "kind", "connector", "runner"],
-  PauseProject: { stops: "SeenWorker" },
+  PauseProject: { stops: "SeenWorker", waits: "SeenWorker" },
   Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen" },
   Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", afterLimit: "AfterLimit", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait", sameAgent: "RunOfTask" },
   PhaseLine: { status: "PhaseStatus", unseen: "Unseen" },
@@ -6221,7 +6264,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Word: { by: "SaidBy", point: "Point" },
   Workflow: { phases: "WorkflowPhase", optional: "Optional" },
   WorkflowPhase: { accept: "SuggestedAccept" },
-  WouldAct: { byItself: "ActsThen" },
+  WouldAct: { byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
   WriteInThread: { asks: "Asks" },
   WriteToLead: { thread: "UpTo", about: "About", newInitiative: "NewAim" },
 };

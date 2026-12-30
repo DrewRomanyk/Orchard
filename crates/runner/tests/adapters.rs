@@ -1,11 +1,11 @@
 // Guards room, leaves: what each tool of an agent is forbidden, and no token shows
 //! Command lines and output of each tool. No tool is started here.
-#![cfg_attr(on_a_mac_too, doc = "Tools get the words of another sandbox")]
 
 #[path = "common/written_program.rs"]
 mod written_program;
 
 use std::{
+    cell::RefCell,
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -27,6 +27,19 @@ const DONE: Exit = Exit {
     signal: None,
 };
 
+/// The scratch folders of a test, so that no short way to one stays after it.
+struct Ways(Vec<PathBuf>);
+
+impl Drop for Ways {
+    fn drop(&mut self) {
+        for scratch in &self.0 {
+            let _ = orchard_runner::remove_short_way(scratch);
+        }
+    }
+}
+
+thread_local!(static WAYS: RefCell<Ways> = const { RefCell::new(Ways(Vec::new())) });
+
 fn assignment(dir: &TempDir) -> Assignment {
     let root = dir.path().canonicalize().unwrap();
     let make = |name: &str| {
@@ -38,6 +51,7 @@ fn assignment(dir: &TempDir) -> Assignment {
     let run = RunFolder::open(&private, &Name::new("run-1").unwrap()).unwrap();
     let token = run.write_token(TOKEN).unwrap();
     fs::write(root.join("orchard"), "").unwrap();
+    WAYS.with_borrow_mut(|ways| ways.0.push(root.join("scratch")));
     Assignment {
         folder: make("work"),
         scratch: make("scratch"),
@@ -122,6 +136,7 @@ fn shown(dir: &TempDir, adapter: &dyn Adapter) -> String {
     launch.args.join("\n").replace(root.to_str().unwrap(), "/R")
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Tools get the words of another sandbox")]
 #[test]
 fn the_codex_command_line() {
     let dir = tempfile::tempdir().unwrap();
@@ -137,6 +152,7 @@ fn the_codex_command_line() {
 
 /// The script of npm and pnpm starts a program from the package beside it. npm links to the script,
 /// pnpm writes another one that names it, and keeps each package in a place of its own.
+#[cfg_attr(on_a_mac_too, doc = "Links, and folders with two names")]
 #[test]
 fn codex_from_npm_or_pnpm_can_start_itself_in_its_sandbox() {
     use std::os::unix::fs::symlink;
@@ -178,6 +194,7 @@ fn codex_from_npm_or_pnpm_can_start_itself_in_its_sandbox() {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Tools get the words of another sandbox")]
 #[test]
 fn the_claude_command_line_and_settings() {
     let dir = tempfile::tempdir().unwrap();
@@ -221,14 +238,22 @@ fn the_claude_command_line_and_settings() {
     }
     let root = dir.path().canonicalize().unwrap();
     let own: Vec<_> = ["work", "scratch", "tools"].map(|n| root.join(n)).into();
-    let open = files["allowRead"].as_array().unwrap();
-    assert_eq!(serde_json::json!(open[..3]), serde_json::json!(own));
+    let mut open = files["allowRead"].as_array().unwrap().clone();
+    // On a Mac the short way to the scratch folder comes behind it.
+    if !cfg!(target_os = "linux") {
+        let short = open.remove(2);
+        assert_eq!(fs::canonicalize(short.as_str().unwrap()).unwrap(), own[1]);
+    }
+    assert_eq!(json!(open[..3]), json!(own));
     // The programs and settings of the system. On a Mac they were never closed.
     assert_eq!(open.len() > 3, cfg!(target_os = "linux"));
     // Each tool by name, so one that Orchard did not offer is not allowed either.
     let allowed = settings["permissions"]["allow"].to_string();
     assert!(allowed.contains(r#""mcp__orchard__get_brief","mcp__orchard__finish_phase""#));
     assert!(!allowed.contains(r#""mcp__orchard""#) && !allowed.contains("mcp__orchard__*"));
+    // The second rule counts only for a command outside of the sandbox, and nobody is there to answer.
+    assert!(allowed.contains(r#""Bash""#));
+    assert_eq!(settings["permissions"]["ask"], json!(["Bash"]));
     // Nothing is loaded by the tool itself, which works outside the sandbox: neither the owner's
     // own instructions nor a link that a worker makes while it runs.
     let launch = claude.prepare(&assignment(&dir)).unwrap();
@@ -240,6 +265,7 @@ fn the_claude_command_line_and_settings() {
 
 /// Every name that is not there gets an empty file while a command runs, so there are only as many
 /// as the disk needs. Git in the worker's folder passes over them.
+#[cfg_attr(on_a_mac_too, doc = "One name in two spellings")]
 #[test]
 fn claude_code_gets_no_more_forbidden_names_than_the_disk_needs() {
     let dir = tempfile::tempdir().unwrap();
@@ -410,6 +436,7 @@ fn the_antigravity_command_line_and_settings() {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Tools get the words of another sandbox")]
 #[test]
 fn a_token_or_the_task_never_shows_in_arguments_or_environment() {
     let dir = tempfile::tempdir().unwrap();
@@ -582,6 +609,7 @@ fn antigravity_refuses_a_project_that_could_run_code_in_it() {
     tool.prepare(&assignment).unwrap();
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Links, and folders with two names")]
 #[test]
 fn a_link_out_of_the_project_is_refused_where_a_tool_reads_instructions() {
     let dir = tempfile::tempdir().unwrap();
@@ -993,6 +1021,7 @@ fn hook_allows(tool: &str, input: Value) -> bool {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Its hook reads with a program of Apple")]
 #[test]
 fn antigravity_gets_only_the_tools_that_orchard_knows() {
     let nothing = || serde_json::json!({});
@@ -1046,6 +1075,7 @@ fn antigravity_gets_only_the_tools_that_orchard_knows() {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Its hook reads with a program of Apple")]
 #[test]
 fn antigravity_writes_nothing_that_it_takes_setup_from_at_any_depth() {
     let write = |tool: &str, key: &str, path: &str| {
@@ -1194,6 +1224,7 @@ fn a_folder_that_a_tool_takes_its_setup_from_is_found_at_any_depth() {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Tools get the words of another sandbox")]
 #[test]
 fn claude_code_may_not_change_or_read_what_steers_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -1236,18 +1267,29 @@ fn claude_code_may_not_change_or_read_what_steers_it() {
         let closed = &settings["sandbox"]["filesystem"]["denyRead"];
         assert!(has(closed, path.into()), "{path}");
     }
-    // Its sandbox would open this again for writing.
+    // Its sandbox would open these again for writing.
+    let closed = &settings["sandbox"]["filesystem"]["denyWrite"];
     #[cfg(target_os = "linux")]
-    {
-        let closed = &settings["sandbox"]["filesystem"]["denyWrite"];
-        assert!(has(closed, "/tmp/claude".into()));
+    assert!(has(closed, "/tmp/claude".into()));
+    #[cfg(not(target_os = "linux"))]
+    for path in [
+        "/private/tmp/claude".to_owned(),
+        format!("/private/tmp/claude-{}", rustix::process::getuid().as_raw()),
+    ] {
+        assert!(has(closed, path.clone()), "{path}");
     }
-    let temporary = assignment.scratch.to_str().unwrap().to_owned();
-    assert!(
-        launch
-            .env
-            .contains(&("CLAUDE_CODE_TMPDIR".into(), temporary))
+    let is_named = |(name, _): &&(String, String)| name == "CLAUDE_CODE_TMPDIR";
+    let temporary = &launch.env.iter().find(is_named).unwrap().1;
+    assert_eq!(
+        fs::canonicalize(temporary).unwrap(),
+        assignment.scratch,
+        "also by a short way"
     );
+    // Its commands may use that way and never lead it elsewhere.
+    let files = &settings["sandbox"]["filesystem"];
+    assert!(has(&files["allowRead"], temporary.clone()));
+    let write = json!([assignment.scratch]);
+    assert_eq!(files["allowWrite"], write);
 
     // A project that a Lead may read can hold the same links as a worker's own folder.
     let project = root.join("project");

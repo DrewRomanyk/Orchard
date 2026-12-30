@@ -1694,6 +1694,9 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         }
         // Leaving it out says that nothing starts with the usual agent.
         "usual" => return vec![json!({ "agent": { "accountId": "a99" } })],
+        "byItself" | "lead" | "worker" => {
+            json!([{ "action": "other", "title": "Other", "shown": "0" }])
+        }
         // Only the last result of a task can be sent with its yes, see `accept_and_send_another`.
         "sends" if right.is_none() => return vec![],
         _ => json!(1),
@@ -1722,7 +1725,15 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
     };
     match right {
         // One more than there is holds nothing back.
-        Value::Array(_) if field == "byItself" => vec![json!([]), Value::Null],
+        Value::Array(all) if ["byItself", "lead", "worker"].contains(&field) => {
+            let mut wrong = vec![json!([]), Value::Null];
+            if let Some(first) = all.first() {
+                let mut other = first.clone();
+                other["shown"] = format!("{}0", text(&first["shown"])).into();
+                wrong.push(json!([other]));
+            }
+            wrong
+        }
         Value::Number(n) => vec![json!(n.as_i64().unwrap() + 1)],
         Value::Bool(yes) => vec![json!(!yes)],
         // Leaving it out says that the page showed none.
@@ -2171,15 +2182,26 @@ fn tap_who_may_open(left: &mut Vec<taps::Tap>) {
 /// Kinds, artifacts and rules, with a program that sometimes does not know what it did.
 fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     let outside = switch::Outside::new();
-    outside.rewrite("kind.json", |text| text.replace("\"didIt\": true,", ""));
+    outside.rewrite("kind.json", |text| {
+        let mut kind: Value = serde_json::from_str(&text).unwrap();
+        kind["place"] = json!({ "title": "Shop", "example": "cafe" });
+        let base = kind["actions"][0].clone();
+        kind["actions"][0].as_object_mut().unwrap().remove("didIt");
+        for (name, title) in [
+            ("note_lead", "Leave a note"),
+            ("note_worker", "Mark checked"),
+        ] {
+            let mut extra = base.clone();
+            extra["name"] = name.into();
+            extra["title"] = title.into();
+            kind["actions"].as_array_mut().unwrap().push(extra);
+        }
+        kind.to_string()
+    });
     outside.rewrite("main.mjs", |text| {
         let begins = "function act({ artifact, input, operation }) {";
         let hangs = "\n  if (input.percent === 66) return { unsure: \"It hung up.\" };";
         text.replace(begins, &format!("{begins}{hangs}"))
-    });
-    outside.rewrite("kind.json", |text| {
-        let place = r#""place": { "title": "Shop", "example": "cafe" }, "finds""#;
-        text.replacen("\"finds\"", place, 1)
     });
     outside.rewrite("main.mjs", |text| {
         text.replace(
@@ -2240,12 +2262,35 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     );
     assert_eq!(all["attached"][0].get("override"), None);
     // It never acts here, because no test ran. What the page says of it is a part of the next taps.
-    let rule = json!({"kindId": "example/switch-file", "action": "set_percent", "who": "by_itself",
-        "conditions": [{"field": "test", "is": "passed"}], "input": [{"name": "percent", "is": 50}],
-        "shown": files, "number": 0, "taskId": task});
-    orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
+    orchard.tap(
+        &format!("/api/projects/{project}/lead"),
+        &json!({ "accountId": STAND_IN, "startsItself": false }),
+    );
+    let rules = format!("/api/projects/{project}/rules");
+    for (action, who, conditions, input) in [
+        (
+            "set_percent",
+            "by_itself",
+            json!([{"field": "test", "is": "passed"}]),
+            json!([{"name": "percent", "is": 50}]),
+        ),
+        ("note_lead", "lead", json!([]), json!([])),
+        ("note_worker", "worker", json!([]), json!([])),
+    ] {
+        let rule = json!({"kindId": "example/switch-file", "action": action, "who": who,
+            "conditions": conditions, "input": input, "shown": files, "number": 0, "taskId": task});
+        orchard.tap(&rules, &rule);
+    }
     let mut new = switch::to_link(&outside, "other", &task);
-    new["byItself"] = switch::would_act(&orchard, &outside, "other", &task);
+    let of = format!(
+        "task={task}&kind=example%2Fswitch-file&theirs={}",
+        outside.file("other").display()
+    );
+    let would = orchard.get(&format!("/api/artifacts/would?{of}"));
+    for field in ["byItself", "lead", "worker"] {
+        assert!(!would[field].as_array().unwrap().is_empty(), "{would}");
+        new[field] = would[field].clone();
+    }
     let other = taps.tap("POST /api/artifacts", "/api/artifacts", &new);
     let path = switch::at(&other, "/look");
     taps.tap("POST /api/artifacts/:id/look", &path, &json!({}));
@@ -2885,7 +2930,8 @@ fn archiving(shown: &Value) -> Value {
 #[test]
 fn an_interrupt_is_for_the_screen_it_was_made_on() {
     const WORKS: &str = "call get_brief {}\ncall take_messages {}\nremember the bells\n\
-        say I am in the middle of it.\nhang\n== run 2\nrecall\nhang\n";
+        say I am in the middle of it.\nhang\n== run 2\nrecall\ncall get_brief {}\n\
+        call take_messages {}\nsay I go on with it.\nhang\n== run 3\nrecall\nhang\n";
     let place = Place::new();
     for role in ["implement", "lead", "thread"] {
         place.script(role, WORKS);
@@ -2909,20 +2955,23 @@ fn an_interrupt_is_for_the_screen_it_was_made_on() {
     let thread = format!("/api/threads/{}", text(&thread["id"]));
 
     let began = Instant::now();
-    let works = |log: &dyn Fn() -> String| {
-        while !log().contains("in the middle of it") {
-            assert!(began.elapsed().as_secs() < 60, "{}", log());
-            sleep(Duration::from_millis(40));
+    let all_say = |words: &str| {
+        let says = |log: &dyn Fn() -> String| {
+            while !log().contains(words) {
+                assert!(began.elapsed().as_secs() < 60, "{}", log());
+                sleep(Duration::from_millis(40));
+            }
+        };
+        says(&|| orchard.log_text(phase(&orchard.task(&task), BUILD)));
+        for path in [&lead, &thread] {
+            says(&|| orchard.get(&format!("{path}/log")).to_string());
         }
     };
-    works(&|| orchard.log_text(phase(&orchard.task(&task), BUILD)));
-    for path in [&lead, &thread] {
-        works(&|| orchard.get(&format!("{path}/log")).to_string());
-    }
+    all_say("in the middle of it");
     let mut to_lead = write(1, &json!(1));
     to_lead["about"] = json!({ "kind": "task", "taskId": task, "says": "Task: Quiet hours" });
     let there = write(1, &orchard.get(&thread)["newest"]);
-    let (notes, note) = note(&orchard.task(&task), BUILD, "Leave the alarm alone.");
+    let (notes, first) = note(&orchard.task(&task), BUILD, "Leave the alarm alone.");
     let mut taps = Taps {
         orchard: &orchard,
         left: taps::table(),
@@ -2930,7 +2979,7 @@ fn an_interrupt_is_for_the_screen_it_was_made_on() {
     };
     let count = |what: &str| place.number(&format!("SELECT count(*) FROM {what}"));
     for (at, (route, path, mut body)) in (1..).zip([
-        ("POST /api/phases/:id/notes", notes, note),
+        ("POST /api/phases/:id/notes", notes, first),
         (
             "POST /api/projects/:id/lead/messages",
             format!("{lead}/messages"),
@@ -2957,8 +3006,48 @@ fn an_interrupt_is_for_the_screen_it_was_made_on() {
         orchard.tap(&path, &body);
         assert_eq!(count("interrupts"), Some(at), "{route}");
     }
+
+    // The same agents again, with words that wait in line by then.
+    all_say("I go on with it");
+    let (notes, body) = note(&orchard.task(&task), BUILD, "Quieter.");
+    let noted = orchard.tap(&notes, &body);
+    let waits = phase(&noted, BUILD)["waiting"].as_array().unwrap();
+    let noted = waits.iter().find(|one| one["text"] == "Quieter.").unwrap();
+    let to_lead = json!({ "text": "Quieter.", "accountId": STAND_IN, "generation": 2, "working": true,
+        "newest": orchard.get(&format!("{lead}/messages")).as_array().unwrap().last().unwrap()["n"] });
+    let told = orchard.tap(&format!("{lead}/messages"), &to_lead);
+    let told = told.as_array().unwrap().last().unwrap()["n"].to_string();
+    let there = json!({ "text": "Quieter.", "accountId": STAND_IN, "generation": 2, "working": true,
+        "newest": orchard.get(&thread)["newest"] });
+    let written = orchard.tap(&format!("{thread}/messages"), &there)["newest"].to_string();
+    let with = |message: &Value| json!({ "message": message, "was": "Quieter.", "generation": 2 });
+    let mut with_note = with(&noted["id"]);
+    with_note["publication"] = 1.into();
+    for (at, (route, path, body)) in (4..).zip([
+        (
+            "POST /api/phases/:id/notes/interrupt",
+            format!("{notes}/interrupt"),
+            with_note,
+        ),
+        (
+            "POST /api/projects/:id/lead/messages/interrupt",
+            format!("{lead}/messages/interrupt"),
+            with(&told.into()),
+        ),
+        (
+            "POST /api/threads/:id/messages/interrupt",
+            format!("{thread}/messages/interrupt"),
+            with(&written.into()),
+        ),
+    ]) {
+        taps.compare(route, &path, &body);
+        assert_eq!(count("interrupts"), Some(at - 1), "{route}");
+        orchard.tap(&path, &body);
+        assert_eq!(count("interrupts"), Some(at), "{route}");
+    }
     let mut left = taps.left.iter();
-    let missed = left.find(|tap| tap.own.contains(&"interrupt".to_owned()));
+    let missed = left
+        .find(|tap| tap.own.contains(&"interrupt".to_owned()) || tap.route.ends_with("/interrupt"));
     assert!(missed.is_none(), "{:?}", missed.map(|tap| &tap.route));
 }
 
@@ -3337,7 +3426,14 @@ finish
     tap_a_lost_run(&mut taps.left);
     archive_it_all(&mut taps, &place);
 
-    let left: Vec<_> = taps.left.iter().map(|tap| &tap.route).collect();
+    // Those are in `an_interrupt_is_for_the_screen_it_was_made_on`.
+    let others = |tap: &&taps::Tap| !tap.route.ends_with("/interrupt");
+    let left: Vec<_> = taps
+        .left
+        .iter()
+        .filter(others)
+        .map(|tap| &tap.route)
+        .collect();
     assert!(left.is_empty(), "nobody tapped {left:?}");
 }
 
