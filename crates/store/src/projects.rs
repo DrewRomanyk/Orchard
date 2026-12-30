@@ -8,6 +8,7 @@ use sqlx::{Result, Row as _, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store, Worker,
+    artifact_links::{self, Clock, Over},
     beforehand::{Because, end_because, held_by_budget},
     board::tick,
     checks::{ProjectCheck, expect_checks, keep_accepted},
@@ -115,6 +116,17 @@ pub(crate) async fn starts_from(
     Ok(base.map(|base| mark_of_start(&base, upstream.as_ref())))
 }
 
+/// What the page showed of the work that goes on once an account is allowed.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Allows<'a> {
+    /// What [`Store::starts_when_allowed`] gave, each phase with its [`crate::ToStart::approval`].
+    pub starts: &'a [(String, i64)],
+    /// What [`Store::continues_when_allowed`] gave, each phase with its [`crate::ToContinue::generation`].
+    pub goes_on: &'a [(String, i64)],
+    /// It said that agents there go on by themselves from then on, once their news has come.
+    pub later: bool,
+}
+
 impl Store {
     /// Make an account known. What the owner decided about a known one stays.
     pub async fn save_account(
@@ -147,20 +159,20 @@ impl Store {
         budget: Budget,
         was: Budget,
     ) -> Result<Tapped<()>> {
-        self.decide_budget(tap, account, budget, was, &[]).await
+        self.decide_budget(tap, account, budget, was, None).await
     }
 
-    /// The owner allows an account without a limit. `starts` is what [`Store::starts_when_allowed`]
-    /// gave, each phase with its [`crate::ToStart::approval`]. If anything else would start by now,
-    /// nothing changes, and the owner looks again.
+    /// The owner allows an account without a limit and names what goes on then. If that is anything else
+    /// by now, nothing changes, and the owner looks again.
     pub async fn allow(
         &self,
         tap: Tap<'_>,
         account: &str,
         was: Budget,
-        starts: &[(String, i64)],
+        allows: Allows<'_>,
+        now: Clock<'_>,
     ) -> Result<Tapped<()>> {
-        self.decide_budget(tap, account, Budget::NoLimit, was, starts)
+        self.decide_budget(tap, account, Budget::NoLimit, was, Some((allows, now)))
             .await
     }
 
@@ -170,15 +182,18 @@ impl Store {
         account: &str,
         budget: Budget,
         was: Budget,
-        starts: &[(String, i64)],
+        said: Option<(Allows<'_>, Clock<'_>)>,
     ) -> Result<Tapped<()>> {
+        let allows = said.map(|(allows, _)| allows).unwrap_or_default();
         let may_start = matches!(budget, Budget::NoLimit | Budget::Left);
         let (budget, was) = (name_of(&BUDGETS, budget), name_of(&BUDGETS, was));
-        let shown: BTreeSet<_> = starts.iter().map(|(id, n)| (&**id, *n)).collect();
+        let shown: BTreeSet<_> = allows.starts.iter().map(|(id, n)| (&**id, *n)).collect();
+        let named: BTreeSet<_> = allows.goes_on.iter().map(|(id, n)| (&**id, *n)).collect();
         // Without any it says what it always said, so that it can come again after an update.
-        let what = match shown.is_empty() {
-            true => json(&("budget", account, budget, was)),
-            false => json(&("budget", account, budget, was, &shown)),
+        let what = match (shown.is_empty(), allows.later) {
+            (_, true) => json(&("budget", account, budget, was, &shown, &named)),
+            (true, false) => json(&("budget", account, budget, was)),
+            (false, false) => json(&("budget", account, budget, was, &shown)),
         };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
@@ -196,10 +211,24 @@ impl Store {
             Some(_) => {}
         }
         if may_start {
+            if let Some((_, now)) = said {
+                // Its wait can be over although no look of the Host has ended it yet.
+                let here = Over::CameOn(account);
+                artifact_links::end_over(&mut tx, tap.space, here, now()).await?;
+            }
             let now = held_by_budget(&mut tx, tap.space, account).await?;
             let now: BTreeSet<_> = now.iter().map(|one| (&*one.phase, one.approval)).collect();
-            if now != shown {
+            let goes_on = artifact_links::held_by_budget(&mut tx, tap.space, account).await?;
+            let next = goes_on.iter().flatten();
+            let next = next.map(|one| (&*one.phase, one.generation));
+            if now != shown || next.collect::<BTreeSet<_>>() != named {
                 return Ok(Refusal::Outdated.into());
+            }
+            if goes_on.is_some() {
+                if said.is_some() && !allows.later {
+                    return Ok(Refusal::Outdated.into());
+                }
+                artifact_links::others_ask(&mut tx, tap.space, account, &named).await?;
             }
         }
         sqlx::query("UPDATE accounts SET budget=? WHERE space=? AND id=?")

@@ -116,7 +116,7 @@ const WAYS: &[(&str, Way)] = &[
     ("store/leads::start_or_not", LEAD),
     ("store/interrupts::give", Tap),
     ("store/interrupts::begin", INTERRUPT),
-    ("store/artifact_links::continues_when_allowed", Helps),
+    ("store/artifact_links::held_by_budget", Helps),
     ("store/artifact_links::continues_when_it_goes_on", Helps),
     ("store/artifact_links::take_news", Helps),
     ("store/beforehand::add", Helps),
@@ -283,7 +283,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"Done"}}'
         world.start();
         // Everything that the owner can allow for an account is allowed.
         for (account, _) in ACCOUNTS {
-            let budget = json!({ "budget": "no_limit", "was": "not_set" });
+            let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
             let path = format!("/api/accounts/{account}/budget");
             world.host().tap(&path, &budget);
         }

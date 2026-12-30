@@ -420,6 +420,8 @@ sent! {
         /// Without an approval, because the news came that its agent waited for, and work may start by
         /// itself on this account.
         goes_on: Vec<GoesOnThen>,
+        /// Whether an agent there whose news comes only after that tap goes on by itself too.
+        later: bool,
     }
 
     /// What archiving the project would be about now. All of it goes back with the tap.
@@ -500,6 +502,8 @@ sent! {
         title: String,
         phase_id: Id,
         name: String,
+        /// The run whose agent goes on. A newer one of the same phase is another agent.
+        generation: i64,
         account_id: Id,
         ;
         /// True for one that ended at a limit. The others waited for news of something outside.
@@ -4323,5 +4327,9 @@ received! {
         was: Budget,
         /// `Allowing.starts` on screen. Absent, nothing may start with it.
         starts: Option<Vec<SeenStart>>,
+        /// `Allowing.goesOn` on screen. Absent, nothing may go on with it.
+        goes_on: Option<Vec<SeenWorker>>,
+        /// `Allowing.later` on screen. Refused if it is true by now and was not there.
+        later: Option<bool>,
     }
 }
