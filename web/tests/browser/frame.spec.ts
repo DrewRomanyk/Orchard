@@ -1,6 +1,6 @@
 // Guards nothing
 import type { Page } from "@playwright/test";
-import { audit, expect, needsYou, newThings, projectChoice, sidebar, standing, tapRow, test, type Orchard } from "./orchard.ts";
+import { audit, expect, needsYou, newThings, projectChoice, SEND, sidebar, standing, tapRow, test, type Orchard } from "./orchard.ts";
 
 const phone = () => test.info().project.name === "phone";
 const title = (page: Page) => page.getByRole("heading", { level: 1 });
@@ -425,7 +425,7 @@ test.describe("while one answer is still missing", () => {
     orchard.mock.up = true;
     await expect(message(page)).toHaveCount(0, { timeout: 8000 });
     await field(page).fill("Is it there again?");
-    await expect(page.getByRole("button", { name: "Send", exact: true })).toHaveAttribute("aria-disabled", "false");
+    await expect(page.getByRole("button", { name: SEND })).toHaveAttribute("aria-disabled", "false");
   });
 
   test("a slow start is not taken for an Orchard that is gone", async ({ page, orchard }) => {
@@ -446,7 +446,7 @@ test.describe("while one answer is still missing", () => {
     await page.waitForTimeout(1500);
     answer();
     await field(page).fill("Is all of it here?");
-    await expect(page.getByRole("button", { name: "Send", exact: true })).toHaveAttribute("aria-disabled", "false");
+    await expect(page.getByRole("button", { name: SEND })).toHaveAttribute("aria-disabled", "false");
     expect(await page.evaluate(() => document.documentElement.dataset.saidGone)).toBeUndefined();
   });
 });
