@@ -1849,7 +1849,7 @@ async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result
         since: 0,
         then: BTreeSet::new(),
         looked_at: vec![],
-        read: vec![],
+        rests_on: String::new(),
     };
     let let_act = store.let_rules_act(tap(), at, &[since]).await?;
     assert_eq!(let_act, Tapped::Refused(Refusal::Dropped));
