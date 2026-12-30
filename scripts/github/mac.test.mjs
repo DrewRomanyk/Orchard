@@ -69,6 +69,7 @@ test("a test that GitHub's Mac cannot try is named with the pass, so that somebo
   assert.match(asked.at(-1), /Not tried there: 2 of them"/);
   // Whatever else could not be tried is no pass, and neither is one of these for another reason, or a step that is none of Rust.
   for (const [spoil, name] of [
+    [its => stepOf(its, "rust:2/3").share.untried.push("claude_commands a_guard"), "claude_commands a_guard"],
     [its => stepOf(its, "rust:2/3").share.untried.push("process a_guard"), "process a_guard"], [its => its[1].leftOut.push(lineOf("process a_guard")), `${RUST}, a_guard`],
     [its => its[1].leftOut.push(lineOf(one, "Not tried: there is no network")), `${RUST}, ${one.split(" ")[1]}`], [its => its.at(-1).leftOut.push(`Script: what a Mac does otherwise. ${WITHOUT}`), "Script: what a Mac does otherwise"],
     [its => its.find(one => one.part === "small").steps[0].said += "\nskipped 'NOT TRIED: there is no tmux'", "Repository"],

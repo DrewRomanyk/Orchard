@@ -698,6 +698,15 @@ test("the queue accepts only a whole group with every guard reported and twenty 
   const less = all();
   stepOf(less, "rust:2/3", RUST).share.untried.push("sandbox a_run_stays_inside");
   assert.deepEqual(decide(less).guarded, ["data", "rights"]);
+  for (const missing of ["claude_commands a_guard", "long_answers a_long_brief", "conversations reads"]) {
+    const skipped = all();
+    stepOf(skipped, "rust:2/3", RUST).share.untried.push(missing);
+    assert.equal(decide(skipped).state, "error");
+    assert(decide(skipped).title.includes(missing));
+  }
+  const absent = red(one);
+  absent[0].leftOut.push("Rust: the tests. Not tried: Claude Code is not installed.");
+  assert.equal(decide(absent).state, "failure");
   const maybe = decide(red(one));
   assert.deepEqual([maybe.state, maybe.failures], ["success", [one]]);
   for (const how of [{ commit: OLD }, { is: "real" }, { tries: { of: 20, passed: 19 } }, { tries: { of: 6, passed: 6 } }, { tries: { of: 20, passed: 20, isFileWrong: true } }]) {

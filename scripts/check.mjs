@@ -963,7 +963,7 @@ async function tryOne(test, one, limit) {
   if (stopped) return;
   const passed = passedAgain(one, test, report);
   // Whoever did not run, or ran beside something that failed, did not pass.
-  const isGood = code === 0 && !isLate && passed === times;
+  const isGood = code === 0 && !isLate && passed === times && !(flags.row && /Not tried: /i.test(said));
   test.tries = { of: times, passed: isGood ? times : Math.min(passed, times - 1),
     ...(!isGood && { why: isLate ? `It did not end within ${Math.floor(limit)} s` : passed === times ? `It ended with ${code}` : undefined }) };
   test.load.again = Math.round(Math.max(highest, loadavg()[0]));
