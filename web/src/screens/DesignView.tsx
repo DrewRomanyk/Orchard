@@ -169,13 +169,7 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
           <button type="button" className="link" onClick={() => read(latest.number)}>Read {named(latest.number)}</button>
         </p>
       )}
-      {draft && over && (
-        <div className="note">
-          <p>You approved design {named(design.publication!.revision)} since, so this edit of the brief cannot be saved any more. Its text is here to copy.</p>
-          <textarea aria-label="Your edit that was not saved" className="design-text" rows={12} readOnly value={draft.text} />
-          <Button variant="outline" onClick={() => setDraft(undefined)}>Throw my edit away</Button>
-        </div>
-      )}
+      {draft && over && <Unsaved text={draft.text} design={named(design.publication!.revision)} drop={() => { setDraft(undefined); leadTo(part); }} />}
       {draft && !over && (
         <p className="note">
           You have an edit of {named(draft.after)} that is not saved. <button type="button" className="link" onClick={write}>Go on with my edit</button>
@@ -242,6 +236,18 @@ function FromAgent({ phase, view, asks }: { phase: Phase; view: TaskView; asks: 
       {asks && result && phase.status === "done" && <More title="Ask for changes">{() => <Reopen phase={phase} task={view.task} resultId={result.id} />}</More>}
       <Details phase={phase} view={view} />
     </>
+  );
+}
+
+/** The only copy of an edit that came too late, so it goes with a second tap. */
+function Unsaved({ text, design, drop }: { text: string; design: string; drop: () => void }) {
+  const [leaving, setLeaving] = useState(false);
+  return (
+    <div className="note grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
+      <p>You approved design {design} since, so this edit of the brief cannot be saved any more. Its text is here to copy.</p>
+      <textarea aria-label="Your edit that was not saved" className="design-text" rows={12} readOnly value={text} />
+      <Button variant="outline" onClick={() => (leaving ? drop() : setLeaving(true))}>{leaving ? "Yes, throw my edit away" : "Throw my edit away"}</Button>
+    </div>
   );
 }
 

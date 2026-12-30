@@ -52,8 +52,8 @@ test("what a review found in a design stands beside the yes to it, and a version
   await expect(found.getByRole("heading", { name: "Review of the design" })).toBeFocused();
   await expect(found).toContainText("Nobody says who signs in.");
   await expect(found).toContainText("The first page is missing.");
-  await expect(found).toContainText("It approves nothing.");
-  await expect(page.getByText("Nobody reviewed")).toHaveCount(0);
+  await expect(found).toContainText("Codex reviewed v1, ");
+  await expect(page.getByText(/Nobody (has )?reviewed/)).toHaveCount(0);
   await audit(page);
 
   // Its agent writes another one, which nobody looked at.
@@ -65,8 +65,8 @@ test("what a review found in a design stands beside the yes to it, and a version
   orchard.mock.changed([task.id]);
   await page.reload();
   await expect(approve(page, "v2")).toBeVisible();
-  await expect(asked(page)).toContainText("Nobody reviewed v2.");
-  await expect(text).toContainText("Nobody reviewed v2. The review of v1:");
+  await expect(asked(page)).toContainText("Nobody has reviewed v2 yet.");
+  await expect(text).toContainText("Nobody has reviewed v2 yet. The review of v1:");
   await expect(found).toContainText("v2 came after it.");
 });
 
@@ -98,6 +98,13 @@ test("the address of a brief leaves the design as it is", async ({ page, orchard
   await expect(part(page, "Brief")).toContainText("Someone new gets there alone.");
   await expect(part(page, "Design")).toContainText("One page.");
   await expect(part(page, "Design")).not.toContainText("Someone new gets there alone.");
+  // The exact text is of the same part, by the menu and by an address without a number.
+  await page.getByRole("button", { name: "More about this task" }).click();
+  await tapRow(page.getByRole("menuitem", { name: "Show the exact text of the brief" }));
+  await expect(page).toHaveURL(/show=brief&rev=1&read=exact/);
+  await page.goto(`${orchard.url}#/tasks/t-guide?show=brief&read=exact`);
+  await expect(part(page, "Brief").locator("pre")).toHaveText(BRIEF);
+  await expect(part(page, "Design").locator("pre")).toHaveCount(0);
   // And the other way round.
   await page.goto(`${orchard.url}#/tasks/t-guide?show=design&rev=2`);
   await expect(part(page, "Design")).toContainText("Three pages.");
@@ -129,6 +136,9 @@ test("an edit of a brief is still there to copy after its design was approved in
   await expect(part(page, "Brief")).toContainText("You approved design v1 since, so this edit of the brief cannot be saved any more.");
   await audit(page);
   await part(page, "Brief").getByRole("button", { name: "Throw my edit away" }).click();
+  await expect(mine, "it is the only copy").toBeVisible();
+  await part(page, "Brief").getByRole("button", { name: "Yes, throw my edit away" }).click();
+  await expect(page.locator("#brief")).toBeFocused();
   await expect(mine).toHaveCount(0);
   await expect(part(page, "Brief")).toContainText("Someone new gets there alone.");
 });

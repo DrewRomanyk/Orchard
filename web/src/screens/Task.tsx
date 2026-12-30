@@ -134,7 +134,8 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   const { designing } = task;
   /** The text that the timeline leads to: the one that is to be read next. */
   const newestText: TextAt = isText(at) ? at : designing && !designing.design && !designing.accepted ? "brief" : "design";
-  const reading = wanted ?? newestText;
+  /** The one that the address is about, also where the bar belongs to the other. */
+  const reading = came ?? wanted ?? newestText;
   const view: TaskView = {
     task, project, projectUnread, accounts,
     design: ({ at: part, rev, read } = {}) => {
@@ -198,7 +199,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
               <AsksThere task={task} free={!bar && !asks && !isText(at)} artifacts={artifacts} />
               <Asked view={view} at={at} phase={phase} named={question} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />
               {!task.review && textsOf(task).map((one) => {
-                const isShown = rev === undefined ? one === leads || one === at : one === textWith(task, rev).at;
+                const isShown = rev === undefined ? one === reading : one === textWith(task, rev).at;
                 return (
                   <Part key={one} id={one} title={textAt(task, one).word === "design" ? "Design" : "Brief"} folds={{ open: texts.open.includes(one), set: (open) => unfold(one, open) }} says={saysOf(task, one)}>
                     <DesignView view={view} at={one} revision={isShown ? rev : undefined} exact={isShown && exact} bar={at === one} />
