@@ -53,11 +53,13 @@ export interface Ways {
  * away and come back with its words, and another run can have begun meanwhile. Nobody knows it for words from elsewhere.
  */
 const seen = new Map<string, string | undefined>();
-/** For words that go from one field to another. Beside others that stand there, nobody knows it unless it is the same for both, and never beside those of another window. */
-export function seenWith(from: string, to: string, beside: "nothing" | "own" | "others"): void {
-  if (seen.has(from) && (beside === "nothing" || beside === "own" && seen.has(to) && seen.get(to) === seen.get(from))) seen.set(to, seen.get(from));
+/** For words that go from one field to another. Beside others that stand there, nobody knows it unless it is the same for both. */
+export function seenWith(from: string, to: string, alone: boolean): void {
+  if (seen.has(from) && (alone || seen.has(to) && seen.get(to) === seen.get(from))) seen.set(to, seen.get(from));
   else seen.delete(to);
 }
+/** For words of another window that come into a field. */
+export const seenElsewhere = (key: string): void => { seen.delete(key); };
 
 /** `key` is that of the words, `run` names the one that is at work, if any is. `text` is what the owner wrote, and `empty` says that there is nothing to send. */
 export function useWays(key: string, tap: RefObject<HTMLButtonElement | null>, account: Account | undefined, run: string | undefined, text: string, empty = text.trim() === ""): Ways {

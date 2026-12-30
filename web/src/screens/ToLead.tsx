@@ -5,7 +5,7 @@ import type { Agent, BeginWithLead, Begun, LeadMessage, Project, WriteToLead } f
 import { Button } from "../components/button.tsx";
 import { beside, DRAFT_GONE, DraftChip, Composer, giveBack, hasLines, madeFor, type Begins, Field as Words, isWhatWasSent, Known, Note, notesOf, putAway, ROUND, SEND, sentAt, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
 import { isWaiting } from "../talk/steps.ts";
-import { seenWith } from "../talk/Ways.tsx";
+import { seenElsewhere, seenWith } from "../talk/Ways.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
@@ -73,17 +73,27 @@ export function useChosenLead(key: string): { accountId: string | undefined; new
 
 /** Adds the owner's words for one thing to those for another, with what they chose there. Nothing that stands there is lost. */
 export function moveWords(host: ReturnType<typeof useHost>, from: string, to: string): void {
-  const words = host.draft<string>(from) ?? "", there = host.keptDraft<string>(to) ?? "";
-  if (words.trim()) seenWith(from, to, !there.trim() ? "nothing" : there === host.draft<string>(to) ? "own" : "others");
+  const words = host.draft<string>(from) ?? "";
+  if (words.trim()) seenWith(from, to, !standsAt(host, to).trim());
   addWords(host, to, words);
-  const start = host.keptDraft<Start>(startOf(to)) ?? host.draft<Start>(startOf(from));
-  if (start) host.setDraft(startOf(to), start);
+  const start = host.draft<Start>(startOf(from));
+  if (start && !host.keptDraft<Start>(startOf(to))) host.setDraft(startOf(to), start);
   for (const one of [from, startOf(from)]) host.setDraft(one, undefined);
 }
-/** Another window can have written there since this page was loaded. */
 export function addWords(host: ReturnType<typeof useHost>, to: string, words: string): void {
-  const there = host.keptDraft<string>(to) ?? "";
-  if (words.trim()) host.setDraft(to, hasLines(there, words) ? there : beside(there, words));
+  if (!words.trim()) return;
+  const there = standsAt(host, to);
+  if (there.trim() && there !== host.draft<string>(to)) seenElsewhere(to);
+  host.setDraft(to, hasLines(there, words) ? there : beside(there, words));
+}
+/**
+ * What is written there, also by another window since this page was loaded. Words that somebody sends right now are not left
+ * to send: if they do not arrive, `giveBack` puts them back beside what stands there then.
+ */
+function standsAt(host: ReturnType<typeof useHost>, key: string): string {
+  const there = host.keptDraft<string>(key) ?? "";
+  const goes = host.keptDraft<{ told: { text?: string } }>(`${key} sent`)?.told ?? host.keptDraft<Tapped>(tappedOf(key))?.body;
+  return goes?.text?.trim() === there.trim() ? "" : there;
 }
 
 /**
