@@ -851,8 +851,9 @@ pub(crate) async fn is_moved(tx: &mut SqliteConnection, space: &str, flag: &str)
 
 /// How the change of a task got into its repository.
 pub(crate) enum Merged {
-    /// As this commit.
-    As(String),
+    /// As this commit, with this result. **Ask whether the task still has it,** because steps that only read can
+    /// come back after the merge, and the work can go on after those.
+    As(String, String),
     /// On a way that Orchard did not see, so nobody can ask a place about its commit. This is its result.
     Elsewhere(String),
 }
@@ -864,8 +865,8 @@ pub(crate) async fn merged(
     space: &str,
     task: &str,
 ) -> Result<Option<Merged>> {
-    let commit: Option<String> = sqlx::query_scalar(
-        "SELECT merged_as FROM sendings s WHERE space=? AND task=? AND merged_as IS NOT NULL
+    let sent: Option<(String, String)> = sqlx::query_as(
+        "SELECT merged_as, result FROM sendings s WHERE space=? AND task=? AND merged_as IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM results r WHERE r.space=s.space AND r.id=s.result
             AND (r.decision IS NOT 'accepted' OR r.superseded=1))
         ORDER BY merge DESC, rowid DESC LIMIT 1",
@@ -874,8 +875,8 @@ pub(crate) async fn merged(
     .bind(task)
     .fetch_optional(&mut *tx)
     .await?;
-    if let Some(commit) = commit {
-        return Ok(Some(Merged::As(commit)));
+    if let Some((commit, result)) = sent {
+        return Ok(Some(Merged::As(commit, result)));
     }
     let board = Board::read(tx, space).await?;
     let Some(known) = board.find(task) else {
@@ -898,7 +899,7 @@ async fn live(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<(Live, Optio
         false => (Live::OwnerSays(change.clone()), Some(change)),
     };
     let merged = match merged(tx, &space, &task).await? {
-        Some(Merged::As(commit)) => commit,
+        Some(Merged::As(commit, _)) => commit,
         Some(Merged::Elsewhere(result)) => return Ok(by_owner(result)),
         None => return Ok((Live::NotMerged, None)),
     };

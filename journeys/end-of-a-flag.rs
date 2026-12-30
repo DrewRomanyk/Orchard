@@ -29,7 +29,7 @@ use orchard_store::{
     About, ActionEnd, ActionState, ActionWords, Allowed, Approve, AtPlace, ByRule, DeleteNow,
     EndLooked, EndTap, EndView, FlagMove, FlagOver, Kept, Looked, MayMove, NewDelete, NewLink,
     NewPhase, NewTask, NotNow, OfKind, ReadsIn, Refusal, Seen, SeenArchiving, SendingState, Stood,
-    Store, Tap, Tapped, ToActFor, Way,
+    Store, Tap, Tapped, ToActFor, Undoes, Way,
 };
 use outside::link;
 use sqlx::Result;
@@ -227,6 +227,8 @@ impl Shop {
                 now: self.now,
             })
             .collect();
+        let view = store.task("home", &self.task).await?.unwrap();
+        let left_out = view.left_out.map(|left_out| left_out.id);
         let shown = Approve {
             revision,
             newest: revision,
@@ -235,7 +237,7 @@ impl Shop {
             closes: &[],
             stops: &[],
             outdates: &[],
-            left_out: None,
+            left_out: left_out.as_deref(),
             starts: None,
             optional: &[],
             rollouts: &rights,
@@ -263,7 +265,9 @@ impl Shop {
     /// This result is merged as a new commit.
     async fn sent(&self, result: &str) -> Result<String> {
         let commit = self.records(result).await?;
-        self.desk.merged(&self.task, true).await?;
+        (self.desk.store)
+            .report(repository(&self.task, result, true))
+            .await?;
         Ok(commit)
     }
 
@@ -638,6 +642,49 @@ impl Shop {
         let sent = self.opened(&result).await?;
         self.owner_says_merged(true).await?;
         Ok(sent)
+    }
+
+    /// The owner goes on without the last steps, which only read. Gives the result of the whole task.
+    async fn leaves_out_the_rest(&self) -> Result<String> {
+        let store = &self.desk.store;
+        let rest = store.task("home", &self.task).await?.unwrap().rest;
+        let rest = rest.expect("the rest only reads");
+        done(store.leave_out(tap(), &self.task, &rest).await?);
+        Ok(rest.result)
+    }
+
+    /// The flag is out of the code, merged and live, and the owner went on without the last steps. Gives the
+    /// result.
+    async fn is_taken_out_without_the_rest(&mut self) -> Result<String> {
+        let only_read = "UPDATE phases SET read_only=1 WHERE task=? AND position>1";
+        let only_read = sqlx::query(only_read).bind(&self.task);
+        assert_eq!(only_read.execute(&self.desk.raw).await?.rows_affected(), 2);
+        self.later(14 * DAY).await?;
+        done(self.tapped("menu", "take out").await?);
+        self.names = vec![];
+        let built = self.desk.accept(&self.task, 0).await?;
+        assert_eq!(self.leaves_out_the_rest().await?, built);
+        let commit = self.sent(&built).await?;
+        self.runs("production", &commit, Contains::Yes).await?;
+        self.ticks().await?;
+        Ok(built)
+    }
+
+    async fn is_ready_without_the_rest(&mut self) -> Result<String> {
+        let built = self.is_taken_out_without_the_rest().await?;
+        assert_eq!(self.says("menu").await?, Next::Asks(Ask::Delete));
+        Ok(built)
+    }
+
+    /// The owner opens the work with this result again.
+    async fn opens_again(&self, result: &str, publication: i64) -> Result<()> {
+        let undoes = Undoes {
+            publication,
+            ..Undoes::default()
+        };
+        let store = &self.desk.store;
+        done(store.reopen(tap(), result, undoes, "One is left").await?);
+        Ok(())
     }
 
     async fn owner_says_merged(&self, is_merged: bool) -> Result<()> {
@@ -1848,6 +1895,109 @@ async fn a_second_change_has_to_run_everywhere_as_well() -> Result<()> {
     shop.runs("production", &two, Contains::Yes).await?;
     assert_eq!(shop.says("menu").await?, there);
     assert_eq!(other_says(&mut shop).await?, Next::Asks(Ask::Delete));
+    Ok(())
+}
+
+/// The owner went on without the last steps, and a new approval brings them back after the merge. A look in
+/// between must not make the task forget which result was merged. An earlier Orchard could store it so.
+#[tokio::test]
+async fn steps_that_come_back_after_the_merge_hold_it() -> Result<()> {
+    for between in ["nothing", "a look", "a result that was forgotten"] {
+        let mut shop = Shop::everyone_has(MENU).await?;
+        let built = shop.is_ready_without_the_rest().await?;
+        let shown = shop.view("menu").await?.shown;
+        let begun = shop.begins("menu").await?;
+        shop.ended(&begun.action, ActionState::DidNot).await?;
+
+        let leaves = Next::Stands(Why::Leaves);
+        shop.approve(1, 1, &[], DAYS).await?;
+        assert_eq!(shop.view("menu").await?.next, Some(leaves), "at once");
+        refused(&shop.taps(tap(), ("menu", &shown), "delete").await?, "old");
+        assert!(!shop.may_delete(&begun).await?);
+        // Without them it is the same change again.
+        shop.leaves_out_the_rest().await?;
+        assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
+        shop.approve(1, 2, &[], DAYS).await?;
+        if between != "nothing" {
+            assert_eq!(shop.says("menu").await?, leaves);
+        }
+        if between == "a result that was forgotten" {
+            let forgets = sqlx::query("UPDATE flag_ends SET result=NULL");
+            forgets.execute(&shop.desk.raw).await?;
+        }
+
+        // The first change missed something. The place still says yes to it, and that is true.
+        shop.opens_again(&built, 3).await?;
+        assert_eq!(shop.view("menu").await?.next, Some(leaves), "{between}");
+        assert_eq!(shop.says("menu").await?, leaves, "{between}");
+        refused(&shop.tapped("menu", "delete").await?, "it is open again");
+        assert_eq!(shop.tries().await?, 1);
+
+        let newer = shop.desk.accept_for(&shop.task, 0, 3).await?;
+        shop.leaves_out_the_rest().await?;
+        let says = shop.says("menu").await?;
+        assert_eq!(says, leaves, "{between}: nobody merged it");
+        let newer = shop.sent(&newer).await?;
+        let unknown = Next::Stands(Why::CannotTellLive(0));
+        assert_eq!(shop.says("menu").await?, unknown);
+        shop.runs("production", &newer, Contains::Yes).await?;
+        assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
+    }
+    Ok(())
+}
+
+/// Another task has the same flag, and its owner could delete it.
+#[tokio::test]
+async fn steps_that_come_back_hold_the_flag_for_another_task_as_well() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    shop.is_ready("menu").await?;
+    let first = shop.another_task().await?;
+    shop.merges().await?;
+    shop.everyone_has_it_already().await?;
+    let built = shop.is_taken_out_without_the_rest().await?;
+    let other_says = async |shop: &mut Shop| {
+        let this = shop.turns_to(first.clone());
+        let says = shop.view("menu").await?.next.unwrap();
+        shop.turns_to(this);
+        Ok::<_, sqlx::Error>(says)
+    };
+    assert_eq!(other_says(&mut shop).await?, Next::Asks(Ask::Delete));
+    let waits = Next::Stands(Why::OtherTask(0));
+    shop.approve(1, 1, &[], DAYS).await?;
+    assert_eq!(other_says(&mut shop).await?, waits, "they are back");
+    assert_eq!(shop.says("menu").await?, Next::Stands(Why::Leaves));
+    shop.opens_again(&built, 2).await?;
+    assert_eq!(other_says(&mut shop).await?, waits, "it is open again");
+    Ok(())
+}
+
+/// The steps that came back are done and bring a result of their own. The owner says that it is merged, and
+/// the commit of the first one says nothing about it.
+#[tokio::test]
+async fn the_result_of_steps_that_came_back_has_to_be_merged_and_live_too() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    let built = shop.is_ready_without_the_rest().await?;
+    shop.approve(1, 1, &[], DAYS).await?;
+    shop.desk.accept_for(&shop.task, 1, 2).await?;
+    let newer = shop.desk.accept_for(&shop.task, 2, 2).await?;
+    assert_ne!(newer, built);
+    let leaves = Next::Stands(Why::Leaves);
+    assert_eq!(shop.says("menu").await?, leaves);
+    shop.owner_says_merged(true).await?;
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::IsLive));
+    refused(&shop.tapped("menu", "delete").await?, "nobody said it");
+    done(shop.tapped("menu", "is live").await?);
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
+    shop.owner_says_merged(false).await?;
+    assert_eq!(shop.says("menu").await?, leaves);
+    shop.owner_says_merged(true).await?;
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::IsLive));
+    // Its source knows the commit of this result now, so that one counts.
+    let commit = shop.records(&newer).await?;
+    let unknown = Next::Stands(Why::CannotTellLive(0));
+    assert_eq!(shop.says("menu").await?, unknown);
+    shop.runs("production", &commit, Contains::Yes).await?;
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
     Ok(())
 }
 

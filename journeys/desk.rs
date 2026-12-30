@@ -277,8 +277,19 @@ impl Desk {
     }
 
     pub async fn start(&self, task: &str, position: usize) -> Result<Tapped<Handed>> {
+        self.start_for(task, position, 1).await
+    }
+
+    /// The same for a later approval.
+    pub async fn start_for(
+        &self,
+        task: &str,
+        position: usize,
+        publication: i64,
+    ) -> Result<Tapped<Handed>> {
         let phases = self.phases(task).await?;
         let order = Order {
+            publication,
             pause: self.sees(task).await?,
             plan: self.plan(task).await?.version,
             ..order()
@@ -348,10 +359,26 @@ impl Desk {
         self.finish(&handed).await
     }
 
+    /// The same for a later approval.
+    pub async fn accept_for(
+        &self,
+        task: &str,
+        position: usize,
+        publication: i64,
+    ) -> Result<String> {
+        let handed = done(self.start_for(task, position, publication).await?);
+        self.finish_for(&handed, publication).await
+    }
+
     pub async fn finish(&self, handed: &Handed) -> Result<String> {
+        self.finish_for(handed, 1).await
+    }
+
+    async fn finish_for(&self, handed: &Handed, publication: i64) -> Result<String> {
         self.store.lease(&handed.worker, order().policy).await?;
         let result = self.propose(handed).await?;
-        done(self.decide(&self.store, tap(), &result).await?);
+        let decided = self.decide_for(&self.store, tap(), &result, publication);
+        done(decided.await?);
         Ok(result)
     }
 
@@ -374,10 +401,20 @@ impl Desk {
     }
 
     pub async fn decide(&self, store: &Store, tap: Tap<'_>, result: &str) -> Result<Tapped<()>> {
+        self.decide_for(store, tap, result, 1).await
+    }
+
+    async fn decide_for(
+        &self,
+        store: &Store,
+        tap: Tap<'_>,
+        result: &str,
+        publication: i64,
+    ) -> Result<Tapped<()>> {
         let decide = Decide {
             result,
             commit: "base",
-            publication: 1,
+            publication,
             checks: &[],
             verdict: Verdict::Accept {
                 despite_checks: false,

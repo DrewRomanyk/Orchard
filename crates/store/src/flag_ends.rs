@@ -412,7 +412,7 @@ struct Out {
     noes: i64,
     /// What the owner and the looks said until now is about this one.
     is_same: bool,
-    /// The work of the task is open again or has another result, which is not merged. So somebody missed
+    /// The task has no accepted result now, or another one that is not merged. So somebody may have missed
     /// something, and nobody knows whether the code still asks for the flag.
     goes_on: bool,
 }
@@ -436,8 +436,15 @@ impl Out {
         let work = known.task(&words);
         // Beginning it took every accepted result back, so what is merged now is this change. Git can show
         // that before its source says as which commit.
-        let (commit, result) = match merged(tx, space, task).await? {
-            Some(Merged::As(commit)) => (Some(commit), work.result.map(str::to_owned)),
+        let merged = match (merged(tx, space, task).await?, work.result) {
+            // Steps that came back brought another result, and somebody said that this one is merged too.
+            (Some(Merged::As(_, sent)), Some(now)) if now != sent && work.is_merged(now) => {
+                Some(Merged::Elsewhere(now.to_owned()))
+            }
+            (merged, _) => merged,
+        };
+        let (commit, result) = match merged {
+            Some(Merged::As(commit, sent)) => (Some(commit), Some(sent)),
             Some(Merged::Elsewhere(result)) if before.result.as_ref() != Some(&result) => {
                 (Some(String::new()), Some(result))
             }
@@ -461,7 +468,8 @@ impl Out {
         .await?;
         Ok(Self {
             is_same: is_same_commit && before.result == result && before.noes == noes,
-            goes_on: commit.is_some() && work.result != result.as_deref(),
+            goes_on: commit.is_some()
+                && work.result.is_none_or(|now| result.as_deref() != Some(now)),
             commit,
             result,
             noes,

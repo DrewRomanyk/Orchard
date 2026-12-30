@@ -857,6 +857,13 @@ fn a_flag_that_everyone_has_goes_out_of_the_code_and_the_owner_deletes_it() {
     let (status, says) = host.refused(&format!("/api/artifacts/{artifact}/act"), &act);
     assert!((400..500).contains(&status), "{status} {says}");
 
+    // The page can say that it runs a moment before Orchard writes that down, and only then a place can take
+    // something back.
+    let end = Instant::now() + Duration::from_secs(60);
+    while shop.place.rows("SELECT ran FROM flag_ends WHERE ran<>'[]'") == [""; 0] {
+        assert!(Instant::now() < end, "nobody wrote down that it ran");
+        sleep(Duration::from_millis(50));
+    }
     // The shop takes its release back while the page is open. Nobody told Orchard.
     shop.runs(&[]);
     let (path, body) = end_tap(&asks, "delete");
