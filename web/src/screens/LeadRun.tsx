@@ -1,7 +1,9 @@
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { Account, Lead, Paused, Project } from "../api/types.ts";
+import { useAgentSays } from "../talk/Agent.tsx";
 import { CLEANS_UP, type Answers, type Payer } from "../talk/Composer.tsx";
+import { nextAs } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
 import { accountsChanged, terms } from "./facts.ts";
 
@@ -23,7 +25,7 @@ export function Starts({ account }: { account: Account }) {
 }
 
 /** What sending to the Lead rests on, wherever that is. */
-export const toLead = (paused: Paused | undefined, lead: Lead, account: Account | undefined): { paused: Paused | undefined; off: string | undefined; payer: Payer } => ({
+export const useToLead = (paused: Paused | undefined, lead: Lead, account: Account | undefined): { paused: Paused | undefined; off: string | undefined; payer: Payer } => ({
   paused, off: lead.isEnding ? CLEANS_UP : undefined,
   payer: {
     account,
@@ -31,6 +33,7 @@ export const toLead = (paused: Paused | undefined, lead: Lead, account: Account 
     // What a start costs is nothing to a message that starts none. Another account is another reader.
     changed: ({ accounts: [was] }, { accounts: [now] }, starts) => (!was || !now || !starts && was.id === now.id ? undefined : leadChanged(was, now)),
     of: ({ accounts: [was] }) => was,
-    asks: lead.asks,
+    // As the line below the words says it.
+    says: useAgentSays(account, { of: nextAs(lead.asks), listed: true }).says,
   },
 });

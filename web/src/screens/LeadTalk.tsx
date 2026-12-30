@@ -19,7 +19,7 @@ import { Settings } from "./Lead.tsx";
 import { MayGo, NotListed } from "./AgentLine.tsx";
 import { sentAsks } from "./Asks.tsx";
 import { notReady } from "./facts.ts";
-import { toLead, Starts, theLead } from "./LeadRun.tsx";
+import { useToLead, Starts, theLead } from "./LeadRun.tsx";
 import { isListed } from "./picking.ts";
 import { hasLimits } from "./whatIsLeft.ts";
 import { useAccounts } from "./Limit.tsx";
@@ -78,6 +78,7 @@ function Reply({ project, lead, talk, about }: { project: Project; lead: Lead; t
   const written = useWritten(`lead ${project.id}`);
   const change = useChange(undefined, true);
   const account = useAccounts().value?.find((one) => one.id === lead.accountId);
+  const rests = useToLead(project.paused, lead, account);
   const task = useRead(about && paths.read.task(about.taskId));
   const says = about && task.value && aboutSays(task.value, about);
   // Else a message would go without it, and nobody had said so.
@@ -99,7 +100,7 @@ function Reply({ project, lead, talk, about }: { project: Project; lead: Lead; t
   return (
     <>
       {gone && <p className="note">What you opened this from is not there any more, so the Lead gets only your words.</p>}
-      <Composer to={theLead(project.id, lead)} talk={talk} written={written} id={TO_LEAD} label="Write to the Lead" placeholder="Ask the Lead…" change={change} {...toLead(project.paused, lead, account)}
+      <Composer to={theLead(project.id, lead)} talk={talk} written={written} id={TO_LEAD} label="Write to the Lead" placeholder="Ask the Lead…" change={change} {...rests}
         about={isAbout} done={sent} back={(was) => swap(at, was)} tools={<LeadTool project={project} lead={lead} />} />
     </>
   );

@@ -117,6 +117,17 @@ export function followPresses(host: Pick<Host, "subscribe">): void {
 /** When the last button went without a tap of the owner. Another one can come in its place. */
 let went = -Infinity;
 
+/** Whether the tap that is handled lets go of what was sent. */
+let letsGo = false;
+/**
+ * Call it before a tap of the owner lets go of what was sent. Another field can come with that at once, with another reader and
+ * other words, so its buttons are new although the tap was the owner's own.
+ */
+export const comesNew = () => {
+  letsGo = true;
+  setTimeout(() => (letsGo = false));
+};
+
 /** For whatever holds buttons and goes as one, such as the bar at the bottom. Call it while the page draws that. */
 export const goes = () => { if (!owns) went = performance.now(); };
 
@@ -177,7 +188,7 @@ export function useMoved(button: RefObject<HTMLElement | null>, who?: string): M
   }, [who, button]);
   useLayoutEffect(() => {
     if (button.current) looks.set(button.current, { look: look.current, rest: rest.current });
-    if (!owns && button.current && (performance.now() - went < SETTLES || button.current.closest("[data-slot=decide], [data-slot=words]"))) rests(button.current, rest.current, true);
+    if (button.current && (letsGo || !owns && (performance.now() - went < SETTLES || button.current.closest("[data-slot=decide], [data-slot=words]")))) rests(button.current, rest.current, true);
     return goes;
   }, [button]);
   useEffect(() => {

@@ -5,7 +5,7 @@ import { cn } from "cn";
 import { buttonVariants } from "../components/button.tsx";
 import { Square } from "../components/icons.tsx";
 import { Decide } from "../frame/Bar.tsx";
-import { Agent } from "../talk/Agent.tsx";
+import { Agent, useAgentSays } from "../talk/Agent.tsx";
 import { Field, ROUND, SEND } from "../talk/Composer.tsx";
 import { useWays } from "../talk/Ways.tsx";
 import { Inert } from "../text/Text.tsx";
@@ -70,14 +70,16 @@ function Tell({ phase, task, account }: { phase: Phase; task: Task; account: Acc
   const tap = useRef<HTMLButtonElement>(null);
   const id = `tell-${phase.id}`;
   const text = words.text.trim();
+  const agent = { of: phase.run ?? {} };
+  const { says } = useAgentSays(account, agent);
   const { off, ways, interrupts } = useWays(noteKey(phase), account, true, `${phase.id} ${phase.run?.generation}`, text !== "");
   return (
     <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-1">
       <OldWords words={words} set={set} />
       <Field id={id} label="Tell the worker something" placeholder="Tell the worker something" busy={change.busy} tap={tap} written={{ text: words.text, told: undefined, set: (text = "") => set({ text }) }} ways={!again && ways}
-        tools={account && <span title={OTHER} className="min-w-0 px-2"><Agent account={account} of={phase.run ?? {}} /><span className="sr-only">. {OTHER}</span></span>}>
+        tools={account && <span title={OTHER} className="min-w-0 px-2"><Agent account={account} {...agent} /><span className="sr-only">. {OTHER}</span></span>}>
         <Stop phase={phase} task={task} />
-        <Act look="go" className={ROUND} button={tap} who={whoGets(account && terms(account))} change={change} shown={shown} hush={!words.old} onAct={(was) => send(was, { focus: [id, "talk"], interrupts })}
+        <Act look="go" className={ROUND} button={tap} who={whoGets(account && terms(account), says)} change={change} shown={shown} hush={!words.old} onAct={(was) => send(was, { focus: [id, "talk"], interrupts })}
           off={text ? (again ? undefined : off) : words.old ? "Use what you wrote again, or throw it away." : "Write your message first."}>{SEND}</Act>
       </Field>
     </div>

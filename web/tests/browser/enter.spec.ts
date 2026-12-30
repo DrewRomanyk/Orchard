@@ -1,7 +1,7 @@
 // Guards tap, rights: Enter sends nothing until the owner could read who gets it
 import type { Page } from "@playwright/test";
 import type { Mock } from "../../mock/server.ts";
-import { addProject, expect, NOTHING_SENT, pickInitiative, rested, takes, test, turning } from "./orchard.ts";
+import { addProject, expect, NOTHING_SENT, pickInitiative, picker, rested, takeRow, takes, test, turning } from "./orchard.ts";
 
 // Enter sends like a tap: only what the owner can have read, and to whom they can have read. Where a finger types it begins a new line.
 test.beforeEach(() => test.skip(test.info().project.name === "phone", "A finger types a new line."));
@@ -96,8 +96,8 @@ const sendAtOnce = (page: Page, says: string, { words, button: by }: { words?: s
         const button = [...field.closest("[data-slot=words]")!.querySelectorAll("button")].find((one) => /^(Send|Create and send|Try anyway)$/.test(one.textContent!))!;
         document.body.dataset.pressed = `Send off: ${button.getAttribute("aria-disabled")}`;
         if (by === "tap") {
-          button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-          button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+          // All that belongs to one tap, or the page holds it back because a finger seems to be down still.
+          for (const kind of ["pointerdown", "pointerup", "click"]) button.dispatchEvent(new PointerEvent(kind, { bubbles: true, cancelable: true, pointerId: 1, detail: kind === "click" ? 1 : 0 }));
         } else if (by) {
           // What the browser makes of a key on a button.
           button.focus();
@@ -276,9 +276,25 @@ for (const [what, button] of [["a tap", "tap"], ["Enter on the button", "Enter"]
     await heldBack(page, orchard.sent, NOTHING_SENT);
   });
 
+test("the same tap sends once the owner could read what changed", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("projects/prj-pack/new");
+  await wish(page).fill("Ring by day");
+  await rested(send(page));
+  // Something that the owner does not have to read first.
+  await sendAtOnce(page, "", { button: "tap" });
+  mock.changed([], ["prj-pack"]);
+  await page.evaluate(() => document.body.append(document.createElement("i")));
+  await expect.poll(() => orchard.sent().map(({ path, body }) => [path, body.text])).toEqual([[PACK, "Ring by day"]]);
+});
+
 const INITIATIVE = "Nothing is lost when a worker stops";
 const renamed = (mock: Mock) => { mock.world.initiatives.find(({ name }) => name === INITIATIVE)!.name = "Ring twice"; mock.changed([], ["prj-orchard"]); };
 const newOpus = (mock: Mock) => { mock.offers.set("acc-claude", [{ name: "opus", title: "Opus", standsFor: "claude-opus-10" }]); mock.changed(); };
+
+/** What the tool takes if nobody asks it for a model. */
+const usual = (mock: Mock, standsFor: string) => { mock.offers.set("acc-claude", [{ name: "opus", title: "Opus", standsFor, isDefault: true }]); mock.changed(); };
+const answers = (mock: Mock, name: string) => { (mock.phase("t-pays-review")[0].run!.models ??= []).push({ name, answered: true }); };
 
 /** Everything else that decides who gets the words, what they read or what that costs, and what the page says about it. */
 const NEWS: Record<string, { at: string; before?: (mock: Mock) => void; ready?: (page: Page) => Promise<void>; says: string; comes: (mock: Mock) => void; already?: true }> = {
@@ -286,6 +302,34 @@ const NEWS: Record<string, { at: string; before?: (mock: Mock) => void; ready?: 
   "the project without a Lead was paused": {
     at: "projects/prj-pack/new", before: withoutLead, ready: (page) => takes(page, /^Codex/),
     says: "The project is paused.", comes: (mock) => { mock.pause("prj-pack"); mock.changed([], ["prj-pack"]); },
+  },
+  // The project keeps the same short name, and the tool means another model by it.
+  "the model of the Lead became another one": {
+    at: "projects/prj-pack/new", before: (mock) => Object.assign(mock.project("prj-pack").lead!, { accountId: "acc-claude", asks: { model: "opus" } }),
+    ready: (page) => expect(page.locator("[data-slot=words]")).toContainText("Opus 9"), says: "Opus 10", comes: newOpus,
+  },
+  "the model that the tool of the Lead takes by itself became another one": {
+    at: "projects/prj-pack/new", before: (mock) => { const lead = mock.project("prj-pack").lead!; lead.accountId = "acc-claude"; delete lead.asks; usual(mock, "claude-opus-9"); },
+    ready: (page) => expect(page.locator("[data-slot=words]")).toContainText("now Opus 9"), says: "now Opus 10", comes: (mock) => usual(mock, "claude-opus-10"),
+  },
+  "the model of a first Lead became another one": {
+    at: "projects/prj-pack/new", before: (mock) => { withoutLead(mock); mock.offers.set("acc-claude", [{ name: "opus", title: "Opus" }]); },
+    ready: async (page) => {
+      const open = await picker(page);
+      await takeRow(open.locator("[data-row]").filter({ hasText: "Opus" }).last());
+      await expect(page.locator("[data-slot=words]")).toContainText("Opus");
+    }, says: "Opus 10", comes: newOpus,
+  },
+  "another model began to answer for a worker": {
+    at: "tasks/t-pays?panel=talk.t-pays.t-pays-review", before: (mock) => answers(mock, "claude-opus-8"),
+    ready: (page) => expect(page.locator("[data-slot=words]")).toContainText("Opus 8"), says: "Haiku 9", comes: (mock) => { answers(mock, "claude-haiku-9"); mock.changed(["t-pays"]); },
+  },
+  "the owner started fresh elsewhere": {
+    at: "projects/prj-orchard?panel=lead.prj-orchard", before: (mock) => { const lead = mock.project("prj-orchard").lead!; lead.status = "idle"; Object.assign(lead.run!, { ending: "finished", endedAt: new Date().toISOString() }); },
+    says: "The new Lead does not remember what stands above.", comes: (mock) => {
+      (mock.world.leadTalk.get("prj-orchard")!.at(-1)!.marks ??= []).push({ n: 1000, what: "refreshed", at: new Date().toISOString() });
+      mock.changed([], ["prj-orchard"]);
+    },
   },
   // Until then the words only waited for it. Now they start one.
   "the agent of a thread ended": {
@@ -362,14 +406,15 @@ test("Enter right after Back brought another project without a Lead sends nothin
   await heldBack(page, orchard.sent);
 });
 
-for (const [what, now] of [["words", "Ring\n\nby day"], ["another goal", "by day"]] as const) test(`Enter right after “Change it” brought ${what} of another window sends nothing, and typing makes nobody wait`, async ({ page, orchard }) => {
+for (const [what, now] of [["words", "Ring\n\nby day"], ["words and the first Lead", "Ring\n\nby day"], ["another goal", "by day"]] as const) test(`Enter right after “Change it” brought ${what} of another window sends nothing, and typing makes nobody wait`, async ({ page, orchard }) => {
   // For a new task only the words go out. The goal of an initiative is the same words once more.
-  const at = `projects/prj-pack/${what === "words" ? "new" : "new-initiative"}`, posts = /\/lead\/messages$|\/beginnings$/;
-  if (what === "words") withoutLead(orchard.mock);
+  const goal = what === "another goal", { mock } = orchard, lead = mock.project("prj-pack").lead!;
+  const at = `projects/prj-pack/${goal ? "new-initiative" : "new"}`, posts = /\/lead\/messages$|\/beginnings$/;
+  if (!goal) withoutLead(mock);
   await orchard.open(at);
   const field = page.locator("[data-slot=words] textarea");
   await field.fill("by day");
-  if (what === "words") await takes(page, /^Codex/);
+  if (!goal) await takes(page, /^Codex/);
   const other = await page.context().newPage();
   await other.goto(`${orchard.url}#/${at}`);
   const theirs = other.locator("[data-slot=words] textarea");
@@ -378,7 +423,7 @@ for (const [what, now] of [["words", "Ring\n\nby day"], ["another goal", "by day
   await send(page).click();
   const change = page.getByRole("button", { name: "Change it" });
   await expect(change).toBeVisible();
-  if (what === "words") await theirs.fill("Ring");
+  if (!goal) await theirs.fill("Ring");
   else {
     await other.getByText("More, if you like").click();
     await other.getByLabel("Reached when").fill("Nobody hears a bell.");
@@ -386,12 +431,19 @@ for (const [what, now] of [["words", "Ring\n\nby day"], ["another goal", "by day
   await other.close();
   const tried = orchard.sent().length;
   await page.unroute(posts);
+  if (what === "words and the first Lead") {
+    const news = page.waitForResponse(/\/api\/projects$/);
+    mock.project("prj-pack").lead = lead;
+    mock.changed([], ["prj-pack"]);
+    await (await news).finished();
+  }
   await rested(send(page));
   // The owner's own key brings them, and the next one follows at once.
   await page.evaluate(() => {
     [...document.querySelectorAll("button")].find((one) => one.textContent === "Change it")!.click();
-    const field = document.querySelector<HTMLTextAreaElement>("[data-slot=words] textarea")!;
     const press = () => {
+      // Another one can have come in its place.
+      const field = document.querySelector<HTMLTextAreaElement>("[data-slot=words] textarea")!;
       if (field.disabled) return void requestAnimationFrame(press);
       document.body.dataset.pressed = `Send off: ${[...document.querySelectorAll("button")].find((one) => one.textContent === "Send")!.getAttribute("aria-disabled")}`;
       field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));

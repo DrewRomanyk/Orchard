@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, 
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import type { Read } from "../api/host.ts";
 import { NEW_INITIATIVE } from "../api/kept.ts";
-import type { About, Account, Asks, NewAim, Paused, Run, WriteInThread, WriteToLead } from "../api/types.ts";
+import type { About, Account, NewAim, Paused, Run, WriteInThread, WriteToLead } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { ArrowUp, Close, Square } from "../components/icons.tsx";
 import { Textarea } from "../components/textarea.tsx";
@@ -139,8 +139,8 @@ export interface Payer {
   of: (was: Payer["facts"]) => Terms | undefined;
   /** Why it cannot be this one now. */
   off?: string | undefined;
-  /** With which model and effort it starts, if that is kept elsewhere and a tap here does not send it. */
-  asks?: Asks | undefined;
+  /** With which model and effort it starts, as the page says it, if that is kept elsewhere and a tap here does not send it. */
+  says?: string;
   /** What to send besides, of what the owner read. */
   more?: (was: Payer["facts"]) => Pick<WriteInThread, "asks">;
 }
@@ -150,6 +150,9 @@ export const markBelow = (talk: Line[]): number | undefined => {
   const last = talk.at(-1);
   return last && "marks" in last ? last.marks.at(-1)?.n : undefined;
 };
+
+/** Up to where the Lead that gets the words remembers. Unlike `markBelow` it stays when somebody writes something below that line. */
+const lastMark = (talk: Line[]): number | undefined => talk.flatMap((one) => ("marks" in one ? one.marks : [])).at(-1)?.n;
 
 /** Which run a decision is about. */
 export const ranAs = (run: Run | undefined) =>
@@ -394,7 +397,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
     : (account && notReady(account)) ?? payer.off ?? not));
   // Also while nothing is written, when nobody has to read a change: words can come and go out in one moment. A pause and the
   // end of a run ask nobody to confirm them, but the owner has to be able to see that this starts an agent, and where.
-  const who = whoGets(payer.of(payer.facts), payer.asks, payer.more?.(payer.facts), about && !about.gone && about.says, thread?.newest, initiative?.name, starts, isGoingOn(run), paused?.number);
+  const who = whoGets(payer.of(payer.facts), payer.says, payer.more?.(payer.facts), lastMark(talk), about && !about.gone && about.says, thread?.newest, initiative?.name, starts, isGoingOn(run), paused?.number);
   // An empty field shows no words that would go out, so the button says it.
   const says = idle ? undefined : starts && account?.limit ? "Try anyway" : text || draft ? undefined : "Send it now";
   return (
