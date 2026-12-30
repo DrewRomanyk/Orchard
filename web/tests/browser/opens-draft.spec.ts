@@ -247,15 +247,14 @@ test("Only accept takes back permission for a draft before it leaves", async ({ 
 test("removing a project rule never ticks the draft choice on an open approval", async ({ page, orchard }) => {
   places(orchard);
   const path = "/api/tasks/t-guide/may-draft";
-  let afterYes = true;
   await page.route(`**${path}`, async (route) => {
     const response = await route.fetch();
-    await route.fulfill({ response, json: { ...await response.json(), afterYes } });
+    await route.fulfill({ response, json: { ...await response.json(), afterYes: true } });
   });
   await orchard.open("tasks/t-guide?show=design");
   await expect(tick(page)).toBeVisible();
   await expect(tick(page)).not.toBeChecked();
-  afterYes = false;
+  await page.unroute(`**${path}`);
   await reads(page, path, () => orchard.mock.dropStreams());
   await expect(tick(page)).not.toBeChecked();
   await approves(page);
