@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { test as base, expect, type Locator, type Page, type Request, type Route } from "@playwright/test";
+import { test as base, expect, type Locator, type Page, type Request, type Route, type TestInfo } from "@playwright/test";
 import { Mock } from "../../mock/server.ts";
 import { serve } from "../../mock/serve.ts";
 
@@ -87,23 +87,116 @@ export async function slowly(page: Page): Promise<void> {
   });
 }
 
+const sample = () => new Promise<void>((done) => setTimeout(done, 500));
+
+/** Ask Chrome separately, because even counting elements stopped answering in #358. */
+async function chromeTime(page: Page): Promise<string> {
+  const session = await page.context().browser()!.newBrowserCDPSession();
+  try {
+    const read = async () => (await session.send("SystemInfo.getProcessInfo")).processInfo;
+    const before = await read(), start = performance.now();
+    await sample();
+    const after = await read();
+    const used = after.flatMap(({ id, type, cpuTime }) => {
+      const was = before.find((p) => p.id === id);
+      return was ? [`${type} ${Math.round(1000 * (cpuTime - was.cpuTime))}`] : [];
+    });
+    return `CPU ms over ${Math.round(performance.now() - start)} ms: ${used.join(", ")}`;
+  } finally {
+    await session.detach();
+  }
+}
+
+/** Only positions in the built page. The profile can also hold addresses and words from outside. */
+async function busyScript(page: Page): Promise<string> {
+  const session = await page.context().newCDPSession(page);
+  try {
+    await session.send("Profiler.enable");
+    await session.send("Profiler.start");
+    await sample();
+    const { profile: { nodes, samples } } = await session.send("Profiler.stop");
+    const hot = nodes.filter(({ hitCount, callFrame }) => hitCount && /\/assets\/index-[\w-]+\.js$/.test(callFrame.url))
+      .sort((a, b) => b.hitCount! - a.hitCount!).slice(0, 3);
+    const places = hot.map(({ hitCount, callFrame: { lineNumber, columnNumber } }) => `${hitCount} at ${lineNumber + 1}:${columnNumber + 1}`);
+    return `${samples?.length} samples, busiest in the build: ${places.join(", ") || "none"}`;
+  } finally {
+    await session.detach();
+  }
+}
+
+/** The test can end in cleanup, so write what we know even if none of these calls ever returns. */
+function slowInput(page: Page, at: string, { file, line, project, repeatEachIndex }: TestInfo): void {
+  const where = `${basename(file)}:${line} [${project.name}] repeat ${repeatEachIndex}`;
+  console.warn(`${where} still waiting after 5 s at ${at}`);
+  const late = new Promise<string>((done) => setTimeout(() => done("no reply"), 1500));
+  const ask = (answer: Promise<string>) => Promise.race([answer.catch(() => "failed"), late]);
+  void Promise.all([
+    ask(page.evaluate(() => {
+      const el = document.activeElement;
+      const focus = el instanceof HTMLIFrameElement ? "frame" : el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement ? "field" : "elsewhere";
+      return `${document.visibilityState}, focus: ${focus}, frames: ${document.querySelectorAll("iframe").length}`;
+    })),
+    ask(page.evaluate(() => new Promise<string>((done) => requestAnimationFrame(() => done("drawn"))))),
+    ask(chromeTime(page)),
+    ask(busyScript(page)),
+  ]).then(([state, frame, chrome, script]) => console.warn(`${where} page: ${state}, frame: ${frame}, Chrome: ${chrome}, JS: ${script}`));
+}
+
+/** The log is public. Name only the operation, never the key or the text. */
+function watchKey<Owner, Args extends unknown[]>(name: string, send: (this: Owner, ...args: Args) => Promise<void>, page: (owner: Owner) => Page) {
+  return async function (this: Owner, ...args: Args) {
+    const info = test.info();
+    const watch = setTimeout(() => slowInput(page(this), name, info), 5000);
+    try {
+      await send.apply(this, args);
+    } finally {
+      clearTimeout(watch);
+    }
+  };
+}
+
+const watched = new WeakSet<Page>();
+function watchKeyboard(page: Page) {
+  if (watched.has(page)) return;
+  watched.add(page);
+  const { keyboard } = page;
+  for (const kind of ["type", "press", "down", "up", "insertText"] as const)
+    keyboard[kind] = watchKey("keyboard." + kind, keyboard[kind], () => page);
+}
+
 /**
  * Playwright taps while a page still settles, faster than anybody can. Whoever reads that nothing
  * was sent taps again once the button stands still, and so does a click here. `page.mouse` does not.
  */
 export function tapsLikeAPerson(page: Page): void {
+  watchKeyboard(page);
+  page.context().on("page", watchKeyboard);
   const its = Object.getPrototypeOf(page.locator("html")) as Locator & { again?: true };
   if (its.again) return;
   its.again = true;
+  for (const kind of ["press", "pressSequentially"] as const)
+    its[kind] = watchKey("locator." + kind, its[kind], (locator: Locator) => locator.page());
   for (const kind of ["click", "dblclick"] as const) {
     const tap = its[kind];
     its[kind] = async function (this: Locator, options) {
       const told = () => this.page().getByText(/ had just (moved|changed).*, so nothing was sent\.$/).count();
-      const before = await told();
-      await tap.call(this, options);
-      while (await told() > before) {
-        await rested(this);
-        await tap.call(this.and(this.page().locator(":not([data-moved])")), options);
+      let at = "count before " + kind;
+      const info = test.info();
+      const watch = setTimeout(() => slowInput(this.page(), at, info), 5000);
+      try {
+        const before = await told();
+        at = kind;
+        await tap.call(this, options);
+        at = "count after " + kind;
+        while (await told() > before) {
+          at = "waiting for the button to stand still";
+          await rested(this);
+          at = "another " + kind;
+          await tap.call(this.and(this.page().locator(":not([data-moved])")), options);
+          at = "count after " + kind;
+        }
+      } finally {
+        clearTimeout(watch);
       }
     };
   }
