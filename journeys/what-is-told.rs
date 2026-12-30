@@ -3116,7 +3116,18 @@ fn a_steer_is_for_the_screen_it_was_made_on() {
         let before = written();
         taps.compare(route, &path, &body);
         assert_eq!(written(), before, "{route}");
-        // The first thing that it hears is what the right screen sends.
+        // Orchard notes at once that it told an agent. What the agent says of it can come much later.
+        let hears = || {
+            let run = match route {
+                "POST /api/phases/:id/notes" => {
+                    phase(&orchard.task(&three.task), BUILD)["run"].clone()
+                }
+                "POST /api/threads/:id/messages" => orchard.get(&three.thread)["run"].clone(),
+                _ => orchard.get("/api/projects")[0]["lead"]["run"].clone(),
+            };
+            run["hears"].clone()
+        };
+        assert_eq!(hears(), json!({}), "{route}");
         let logs = || {
             let part = orchard.log_text(phase(&orchard.task(&three.task), BUILD));
             let others = [&three.lead, &three.thread]
@@ -3132,6 +3143,7 @@ fn a_steer_is_for_the_screen_it_was_made_on() {
             sleep(Duration::from_millis(40));
         }
         assert_eq!(hear(logs()), already + 1, "{route}");
+        assert!(hears()["toldAt"].is_string(), "{route}: {}", hears());
     }
     let runs = place.number("SELECT count(*) FROM runs WHERE ending IS NOT NULL");
     assert_eq!(runs, Some(0), "nobody was stopped");
