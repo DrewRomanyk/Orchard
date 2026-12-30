@@ -191,7 +191,12 @@ impl LeavesOut {
 /// The versions of Codex in which a rule that allows a command does not let it out of a sandbox that hides
 /// files, which that of a run does. In a sandbox that hides nothing it does. The test
 /// `a_rule_of_the_owner_does_not_open_the_room` tries both with the installed one.
-pub(super) const RULES_STAY_INSIDE: &[&str] = &["0.179.0"];
+const RULES_STAY_INSIDE: &[&str] = &["0.179.0"];
+
+/// Only the very version that was tried counts.
+pub(super) fn rules_stay_inside(version: &str) -> bool {
+    RULES_STAY_INSIDE.contains(&version)
+}
 
 /// What Codex can find beside the settings that it names. `codex exec` can ignore it, and the app server
 /// cannot.
@@ -401,6 +406,11 @@ impl TalkReader {
                     let why = "Codex began no conversation";
                     return self.fails(Ending::unsure(Failure::Unknown, why));
                 }
+                let earlier = self.begins.earlier.as_deref();
+                if earlier.is_some_and(|earlier| !earlier.eq_ignore_ascii_case(thread)) {
+                    let why = "Codex went on with another conversation than this one";
+                    return self.fails(Ending::unsure(Failure::Unknown, why));
+                }
                 self.thread = thread.into();
                 self.reader.conversation = Some(thread.into());
                 let model = at(result, "/model");
@@ -409,7 +419,11 @@ impl TalkReader {
                 self.ask(SETTINGS_AGAIN, ASKS_SETTINGS, &about);
             }
             TURN => self.turn_began(at(result, "/turn/id")),
-            _ => {}
+            // Whoever waits for the right one could wait forever.
+            _ => {
+                let why = "Codex answered something that Orchard did not ask";
+                self.fails(Ending::unsure(Failure::Unknown, why));
+            }
         }
     }
 
@@ -449,6 +463,8 @@ impl TalkReader {
         }
         let turn = json!({ "threadId": self.thread, "input": input(&self.begins.task) });
         self.begins.task.clear();
+        // A model can be asked from here on, whether Codex still says so or not.
+        self.reader.may_have_asked = true;
         self.ask(TURN, "turn/start", &turn);
     }
 
@@ -642,9 +658,9 @@ impl Reader for TalkReader {
             (Stream::Out, Ok(said)) if said.is_object() => said,
             _ => return self.reader.line(stream, line),
         };
-        match (said["id"].as_i64(), said["method"].is_string()) {
-            (Some(id), false) => {
-                self.answered(id, &said);
+        match (&said["id"], said["method"].is_string()) {
+            (id, false) if !id.is_null() => {
+                self.answered(id.as_i64().unwrap_or_default(), &said);
                 Vec::new()
             }
             (_, true) if !said["id"].is_null() => {
@@ -898,14 +914,18 @@ mod tests {
 
     /// Up to the thread, and what it says then.
     fn with_a_thread(reader: &mut TalkReader, begins: &str) {
+        with_a_thread_until(reader, begins);
+        assert_eq!(methods(reader), ["config/read"]);
+        assert_eq!(reader.conversation().as_deref(), Some(THREAD_ID));
+    }
+
+    fn with_a_thread_until(reader: &mut TalkReader, begins: &str) {
         hears(reader, &json!({ "id": HELLO, "result": {} }));
         assert_eq!(methods(reader), ["initialized", "config/read"]);
         are(reader, SETTINGS, &json!({}));
         assert_eq!(methods(reader), [begins]);
         let thread = json!({ "thread": { "id": THREAD_ID }, "model": "m" });
         hears(reader, &json!({ "id": THREAD, "result": thread }));
-        assert_eq!(methods(reader), ["config/read"]);
-        assert_eq!(reader.conversation().as_deref(), Some(THREAD_ID));
     }
 
     /// Up to the moment in which the agent works.
@@ -931,6 +951,56 @@ mod tests {
         with_a_thread(&mut later, "thread/resume");
         are(&mut later, SETTINGS_AGAIN, &json!({}));
         assert_eq!(methods(&mut later), ["turn/start"]);
+    }
+
+    /// The words would go to another agent, and what is kept would name this one.
+    #[test]
+    fn a_conversation_that_is_not_the_one_asked_for_gets_no_word() {
+        let mut later = reader_of(true, Some("0199a1b2-0000-7000-8000-000000000002"));
+        with_a_thread_until(&mut later, "thread/resume");
+        assert_eq!(requests(&mut later), [] as [Value; 0]);
+        assert_eq!(later.conversation(), None);
+        assert!(later.has_said_all());
+    }
+
+    #[test]
+    fn an_answer_to_nothing_that_was_asked_ends_the_run() {
+        for id in [json!(0), json!(77), json!("1")] {
+            let mut reader = reader();
+            hears(&mut reader, &json!({ "id": id, "result": {} }));
+            assert!(reader.has_said_all(), "{id}");
+            assert!(reader.did_nothing());
+        }
+        // Its own word for what it was told last can come after the end.
+        let mut reader = at_work();
+        begins(&mut reader);
+        reader.steer(words("1"));
+        requests(&mut reader);
+        over(&mut reader);
+        hears(&mut reader, &json!({ "id": FIRST_WORDS, "result": {} }));
+        let exit = Exit {
+            code: Some(0),
+            signal: None,
+        };
+        assert_eq!(reader.end(exit), Ending::Finished);
+    }
+
+    /// Else another agent could begin with the same yes of the owner.
+    #[test]
+    fn a_model_can_have_been_asked_as_soon_as_the_turn_was() {
+        let mut reader = reader();
+        with_a_thread(&mut reader, "thread/start");
+        assert!(reader.did_nothing());
+        are(&mut reader, SETTINGS_AGAIN, &json!({}));
+        assert!(!reader.did_nothing());
+    }
+
+    #[test]
+    fn only_the_very_version_that_was_tried_counts() {
+        assert!(rules_stay_inside("0.179.0"));
+        for other in ["0.179.0-alpha.1", "10.179.0", "0.179.01", ""] {
+            assert!(!rules_stay_inside(other), "{other}");
+        }
     }
 
     fn begins(reader: &mut TalkReader) {

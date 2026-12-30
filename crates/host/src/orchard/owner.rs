@@ -2013,15 +2013,17 @@ impl OwnerDesk for Orchard {
         if interrupts && says.is_none() {
             return Err(interrupts::without_words());
         }
+        let steers = steers(write.steer, write.interrupt, write.working, says.is_some())?;
         // One that was made gets its answer, also if the project has no Lead since.
-        let interrupted = match interrupts && !self.store.was_made(tap).await? {
+        let is_new = !self.store.was_made(tap).await?;
+        let interrupted = match interrupts && is_new {
             true => Some(self.lead_phase(project).await?),
             false => None,
         };
         if let Some(phase) = &interrupted {
             self.can_interrupt(tap, phase).await?;
         }
-        let steered = match steers(write.steer, write.interrupt, write.working, says.is_some())? {
+        let steered = match steers && is_new {
             true => Some(self.lead_phase(project).await?),
             false => None,
         };

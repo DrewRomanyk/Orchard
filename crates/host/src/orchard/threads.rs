@@ -150,12 +150,12 @@ impl Orchard {
             fits("The message", text.trim(), LONGEST_MESSAGE)?;
         }
         let view = self.thread_view(thread).await?;
+        let has_words = write.text.is_some();
+        let steered = steers(write.steer, write.interrupt, write.working, has_words)?;
         if write.interrupt == Some(true) {
             return self.interrupt_there(owner, &view, write).await;
         }
         let tap = tap(owner, &write.request_id);
-        let has_words = write.text.is_some();
-        let steered = steers(write.steer, write.interrupt, write.working, has_words)?;
         if steered {
             self.can_steer(tap, &view.phase, write.generation).await?;
         }

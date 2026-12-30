@@ -163,8 +163,8 @@ impl Codex {
     /// app server began "vscode", whoever asked for it.
     fn began_in(&self, folder: &str) -> Result<Vec<String>> {
         let mut ours = Vec::new();
-        // The owner sees them among their own, and can put one into the archive. That is asked last, or one
-        // that moves there meanwhile is missed.
+        // The owner sees what an app server began among their own, and can put it into the archive. That is
+        // asked last, or one that moves there meanwhile is missed.
         for archived in [false, true] {
             let about = json!({ "cwd": folder, "modelProviders": [], "archived": archived, "limit": 1000,
                 "sourceKinds": ["exec", "vscode", "appServer"] });
@@ -180,7 +180,10 @@ impl Codex {
                     continue;
                 }
                 match (at(one, "/source"), at(one, "/originator")) {
-                    ("exec", _) | (_, talk::NAME) => {}
+                    (_, talk::NAME) => {}
+                    // Nothing says whose this is. The owner put it there, so it is theirs to keep.
+                    ("exec", _) if archived => continue,
+                    ("exec", _) => {}
                     (_, "") => {
                         return refused("Codex did not say who began a conversation there");
                     }
@@ -609,10 +612,7 @@ impl Adapter for Codex {
         }
         if rules.has_the_owners() {
             let version = probe::version(&self.program).unwrap_or_default();
-            if !talk::RULES_STAY_INSIDE
-                .iter()
-                .any(|one| version.contains(one))
-            {
+            if !talk::rules_stay_inside(&version) {
                 let why = "Nobody tried yet whether your rules for commands stay inside the sandbox of this version of Codex";
                 return Ok(Talks::No(why.into()));
             }

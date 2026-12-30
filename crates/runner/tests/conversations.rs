@@ -545,7 +545,13 @@ fn codex_removes_one_conversation_and_never_another() {
         let owners = list(&folder, OTHER, "vscode", Some("codex_vscode"));
         let found = listed(json!([elsewhere, owners, list(&folder, ONE, source, who)]));
         assert_eq!(forget(&found, &none, &first), (true, its.clone()));
-        assert_eq!(forget(&none, &found, &first), (true, its.clone()));
+        // Nobody can say who began one of `exec`, and whoever put it into the archive wants to keep it.
+        let from_there = if source == "exec" {
+            vec![]
+        } else {
+            its.clone()
+        };
+        assert_eq!(forget(&none, &found, &first), (true, from_there));
         // They went on with it in a copy, which has the name of the first client.
         let copy = read(OTHER.into());
         assert_eq!(forget(&found, &none, &copy), (true, vec![]));
