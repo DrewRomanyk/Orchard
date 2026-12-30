@@ -2135,7 +2135,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("SeenSave", json!({"phaseId": "p", "number": 3})),
         (
             "PauseProject",
-            json!({"requestId": "1", "newest": 0, "stops": [{"phaseId": "p", "generation": 3}]}),
+            json!({"requestId": "1", "newest": 0, "stops": [{"phaseId": "p", "generation": 3}],
+            "waits": [{"phaseId": "p", "generation": 3}]}),
         ),
         (
             "ArchiveProject",
@@ -2153,7 +2154,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "pause": 1, "starts": [{"phaseId": "p", "approval": 4}]}),
         ),
         ("SeenStart", json!({"phaseId": "p", "approval": 4})),
-        ("InPause", json!({"requestId": "1", "pause": 1, "pace": 2})),
+        (
+            "InPause",
+            json!({"requestId": "1", "pause": 1, "pace": 2, "waits": [{"phaseId": "p", "generation": 3}]}),
+        ),
         (
             "Start",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1, "generation": 0,
