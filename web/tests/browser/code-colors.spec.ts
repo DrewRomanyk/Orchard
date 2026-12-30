@@ -47,6 +47,35 @@ test("without its colors every line of a change is still there", async ({ page, 
   await expect(page.locator("[class*=text-code-]")).toHaveCount(0);
 });
 
+test("a page that is loaded again while a language still loads says nothing about it, and gets the colors then", async ({ page, orchard }) => {
+  let held = 0;
+  await page.route(/assets\/rust-/, (route) => held++ ? route.continue() : undefined);
+  changes(orchard.mock, "src/lib.rs", RUST);
+  await orchard.open("tasks/t-late?show=changes");
+  await expect.poll(() => held).toBe(1);
+  await page.reload();
+  await expect(kinds(page, "comment")).toHaveCount(1);
+});
+
+test("a language that does not load leaves plain text, and whatever is shown next asks for it again", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: 600, height: 800 });
+  let asked = 0;
+  await page.route(/assets\/rust-/, (route) => asked++ ? route.continue() : route.abort());
+  changes(orchard.mock, "src/late.rs", ["@@ -0,0 +1,12 @@", ...Array.from({ length: 12 }, (_, i) => `+line(${i});`)]);
+  orchard.mock.phase("t-late-build")[0].result!.findings = [{ weight: "matters", place: { file: "src/late.rs", line: 6 }, text: "It is late.", evidence: "Line 6." }];
+  await orchard.open("tasks/t-late");
+  const code = page.getByLabel("Code context"), numbers = code.locator(".text-code-value");
+  await code.scrollIntoViewIfNeeded();
+  await expect.poll(() => asked).toBe(1);
+  await expect(code).toContainText("line(5);");
+  await expect(numbers).toHaveCount(0);
+  await page.getByRole("region", { name: "Result of Build" }).getByRole("link", { name: /^Changes/ }).click();
+  await expect(page.locator("ins[class*=block] .text-code-value")).toHaveCount(12);
+  // What stayed plain has another chance too, once it is shown again.
+  await page.goBack();
+  await expect(numbers.first()).toBeVisible();
+});
+
 test("what never ends in reading code is stopped, and the next change has colors", async ({ page, orchard }) => {
   let first = true;
   await page.route(/code\.worker/, (route) => {
@@ -103,7 +132,7 @@ test("a task that a panel hides while its colors come has the right ones when it
     onmessage = ({ data: { lines } }) => {
       const parts = lines.map((line, i) => [1, 0, line.length - 1, 1 + i % 5]);
       postMessage({ parts: parts.slice(0, 3) });
-      const rest = () => postMessage({ parts: parts.slice(3), end: true });
+      const rest = () => postMessage({ parts: parts.slice(3), end: "whole" });
       if (asked++) rest(); else new BroadcastChannel("go on").onmessage = rest;
     };` }));
   changes(orchard.mock, "src/late.ts", ["@@ -0,0 +1,12 @@", ...Array.from({ length: 12 }, (_, i) => `+line(${i});`)]);

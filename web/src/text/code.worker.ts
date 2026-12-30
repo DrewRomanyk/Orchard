@@ -11,8 +11,6 @@ addEventListener("message", ({ data: { language, lines } }: MessageEvent<Asked>)
     answer({ parts: ready });
     ready = [];
   }
-  answer({ parts: ready, end: true });
-})());
-
-// A failure in there is an error of the worker, which the page hears.
-addEventListener("unhandledrejection", ({ reason }) => { throw reason; });
+  answer({ parts: ready, end: "whole" });
+  // A language also fails to load because the page goes. That is no error of the page, so nothing is thrown.
+})().catch(() => answer({ parts: [], end: "failed" })));

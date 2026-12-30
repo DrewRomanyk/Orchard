@@ -38,7 +38,10 @@ const ABOVE: Partial<Record<Language, (first: string) => string | undefined>> = 
   css: (first) => (/^\s+[\w-]+\s*:[^{]*$/.test(first) ? "a {" : undefined),
 };
 
-/** Beyond this a line is no code that somebody reads. */
+/**
+ * Beyond this a line is no code that somebody reads. The time for a line has no limit here: by itself Shiki leaves out the rest after half a
+ * second, which the first line can take on a slow computer. The page stops what takes far too long.
+ */
 const LONGEST_LINE = 2000;
 const AT_ONCE = 25;
 /** So many parts are drawn for each line, and what some lines leave is there for others. Each costs the page time, and a stranger can put one into every sign. */
@@ -55,7 +58,7 @@ export async function* partsOf(language: Language, lines: string[]): AsyncGenera
   if (!loaded.has(language)) loaded.set(language, load(language));
   const shiki = await loaded.get(language)!;
   const read = (code: string[], grammarState: State) => {
-    const tokens = codeToTokensBase(shiki, code.join("\n"), { lang: language, theme: "kinds", tokenizeMaxLineLength: LONGEST_LINE, ...(grammarState && { grammarState }) });
+    const tokens = codeToTokensBase(shiki, code.join("\n"), { lang: language, theme: "kinds", tokenizeMaxLineLength: LONGEST_LINE, tokenizeTimeLimit: 0, ...(grammarState && { grammarState }) });
     return { state: getLastGrammarStateFromMap(tokens), parts: tokens.map((line) => together([[1, 0], ...line.map(({ content, color }) => [content.length, Number(color?.slice(1)) || 0] as const)])) };
   };
   const above = (from: number) => {

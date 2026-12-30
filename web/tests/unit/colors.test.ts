@@ -79,6 +79,14 @@ test("however dense the code is, the page never gets more parts than it can draw
   assert.equal(one!.length, 201);
 });
 
+test("a slow computer gets the same colors", async (t) => {
+  const line = '+const n: number = 42; // "why"';
+  const usual = await words("typescript", [line]);
+  let now = 0;
+  t.mock.method(Date, "now", () => (now += 1000));
+  assert.deepEqual(await words("typescript", [line]), usual);
+});
+
 test("the ending of a name says the language, and any other stays plain", () => {
   assert.deepEqual(["a/b.rs", "x.d.ts", "Page.TSX", "s.mjs", "p.css", "package.json", "README.md"].map(languageOf), ["rust", "typescript", "tsx", "tsx", "css", "json", "markdown"]);
   assert.deepEqual(["Makefile", "a.py", "rs", "x.constructor", "x.__proto__", ""].map(languageOf), Array(6).fill(undefined));

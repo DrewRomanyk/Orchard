@@ -8,7 +8,7 @@ export type Parts = readonly number[];
 
 export type Language = "rust" | "typescript" | "tsx" | "css" | "json" | "markdown";
 export interface Asked { language: Language; lines: string[] }
-export interface Answer { parts: Parts[]; end?: true }
+export interface Answer { parts: Parts[]; end?: "whole" | "failed" }
 
 const ENDINGS: Record<string, Language> = {
   rs: "rust", ts: "typescript", mts: "typescript", cts: "typescript", css: "css", json: "json", md: "markdown",
@@ -44,7 +44,8 @@ function ask(asked: Asked, got: (answer: Answer) => void, wanted: () => boolean)
     worker.onmessage = ({ data }: MessageEvent<Answer>) => {
       got(data);
       // Nobody looks at it any more, and the rest of a long one would hold up the next.
-      if (data.end) end(false);
+      // What failed to load stays so in this worker, and another one can try again.
+      if (data.end) end(data.end === "failed");
       else if (!wanted()) end(true);
       else wait();
     };
@@ -75,7 +76,7 @@ export function useColors(path: string, text: string): { box: RefObject<HTMLDivE
       ask({ language, lines: text.split("\n") }, ({ parts: more, end }) => {
         if (gone) return;
         parts = [...parts, ...more];
-        if (end) whole.current = about;
+        if (end === "whole") whole.current = about;
         find({ about, parts });
       }, () => !gone);
     }, { rootMargin: "400px" });
