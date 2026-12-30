@@ -1707,23 +1707,24 @@ impl Orchard {
         };
         self.remember(worker, &seen).await?;
         let near = Arc::new(Mutex::new(None));
-        let found = near.clone();
-        self.until_gone(worker, still_running, move |known| {
+        let (found, unsure) = (near.clone(), Mutex::default());
+        let gone = self.until_gone(worker, still_running, move |known| {
             let record = RunFolder::open(&runs, &name)?.guard_record();
             let stopped = stop_guarded(&process, &record, known, GRACE)?;
             if !stopped.confirmed {
                 return Ok(stopped);
             }
-            let (stopped, near) = stop_hidden(&process, &traces)?;
+            let (stopped, near) = stop_hidden(&process, &traces, &mut lock(&unsure));
             *lock(&found) = near;
-            Ok(stopped)
-        })
-        .await?;
+            Ok(stopped?)
+        });
+        let gone = gone.await;
+        // Also if this Host closes before all has ended. The next one may no longer see them.
         let near = lock(&near).take();
         if let Some(near) = near {
             self.write_down(worker, &[(LogKind::Problem, &near)]).await;
         }
-        Ok(())
+        gone
     }
 
     /// `end` gets what earlier tries saw. `words` say what the owner reads if it did not work, with
@@ -2001,6 +2002,7 @@ impl Orchard {
             return Err(Refusal::new(Problem::Failed, "A test wants this to fail."));
         }
         blocking(move || {
+            orchard_runner::remove_short_way(&used[0])?;
             used.iter()
                 .try_for_each(|folder| orchard_runner::remove(folder))
         })

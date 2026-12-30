@@ -508,7 +508,7 @@ export function withWho(kind: Pick<Kind, "id" | "override">, action: string, { w
 }
 
 /** What people call a thing, whichever tool it lives in. */
-const THINGS: Record<string, string> = { pull_request: "Pull request", flag: "Flag", ticket: "Ticket" };
+const THINGS: Record<string, string> = { pull_request: "Pull request", flag: "Flag", ticket: "Ticket", deployment: "Deployment" };
 
 export const thingWord = ({ icon, kind }: { icon?: string | undefined; kind: string }): string => (icon !== undefined && Object.hasOwn(THINGS, icon) ? THINGS[icon] : undefined) ?? kind;
 
