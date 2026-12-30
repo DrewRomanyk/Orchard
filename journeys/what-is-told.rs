@@ -1694,6 +1694,9 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         }
         // Leaving it out says that nothing starts with the usual agent.
         "usual" => return vec![json!({ "agent": { "accountId": "a99" } })],
+        "byItself" | "lead" | "worker" => {
+            json!([{ "action": "other", "title": "Other", "shown": "0" }])
+        }
         // Only the last result of a task can be sent with its yes, see `accept_and_send_another`.
         "sends" if right.is_none() => return vec![],
         _ => json!(1),
@@ -1722,7 +1725,15 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
     };
     match right {
         // One more than there is holds nothing back.
-        Value::Array(_) if field == "byItself" => vec![json!([]), Value::Null],
+        Value::Array(all) if ["byItself", "lead", "worker"].contains(&field) => {
+            let mut wrong = vec![json!([]), Value::Null];
+            if let Some(first) = all.first() {
+                let mut other = first.clone();
+                other["shown"] = format!("{}0", text(&first["shown"])).into();
+                wrong.push(json!([other]));
+            }
+            wrong
+        }
         Value::Number(n) => vec![json!(n.as_i64().unwrap() + 1)],
         Value::Bool(yes) => vec![json!(!yes)],
         // Leaving it out says that the page showed none.
@@ -2171,15 +2182,26 @@ fn tap_who_may_open(left: &mut Vec<taps::Tap>) {
 /// Kinds, artifacts and rules, with a program that sometimes does not know what it did.
 fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     let outside = switch::Outside::new();
-    outside.rewrite("kind.json", |text| text.replace("\"didIt\": true,", ""));
+    outside.rewrite("kind.json", |text| {
+        let mut kind: Value = serde_json::from_str(&text).unwrap();
+        kind["place"] = json!({ "title": "Shop", "example": "cafe" });
+        let base = kind["actions"][0].clone();
+        kind["actions"][0].as_object_mut().unwrap().remove("didIt");
+        for (name, title) in [
+            ("note_lead", "Leave a note"),
+            ("note_worker", "Mark checked"),
+        ] {
+            let mut extra = base.clone();
+            extra["name"] = name.into();
+            extra["title"] = title.into();
+            kind["actions"].as_array_mut().unwrap().push(extra);
+        }
+        kind.to_string()
+    });
     outside.rewrite("main.mjs", |text| {
         let begins = "function act({ artifact, input, operation }) {";
         let hangs = "\n  if (input.percent === 66) return { unsure: \"It hung up.\" };";
         text.replace(begins, &format!("{begins}{hangs}"))
-    });
-    outside.rewrite("kind.json", |text| {
-        let place = r#""place": { "title": "Shop", "example": "cafe" }, "finds""#;
-        text.replacen("\"finds\"", place, 1)
     });
     outside.rewrite("main.mjs", |text| {
         text.replace(
@@ -2240,12 +2262,35 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     );
     assert_eq!(all["attached"][0].get("override"), None);
     // It never acts here, because no test ran. What the page says of it is a part of the next taps.
-    let rule = json!({"kindId": "example/switch-file", "action": "set_percent", "who": "by_itself",
-        "conditions": [{"field": "test", "is": "passed"}], "input": [{"name": "percent", "is": 50}],
-        "shown": files, "number": 0, "taskId": task});
-    orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
+    orchard.tap(
+        &format!("/api/projects/{project}/lead"),
+        &json!({ "accountId": STAND_IN, "startsItself": false }),
+    );
+    let rules = format!("/api/projects/{project}/rules");
+    for (action, who, conditions, input) in [
+        (
+            "set_percent",
+            "by_itself",
+            json!([{"field": "test", "is": "passed"}]),
+            json!([{"name": "percent", "is": 50}]),
+        ),
+        ("note_lead", "lead", json!([]), json!([])),
+        ("note_worker", "worker", json!([]), json!([])),
+    ] {
+        let rule = json!({"kindId": "example/switch-file", "action": action, "who": who,
+            "conditions": conditions, "input": input, "shown": files, "number": 0, "taskId": task});
+        orchard.tap(&rules, &rule);
+    }
     let mut new = switch::to_link(&outside, "other", &task);
-    new["byItself"] = switch::would_act(&orchard, &outside, "other", &task);
+    let of = format!(
+        "task={task}&kind=example%2Fswitch-file&theirs={}",
+        outside.file("other").display()
+    );
+    let would = orchard.get(&format!("/api/artifacts/would?{of}"));
+    for field in ["byItself", "lead", "worker"] {
+        assert!(!would[field].as_array().unwrap().is_empty(), "{would}");
+        new[field] = would[field].clone();
+    }
     let other = taps.tap("POST /api/artifacts", "/api/artifacts", &new);
     let path = switch::at(&other, "/look");
     taps.tap("POST /api/artifacts/:id/look", &path, &json!({}));
