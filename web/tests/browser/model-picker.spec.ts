@@ -536,6 +536,23 @@ test("what is left of a plan stands once beside its account, and at a line only 
   await expect(marked).not.toHaveClass(/sr-only/);
 });
 
+test("above its button a list that is all there is only as high as below it", async ({ page, orchard }) => {
+  await orchard.open(`threads/${orchard.mock.world.threads[0]!.id}`);
+  const open = await picker(page);
+  await expect(open.getByRole("button", { name: /^All models \(/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(open).toHaveCount(0);
+  // Every list is known by now, so nothing can still come.
+  await picker(page);
+  await expect(open).toHaveAttribute("data-side", "top");
+  const all = open.getByRole("button", { name: /^All models/ });
+  if ((await all.getAttribute("aria-expanded")) === "false") await takeRow(all);
+  await expect(all).toHaveAttribute("aria-expanded", "true");
+  await page.waitForTimeout(300);
+  const { height } = (await open.locator("[data-scroller]").boundingBox())!;
+  expect(height).toBeLessThanOrEqual(await page.evaluate(() => matchMedia("(pointer: coarse)").matches) ? 352 : 272);
+});
+
 test("a model without a choice of effort leaves no room for one, and one whose list comes late moves nothing", async ({ page, orchard }) => {
   orchard.mock.offers.set("acc-codex", [{ name: "gpt-large", title: "GPT Large", isDefault: true, efforts: [] }]);
   let come = () => {};
