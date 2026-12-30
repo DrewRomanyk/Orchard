@@ -238,6 +238,7 @@ test("an unanswered review stays with its pull request until the owner chooses a
   expect(orchard.sent()).toEqual(attempts);
   await card(page).getByRole("button", { name: "Change it and add another one" }).click();
   await expect(unsure).toHaveCount(0);
+  await expect(page.getByRole("alert").filter({ hasText: "Orchard did not answer" })).toHaveCount(0);
   const read = card(page).getByRole("button", { name: "I read what changed" });
   if (await read.isVisible()) await read.click();
   await expect(card(page).getByRole("checkbox")).not.toBeChecked();

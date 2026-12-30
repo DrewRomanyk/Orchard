@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Loaded } from "../api/host.ts";
 import type { Account, Incoming, Project, Review, StartReview, Task, TheirFile, Whose } from "../api/types.ts";
@@ -14,7 +14,7 @@ import { Act, Facts, Field, Missing, More, Sending, Title, Unsure, Wait, WaitPag
 import { ProjectName } from "../ui/project.tsx";
 import { go, href } from "../ui/route.ts";
 import { same, useConfirmed, useNothingShown, useShown, type Shown } from "../ui/shown.ts";
-import { focusOn, useCreation, useDraft, useHost, useLook, useRead, useSettled, useStatus, type Change } from "../ui/use.ts";
+import { VoiceContext, focusOn, useCreation, useDraft, useHost, useLook, useRead, useSettled, useStatus, type Change } from "../ui/use.ts";
 import { count, list, short } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { NotListed, PaidBy } from "./AgentLine.tsx";
@@ -220,10 +220,11 @@ function Look({ project, link, looked: { value, refusal }, look, again }: { proj
 
 function Lost({ at, sent, change, send, forget }: { at: string; sent: Sent; change: Change; send: (one: Sent) => void; forget: () => void }) {
   const { start, name } = sent;
+  const { troubles } = useContext(VoiceContext);
   const shown = useNothingShown();
   return (
     <>
-      <Unsure at={at} what="review" where="the project" onForget={forget} />
+      <Unsure at={at} what="review" where="the project" onForget={() => { troubles.drop(at); forget(); }} />
       <Act look="go" change={change} shown={shown} onAct={() => send(sent)}><span>Review #<OneName text={start.id.name} /> with <Inert text={name} /></span></Act>
       <p className="text-sm text-muted-foreground">Commit <code>{short(start.version)}</code>.</p>
       <Facts rows={[
