@@ -17,12 +17,12 @@ import { setTimeout as pause } from "node:timers/promises";
 import { join as path } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHANCE } from "../chance-issues.mjs";
-import { verdict } from "../chance.mjs";
+import { keyOf, MOST_BY_CHANCE, ROW_TRIES, verdict } from "../chance.mjs";
 import { isDivided, kindOf, readPart, sayPart } from "../divide.mjs";
 import { outside } from "../lane.mjs";
 import { AREAS, guardsOfAreas } from "../strict.mjs";
 import { ORIGINS } from "../trunk.mjs";
-import { AT_GITHUB, hidden, ONLY_BY_CHANCE, saysNoTest, TEST, testsIn } from "../what-ran.mjs";
+import { AT_GITHUB, hidden, ONLY_BY_CHANCE, read as readLog, saysNoTest, TEST, testsIn } from "../what-ran.mjs";
 import { choose, judge } from "./checks.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -149,6 +149,29 @@ export function result({ plan, told, commit, seconds, what }) {
   return { ...said, ...(said.title.startsWith(ONLY_BY_CHANCE) && { title: `Failed, and ${wrong[0]}` }), text: `Besides: ${wrong.join("; ")}\n\n${said.text}` };
 }
 
+/** Only a complete whole run can excuse a first failure. An unreported test or a failed repeat is never a pass. */
+export function queueResult({ plan, told, commit, base, seconds }) {
+  const what = "the whole", answer = result({ plan, told, commit, seconds, what });
+  const incomplete = plan.since !== base || told.some(one => one.what !== what || !Array.isArray(one.failures) || !Array.isArray(one.unnamed)
+    || one.steps.some(step => step.is === "not run" || isDivided(step.name) && !step.share?.all));
+  const failures = told.flatMap(one => one.failures ?? []), wrong = told.flatMap(one => one.unnamed ?? []);
+  const first = failures.find(one => one.is !== "held") ?? failures[0];
+  const failed = { state: "failure", title: first ? `Failed: ${keyOf(first)}` : wrong[0]?.tests[0] ?? answer.title, text: answer.text };
+  if (answer.state === "error") return answer;
+  const missingClient = told.flatMap(one => one.steps).flatMap(one => one.share?.untried ?? []).find(name => /^(claude_commands|conversations|long_answers) /.test(name))
+    ?? told.flatMap(one => one.leftOut).find(line => /Not tried: .*(Claude Code|Codex)/.test(line));
+  if (missingClient) return answer.state === "failure" ? failed : { ...answer, state: "error", title: `No result: not tried there: ${missingClient}` };
+  if (incomplete || gaps({ plan, told, commit }).length) return answer.state === "failure" ? failed : { ...answer, state: "error", title: "No result: the whole run is incomplete or used another base" };
+  if (answer.state === "failure" && (!answer.title.startsWith(ONLY_BY_CHANCE) || !failures.length)) return failed;
+  if (wrong.length || failures.length > MOST_BY_CHANCE || new Set(failures.map(keyOf)).size !== failures.length
+    || failures.some(one => one.commit !== commit || one.is !== "held" || one.tries?.of !== ROW_TRIES || one.tries.passed !== ROW_TRIES || one.tries.isFileWrong)
+    || told.some(one => one.steps.some(step => step.is === "FAIL" && !one.failures.some(failure => failure.step === step.name)))) return failed;
+  const { passed } = readLog(joined({ plan, told, seconds, what })), without = unsure(told);
+  if (!passed) return failed;
+  return { ...answer, state: "success", title: failures.length ? `Passed after twenty repeats of ${failures.map(keyOf).join(", ")}` : answer.title,
+    passed, guarded: AREAS.filter(area => !without.includes(area)), failures };
+}
+
 const { SHA: commit, RUNNER_TEMP: temporary = "", GITHUB_REPOSITORY: repository } = process.env;
 const TOLD = path(temporary, "told"), PLAN = path(TOLD, "plan.json"), PACKED = path(temporary, "built", "built.tar.zst"), BUILT = path(root, "target/check/built.json");
 const event = () => JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
@@ -185,7 +208,14 @@ async function plan() {
 
 async function run(part) {
   mkdirSync(TOLD, { recursive: true });
-  process.exitCode = await check("--verbose", "--part", sayPart(readPart(part)), "--tell", path(TOLD, `${part.replaceAll(/\W/g, "-")}.json`));
+  const file = path(TOLD, `${part.replaceAll(/\W/g, "-")}.json`);
+  const code = await check("--verbose", "--part", sayPart(readPart(part)), "--tell", file);
+  // The join still sees every failure. It alone can count them across parts and ask about earlier issues.
+  if (code === 1 && event().merge_group && existsSync(file)) {
+    const { failures, unnamed, isStopped } = JSON.parse(readFileSync(file, "utf8"));
+    if (!isStopped && !unnamed.length && failures.length && failures.every(one => one.is === "held")) return;
+  }
+  process.exitCode = code;
 }
 
 /** All that `pnpm built` makes. A part with a real Host builds none of it, and serves both. */
@@ -212,13 +242,31 @@ export const cut = (text, most) => text.length <= most ? text : `${text.slice(0,
 async function join() {
   const read = name => JSON.parse(readFileSync(path(TOLD, name), "utf8")), names = existsSync(TOLD) ? readdirSync(TOLD).filter(one => one.endsWith(".json") && one !== "plan.json") : [];
   const its = existsSync(PLAN) ? read("plan.json") : undefined, { runs } = chosen();
-  const { state, title, text } = !its ? { state: "error", title: "No result: nobody planned this check. If only some jobs were started again, start all of them", text: "" }
-    : result({ plan: its, told: names.map(read), commit, seconds: (Date.now() - its.began) / 1000, what: runs });
+  const group = event().merge_group, parts = names.map(read);
+  let answer = !its ? { state: "error", title: "No result: nobody planned this check. If only some jobs were started again, start all of them", text: "" }
+    : (group ? queueResult : result)({ plan: its, told: parts, commit, base: group?.base_sha, seconds: (Date.now() - its.began) / 1000, what: runs });
+  // A lost result job can hide a failure that its parts already reported. Never use an earlier pass to fill a gap.
+  const previous = path(temporary, "previous");
+  if (group && existsSync(previous)) {
+    const parts = readdirSync(previous).filter(name => name.endsWith(".json") && name !== "plan.json").map(name => JSON.parse(readFileSync(path(previous, name), "utf8")));
+    const red = parts.find(one => one.commit === commit && one.steps.some(step => step.is === "FAIL"));
+    if (red) {
+      const failure = red.failures?.find(one => one.is !== "held") ?? red.failures?.[0];
+      const name = failure ? keyOf(failure) : red.unnamed?.[0]?.tests[0] ?? red.steps.find(step => step.is === "FAIL").name;
+      answer = { state: "failure", title: `First attempt failed: ${name}. Second attempt: ${answer.title}`, text: answer.text };
+    }
+  }
+  const { state, title, text } = answer;
   await quietly(() => console.log(cut(`${title}.\nCommit ${commit}.\n\n${text}`, 60_000)));
   // For names.mjs, which compares them with those of the owner's computer.
   if (its && !event().pull_request) await quietly(() => console.log(testsIn(joined({ plan: its, told: names.map(read), seconds: 0, what: runs })).map(one => TEST + one).join("\n")));
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, `~~~~~~~~\n${cut(`${title}.\n\n${text}`, 30_000).replaceAll("~~~~~~~~", "~~~~~~~")}\n~~~~~~~~\n`);
   if (state !== "success") process.exitCode = 1;
+  if (group) {
+    const failures = Buffer.from(JSON.stringify(answer.failures ?? [])).toString("base64");
+    appendFileSync(process.env.GITHUB_OUTPUT, `state=${state}\ncommit=${commit}\npassed=${answer.passed ?? 0}\nguarded=${answer.guarded?.join(",") ?? ""}\nfailures=${failures}\nreason=${Buffer.from(cut(title, 500)).toString("base64")}\n`);
+    return;
+  }
   const { pull_request: pull } = event();
   // GitHub gives a fork no right to write here, whatever its workflow asks for. So no green mark may stand there either.
   if (pull && pull.head.repo?.full_name !== repository) {

@@ -1063,6 +1063,26 @@ test("the parts of all of trunk run together exactly what one computer runs, and
       assert.deepEqual([its.told.failures.map(({ name, is, tries, commit }) => [name, is, tries.passed === tries.of, commit]), its.told.unnamed], [[[name, "held", true, head()]], []], its.said);
     }
     assert.match(ofRust.began.find(line => line.includes(" --limit ")), / --times 6 .* --built \S+\/target\/check\/built\.json /, "nobody builds there");
+    git("update-ref", "refs/remotes/origin/next", head());
+    try {
+      for (const times of [19, 20]) {
+        const replay = runWith(more, [[" --limit ", 0, rustReport([[HELD, [], times]])], rust(1, ["it_breaks"])], "--row", "--part", "rust:1/2", "--tell", tell);
+        const calls = replay.began.filter(line => !line.startsWith("ended: ") && line.includes(" --limit "));
+        assert.equal(calls.length, 1, replay.said);
+        assert.match(calls[0], / --times 20 .* --only \S+ it_breaks /);
+        const [failure] = JSON.parse(readFileSync(tell, "utf8")).failures;
+        assert.deepEqual([failure.is, failure.tries.passed, failure.tries.of], [times === 20 ? "held" : "real", times, 20]);
+      }
+      runWith(more, [[" --limit ", 1, rustReport([[HELD, ["it_breaks"], 20]])], rust(1, ["it_breaks"])], "--row", "--part", "rust:1/2", "--tell", tell);
+      assert.equal(JSON.parse(readFileSync(tell, "utf8")).failures[0].tries.passed, 19);
+      runWith(more, [[" --limit ", 0, rustReport([[HELD, [], 20]]), "Not tried: Claude Code is not installed."], rust(1, ["it_breaks"])], "--row", "--part", "rust:1/2", "--tell", tell);
+      assert.equal(JSON.parse(readFileSync(tell, "utf8")).failures[0].is, "real", "twenty exits cannot replace a missing client");
+      const replay = runWith(more, [[" --grep ", 0, pageReport(Array(20).fill([MAY, "a", "expected"]))], ["test:browser", 1, pageReport([...names.map(name => [`web/tests/browser/${name}.spec.ts`, "good", "expected"]), [MAY, "a", "unexpected"]])]], "--row", "--part", "pages:1/2", "--tell", tell);
+      assert.match(replay.began.find(line => line.includes(" --grep ")), / --repeat-each 20 /);
+      assert.equal(JSON.parse(readFileSync(tell, "utf8")).failures[0].tries.passed, 20);
+    } finally {
+      git("update-ref", "-d", "refs/remotes/origin/next");
+    }
     // The stand-in for Playwright reports only some of the tests, and a real one all of its share.
     const ranOf = part => part.steps.find(step => step.name === "Browser: test:browser").share.ran;
     ranOf(pages.told).push(...ranOf(told.find(one => one.part === pages.told.part)));
