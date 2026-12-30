@@ -10,9 +10,12 @@ import { opening, OPENS, useOpens } from "./Drop.tsx";
 import { approved, designChanged, LEFT_OUT, leftOut } from "./facts.ts";
 import { StaysSent } from "./PullRequest.tsx";
 
+/** Of the words for it, wherever the owner began them. */
+export const reopenKey = (phase: Phase) => `reopen ${phase.id}`;
+
 /** Opens a phase again whose result was accepted. Everything after it waits then. */
 export function Reopen({ phase, task, resultId }: { phase: Phase; task: Task; resultId: string }) {
-  const key = `reopen ${phase.id}`;
+  const key = reopenKey(phase);
   const [words, set] = useWords(key, resultId);
   const change = useChange(`phase ${phase.id}`);
   const later = task.phaseDetails.slice(task.phaseDetails.findIndex((p) => p.id === phase.id) + 1);

@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Check, Finding, Phase, PhaseResult, ResultDecision, Reviewed, SeenCheck, TakeResult, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -11,7 +11,7 @@ import { Act, Field, More, OldWords, When } from "../ui/parts.tsx";
 import { isReviewer } from "../ui/phases.ts";
 import { href } from "../ui/route.ts";
 import { both, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useRead, useWords } from "../ui/use.ts";
+import { focusOn, useChange, useDraft, useRead, useWords } from "../ui/use.ts";
 import { isLast, isSent } from "../ui/way.ts";
 import { accountName, isFinished, list, modelWord, short, steeredSays, toolWord } from "../ui/words.ts";
 import { checksChanged, doubt, onlyPassed, useAccept } from "./Accept.tsx";
@@ -232,6 +232,11 @@ export function Tested({ phase, result, reads, close }: { phase: Phase; result: 
   );
 }
 
+/** Of the words that send a result back. */
+export const backKey = (phase: Phase) => `back ${phase.id}`;
+/** Has the ID of a result while the owner is on their way to it with such words, from the thread of its worker. */
+export const asksKey = (phase: Phase) => `asks ${phase.id}`;
+
 type Way = "open" | "draft" | "only";
 
 /**
@@ -244,7 +249,13 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const commands = commandsOf(view);
   const [returning, setReturning] = useState<string>();
   const back = returning === result.id;
-  const key = `back ${phase.id}`;
+  const [asks, asked] = useDraft<string>(asksKey(phase));
+  useEffect(() => {
+    if (asks === undefined) return;
+    if (asks === result.id) setReturning(asks);
+    asked(undefined);
+  }, [asks, asked, result.id]);
+  const key = backKey(phase);
   const [words, set] = useWords(key, result.id);
   // The Lead's words are for this result only, so they are no draft. What the owner makes of them is one.
   const repair = result.offer?.repair ?? "";

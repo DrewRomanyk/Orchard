@@ -152,3 +152,29 @@ test("a note that waits stands right above the field, below what the worker said
     expect(await top(note)).toBeLessThan(await top(field));
   }
 });
+
+test("a worker that has its result right after an interrupt leaves the owner their words, which send the result back once", async ({ page, orchard }) => {
+  test.setTimeout(180_000);
+  const last = 'call take_messages {}\nwrite quiet.txt At night nothing rings.\ncall finish_phase {"summary": "It is quiet", "gaps": [], "handled": "$ids"}\nfinish\n';
+  // Only a stand-in whose account is known goes on in its conversation.
+  writeFileSync(join(orchard.dir, "scripts", "signed-in"), "kim");
+  await toApprove(page, orchard, ["call get_brief {}\nsay I look around first.\nhang\n", last, "call take_messages {}\nsay I read it.\nhang\n"]);
+  await dock(page).getByRole("button", { name: "Approve and start with Stand-in" }).click();
+  await page.getByRole("link", { name: /Thread$/ }).first().click();
+  await expect(page.getByText("I look around first.")).toBeVisible();
+  const field = page.getByRole("textbox", { name: "Tell the worker something" });
+  await field.fill("Look at the night first");
+  await sendAs(page, "Interrupt");
+  await expect(mine(page, "Look at the night first")).toBeVisible();
+  await field.fill("And say which bells ring");
+  const asks = page.getByRole("button", { name: "Ask for changes…" });
+  await expect(asks).toBeVisible({ timeout: 60_000 });
+  await expect(field).toHaveValue("And say which bells ring");
+  await asks.click();
+  await expect(page.getByRole("textbox", { name: "What should change?" })).toHaveValue("And say which bells ring");
+  await dock(page).getByRole("button", { name: "Ask for changes", exact: true }).click();
+  await page.getByRole("link", { name: /Thread$/ }).first().click();
+  await expect(page.getByText("I read it.")).toBeVisible({ timeout: 60_000 });
+  expect(orchard.sent().filter(({ path }) => path.endsWith("/notes"))).toHaveLength(1);
+  expect(orchard.sent().filter(({ path }) => path.endsWith("/result"))).toHaveLength(1);
+});

@@ -13,7 +13,7 @@ import { Outdates } from "./Question.tsx";
 export const takesNotes = (phase: Phase, task: Task) => task.stage !== "dropped" && ["working", "stopped", "continue", "result"].includes(phase.status);
 
 /** Of the words, wherever the owner writes them. */
-const noteKey = (phase: Phase) => `note ${phase.id}`;
+export const noteKey = (phase: Phase) => `note ${phase.id}`;
 
 /** What went out last, and the messages that were here before it. It is `past` once the owner let go of these words while it was on its way. */
 interface Told { text: string; publication: number; had: string[]; past?: boolean }
