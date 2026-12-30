@@ -92,6 +92,7 @@ trait Limits {
     async fn chosen(&self) -> Result<Option<LimitChoiceView>>;
     async fn choose(&self, new: Option<NewLimitChoice<'_>>) -> Result<Tapped<()>>;
     async fn hits(&self, worker: &Worker, until: i64) -> Result<()>;
+    async fn before_default(&self, task: &str, who: &str) -> Result<Worker>;
     async fn starts_as(&self, task: &str, who: &str) -> Result<Worker>;
     async fn time_goes_by(&self) -> Result<()>;
     async fn minutes_go_by(&self, minutes: i64) -> Result<()>;
@@ -145,6 +146,12 @@ impl Limits for Desk {
     }
 
     async fn starts_as(&self, task: &str, who: &str) -> Result<Worker> {
+        let worker = self.before_default(task, who).await?;
+        large(self, &worker).await?;
+        Ok(worker)
+    }
+
+    async fn before_default(&self, task: &str, who: &str) -> Result<Worker> {
         let worker = done(self.start(task, 0).await?).worker;
         self.store.runs_for(&worker, who).await?;
         Ok(worker)
@@ -579,7 +586,6 @@ async fn a_guessed_moment_is_told_from_a_named_one() -> Result<()> {
         done(desk.choose(Some(new)).await?);
         let (one, two) = (desk.ready("One").await?, desk.ready("Two").await?);
         let first = desk.starts_as(&one, "drew").await?;
-        large(&desk, &first).await?;
         desk.hits(&first, desk.soon().await?).await?;
         let after = async || {
             let view = desk.store.task("home", &one).await?.unwrap();
@@ -588,7 +594,7 @@ async fn a_guessed_moment_is_told_from_a_named_one() -> Result<()> {
         };
         assert!(!after().await?.1);
         desk.minutes_go_by(40).await?;
-        let second = desk.starts_as(&two, "drew").await?;
+        let second = desk.before_default(&two, BOTH.own.unwrap()).await?;
         let named = Named {
             model: SMALL.into(),
             answered: false,
@@ -637,7 +643,7 @@ async fn a_late_default_does_not_retry_the_same_model() -> Result<()> {
     let mut desk = desk().await?;
     done(desk.choose(Some(lighter())).await?);
     let task = desk.ready("Default").await?;
-    let worker = desk.starts_as(&task, BOTH.own.unwrap()).await?;
+    let worker = desk.before_default(&task, BOTH.own.unwrap()).await?;
     desk.hits(&worker, desk.soon().await?).await?;
     let named = Named {
         model: SMALL.into(),
@@ -671,7 +677,7 @@ async fn a_missing_default_asks_even_if_a_different_model_is_named_later() -> Re
     let desk = desk().await?;
     done(desk.choose(Some(lighter())).await?);
     let task = desk.ready("Unknown default").await?;
-    let worker = desk.starts_as(&task, BOTH.own.unwrap()).await?;
+    let worker = desk.before_default(&task, BOTH.own.unwrap()).await?;
     desk.hits(&worker, desk.soon().await?).await?;
     assert_eq!(desk.next(&task).await?, rule(Rule::SameModel));
     large(&desk, &worker).await?;
@@ -687,9 +693,8 @@ async fn the_lighter_model_is_not_the_one_at_its_limit() -> Result<()> {
     let desk = desk().await?;
     done(desk.choose(Some(lighter())).await?);
     let (one, two) = (desk.ready("One").await?, desk.ready("Two").await?);
-    let first = desk.starts_as(&one, "drew").await?;
+    let first = desk.before_default(&one, BOTH.own.unwrap()).await?;
     let second = desk.starts_as(&two, "drew").await?;
-    large(&desk, &second).await?;
     let named = Named {
         model: SMALL.into(),
         answered: false,
@@ -763,9 +768,7 @@ async fn it_steps_aside_only_once() -> Result<()> {
     done(desk.choose(Some(lighter())).await?);
     let (one, two) = (desk.ready("One").await?, desk.ready("Two").await?);
     let first = desk.starts_as(&one, "drew").await?;
-    large(&desk, &first).await?;
     let second = desk.starts_as(&two, "drew").await?;
-    large(&desk, &second).await?;
     let soon = desk.soon().await?;
     desk.hits(&first, soon).await?;
     let light = desk.go_on().await?.remove(0).worker;
@@ -940,7 +943,6 @@ async fn ends(new: NewLimitChoice<'_>, sql: &str) -> Result<Option<NextAfterLimi
     done(desk.choose(Some(new)).await?);
     let task = desk.ready("One").await?;
     let worker = desk.starts_as(&task, "drew").await?;
-    large(&desk, &worker).await?;
     desk.hits(&worker, desk.soon().await?).await?;
     assert!(desk.by_hand(sql).await? > 0, "{sql}");
     desk.time_goes_by().await?;
@@ -1139,7 +1141,6 @@ async fn a_model_that_is_gone_ends_the_choice() -> Result<()> {
     done(desk.choose(Some(lighter())).await?);
     let task = desk.ready("One").await?;
     let worker = desk.starts_as(&task, "drew").await?;
-    large(&desk, &worker).await?;
     desk.hits(&worker, desk.soon().await?).await?;
     let one = desk.store.to_go_on("home").await?.remove(0);
     (desk.store)
@@ -1265,7 +1266,6 @@ async fn a_worker_that_may_still_run_holds_the_next_one_back() -> Result<()> {
     done(desk.choose(Some(lighter())).await?);
     let task = desk.ready("One").await?;
     let worker = desk.starts_as(&task, "drew").await?;
-    large(&desk, &worker).await?;
     desk.by_hand("UPDATE workers SET own_logins=1").await?;
     let soon = Some(desk.soon().await?);
     let end = desk.store.end_run(&worker, Ending::Failed, "Limit", soon);
@@ -1285,7 +1285,6 @@ async fn a_paused_project_waits_and_names_what_goes_on_then() -> Result<()> {
     done(desk.choose(Some(lighter())).await?);
     let task = desk.ready("One").await?;
     let worker = desk.starts_as(&task, "drew").await?;
-    large(&desk, &worker).await?;
     let paused = (desk.store).pause(tap(), &desk.project, 0, Running::MayFinish);
     done(paused.await?);
     desk.hits(&worker, desk.soon().await?).await?;
@@ -1311,7 +1310,6 @@ async fn a_budget_that_ran_out_starts_nothing_and_ends_nothing() -> Result<()> {
         done(desk.choose(Some(new)).await?);
         let task = desk.ready("One").await?;
         let worker = desk.starts_as(&task, "drew").await?;
-        large(&desk, &worker).await?;
         desk.hits(&worker, desk.soon().await?).await?;
         desk.by_hand("UPDATE accounts SET budget='spent' WHERE id='codex'")
             .await?;
