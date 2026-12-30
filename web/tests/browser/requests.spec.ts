@@ -91,8 +91,8 @@ test("each try stands there with its own link, and after the last one a tap asks
   await expect(needs).toBeHidden();
 });
 
-for (const answer of ["Dismiss", "It happened"]) {
-  test(`the owner settles a refused request when an old answer ends its retries: ${answer}`, async ({ page, orchard }) => {
+for (const state of ["refused", "did_not"] as const) for (const answer of ["Dismiss", "It happened"]) {
+  test(`the owner settles a failed request when an old answer ends its retries: ${state}, ${answer}`, async ({ page, orchard }) => {
     const { artifacts } = orchard.mock;
     await orchard.open(PULL);
     await openActions(page);
@@ -101,7 +101,7 @@ for (const answer of ["Dismiss", "It happened"]) {
     await question(page).getByRole("button", { name: "Merge with the bot" }).click();
     await expect(question(page)).toBeHidden();
     const action = artifacts.get("art-pull").actions.find((one) => one.request?.tries.length)!;
-    action.state = "refused";
+    action.state = state;
     artifacts.answers("art-pull", { state: "failed", why: "unknown", stopped: "last_try" });
     const needs = page.getByRole("region", { name: "Merge with the bot failed" });
     await expect(needs).toContainText("There is no try left.");
@@ -113,6 +113,7 @@ for (const answer of ["Dismiss", "It happened"]) {
     } else {
       await expect(happened(page)).toContainText("it happened");
       await expect(happened(page)).not.toContainText("was refused");
+      await expect(happened(page)).not.toContainText("did not happen");
       await expect(happened(page).getByText("Try it again…")).toBeHidden();
     }
   });
