@@ -935,34 +935,37 @@ async fn a_no_that_is_taken_back_leaves_no_question() -> Result<()> {
 /// The owner took the step back whose agent asked, so its next run has nothing to do with that question.
 #[tokio::test]
 async fn what_an_earlier_run_left_is_no_question_again() -> Result<()> {
-    let office = Office::open(Who::ByItself).await?;
-    let (desk, store) = (&office.desk, &office.desk.store);
-    let task = desk.ready("A").await?;
-    let last = desk.phases(&task).await?.len() - 1;
-    for position in 0..last {
-        desk.accept(&task, position).await?;
-    }
-    desk.drop(&task).await?;
-    desk.take_up(&task).await?;
-    let hands_in = async |asks: bool| {
-        let handed = done(desk.start(&task, last).await?);
-        store.lease(&handed.worker, order().policy).await?;
-        if asks {
-            let why = "The team reads it.";
-            office.asks(&handed.worker, &task, why).await?;
-            desk.lets_rules_act(&task).await?;
+    for files in ["base", "other"] {
+        println!("{files}");
+        let office = Office::open(Who::ByItself).await?;
+        let (desk, store) = (&office.desk, &office.desk.store);
+        let task = desk.ready("A").await?;
+        let last = desk.phases(&task).await?.len() - 1;
+        for position in 0..last {
+            desk.accept(&task, position).await?;
         }
-        let result = desk.propose_files(&handed, "other").await?;
-        done(desk.decide_files(tap(), &result, "other").await?);
-        Ok::<_, sqlx::Error>(())
-    };
-    hands_in(true).await?;
-    desk.take_back(&task).await?;
-    let newer = office.asks(&office.lead, &task, "It is done.").await?;
-    assert!(!newer.is_left, "it is about the step before");
-    hands_in(false).await?;
-    assert_eq!(office.wish(&task).await?.expect("asked").id, newer.id);
-    assert!(office.due(&task).await?.is_some(), "the right counts");
+        desk.drop(&task).await?;
+        desk.take_up(&task).await?;
+        let hands_in = async |asks: bool| {
+            let handed = done(desk.start(&task, last).await?);
+            store.lease(&handed.worker, order().policy).await?;
+            if asks {
+                let why = "The team reads it.";
+                office.asks(&handed.worker, &task, why).await?;
+                desk.lets_rules_act(&task).await?;
+            }
+            let result = desk.propose_files(&handed, files).await?;
+            done(desk.decide_files(tap(), &result, files).await?);
+            Ok::<_, sqlx::Error>(())
+        };
+        hands_in(true).await?;
+        desk.take_back(&task).await?;
+        let newer = office.asks(&office.lead, &task, "It is done.").await?;
+        assert!(!newer.is_left, "it is about the step before");
+        hands_in(false).await?;
+        assert_eq!(office.wish(&task).await?.expect("asked").id, newer.id);
+        assert!(office.due(&task).await?.is_some(), "the right counts");
+    }
     Ok(())
 }
 
@@ -988,6 +991,7 @@ async fn what_the_owner_sent_is_no_question_again() -> Result<()> {
     );
     desk.take_back(&task).await?;
     desk.accept_all(&task).await?;
+    assert_eq!(office.due(&task).await?, None);
     let there = office.wish(&task).await?.expect("sent");
     assert_eq!((there.id, there.state), (wish.id, WishState::Sent));
     Ok(())
