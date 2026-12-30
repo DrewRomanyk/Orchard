@@ -255,7 +255,7 @@ async function join() {
   const its = existsSync(PLAN) ? read("plan.json") : undefined, { runs } = chosen();
   const group = event().merge_group, parts = names.map(read);
   let answer = !its ? { state: "error", title: "No result: nobody planned this check. If only some jobs were started again, start all of them", text: "" }
-    : (group ? queueResult : result)({ plan: its, told: parts, commit, base: group?.base_sha, seconds: (Date.now() - its.began) / 1000, what: runs });
+    : (group ? queueResult : result)({ plan: its, told: parts, commit, base: process.env.BASE || group?.base_sha, seconds: (Date.now() - its.began) / 1000, what: runs });
   // A lost result job can hide a failure that its parts already reported. Never use an earlier pass to fill a gap.
   const previous = path(temporary, "previous");
   if (group && existsSync(previous)) {

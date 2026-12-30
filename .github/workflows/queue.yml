@@ -42,6 +42,9 @@ jobs:
     outputs:
       mac: ${{ steps.ask.outputs.mac }}
       division: ${{ steps.ask.outputs.division }}
+      chain: ${{ steps.ask.outputs.chain }}
+      judge: ${{ steps.ask.outputs.judge }}
+      parent: ${{ steps.ask.outputs.parent }}
     steps:
       - &base
         name: Only main's scripts decide
@@ -72,6 +75,8 @@ jobs:
       checks: write
     with:
       division: ${{ needs.review.outputs.division }}
+      judge: ${{ needs.review.outputs.judge }}
+      parent: ${{ needs.review.outputs.parent }}
       round: first
   retry:
     needs: [review, linux]
@@ -81,6 +86,8 @@ jobs:
     permissions: *linux
     with:
       division: ${{ needs.review.outputs.division }}
+      judge: ${{ needs.review.outputs.judge }}
+      parent: ${{ needs.review.outputs.parent }}
       round: second
   mac:
     needs: review
@@ -92,6 +99,8 @@ jobs:
       statuses: write
     with:
       division: ${{ needs.review.outputs.division }}
+      judge: ${{ needs.review.outputs.judge }}
+      parent: ${{ needs.review.outputs.parent }}
       round: first
   second:
     needs: [review, mac]
@@ -101,6 +110,8 @@ jobs:
     permissions: *mac
     with:
       division: ${{ needs.review.outputs.division }}
+      judge: ${{ needs.review.outputs.judge }}
+      parent: ${{ needs.review.outputs.parent }}
       round: second
   decision:
     # A skipped check counts as green. Always require positive answers from every job we needed.

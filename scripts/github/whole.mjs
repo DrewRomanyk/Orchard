@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { EACH, GROUPS, LINUX, MACS, PLACES, SINGLES, WHOLES } from "../places.mjs";
+import { EACH, isGroup, LINUX, MACS, PLACES, SINGLES, WHOLES } from "../places.mjs";
 import { TRUNK } from "../trunk.mjs";
 
 export const FLOW = ".github/workflows/whole.yml";
@@ -14,7 +14,7 @@ export function placeFor(runs, mac, requested) {
   const free = slots.find(slot => (!requested || requested === slot) && (!mac || slot === "1") && !whole.some(run => run.display_title.endsWith("place " + slot)));
   if (!free || whole.length >= WHOLES || mac && live(runs, ".github/workflows/mac.yml").length) return;
   // All the single tries can still begin. The reservation covers a group even before its jobs appear.
-  const spare = PLACES - MACS - GROUPS * LINUX - SINGLES - (whole.length + 1) * EACH;
+  const spare = PLACES - MACS - Math.max(1, runs.filter(isGroup).length) * LINUX - SINGLES - (whole.length + 1) * EACH;
   if (spare < 0 || live(runs, ".github/workflows/github.yml").some(run => run.event !== "merge_group")) return;
   return free;
 }
