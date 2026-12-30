@@ -1748,6 +1748,41 @@ fn looking_for_a_branch_tells_its_commit_and_never_guesses() {
 }
 
 #[test]
+fn only_local_branches_count_even_after_a_rename_and_another_commit() {
+    let desk = Desk::new();
+    let owner = &desk.owner;
+    desk.write("b.txt", "b");
+    let saved = desk.save();
+    let commits = [
+        desk.base.clone(),
+        saved.clone(),
+        Commit::parse(&"1".repeat(40)).unwrap(),
+    ];
+    let lookup = || {
+        desk.project
+            .on_local_branches(owner.into(), &commits, SHOWN_BY)
+            .unwrap()
+    };
+    assert_eq!(lookup(), [true, false, false]);
+    desk.project.accept(owner, &branch(), &saved, None).unwrap();
+    git(owner, &["branch", "-m", branch().as_str(), "renamed"]);
+    git(owner, &["checkout", "-q", "renamed"]);
+    git(owner, &["commit", "-qm", "later", "--allow-empty"]);
+    git(owner, &["pack-refs", "--all"]);
+    let before = fingerprint(owner);
+    assert_eq!(lookup(), [true, true, false]);
+    assert_eq!(fingerprint(owner), before);
+    git(owner, &["checkout", "-q", "main"]);
+    git(owner, &["tag", "kept", "renamed"]);
+    git(
+        owner,
+        &["update-ref", "refs/remotes/origin/renamed", "renamed"],
+    );
+    git(owner, &["branch", "-D", "renamed"]);
+    assert_eq!(lookup(), [true, false, false]);
+}
+
+#[test]
 fn the_owners_repository_is_only_read_until_accept_and_then_gains_one_branch() {
     let desk = Desk::new();
     let owner = &desk.owner;

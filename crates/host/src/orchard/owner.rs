@@ -1133,7 +1133,13 @@ impl OwnerDesk for Orchard {
 
     async fn archived_projects(&self) -> Reply<Vec<ArchivedProject>> {
         let archived = self.store.archived_projects(SPACE).await?;
-        Ok(archived.into_iter().map(show::archived_project).collect())
+        let mut all = Vec::with_capacity(archived.len());
+        for one in archived {
+            let _held = self.hold_folders(&one.id).await;
+            let only_here = one.only_here(&self.on_branches(&one).await);
+            all.push(show::archived_project(one, only_here));
+        }
+        Ok(all)
     }
 
     async fn project_tasks(&self, project: &str) -> Reply<Vec<TaskSummary>> {
@@ -1779,9 +1785,24 @@ impl OwnerDesk for Orchard {
         }
         self.keep_what_is_left(project).await?;
         let name = delete.name.trim();
+        let archived = self.store.archived_projects(SPACE).await?;
+        let on_branches = match archived.iter().find(|one| one.id == project) {
+            Some(one) => self.on_branches(one).await,
+            None => BTreeSet::new(),
+        };
         let ending = self.live.phases();
-        let lost = delete.only_here;
-        let done = (self.store).delete_project(tap, project, delete.pause, name, lost, &ending);
+        let deleting = store::Deleting {
+            on_branches,
+            ending: &ending,
+        };
+        let done = (self.store).delete_project(
+            tap,
+            project,
+            delete.pause,
+            name,
+            delete.only_here,
+            deleting,
+        );
         match done.await? {
             Tapped::Refused(No::Outdated) => {
                 return Err(outdated(

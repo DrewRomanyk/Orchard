@@ -239,6 +239,34 @@ fn connected<'a>(repo: &'a Path, git: &'a Path) -> orchard_runner::Result<Chosen
 }
 
 impl Orchard {
+    /// A receipt only tells us where the work once was. Without a fresh answer the owner
+    /// must be warned, even if the whole repository is missing.
+    pub(super) async fn on_branches(&self, project: &store::ArchivedProject) -> BTreeSet<String> {
+        let commits: Vec<_> = project
+            .delivered()
+            .into_iter()
+            .filter_map(|id| Commit::parse(id).ok())
+            .collect();
+        if commits.is_empty() {
+            return BTreeSet::new();
+        }
+        let Ok(copy) = self.copy_of(&project.id).await else {
+            return BTreeSet::new();
+        };
+        let (repo, git) = (PathBuf::from(&project.repo), PathBuf::from(&project.git));
+        runner(move || {
+            let found = copy.on_local_branches(connected(&repo, &git)?, &commits, SOON)?;
+            Ok(commits
+                .into_iter()
+                .zip(found)
+                .filter(|(_, there)| *there)
+                .map(|(commit, _)| commit.to_string())
+                .collect())
+        })
+        .await
+        .unwrap_or_default()
+    }
+
     /// Whether something that Orchard started for it still reads or writes there. Its workers are in the
     /// store.
     pub(super) fn uses_its_folders(&self, project: &str) -> bool {

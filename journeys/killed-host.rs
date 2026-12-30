@@ -1759,6 +1759,13 @@ fn deleting_checks_that_delivered_work_is_still_on_a_local_branch() {
     let read = || host.get("/api/archived-projects")[0].clone();
     assert_eq!(read()["onlyHere"], 0);
 
+    fs::rename(place.repo(), place.path("away")).unwrap();
+    let missing = read();
+    assert_eq!(missing["onlyHere"], 1);
+    fs::rename(place.path("away"), place.repo()).unwrap();
+    assert_eq!(delete(&host, &missing).unwrap().0, 409);
+    assert_eq!(read()["onlyHere"], 0);
+
     fs::remove_dir_all(place.repo()).unwrap();
     fs::rename(place.path("fresh"), place.repo()).unwrap();
     let now = read();

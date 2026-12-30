@@ -814,8 +814,14 @@ async fn a_deleted_project_takes_along_what_the_owner_said_when_it_began() -> Re
             .await?;
         desk.all_stopped().await?;
         let shown = desk.store.archived_projects("home").await?.remove(0);
-        let delete =
-            (desk.store).delete_project(tap(), &shown.id, shown.pause, &shown.name, 0, &[]);
+        let delete = (desk.store).delete_project(
+            tap(),
+            &shown.id,
+            shown.pause,
+            &shown.name,
+            0,
+            Default::default(),
+        );
         done(delete.await?);
         let taps: Vec<String> = sqlx::query_scalar("SELECT what FROM commands")
             .fetch_all(&desk.raw)
@@ -914,7 +920,7 @@ async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Resu
     .await?;
     let own = desk.project.clone();
     let delete = async |store: &Store, pause: i64, name: &str| {
-        let delete = store.delete_project(tap(), &own, pause, name, 0, &[]);
+        let delete = store.delete_project(tap(), &own, pause, name, 0, Default::default());
         delete.await
     };
 
@@ -1047,8 +1053,17 @@ async fn what_two_projects_share_stays_with_the_other_one() -> Result<()> {
     let phase = made.await?;
     let shown = desk.store.archived_projects("home").await?.remove(0);
     let delete = async |ending: &[String]| {
-        let delete =
-            (desk.store).delete_project(tap(), &project, shown.pause, &shown.name, 0, ending);
+        let delete = (desk.store).delete_project(
+            tap(),
+            &project,
+            shown.pause,
+            &shown.name,
+            0,
+            orchard_store::Deleting {
+                ending,
+                ..Default::default()
+            },
+        );
         delete.await
     };
     // Something of it still goes on: an action outside, also one that the owner tapped without a task,
@@ -1131,8 +1146,9 @@ async fn work_that_only_orchard_has_is_counted_before_it_is_deleted() -> Result<
         let all = desk.store.archived_projects("home").await?;
         Ok::<_, sqlx::Error>(all.into_iter().next().unwrap())
     };
+    let on_branches = BTreeSet::from([String::from("own")]);
     let counts = async |n: i64| {
-        let now = shown().await?.only_here;
+        let now = shown().await?.only_here(&on_branches);
         assert_eq!(now, n);
         Ok::<_, sqlx::Error>(())
     };
@@ -1154,6 +1170,10 @@ async fn work_that_only_orchard_has_is_counted_before_it_is_deleted() -> Result<
         .bind(&given.phase)
         .execute(&desk.raw)
         .await?;
+    sqlx::query("UPDATE results SET files='own' WHERE id=?")
+        .bind(result)
+        .execute(&desk.raw)
+        .await?;
     // Accepted, but it did not get to the repository.
     counts(1).await?;
     let store = &desk.store;
@@ -1161,6 +1181,10 @@ async fn work_that_only_orchard_has_is_counted_before_it_is_deleted() -> Result<
     counts(1).await?;
     (store.record_given("home", result, "alarms", Given::There)).await?;
     counts(0).await?;
+    let delivered = shown().await?;
+    assert_eq!(delivered.delivered(), BTreeSet::from(["own"]));
+    assert_eq!(delivered.only_here(&BTreeSet::new()), 1);
+    assert_eq!(delivered.only_here(&BTreeSet::from(["other".into()])), 1);
     let edits = SetAside {
         reference: "refs/aside".into(),
         files: 2,
@@ -1175,11 +1199,15 @@ async fn work_that_only_orchard_has_is_counted_before_it_is_deleted() -> Result<
     counts(3).await?;
     let delete = async |lost: i64| {
         let (project, pause, name) = (&on_screen.id, on_screen.pause, &on_screen.name);
-        let delete = store.delete_project(tap(), project, pause, name, lost, &[]);
+        let deleting = orchard_store::Deleting {
+            on_branches: on_branches.clone(),
+            ending: &[],
+        };
+        let delete = store.delete_project(tap(), project, pause, name, lost, deleting);
         delete.await
     };
     let no = Tapped::Refused(Refusal::Outdated);
-    assert_eq!(delete(on_screen.only_here).await?, no);
+    assert_eq!(delete(on_screen.only_here(&on_branches)).await?, no);
     done(delete(3).await?);
     Ok(())
 }
@@ -1205,8 +1233,8 @@ async fn nothing_is_deleted_before_the_edits_of_a_stopped_worker_are_kept() -> R
             &shown.id,
             shown.pause,
             &shown.name,
-            shown.only_here,
-            &[],
+            shown.only_here(&BTreeSet::new()),
+            Default::default(),
         );
         delete.await
     };
@@ -1316,9 +1344,14 @@ async fn a_crash_while_deleting_leaves_all_or_nothing() -> Result<()> {
     let shown = desk.store.archived_projects("home").await?.remove(0);
     let project = desk.project.clone();
     for cuts in 0.. {
-        let delete = desk
-            .store
-            .delete_project(tap(), &project, shown.pause, &shown.name, 0, &[]);
+        let delete = desk.store.delete_project(
+            tap(),
+            &project,
+            shown.pause,
+            &shown.name,
+            0,
+            Default::default(),
+        );
         let _ = cut_short(cuts, delete).await;
         let next = Store::open(&desk.file).await?;
         std::mem::replace(&mut desk.store, next).close().await;

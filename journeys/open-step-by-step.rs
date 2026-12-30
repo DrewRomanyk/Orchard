@@ -2359,7 +2359,14 @@ async fn a_project_with_an_open_flag_is_not_deleted() -> Result<()> {
         let store = &menu.desk.store;
         let one = store.archived_projects("home").await?.remove(0);
         let deleted = store
-            .delete_project(tap(), &one.id, one.pause, &one.name, one.only_here, &[])
+            .delete_project(
+                tap(),
+                &one.id,
+                one.pause,
+                &one.name,
+                one.only_here(&Default::default()),
+                Default::default(),
+            )
             .await?;
         match may {
             true => done(deleted),

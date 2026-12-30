@@ -500,6 +500,20 @@ impl Project {
         })
     }
 
+    /// Which commits are reachable from local branches, including ones the owner renamed.
+    /// A tag, remote-tracking reference or loose object alone does not count.
+    pub fn on_local_branches(
+        &self,
+        owner: Chosen<'_>,
+        commits: &[Commit],
+        limit: Duration,
+    ) -> Result<Vec<bool>> {
+        let owner = Repository::chosen(owner, "refs/heads/orchard-")?;
+        self.beside(&owner, |window| {
+            super::reachable_from(window, limit, commits, "--branches")
+        })
+    }
+
     /// Whether this commit is in the owner's repository, on any branch or on none. Reads only.
     pub fn is_there<'a>(&self, owner: impl Into<Chosen<'a>>, commit: &Commit) -> Result<bool> {
         let owner = Repository::chosen(owner.into(), "refs/heads/orchard-")?;
