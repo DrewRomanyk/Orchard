@@ -24,6 +24,15 @@ const THEIRS: &str = "(space,id) IN (SELECT space,account FROM plugin_accounts)"
 /// Its runs end here too. Such an agent can work on and still has its token, so there may be no moment, and
 /// no failure of a later step, in which it still saves for a run that the owner is asked to look for.
 pub(crate) async fn end_every_yes(tx: &mut SqliteConnection) -> Result<()> {
+    let had_any = "SELECT EXISTS (SELECT 1 FROM plugins) OR EXISTS (SELECT 1 FROM plugin_accounts)
+        OR EXISTS (SELECT 1 FROM plugin_runs)";
+    // Most data never had one, and then the step leaves no trace in it.
+    if !sqlx::query_scalar::<_, bool>(had_any)
+        .fetch_one(&mut *tx)
+        .await?
+    {
+        return Ok(());
+    }
     let accounts: Vec<(String, String)> =
         sqlx::query_as("SELECT space,account FROM plugin_accounts ORDER BY space,account")
             .fetch_all(&mut *tx)

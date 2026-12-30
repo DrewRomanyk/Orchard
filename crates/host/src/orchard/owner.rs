@@ -637,7 +637,11 @@ impl Orchard {
     /// Whatever is only in the way for now lets the words wait. On an account of a plugin nothing starts ever
     /// again, so there it would be for good.
     async fn can_go_on(&self, on: &Continues) -> Reply<()> {
-        if self.account(&on.account_id).await?.plugin.is_some() {
+        let all = self.store.accounts(SPACE).await?;
+        if all
+            .iter()
+            .any(|one| one.id == on.account_id && one.plugin.is_some())
+        {
             self.usable(&on.account_id).await?;
         }
         self.same_person(&on.account_id, &on.signed_in)

@@ -153,11 +153,11 @@ impl Store {
             "SELECT phase,generation,o.plugin,o.go_at,a.name,{PRODUCT},g.folder
             FROM workers w JOIN plugin_runs o USING(space,phase,generation)
             JOIN runs r USING(space,phase,generation)
+            LEFT JOIN unproven_ends u USING(space,phase,generation)
             JOIN accounts a ON a.space=r.space AND a.id=r.account
             LEFT JOIN plugin_accounts p ON p.space=r.space AND p.account=r.account AND p.plugin=o.plugin
             LEFT JOIN plugins g ON g.space=o.space AND g.id=o.plugin
-            LEFT JOIN unproven_ends u USING(space,phase,generation)
-            WHERE space=? AND state<>'active' AND stopped=0 AND o.go_at IS NOT NULL
+            WHERE w.space=? AND state<>'active' AND stopped=0 AND o.go_at IS NOT NULL
                 AND u.accepted_at IS NULL ORDER BY o.go_at, phase"
         );
         let rows: Vec<Row> = sqlx::query_as(&sql).bind(space).fetch_all(&self.0).await?;
