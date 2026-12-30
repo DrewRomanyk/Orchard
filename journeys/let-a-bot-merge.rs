@@ -459,7 +459,10 @@ globalThis.fetch = async (url, { method, body }) => {
   await demo.send("github.com", method, new URL(url).pathname, JSON.parse(body));
   return Response.json({}, { status: 503, headers: { "retry-after": "1" } });
 };
-export const { send, Refused } = await import("./writer.mjs");
+const writer = await import("./writer.mjs");
+export const Refused = writer.Refused;
+export const send = (host, method, ...rest) =>
+  (method === "GET" ? demo : writer).send(host, method, ...rest);
 "#,
     )
     .unwrap();
