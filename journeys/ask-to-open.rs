@@ -2058,3 +2058,42 @@ fn new_readers_or_another_account_on_the_held_token_stop_the_push() {
         orchard.stop();
     }
 }
+
+#[test]
+fn archiving_a_pending_wish_keeps_the_other_projects_inbox_open() {
+    let (desk, orchard, project) = begun(None);
+    let asked = orchard.add_task(&project, "Alarms");
+    accept_all(&orchard, &asked);
+    assert_eq!(says(&orchard, &asked), ["needs_you wish"]);
+    let wish = orchard.task(&asked)["wish"]["id"].clone();
+
+    let other = Place::new();
+    let second = orchard.add_project_with(&other, &json!([]));
+    desk.place.script("implement", r#"
+call request_help {"kind": "clarification", "goal": "Test it", "situation": "One file.", "ask": "Where?", "blocking": true, "safeDefault": "Wait."}
+finish
+"#);
+    let question = orchard.add_task(&second, "Clock");
+    orchard.start_phase(&question, "Implement");
+    until("the other question needs the owner", || {
+        says(&orchard, &question)
+            .iter()
+            .any(|line| line.starts_with("needs_you "))
+    });
+    let before = says(&orchard, &question);
+
+    let path = format!("/api/projects/{project}/archive");
+    let card = orchard.get(&path);
+    let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"],
+        "stops": [], "pullRequests": [], "waitedForBy": [] });
+    let archived = orchard.tap(&path, &seen);
+    let during = orchard.try_get("/api/inbox").unwrap();
+    let back = json!({ "pause": archived[0]["pause"] });
+    orchard.tap(&format!("/api/projects/{project}/bring-back"), &back);
+    assert_eq!(orchard.task(&asked)["wish"]["id"], wish);
+    go_on(&orchard, &project);
+    assert_eq!(says(&orchard, &asked), ["needs_you wish"]);
+    assert_eq!(during.0, 200, "GET /api/inbox: {}", during.1);
+    assert_eq!(lines(&during.1, &question), before);
+    assert!(lines(&during.1, &asked).is_empty());
+}
