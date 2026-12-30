@@ -9,7 +9,11 @@ set -euo pipefail
 asks=${GITHUB_TOKEN:-}
 unset GITHUB_TOKEN
 version=2026.10.25
-[ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] || { echo "Nobody wrote down the sum of mise for this computer."; exit 1; }
+case $(uname -s)-$(uname -m) in
+  Linux-x86_64) kind=linux-x64 sum=5d362ecc578dc7c146679b841dda949d6472cbf86ff5635db7afdca1b6b3fd87 ;;
+  Darwin-arm64) kind=macos-arm64 sum=8a3ef00765b009278197aba627ac00d6e9c63f6aeb04d4f4b2cfe0e59ddc2fd6 ;;
+  *) echo "Nobody wrote down the sum of mise for this computer."; exit 1 ;;
+esac
 # Now and then such a computer reaches nothing for a while. mise tries again for 5 seconds only, and a part that has no tools makes
 # a whole run of `main` worth nothing. So whatever is downloaded here gets two minutes more.
 patiently() {
@@ -27,12 +31,12 @@ beside() {
   "$@" &
   all+=("$!")
 }
-kind=linux-x64 sum=5d362ecc578dc7c146679b841dda949d6472cbf86ff5635db7afdca1b6b3fd87
 bin=$HOME/.local/bin
 mkdir -p "$bin"
 # Else a program that begins before all tools are there would load the rest itself, a second time.
 export MISE_EXEC_AUTO_INSTALL=false
-if [ "${1:-}" = room ]; then
+# A Mac already has all that its rooms need.
+if [ "${1:-}" = room ] && [ "$(uname -s)" = Linux ]; then
   # Ubuntu lets no program do much in a namespace of its own, and these tests need it as on a Linux without that limit. Its narrower
   # way, in docs/start-on-linux.md, is not enough for the tests that play a network. An owner never needs this and should not do it.
   sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
