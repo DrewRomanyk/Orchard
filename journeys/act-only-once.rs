@@ -1070,6 +1070,54 @@ async fn what_the_rule_wants_no_more_is_over_for_all_tasks_of_the_project() -> R
     Ok(())
 }
 
+/// The owner says no to what the rule wants now, while the other task still has its question from before.
+#[tokio::test]
+async fn a_no_for_one_task_ends_the_older_question_of_the_other() -> Result<()> {
+    let mut post = Post::open().await?;
+    let mut one_more = if_signed(Who::ByItself);
+    let step = Limit::Step {
+        from: "pages".into(),
+        step: 1.0,
+        at_least: None,
+        at_most: None,
+    };
+    one_more.input.insert("pages".into(), step);
+    let long = |pages| Letter { pages, ..signed(1) };
+    post.see(&long(8)).await?;
+    post.set_rule(Some(&one_more), "One page more").await?;
+    let first = post.task.clone();
+    let other = post.desk.ready("Write to the other baker").await?;
+    link(&post.desk.store, "home", outside::letter("one", &other)).await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    for task in [&first, &other] {
+        post.desk.drop(task).await?;
+        post.desk.take_up(task).await?;
+        post.task = task.clone();
+        assert_eq!(post.by_rule(None, 2).await?, rests);
+    }
+    post.see(&long(6)).await?;
+    post.task = first;
+    assert_eq!(post.by_rule(None, 3).await?, rests);
+    let seven = post.question().await?.expect("a question");
+    assert_eq!(seven.input, pages(7));
+    done(post.desk.store.decline_action(tap(), &seven.id, 4).await?);
+    post.task = other;
+    let looks = async || {
+        let store = &post.desk.store;
+        let all = store
+            .rules_here("home", &post.ids.artifact, &post.kind, 5)
+            .await?;
+        let one = all.into_iter().find(|one| one.task == post.task);
+        Ok::<_, sqlx::Error>(one.expect("its rule").asks_anew)
+    };
+    assert!(looks().await?, "nine is still there");
+    let asked = Allowed::No(NotNow::AskedOwner);
+    assert_eq!(post.by_rule(None, 5).await?, asked);
+    assert_eq!(post.question().await?, None);
+    assert!(!looks().await?, "that is all");
+    Ok(())
+}
+
 /// Both of them would send the same letter, so the owner sees one question and answers it once. Each task still says that
 /// it would, because each can be let alone.
 #[tokio::test]

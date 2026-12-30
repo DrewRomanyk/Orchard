@@ -2496,11 +2496,13 @@ CREATE TABLE IF NOT EXISTS drops (
 CREATE UNIQUE INDEX IF NOT EXISTS dropped_once ON drops (space, task) WHERE taken_up IS NULL;
 
 -- The owner took this task up again at `at`, on the one clock, or opened its complete `initiative` again.
--- Until they let their rules act for it once more, which takes the row away, a rule only asks them.
+-- Until they let their rules act for it once more, which takes the row away, a rule only asks them. If it came back more
+-- than once until then, `began` is the first time.
 CREATE TABLE IF NOT EXISTS resting_rules (
     space TEXT NOT NULL,
     task TEXT NOT NULL,
     at INTEGER NOT NULL,
+    began INTEGER NOT NULL,
     initiative TEXT,
     PRIMARY KEY (space, task),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),

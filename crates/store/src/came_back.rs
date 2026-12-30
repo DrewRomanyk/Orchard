@@ -99,7 +99,7 @@ pub(crate) async fn rest(
     at: i64,
 ) -> Result<()> {
     sqlx::query(
-        "INSERT INTO resting_rules(space,task,at) VALUES (?,?,?)
+        "INSERT INTO resting_rules(space,task,at,began) VALUES (?1,?2,?3,?3)
         ON CONFLICT (space,task) DO UPDATE SET at=excluded.at, initiative=NULL",
     )
     .bind(space)
@@ -119,8 +119,8 @@ pub(crate) async fn rest_all(
     at: i64,
 ) -> Result<()> {
     sqlx::query(
-        "INSERT INTO resting_rules(space,task,at,initiative)
-        SELECT space,task,?3,initiative FROM members WHERE space=?1 AND initiative=?2
+        "INSERT INTO resting_rules(space,task,at,began,initiative)
+        SELECT space,task,?3,?3,initiative FROM members WHERE space=?1 AND initiative=?2
         ON CONFLICT (space,task) DO UPDATE SET at=excluded.at, initiative=excluded.initiative",
     )
     .bind(space)
@@ -508,8 +508,13 @@ impl Store {
         if shown.is_empty() || !shown.iter().all(is_so) {
             return Ok(Refusal::Outdated.into());
         }
-        for LetAct { task, since, .. } in shown {
-            let rested = came_back(&mut tx, space, task).await?;
+        for LetAct { task, .. } in shown {
+            let began: Option<i64> =
+                sqlx::query_scalar("SELECT began FROM resting_rules WHERE space=? AND task=?")
+                    .bind(space)
+                    .bind(task)
+                    .fetch_optional(&mut *tx)
+                    .await?;
             lets_act(&mut tx, space, task).await?;
             // Also one that an agent proposed a moment ago, of which nobody asked its rule yet.
             sqlx::query(
@@ -526,7 +531,7 @@ impl Store {
                 "You let your rules act for this task again.",
             )
             .await?;
-            wishes::rests_no_more(&mut tx, space, (task, rested.map(|_| *since))).await?;
+            wishes::rests_no_more(&mut tx, space, (task, began)).await?;
         }
         let project = project_of(&mut tx, space, &shown[0].task).await?;
         tap.record(&mut tx, &what, id, project.as_deref()).await?;

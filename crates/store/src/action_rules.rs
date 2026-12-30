@@ -646,7 +646,7 @@ impl Store {
             let asked = asked_owner(&mut tx, here, &there.reading.version, of).await?;
             all.push(RuleHere {
                 asked_owner: !asked.is_empty(),
-                asks_anew: !asked.is_empty() && !asked.iter().any(|one| one.is_fresh),
+                asks_anew: !asked.is_empty() && !is_settled(&asked),
                 came_back,
                 next_try,
                 rule,
@@ -1344,7 +1344,7 @@ async fn allowed(
         None => asked_owner(tx, here, &there.reading.version, of).await?,
         Some(_) => vec![],
     };
-    if is_left && because.is_none() || asked.iter().any(|one| one.is_fresh) {
+    if is_left && because.is_none() || is_settled(&asked) {
         return Ok(Err(NotNow::AskedOwner.into()));
     }
     let standing = standing(tx, place, &rule, &there, wanted.kind, now).await?;
@@ -1423,6 +1423,13 @@ struct AskedOnce {
     input: String,
     /// Nothing new was read since, so the rule wants the same.
     is_fresh: bool,
+    /// The owner did not answer it so far.
+    is_open: bool,
+}
+
+/// Whether they say all about what the rule wants now. Beside a newer no, a question from before can still be there.
+fn is_settled(asked: &[AskedOnce]) -> bool {
+    asked.iter().any(|one| one.is_fresh) && !asked.iter().any(|one| one.is_open && !one.is_fresh)
 }
 
 /// What this rule would do by itself for this version and is with the owner for this task, or they said no to it.
@@ -1433,8 +1440,8 @@ async fn asked_owner(
     version: &str,
     (task, rule): (&str, &str),
 ) -> Result<Vec<AskedOnce>> {
-    let asked: Vec<(String, String, bool)> = sqlx::query_as(
-        "SELECT x.id, x.input, x.reading IS a.reading AS is_fresh FROM artifact_actions x
+    let asked: Vec<(String, String, bool, bool)> = sqlx::query_as(
+        "SELECT x.id, x.input, x.reading IS a.reading, x.state='asks' FROM artifact_actions x
             JOIN tasks t ON t.space=x.space AND t.id=x.task
             JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
             WHERE x.space=? AND x.artifact=? AND x.action=? AND x.version=? AND x.by='rule' AND x.rests=?
@@ -1451,10 +1458,11 @@ async fn asked_owner(
     .await?;
     Ok(asked
         .into_iter()
-        .map(|(id, input, is_fresh)| AskedOnce {
+        .map(|(id, input, is_fresh, is_open)| AskedOnce {
             id,
             input,
             is_fresh,
+            is_open,
         })
         .collect())
 }
