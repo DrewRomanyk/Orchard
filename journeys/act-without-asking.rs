@@ -881,7 +881,9 @@ fn what_nobody_can_read_now_is_on_the_list_of_what_rules_do() {
     assert_eq!(host.refused(&path, &only_one).0, 409);
     assert_eq!(desk.acts(), 0, "nobody tapped");
     host.tap(&path, &lets(&rests));
-    until("acted", || (desk.percents()[0] == 50).then_some(()));
+    until("acted", || {
+        (desk.outside.says("new-menu")["percent"] == 50).then_some(())
+    });
     std::fs::write(&file, switch.to_string()).unwrap();
     look(host, &older);
     until("acted there", || (desk.percents()[1] == 50).then_some(()));
