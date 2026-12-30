@@ -157,7 +157,7 @@ test("a build that failed on any Mac is told, and one without room on the disk i
 });
 
 test("the Macs of a change play all kinds of steps that there are, and each builds what it tests", () => {
-  assert.deepEqual(SHARES.map(one => partsOf(one, plan)), [["build", "rust:1/3"], ["build", "rust:2/3"], ["build", "rust:3/3"], ["small", "lint", "pages"]]);
+  assert.deepEqual(SHARES.map(one => partsOf(one, plan)), [["build", "rust:1/3"], ["build", "rust:2/3"], ["build", "rust:3/3"], ["small", "pages"], ["lint"]]);
   assert.deepEqual(partsOf("others", planOf([...NAMES, "Rust: Orchard as a service"])).at(-1), "service", "one that comes later is there too");
 });
 
@@ -185,7 +185,11 @@ test("only main's own workflow says it, begun by hand, and what runs a commit ca
   // The commit's own scripts could say anything, so main's play and join.
   assert.match(play, /run: exec mise exec -- node "\$RUNNER_TEMP\/own\/scripts\/github\/mac\.mjs" play "\$SHARE"\n/);
   assert.match(play, /git worktree add --quiet --detach "\$RUNNER_TEMP\/own" "\$BASE"\n/);
-  assert.deepEqual([.../share: \[(.+)\]/.exec(play)[1].matchAll(/[\w:/]+/g)].map(([one]) => one), SHARES);
+  const matrix = /share: \$\{\{ fromJSON\((.+)\) \}\}/.exec(play)[1];
+  const shares = (event_name, division) => JSON.parse(new Function("github", "inputs", `return ${matrix}`)({ event_name }, { division }));
+  assert.deepEqual(shares("workflow_dispatch"), SHARES);
+  assert.deepEqual(shares("merge_group", "group"), SHARES);
+  assert.deepEqual(shares("merge_group", ""), SHARES.slice(0, 4));
 });
 
 test("each attempt only reads what it wrote itself, and no job of a change stands behind five Macs for ever", () => {
@@ -291,11 +295,11 @@ test("the last job writes one status to exactly this commit, with its own addres
 
 test("a Mac plays its share of the commit without the job's token, and tells the plan and one build that is good", () => {
   const partsPlayed = one => one.played.slice(1).map(({ args }) => args[args.indexOf("--part") + 1]);
-  const [first, second, , others] = SHARES.map(one => runs(["play", one], { its: null, env: { SHARE: one } }));
-  assert.deepEqual([first, second, others].map(one => [one.status, partsPlayed(one), one.told]), [
-    [0, ["build", "rust:1/3"], ["build-rust-1-3.json", "plan-rust-1-3.json", "rust-1-3.json"]], [0, ["build", "rust:2/3"], ["plan-rust-2-3.json", "rust-2-3.json"]], [0, ["small", "lint", "pages"], ["lint.json", "pages.json", "plan-others.json", "small.json"]]]);
+  const [first, second, , others, lint] = SHARES.map(one => runs(["play", one], { its: null, env: { SHARE: one } }));
+  assert.deepEqual([first, second, others, lint].map(one => [one.status, partsPlayed(one), one.told]), [
+    [0, ["build", "rust:1/3"], ["build-rust-1-3.json", "plan-rust-1-3.json", "rust-1-3.json"]], [0, ["build", "rust:2/3"], ["plan-rust-2-3.json", "rust-2-3.json"]], [0, ["small", "pages"], ["pages.json", "plan-others.json", "small.json"]], [0, ["lint"], ["lint.json", "plan-lint.json"]]]);
   assert(others.plan.began > plan.began);
-  for (const { args, env } of [...first.played, ...others.played]) {
+  for (const { args, env } of [...first.played, ...others.played, ...lint.played]) {
     assert(args.includes("--mac"));
     assert.deepEqual(env.filter(name => /^(GITHUB_|GH_|RUNNER_|CI$|COMMIT$|SHARE$)/.test(name)), []);
   }
@@ -306,6 +310,6 @@ test("a Mac plays its share of the commit without the job's token, and tells the
   const full = changed("fs", "it.statfsSync = () => ({ bavail: 0, bsize: 1 })");
   const fails = 'if (value("--part") === "small") process.exitCode = 1;', isFull = env => runs(["play", "others"], { its: null, check: fails, env }).small.isFull;
   assert.deepEqual([isFull(full), isFull({})], [true, undefined]);
-  assert.deepEqual([unbuilt, red].map(one => [one.status, partsPlayed(one)]), [[1, ["build"]], [1, ["small", "lint", "pages"]]]);
+  assert.deepEqual([unbuilt, red].map(one => [one.status, partsPlayed(one)]), [[1, ["build"]], [1, ["small", "pages"]]]);
   assert.deepEqual([runs(["play", "rust:1/4"])].map(one => [one.status, one.played]), [[1, []]]);
 });

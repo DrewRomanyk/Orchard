@@ -9,6 +9,7 @@ import { join as path, matchesGlob } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PARTS, isDivided, kindOf, readPart, secondsOfStep, share } from "../divide.mjs";
+import { EACH, GROUP, GROUPS, LINUX, MACS, PLACES, SINGLES, WHOLES } from "../places.mjs";
 import { TRUNK } from "../trunk.mjs";
 import { AT_GITHUB, coveredBy, hasRepeated, WHOLES } from "../what-ran.mjs";
 import { forCheck, gaps, PAGE, partsOf, queueResult, result } from "./parts.mjs";
@@ -28,7 +29,7 @@ function good(its = plan) {
     const part = readPart(text), names = NAMES.filter(name => kindOf(name) === part.kind && (part.at === 1 || isDivided(name)));
     return { commit: SHA, since: OLD, part: text, what: "the quick check", everyStep: NAMES, guarded: its.guarded, leftOut: ["Contracts"], isStopped: false, late: [], repeated: { all: ["a", "b"], missed: [] },
       steps: names.map((name) => {
-        const all = isDivided(name) ? TESTS : undefined, ran = all && share(all, part, { keyOf: one => one, secondsOf: () => 1 });
+        const all = isDivided(name) ? TESTS : undefined, ran = all && share(all, part, { keyOf: one => one, secondsOf: () => 1 }).flatMap(key => Array(Number(/, (\d+) times$/.exec(name)?.[1] ?? 1)).fill(key));
         return { name, is: "pass", took: "   1.0 s", command: "x", said: all ? said.rust(ran.length) : said.other, isRepeat: name === AGAIN, ...(all && { share: { all, ran, late: [], untried: [] } }) };
       }) };
   });
@@ -99,7 +100,8 @@ test("a step without a result is no pass, whatever a part calls it", () => {
 
 test("a test that the split left out is found and named", () => {
   for (const name of [RUST, PAGES, AGAIN]) {
-    const told = good(), step = stepOf(told, told.find(one => one.steps.some(step => step.name === name)).part, name), lost = step.share.ran.shift();
+    const told = good(), step = stepOf(told, told.find(one => one.steps.some(step => step.name === name)).part, name), lost = step.share.ran[0];
+    step.share.ran = step.share.ran.filter(key => key !== lost);
     const { state, title } = end(told);
     assert.equal(state, "error", name);
     assert(title.includes("no part ran 1 of 10 tests of") && gaps({ plan, told, commit: SHA })[0].endsWith(lost), title);
@@ -117,7 +119,8 @@ test("parts that do not agree on what there is to run have no result", () => {
 test("only a repeat may lack time, and then the result says so", () => {
   for (const [name, state] of [[RUST, "error"], [AGAIN, "success"]]) {
     const told = good(), { share } = stepOf(told, "rust:1/3", name);
-    share.late.push(share.ran.pop());
+    share.late.push(share.ran[0]);
+    share.ran = share.ran.filter(key => key !== share.late[0]);
     told[0].repeated = { all: ["a", "b"], missed: ["b"] };
     const ended = end(told);
     assert.equal(ended.state, state, name);
@@ -749,6 +752,8 @@ test("the queue gates both systems, retries only broken runs and always decides 
   assert.match(queue, /^  merge_group:\n    branches: \[main\]\n    types: \[checks_requested\]/m);
   assert.match(queue, /if: always\(\) && needs.switch.outputs.active != 'false'\n    needs: \[switch, review, linux, retry, mac, second\]/);
   assert.match(queue, /needs.switch.result == 'success' && needs.switch.outputs.active == 'true'/);
+  assert.equal(queue.match(/division: \$\{\{ needs.review.outputs.division \}\}/g).length, 4);
+  assert.match(flow, /DIVISION: \$\{\{ inputs.division \}\}/);
   assert.match(queue, /needs: review\n    name: Group on Linux/);
   assert.match(queue, /needs: review\n    if: needs.review.outputs.mac == 'yes'/);
   for (const job of ["linux", "mac"]) assert(queue.includes(`needs.${job}.outputs.state == 'error'`));
@@ -816,4 +821,55 @@ test("the queue reserves status names and only its decision can be the required 
     assert(result.includes("pattern: " + prefix + "-first-${{ github.run_attempt }}-*"));
     assert.match(result, /if: github.event_name == 'merge_group' && inputs.round == 'second'[^]*path: \$\{\{ runner.temp \}\}\/previous/);
   }
+});
+
+test("another copy never counts for a missing one, within a step or across parts", () => {
+  for (const kind of ["pages", "host", "rust"]) {
+    const name = kind === "rust" ? AGAIN : `Browser: test:${kind === "host" ? "host" : "browser"}, 10 times`;
+    const its = { ...plan, steps: [{ name, kind, seconds: 10_000 }] };
+    const parts = Object.values(partsOf(its)).flat();
+    const reports = parts.map((part, i) => {
+      const mine = TESTS.filter((_, at) => at % parts.length === i);
+      const share = { all: TESTS, ran: mine.flatMap(key => Array(kind === "rust" ? 5 : 10).fill(key)), late: [], untried: [] };
+      return { ...good()[0], part, everyStep: [name], steps: [{ name, share, is: "pass", isRepeat: true }] };
+    });
+    const check = () => gaps({ plan: its, told: reports, commit: SHA });
+    assert.deepEqual(check(), []);
+    for (const step of reports.map(report => report.steps[0])) step.share.all = [...TESTS, TESTS[0]];
+    assert.match(check()[0], /twice/);
+    for (const step of reports.map(report => report.steps[0])) step.share.all = TESTS;
+    const ran = reports[0].steps[0].share.ran;
+    ran.push("foreign");
+    assert.match(check()[0], /outside the list/);
+    ran.pop();
+    ran.push(reports[1].steps[0].share.ran[0]);
+    assert.match(check()[0], /how often/);
+    ran.shift();
+    assert(check().length > 0);
+  }
+});
+
+test("a group divides the whole check within its reservation, including when it repeats", () => {
+  const names = [...NAMES, "Contracts", "Browser: test:browser", "Browser: test:host, 10 times"];
+  const its = { ...plan, division: "group", steps: names.map(name => ({ name, kind: kindOf(name), seconds: 1 })) };
+  const { build, behind, alone } = partsOf(its);
+  assert.deepEqual(build, ["build"]);
+  assert.equal(behind.length + alone.length, LINUX);
+  assert(LINUX * GROUPS + MACS + SINGLES + WHOLES * EACH <= PLACES);
+  assert(behind.length <= 20 && alone.length <= 20);
+  for (const [kind, count] of Object.entries(GROUP)) assert.equal([...behind, ...alone].filter(one => readPart(one).kind === kind).length, count);
+  assert.throws(() => partsOf({ ...its, division: "unknown" }), /Unknown division/);
+  const check = told => gaps({ plan: its, told, commit: SHA });
+  const parts = good(its);
+  assert.deepEqual(check(parts), []);
+  for (const part of parts) assert.match(check(parts.filter(one => one !== part))[0], /missing/);
+  const first = parts.find(one => one.part === "pages:1/" + GROUP.pages);
+  first.steps[0].share.ran.push(TESTS[0]);
+  assert.match(check(parts)[0], /how often/);
+});
+
+test("each demo gets a different computer before the other tests fill them", () => {
+  const items = ["large", "demo1", "demo2", "tiny"];
+  const by = { keyOf: one => one, secondsOf: one => one === "large" ? 100 : 1, alone: one => one.startsWith("demo") };
+  for (const at of [1, 2]) assert.deepEqual(share(items, { at, of: 2 }, by).filter(by.alone), ["demo" + at]);
 });

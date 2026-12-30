@@ -19,9 +19,9 @@ import { cut, forCheck, gaps, joined, quietly } from "./parts.mjs";
 
 const OTHERS = "others";
 /** What each Mac of a change plays. Each builds the tests of Rust itself, because the others would only wait for the one that does it. */
-export const SHARES = ["rust:1/3", "rust:2/3", "rust:3/3", OTHERS];
+export const SHARES = ["rust:1/3", "rust:2/3", "rust:3/3", OTHERS, "lint"];
 /** Which parts of check.mjs these are, in this order. The plan names what there is beside Rust. */
-export const partsOf = (share, { steps }) => share === OTHERS ? [...new Set(steps.map(one => one.kind))].filter(kind => !["build", "rust"].includes(kind)) : ["build", share];
+export const partsOf = (share, { steps }) => share === OTHERS ? [...new Set(steps.map(one => one.kind))].filter(kind => !["build", "rust", "lint"].includes(kind)) : share === "lint" ? ["lint"] : ["build", share];
 /** What stands behind each result, so that nobody takes it for one of the owner's Mac. */
 export const WHERE = ", on GitHub's Macs";
 /**
