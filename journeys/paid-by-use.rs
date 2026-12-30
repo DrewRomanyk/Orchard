@@ -1,7 +1,6 @@
 // Guards room, leaves, rights, tap: a token goes to the gateway that was confirmed and is never written down
 //! Work on an account that is paid by use: the gateway, the token and what is never written down.
 //! The gateway and Claude Code are stand-ins, and everything between them is real.
-#![cfg_attr(on_a_mac_too, doc = "No tool is held to its gateway there")]
 
 #[cfg(target_os = "linux")]
 #[path = "../crates/runner/tests/common/lookups.rs"]
@@ -14,14 +13,13 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     path::Path,
-    process::Stdio,
     sync::{Arc, Mutex},
     thread,
 };
 
 use program::{
-    Orchard, Place, approval, keep_account as keep, made_up, new_id, phase, resume, seen_phases,
-    start, text, write_program,
+    Orchard, Place, approval, keep_account as keep, new_id, phase, resume, seen_phases, start,
+    text, write_program,
 };
 use serde_json::{Value, json};
 
@@ -392,11 +390,13 @@ fn holding(folder: &Path, text: &str) -> Vec<String> {
     found
 }
 
+#[cfg_attr(on_a_mac_too, doc = "No tool is held to its gateway there")]
 #[test]
 fn claude_code_reaches_only_the_gateway_and_its_token_is_written_nowhere() {
     a_run_reaches_only_the_gateway("claude", "/anthropic/v1/messages");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "No tool is held to its gateway there")]
 #[test]
 fn codex_reaches_only_the_gateway_and_its_token_is_written_nowhere() {
     a_run_reaches_only_the_gateway("codex", "/anthropic/responses");
@@ -641,6 +641,7 @@ fn no_part_of_a_long_token_is_shown_or_stored() {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "The command for a token is ended in another way")]
 #[test]
 fn a_run_that_ended_while_its_command_works_gets_no_token() {
     let (place, gateway) = (Place::lasting(), Gateway::open());
@@ -779,6 +780,7 @@ impl Drop for Guard {
 }
 
 /// On a busy computer a guard can take longer than everything else at the end (372).
+#[cfg_attr(on_a_mac_too, doc = "The command for a token is ended in another way")]
 #[test]
 fn a_host_that_closes_leaves_no_command_for_a_token_behind() {
     let place = Place::lasting();
@@ -798,6 +800,7 @@ fn a_host_that_closes_leaves_no_command_for_a_token_behind() {
 }
 
 /// Until then the old command could still act beside the new Host.
+#[cfg_attr(on_a_mac_too, doc = "What is left is found and named in another way")]
 #[test]
 fn no_host_starts_while_a_guard_of_the_last_one_is_left_and_both_say_so() {
     let place = Place::lasting();
@@ -831,6 +834,7 @@ fn no_host_starts_while_a_guard_of_the_last_one_is_left_and_both_say_so() {
 }
 
 /// Nobody sets a sign for this one, as for the token.
+#[cfg_attr(on_a_mac_too, doc = "A question to a tool is ended in another way")]
 #[test]
 fn a_host_that_closes_ends_a_question_to_a_tool_too() {
     let place = Place::lasting();
@@ -1065,6 +1069,7 @@ fn an_account_with_a_proxy_and_a_place_for_its_address_starts_nothing() {
     starts_nothing(both, "It has a proxy and also a place for its address.");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "No tool is held to its gateway there")]
 #[test]
 fn an_account_whose_proxy_cannot_be_used_starts_nothing() {
     if !cfg!(target_os = "linux") {
@@ -1287,6 +1292,7 @@ fn another_proxy_ends_what_was_approved_and_keeps_the_budget() {
 }
 
 /// Where Orchard cannot hold a tool to its gateway, the owner reads that before they choose it.
+#[cfg_attr(on_a_mac_too, doc = "No tool is held to its gateway there")]
 #[test]
 fn the_page_says_whether_a_tool_is_held_to_its_gateway() {
     let place = Place::lasting();

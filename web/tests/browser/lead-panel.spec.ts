@@ -1,6 +1,6 @@
 // Guards tap, data: what a tap at the Lead sends, stops and starts, and that no words are lost
 import type { Page } from "@playwright/test";
-import { asksFor, audit, chosen, expect, picker, sidebar, takeRow, takes, tapRow, test, type Orchard } from "./orchard.ts";
+import { asksFor, audit, chosen, expect, holdRequest, picker, sidebar, takeRow, takes, tapRow, test, type Orchard } from "./orchard.ts";
 
 // The Lead answers in the panel that every page shares: what a message is about, and how one starts fresh with a new one.
 
@@ -186,6 +186,18 @@ test("words that did not arrive keep what they were about, wherever one takes th
   await expect(page).toHaveURL(/#\/projects\/prj-orchard\?panel=lead\.prj-orchard\.task\.t-late$/);
   await expect(chip(page)).toHaveText(`About ${LATE}`);
   await expect(field(page)).toHaveValue("Is this still needed?");
+  // Also from there while nobody can read what the Lead and the owner wrote.
+  await lost();
+  await page.route(`**${TALK}`, (route) => (route.request().method() === "GET" ? route.fulfill({ status: 403, json: { error: "forbidden", message: "Not for this session." } }) : route.fallback()));
+  await page.goto(`${orchard.url}#/projects/prj-orchard`);
+  mock.changed([], ["prj-orchard"]);
+  await expect(page.getByText("Not for this session.")).toBeVisible();
+  await page.getByRole("button", { name: "Change it" }).click();
+  await expect(page).toHaveURL(/#\/projects\/prj-orchard\?panel=lead\.prj-orchard\.task\.t-late$/);
+  await page.unroute(`**${TALK}`);
+  mock.changed([], ["prj-orchard"]);
+  await expect(chip(page)).toHaveText(`About ${LATE}`);
+  await expect(field(page)).toHaveValue("Is this still needed?");
 });
 
 test("a message that may have arrived goes out again with what it was about, whatever was opened since", async ({ page, orchard }) => {
@@ -235,8 +247,13 @@ test("starting fresh asks first and says what the new Lead forgets, then a line 
   await expect(asksFirst(page)).toHaveCount(0);
   await expect(fresh(page)).toBeFocused();
   expect(orchard.sent()).toEqual([]);
+  const refresh = holdRequest(mock, "POST", `${LEAD}/refresh`);
   await fresh(page).click();
   await begin(page).click();
+  await refresh.asked;
+  await expect(asksFirst(page).getByText("Sending…")).toBeVisible();
+  await expect(line(page)).toHaveCount(0);
+  refresh.release();
   await expect(asksFirst(page)).toHaveCount(0);
   await expect(line(page)).toHaveText(/^You started fresh at .*\. The new Lead does not remember what stands above\.$/);
   await expect(talk(page)).toContainText("The question about kept edits.");
@@ -248,8 +265,17 @@ test("starting fresh asks first and says what the new Lead forgets, then a line 
   // Once more says nothing new.
   await expect(fresh(page)).toHaveAttribute("aria-disabled", "true");
   await expect(fresh(page)).toHaveAccessibleDescription("Nothing was said since the last time.");
+  await expect(send(page)).toHaveAttribute("aria-disabled", "false");
+  const message = holdRequest(mock, "POST", TALK);
   await send(page).click();
+  await message.asked;
+  await expect(field(page)).toBeDisabled();
+  message.release();
+  // News can put the message in the log before the answer clears the draft.
+  await expect(field(page)).toHaveValue("");
+  await expect(field(page)).toBeEnabled();
   await expect(talk(page).getByRole("group", { name: "You" }).last()).toContainText("Begin with the logs.");
+  await expect(page.getByRole("region", { name: "Write to the Lead" }).getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
   expect(last(orchard).body).toMatchObject({ working: false, newest: 2, mark: 1 });
   await page.reload();
   await expect(line(page)).toHaveCount(1);

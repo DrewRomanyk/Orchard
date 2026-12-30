@@ -1,7 +1,7 @@
 // Guards tap, data: only the newest changes have the button that accepts, and no words are lost
 import type { Page } from "@playwright/test";
 import type { LogLine, Phase } from "../../src/api/types.ts";
-import { audit, beside, dock, doing, expect, made, more, type Orchard, part, standing, step, styled, takes, tapRow, test } from "./orchard.ts";
+import { audit, beside, dock, doing, expect, made, more, type Orchard, part, presses, standing, step, styled, takes, tapRow, test } from "./orchard.ts";
 
 // While Orchard's service worker takes the page over, a request can go past `page.route`, and then nothing holds it back.
 test.use({ serviceWorkers: "block" });
@@ -53,6 +53,45 @@ test("a tap in the menu goes to the row that was pressed, also if another one co
   await page.mouse.up();
   await expect(page.getByRole("menu")).toBeVisible();
   await expect(doing(page)).toHaveCount(0);
+});
+
+test("a finger that was down before a menu opened chooses no row of it", async ({ page, orchard }) => {
+  test.skip(test.info().project.name !== "phone", "A mouse gives no click to a row that it did not go down on.");
+  await orchard.open("tasks/t-pays");
+  const [button, menu, row] = [page.getByRole("button", { name: "More about this task" }), page.getByRole("menu"), page.getByRole("menuitem", { name: "Add an artifact…" })];
+  const opens = async () => {
+    await button.press("Enter");
+    await menu.evaluate((menu) => Promise.all(menu.getAnimations().map((one) => one.finished)));
+    const { x, y, width, height } = (await row.boundingBox())!;
+    return { x: x + width / 2, y: y + height / 2 };
+  };
+  const at = await opens();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  const lift = await presses(page, at);
+  await opens();
+  expect(await row.evaluate((row, { x, y }) => row.contains(document.elementFromPoint(x, y)), at), "the finger is on the row now").toBe(true);
+  await lift();
+  await page.waitForTimeout(300);
+  await expect(menu).toBeVisible();
+  await expect(doing(page)).toHaveCount(0);
+  await row.tap();
+  await expect(doing(page)).toContainText("Paste a link or a path");
+});
+
+test("the mouse can go down on the button of a menu and be let go on a row", async ({ page, orchard }) => {
+  test.skip(test.info().project.name === "phone", "A finger taps twice.");
+  await orchard.open("tasks/t-pays");
+  await page.getByRole("button", { name: "More about this task" }).hover();
+  await page.mouse.down();
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  await menu.evaluate((menu) => Promise.all(menu.getAnimations().map((one) => one.finished)));
+  // The menu takes nothing that is let go right after it opened.
+  await page.waitForTimeout(400);
+  await page.getByRole("menuitem", { name: "Add an artifact…" }).hover();
+  await page.mouse.up();
+  await expect(doing(page)).toContainText("Paste a link or a path");
 });
 
 test("the head names no agent for a phase that nobody has started", async ({ page, orchard }) => {
@@ -718,7 +757,8 @@ test("a task opens at a design that waits, and one tap below the text decides ab
   await expect(page.getByText("r4 of the brief waits for you. The work goes on with r3 until then.")).toBeVisible();
   await page.getByRole("button", { name: "Read it", exact: true }).click();
   await expect(dock(page).getByRole("button", { name: "Approve and start" })).toBeVisible();
-  await page.getByLabel("Revision").selectOption("3");
+  await page.getByRole("button", { name: /^Revision: r4/ }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "r3 (approved)" }));
   await expect(part(page, "Brief")).toContainText("Approved r3");
   await expect(dock(page).getByRole("button", { name: /^Approve/ })).toHaveCount(0);
 });
@@ -923,7 +963,7 @@ test("a newer revision takes the place of the one being read only when the owner
   mock.addRevision(task, task.design.latest.text + "\n## Release\n\nShip it to everyone.\n", "Sam");
   mock.changed(["t-replay"]);
   await expect(page.getByText("r5 is the newest revision and was saved after you opened this.")).toBeVisible();
-  await expect(page.getByLabel("Revision")).toHaveValue("4");
+  await expect(page.getByRole("button", { name: /^Revision: r4/ })).toBeVisible();
   await expect(dock(page).getByRole("button", { name: /^Approve/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Read r5" }).click();
   await expect(approve).toBeVisible();

@@ -210,7 +210,7 @@ impl Why {
             Self::NewDesign => "Stopped because a new brief was approved.",
             Self::LeadChanged => "Stopped because you turned the Lead off or changed its account.",
             Self::Dropped => "Stopped because you dropped its task.",
-            Self::Paused => "Stopped because you paused its project.",
+            Self::Paused => orchard_store::ENDED_BY_PAUSE,
             Self::Archived => "Stopped because you archived its project.",
             // The plugin may not answer, so this must not say that the agent has stopped.
             Self::YesTakenBack => {
@@ -436,6 +436,13 @@ impl Live {
         waiting
             .filter_map(|((phase, _), one)| Some((phase.clone(), one.waits.clone()?)))
             .collect()
+    }
+
+    /// The same, each phase with its generation.
+    pub fn did_not_begin(&self) -> Vec<Key> {
+        let live = lock(&self.0);
+        let waiting = live.iter().filter(|(_, one)| one.waits.is_some());
+        waiting.map(|(key, _)| key.clone()).collect()
     }
 
     pub fn holds(&self, worker: &Worker, taken: Taken) {
@@ -853,11 +860,12 @@ impl Orchard {
             // An answer to it then asks for a tap more.
             eprintln!("Whom a run works for could not be recorded: {error}");
         }
+        let mut again = false;
         let (end, remains) = loop {
             if let Some(room) = room.take() {
                 self.live.holds(&worker, room);
             } else {
-                let door = self.wait_for_room(&worker, &account, who.as_ref(), &mut told);
+                let door = self.wait_for_room(&worker, &account, who.as_ref(), &mut told, again);
                 match door.await {
                     Door::Open => {}
                     Door::Shut(why) => break (End::told(why), None),
@@ -875,6 +883,7 @@ impl Orchard {
             // The disk can fill up while its folder is made. Nothing of it ran, so it waits after all.
             let could_not = end.reason == Some(Because::NotStarted) && remains.is_none();
             if could_not && !self.live.has_begun(&worker) && self.lacks_room(&worker).await {
+                again = true;
                 continue;
             }
             break (end, remains);
@@ -2336,6 +2345,7 @@ pub(super) async fn orchard_in(data: &std::path::Path) -> Orchard {
 }
 
 /// The end of the Host would end it too, only later and without an answer for whoever waits.
+#[cfg_attr(on_a_mac_too, doc = "A guard finds what is left in another way")]
 #[tokio::test]
 async fn an_orchard_that_closes_ends_a_command_for_a_token_at_once() {
     let dir = tempfile::tempdir().unwrap();

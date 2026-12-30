@@ -2,10 +2,6 @@
 //! Orchard never fills the owner's disk, and never ends work badly because there is no room. The real
 //! `orchard` program with real processes. Only the disk is played: a file says how much of it is free.
 #![cfg(unix)]
-#![cfg_attr(
-    on_a_mac_too,
-    doc = "Another sandbox for checks, and files are removed in another way"
-)]
 
 mod program;
 
@@ -193,6 +189,15 @@ fn state(check: &Value) -> &str {
     check["state"].as_str().unwrap_or_default()
 }
 
+/// The tap on Continue, by an owner who sees this pause.
+fn continue_in_the_pause(host: &Orchard, task: &str, number: i64) {
+    let shown = host.task(task);
+    let (path, mut body) = resume(&shown, BUILD);
+    body["pause"] = number.into();
+    body["pace"] = shown["pace"].clone();
+    host.tap(&path, &body);
+}
+
 /// Asked again a few times, because what must not happen would come within one look.
 fn stays(what: &str, is: impl Fn() -> bool) {
     for _ in 0..8 {
@@ -353,6 +358,147 @@ fn work_of_a_task_that_is_dropped_while_it_waits_never_starts() {
     world.stop();
     world.start(&[]);
     stays("nor in the next Orchard", || nothing(&world));
+}
+
+/// What waits did not begin, so it is no worker that a pause lets finish. Neither room nor the end of
+/// the pause nor another Orchard brings it back. A tap in the pause counts all the same.
+#[test]
+fn a_pause_ends_what_waits_and_a_tap_in_the_pause_starts_it() {
+    let mut world = World::new(LITTLE);
+    let project = world.project();
+    let task = world.host().add_task(&project, "Quiet hours");
+    world.host().start_phase(&task, BUILD);
+    let begins_to_wait = |world: &World| {
+        until("it waits", || waits(&world.host().task(&task)).is_some());
+    };
+    begins_to_wait(&world);
+    let at = |what: &str| format!("/api/projects/{project}/{what}");
+    let shown = world.host().get(&at("pause"));
+    assert_eq!(shown["running"][0]["waits"], true, "{shown:#}");
+
+    let pause = |world: &World, newest: i64| {
+        let paused = world.host().tap(&at("pause"), &json!({ "newest": newest }));
+        assert_eq!(paused["paused"]["number"], newest + 1);
+    };
+    let is_over = |world: &World| {
+        let says = "Stopped because you paused its project.";
+        let is_told = |phase: &Value| phase["run"]["detail"] == says;
+        let ended = world.host().until(&task, BUILD, is_told);
+        assert_eq!(phase(&ended, BUILD)["status"], "stopped");
+        assert_eq!(waits(&ended), None);
+    };
+    let nothing = |world: &World, runs: i64| {
+        let now = world.host().task(&task);
+        let one = phase(&now, BUILD);
+        world.made().is_empty() && one["status"] == "stopped" && one["run"]["generation"] == runs
+    };
+    pause(&world, 0);
+    is_over(&world);
+    world.free(PLENTY);
+    stays("no room starts it", || nothing(&world, 1));
+    let on = json!({ "pause": 1, "starts": [] });
+    world.host().tap(&at("go-on"), &on);
+    stays("nor does the end of the pause", || nothing(&world, 1));
+    world.stop();
+    world.start(&[]);
+    stays("nor another Orchard", || nothing(&world, 1));
+
+    // In the pause the owner taps for exactly this task. Then it waits and starts as ever, unless they
+    // hold it again.
+    pause(&world, 1);
+    world.free(LITTLE);
+    continue_in_the_pause(world.host(), &task, 2);
+    begins_to_wait(&world);
+    let hold = json!({ "pause": 2, "pace": world.host().task(&task)["pace"] });
+    world.host().tap(&format!("/api/tasks/{task}/hold"), &hold);
+    is_over(&world);
+    world.free(PLENTY);
+    stays("held again", || nothing(&world, 2));
+    world.free(LITTLE);
+    continue_in_the_pause(world.host(), &task, 2);
+    begins_to_wait(&world);
+    world.free(PLENTY);
+    let done = world.host().until_status(&task, BUILD, "result");
+    assert_eq!(phase(&done, BUILD)["run"]["generation"], 3);
+}
+
+/// At the pause it was still at work on its folder, so nobody knew that it would have to wait. Whoever
+/// reads that it stopped reads why in the same moment, also if Orchard dies right then.
+#[test]
+fn what_has_to_wait_only_after_the_pause_does_not_begin_in_it() {
+    for dies in [false, true] {
+        let mut world = World::new(PLENTY);
+        let [fills, disk, there] = ["fills", "disk", "there"].map(|name| world.place.path(name));
+        world.place.before_git(&format!(
+            "if [ -e '{fills}' ]; then case \"$*\" in *read-tree*--reset*) /bin/rm '{fills}'; : > \
+             '{there}'; while [ ! -e '{go}' ]; do sleep 0.1; done; echo '{LITTLE} 500000' > \
+             '{disk}.new'; /bin/mv '{disk}.new' '{disk}'; exit 128;; esac; fi",
+            go = world.place.path("go").display(),
+            fills = fills.display(),
+            disk = disk.display(),
+            there = there.display(),
+        ));
+        world.stop();
+        let (at, hold) = Hold::at(&world.place, "ended by the pause");
+        hold.on();
+        world.start(&[("ORCHARD_HOLD_AT", &at)]);
+        let host = world.host();
+        let project = world.project();
+        let task = host.add_task(&project, "Quiet hours");
+        fs::write(&fills, "").unwrap();
+        host.start_phase(&task, BUILD);
+        until("its folder is being made", || there.exists());
+        let path = format!("/api/projects/{project}/pause");
+        host.tap(&path, &json!({ "newest": 0 }));
+        let now = host.task(&task);
+        assert_eq!(phase(&now, BUILD)["status"], "working", "it may finish");
+        world.go();
+        let says = "Stopped because you paused its project.";
+        let is_told = |world: &World| {
+            let ended = world.host().until_status(&task, BUILD, "stopped");
+            let ended = phase(&ended, BUILD);
+            assert_eq!(ended["run"]["detail"], says);
+            let log = world.host().log_text(ended);
+            assert_eq!(log.matches(says).count(), 1, "{log}");
+        };
+        hold.until_there();
+        is_told(&world);
+        if dies {
+            world.kill();
+            world.start(&[]);
+        } else {
+            hold.go_on();
+        }
+        world.free(PLENTY);
+        stays("no room starts it", || {
+            let now = world.host().task(&task);
+            world.runs() == 1 && phase(&now, BUILD)["status"] == "stopped"
+        });
+        is_told(&world);
+        assert!(all(&world.data("private/waits")).is_empty());
+    }
+}
+
+/// Orchard dies between the pause and the end of what waited.
+#[test]
+fn a_crash_right_after_the_pause_brings_nothing_back() {
+    let mut world = World::new(LITTLE);
+    let project = world.project();
+    let task = world.host().add_task(&project, "Quiet hours");
+    world.stop();
+    world.start(&[("ORCHARD_DIE_AT", "pause recorded")]);
+    world.host().start_phase(&task, BUILD);
+    until("it waits", || waits(&world.host().task(&task)).is_some());
+    let path = format!("/api/projects/{project}/pause");
+    let _ = world.host().try_tap(&path, &json!({ "newest": 0 }));
+    world.host.take().unwrap().died();
+    world.free(PLENTY);
+    world.start(&[]);
+    world.host().until_status(&task, BUILD, "stopped");
+    stays("nothing of it starts", || {
+        world.made().is_empty() && world.runs() == 1
+    });
+    assert!(all(&world.data("private/waits")).is_empty());
 }
 
 /// Closing Orchard or its death is no reason to end what has not begun.
@@ -545,7 +691,33 @@ fn a_check_waits_for_room_and_costs_no_attempt() {
     assert_eq!(check()["attempt"], 1);
 }
 
+/// Prepared downloads are copied into a check, so they need room too. A Mac copies none.
+#[cfg_attr(on_a_mac_too, doc = "A check copies no downloads there")]
+#[test]
+fn a_check_needs_room_for_the_downloads_that_it_copies() {
+    let world = World::new(PLENTY);
+    world
+        .place
+        .script("implement", &(world.until_go() + FINISH));
+    let (project, _, check) = with_check(&world);
+    let large = world.data("prepared").join(project).join("large");
+    fs::write(large, vec![1; 200_000_000]).unwrap();
+    until("the worker runs", || !all(&world.data("work")).is_empty());
+    world.free(LITTLE);
+    world.go();
+    let needs = if cfg!(target_os = "macos") {
+        "10.1 GB"
+    } else {
+        "10.3 GB"
+    };
+    let says = format!(
+        "The disk has 5 GB free, and this needs {needs}, so it runs by itself once there is room."
+    );
+    until("it says why", || check()["output"] == says);
+}
+
 /// What the disk did says nothing about the work. The second time the owner has to know.
+#[cfg_attr(on_a_mac_too, doc = "Its leash ends a check in another way")]
 #[test]
 fn a_check_that_the_disk_ended_runs_again_and_never_fails_for_that() {
     let world = World::new(PLENTY);
@@ -627,6 +799,7 @@ fn a_trial_that_is_stopped_before_it_begins_never_runs() {
     assert_eq!(trial()["output"], "You stopped it.");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Its leash ends a check in another way")]
 #[test]
 fn a_trial_waits_and_a_stop_ends_that_too() {
     let world = World::new(LITTLE);
@@ -791,6 +964,7 @@ fn a_run_that_filled_the_disk_frees_it_by_itself() {
 }
 
 /// Its folder stays, because no save can hold the repository in it. What was built there does not.
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn a_kept_folder_has_nothing_that_was_only_built() {
     let world = World::new(PLENTY);
@@ -906,6 +1080,7 @@ const ANSWERS: &str = "call take_messages {}\n\
     call reply_to_owner {\"answers\": 1, \"text\": \"Bells.\"}\n\
     call finish {\"note\": \"Said it\"}\nfinish\n";
 
+#[cfg_attr(on_a_mac_too, doc = "A check copies no downloads there")]
 #[test]
 fn what_only_makes_orchard_faster_goes_and_comes_back() {
     let mut world = World::new(PLENTY);
@@ -1324,6 +1499,7 @@ fn nothing_goes_that_is_in_use() {
 }
 
 /// Only what Orchard made there goes by itself. The rest can be the only copy, whatever its name looks like.
+#[cfg_attr(on_a_mac_too, doc = "Rights and links of what is removed")]
 #[test]
 fn what_the_owner_puts_into_orchards_own_folders_stays_and_is_named() {
     let mut world = World::new(PLENTY);
@@ -1425,6 +1601,7 @@ fn what_the_owner_puts_into_orchards_own_folders_stays_and_is_named() {
 }
 
 /// To name what is strange is only a word to the owner, so what goes wrong there stops nothing and names nothing.
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn a_log_that_nobody_can_look_up_is_not_taken_for_the_owners() {
     let mut world = World::new(PLENTY);
@@ -1509,6 +1686,7 @@ fn what_is_left_of_a_deleted_project_is_not_taken_for_the_owners() {
 }
 
 /// Leftovers have exact names, and only the data folder itself counts, whatever a link says.
+#[cfg_attr(on_a_mac_too, doc = "Rights and links of what is removed")]
 #[test]
 fn a_new_orchard_finishes_what_a_crash_left_and_follows_no_link() {
     let mut world = World::new(PLENTY);

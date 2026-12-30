@@ -2,7 +2,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
 import { STOPPED } from "../../mock/server.ts";
-import { audit, beside, chosen, dock, doing, expect, more, NOTHING_SENT, picker, reads, rested, sidebar, standing, startLater, takes, tapRow, test, withoutAccounts } from "./orchard.ts";
+import { audit, beside, chosen, dock, doing, expect, holdRequest, more, NOTHING_SENT, picker, presses, reads, rested, sidebar, slowly, standing, startLater, takes, tapRow, test, withoutAccounts } from "./orchard.ts";
 
 // What the owner read is what gets sent. In every case here something changes between reading a
 // decision and finishing the tap.
@@ -662,12 +662,13 @@ test("an older good answer still allows a start, says so, and comes and goes wit
   await expect(card.getByText("Since then: Codex could not list its models.")).toBeVisible();
   await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
   await audit(page);
-  mock.slow = 400;
+  const start = holdRequest(mock, "POST", "/api/phases/t-logs-build/start");
   await dock(page).getByRole("button", { name: "Start with Codex" }).click();
+  await start.asked;
   await expect(dock(page).getByText("Asking Codex first. This can take half a minute.")).toBeVisible();
+  start.release();
   await expect(page.getByText("Codex is working on Build")).toBeAttached();
 
-  mock.slow = 0;
   await page.goto(`${orchard.url}#/accounts`);
   await expect(page.getByRole("button", { name: /^Ask .* again$/ })).toHaveText(["Ask Codex again", "Ask Antigravity again"]);
   mock.toolSays = { kept: undefined } as object;
@@ -2008,6 +2009,140 @@ for (const [name, one] of Object.entries(COMES)) {
   });
 }
 
+for (const [name, one] of Object.entries(COMES)) {
+  test(`what a refused tap says moves no button, also where letters are wide: ${name}`, async ({ page, orchard }) => {
+    // Letters take more room on Linux, and on a Mac nobody would notice.
+    if (process.platform === "darwin") await page.addInitScript(() => addEventListener("DOMContentLoaded", () => { document.body.style.letterSpacing = "1px"; }));
+    const { x, y } = await comes(page, orchard, one);
+    const before = await accept(page).boundingBox();
+    await page.mouse.click(x, y);
+    await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+    expect(await accept(page).boundingBox()).toEqual(before);
+  });
+}
+
+/** Where "Accept" will be: where the button stands already, or it happens once and is taken back. */
+async function whereItComes(page: Page, o: Orchard, one: (typeof COMES)[string]): Promise<{ x: number; y: number }> {
+  if (one.was !== undefined) {
+    one.before(o);
+    await o.open(one.at);
+    const old = dock(page).getByRole("button", { name: one.was, exact: true });
+    await expect(old).toBeEnabled();
+    await expect(old).not.toHaveAttribute("data-moved");
+    const { x, y, height } = (await old.boundingBox())!;
+    return { x: x + 20, y: y + height / 2 };
+  }
+  let kept: typeof o.mock.world.tasks = [];
+  const place = await comes(page, o, { ...one, before: (o) => { one.before(o); kept = structuredClone(o.mock.world.tasks); } });
+  await expect(accept(page)).not.toHaveAttribute("data-moved");
+  o.mock.world.tasks.forEach((task, i) => Object.assign(task, kept[i]));
+  o.mock.changed(kept.map(({ id }) => id));
+  await expect(dock(page)).toBeEmpty();
+  return place;
+}
+const again = (o: Orchard, one: (typeof COMES)[string]) => { one.change(o); o.mock.changed(); };
+
+for (const [name, one] of Object.entries(COMES)) {
+  test(`a finger that was down before does not accept by going up: ${name}`, async ({ page, orchard }) => {
+    const { x, y } = await whereItComes(page, orchard, one);
+    const lift = await presses(page, { x, y });
+    again(orchard, one);
+    const now = dock(page).getByRole("button", { name: "Accept", exact: true });
+    // However long the finger rests there.
+    await expect(now).toBeVisible();
+    await expect(now).not.toHaveAttribute("data-moved");
+    // Whatever is clicked meanwhile without that finger.
+    await page.locator("#title").evaluate((el: HTMLElement) => el.click());
+    await lift();
+    // A mouse taps only where it went down as well.
+    if (one.was !== undefined || test.info().project.name === "phone") await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+    await expect(now).toBeEnabled();
+    expect(accepted(orchard)).toEqual([]);
+
+    // Not with the finger again: so soon that would be a double tap.
+    await rested(now);
+    await now.click();
+    await expect.poll(() => accepted(orchard).length).toBe(1);
+  });
+}
+
+test("a finger that was down before does not accept, also if the page is busy as it goes up", async ({ page, orchard }) => {
+  test.skip(test.info().project.name !== "phone", "A mouse taps only where it went down as well.");
+  const one = COMES["a worker that hands in its result"]!;
+  const at = await whereItComes(page, orchard, one);
+  // Somebody who may stop the click makes Chrome wait for them. Then every timer that ends meanwhile runs before it.
+  await page.evaluate(() => addEventListener("touchend", () => { for (const from = performance.now(); performance.now() - from < 2000;); }, { capture: true, once: true, passive: false }));
+  const lift = await presses(page, at);
+  again(orchard, one);
+  const now = dock(page).getByRole("button", { name: "Accept", exact: true });
+  await expect(now).toBeVisible();
+  await expect(now).not.toHaveAttribute("data-moved");
+  await lift();
+  await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+  expect(accepted(orchard)).toEqual([]);
+  await rested(now);
+  await now.click();
+  await expect.poll(() => accepted(orchard).length).toBe(1);
+});
+
+test("three taps on a page that hangs count for what lay over Accept then", async ({ page, orchard }) => {
+  test.skip(test.info().project.name !== "phone", "Only fingers go up again before the first click comes.");
+  const one = COMES["a worker that hands in its result"]!;
+  one.before(orchard);
+  one.change(orchard);
+  await orchard.open(one.at);
+  const now = dock(page).getByRole("button", { name: "Accept", exact: true });
+  await expect(now).toBeEnabled();
+  await expect(now).not.toHaveAttribute("data-moved");
+  const { x, y, width, height } = (await now.boundingBox())!;
+  await page.evaluate(({ x, y, width, height }) => {
+    const over = document.body.appendChild(document.createElement("button"));
+    Object.assign(over.style, { position: "fixed", zIndex: "99", left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` });
+    over.addEventListener("click", () => over.remove());
+    setTimeout(() => { for (const from = performance.now(); performance.now() - from < 1800;); }, 50);
+  }, { x, y, width, height });
+  await page.waitForTimeout(100);
+  const cdp = await page.context().newCDPSession(page);
+  const sent: Promise<unknown>[] = [];
+  for (let i = 0; i < 3; i++) {
+    const touchPoints = [{ x: x + width / 2, y: y + height / 2 }];
+    sent.push(cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints }), cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }));
+    await page.waitForTimeout(420);
+  }
+  await Promise.all(sent);
+  await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+  expect(accepted(orchard)).toEqual([]);
+});
+
+test("a tap meant for the page does not accept, also if the owner pressed a key as the news came", async ({ page, orchard }) => {
+  const one = COMES["a worker that hands in its result"]!;
+  await whereItComes(page, orchard, one);
+  await slowly(page);
+  await page.keyboard.press("Shift");
+  again(orchard, one);
+  const now = dock(page).getByRole("button", { name: "Accept", exact: true });
+  await expect(now).toBeVisible();
+  const { x, y, height } = (await now.boundingBox())!;
+  await page.mouse.click(x + 20, y + height / 2);
+  await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+  expect(accepted(orchard)).toEqual([]);
+});
+
+test("a key that went down on “Accept…” does not accept by going up", async ({ page, orchard }) => {
+  const one = COMES["a check that passes, so that it accepts at once"]!;
+  one.before(orchard);
+  await orchard.open(one.at);
+  await dock(page).getByRole("button", { name: one.was!, exact: true }).focus();
+  await page.keyboard.down("Space");
+  again(orchard, one);
+  await expect(dock(page).getByRole("button", { name: "Accept", exact: true })).toBeFocused();
+  await page.keyboard.up("Space");
+  await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+  expect(accepted(orchard)).toEqual([]);
+  await page.keyboard.press("Space");
+  await expect.poll(() => accepted(orchard).length).toBe(1);
+});
+
 // Here nothing went away before it, so the page knows it only by its place in the bar.
 test("a tap meant for the page does not start what comes over it by itself", async ({ page, orchard }) => {
   const { mock } = orchard;
@@ -2016,21 +2151,29 @@ test("a tap meant for the page does not start what comes over it by itself", asy
   await orchard.open("tasks/t-logs");
   await expect(standing(page)).toBeVisible();
   await expect(dock(page)).toBeEmpty();
-  const there = page.evaluate(() => new Promise<{ x: number; y: number }>((done) => {
-    const look = () => {
-      const now = [...document.querySelectorAll("#dock button")].find((one) => /^Start with/.test(one.textContent))?.getBoundingClientRect();
-      if (now) done({ x: now.x + 20, y: now.y + now.height / 2 });
-      else requestAnimationFrame(look);
-    };
-    look();
-  }));
+  // Dispatch the whole tap in the turn that put the button there. A round trip can outlast its guard.
+  await dock(page).evaluate((bar) => {
+    const appears = new MutationObserver(() => {
+      const start = [...bar.querySelectorAll("button")].find((one) => /^Start with/.test(one.textContent));
+      if (!start) return;
+      appears.disconnect();
+      const { x, y, height } = start.getBoundingClientRect();
+      const at = { clientX: x + 20, clientY: y + height / 2, pointerId: 1, pointerType: "mouse", bubbles: true };
+      const target = document.elementFromPoint(at.clientX, at.clientY)!;
+      for (const type of ["pointerdown", "pointerup", "click"]) target.dispatchEvent(new PointerEvent(type, { ...at, detail: 1 }));
+    });
+    appears.observe(bar, { childList: true, subtree: true });
+  });
   phase.status = "ready";
   delete phase.blockedBy;
   mock.changed(["t-logs"]);
-  const { x, y } = await there;
-  await page.mouse.click(x, y);
   await expect(page.getByText(NOTHING_SENT)).toBeVisible();
   expect(orchard.sent()).toEqual([]);
+  const start = dock(page).getByRole("button", { name: "Start with Codex" });
+  await rested(start);
+  await start.click();
+  await expect(page.getByText("Codex is working on Build")).toBeAttached();
+  expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/phases/t-logs-build/start"]);
 });
 
 test("a key accepts at once although the button has just changed", async ({ page, orchard }) => {

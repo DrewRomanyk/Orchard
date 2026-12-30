@@ -118,6 +118,8 @@ export class Mock {
   endsSlowly = false;
   /** What the owner chose for the limits of the accounts. */
   readonly limits = new Limits();
+  /** Holds the answer after the change was made and a repeat would find it. */
+  holdAnswers?: Promise<void>;
   /** Drops every connection after its change was made, so the answer never arrives. */
   loseAnswers = false;
   /**
@@ -857,7 +859,7 @@ export class Mock {
     const { paused, lead } = this.project(projectId);
     const mine = this.world.tasks.filter((task) => task.projectId === projectId);
     const running: T.Pausing["running"] = mine.flatMap((task) => task.phaseDetails.filter((phase) => phase.status === "working")
-      .map((phase) => ({ phaseId: phase.id, generation: phase.run!.generation, name: phase.name, projectId, taskId: task.id, title: task.title })));
+      .map((phase) => ({ phaseId: phase.id, generation: phase.run!.generation, name: phase.name, projectId, taskId: task.id, title: task.title, ...(this.noRoom.has(phase.id) && { waits: true }) })));
     if (lead?.status === "working" && lead.run) running.push({ phaseId: `lead-${projectId}`, generation: lead.run.generation, name: "Lead", projectId });
     const held = !paused ? [] : mine.filter((task) => this.#held(task));
     const { starts, goesOn } = this.#then(held);
@@ -989,7 +991,7 @@ export class Mock {
     // A Lead that goes on keeps what it took, and gives the rest to the owner.
     const untaken = lead?.status === "working" && !stops ? new Set(lead.waiting.map(({ id }) => id)) : undefined;
     for (const task of this.world.tasks.filter((one) => one.projectId === projectId)) {
-      for (const phase of stops ? task.phaseDetails.filter(({ status }) => status === "working") : []) {
+      for (const phase of task.phaseDetails.filter(({ id, status }) => status === "working" && (stops || this.noRoom.delete(id)))) {
         Object.assign(phase.run!, { endedAt: iso(), ending: "stopped", detail: why });
         delete phase.run!.lastSign;
         phase.status = "stopped";
@@ -1212,6 +1214,7 @@ export class Mock {
       const answer = this.#change(path, body as never, this.#seen.get(body.requestId));
       const { projectId, initiativeId } = answer as Partial<T.Begun>;
       this.#seen.set(body.requestId, (answer as { id?: string }).id ?? ([projectId, initiativeId].filter(Boolean).join(" ") || "done"));
+      if (this.holdAnswers) await this.holdAnswers;
       if (this.loseAnswers) return void req.socket.destroy();
       return reply(200, answer);
     } catch (error) {

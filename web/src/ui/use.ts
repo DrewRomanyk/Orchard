@@ -52,6 +52,12 @@ export function useRenewing(): boolean {
   return useSyncExternalStore(host.subscribe, host.isRenewing, host.isRenewing);
 }
 
+/** Another number means that what is different now comes from somebody else, also in that time. */
+export function useNews(): number {
+  const host = useHost();
+  return useSyncExternalStore(host.subscribe, host.news, host.news);
+}
+
 export function useRead<T>(path: Read<T> | undefined): Loaded<T> {
   const host = useHost();
   const snapshot = () => host.peek(path);
@@ -247,6 +253,26 @@ export function useChange(near = FRAME, keep = false): Change {
     if (text) troubles.set(stayed ? { text, places: [place, near], focus: !writesElsewhere(had), at } : { text: samePage ? text : `About the page you left: ${text}`, places: [], focus: false, at });
   };
   return { busy, place, send };
+}
+
+/**
+ * A creation with no other way to tell whether it arrived. Keep the tap beside the owner's words, even when the
+ * form needs no typing. A session can end while the answer is on its way, so write it down before sending.
+ */
+export function useCreation<T, B extends Command>(path: string, draft: string) {
+  const host = useHost();
+  const change = useChange(undefined, true);
+  const sending = useSending(path);
+  const key = `${draft} sent`;
+  const [tap, keep] = useDraft<{ body: Omit<B, "requestId">; requestId: string }>(key);
+  const forget = () => keep(undefined);
+  const send = (body: Omit<B, "requestId">, then: Omit<Then<T>, "at" | "sent" | "refused" | "again">) => {
+    const one = tap ?? { body, requestId: host.newId() };
+    if (!tap) keep(one);
+    host.recall(path, one.body, one.requestId);
+    void change.send<T, B>(path, one.body, { ...then, sent: [draft, key], refused: forget, again: tap !== undefined });
+  };
+  return { change: { ...change, busy: change.busy || sending }, sent: tap?.body, unsure: tap !== undefined && !sending, send, forget };
 }
 
 /** True while nobody knows whether the creation at this address, or by this form, happened. */

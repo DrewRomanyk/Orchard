@@ -514,6 +514,73 @@ fn a_lead_and_a_thread_go_on_in_their_conversation_too() {
     orchard.stop();
 }
 
+/// The page never heard that the tap arrived, and sends it once more. A refusal would tell it that nothing
+/// happened, and then the same words would make a second initiative.
+#[test]
+fn a_tap_that_arrived_keeps_its_answer_although_the_lead_is_gone() {
+    let place = Place::new();
+    place.script("lead", TALKS);
+    fs::write(place.scripts().join("signed-in"), "kim").unwrap();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.add_lead(&project);
+    let lead = format!("/api/projects/{project}/lead");
+    let messages = format!("{lead}/messages");
+    let mut write = json!({
+        "text": "Make it quiet.", "accountId": STAND_IN, "signedIn": orchard.signed_in(STAND_IN),
+        "generation": 0, "working": false, "newest": 0,
+    });
+    orchard.tap(&messages, &write);
+    let log = || orchard.get(&format!("{lead}/log")).to_string();
+    until("it works", || log().contains("in the middle of it"));
+    for (field, value) in [
+        ("requestId", new_id().into()),
+        ("text", WORDS.into()),
+        ("generation", 1.into()),
+        ("working", true.into()),
+        ("newest", 1.into()),
+        ("interrupt", true.into()),
+        (
+            "newInitiative",
+            json!({ "name": "Quiet nights", "goal": "Nobody wakes up.", "reachedWhen": "" }),
+        ),
+    ] {
+        write[field] = value;
+    }
+    orchard.tap(&messages, &write);
+    until("it said its answer", || {
+        log().contains("The owner can read it now.")
+            && place.number("SELECT count(*) FROM workers WHERE state='active'") == Some(0)
+    });
+    let was = json!({ "accountId": STAND_IN, "startsItself": true });
+    orchard.tap(&lead, &json!({ "startsItself": false, "was": was }));
+
+    let all = || {
+        let tables = [
+            "initiatives",
+            "lead_messages",
+            "interrupts",
+            "runs",
+            "commands",
+        ];
+        tables.map(|what| place.number(&format!("SELECT count(*) FROM {what}")))
+    };
+    let before = all();
+    assert_eq!(before[0], Some(1));
+    assert_eq!(
+        orchard.tap(&messages, &write),
+        orchard.get(&messages),
+        "it arrived, and nothing about it changed"
+    );
+    assert_eq!(all(), before);
+    // One that never arrived is told so, and does nothing.
+    write["requestId"] = new_id().into();
+    let (status, why) = orchard.refused(&messages, &write);
+    assert_eq!(status, 404, "{why}");
+    assert_eq!(all(), before);
+    orchard.stop();
+}
+
 /// It ends only when it is forced to. Until then nobody else is there.
 #[test]
 fn an_agent_that_does_not_listen_is_ended_first() {
