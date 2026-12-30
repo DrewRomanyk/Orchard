@@ -1885,6 +1885,8 @@ export type InPause = {
   pause: number,
   /** `Task.pace` on screen. */
   pace: number,
+  /** Workers shown waiting for disk space. Absent when none were shown. */
+  waits?: Array<SeenWorker>,
 };
 
 export type Inbox = {
@@ -3126,6 +3128,8 @@ export type PauseProject = {
   newest: number,
   /** The workers on screen, to stop all of them now. Absent lets them finish. */
   stops?: Array<SeenWorker>,
+  /** Workers shown waiting for disk space. Absent when none were shown. */
+  waits?: Array<SeenWorker>,
 };
 
 /**
@@ -6028,6 +6032,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   HelpRequest: { kind: "HelpKind", state: "HelpState", with: "With", options: "HelpOption", original: "Original", answer: "Answered", corrected: "Corrected" },
   HelpState: ["open", "answered", "closed"],
   How: ["observe", "batch", "wake"],
+  InPause: { waits: "SeenWorker" },
   Inbox: { items: "InboxItem", sorted: "Sorted", lines: "InboxLine", proposals: "ListWaits", paused: "WaitsThere" },
   InboxItem: { section: "Section", kind: "InboxKind", step: "LatestStep" },
   InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "unseen", "action", "news", "wish", "to_open", "rollout", "to_settle"],
@@ -6089,7 +6094,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Pack: { from: "PackFrom", skills: "Skill", workflows: "Workflow" },
   PackFrom: ["orchard", "bundle", "folder"],
   PartKind: ["extension", "kind", "connector", "runner"],
-  PauseProject: { stops: "SeenWorker" },
+  PauseProject: { stops: "SeenWorker", waits: "SeenWorker" },
   Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen" },
   Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", afterLimit: "AfterLimit", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait", sameAgent: "RunOfTask" },
   PhaseLine: { status: "PhaseStatus", unseen: "Unseen" },
