@@ -357,6 +357,9 @@ impl Orchard {
                 outcome = &mut running => return outcome.map(Ok),
                 () = sleep(LOOK) => {
                     let wanted = async {
+                        if fault::fails("check status") {
+                            return Err(orchard_store::Error::PoolTimedOut.into());
+                        }
                         Ok(self.store.check_is_wanted(on, attempt).await?
                             && !self.store.is_archived(SPACE, on.project).await?)
                     };

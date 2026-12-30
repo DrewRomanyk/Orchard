@@ -1335,3 +1335,55 @@ async fn a_crash_while_deleting_leaves_all_or_nothing() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn deleting_a_project_does_not_clear_a_limit_in_another() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let other = desk.elsewhere().await?;
+    let task = desk.ready("At the limit").await?;
+    let worker = done(desk.start(&task, 0).await?).worker;
+    let until = sqlx::query_scalar("SELECT unixepoch()+3600")
+        .fetch_one(&desk.raw)
+        .await?;
+    assert!(
+        desk.store
+            .end_run(&worker, Ending::Failed, "Limit", Some(until))
+            .await?
+    );
+    assert!(desk.store.confirm_stopped(&worker).await?);
+    desk.in_project(&other, async |there| {
+        let task = there.ready("Waiting").await?;
+        done(there.by_itself(&task, &[0]).await?);
+        Ok::<_, sqlx::Error>(())
+    })
+    .await?;
+    desk.archive().await?;
+    let before = desk.store.to_start("home").await?.remove(0);
+    assert!(before.limited);
+    let shown = desk.store.archived_projects("home").await?.remove(0);
+    done(
+        desk.store
+            .delete_project(
+                tap(),
+                &shown.id,
+                shown.pause,
+                &shown.name,
+                shown.only_here,
+                &[],
+            )
+            .await?,
+    );
+    desk.restart().await?;
+    let start = desk
+        .store
+        .start_approved(
+            "home",
+            &before.phase,
+            "base",
+            order(),
+            before.signed_in.as_deref(),
+        )
+        .await?;
+    assert_eq!(start, Err(Refusal::Handoff(Blocked::Denied)));
+    Ok(())
+}

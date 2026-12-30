@@ -532,3 +532,45 @@ fn the_inner_leash_can_still_end_a_detached_check_after_a_crash() {
     host.died();
     wait_for("the inner leash ends it", || escaped(&name).is_empty());
 }
+
+#[test]
+fn a_failed_poll_never_leaves_two_copies_of_the_check() {
+    let slow = "test -e other.txt && exit 0; touch began; \
+        for i in $(seq 300); do test -e done && exit 0; sleep 0.1; done; exit 1";
+    let checks = json!([{ "name": "Slow", "command": ["sh", "-c", slow] }]);
+    let story = Checked::on(&checks, |place| {
+        Orchard::start_and_fail_at(place, "check status").0
+    });
+    let host = story.host();
+    let first = host.until_status(&story.task, BUILD, "result");
+    let running = || {
+        story
+            .attempts()
+            .into_iter()
+            .filter(|path| path.join("copy/began").exists())
+            .collect::<Vec<_>>()
+    };
+    wait_for("the first command began", || running().len() == 1);
+    story
+        .place
+        .script("implement", &format!("write other.txt x\n{FINISH}"));
+    let second = host.add_task(text(&first["projectId"]), "Other");
+    host.start_phase(&second, BUILD);
+    let pending = host.until_status(&second, BUILD, "result");
+    assert_eq!(phase(&pending, BUILD)["checks"][0]["state"], "waiting");
+    let fail = story.place.path("fail");
+    fs::write(&fail, "").unwrap();
+    wait_for("the status read failed", || !fail.exists());
+    wait_for("the first command ended or its retry began", || {
+        running().len() != 1
+    });
+    let copies = running();
+    for path in &copies {
+        let _ = fs::write(path.join("copy/done"), "");
+    }
+    assert!(
+        copies.is_empty(),
+        "{} copies of the same command",
+        copies.len()
+    );
+}
