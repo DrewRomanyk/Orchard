@@ -215,6 +215,7 @@ pub(crate) fn this_program() -> io::Result<PathBuf> {
 mod tests {
     use super::*;
 
+    #[cfg_attr(on_a_mac_too, doc = "Its limits are others")]
     #[test]
     fn a_limit_leaves_enough_or_is_told() {
         let most = if cfg!(target_os = "linux") {
