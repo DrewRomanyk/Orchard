@@ -589,8 +589,8 @@ async fn keep_reading(
         theirs: (&before.kind, row.try_get("theirs")?),
         before: &before.known,
         now: &reading.fields,
-        version: &reading.version,
-        link: look.link.as_deref(),
+        versions: (&before.version, &reading.version),
+        links: (row.try_get("link")?, look.link.as_deref()),
         first,
     };
     keep_drafted(tx, (space, id), read).await?;

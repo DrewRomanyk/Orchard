@@ -275,8 +275,9 @@ pub(crate) struct ReadAs<'a> {
     pub theirs: (&'a str, &'a str),
     pub before: &'a Values,
     pub now: &'a Values,
-    pub version: &'a str,
-    pub link: Option<&'a str>,
+    /// As it was read before, and now.
+    pub versions: (&'a str, &'a str),
+    pub links: (Option<&'a str>, Option<&'a str>),
     /// Nobody read it before.
     pub first: bool,
 }
@@ -299,6 +300,7 @@ pub(crate) async fn keep_drafted(
     (space, id): (&str, &str),
     read: ReadAs<'_>,
 ) -> Result<()> {
+    let ((_, version), (_, link)) = (read.versions, read.links);
     let draft = read.kind.draft.as_ref();
     let yes_no = |values: &Values, field: Option<&String>| match values.get(field?) {
         Some(Value::YesNo(is)) => Some(*is),
@@ -318,10 +320,10 @@ pub(crate) async fn keep_drafted(
     .await?;
     // Orchard can lose the answer of the place, and the repository can get another name before this is
     // linked. So the commit counts too, but only here: a deployment can have the same one.
-    let commit = Some(read.version).filter(|one| read.kind.draft.is_some() && !one.is_empty());
+    let commit = Some(version).filter(|one| read.kind.draft.is_some() && !one.is_empty());
     let (kind, theirs) = read.theirs;
     let mut marks = vec![mark_of_id(kind, theirs)];
-    marks.extend(read.link.map(mark_of_link));
+    marks.extend(link.map(mark_of_link));
     marks.extend(commit.map(mark_of_commit));
     sqlx::query(&format!(
         "UPDATE artifacts SET was_draft=1 WHERE space=?1 AND id=?2 AND was_draft=0 AND (?3
@@ -335,10 +337,7 @@ pub(crate) async fn keep_drafted(
     .bind(before == Some(true) || now == Some(true) || ever || again > 0)
     .bind(commit)
     .bind(json(&marks))
-    .bind(
-        read.link
-            .filter(|_| read.first && read.kind.draft.is_some()),
-    )
+    .bind(link.filter(|_| read.first && read.kind.draft.is_some()))
     .execute(&mut *tx)
     .await?;
     if before == Some(false) && now == Some(true) {
@@ -347,9 +346,57 @@ pub(crate) async fn keep_drafted(
         )
         .bind(space)
         .bind(id)
-        .execute(tx)
+        .execute(&mut *tx)
         .await?;
     }
+    end_yeses(tx, (space, id), &read).await
+}
+
+/// Another commit is there than the one that the owner said yes to, so that is over, also if the same one comes
+/// back. It is over under each kind that has this pull request, because another one may never look while it is
+/// there. Each look counts, because a commit that was taken out can come once more, and
+/// nothing looks new then.
+///
+/// Another kind can mean something else by its version. So it has to be one that Orchard sent after the commit of the
+/// yes, or this kind had that commit until now.
+async fn end_yeses(
+    tx: &mut SqliteConnection,
+    (space, id): (&str, &str),
+    read: &ReadAs<'_>,
+) -> Result<()> {
+    let before = read.links.0.filter(|link| is_pull_request(link));
+    sqlx::query(
+        "UPDATE artifacts SET addresses=json_insert(addresses,'$[#]',lower(?3))
+        WHERE space=?1 AND id=?2 AND lower(?3)<>coalesce(lower(link),'')
+            AND lower(?3) NOT IN (SELECT value FROM json_each(addresses))",
+    )
+    .bind(space)
+    .bind(id)
+    .bind(before)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "WITH here(address) AS (SELECT lower(link) FROM artifacts WHERE space=?1 AND id=?2 AND link IS NOT NULL
+            UNION SELECT e.value FROM artifacts a, json_each(a.addresses) e WHERE a.space=?1 AND a.id=?2)
+        UPDATE draft_yeses AS y SET ended='changed' WHERE y.space=?1 AND y.ended IS NULL AND y.version<>?4
+            AND (y.artifact=?2
+            OR y.artifact IN (SELECT b.id FROM artifacts b WHERE b.space=?1 AND (lower(b.link) IN here
+                    OR EXISTS (SELECT 1 FROM json_each(b.addresses) e WHERE e.value IN here)))
+                AND (y.version=?3 OR EXISTS (SELECT 1 FROM sendings n WHERE n.space=?1 AND n.commit_id=?4
+                    AND n.rowid>coalesce((SELECT max(s.rowid) FROM sendings s
+                        WHERE s.space=?1 AND s.commit_id=y.version), 0)))
+            OR y.version IN (SELECT s.commit_id FROM sendings n JOIN sendings s ON s.space=n.space
+                AND n.rowid>s.rowid
+                AND (n.host, n.repository, n.onto)=(s.host, s.repository, coalesce(s.number, s.onto))
+                WHERE n.space=?1 AND n.commit_id=?4
+                    AND lower('https://'||n.host||'/'||n.repository||'/pull/'||n.onto) IN here))",
+    )
+    .bind(space)
+    .bind(id)
+    .bind(read.versions.0)
+    .bind(read.versions.1)
+    .execute(tx)
+    .await?;
     Ok(())
 }
 

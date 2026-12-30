@@ -628,6 +628,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("artifacts", "drafted_again", "INTEGER NOT NULL DEFAULT 0"),
         ("artifacts", "newest_sent", "TEXT"),
+        (
+            "artifacts",
+            "addresses",
+            "TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(addresses))",
+        ),
         ("sendings", "merge", "INTEGER"),
         (
             "artifact_actions",

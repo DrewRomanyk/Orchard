@@ -670,10 +670,10 @@ impl Office {
         Ok(all.pop().expect("it is linked").link)
     }
 
-    /// The owner adds it by hand, whatever it is for them.
+    /// The owner adds it by hand, whatever it is for them. `link` is empty if it has none.
     async fn adds(&self, task: &str, kind: &str, theirs: &str, link: &str) -> Result<String> {
         let mut new = outside::letter(theirs, task);
-        (new.kind, new.link) = (kind, Some(link));
+        (new.kind, new.link) = (kind, Some(link).filter(|link| !link.is_empty()));
         let ids = done(self.desk.store.link_artifact(tap(), new, 5000).await?);
         Ok(ids.artifact)
     }
@@ -686,7 +686,7 @@ impl Office {
     }
 
     /// The same with what GitHub keeps: whether it is a draft, whether it ever was one, and how often it
-    /// was made one again.
+    /// was made one again. `at` is empty if the kind gives no address.
     async fn reads_all(
         &self,
         id: &str,
@@ -695,7 +695,8 @@ impl Office {
         (draft, ever, again): (Option<bool>, Option<bool>, Option<u32>),
     ) -> Result<()> {
         let mut look = outside::Letter::default().look();
-        (look.link, look.reading.version) = (Some(at.into()), commit.into());
+        look.link = Some(at.to_owned()).filter(|at| !at.is_empty());
+        look.reading.version = commit.into();
         let says = [
             ("unfinished", draft.map(Value::YesNo)),
             ("ever_unfinished", ever.map(Value::YesNo)),
@@ -1321,13 +1322,13 @@ const WITHOUT_DRAFTS: &str = "DROP TRIGGER drafts_marked_insert; DROP TRIGGER dr
     DROP TRIGGER drafts_marked_same; DROP TRIGGER drafts_marked_known;
     DROP TRIGGER draft_yes_sent_back; DROP TRIGGER draft_yes_new_design;
     DROP TRIGGER draft_yes_brought_back; DROP TRIGGER draft_yes_dropped;
-    DROP TRIGGER draft_yes_of_other_version; DROP TRIGGER draft_yes_not_done;
+    DROP TRIGGER draft_yes_not_done;
     DROP TRIGGER draft_yes_not_happened; DROP TRIGGER artifacts_newest_sent;
     DROP VIEW artifacts_of_tasks; DROP VIEW linked_or_sent;
     DROP VIEW artifacts_sent_as_drafts; DROP VIEW drafts_sent;
     DROP TABLE draft_yeses; DROP TABLE drafts_known; ALTER TABLE artifacts DROP COLUMN was_draft;
     ALTER TABLE artifacts DROP COLUMN drafted_again; ALTER TABLE artifacts DROP COLUMN newest_sent;
-    PRAGMA user_version = 65;";
+    ALTER TABLE artifacts DROP COLUMN addresses; PRAGMA user_version = 65;";
 
 /// Number 64 knew only the right of a project. What that began goes on, and an approval from then opens
 /// nothing before the owner accepted the work.
@@ -2910,110 +2911,230 @@ async fn what_a_look_found_counts_under_each_kind_that_reads_the_same_by_now() -
     Ok(())
 }
 
+/// Accepted work is no draft any more, and two kinds have it, each for a task of its own. Gives the result that
+/// can go out as the next commit.
+async fn two_kinds_have_it(twin_at: &str) -> Result<(Office, [String; 2], String, [String; 2])> {
+    let (office, task, other) = with_a_rule().await?;
+    let (first, mine) = office.has_a_draft(&task).await?;
+    let twin = office.adds(&other, OTHER_KIND, "seven", twin_at).await?;
+    office.reads(&mine, ADDRESS, "sent", Some(false)).await?;
+    office.reads(&twin, twin_at, "sent", Some(false)).await?;
+    office.send_back(&first, "one").await?;
+    let second = office.hands_in(&task, "two").await?;
+    office.accepts(&task, &second).await?;
+    Ok((office, [task, other], second, [mine, twin]))
+}
+
+/// Another new name of the repository.
+const AGAIN: &str = "https://github.com/ebb/timer/pull/7";
+const SECOND: (&str, &str, &str) = ("sent-2", "sent", "two");
+
 /// The owner said yes under two kinds, and then another commit was there for a while. Only one kind looked in
 /// that time, and both read the earlier commit after it.
 #[tokio::test]
 async fn another_commit_ends_the_yes_under_a_kind_that_never_saw_it() -> Result<()> {
-    // The commit that comes, where the first kind finds it, and where the other one reads before and after that.
+    // Where the first kind finds it in its looks, and where the other one reads before and after that.
     let orders = [
+        ([ADDRESS, ADDRESS], [ADDRESS, ADDRESS], "one address"),
         (
-            "sent-2",
-            ADDRESS,
-            [ADDRESS, ADDRESS],
-            "a later one of Orchard",
-        ),
-        (
-            "sent-2",
-            RENAMED,
-            [ADDRESS, RENAMED],
-            "and the repository was renamed",
-        ),
-        (
-            "theirs",
-            ADDRESS,
-            [ADDRESS, ADDRESS],
-            "one of somebody else",
-        ),
-        (
-            "theirs",
-            RENAMED,
-            [ADDRESS, ADDRESS],
-            "and the other one missed the new name",
-        ),
-        (
-            "theirs",
-            RENAMED,
             [RENAMED, RENAMED],
-            "and the other one knew the new name",
+            [ADDRESS, RENAMED],
+            "both learn the new name",
         ),
+        (
+            [RENAMED, RENAMED],
+            [ADDRESS, ADDRESS],
+            "only the first one learns it",
+        ),
+        (
+            [RENAMED, RENAMED],
+            [RENAMED, RENAMED],
+            "the other one knew it",
+        ),
+        (
+            [ADDRESS, ADDRESS],
+            [RENAMED, RENAMED],
+            "only the other one knew it",
+        ),
+        ([RENAMED, AGAIN], [ADDRESS, AGAIN], "it gets two new names"),
     ];
-    for (commit, finds_at, [before, after], order) in orders {
-        for arrived in [true, false] {
-            let (office, task, other) = with_a_rule().await?;
-            let (first, mine) = office.has_a_draft(&task).await?;
-            let twin = office.adds(&other, OTHER_KIND, "seven", ADDRESS).await?;
-            office.reads(&mine, ADDRESS, "sent", Some(false)).await?;
+    for ([first_at, finds_at], [before, after], order) in orders {
+        // Of Orchard and arrived, of Orchard and only looked up once it was gone, or of somebody else.
+        for (ours, arrived) in [(true, true), (true, false), (false, true), (false, false)] {
+            let when = format!("{order}, ours {ours}, {arrived}");
+            let (office, [task, other], second, [mine, twin]) = two_kinds_have_it(ADDRESS).await?;
             office.reads(&twin, before, "sent", Some(false)).await?;
-            office.send_back(&first, "one").await?;
-            let second = office.hands_in(&task, "two").await?;
-            office.accepts(&task, &second).await?;
             for id in [&mine, &twin] {
                 done(office.says_yes(id, "sent").await?);
             }
-            assert_eq!(office.acts().await?.len(), 2, "{order}: the owner said yes");
-            if commit == "sent-2" {
-                // In a step of its own, so the address says nothing about the commit.
-                office.reads(&mine, finds_at, "sent", Some(false)).await?;
-                let sent = office
-                    .sends_later(&task, &second, ("sent-2", "sent", "two"))
-                    .await?;
-                office.reads(&mine, finds_at, commit, Some(false)).await?;
+            assert_eq!(office.acts().await?.len(), 2, "{when}: the owner said yes");
+            // The new name can come in a look before the commit.
+            if arrived {
+                office.reads(&mine, first_at, "sent", Some(false)).await?;
+            }
+            if ours {
+                let sent = office.sends_later(&task, &second, SECOND).await?;
+                office.reads(&mine, finds_at, "sent-2", Some(false)).await?;
                 match arrived {
                     true => office.stands(&sent, Stood::Open, (true, false)).await?,
-                    // Orchard looks it up only after somebody took it out.
                     false => office.loses(&sent, 1, Some(false)).await?,
                 }
-                office.reads(&mine, finds_at, commit, Some(false)).await?;
+                office.reads(&mine, finds_at, "sent-2", Some(false)).await?;
             } else {
-                office.reads(&mine, finds_at, commit, Some(false)).await?;
+                office.reads(&mine, finds_at, "theirs", Some(false)).await?;
             }
             office.reads(&mine, finds_at, "sent", Some(false)).await?;
             office.reads(&twin, after, "sent", Some(false)).await?;
-            office
-                .nothing_acts(&format!("{order}, arrived {arrived}"))
-                .await?;
+            office.nothing_acts(&when).await?;
             let begins = office.begins(&other, &twin).await?;
-            assert!(!matches!(begins, Allowed::Now { .. }), "{order}");
+            assert!(!matches!(begins, Allowed::Now { .. }), "{when}");
+            // By its next look it knows the new name too.
+            office.reads(&twin, finds_at, "sent", Some(false)).await?;
+            office.nothing_acts(&when).await?;
             done(office.says_yes(&twin, "sent").await?);
             assert_eq!(
                 office.acts().await?.len(),
                 1,
-                "{order}: they can say it again"
+                "{when}: they can say it again"
             );
         }
     }
     Ok(())
 }
 
-/// Another pull request can have the same commit for a while, and a kind can be late.
+/// Nobody can say what else is the same one then, and its own yes ends as usual.
+#[tokio::test]
+async fn another_commit_ends_the_yes_without_an_address() -> Result<()> {
+    let (office, _, other) = with_a_rule().await?;
+    let id = office.adds(&other, KIND, "7", "").await?;
+    office.reads(&id, "", "sent", Some(true)).await?;
+    office.reads(&id, "", "sent", Some(false)).await?;
+    done(office.says_yes(&id, "sent").await?);
+    assert_eq!(office.acts().await?, [other]);
+    for commit in ["theirs", "sent"] {
+        office.reads(&id, "", commit, Some(false)).await?;
+        office.nothing_acts(commit).await?;
+    }
+    Ok(())
+}
+
+/// Whatever changes its address with each look does not grow for ever.
+#[tokio::test]
+async fn only_other_addresses_of_the_pull_request_are_kept() -> Result<()> {
+    let (office, _, other) = with_a_rule().await?;
+    let id = office.adds(&other, KIND, "7", ADDRESS).await?;
+    let pages = ["https://example.com/a?at=1", "https://example.com/a?at=2"];
+    let looks = [
+        (ADDRESS, vec![]),
+        (RENAMED, vec![ADDRESS]),
+        (ADDRESS, vec![ADDRESS, RENAMED]),
+        (RENAMED, vec![ADDRESS, RENAMED]),
+        (pages[0], vec![ADDRESS, RENAMED]),
+        (pages[1], vec![ADDRESS, RENAMED]),
+        (ADDRESS, vec![ADDRESS, RENAMED]),
+    ];
+    for (at, kept) in looks {
+        office.reads(&id, at, "sent", Some(true)).await?;
+        let all: String = sqlx::query_scalar("SELECT addresses FROM artifacts WHERE id=?")
+            .bind(&id)
+            .fetch_one(&office.desk.raw)
+            .await?;
+        assert_eq!(all, serde_json::to_string(&kept).unwrap(), "{at}");
+    }
+    Ok(())
+}
+
+/// One kind found the first try, and did not look after somebody took it out. The second try arrives, and that
+/// kind reads the same as before.
+#[tokio::test]
+async fn a_commit_that_comes_once_more_ends_the_yes_without_a_new_version() -> Result<()> {
+    let (office, [task, _], second, [mine, twin]) = two_kinds_have_it(ADDRESS).await?;
+    let store = &office.desk.store;
+    let sent = office.sends_later(&task, &second, SECOND).await?;
+    office.loses(&sent, 1, None).await?;
+    office.reads(&mine, ADDRESS, "sent-2", Some(false)).await?;
+    let half = store.task("home", &task).await?.unwrap().sending.unwrap();
+    let no = There {
+        branch: Some(false),
+        request: Some(false),
+    };
+    assert!(store.looked("home", &half, no, "").await?);
+    office.reads(&twin, ADDRESS, "sent", Some(false)).await?;
+    done(office.says_yes(&twin, "sent").await?);
+    assert_eq!(office.acts().await?.len(), 1);
+
+    done(store.send_on(tap(), &task, (&sent, 1)).await?);
+    assert_eq!(store.may_push("home", (&sent, 2)).await?, Ok(()));
+    office.nothing_acts("it goes out again").await?;
+    office.reads(&mine, ADDRESS, "sent-2", Some(false)).await?;
+    office.loses(&sent, 2, Some(false)).await?;
+    for id in [&mine, &twin] {
+        office.reads(id, ADDRESS, "sent", Some(false)).await?;
+    }
+    office.nothing_acts("it was there").await
+}
+
+/// The commit of the yes is in no sending, and the kind that looked never saw it.
+#[tokio::test]
+async fn a_commit_of_orchard_ends_the_yes_to_one_of_somebody_else() -> Result<()> {
+    let (office, [task, _], second, [mine, twin]) = two_kinds_have_it(ADDRESS).await?;
+    office.reads(&twin, ADDRESS, "theirs", Some(false)).await?;
+    done(office.says_yes(&twin, "theirs").await?);
+    let sent = office.sends_later(&task, &second, SECOND).await?;
+    office.stands(&sent, Stood::Open, (true, false)).await?;
+    office.reads(&mine, ADDRESS, "sent-2", Some(false)).await?;
+    office.reads(&twin, ADDRESS, "theirs", Some(false)).await?;
+    office.nothing_acts("one of Orchard was there").await
+}
+
+/// Orchard knows its own commits, also where another kind writes the address in its own way.
+#[tokio::test]
+async fn a_commit_of_orchard_ends_the_yes_under_another_way_to_write_the_address() -> Result<()> {
+    let files = format!("{ADDRESS}/files");
+    let (office, [task, _], second, [mine, twin]) = two_kinds_have_it(&files).await?;
+    done(office.says_yes(&twin, "sent").await?);
+    let sent = office.sends_later(&task, &second, SECOND).await?;
+    office.reads(&mine, ADDRESS, "sent-2", Some(false)).await?;
+    office.loses(&sent, 1, Some(false)).await?;
+    office.reads(&twin, &files, "sent", Some(false)).await?;
+    office.nothing_acts("it was there").await
+}
+
+/// Something at another address has the same commits, such as a deployment, and a kind at this one can be late or
+/// mean something else by its version. Otherwise the owner would be asked again and again.
 #[tokio::test]
 async fn a_yes_stays_if_another_commit_says_nothing_about_it() -> Result<()> {
-    let (office, task, other) = with_a_rule().await?;
-    let (first, mine) = office.has_a_draft(&task).await?;
-    office.reads(&mine, ADDRESS, "sent", Some(false)).await?;
-    let eight = office.adds(&other, OTHER_KIND, "eight", EIGHT).await?;
-    office.reads(&eight, EIGHT, "sent", Some(false)).await?;
-    done(office.says_yes(&eight, "sent").await?);
-    office.reads(&mine, ADDRESS, "theirs", Some(false)).await?;
-    assert_eq!(office.acts().await?.len(), 1, "another address");
-
-    office.send_back(&first, "one").await?;
-    let second = office.hands_in(&task, "two").await?;
-    office.accepts(&task, &second).await?;
-    let sent = office
-        .sends_later(&task, &second, ("sent-2", "sent", "two"))
-        .await?;
+    let (office, [task, other], second, [mine, twin]) = two_kinds_have_it(ADDRESS).await?;
+    let sent = office.sends_later(&task, &second, SECOND).await?;
     office.stands(&sent, Stood::Open, (true, false)).await?;
+    office.reads(&mine, ADDRESS, "sent-2", Some(false)).await?;
+    office.reads(&mine, ADDRESS, "sent", Some(false)).await?;
+    done(office.says_yes(&mine, "sent").await?);
+    let elsewhere = "https://staging.example.com/timer";
+    for (theirs, at) in [("eight", EIGHT), ("staging", elsewhere)] {
+        let id = office.adds(&other, OTHER_KIND, theirs, at).await?;
+        for commit in ["sent", "theirs", "sent-2"] {
+            office.reads(&id, at, commit, None).await?;
+            assert_eq!(
+                office.acts().await?,
+                std::slice::from_ref(&task),
+                "{at}: {commit}"
+            );
+        }
+    }
+    office.reads(&twin, ADDRESS, "round-2", None).await?;
+    assert!(
+        office.acts().await?.is_empty(),
+        "it had the commit of the yes until now"
+    );
+    done(office.says_yes(&mine, "sent").await?);
+    office.reads(&twin, ADDRESS, "round-3", None).await?;
+    assert_eq!(
+        office.acts().await?,
+        std::slice::from_ref(&task),
+        "no commit"
+    );
+
     office.reads(&mine, ADDRESS, "sent-2", Some(false)).await?;
     office.takes_back(&task, &second).await?;
     let third = office.hands_in(&task, "three").await?;
@@ -3024,13 +3145,7 @@ async fn a_yes_stays_if_another_commit_says_nothing_about_it() -> Result<()> {
     office.stands(&sent, Stood::Open, (true, false)).await?;
     office.reads(&mine, ADDRESS, "sent-3", Some(false)).await?;
     done(office.says_yes(&mine, "sent-3").await?);
-    let before = office.acts().await?;
-    let late = office.adds(&other, OTHER_KIND, "seven", ADDRESS).await?;
-    office.reads(&late, ADDRESS, "sent-2", Some(false)).await?;
-    let after = office.acts().await?;
-    assert!(
-        before.contains(&task) && after.contains(&task),
-        "it is only late"
-    );
+    office.reads(&twin, ADDRESS, "sent-2", None).await?;
+    assert_eq!(office.acts().await?, [task], "it is only late");
     Ok(())
 }
