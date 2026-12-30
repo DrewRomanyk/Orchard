@@ -2,7 +2,7 @@
 import type { Page } from "@playwright/test";
 
 import type { Mock } from "../../mock/server.ts";
-import { about, asksFor, audit, chosen, dock, effortOf, expect, more, picker, takeRow, takes, tapRow, test } from "./orchard.ts";
+import { about, asksFor, audit, chosen, dock, effortOf, expect, more, picker, takeRow, takes, tapRow, test, SEND } from "./orchard.ts";
 
 const start = (page: Page) => page.getByRole("region", { name: "Start Build" });
 const says = (part: ReturnType<typeof start>, words: string) => expect(chosen(part)).toHaveAccessibleName(`Agent and model: ${words}`);
@@ -279,7 +279,7 @@ test("the button names the model that starts, and not the one that the last run 
   await orchard.open("threads/h2");
   await expect(chosen(page)).toHaveAccessibleName("Who answers: Claude Code, Opus 9");
   await page.getByRole("textbox", { name: "Write back" }).fill("Go on.");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: SEND }).click();
   await expect.poll(() => orchard.sent()[1]?.body).toMatchObject({ accountId: "acc-claude", asks: { model: "claude-opus-9" } });
 });
 

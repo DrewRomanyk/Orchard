@@ -1,6 +1,6 @@
 // Guards tap, data: who gets what of a thread stands there before the tap, and it goes once
 import type { Locator, Page } from "@playwright/test";
-import { about, addInitiative, addProject, asItFades, asksFor, audit, ESCAPE, expect, initiativeChoice, newTask, pickInitiative, pickProject, projectChoice, reads, takes, test, turning, turnIntoTask, type Orchard } from "./orchard.ts";
+import { about, addInitiative, addProject, asItFades, asksFor, audit, ESCAPE, expect, initiativeChoice, newTask, pickInitiative, pickProject, projectChoice, reads, takes, test, turning, turnIntoTask, type Orchard, SEND } from "./orchard.ts";
 
 // The owner turns a thread into a task: a Lead gets it to read and proposes tasks.
 
@@ -12,7 +12,7 @@ const panel = turning;
 const project = projectChoice;
 const initiative = initiativeChoice;
 const wish = (page: Page) => page.getByRole("textbox", { name: "What do you want from the Lead?" });
-const hand = (page: Page) => panel(page).getByRole("button", { name: "Send", exact: true });
+const hand = (page: Page) => panel(page).getByRole("button", { name: SEND });
 const sentTo = (orchard: Orchard, path: string) => orchard.sent().filter((one) => one.path === path).map(({ body }) => body);
 /** What the Lead gets, which also describes the button. */
 const upTo = (page: Page) => page.locator("#handed");
