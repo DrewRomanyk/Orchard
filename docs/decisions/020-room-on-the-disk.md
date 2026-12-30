@@ -47,7 +47,7 @@ What Orchard keeps in its data folder:
 - **An agent at work is never ended for lack of room,** because its work is worth more than what that frees. Below 1 GB, checks and tried pages end, as they can run again. A check does that once by itself. The second time its result is unknown, or one that fills the disk by itself would never end.
 - **A start goes back to wait only until it is decided whether the same agent goes on,** because that is decided once for each run. If the disk fills up after that, the start has failed and says so.
 - **An end that the disk may have caused says so,** starts no other try, and names what is saved.
-- **Unsaved edits that Git has no room for wait in their folder** instead of being kept for the owner, who could do nothing with them.
+- **Unsaved edits that Git has no room for wait in their folder.** Git can fail without saying why, and room can return before Git exits. A full disk at either end of the attempt counts. If both looks missed it, Orchard tries an unexplained failure once more before handing the folder to the owner. A rule that refuses the edits holds at once.
 
 <a id="going-back"></a>**Going back to older data**
 
