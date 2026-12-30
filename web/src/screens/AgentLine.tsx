@@ -2,13 +2,16 @@ import { useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Agent, Asks, Id, Phase, Project } from "../api/types.ts";
 import { Tick } from "../components/choice.tsx";
-import { Agent as Is } from "../talk/Agent.tsx";
+import { Agent as Is, useAgentSays } from "../talk/Agent.tsx";
 import { defaultOf, goesOnAs, isGone, isSameAgent, listed, modelName, nextAs, realName, type Knows, type LastRun } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
+import { lastOfAgent } from "../ui/phases.ts";
 import { href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
+import type { Answered, Next } from "./answer.ts";
 import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
 import { type Choosing, type Takes, useChosen, useTakes } from "./Asks.tsx";
+import { pauseFor, terms, whoGets } from "./facts.ts";
 import { LeftOn } from "./Left.tsx";
 import { Limit, Unspent } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
@@ -45,12 +48,25 @@ export function AgentWords({ account, of = {}, brief, ...rest }: { account: Acco
   );
 }
 
+const nextAgent = (account: Account, asks: Asks | undefined, goesOn: LastRun | undefined) =>
+  goesOn && isSameAgent(goesOn, account.id, asks) ? goesOnAs(asks, goesOn) : nextAs(asks);
+
+/** What an answer or a request for changes starts, in the words beside the button. */
+export function useWhoGoesOn(of: Pick<Answered, "task" | "phase" | "project"> | undefined, next: Next | undefined, account: Account | undefined) {
+  const starts = of && next === "continues" ? account : undefined;
+  const asks = of?.phase.run?.asks;
+  const goesOn = starts && of && lastOfAgent(of.task, of.phase);
+  const { says } = useAgentSays(starts, { of: starts && nextAgent(starts, asks, goesOn), inSentence: true });
+  const ifNew = useIfNew(starts, asks, goesOn);
+  return whoGets(starts && terms(starts), says, ifNew, next, of && pauseFor(of.project, of.task), of?.phase.startsWithout?.says);
+}
+
 /**
  * Who does the next run, in the same words as `AgentWords`. `goesOn` is the last run of the agent that would go on, see
  * `lastOfAgent`.
  */
 export function NextAgent({ account, asks, goesOn, brief }: { account: Account; asks: Asks | undefined; goesOn: LastRun | undefined; brief?: boolean }) {
-  return <AgentWords account={account} brief={brief} of={goesOn && isSameAgent(goesOn, account.id, asks) ? goesOnAs(asks, goesOn) : nextAs(asks)} />;
+  return <AgentWords account={account} brief={brief} of={nextAgent(account, asks, goesOn)} />;
 }
 
 /**
@@ -58,13 +74,19 @@ export function NextAgent({ account, asks, goesOn, brief }: { account: Account; 
  * one.
  */
 export function IfNew({ account, asks, goesOn }: { account: Account; asks: Asks | undefined; goesOn: LastRun | undefined }) {
-  const same = goesOn && account.kind !== "stand_in" && asks?.model === undefined && isSameAgent(goesOn, account.id, asks) ? goesOn : undefined;
-  const asked = same !== undefined && account.plugin === undefined;
+  const other = useIfNew(account, asks, goesOn);
+  if (!other) return null;
+  return <p className="text-muted-foreground">If it cannot go on, a new agent takes over{other.model ? <> with <Inert text={other.model} /></> : <>, and <Inert text={account.name} /> chooses its model</>}.</p>;
+}
+
+function useIfNew(account: Account | undefined, asks: Asks | undefined, goesOn: LastRun | undefined) {
+  const same = account && goesOn && account.kind !== "stand_in" && asks?.model === undefined && isSameAgent(goesOn, account.id, asks) ? goesOn : undefined;
+  const asked = account && same !== undefined && account.plugin === undefined;
   const offered = useRead(asked ? paths.read.models(account.id) : undefined);
   if (!same || (asked && !offered.value && !offered.refusal)) return null;
   const list = offered.value?.models, usual = defaultOf(list);
   if (usual && listed(same.model, list) === usual) return null;
-  return <p className="text-muted-foreground">If it cannot go on, a new agent takes over{usual ? <> with <Inert text={realName(usual, list!)} /></> : <>, and <Inert text={account.name} /> chooses its model</>}.</p>;
+  return { model: usual && realName(usual, list!) };
 }
 
 /** What the owner has to know about an agent before their tap starts it. Nothing of it is folded. */

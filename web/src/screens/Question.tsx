@@ -5,7 +5,7 @@ import { Button } from "../components/button.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { Decide } from "../frame/Bar.tsx";
-import { Agent } from "../talk/Agent.tsx";
+import { Agent, useAgentSays } from "../talk/Agent.tsx";
 import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
 import { arrive, writesElsewhere } from "../ui/focus.ts";
 import { Act, Field, More, OldWords, Place, Quote, When } from "../ui/parts.tsx";
@@ -15,12 +15,12 @@ import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
 import { askedWord, count, requestWord } from "../ui/words.ts";
-import { AgentWords, BeforeStart, IfNew, NextAgent, NotListed } from "./AgentLine.tsx";
+import { AgentWords, BeforeStart, IfNew, NextAgent, NotListed, useWhoGoesOn } from "./AgentLine.tsx";
 import { canAskAbout } from "./about.ts";
 import { TalkAbout } from "./Ask.tsx";
 import { AskAgain, askingFirst } from "./AskAgain.tsx";
 import { answering, askedWith, follows, questionChanged, useAnswering, wentOn, wording, type Facts, type ReadBefore } from "./answer.ts";
-import { chosenAccount, instructions, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, undecided, whyFinal } from "./facts.ts";
+import { chosenAccount, instructions, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, undecided, whoGets, whyFinal } from "./facts.ts";
 import { leadChanged } from "./LeadRun.tsx";
 import { Unread } from "./OlderChecks.tsx";
 import { draftsOf, NONE, saidTo, useBegun, type Begun, type Wording } from "./said.ts";
@@ -332,6 +332,7 @@ function Send({ asked, begun, phase, view, before, reads, done, leave }: {
   const change = useChange(several ? `questions ${phase.id}` : `question ${only.request.id}`);
   const of = { asked, answers: ready.map(({ request }) => request.id), phase, task: view.task, project: view.project, accounts: view.accounts, replaces };
   const { next, later, account, receives } = follows(of);
+  const who = useWhoGoesOn(of, next, account);
   const shown = useAnswering(of, before);
   const { facts } = shown;
   const waits = account && (isHeld(view.task, view.project) || notReady(account) !== undefined || account.budget === "spent");
@@ -365,7 +366,7 @@ function Send({ asked, begun, phase, view, before, reads, done, leave }: {
       <Decide next={<Follows view={view} />} {...(several && { about: <span>{ready.length} of {begun.length} ready{next === "continues" && <>, then <Inert text={phase.name} /> {waits ? "waits" : "goes on"}</>}</span> })}>
         {!several && replaces && <Button variant="outline" onClick={() => { only.drop(); leave(only.request.id); }}>Keep the Lead’s answer</Button>}
         {next === "loads" && <Act look="go" change={change} shown={shown} off={view.projectUnread ? NO_BRANCHES : "Off until its account has loaded."} onAct={() => undefined}>{again}</Act>}
-        <Act look={next === "loads" ? "plain" : "go"} second={next === "loads"} change={change} shown={shown} off={off} onAct={act}>
+        <Act who={who} look={next === "loads" ? "plain" : "go"} second={next === "loads"} change={change} shown={shown} off={off} onAct={act}>
           {several && next === "loads" ? "Send without continuing" : next === "continues" ? again : label ?? "Answer"}
         </Act>
       </Decide>
@@ -432,9 +433,13 @@ function AskLead({ request: r, nth, view, lead, done }: { request: HelpRequest; 
   const account = view.accounts?.find((a) => a.id === lead.accountId);
   const { run } = lead;
   const starts = lead.status !== "working";
+  const agent = starts ? nextAs(lead.asks) : undefined;
+  const { says } = useAgentSays(starts ? account : undefined, { of: agent, inSentence: true });
+  const pause = pauseFor(view.project);
+  const who = whoGets(account && terms(account), says, starts, pause);
   const shown = useShown(account && {
     question: wording(r), lead: terms(account), working: lead.status === "working", waiting: instructions(lead.waiting),
-    run: ranAs(run), pause: pauseFor(view.project),
+    run: ranAs(run), pause,
   }, {
     question: questionChanged,
     // If it is at work, asking starts nothing, so what a start costs changes nothing here. Another account is another reader.
@@ -449,7 +454,7 @@ function AskLead({ request: r, nth, view, lead, done }: { request: HelpRequest; 
     <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
       <p className="text-muted-foreground">
         {starts
-          ? <>Asking starts it with {account ? <AgentWords account={account} of={nextAs(lead.asks)} /> : <Inert text={lead.accountId} />}.</>
+          ? <>Asking starts it with {account ? <AgentWords account={account} of={agent} /> : <Inert text={lead.accountId} />}.</>
           : "It is at work now and gets this question too. Nothing else starts."}
       </p>
       {starts && account && <NotListed account={account} asks={lead.asks} />}
@@ -461,7 +466,7 @@ function AskLead({ request: r, nth, view, lead, done }: { request: HelpRequest; 
       )}
       {starts && account && <BeforeStart account={account} who="Lead" />}
       {starts && account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
-      <Act change={change} shown={shown} off={off} {...(starts && askingFirst(account))} onAct={(was) =>
+      <Act who={who} change={change} shown={shown} off={off} {...(starts && askingFirst(account))} onAct={(was) =>
         void change.send<Task, Ask>(paths.request(r.id) + "/ask-lead", {
           version: was.question.version, ...chosenAccount(was.lead), generation: was.run?.generation ?? 0,
           working: was.working, waiting: was.waiting.map((m) => m.id), ...was.pause,

@@ -3,7 +3,7 @@ import type { Locator, Page } from "@playwright/test";
 import { newTasks } from "../../mock/story.ts";
 import type { Account, Proposal } from "../../src/api/types.ts";
 import type { Mock } from "../../mock/server.ts";
-import { audit, expect, needsYou, NOTHING_SENT, sidebar, slowly, tapRow, tapsBeside, test, UNCLEAR } from "./orchard.ts";
+import { audit, expect, needsYou, NOTHING_SENT, rested, sidebar, slowly, tapRow, tapsBeside, test, UNCLEAR } from "./orchard.ts";
 
 const phone = () => test.info().project.name === "phone";
 const needs = (page: Page) => page.getByRole("table", { name: "Needs you" });
@@ -96,6 +96,7 @@ test("a tap in the gap between two answers sends none of them, and one right bes
   const [yes, no] = [question.getByRole("button", { name: /^Yes, stop there too/ }), question.getByRole("button", { name: "No, five are enough" })];
   // Everywhere else around them the link of the row takes the tap, so here is some room that takes none.
   await no.evaluate((el) => { el.parentElement!.style.paddingBottom = "12px"; });
+  await rested(yes);
   await no.scrollIntoViewIfNeeded();
   const last = (await no.boundingBox())!;
   const link = { x: last.x + last.width + 3, y: last.y + last.height / 2 };
@@ -121,9 +122,10 @@ test("a tap in the gap between two answers sends none of them, and one right bes
 test("where a refusal moves the answers, the same tap once more gives no other one", async ({ page, orchard }) => {
   test.skip(phone(), "There the sentence moves none of them.");
   await orchard.open();
-  await slowly(page);
   const question = row(page, REPLAY);
   const [yes, no] = [question.getByRole("button", { name: /^Yes, stop there too/ }), question.getByRole("button", { name: "No, five are enough" })];
+  await rested(yes);
+  await slowly(page);
   await no.scrollIntoViewIfNeeded();
   const { x, y, width, height } = (await yes.boundingBox())!;
   const at = { x: x + width / 2, y: y + height - 1 };
