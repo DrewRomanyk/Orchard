@@ -651,6 +651,12 @@ async fn what_is_linked_after_the_tap_asks_if_it_was_there_before() -> Result<()
         ("cut short by the owner, and maybe opened", true),
         ("cut short by the owner, and not opened", false),
         ("cut short by the owner, for one that was open", true),
+        ("sent by the owner, and nobody asked for it so far", false),
+        ("sent by the owner, and past the last question", true),
+        (
+            "past the last question, and cut short until another tap",
+            false,
+        ),
         ("began after the tap", false),
     ] {
         println!("{case}");
@@ -711,6 +717,7 @@ async fn what_is_linked_after_the_tap_asks_if_it_was_there_before() -> Result<()
                 _ if case.contains("last question") => {
                     assert_eq!(store.may_ask("home", this).await?, Ok(()));
                 }
+                _ if case.contains("nobody asked") => {}
                 _ => {
                     let (state, there) = half((!case.contains("maybe")).then_some(false));
                     store.sent("home", this, &state, there).await?;
@@ -739,10 +746,17 @@ async fn what_is_linked_after_the_tap_asks_if_it_was_there_before() -> Result<()
                 let goes_on = goes_on.then(|| (sent.0.clone(), Would::GoOn));
                 assert_eq!(rest.then, Vec::from_iter(goes_on));
                 desk.lets_rules_act_as_listed(&task).await?;
+                if case.contains("another tap") {
+                    let (state, there) = half(Some(false));
+                    store.sent("home", (&sent.0, sent.1), &state, there).await?;
+                    let rest = store.resting_rules("home", at).await?.remove(0);
+                    assert_eq!(rest.then, [(sent.0.clone(), Would::GoOn)]);
+                    desk.lets_rules_act_as_listed(&task).await?;
+                }
                 sent
             }
         };
-        if case.contains("cut short,") {
+        if case.contains("cut short,") || case.contains("another tap") {
             let on = store.send_on_by_rule("home", &task, (&sent.0, sent.1));
             assert!(on.await?.is_some(), "the owner saw that it goes on");
         }

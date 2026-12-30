@@ -324,8 +324,7 @@ async fn lets_act(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<
             SELECT r.space, r.task, l.artifact, r.at, r.initiative FROM resting_rules r JOIN artifact_links l
                 ON l.space=r.space AND l.task=r.task AND l.ended IS NULL WHERE r.space=?1 AND r.task=?2",
             "INSERT INTO still_resting(space,task,artifact,at,initiative,result,sending,opened)
-            SELECT r.space, r.task, '', r.at, r.initiative, coalesce(t.result,s.result), s.id,
-                iif(s.state='half' AND s.request_there='no' AND s.onto IS NULL, NULL, s.id) FROM resting_rules r
+            SELECT r.space, r.task, '', r.at, r.initiative, coalesce(t.result,s.result), s.id, s.id FROM resting_rules r
             LEFT JOIN task_results t ON t.space=r.space AND t.task=r.task
             LEFT JOIN sendings s ON s.space=r.space AND s.task=r.task AND s.later IS NULL
                 AND s.state<>'set_aside' AND s.artifact IS NULL
@@ -341,6 +340,17 @@ async fn lets_act(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<
                 .await?;
         }
     }
+    // What surely opened nothing so far, and was not even asked for, is new once it does. The owner's own can be such a one
+    // too, and no list names that.
+    sqlx::query(
+        "UPDATE still_resting SET opened=NULL WHERE space=?1 AND task=?2 AND artifact='' AND opened IN (
+            SELECT id FROM sendings WHERE space=?1 AND task=?2 AND request_there='no' AND onto IS NULL
+                AND (state='half' OR asked=0))",
+    )
+    .bind(space)
+    .bind(task)
+    .execute(&mut *tx)
+    .await?;
     let there: BTreeSet<_> = listed.iter().map(|(artifact, _)| artifact).collect();
     for artifact in there {
         sqlx::query(LOOKED_AT)
@@ -362,11 +372,8 @@ async fn lets_act(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<
         .await?;
     }
     if goes_on.is_some() {
-        // They saw that it goes on. What it may have opened before that was not on the list, see [`linked_late`].
         sqlx::query(
-            "UPDATE still_resting AS r SET sending=NULL, opened=(SELECT s.id FROM sendings s
-                WHERE s.space=r.space AND s.id=r.opened AND s.request_there<>'no')
-            WHERE space=? AND task=? AND artifact=''",
+            "UPDATE still_resting SET sending=NULL WHERE space=? AND task=? AND artifact=''",
         )
         .bind(space)
         .bind(task)
