@@ -155,15 +155,18 @@ fn what_a_command_of_claude_code_left_ends_with_its_run_and_nobody_elses() {
         );
         // More empty arguments than variables, which `sysinfo` counts wrong.
         let more = match name {
-            "short, empty" => r#", ("") x 999"#,
-            _ => "",
+            "short, empty" => r#", ("") x 999"#.into(),
+            "in both" => format!(r#", "TMPDIR={temporary}", """#),
+            "argument" => format!(r#", "TMPDIR={scratch}", """#),
+            _ => String::new(),
         };
-        hide(name, &env, &(other() + more))
+        hide(name, &env, &(other() + &more))
     };
     let its = [
         ("short", format!("{short}/claude-{me}")),
         ("long", format!("{scratch}/claude-{me}")),
         ("short, empty", format!("{short}/claude-{me}")),
+        ("in both", format!("{short}/claude-{me}")),
     ];
     let others = [
         ("next run", format!("{scratch}0/claude-{me}")),
@@ -174,6 +177,7 @@ fn what_a_command_of_claude_code_left_ends_with_its_run_and_nobody_elses() {
         ("spaces", format!("{short}/claude-{me}  ")),
         ("like the next", format!("{scratch} B=2")),
         ("inside", format!("/tmp TMPDIR={scratch}")),
+        ("argument", format!("/tmp TMPDIR={scratch}")),
     ];
     for finishes in [false, true] {
         let mut script: Vec<_> = its.iter().map(|(name, at)| with(name, at)).collect();
@@ -212,8 +216,8 @@ fn what_a_command_of_claude_code_left_ends_with_its_run_and_nobody_elses() {
         for (name, _) in &others {
             end(stage.number(name));
         }
-        assert_eq!(its_live, [false; 3], "{finishes}");
-        assert_eq!(others_live, [true; 7], "{finishes}");
+        assert_eq!(its_live, [false; 4], "{finishes}");
+        assert_eq!(others_live, [true; 8], "{finishes}");
         assert!(ended.stopped.confirmed, "{:?}", ended.stopped);
         for (name, _) in its.iter().chain(&others) {
             fs::remove_file(stage.path("work").join(name)).unwrap();
