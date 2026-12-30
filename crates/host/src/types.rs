@@ -3583,6 +3583,8 @@ received! {
         newest: i64,
         /// The workers on screen, to stop all of them now. Absent lets them finish.
         stops: Option<Vec<SeenWorker>>,
+        /// Workers shown waiting for disk space. Absent when none were shown.
+        waits: Option<Vec<SeenWorker>>,
     }
 
     /// Archives the project, with all of `Archiving` as it was on screen. Its workers
@@ -3633,6 +3635,8 @@ received! {
         pause: i64,
         /// `Task.pace` on screen.
         pace: i64,
+        /// Workers shown waiting for disk space. Absent when none were shown.
+        waits: Option<Vec<SeenWorker>>,
     }
 
     /// A phase's newest save as it was on screen.
@@ -3725,6 +3729,27 @@ received! {
         message: Id,
         was: String,
         text: Option<String>,
+        publication: i64,
+    }
+
+    /// The agent at work ends now and goes on with this message of the owner first, which waits already.
+    /// Refused if it got the message, if another agent is at work, or if it cannot go on. Then it works on.
+    struct InterruptWith {
+        request_id: RequestId,
+        /// As in `ChangeWords`.
+        message: String,
+        /// Its text on screen.
+        was: String,
+        /// Of the run at work on screen.
+        generation: i64,
+    }
+
+    /// The same with a note to a phase.
+    struct InterruptWithNote {
+        request_id: RequestId,
+        message: Id,
+        was: String,
+        generation: i64,
         publication: i64,
     }
 

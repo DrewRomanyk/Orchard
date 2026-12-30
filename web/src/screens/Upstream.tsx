@@ -65,6 +65,7 @@ function Connected({ project, at, saved }: { project: Project; at: NonNullable<P
         : <p className="text-muted-foreground">{at.readAt ? <>Last read <When at={at.readAt} />.</> : "It is being read."}</p>}
       {can && (can.length > 0 || opens !== undefined) && <WhoOpens project={project} can={can} shown={shown} change={change} set={set} />}
       {can && can.length > 0 && <MayOpen project={project} />}
+      <p className="text-muted-foreground">If you stop reading this branch, you’ll need to allow automatic pull requests again after reconnecting.</p>
       <Act change={change} shown={shown} onAct={(was) => set({ was }, "Orchard does not read it any more", undefined, [opensDraft(project.id), mayOpenDraft(project.id)])}>Stop reading it</Act>
     </>
   );

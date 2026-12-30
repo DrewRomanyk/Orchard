@@ -17,7 +17,7 @@ On Linux the data folder is `${XDG_DATA_HOME:-$HOME/.local/share}/orchard`.
 | Go | `GOMODCACHE="$prepared/go/mod" go mod download` | `go test ./...` |
 | .NET | `NUGET_PACKAGES="$prepared/nuget" dotnet restore` | `dotnet build -m:1 -nodeReuse:false -p:UseSharedCompilation=false -p:NuGetAudit=false`. `dotnet test <project>` with the same options also needs this computer's own network on a Mac, see below. |
 | pnpm, uv | See [Orchard's own checks](first-tasks/README.md#prepare-the-downloads-once) | The same |
-| Cargo, npm | Nothing apart from the usual install. A check reads what your own `cargo fetch` or `npm ci` left. | `cargo test --locked` |
+| Cargo, npm | Nothing apart from the usual install. A check reads what your own `cargo fetch` or `npm ci` left. Orchard looks for Cargo's folders once, so start it again after the first dependency from Git. | `cargo test --locked` |
 
 - **Orchard clears downloads that no check used for 60 days,** or sooner if all of them take too much of the disk ([020](decisions/020-room-on-the-disk.md)), and when you clear up in Settings, Storage. A check that fails after that says so, and the command from the settings brings them back. It does this only where that command left its note. What you put there by hand stays.
 - A check is one program with its arguments. For `&&`, `cd` or a pipe, write `sh -c '…'`.

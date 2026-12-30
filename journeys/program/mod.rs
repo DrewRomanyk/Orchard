@@ -9,6 +9,9 @@ pub mod alone;
 mod lasting;
 #[path = "../../crates/runner/tests/common/own_program.rs"]
 mod own_program;
+#[cfg(target_os = "macos")]
+#[path = "../../crates/runner/tests/common/protection.rs"]
+pub mod protection;
 #[path = "../../crates/runner/tests/common/written_program.rs"]
 pub mod written_program;
 
@@ -498,6 +501,19 @@ pub fn keep_account(place: &Place, program: &str, address: &str, script: &str) {
     let file = private.join("accounts.json");
     fs::write(&file, accounts.to_string()).unwrap();
     fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+/// A made-up Claude Code that works until it is ended. It writes the folder for temporary files that it
+/// was given into the file that this names.
+pub fn claude_that_waits(place: &Place) -> PathBuf {
+    let given = place.path("given");
+    made_up(place, "claude")(&format!(
+        "case \"$*\" in *--mcp-config*) echo \"$CLAUDE_CODE_TMPDIR\" > '{0}.new'
+           mv '{0}.new' '{0}'; exec sleep 600 ;; esac\n\
+         echo '{{\"loggedIn\": true, \"authMethod\": \"claude.ai\", \"email\": \"a@example.invalid\"}}'",
+        given.display()
+    ));
+    given
 }
 
 /// The contract's fake as the owner would attach it, with a sign-in of its own.

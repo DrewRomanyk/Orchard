@@ -249,6 +249,8 @@ desk! {
         write_to_lead(owner: &str, project: &str, write: WriteToLead) -> Vec<LeadMessage>;
         /// What the owner wrote and no agent got yet gets another wording, or is taken back.
         change_words_to_lead(owner: &str, project: &str, change: ChangeWords) -> Vec<LeadMessage>;
+        /// Like the next two of this name, it ends the agent at work, which goes on once with these words.
+        interrupt_lead(owner: &str, project: &str, with: InterruptWith) -> Vec<LeadMessage>;
         accept_proposal(owner: &str, project: &str, accept: AcceptProposal) -> Vec<Proposal>;
         decline_proposal(owner: &str, project: &str, decline: DeclineProposal) -> Vec<Proposal>;
         add_task(owner: &str, project: &str, new: NewTask) -> Task;
@@ -265,6 +267,7 @@ desk! {
         stop(owner: &str, phase: &str, stop: Stop) -> Task;
         add_note(owner: &str, phase: &str, note: Note) -> Task;
         change_note(owner: &str, phase: &str, change: ChangeNote) -> Task;
+        interrupt_phase(owner: &str, phase: &str, with: InterruptWithNote) -> Task;
         decide_result(owner: &str, phase: &str, decision: ResultDecision) -> Task;
         reopen(owner: &str, phase: &str, reopen: Reopen) -> Task;
         take_result(owner: &str, phase: &str, take: TakeResult) -> Task;
@@ -300,6 +303,7 @@ desk! {
         start_thread(owner: &str, start: StartThread) -> Thread;
         write_in_thread(owner: &str, thread: &str, write: WriteInThread) -> Thread;
         change_words_in_thread(owner: &str, thread: &str, change: ChangeWords) -> Thread;
+        interrupt_thread(owner: &str, thread: &str, with: InterruptWith) -> Thread;
         stop_thread(owner: &str, thread: &str, stop: Stop) -> Thread;
         /// Its answers are read up to this message.
         see_thread(owner: &str, thread: &str, see: SeeThread) -> Thread;

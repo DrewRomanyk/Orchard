@@ -34,6 +34,21 @@ export const test = base.extend<{ orchard: Orchard }>({
   },
 });
 
+/** Holds a request at the mock until the test releases it. WebKit can go past a Playwright route. */
+export function holdRequest(mock: Mock, method: "GET" | "POST", path: string) {
+  const arrived = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<void>();
+  const handle = mock.handle.bind(mock);
+  mock.handle = async (req, res) => {
+    if (req.method === method && req.url === path) {
+      arrived.resolve();
+      await answer.promise;
+    }
+    return handle(req, res);
+  };
+  return { asked: arrived.promise, release: answer.resolve };
+}
+
 /** The page with every component, under the same policy. Opens it before the test. */
 export const testComponents = base.extend<{ url: string }>({
   url: [async ({ page, reuseContext }, use) => {
@@ -45,6 +60,22 @@ export const testComponents = base.extend<{ url: string }>({
     });
   }, { auto: true }],
 });
+
+/** The button beside the owner's words. While an agent works, it is named after what it does with them. */
+export const SEND = /^(Send|Queue|Steer|Interrupt)$/;
+/** Sends what is written in another way than the usual one, out of the menu. */
+export async function sendAs(part: Page | Locator, way: "Queue" | "Steer" | "Interrupt"): Promise<void> {
+  await part.getByRole("button", { name: "Other ways to send" }).click();
+  const page = "mouse" in part ? part : part.page();
+  await page.getByRole("menuitem", { name: new RegExp(`^${way}`) }).click();
+}
+
+/** What the owner chose in the settings, before the page is opened. */
+export const usually = (page: Page, sends: "interrupt" | "queue" | "steer"): Promise<unknown> =>
+  page.addInitScript((sends) => localStorage.setItem("orchard.settings", JSON.stringify({ sends })), sends);
+
+/** What the owner wrote and no agent has read, above the field. */
+export const tray = (page: Page) => page.getByRole("region", { name: "Not read yet" });
 
 /** What a button says that took no tap because the page had just moved or changed it, or because the tap began on something else. */
 export const NOTHING_SENT = "The page had just changed here, so nothing was sent.";

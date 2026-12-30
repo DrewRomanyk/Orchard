@@ -701,6 +701,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     let new_one = ArtifactSummary {
         icon: None,
         link: None,
+        place: None,
         version: None,
         acts_as: None,
         read_at: None,
@@ -713,7 +714,6 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         summary: new_one.clone(),
         panel: None,
         began_again_at: None,
-        place: None,
         place_before: None,
         by_itself: None,
         ..artifact()
@@ -1086,6 +1086,8 @@ fn the_host_reads_what_the_client_sends() {
             "SeenCheck" => reads::<SeenCheck>(name, &body, required),
             "RefreshLead" => reads::<RefreshLead>(name, &body, required),
             "WriteToLead" => reads::<WriteToLead>(name, &body, required),
+            "InterruptWith" => reads::<InterruptWith>(name, &body, required),
+            "InterruptWithNote" => reads::<InterruptWithNote>(name, &body, required),
             "ChangeWords" => reads::<ChangeWords>(name, &body, required),
             "ChangeNote" => reads::<ChangeNote>(name, &body, required),
             "AcceptProposal" => reads::<AcceptProposal>(name, &body, required),

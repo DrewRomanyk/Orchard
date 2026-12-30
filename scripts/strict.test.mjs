@@ -18,6 +18,7 @@ test("the files that hold the rules make a change strict, by what they decide", 
   for (const [file, is] of [
     ["crates/store/src/schema.sql", "data"], ["crates/store/src/host.sql", "data"], ["crates/store/src/lib.rs", "data"], ["crates/host/src/orchard/go_back.rs", "data"], ["crates/host/src/orchard/storage.rs", "data,rights"], ["crates/host/src/data.rs", "data"],
     ["crates/host/src/guard.rs", "rights"], ["crates/host/src/server.rs", "rights"], ["crates/host/src/panel.rs", "rights"], ["crates/host/src/tools.rs", "rights"], ["crates/host/src/orchard/who_may.rs", "rights"], ["crates/store/src/action_rules.rs", "rights"], ["crates/core/src/may_create.rs", "rights"],
+    ...["mise.toml", ".mise.toml", "mise.local.toml", "mise.lock", ".config/mise/config.toml", ".config/mise.toml", ".tool-versions", ".npmrc", "scripts/github/ready.sh", "scripts/github/tools/package.json", "scripts/github/tools/package-lock.json"].map(file => [file, "rights"]),
     ["web/src/ui/parts.tsx", "rights"], ["web/src/ui/moved.ts", "rights"], ["scripts/strict.mjs", "rights"], ["scripts/strict.test.mjs", "rights"], ["scripts/merge.mjs", "rights"], [".github/workflows/check.yml", "rights"],
     ["crates/host/src/orchard/runs.rs", "start"], ["crates/host/src/orchard/held_room.rs", "start"], ["crates/runner/src/sandbox/mac.rs", "start"], ["contracts/runner/plan.json", "start"], ["runners/t3-code/t3.mjs", "start"],
     ["crates/core/src/lib.rs", "start"], ["crates/core/src/handoff.rs", "start"], ["crates/core/src/phase.rs", "rights,start"], ["crates/core/src/question.rs", "rights"], ["crates/store/src/commands.rs", "rights"], ["crates/store/src/tasks.rs", "rights"], ["crates/store/src/results.rs", "rights"], ["crates/store/src/projects.rs", "rights,start"],
@@ -31,6 +32,17 @@ test("the files that hold the rules make a change strict, by what they decide", 
     ["crates/core/src/initiative.rs", "rights"], ["crates/core/src/document.rs", "rights"], ["crates/host/src/orchard/fault.rs", "start"], ["extensions/run-checks/guard.mjs", "rights"],
     ["crates/runner/src/adapter/models.rs", "start"], ["crates/runner/src/adapter/left.rs", "start"], ["crates/core/src/limit.rs", "rights,start"], ["crates/store/src/limits.rs", "rights,start"], ["crates/host/src/orchard/limits.rs", "rights,start"], ["crates/runner/src/adapter/stand_in.rs", ""], ["crates/store/src/favorites.rs", ""], ["crates/host/src/types/page.rs", ""], ["crates/host/src/orchard/demo/story.rs", ""], ["crates/host/demo/story.json", ""], ["web/src/screens/Home.tsx", ""], ["scripts/tidy.mjs", ""], ["scripts/near.mjs", ""], ["scripts/tidy.test.mjs", ""], ["scripts/github/checks.test.mjs", ""], ["scripts/github/runner.sh", "rights"], ["scripts/chance-issues.mjs", "rights"], ["scripts/runner_rules.py", "rights"], ["scripts/new.mjs", "rights"], ["scripts/trunk.mjs", "rights"], ["scripts/check", "rights"], ["docs/handoff.md", ""], ["contracts/runner/README.md", ""],
   ]) assert.equal(of(file), is, file);
+});
+
+test("mise settings under .config require a rights review", () => {
+  for (const file of [".config/mise.local.toml", ".config/mise.ci.toml", ".config/mise.lock", ".config/mise/tasks/check"]) assert.equal(of(file), "rights", file);
+  for (const file of [".config/other.toml", "docs/.config/mise.toml"]) assert.equal(of(file), "", file);
+});
+
+test("root mise settings require a rights review", () => {
+  assert.equal(of(".miserc.toml"), "rights");
+  assert.equal(of(".miserc.local.toml"), "rights");
+  assert.equal(of("docs/.miserc.toml"), "");
 });
 
 test("whatever of the page holds a stranger's page or a tap back is strict", () => {
