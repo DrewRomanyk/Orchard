@@ -507,7 +507,8 @@ test("one line says whose money it is, and a plan stands there only if Orchard k
     await expect(start(page).getByText(says, { exact: true })).toBeVisible();
     const open = await picker(start(page));
     const codexs = open.getByRole("region", { name: "Codex", exact: true });
-    await expect(codexs.getByText(says, { exact: true })).toBeVisible();
+    // In the head of the account. A line without a plan has the same words for whoever hears it.
+    await expect(codexs.getByText(says, { exact: true }).first()).toBeVisible();
     if (billed !== "plan") await expect(codexs).not.toContainText("plan");
     if (billed !== "unknown") { await page.keyboard.press("Escape"); await expect(open).toHaveCount(0); continue; }
     // It stays there by its name with the reason, and nothing starts on it.
@@ -530,7 +531,26 @@ test("what is left of a plan stands once beside its account, and at a line only 
   await expect(row(open, "Codex, GPT Large")).toHaveAccessibleDescription("12% left");
   // With a mark both stand among those of other accounts, so there each one says it.
   await star(open, "Codex, GPT Large").click();
-  await expect(open.getByRole("region", { name: "Favorites" }).getByText("12% left")).toBeInViewport();
+  const marked = open.getByRole("region", { name: "Favorites" }).getByText("12% left");
+  await expect(marked).toBeVisible();
+  await expect(marked).not.toHaveClass(/sr-only/);
+});
+
+test("above its button a list that is all there is only as high as below it", async ({ page, orchard }) => {
+  await orchard.open(`threads/${orchard.mock.world.threads[0]!.id}`);
+  const open = await picker(page);
+  await expect(open.getByRole("button", { name: /^All models \(/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(open).toHaveCount(0);
+  // Every list is known by now, so nothing can still come.
+  await picker(page);
+  await expect(open).toHaveAttribute("data-side", "top");
+  const all = open.getByRole("button", { name: /^All models/ });
+  if ((await all.getAttribute("aria-expanded")) === "false") await takeRow(all);
+  await expect(all).toHaveAttribute("aria-expanded", "true");
+  await page.waitForTimeout(300);
+  const { height } = (await open.locator("[data-scroller]").boundingBox())!;
+  expect(height).toBeLessThanOrEqual(await page.evaluate(() => matchMedia("(pointer: coarse), (max-width: 760px)").matches) ? 352 : 272);
 });
 
 test("a model without a choice of effort leaves no room for one, and one whose list comes late moves nothing", async ({ page, orchard }) => {

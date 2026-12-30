@@ -161,6 +161,7 @@ function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, kee
   const pending = arrived.filter(said.isAsking);
   // Above its button it grows upward. So it only keeps its height where something can still come, or goes with each letter.
   const [waited] = useState(late || pending.length > 0);
+  const tall = late || text !== "" || (waited && full);
   // Whoever was there stays, with what came of asking its tool again.
   const [there, add] = useState<string[]>([]);
   const come = arrived.filter((one) => !said.isAsking(one) && !there.includes(one.id)).map((one) => one.id);
@@ -168,7 +169,7 @@ function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, kee
   const slow = useLate(pending.length > 0);
   const waits = (one: Account) => <p key={one.id} aria-busy="true" className="px-2 py-1.5 text-sm text-muted-foreground"><ToolSign kind={one.kind} /> {slow ? <><Inert text={one.name} /> has not answered yet, so nobody knows which models it has. The others do not wait for it.</> : <>Asking <Inert text={one.name} /> which models it has…</>}</p>;
   return (
-    <div className="contents" data-tall={late || text !== "" || (waited && full) || undefined} onKeyDown={moves}>
+    <div className="contents" data-tall={tall || undefined} onKeyDown={moves}>
       <div className="shrink-0">
         <input ref={field} type="search" aria-label="Find a model" aria-description={saves} placeholder={saves ?? "Find a model or tool"} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={query}
           className="block h-9 w-full border-b border-border bg-transparent px-3 text-sm outline-none focus:border-primary touch:min-h-touch touch:text-field"
@@ -176,7 +177,7 @@ function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, kee
           onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); const [first] = found.filter((one) => one.off === undefined); if (first) onPick(taken(first, chosen?.asks)); } }} />
         <Effort chosen={chosen} accounts={accounts} list={said.list} asking={said.isAsking} onEffort={onEffort} saves={saves !== undefined} />
       </div>
-      <div ref={scroller} data-scroller className={cn("relative min-h-0 overflow-y-auto [overflow-anchor:none] overscroll-contain px-1 pb-1", full && "max-h-68 touch:max-h-88 in-data-[side=top]:max-h-none in-data-[side=top]:grow")}>
+      <div ref={scroller} data-scroller className={cn("relative min-h-0 overflow-y-auto [overflow-anchor:none] overscroll-contain px-1 pb-1", full && "max-h-68 touch:max-h-88", full && tall && "in-data-[side=top]:max-h-none in-data-[side=top]:grow")}>
         {text ? (
           <>
             <p role="status" className="sr-only">{found.length === 1 ? "1 model fits" : `${found.length} models fit`}</p>
@@ -212,7 +213,7 @@ function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, kee
         <Place id="picker" />
         {!text && children && <div className="mt-1 grid grid-cols-[minmax(0,1fr)] gap-1.5 border-t border-border px-2 py-1.5 text-sm">{children}</div>}
         {/* Whether there is more below. */}
-        <div aria-hidden="true" className="pointer-events-none sticky -bottom-1 -mt-4 h-4 bg-linear-to-t from-popover" />
+        <div aria-hidden="true" className="pointer-events-none sticky -bottom-1 -mt-2 h-3 bg-linear-to-t from-popover" />
       </div>
     </div>
   );
@@ -293,7 +294,7 @@ function Of({ account, why, list, share, asking, children }: { account: Account;
   return (
     <section aria-labelledby={id}>
       <div className="flex items-baseline gap-x-1.5 px-2 pt-1.5 pb-0.5 text-xs text-muted-foreground">
-        <h4 id={id} className="min-w-0 font-semibold wrap-anywhere"><Inert text={account.name} /></h4>
+        <h4 id={id} className="min-w-0 text-xs font-semibold wrap-anywhere"><Inert text={account.name} /></h4>
         <span className="shrink-0"><PaidBy account={account} /></span>
         {/* What costs money for each run, or nothing, is said right before. */}
         {why === undefined && share !== undefined && !SAID.includes(share.is) && <span className="ml-auto shrink-0 tabular-nums"><Left share={share} /></span>}
@@ -396,7 +397,7 @@ function Effort({ chosen, accounts, list, asking, onEffort, saves }: { saves: bo
     : gone ? `${inFull(asks.model!, undefined)} is not listed now` : lost ? `${asks.effort!} is not listed now`
     : sure ? "Effort" : "Effort (unconfirmed)";
   return (
-    <section aria-label="Effort" aria-busy={waits || undefined} className="flex min-h-9 items-center gap-2 border-b border-border py-0.5 pr-1 pl-3 text-xs text-muted-foreground touch:min-h-12" onKeyDown={(event) => {
+    <section aria-label="Effort" aria-busy={waits || undefined} className="flex min-h-9 items-center gap-2 border-b border-border py-0.5 pr-1 pl-3 text-xs text-muted-foreground touch:min-h-14" onKeyDown={(event) => {
       if (!saves) return;
       byArrow.current = event.key.startsWith("Arrow");
       if (at === undefined || event.key !== "Enter" && event.key !== " ") return;
