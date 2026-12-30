@@ -1253,10 +1253,13 @@ const STILL: &[(&str, &str)] = &[
     ("hand_up_overdue", "leaves out dropped tasks, see below"),
     ("move_on", "the drop ended what it would move"),
     ("may_still_move", "the drop ended what it would move"),
-    ("tap_rollout", "the drop ended what it is about"),
+    (
+        "tap_rollout",
+        "the drop ended what it is about, and a flag left behind can only be taken over",
+    ),
     (
         "saw_flag",
-        "the drop ended what it is about, see `open-step-by-step`",
+        "only says who has a flag, see `open-step-by-step`",
     ),
 ];
 
