@@ -214,13 +214,17 @@ for (const [where, address] of [["the first Lead", "projects/prj-pack/new"], ["t
     await expect(await picker(page)).toContainText(codex.pays);
     await page.keyboard.press("Escape");
     await field.fill("Ring by day");
-    // It is one change, so it stands there once.
-    await expect(page.getByRole("status").filter({ hasText: "Changed while you were here" })).toHaveText("Changed while you were here: what Codex costs or may do. Nothing was sent.");
     await rested(send(page));
     await field.press("Enter");
     await expect(page.getByText("Send was off when you pressed Enter, so nothing was sent.")).toBeVisible();
     await expect(field).toHaveValue("Ring by day");
     expect(orchard.sent()).toEqual([]);
+    await read.click();
+    await expect(read).toHaveCount(0);
+    // With words there, a new bill is still one change and stands there once.
+    codex.pays = "Costs less again.";
+    mock.changed();
+    await expect(page.getByRole("status").filter({ hasText: "Changed while you were here" })).toHaveText("Changed while you were here: what Codex costs or may do. Nothing was sent.");
     await read.click();
     await rested(send(page));
     await field.press("Enter");
