@@ -42,9 +42,10 @@ export function PanelTitle({ name, end, children, inTab }: { name: string; inTab
   // The page has one title, and its own cannot be seen then.
   const Heading = useContext(Full) ? "h1" : "h2";
   const [comes] = useState(() => !onTab());
-  const looks = inTab && !end ? "sr-only" : "min-w-0 font-sans text-base font-semibold tracking-normal";
+  const hidden = inTab && !end;
+  const looks = hidden ? "sr-only" : "min-w-0 font-sans text-base font-semibold tracking-normal";
   return (
-    <div className={inTab && !end ? "contents" : "sticky top-(--panel-top) z-1 flex min-h-11 items-center justify-between gap-2 border-b border-border bg-background px-4 py-1.5"}>
+    <div className={`sticky top-(--panel-top) z-1 ${hidden ? "h-0" : "flex min-h-11 items-center justify-between gap-2 border-b border-border bg-background px-4 py-1.5"}`}>
       {useContext(Whole) ? <Title name={name} focus={comes} className={looks}>{children}</Title> : <Heading className={looks}>{children}</Heading>}
       {end}
     </div>

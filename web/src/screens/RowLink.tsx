@@ -1,16 +1,17 @@
 import type { ComponentProps } from "react";
-import type { InitiativeSummary, TaskSummary, Thread } from "../api/types.ts";
+import type { InitiativeSummary, Project, TaskSummary, Thread } from "../api/types.ts";
 import { PanelLink } from "../frame/SidePanel.tsx";
 import { Inert } from "../text/Text.tsx";
 import { menuOf, MoreAbout } from "../ui/more.tsx";
 import { href } from "../ui/route.ts";
 
-type Named = Pick<TaskSummary, "id" | "title"> | Pick<InitiativeSummary, "id" | "name"> | Pick<Thread, "id" | "begins">;
+type Named = Pick<Project, "id" | "name" | "identity"> | Pick<TaskSummary, "id" | "title"> | Pick<InitiativeSummary, "id" | "name"> | Pick<Thread, "id" | "begins">;
 
 /** The link covers the row. Its menu button stands above it, like the other actions on Home. */
 export function RowLink({ of, panel, href: to, ...props }: ComponentProps<"a"> & { of: Named | undefined; panel?: string | null }) {
   const menu = of && ("title" in of ? { about: `task.${of.id}`, name: of.title }
     : "begins" in of ? { about: `thread.${of.id}`, name: of.begins }
+    : "identity" in of ? { about: `project.${of.id}`, name: of.name }
     : { about: `initiative.${of.id}`, name: of.name });
   const link = { ...props, ...(menu && menuOf(menu.about)) };
   return (

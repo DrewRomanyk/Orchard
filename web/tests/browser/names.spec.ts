@@ -35,6 +35,9 @@ test("the phase names its thread once and keeps the heading and distinct steps",
   await expect(heading).toHaveCount(1);
   await expect.poll(async () => (await heading.boundingBox())!.height).toBeLessThanOrEqual(1);
   if (phone()) await expect(heading).toBeFocused();
+  const start = await page.getByRole("tabpanel").evaluate((panel) => panel.getBoundingClientRect().top);
+  expect(start).toBeGreaterThan(0);
+  expect(await heading.evaluate((el) => el.parentElement!.getBoundingClientRect().bottom)).toBeCloseTo(start, 0);
   await audit(page);
   for (const phase of task.phaseDetails) Object.assign(phase, { partOf: "Build", sharesAgent: true, review: false });
   orchard.mock.changed([task.id], [task.projectId]);
@@ -186,4 +189,26 @@ test("selected words keep the browser menu by key too", async ({ page, orchard }
   });
   expect(taken).toBe(false);
   await expect(menu(page)).toHaveCount(0);
+});
+
+test("the source thread and named task details have their own menus", async ({ page, orchard }) => {
+  const task = orchard.mock.task("t-late");
+  task.cameFrom = { threadId: "h2", begins: orchard.mock.threads.shown("h2").begins };
+  await orchard.open("tasks/t-late");
+  const way = page.getByRole("list", { name: "The way of this task" });
+  const source = way.getByRole("link").and(way.locator('[href$="panel=thread.h2"]'));
+  await openMenu(page, source);
+  await expect(item(page, "Open in the panel")).toHaveAttribute("href", "#/tasks/t-late?panel=thread.h2");
+  await page.keyboard.press("Escape");
+  await expect(menu(page)).toHaveCount(0);
+  await page.goto(orchard.url + "#/tasks/t-late?panel=task.t-late");
+  const facts = page.getByRole("tabpanel");
+  for (const path of ["threads/h2", "initiatives/i-handoff", "projects/prj-orchard"]) {
+    await openMenu(page, facts.locator(`a[href="#/${path}"]`));
+    await expect(item(page, "Open")).toHaveAttribute("href", "#/" + path);
+    await page.keyboard.press("Escape");
+    await expect(menu(page)).toHaveCount(0);
+  }
+  await audit(page);
+  expect(orchard.sent()).toEqual([]);
 });

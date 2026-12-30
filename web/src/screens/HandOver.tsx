@@ -209,4 +209,4 @@ export function Became({ thread: { became, handedTo, newest } }: { thread: Threa
 }
 
 /** Where a task or a line of a list comes from. */
-export const FromThread = ({ from: { threadId, begins } }: { from: { threadId: string; begins: string } }) => <a className={LINK} href={href(["threads", threadId])}><Inert text={begins} /></a>;
+export const FromThread = ({ from: { threadId, begins } }: { from: { threadId: string; begins: string } }) => <RowLink of={{ id: threadId, begins }} className={LINK} href={href(["threads", threadId])}><Inert text={begins} /></RowLink>;
