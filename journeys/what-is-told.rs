@@ -2407,6 +2407,19 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
             extra["title"] = title.into();
             kind["actions"].as_array_mut().unwrap().push(extra);
         }
+        // The owner's yes after a draft is a tap of its own.
+        kind["fields"].as_array_mut().unwrap().extend([
+            json!({ "name": "draft", "title": "Draft", "type": "yes_no" }),
+            json!({ "name": "ever", "title": "Ever a draft", "type": "yes_no" }),
+            json!({ "name": "again", "title": "Times a draft again", "type": "number" }),
+        ]);
+        kind["actions"].as_array_mut().unwrap().push(json!({
+            "name": "ready", "title": "Make it ready", "says": "It is no draft any more.",
+            "input": [], "changes": "It is ready.", "protects": "Nothing.", "sets": ["draft"],
+            "seenByOthers": true, "canBeUndone": true
+        }));
+        kind["draft"] =
+            json!({ "field": "draft", "ever": "ever", "again": "again", "ends": "ready" });
         kind.to_string()
     });
     outside.rewrite("main.mjs", |text| {
@@ -2420,30 +2433,6 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
             "title: own.title, place: own.place ?? \"cafe\",",
         )
     });
-    // It can be a draft too, because the owner's yes after one is a tap of its own.
-    let draft = [
-        (
-            r#""fields": ["#,
-            r#"{ "name": "draft", "title": "Draft", "type": "yes_no" },
-              { "name": "ever", "title": "Ever a draft", "type": "yes_no" },
-              { "name": "again", "title": "Times a draft again", "type": "number" },"#,
-        ),
-        (
-            r#""actions": ["#,
-            r#"{ "name": "ready", "title": "Make it ready", "says": "It is no draft any more.",
-              "input": [], "changes": "It is ready.", "protects": "Nothing.", "sets": ["draft"],
-              "seenByOthers": true, "canBeUndone": true },"#,
-        ),
-        (
-            r#""format": 1,"#,
-            r#""draft": { "field": "draft", "ever": "ever", "again": "again", "ends": "ready" },"#,
-        ),
-    ];
-    for (begins, more) in draft {
-        outside.rewrite("kind.json", |text| {
-            text.replacen(begins, &format!("{begins} {more}"), 1)
-        });
-    }
     outside.rewrite("main.mjs", |text| {
         let more = "fields: { draft: own.draft ?? false, ever: own.draft !== undefined, again: 0, ";
         text.replace("fields: { ", more)
