@@ -2152,6 +2152,41 @@ async fn in_an_archived_project_no_flag_goes_up() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn held_words_during_a_rollout_still_need_permission_for_an_open_phase() -> Result<()> {
+    use orchard_core::artifact::{Event, How, When};
+    let mut menu = Menu::designed(&design(&block(STEPS))).await?;
+    done(menu.approve(1, 1, 0, true).await?);
+    let mut kind = flags();
+    kind.events.push(orchard_store::OfEvent {
+        event: Event {
+            name: "variant_changed".into(),
+            when: When::Changes("variant".into()),
+        },
+        says: "The variant changed.".into(),
+        suggests: How::Batch,
+    });
+    let fields = vec![("variant", Value::Text("another".into()))];
+    let reading = look("menu", "next".into(), fields, None);
+    menu.keep(&menu.flag, &kind, Seen::Reading(&reading))
+        .await?;
+    let store = &menu.desk.store;
+    let page = store.news_on_page("home", &menu.task, false).await?;
+    let flag = page
+        .iter()
+        .find(|one| one.link.artifact == menu.flag)
+        .unwrap();
+    assert_eq!(flag.held.len(), 1);
+    assert_eq!(flag.held[0].event, "variant_changed");
+    let inbox = store.news_for_owner("home").await?;
+    assert_eq!(inbox.len(), 1);
+    assert_eq!(inbox[0].artifact, menu.flag);
+    assert_eq!(inbox[0].since, flag.held[0].at);
+    let raw = store.news_of_task("home", &menu.task).await?;
+    assert_eq!(raw, page, "looking gave nothing to the agent");
+    Ok(())
+}
+
 /// The place changes with each deployment of anybody, for as long as the flag opens.
 #[tokio::test]
 async fn what_orchard_looks_at_itself_is_no_news_for_the_owner() -> Result<()> {

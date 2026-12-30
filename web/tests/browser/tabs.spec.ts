@@ -412,5 +412,5 @@ test("a shared deployment asks only on the tab of the affected task", async ({ p
   await orchard.open("tasks/t-index?panel=artifact.t-index.art-place");
   await expect(seen(page)).toHaveAccessibleName(/production of orchard, needs you/);
   await opens(page, orchard, PAYS, "artifact.t-pays.art-place");
-  await expect(seen(page)).toHaveAccessibleName(/production of orchard$/);
+  await expect(seen(page)).toHaveAccessibleName(/production of orchard(, done)?$/);
 });

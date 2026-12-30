@@ -215,12 +215,13 @@ const OWNER_NEWS: &str =
     FROM link_news n JOIN link_phases p USING(space,link)
     JOIN artifact_news s ON s.space=n.space AND s.seq=n.seq
     WHERE n.space=?1 AND s.action IS NULL
-    -- These stand there themselves.
     AND s.event<>'request.no_answer' AND json_extract(s.request,'$.why') IS NOT 'last_try'
     AND (n.state='held' OR n.state='waiting' AND (p.phase IS NULL
         OR EXISTS (SELECT 1 FROM drops d WHERE d.space=p.space AND d.task=p.task
             AND d.taken_up IS NULL)))
-    AND (n.wakes=1 OR s.event IN (?2,?3) OR NOT EXISTS (SELECT 1 FROM rollouts r
+    -- Held words still need permission before a phase can read them.
+    AND ((n.state='held' AND p.phase IS NOT NULL)
+        OR n.wakes=1 OR s.event IN (?2,?3) OR NOT EXISTS (SELECT 1 FROM rollouts r
         WHERE r.space=p.space AND r.task=p.task
         AND (r.ended_at IS NULL OR s.at<=r.ended_at)
         AND (r.artifact=p.artifact OR r.place=p.artifact
