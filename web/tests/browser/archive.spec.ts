@@ -1,5 +1,5 @@
 // Guards tap, data: what one tap archives and brings back, and that deleting needs the name written out
-import { audit, expect, pick, test, type Orchard } from "./orchard.ts";
+import { useRepository, audit, expect, pick, test, type Orchard } from "./orchard.ts";
 import type { Page } from "@playwright/test";
 
 // Archiving hides a project and stops its work, and it can come back. Only then it can be deleted, for good.
@@ -142,6 +142,7 @@ test("the folder of an archived project leads back to it", async ({ page, orchar
   const { repo } = orchard.mock.project("prj-pack");
   const name = await archive(page, orchard);
   await page.goto(`${orchard.url}#/projects/new`);
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill(repo);
   await expect(page.getByText(`You archived this as ${name}.`)).toBeVisible();
   await expect(page.getByRole("button", { name: "Add project" })).toHaveAttribute("aria-disabled", "true");

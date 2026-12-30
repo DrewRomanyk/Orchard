@@ -6,7 +6,7 @@ import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { lastOfAgent } from "../ui/phases.ts";
 import { useAnswered, useChange } from "../ui/use.ts";
-import { IfNew, NextAgent } from "./AgentLine.tsx";
+import { IfNew, NextAgent, useWhoGoesOn } from "./AgentLine.tsx";
 import { answering, follows, useAnswering, wentOn } from "./answer.ts";
 import { goesOnWithOlder } from "./facts.ts";
 import { newerIn } from "../ui/design.ts";
@@ -31,6 +31,7 @@ export function useAnswerInRow(asks: { request: HelpRequest; phase: Phase; task:
   const named = useAnswered(() => (may ? namedBy(account, asks!.phase.run?.asks) : []));
   const starts = may && named ? account : undefined;
   const offered = starts || next === "older" ? of : undefined;
+  const who = useWhoGoesOn(offered, next, starts);
   const shown = useAnswering(offered);
   const change = useChange();
   const send = (was: NonNullable<typeof shown.facts>, option: HelpOption) => {
@@ -43,7 +44,7 @@ export function useAnswerInRow(asks: { request: HelpRequest; phase: Phase; task:
       say: (now) => `Answered: ${plain(option.label)}.${went(now)}`, shows: paths.read.task(task.id), focus: row.focus, done: (now) => row.says(`“${option.label}”${starts ? `.${went(now)}` : ""}`),
     }).then(row.over);
   };
-  return { offered, shown, change, send, line: starts && offered && <GoesOn task={offered.task} phase={offered.phase} account={starts} /> };
+  return { offered, who, shown, change, send, line: starts && offered && <GoesOn task={offered.task} phase={offered.phase} account={starts} /> };
 }
 
 /** The tap starts the worker, so who that is and who pays stands beside it. */

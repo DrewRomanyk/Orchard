@@ -89,7 +89,7 @@ export function useNote(phase: Phase, task: Task) {
     };
     if ("again" in was && told) tell({ ...told, past: false });
     else tell({ text, publication: body.publication, had: idsOf(phase) });
-    await change.send<Task, NoteBody>(at, body, { say: body.interrupt ? `Interrupted. ${GOES_ON_SOON}` : body.steer ? "Sent. The worker reads it at its next step" : "Note left for the worker", shows: paths.read.task(task.id), sent: key, done: over, refused: (why) => { if (why.error !== "signed_out") over(); }, ...(focus !== undefined && { focus }) });
+    await change.send<Task, NoteBody>(at, body, { say: body.interrupt ? `Interrupted. ${GOES_ON_SOON}` : body.steer ? "Sent. The worker reads it at its next step" : "Note left for the worker", shows: paths.read.task(task.id), sent: key, done: over, again: "again" in was, refused: (why) => { if (why.error !== "signed_out") over(); }, ...(focus !== undefined && { focus }) });
     // They let go of an interrupt while it was on its way. If its answer is lost, the same words must not stop anyone again by themselves.
     if (body.interrupt && !host.isBusy(at) && host.draft<Told>(`${key} sent`)?.past) {
       over();

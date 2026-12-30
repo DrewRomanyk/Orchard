@@ -406,3 +406,73 @@ fn a_demo_makes_projects_only_in_its_own_folder() {
     assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0);
     orchard.stop();
 }
+
+#[test]
+fn an_empty_project_needs_no_start_and_its_receipt_outlives_the_folder() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let folder = place.path("empty");
+    let path = "/api/new-folder";
+    let tap = json!({"requestId": new_id(), "name": "Bells", "folder": folder});
+    let mut bad = tap.clone();
+    bad["name"] = json!("  ");
+    assert_eq!(orchard.refused(path, &bad).0, 400);
+    assert!(!folder.exists());
+    bad["name"] = json!("Bells");
+    bad["folder"] = json!(place.repo());
+    let before = place.untouched_part();
+    assert!(orchard.refused(path, &bad).1.contains("already something"));
+    place.assert_untouched(&before);
+    let project = orchard.tap(path, &tap);
+    assert!(project.get("lead").is_none());
+    assert_eq!(project["repo"], json!(folder));
+    assert_eq!(project["base"], "main");
+    assert_eq!(git(&folder, &["remote"]), "");
+    assert_eq!(git(&folder, &["symbolic-ref", "--short", "HEAD"]), "main");
+    fs::rename(&folder, place.path("away")).unwrap();
+    assert_eq!(orchard.tap(path, &tap)["id"], project["id"]);
+    assert!(!folder.exists());
+    assert_eq!(named(&orchard, &folder).len(), 1);
+    assert_eq!(orchard.refused(path, &bad).0, 400);
+    orchard.stop();
+}
+
+#[test]
+fn connecting_a_checkout_and_starting_its_lead_is_one_tap() {
+    let place = Place::new();
+    place.script("lead", LEAD);
+    let orchard = Orchard::start(&place);
+    let repo = place.repo();
+    let before = place.untouched_part();
+    let path = "/api/beginnings";
+    let mut tap = fresh(&orchard, &repo);
+    let checks = json!([{"name": "Test", "command": ["true"]}]);
+    tap["project"]["checkout"] =
+        json!({"git": repo.join(".git"), "base": "main", "checks": checks});
+    let mut stale = tap.clone();
+    stale["project"]["checkout"]["git"] = json!(place.path("other"));
+    assert_eq!(orchard.refused(path, &stale).0, 409);
+    let mut missing = tap.clone();
+    missing["project"]["checkout"]["base"] = json!("missing");
+    assert_eq!(orchard.refused(path, &missing).0, 400);
+    let mut gone = tap.clone();
+    gone["thread"] = json!({"threadId":"h999", "newest": 1});
+    orchard.refused(path, &gone);
+    assert!(named(&orchard, &repo).is_empty());
+    place.assert_untouched(&before);
+    let made = orchard.tap(path, &tap);
+    let id = text(&made["projectId"]);
+    assert_eq!(answered(&orchard, id), whole_talk());
+    assert_eq!(named(&orchard, &repo)[0]["checks"], checks);
+    let mut duplicate = tap.clone();
+    duplicate["requestId"] = json!(new_id());
+    assert!(orchard.refused(path, &duplicate).1.contains("already uses"));
+    assert_eq!(named(&orchard, &repo).len(), 1);
+    place.assert_untouched(&before);
+    fs::rename(&repo, place.path("away")).unwrap();
+    assert_eq!(orchard.tap(path, &tap), made);
+    assert_eq!(orchard.refused(path, &missing).0, 400);
+    assert_eq!(orchard.refused(path, &fresh(&orchard, &repo)).0, 422);
+    assert!(!repo.exists());
+    orchard.stop();
+}

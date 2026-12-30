@@ -65,7 +65,10 @@ pub use action_rules::{
     Allowed, AskedByRule, ByRule, Draft, NewRule, NotNow, PreparedAction, RuleHere, RulePlace,
     RuleView, RulesFor, ToActFor,
 };
-pub use archives::{ArchivedProject, Archiving, Deleted, Deleting, OpenPullRequest, SeenArchiving};
+pub use archives::{
+    ArchivedProject, Archiving, Deleted, Deleting, OpenPullRequest, SeenArchiving,
+    UnfinishedRequest,
+};
 pub use artifact_actions::{
     ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,
     SentYes, Wanted, WantedAction,
@@ -76,7 +79,7 @@ pub use artifact_links::{
 };
 pub use artifact_moments::{KindProposes, MomentView};
 pub use artifacts::{
-    ArtifactNewsView, ArtifactView, CanAct, ChosenOver, EntryView, Kept, OfEvent, OfKind,
+    ArtifactNewsView, ArtifactView, CanAct, ChosenOver, EntryView, Kept, OLDER, OfEvent, OfKind,
     OwnAction, Seen, ToLook, WholeArtifact,
 };
 pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsView, ToStart};
@@ -137,7 +140,7 @@ pub use results::{
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use rollouts::{
     AtPlace, FlagBefore, FlagMove, Looked, MayMove, MoveView, RolloutEnd, RolloutTap, RolloutView,
-    RolloutsOf, Way, asks,
+    RolloutsOf, WatchedFlag, Way, asks,
 };
 pub use runs::{AtWork, Ending, LogKind, NO_RESET, NewLine, Process, Reason, SetAside};
 pub use sendings::{
@@ -227,7 +230,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 80; // design review
+pub const VERSION: i64 = 81; // design review
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -249,10 +252,13 @@ const ARTIFACTS: i64 = 41;
 
 /// The version whose reviews of a design open again once the design changes. A build that was never
 /// merged had the number before it already, and left them done.
-const DESIGN_REVIEW: i64 = 80;
+const DESIGN_REVIEW: i64 = 81;
 
 /// The version that brought the right to open something new.
 const CREATING: i64 = 45;
+
+/// The version that follows an agent through news and answers after a plan limit.
+const STEPPED: i64 = 77;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -538,6 +544,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "paused_since_start",
             "INTEGER NOT NULL DEFAULT 0 CHECK (paused_since_start IN (0, 1))",
         ),
+        ("after_limits", "continued", "INTEGER CHECK (continued IS NULL OR (next IS NOT NULL AND continued>next))"),
         ("runs", "asked_model", "TEXT"),
         ("runs", "asked_effort", "TEXT"),
         ("beforehand", "asked_model", "TEXT"),
@@ -770,6 +777,10 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 CHECK (designs = 0 OR (designs = 1 AND read_only = 1 AND part_of IS NOT NULL))",
         ),
         ("tasks", "number", "INTEGER"),
+        ("artifacts", "source_at", "INTEGER"),
+        ("artifacts", "older_since", "INTEGER"),
+        ("artifacts", "older_held", "INTEGER NOT NULL DEFAULT 0"),
+        ("still_resting", "uncertain_through", "INTEGER"),
         (
             "workers",
             "undone_after",
@@ -789,6 +800,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     for (table, column) in columns {
         known.entry(table).or_default().insert(column);
     }
+    // Builds with drafts and designs already used higher numbers before they tracked a switch.
+    let recover_switches = version < STEPPED
+        || known
+            .get("after_limits")
+            .is_some_and(|columns| !columns.contains("continued"));
     for (table, column, is) in additions {
         // A table that is not there yet gets it with the schema.
         if let Some(there) = known.get_mut(table)
@@ -876,7 +892,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     // of the one of now, so its end has to be the same too.
     let made: Vec<(String, String)> = sqlx::query_as(
         "SELECT name, substr(sql,length('CREATE VIEW ')+1)||';' FROM sqlite_master WHERE type='view'
-        AND name IN ('steps_off','step_yeses','phase_facts','task_results','check_states')",
+        AND name IN ('steps_off','step_yeses','phase_facts','task_results','check_states','actions_for_owner')",
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -903,6 +919,10 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         )
         .await?;
     }
+    if recover_switches {
+        limits::ask_if_stepped(&mut tx).await?;
+    }
+    limits::expire(&mut tx).await?;
     identities::fill(&mut tx).await?;
     if older_waits {
         // Older Hosts refreshed started_at while waiting. No time proves whether the tap preceded

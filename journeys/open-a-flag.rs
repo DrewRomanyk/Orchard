@@ -512,6 +512,24 @@ fn nothing_ends_the_right_for_a_flag_that_was_opened_since_the_last_look() {
         assert_eq!(rollout(&host, &task)["share"], "20%");
         assert_eq!(waits_for_owner(&host).len(), 1, "{way}");
         assert_eq!(shop.flag(), (true, 20));
+        if way == "archive" {
+            let fresh = host.get(&format!("/api/projects/{project}/archive"));
+            let blocked = &says["archiveBlocked"];
+            let mut current = fresh["flags"].clone();
+            // The watcher can record why it stopped between the refusal and this read.
+            let turn = &blocked["flags"][0]["revision"];
+            assert!(current[0]["revision"].as_i64().unwrap() >= turn.as_i64().unwrap());
+            current[0]["revision"] = turn.clone();
+            assert_eq!(blocked["flags"], current);
+            assert_eq!(blocked["halfSent"], json!([]));
+            let flag = &blocked["flags"][0];
+            assert_eq!(flag["taskId"], task);
+            let actual = rollout(&host, &task);
+            for key in ["id", "artifactId", "flag", "shown", "share"] {
+                assert_eq!(flag[key], actual[key], "{key}");
+            }
+            assert!(flag["revision"].is_number());
+        }
         taps(&host, &rollout(&host, &task), "leave");
         let (status, says) = tapped();
         assert_eq!(status, 200, "{way}: {says}");
@@ -546,7 +564,11 @@ fn an_open_flag_whose_kind_lost_its_yes_stays_in_the_inbox() {
     until_seen(&host, &task, |one| one.get("share").is_none());
     let told = waits_for_owner(&host);
     assert_eq!(told.len(), 1, "{told:?}");
-    assert!(told[0].contains("cannot be used any more"), "{told:?}");
+    assert_eq!(
+        told[0],
+        "The artifact type changed or is no longer available. Agree to it, approve another \
+         version, or move the flag yourself."
+    );
 
     // "Off" is there, and says that only the owner can do it now.
     let off = taps(&host, &rollout(&host, &task), "off");
@@ -929,6 +951,73 @@ fn agrees_to_a_flag_that_can_hang(shop: &Shop, host: &Orchard) -> &'static str {
     fs::write(folder.join("slow.py"), program).unwrap();
     agree(host, KIND);
     KIND
+}
+
+/// A number whose program also says when its source last changed it. That is the time of its last line, or
+/// what the file `changed` says instead.
+fn agrees_to_a_number_with_a_time(shop: &Shop, host: &Orchard) -> &'static str {
+    const KIND: &str = "cafe/dated-number";
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds/number-file");
+    let folder = shop.place.data().join("kinds/dated-number");
+    fs::create_dir_all(&folder).unwrap();
+    fs::copy(from.join("main.mjs"), folder.join("main.mjs")).unwrap();
+    let kind = fs::read(from.join("kind.json")).unwrap();
+    let mut kind: Value = serde_json::from_slice(&kind).unwrap();
+    kind["name"] = KIND.into();
+    kind["command"] = json!(["node", "./dated.mjs"]);
+    fs::write(folder.join("kind.json"), kind.to_string()).unwrap();
+    let program = r#"
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+const input = readFileSync(0, "utf8");
+const instead = existsSync(CHANGED) && readFileSync(CHANGED, "utf8");
+const said = execFileSync("node", ["./main.mjs"], { input, encoding: "utf8" }).trim().split("\n").map(JSON.parse);
+for (const line of said) {
+  const changedAt = instead || (line.reading?.fields.at ?? "2026-01-02T08:00:00Z");
+  console.log(JSON.stringify(line.reading ? { ...line, reading: { ...line.reading, changedAt } } : line));
+}
+"#;
+    let changed = json!(shop.path("changed").display().to_string()).to_string();
+    fs::write(
+        folder.join("dated.mjs"),
+        program.replace("CHANGED", &changed),
+    )
+    .unwrap();
+    agree(host, KIND);
+    KIND
+}
+
+/// A slow copy of the source answers with an older state, and its number is a good one.
+#[test]
+fn a_number_from_an_older_answer_opens_no_flag_further() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    let kind = agrees_to_a_number_with_a_time(&shop, &host);
+    let number = shop.path("errors.jsonl").display().to_string();
+    let link = json!({ "kindId": kind, "theirs": number, "taskId": task, "role": "What it needs", "wants": [] });
+    shop.link(&host, FLAG, "flags.json#menu", &task);
+    shop.link(&host, places::PLACE, "shop.json", &task);
+    host.tap("/api/artifacts", &link);
+    approve(&host, &task);
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+
+    // It says unknown as well until the first answer about this step.
+    let number = |is: &str| until_seen(&host, &task, |one| one["numbers"][0]["is"] == is);
+    shop.passes(HOUR, 0.01);
+    number("good");
+
+    fs::write(shop.path("changed"), "2026-01-01T08:00:00Z").unwrap();
+    shop.passes(DAY, 0.01);
+    number("unknown");
+    assert_eq!(shop.flag(), (true, 10), "{}", rollout(&host, &task));
+
+    fs::remove_file(shop.path("changed")).unwrap();
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 100);
+    host.stop();
 }
 
 /// The owner puts things away while the source of a flag gives no answer. The test itself waits for 30

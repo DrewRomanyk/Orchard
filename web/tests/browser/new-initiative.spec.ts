@@ -124,7 +124,7 @@ test("it can be for a new project, and the words go along when the owner picks a
   await expect(wish(page)).toHaveValue("Cook more at home");
   // What one wants to reach is often a whole sentence.
   await wish(page).fill("Nobody is woken up at night by something that can wait");
-  await expect(page.getByLabel("Name of the project")).toHaveValue(/^Nobody is woken up/);
+  await expect(page.getByLabel("Name of the project")).toHaveValue("");
   await wish(page).fill("Cook more at home");
   await page.getByLabel("Name of the project").fill("Kitchen");
   await expect(page.getByText("Name an initiative, if you like")).toHaveCount(0);
@@ -377,7 +377,7 @@ test("a tap that arrived leaves alone what another window began meanwhile", asyn
   await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
   await page.evaluate(() => {
     const place = Object.keys(localStorage).find((key) => key.endsWith(" new initiative"))!;
-    localStorage.setItem(place, JSON.stringify({ ...JSON.parse(localStorage.getItem(place)!), value: { goal: "Fewer bells" } }));
+    localStorage.setItem(place, JSON.stringify({ ...JSON.parse(localStorage.getItem(place)!), value: { goal: "Fewer bells" }, mark: "of another window" }));
   });
   mock.loseAnswers = mock.loseNews = false;
   mock.changed([], ["prj-orchard"]);
@@ -399,7 +399,7 @@ for (const lead of ["the Lead", "a new Lead"]) test(`a tap to ${lead} that arriv
   await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
   await page.evaluate(() => {
     const place = Object.keys(localStorage).find((key) => key.endsWith(" new initiative"))!;
-    localStorage.setItem(place, JSON.stringify({ ...JSON.parse(localStorage.getItem(place)!), value: { goal: "Fewer bells" } }));
+    localStorage.setItem(place, JSON.stringify({ ...JSON.parse(localStorage.getItem(place)!), value: { goal: "Fewer bells" }, mark: "of another window" }));
   });
   // Else the page could hear that it arrived and go on by itself, in the middle of being loaded again.
   await page.goto("about:blank");

@@ -468,6 +468,12 @@ export async function pickProject(page: Page, name: string): Promise<void> {
   await expect(projectChoice(page)).toHaveAccessibleName(`Project: ${name}`);
 }
 
+/** Open the local checkout picker on the new project form. */
+export async function useRepository(page: Page): Promise<void> {
+  await page.getByText("More details", { exact: true }).click();
+  await page.getByRole("button", { name: "Use a local Git repository" }).click();
+}
+
 /** The last row of that menu. The project is made only by the tap that sends the words for it. */
 export async function addProject(page: Page): Promise<void> {
   await projectChoice(page).click();

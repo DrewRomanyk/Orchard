@@ -396,7 +396,9 @@ fn holding(folder: &Path, text: &str) -> Vec<String> {
         let path = entry.path();
         if path.is_dir() && !path.is_symlink() {
             found.extend(holding(&path, text));
-        } else if let Ok(bytes) = fs::read(&path)
+        } else if path.is_file()
+            // A pipe keeps nothing, and whoever opens one waits for its other end.
+            && let Ok(bytes) = fs::read(&path)
             && bytes
                 .windows(text.len())
                 .any(|part| part == text.as_bytes())
@@ -1253,6 +1255,7 @@ fn an_account_that_does_not_fit_shows_only_its_name_and_why() {
         assert!(text(&account["why"]).contains(says), "{account:#}");
         let shown = (&account["name"], &account["reach"], &account["pays"]);
         assert_eq!(shown, (&json!("Work"), &json!(""), &json!("")));
+        assert_eq!(account["billed"], "by_use");
 
         let project = host.add_project(&place);
         let task = host.add_task(&project, "Quiet hours");
@@ -1637,6 +1640,7 @@ fn an_account_that_the_owner_took_away_says_so() {
     let account = ready(&host);
     assert_eq!(account["available"], false);
     assert_eq!(account["pays"], "");
+    assert_eq!(account["billed"], "by_use", "no plan pays for it");
     assert!(
         text(&account["why"]).starts_with("It was not among your accounts when Orchard started."),
         "{account:#}"
@@ -1761,8 +1765,8 @@ fn what_was_approved_beforehand_ends_with_the_account() {
         let host = Orchard::start(&place);
         let account = ready(&host);
         assert_eq!(
-            (&account["id"], &account["available"]),
-            (&work["id"], &json!(false))
+            (&account["id"], &account["available"], &account["billed"]),
+            (&work["id"], &json!(false), &json!("by_use"))
         );
         assert!(text(&account["why"]).contains(says), "{account:#}");
         host.stop();

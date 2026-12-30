@@ -93,12 +93,12 @@ test("a try begins only if every check that runs can still have all that it may 
   for (const prefix of ["Group on Linux / ", "Group on Linux again / "]) {
     const build = job(prefix + "Build");
     assert.equal(wants([job("Review")]), 30);
-    assert.equal(wants([build, job(prefix + "pages:1/10")]), 30);
+    assert.equal(wants([build, job(prefix + "pages:1/9")]), 30);
     assert.equal(wants([job(prefix + "Build", "completed"), job(prefix + "rust:1/12")]), 1);
     assert.equal(freePlace([group(1), group(2)], [[build], [build]]).by, "checks");
   }
   assert.equal(wants([job("Check request", "completed"), job("Plan")]), OF_A_CHECK);
-  const begins = [job("Plan", "completed"), job("Build"), job("lint"), job("small")], behind = [job("Build", "completed"), job("small", "completed"), ...[1, 2, 3].map(at => job(`rust:${at}/3`))];
+  const begins = [job("Plan", "completed"), job("Build"), job("plugins"), job("small")], behind = [job("Build", "completed"), job("small", "completed"), ...[1, 2, 3].map(at => job(`rust:${at}/3`))];
   assert.deepEqual([wants([job("Plan")]), wants([]), wants(begins), wants(behind), wants([job("Plan", "completed"), job("small")])], [OF_A_CHECK, OF_A_CHECK, OF_A_CHECK, 3, 1]);
   assert.deepEqual(freePlace([], []), { place: "1" });
   assert.deepEqual(freePlace([check(), tried(5, 1), tried(6, 3), tried(7, 2, "completed")], [begins]), { place: "2" });
@@ -195,8 +195,8 @@ test("a cancelled whole try counts for its places only while GitHub reassigns th
   assert.deepEqual(release(EACH, 30), [200]);
 });
 
-/** The whole of `main` based on run 52488080662 at 9:24 on 2026-12-29: it holds three parts back by `max-parallel`, one for eight minutes. */
-const OF_MAIN = [["Plan", "completed"], ["Build", "completed"], ["pages:2/3"], ["service", "queued"], ["lint"], ["small", "completed"], ["pages:1/3"], ["pages:3/3"], ["host"], ["rust:3/5"], ["rust:4/5", "queued"], ["rust:1/5"], ["rust:5/5", "queued"], ["rust:2/5"]].map(one => job(...one));
+/** The whole of `main` as GitHub listed run 52488080662 at 9:24 on 2026-12-29: it holds three parts back by `max-parallel`, one for eight minutes. */
+const OF_MAIN = [["Plan", "completed"], ["Build", "completed"], ["pages:2/3"], ["plugins", "queued"], ["lint"], ["small", "completed"], ["pages:1/3"], ["pages:3/3"], ["host"], ["rust:3/5"], ["rust:4/5", "queued"], ["rust:1/5"], ["rust:5/5", "queued"], ["rust:2/5"]].map(one => job(...one));
 /** One that waits for the run before it has no job there. */
 const main = (id, status = "in_progress") => ({ ...check(id, status), event: "push", jobs: status === "pending" ? [] : OF_MAIN });
 test("what the whole of main holds back by itself lacks no computer, and what it has still counts", () => {

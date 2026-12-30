@@ -56,6 +56,7 @@ pub struct Desk {
     pub lead: Mutex<Option<Lead>>,
     /// What a real Host keeps in its folder, so it survives a restart as this desk does.
     pub key: HostKey,
+    pub demo: bool,
 }
 
 #[derive(Default)]
@@ -445,6 +446,11 @@ impl OwnerDesk for Desk {
         let (tap, all) = (looked.request_id.as_str(), looked.questions.join(" "));
         self.note(format!("{owner} look_at_answers {all} {tap}"));
         Ok(samples::empty_inbox())
+    }
+
+    async fn create_folder(&self, owner: &str, new: CreateFolder) -> Reply<Project> {
+        self.note(format!("{owner} create_folder {}", new.request_id.as_str()));
+        Ok(samples::project(None))
     }
 
     async fn add_project(&self, owner: &str, new: NewProject) -> Reply<Project> {
@@ -952,7 +958,7 @@ impl Running {
                 files: Files::read(&web).unwrap(),
                 limits: limits.clone(),
                 key: behind.key.clone(),
-                demo: false,
+                demo: behind.demo,
             };
             // A Host that was just stopped may hold its port a moment longer.
             let deadline = tokio::time::Instant::now() + Duration::from_secs(5);

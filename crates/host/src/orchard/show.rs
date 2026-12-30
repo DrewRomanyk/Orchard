@@ -1944,8 +1944,46 @@ pub fn at_work(
     running.collect()
 }
 
+pub fn archive_blocked(
+    half_sent: Vec<store::UnfinishedRequest>,
+    flags: Vec<store::WatchedFlag>,
+) -> ArchiveBlocked {
+    ArchiveBlocked {
+        half_sent: half_sent
+            .into_iter()
+            .map(|one| UnfinishedRequest {
+                task_id: one.task,
+                title: one.title,
+                shown: SendingShown {
+                    id: one.id,
+                    tries: one.tries,
+                },
+                state: if one.sending {
+                    SendingState::Sending
+                } else {
+                    SendingState::Half
+                },
+            })
+            .collect(),
+        flags: flags
+            .into_iter()
+            .map(|one| WatchedFlag {
+                task_id: one.task,
+                title: one.title,
+                id: one.id,
+                artifact_id: one.artifact,
+                flag: one.flag,
+                revision: one.turn,
+                shown: one.shown,
+                share: one.share,
+            })
+            .collect(),
+    }
+}
+
 /// `tasks` are all of the project.
 pub fn archiving(now: store::Archiving, tasks: &[store::TaskLine]) -> Archiving {
+    let ArchiveBlocked { half_sent, flags } = archive_blocked(now.half_sent, now.flags);
     let title = |(task_id, title)| TaskTitle { task_id, title };
     let requests = now.pull_requests.into_iter().map(|one| OpenRequest {
         url: super::reviews::link(&one.host, &one.repository, &one.number.to_string()),
@@ -1959,7 +1997,8 @@ pub fn archiving(now: store::Archiving, tasks: &[store::TaskLine]) -> Archiving 
         open_tasks: now.open_tasks,
         pull_requests: requests.collect(),
         waited_for_by: now.waited_for_by.into_iter().map(title).collect(),
-        half_sent: now.half_sent.into_iter().map(title).collect(),
+        half_sent,
+        flags,
     }
 }
 
@@ -2925,7 +2964,9 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
                 store::ActionState::Unsure => {
                     format!("Nobody knows whether this happened: {title}")
                 }
-                store::ActionState::Asked => {
+                store::ActionState::Asked
+                | store::ActionState::Refused
+                | store::ActionState::DidNot => {
                     use orchard_core::request::{State, Why};
                     let request = one.request.as_ref();
                     let is = request.and_then(|request| request.state);

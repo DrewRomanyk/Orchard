@@ -29,7 +29,7 @@ use crate::{
     data::temporary_around,
     secret::{Deadline, hash},
     types::{
-        Account, AccountKind, Cannot, KeptAnswer, Models, OfferedModel, PaidByUse, Problem,
+        Account, AccountKind, Billed, Cannot, KeptAnswer, Models, OfferedModel, PaidByUse, Problem,
         Refusal, Starts, UsageLimit,
     },
 };
@@ -479,13 +479,7 @@ impl Tools {
                 pays: "Your Claude plan, within its limits. It starts by itself only where \
                        you approved that beforehand."
                     .into(),
-                how: installed(
-                    "claude",
-                    Arc::new(Claude {
-                        hears: fault::steers_claude(),
-                        ..Claude::installed(path)
-                    }),
-                ),
+                how: installed("claude", Arc::new(Claude::installed(path))),
                 by_use: None,
                 named: vec![],
                 asking: Mutex::default(),
@@ -498,12 +492,8 @@ impl Tools {
             let by_use = Some(one.for_runs());
             let (program, adapter): (_, Arc<dyn Adapter>) = match one.program {
                 Program::Claude => {
-                    let claude = Claude {
-                        by_use,
-                        hears: fault::steers_claude(),
-                        ..Claude::installed(path)
-                    };
-                    ("claude", Arc::new(claude))
+                    let Claude { program, .. } = Claude::installed(path);
+                    ("claude", Arc::new(Claude { program, by_use }))
                 }
                 Program::Codex => {
                     let Codex { program, .. } = Codex::installed(path);
@@ -1073,6 +1063,7 @@ impl Tools {
             available: why.is_none(),
             reach: tool.map_or("", |tool| &tool.reach).into(),
             pays: tool.map_or("", |tool| &tool.pays).into(),
+            billed: billed(&account.id, kind, tool.is_some_and(Tool::is_on_its_plan)),
             budget: show::budget(account.budget),
             starts: if account.balanced && (kind != AccountKind::Claude || by_use.is_some()) {
                 Starts::Balanced
@@ -1111,6 +1102,16 @@ impl Tools {
             runs_as: (!account.kind.says_who() && self.who(&account.id).is_none())
                 .then(|| runs_as(&account.name)),
         }
+    }
+}
+
+/// An ID says for good that an account is paid by use, also when its settings cannot be read or are gone.
+fn billed(id: &str, kind: AccountKind, is_on_its_plan: bool) -> Billed {
+    match kind {
+        _ if id.starts_with(BY_USE) => Billed::ByUse,
+        AccountKind::StandIn => Billed::Nobody,
+        _ if is_on_its_plan => Billed::Plan,
+        _ => Billed::Unknown,
     }
 }
 
@@ -1285,6 +1286,14 @@ impl Tool {
             listed: Mutex::default(),
             left: Mutex::default(),
         }
+    }
+
+    /// Whether the last definite answer was that it can be used. Without `by_use` that means on the plan of whoever is
+    /// signed in: signed out, with a key or through a gateway it cannot be. A demo plays its plan.
+    fn is_on_its_plan(&self) -> bool {
+        let known = lock(&self.answer);
+        let said_yes = |known: &Definite| known.why_not.is_none();
+        matches!(self.how, How::Script { .. }) || known.definite.as_ref().is_some_and(said_yes)
     }
 
     /// `called` is when somebody wanted to know it now.
@@ -1598,6 +1607,43 @@ mod tests {
     fn plain() -> Tools {
         let nowhere = Path::new("/nowhere");
         Tools::new("/nowhere", nowhere, None, nowhere, &All::default())
+    }
+
+    #[test]
+    fn a_plan_is_named_only_if_the_host_knows_that_it_pays() {
+        let work = format!("{BY_USE}0123456789ab");
+        for (id, kind, is_on_its_plan, is) in [
+            ("codex", AccountKind::Codex, true, Billed::Plan),
+            (&*work, AccountKind::Claude, true, Billed::ByUse),
+            // Its settings cannot be read, or it was taken away.
+            (&*work, AccountKind::Claude, false, Billed::ByUse),
+            ("else", AccountKind::Codex, false, Billed::Unknown),
+            (STAND_IN, AccountKind::StandIn, false, Billed::Nobody),
+        ] {
+            assert_eq!(billed(id, kind, is_on_its_plan), is, "{id}");
+        }
+
+        let (tools, tool) = told();
+        let on_a_plan = || tools.known[0].is_on_its_plan();
+        assert!(!on_a_plan(), "nobody asked it yet");
+        let answers = [
+            ("It is slow", true, false),
+            ("", false, true),
+            ("It is slow", true, true),
+            ("Codex is not signed in with ChatGPT", false, false),
+            ("It is slow", true, false),
+        ];
+        for (text, passing, is) in answers {
+            says(&tool, text, passing);
+            if text.is_empty() {
+                *lock(&tool.says) = None;
+            }
+            tools.ask("codex", Ask::Now, AT);
+            assert_eq!(on_a_plan(), is, "{text}");
+        }
+        // One that is not installed.
+        let plain = plain();
+        assert!(plain.known.iter().all(|tool| !tool.is_on_its_plan()));
     }
 
     #[test]

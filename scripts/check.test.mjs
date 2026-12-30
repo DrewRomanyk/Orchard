@@ -555,7 +555,7 @@ test("a quick check has what is nearest and what guards it, and names all that i
   assert.match(page.leftOut, /^ *Page tests in \d+ files: .*settings/m);
   assert.match(page.leftOut, /^ *Tests against a real Host$/m);
   // Its button has other words now, and tests against a real Host tap it.
-  const screen = join(root, "web/src/screens/NewProject.tsx"), before = readFileSync(screen, "utf8"), after = before.replace('children: "Add project"', 'children: "Add it"');
+  const screen = join(root, "web/src/screens/NewProject.tsx"), before = readFileSync(screen, "utf8"), after = before.replace('"Add project"', '"Add it"');
   assert.notEqual(after, before);
   writeFileSync(screen, after);
   const named = quick("web/src/screens/NewProject.tsx");
@@ -1059,7 +1059,7 @@ test("the parts of all of trunk run together exactly what one computer runs, and
     assert.deepEqual([planned.status, planned.began.filter(Boolean), plan.since, plan.guarded], [0, [], head(), []], planned.said);
     for (const one of plan.steps) one.seconds = one.kind === "rust" ? 2000 : one.name === "Browser: test:browser" ? 1000 : 0;
     const parts = Object.values(partsOf(plan)).flat(), began = [];
-    assert.deepEqual(parts, ["build", "host", "rust:1/2", "rust:2/2", "service", "pages:1/2", "pages:2/2", "small", "lint"]);
+    assert.deepEqual(parts, ["build", "host", "rust:1/2", "rust:2/2", "service", "pages:1/2", "pages:2/2", "small", "lint", "plugins"]);
     const told = parts.map((part) => {
       const its = partOf(part);
       assert.equal(its.status, 0, its.said);

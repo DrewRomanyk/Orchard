@@ -1,11 +1,12 @@
 // Guards rights, tap: a tool only leaves a draft
 import { execFile, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { about as aboutTask, startLater, takes, SEND } from "../browser/orchard.ts";
+import { useRepository, about as aboutTask, startLater, takes, SEND } from "../browser/orchard.ts";
 import { expect, QUIET_PLAN, test } from "./orchard.ts";
 
 test("a tool leaves a draft over its own line, and the Lead makes a task of it word for word", async ({ page, orchard, wrong }) => {
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await page.getByLabel("Name", { exact: true }).fill("Bells");
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");

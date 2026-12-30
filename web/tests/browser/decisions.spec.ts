@@ -2,7 +2,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
 import { STOPPED } from "../../mock/server.ts";
-import { audit, beside, chosen, dock, doing, expect, holdRequest, more, NOTHING_SENT, picker, presses, reads, rested, sidebar, slowly, standing, startLater, takes, tapRow, tapsBeside, test, UNCLEAR, withoutAccounts } from "./orchard.ts";
+import { useRepository, audit, beside, chosen, dock, doing, expect, holdRequest, more, NOTHING_SENT, picker, presses, reads, rested, sidebar, slowly, standing, startLater, takes, tapRow, tapsBeside, test, UNCLEAR, withoutAccounts } from "./orchard.ts";
 
 // What the owner read is what gets sent. In every case here something changes between reading a
 // decision and finishing the tap.
@@ -525,13 +525,13 @@ test("a change that was undone again still has to be read", async ({ page, orcha
   await takes(page, /Codex/);
   const account = orchard.mock.world.accounts[0]!;
   const before = account.pays;
-  const open = await picker(page);
+  const start = page.getByRole("region", { name: "Start Build" });
+  await start.getByText("What it gets", { exact: true }).click();
   for (const pays of ["Your own card.", before]) {
     account.pays = pays;
     orchard.mock.changed();
-    await expect(open).toContainText(`Who pays: ${pays}`);
+    await expect(start).toContainText(`Who pays${pays}`);
   }
-  await open.press("Escape");
   await expect(page.getByRole("group", { name: "What changed" })).toContainText("Codex");
   await page.getByRole("button", { name: "Start with Codex" }).click({ force: true });
   expect(orchard.sent()).toEqual([]);
@@ -869,7 +869,7 @@ test.describe("while the accounts load", () => {
     await expect(chosen(card)).toHaveCount(0);
     await expect(dock(page).getByRole("button", { name: "Start" })).toHaveAttribute("aria-disabled", "true");
     free();
-    await expect(card).toContainText(/Codex chooses the model.*On your ChatGPT plan/);
+    await expect(card).toContainText(/Codex chooses the model.*ChatGPT plan/);
     await expect(dock(page).getByRole("button", { name: "Start with Codex" })).toHaveAttribute("aria-disabled", "false");
   });
 
@@ -1277,6 +1277,7 @@ test("an answer about another commit is not shown", async ({ page, orchard }) =>
 
 test("a creation nobody confirmed is asked again with the same ID, even after leaving", async ({ page, orchard }) => {
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill("/Users/drew/guide");
   await page.getByLabel("Name", { exact: true }).fill("Guide");
   orchard.mock.loseAnswers = true;
@@ -1292,6 +1293,7 @@ test("a creation nobody confirmed is asked again with the same ID, even after le
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Guide");
   expect(orchard.mock.world.projects.filter((p) => p.name === "Guide")).toHaveLength(1);
   await page.goto(`${orchard.url}#/projects/new`);
+  await useRepository(page);
   await expect(page.getByLabel("Repository folder")).toHaveValue("");
 });
 
@@ -1299,6 +1301,7 @@ test("a folder that belongs to another repository needs a second yes, for exactl
   const folder = "/Users/drew/downloads/a-very-long-name-for-a-folder-from-somebody-else";
   orchard.mock.elsewhere.set(folder, "/Users/drew/work/private/.git");
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill("/nowhere");
   await expect(page.getByRole("alert")).toContainText("There is no folder /nowhere.");
   const add = page.getByRole("button", { name: "Add project" });
@@ -1331,6 +1334,7 @@ test("a folder that belongs to another repository needs a second yes, for exactl
 
 test("a creation nobody confirmed can be let go of on purpose", async ({ page, orchard }) => {
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill("/Users/drew/guide");
   await page.getByLabel("Name", { exact: true }).fill("Guide");
   orchard.mock.loseAnswers = true;
@@ -1427,6 +1431,7 @@ test("a link to a revision opens it and keeps the unsaved edit", async ({ page, 
 
 test("signing out reaches every tab, and the next session starts empty", async ({ page, orchard }) => {
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill("Private draft");
   const other = await page.context().newPage();
   await other.goto(`${orchard.url}#/settings`);
@@ -1438,6 +1443,7 @@ test("signing out reaches every tab, and the next session starts empty", async (
   await expect(other.locator("#main")).toBeVisible();
   await expect(page.locator("#main")).toBeVisible();
   await page.goto(`${orchard.url}#/projects/new`);
+  await useRepository(page);
   await expect(page.getByLabel("Repository folder")).toHaveValue("");
   await page.getByLabel("Repository folder").fill("/a");
   await page.getByLabel("Name", { exact: true }).fill("Next");
@@ -1526,16 +1532,21 @@ for (const how of ["the news comes before the key", "the news comes while the ta
   });
 }
 
-test("a new session behind this tab's back drops the old token, keeps the same owner's words and says that the page is old", async ({ page, orchard }) => {
+for (const saved of [true, false]) test(`a new session behind this tab's back drops the old token and keeps the same owner's words ${saved ? "across a reload" : "on the old page when another tab has written first"}`, async ({ page, orchard }) => {
   await orchard.open("projects/new");
-  await page.getByLabel("Repository folder").fill("Half a name");
   const key = () => page.evaluate(() => localStorage.getItem("orchard.page-key"));
   const old = await key();
   // Another tab, whose news does not arrive here.
   const other = await page.context().newPage();
   await other.addInitScript(() => { BroadcastChannel.prototype.postMessage = () => {}; });
-  await other.goto(`${orchard.url}#/settings`);
-  await other.getByRole("button", { name: "Sign out" }).click();
+  await other.goto(`${orchard.url}#/projects/new`);
+  await expect(other.locator("#main")).toBeVisible();
+  if (!saved) await other.getByLabel("Name", { exact: true }).fill("Another project");
+  await useRepository(page);
+  await page.getByLabel("Repository folder").fill("Half a name");
+  // Orchard starts again, and this tab gets no answer until the owner is signed in again. Had they signed out, their words would go.
+  await page.route("**/api/**", (route) => route.abort());
+  orchard.mock.endSessions();
   await other.getByLabel("One-time code").fill(orchard.mock.code);
   await other.keyboard.press("Enter");
   await expect(other.locator("#main")).toBeVisible();
@@ -1544,8 +1555,15 @@ test("a new session behind this tab's back drops the old token, keeps the same o
   await expect(page.getByText("this page is from before"), "nobody told this tab").toHaveCount(0);
   const sent: (string | undefined)[] = [];
   page.on("request", (request) => { if (request.method() === "POST") sent.push(request.headers()["x-orchard-page-key"]); });
-  orchard.mock.dropStreams();
-  await expect(page.getByText("this page is from before")).toBeVisible();
+  const loaded = saved && page.waitForEvent("load");
+  await page.unroute("**/api/**");
+  if (loaded) {
+    await loaded;
+    await expect(page.getByText("this page is from before")).toHaveCount(0);
+  } else {
+    await expect(page.getByText("this page is from before")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole("status").filter({ hasText: "this page is from before" })).toContainText("Send what you are writing or copy it");
+  }
   await expect(page.getByLabel("Repository folder")).toHaveValue("Half a name");
   await page.getByLabel("Repository folder").fill("/a");
   await page.getByLabel("Name", { exact: true }).fill("Next");
@@ -1619,6 +1637,7 @@ test("a refusal does not follow the owner to another page's field", async ({ pag
   orchard.mock.slow = 400;
   await page.getByRole("button", { name: "Answer and continue" }).click();
   await page.goto(`${orchard.url}#/projects/new`);
+  await useRepository(page);
   await page.getByLabel("Repository folder").focus();
   await expect(page.getByRole("alert")).toContainText("Your answer was not recorded.");
   await expect(page.getByRole("alert")).toContainText("About the page you left:");
@@ -1733,7 +1752,7 @@ test("one tap approves a design and lets its phases start, with the agent that s
   await expect(tap).toHaveAttribute("aria-disabled", "false");
   await expect(dock(page).getByRole("button", { name: "Other ways" })).toBeEnabled();
   await takes(approve, /Claude Code/);
-  await expect(approve).toContainText(/Claude Code chooses the model.*On your Claude plan/);
+  await expect(approve).toContainText(/Claude Code chooses the model.*Claude plan/);
   // It is for this task. More than that is another yes.
   await expect(approve.getByRole("checkbox", { name: "Use for all new tasks in this project" })).not.toBeChecked();
   // Nothing is spent before the owner decided that, and the approval waits for it.
@@ -1743,7 +1762,7 @@ test("one tap approves a design and lets its phases start, with the agent that s
   await takes(approve, /Codex/);
   // That nobody can tell who is signed in to it stands there too, before the tap.
   const whoever = "Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.";
-  await expect(approve).toContainText(/Codex chooses the model.*On your ChatGPT plan/);
+  await expect(approve).toContainText(/Codex chooses the model.*ChatGPT plan/);
   await expect(approve.getByRole("checkbox")).toHaveCount(0);
   await expect(approve.getByText(whoever)).toHaveCount(1);
 
@@ -1868,7 +1887,7 @@ test("a project's agent stands beside the next approval, and the design can stil
   mock.project(task.projectId).agent = { accountId: "acc-codex", asks: { effort: "low" } };
   await orchard.open("tasks/t-guide?show=design");
   const approve = page.getByRole("region", { name: /^Approve r/ });
-  await expect(approve).toContainText(/Codex chooses the model · low.*On your ChatGPT plan/);
+  await expect(approve).toContainText(/Codex chooses the model · low.*ChatGPT plan/);
   await expect(approve.getByText("· low")).toHaveCount(1);
   await expect(approve.getByRole("checkbox")).toHaveCount(0);
   await expect(dock(page).getByRole("button", { name: "Approve and start" })).toHaveAttribute("aria-disabled", "false");
@@ -1936,7 +1955,7 @@ test("what starts by itself can be taken back and given again, and asks for the 
 
   await more(page, "Let phases start by themselves…");
   // The agent of last time stands there already.
-  await expect(offer).toContainText(/Codex chooses the model.*On your ChatGPT plan/);
+  await expect(offer).toContainText(/Codex chooses the model.*ChatGPT plan/);
   await expect(offer.getByRole("checkbox", { checked: true })).toHaveCount(2);
   await page.getByRole("button", { name: "Let them start by themselves", exact: true }).click();
   await expect(itself).toBeVisible();
@@ -2281,4 +2300,27 @@ test("a state that the page does not know shows no button for a decision, and sa
   await page.goto(`${orchard.url}#/tasks/t-late`);
   await expect(accept).toBeVisible();
   expect(orchard.sent()).toEqual([]);
+});
+
+test("a repository confirmation does not cross a gap in the preview", async ({ page, orchard }) => {
+  const folder = "/work/linked";
+  orchard.mock.elsewhere.set(folder, "/work/one/.git");
+  await orchard.open("projects/new");
+  await useRepository(page);
+  await page.getByLabel("Name", { exact: true }).fill("Linked");
+  await page.getByLabel("Repository folder").fill(folder);
+  await page.getByRole("checkbox", { name: /Connect the repository at .*one/ }).check();
+  const add = page.getByRole("button", { name: "Add project" });
+  await expect(add).toBeEnabled();
+  await page.route("**/api/repository?*", (route) => route.fulfill({ status: 422, json: { error: "invalid", message: "Folder unavailable." } }));
+  orchard.mock.changed();
+  await expect(page.getByRole("alert")).toContainText("Folder unavailable.");
+  await page.unroute("**/api/repository?*");
+  orchard.mock.elsewhere.set(folder, "/work/two/.git");
+  orchard.mock.changed();
+  const other = page.getByRole("checkbox", { name: /Connect the repository at .*two/ });
+  await expect(other).not.toBeChecked();
+  await expect(add).toBeDisabled();
+  await other.check();
+  await expect(add).toBeEnabled();
 });

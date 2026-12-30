@@ -338,7 +338,7 @@ case "$*" in
 esac
 echo '{"type":"system","subtype":"init","model":"m","mcp_servers":[{"name":"orchard","status":"connected"}]}'
 echo '{"type":"assistant","message":{"content":[{"type":"text","text":"I am in the middle of it."}]}}'
-case "$*" in *--replay-user-messages*) read -r task;; *) exec sleep 60;; esac
+read -r task
 read -r more
 id=$(echo "$more" | sed 's/.*"uuid":"\([^"]*\)".*/\1/')
 echo "$more" > "$here/heard.new"
@@ -352,68 +352,52 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done"}'
 exit 0
 "#;
 
-/// Until a real run has shown that words reach it, only a trial switches it on.
 #[test]
-fn claude_code_hears_the_owner_only_in_a_trial() {
-    for is_trial in [false, true] {
-        let place = Place::lasting();
-        made_up(&place, "claude")(CLAUDE);
-        let trial = is_trial.then_some(("ORCHARD_STEERS_CLAUDE", "1"));
-        let orchard = Orchard::start_as(&place, trial);
-        let shown = orchard.tap("/api/accounts/claude/ask", &json!({}));
-        orchard.tap(
-            "/api/accounts/claude/budget",
-            &json!({ "budget": "no_limit", "was": "not_set" }),
-        );
-        let why = "Orchard has not tried with a real Claude Code yet whether words reach it while it works.";
-        let expected = if is_trial { Value::Null } else { why.into() };
-        assert_eq!(shown["account"]["cannot"]["steer"], expected, "{shown:#}");
-        let project = orchard.add_project_with(&place, &json!([]));
-        let task = orchard.add_task(&project, "Quiet hours");
-        let shown = orchard.until(&task, PART, |part| part["baseCommit"].is_string());
-        let (path, mut body) = start(&shown, PART);
-        orchard.choose(&mut body, "claude");
-        orchard.tap(&path, &body);
-        orchard.until(&task, PART, |part| {
-            part["status"] == "working" && orchard.log_text(part).contains("in the middle of it")
-        });
-        let story = Story { place, task };
-        let (path, mut body) = story.tap(&orchard);
-        // As the page makes them. Claude Code takes no other ID.
-        body["requestId"] = "0199a1b2-0000-4000-8000-000000000001".into();
-        let heard = story.place.path("tools/heard");
-        if is_trial {
-            orchard.tap(&path, &body);
-            orchard.until(&story.task, PART, |part| {
-                orchard.log_text(part).contains("I look at it now")
-            });
-            // It works on, but nothing gets in any more. So the owner reads that before anything is kept.
-            let (path, mut body) = story.tap(&orchard);
-            body["requestId"] = "0199a1b2-0000-4000-8000-000000000002".into();
-            let (_, said) = orchard.refused(&path, &body);
-            assert_eq!(said, "The agent takes no more messages in this run.");
-            let part = story.part(&orchard);
-            assert_eq!(waiting(&part).len(), 1);
-            assert_eq!(part["run"]["hears"]["whyNot"], said, "{part:#}");
-            std::fs::write(story.place.path("tools/enough"), "").unwrap();
-            orchard.until(&story.task, PART, |part| part["status"] != "working");
-            let heard = std::fs::read_to_string(heard).unwrap();
-            assert!(
-                heard.contains("The owner wrote to you while you work."),
-                "{heard}"
-            );
-            assert!(!heard.contains(WORDS), "{heard}");
-            assert!(heard.contains("000000000001"), "{heard}");
-            // It never took them.
-            story.words_wait(&orchard);
-        } else {
-            let (_, said) = orchard.refused(&path, &body);
-            assert_eq!(said, why);
-            assert!(!heard.exists());
-            assert_eq!(waiting(&story.part(&orchard)).len(), 0);
-        }
-        orchard.stop();
-    }
+fn a_claude_code_at_work_hears_that_words_wait() {
+    let place = Place::lasting();
+    made_up(&place, "claude")(CLAUDE);
+    let orchard = Orchard::start(&place);
+    let shown = orchard.tap("/api/accounts/claude/ask", &json!({}));
+    assert!(shown["account"]["cannot"]["steer"].is_null(), "{shown:#}");
+    orchard.tap(
+        "/api/accounts/claude/budget",
+        &json!({ "budget": "no_limit", "was": "not_set" }),
+    );
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Quiet hours");
+    let shown = orchard.until(&task, PART, |part| part["baseCommit"].is_string());
+    let (path, mut body) = start(&shown, PART);
+    orchard.choose(&mut body, "claude");
+    orchard.tap(&path, &body);
+    orchard.until(&task, PART, |part| {
+        part["status"] == "working" && orchard.log_text(part).contains("in the middle of it")
+    });
+    let story = Story { place, task };
+    let (path, mut body) = story.tap(&orchard);
+    // As the page makes them. Claude Code takes no other ID.
+    body["requestId"] = "0199a1b2-0000-4000-8000-000000000001".into();
+    orchard.tap(&path, &body);
+    orchard.until(&story.task, PART, |part| {
+        orchard.log_text(part).contains("I look at it now")
+    });
+    // It works on, but nothing gets in any more. So the owner reads that before anything is kept.
+    let (path, mut body) = story.tap(&orchard);
+    body["requestId"] = "0199a1b2-0000-4000-8000-000000000002".into();
+    let (_, said) = orchard.refused(&path, &body);
+    assert_eq!(said, "The agent takes no more messages in this run.");
+    let part = story.part(&orchard);
+    assert_eq!(waiting(&part).len(), 1);
+    assert_eq!(part["run"]["hears"]["whyNot"], said, "{part:#}");
+    std::fs::write(story.place.path("tools/enough"), "").unwrap();
+    orchard.until(&story.task, PART, |part| part["status"] != "working");
+    let heard = std::fs::read_to_string(story.place.path("tools/heard")).unwrap();
+    let notice = "The owner wrote to you while you work.";
+    assert!(heard.contains(notice), "{heard}");
+    assert!(!heard.contains(WORDS), "{heard}");
+    assert!(heard.contains("000000000001"), "{heard}");
+    // It never took them.
+    story.words_wait(&orchard);
+    orchard.stop();
 }
 
 /// The words are kept before anybody is told. Then Orchard dies, and its agent with it.

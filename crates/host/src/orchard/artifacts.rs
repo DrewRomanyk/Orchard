@@ -12,7 +12,9 @@ use std::{
 };
 
 use orchard_core::{
-    artifact::{Contained, Contains, Drafted, GAP, GONE, Measured, Of, Type, Value, Values, shown},
+    artifact::{
+        self, Contained, Contains, Drafted, GAP, GONE, Measured, Of, Type, Value, Values, shown,
+    },
     moment::moment_of,
     request::State,
 };
@@ -333,12 +335,11 @@ impl Orchard {
         }
         if !again.is_empty() {
             let (again, why_again) = self.see(known, again).await;
-            // Without an answer the first reading stands, but not one with the values of another place.
-            seen.extend(
-                again
-                    .into_iter()
-                    .filter(|(id, seen)| anew.contains(id) || !matches!(seen, Seen::Unknown(..))),
-            );
+            for (id, again) in again {
+                let first = seen.remove(&id);
+                let counts = of_two(first, again, anew.contains(&id));
+                seen.insert(id, counts);
+            }
             why = why.or(why_again.filter(|_| !anew.is_empty()));
         }
         match &why {
@@ -357,9 +358,10 @@ impl Orchard {
                 Seen::Unknown(why.unwrap_or_else(|| "Nobody looked at it.".into()), None)
             };
             let said = seen.remove(&one.theirs).unwrap_or_else(missing);
-            if let Seen::Reading(look) = &said {
-                measured = look.measured;
-            }
+            let number = match &said {
+                Seen::Reading(look) => look.measured,
+                _ => None,
+            };
             let said = match &said {
                 Seen::Reading(look) => store::Seen::Reading(look),
                 Seen::Unknown(why, until) => {
@@ -371,6 +373,10 @@ impl Orchard {
             let of_kind = known.of_kind(&there);
             let kept = (self.store).keep_look(SPACE, &one.id, look, &of_kind, said, now());
             let kept = kept.await?;
+            // An older answer says nothing about the time that somebody asked for either.
+            if kept != Kept::Older {
+                measured = measured.or(number);
+            }
             // The first reading of one is no change of it.
             if matches!(kept, Kept::Kept { reading, .. } if there.reading > 0 && reading != there.reading)
             {
@@ -1202,9 +1208,65 @@ pub(super) fn news(
     }
 }
 
+/// What counts of two answers in one turn. Without a second one the first stands, but not `elsewhere`: then
+/// it has the values of another place.
+fn of_two(first: Option<Seen>, again: Seen, elsewhere: bool) -> Seen {
+    let is_older = match (&first, &again) {
+        (Some(Seen::Reading(first)), Seen::Reading(again)) => {
+            let known = artifact::Known {
+                version: first.reading.version.clone(),
+                source_at: first.reading.source_at,
+                ..Default::default()
+            };
+            known.may_be_after(&again.reading)
+        }
+        _ => false,
+    };
+    match first {
+        Some(first) if !elsewhere && (is_older || matches!(again, Seen::Unknown(..))) => first,
+        _ if is_older => Seen::Unknown(store::OLDER.into(), None),
+        _ => again,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn of_two_answers_in_one_turn_an_older_one_never_counts() {
+        let look = |version: &str, at| {
+            Seen::Reading(Box::new(artifact::Look {
+                title: "New menu".into(),
+                link: None,
+                place: None,
+                acts_as: None,
+                reading: artifact::Reading {
+                    version: version.into(),
+                    source_at: Some(at),
+                    ..Default::default()
+                },
+                signed: vec![],
+                data: "null".into(),
+                parts: None,
+                contains: None,
+                measured: None,
+            }))
+        };
+        let unknown = || Seen::Unknown("No answer.".into(), None);
+        let (old, new) = (|| look("b2", 20), || look("c3", 30));
+        for elsewhere in [false, true] {
+            assert_eq!(of_two(Some(old()), new(), elsewhere), new());
+        }
+        assert_eq!(of_two(Some(new()), old(), false), new());
+        assert_eq!(of_two(Some(new()), unknown(), false), new());
+        // The first one has the values of another place, so it does not count either.
+        assert_eq!(of_two(Some(new()), unknown(), true), unknown());
+        let neither = Seen::Unknown(store::OLDER.into(), None);
+        assert_eq!(of_two(Some(new()), old(), true), neither);
+        let gone = || Seen::Gone("It is burnt.".into());
+        assert_eq!(of_two(Some(new()), gone(), false), gone());
+    }
 
     #[test]
     fn a_held_token_goes_only_to_the_host_that_the_kind_names() {

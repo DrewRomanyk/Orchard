@@ -601,6 +601,11 @@ CREATE TABLE IF NOT EXISTS artifacts (
     drafted_again INTEGER NOT NULL DEFAULT 0,
     newest_sent TEXT,
     addresses TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(addresses)),
+    source_at INTEGER,
+    -- Since when its source gives only states that may be from before.
+    older_since INTEGER,
+    -- An old answer after the hour could not settle a request.
+    older_held INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (space, id),
     UNIQUE (space, kind, theirs),
     CHECK ((why IS NULL) = (why_since IS NULL)),
@@ -973,7 +978,8 @@ UNION ALL
 SELECT r.space, r.action, r.artifact FROM action_requests r
 JOIN artifacts a ON a.space = r.space AND a.id = r.artifact
 WHERE r.replaced = 0 AND (r.state = 'no_answer'
-    OR (r.state = 'failed' AND r.stopped = 'last_try' AND a.gone = 0 AND a.version = r.version));
+    OR (r.state = 'failed' AND r.stopped = 'last_try'
+        AND ((a.gone = 0 AND a.version = r.version) OR a.older_held = 1)));
 
 -- Who may trigger an action without a tap of the owner. `choice` is what has to hold and what each
 -- input may be, and `says` the same in words. An exception is for one task or one artifact, and the
@@ -2784,6 +2790,7 @@ CREATE TABLE IF NOT EXISTS still_resting (
     sending TEXT,
     opened TEXT,
     rules INTEGER NOT NULL DEFAULT 0,
+    uncertain_through INTEGER,
     seen TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(seen)),
     asked TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(asked)),
     PRIMARY KEY (space, task, artifact),
@@ -3045,6 +3052,20 @@ CREATE TRIGGER IF NOT EXISTS limit_choices_end AFTER UPDATE OF kind, by_use, bud
             OR (new.balanced = 0 AND old.balanced = 1));
 END;
 
+-- Only what can still matter to the plan when a project is deleted. A hit has its end
+-- and reset, a recovery its start and no reset. Neither names a project or run.
+CREATE TABLE IF NOT EXISTS plan_limits (
+    space TEXT NOT NULL,
+    account TEXT NOT NULL,
+    asked_model TEXT,
+    models TEXT CHECK (models IS NULL OR json_valid(models)),
+    at TEXT NOT NULL,
+    until_at INTEGER,
+    guessed INTEGER NOT NULL CHECK (guessed IN (0, 1)),
+    lighter INTEGER NOT NULL CHECK (lighter IN (0, 1)),
+    FOREIGN KEY (space, account) REFERENCES accounts (space, id)
+) STRICT;
+
 -- A run on a task that ended at the limit of its account while such a choice held. `next` is the
 -- generation that went on because of it, and it is written in the step that makes that worker.
 CREATE TABLE IF NOT EXISTS after_limits (
@@ -3061,6 +3082,8 @@ CREATE TABLE IF NOT EXISTS after_limits (
     -- The owner wants to be asked after all, for this run only.
     asked_by TEXT,
     next INTEGER,
+    -- The latest generation in an unbroken chain of interrupts, news and answers after next.
+    continued INTEGER CHECK (continued IS NULL OR (next IS NOT NULL AND continued > next)),
     PRIMARY KEY (space, phase, generation),
     FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation),
     FOREIGN KEY (choice) REFERENCES limit_choices (number),

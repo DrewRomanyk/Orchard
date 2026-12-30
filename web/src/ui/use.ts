@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import type { Host, Loaded, Read } from "../api/host.ts";
+import { same, type Host, type Loaded, type Read } from "../api/host.ts";
 import type { Command, Refusal } from "../api/types.ts";
 import { arrive, closed, placing, title, writesElsewhere } from "./focus.ts";
 import { parse, stepping } from "./route.ts";
@@ -244,7 +244,10 @@ export function useChange(near = FRAME, keep = false): Change {
       if (stayed) then.next?.(outcome.value);
       if (stayed && then.focus && !writesElsewhere(had)) focusOn(typeof then.focus === "function" ? then.focus(outcome.value) : then.focus, host);
     }
-    if (outcome.kind === "refused" && !(then.again && outcome.refusal.error === "signed_out")) then.refused?.(outcome.refusal);
+    if (outcome.kind === "refused" && !(then.again && outcome.refusal.error === "signed_out")) {
+      host.forget(at);
+      then.refused?.(outcome.refusal);
+    }
     if (outcome.kind === "unknown") told?.("unknown");
     const text = outcome.kind === "refused" ? outcome.refusal.message
       : outcome.kind === "unknown" ? "Orchard did not answer, so it is not known whether this happened. Look at the page once it is back. " +
@@ -272,10 +275,11 @@ export function useCreation<T, B extends Command>(path: string, draft: string, a
     if (!tap) keep(one);
     host.recall(at, one.body, one.requestId);
     // A repeat still answers the first tap. It must leave anything written since that tap.
-    const sent = written === one.written ? [draft, key] : key;
+    const sent = same(written, one.written) ? [draft, key] : key;
     void change.send<T, B>(path, one.body, {
       ...then, at, sent, again: tap !== undefined,
-      refused: (why) => { forget(); then.refused?.(why); },
+      // The tap may be all that still holds the choices this form must return.
+      refused: (why) => { then.refused?.(why); forget(); },
     });
   };
   return { here: change, change: { ...change, busy: change.busy || sending }, sent: tap?.body, label: tap?.label, unsure: tap !== undefined && !sending, send, forget };

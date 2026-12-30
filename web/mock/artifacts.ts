@@ -186,7 +186,7 @@ function deployment(): Kept {
 
 const PANELS: Record<string, string> = { [PULL]: "../../kinds/pull-request/panel.html", [FLAG]: "../../kinds/flag-file/panel.html" };
 
-const needs = ({ state, request }: T.ArtifactAction): boolean => state === "asks" || state === "unsure" || (state === "asked" && request !== undefined && requestNeedsYou(request));
+const needs = ({ state, request }: T.ArtifactAction): boolean => state === "asks" || state === "unsure" || (request !== undefined && requestNeedsYou(request));
 
 const ONLY_YOU = "Only you can do this now, because your rules act there from then on.";
 const RESTS = {
@@ -300,6 +300,11 @@ export class Artifacts {
   readonly settled = new Set<string>();
 
   rules = (project: string): T.Rules => ({ rules: this.#rules.get(project) ?? [], everywhere: [] });
+
+  /** With the Lead goes what it might do. */
+  endLead(project: string): void {
+    this.#rules.set(project, this.rules(project).rules.filter(({ who }) => who !== "lead"));
+  }
 
   /** The kind with what is different for the owner where this one is. */
   #here(one: Kept) {

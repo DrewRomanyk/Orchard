@@ -327,7 +327,7 @@ impl Menu {
         let kept = store.keep_look("home", id, look, kind, seen, self.now);
         match kept.await? {
             Kept::Kept { .. } => Ok(look),
-            Kept::Late => panic!("nobody else looked"),
+            Kept::Late | Kept::Older => panic!("nobody else looked, and nothing says a time"),
         }
     }
 
@@ -586,6 +586,7 @@ fn look(
         acts_as: None,
         reading: Reading {
             version,
+            source_at: None,
             fields: fields
                 .into_iter()
                 .map(|(name, value)| (name.into(), value))
@@ -2221,7 +2222,22 @@ async fn nothing_ends_the_right_for_a_flag_that_somebody_else_opened() -> Result
             waited_for_by: &[],
         };
         let archived = store.archive_project(tap(), &project, seen).await?;
-        assert!(matches!(archived, Tapped::Refused(why) if why == open()));
+        assert_eq!(shown.flags.len(), 1);
+        let flag = &shown.flags[0];
+        assert_eq!(flag.flag, "menu");
+        assert_eq!(flag.task, menu.task);
+        assert_eq!(flag.artifact, one.flag);
+        assert_eq!(flag.id, one.id);
+        assert_eq!(flag.turn, one.turn);
+        assert_eq!(flag.shown, one.shown);
+        assert_eq!(flag.share.as_deref(), share.map(|_| "30%"));
+        assert_eq!(
+            archived,
+            Tapped::Refused(Refusal::ArchiveBlocked {
+                half_sent: Vec::new(),
+                flags: shown.flags,
+            })
+        );
         let shown = store.initiative("home", &initiative).await?.unwrap();
         let all = shown.warning.unwrap();
         let states = |told: &BTreeMap<String, Told>| -> BTreeMap<String, String> {

@@ -61,7 +61,7 @@ export function FindingCard({ finding, id, changes, action, body }: {
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <FoundAt finding={finding} />
         </div>
-        {action && <div className="shrink-0">{action}</div>}
+        {action && <div className="ml-auto shrink-0">{action}</div>}
       </div>
       {snippet && <CodeSnippet lines={snippet} path={place!.file} />}
       <div className="grid gap-1.5 px-3 py-2.5 text-base">

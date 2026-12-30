@@ -125,18 +125,18 @@ export const notReady = ({ available, why, limit }: Account) =>
   (available || limit ? undefined : why ? plain(why) : "This account is not available.");
 
 /** Whether a run on it uses the owner's Claude plan. Of an account whose settings Orchard could not read, nobody knows who pays. */
-export const onClaudePlan = ({ kind, byUse, pays }: Account) => kind === "claude" && byUse === undefined && pays !== "";
+export const onClaudePlan = ({ kind, billed }: Account) => kind === "claude" && billed === "plan";
 
 /** What an account costs and may do, as shown before a start. */
-export type Terms = Pick<Account, "id" | "name" | "pays" | "reach" | "budget" | "starts" | "runsAs"> & {
+export type Terms = Pick<Account, "id" | "name" | "pays" | "billed" | "reach" | "budget" | "starts" | "runsAs"> & {
   /** Absent while Orchard is still asking its tool. Nobody could rely on anything until then. */
   ready?: { available: boolean; why: string | undefined; limit: UsageLimit | undefined };
   /** A mark of who is signed in. The page never shows it. */
   signedIn?: string;
 };
 
-export const terms = ({ id, name, available, why, pays, reach, budget, starts, runsAs, signedIn, asking, limit }: Account): Terms =>
-  ({ id, name, pays, reach, budget, starts, ...(runsAs !== undefined && { runsAs }), ...(signedIn !== undefined && { signedIn }), ...(asking ? {} : { ready: { available, why, limit } }) });
+export const terms = ({ id, name, available, why, pays, billed, reach, budget, starts, runsAs, signedIn, asking, limit }: Account): Terms =>
+  ({ id, name, pays, billed, reach, budget, starts, ...(runsAs !== undefined && { runsAs }), ...(signedIn !== undefined && { signedIn }), ...(asking ? {} : { ready: { available, why, limit } }) });
 
 /** The account of a tap, for whoever was signed in on screen. */
 export const chosenAccount = ({ id, signedIn }: Terms) => ({ accountId: id, ...(signedIn !== undefined && { signedIn }) });
@@ -145,11 +145,15 @@ export const chosenAccount = ({ id, signedIn }: Terms) => ({ accountId: id, ...(
 export const termsChanged = (was: Terms | undefined, now: Terms | undefined) =>
   (was && now && !was.ready ? !same(withoutAnswer(was), withoutAnswer(now)) : !same(was, now));
 
+/** Who gets another bill now. That has to be read also before anything is written, because the word beside the field says only that there is one. */
+export const billChanged = (was: Terms | undefined, now: Terms | undefined): string | undefined =>
+  (was && now && was.id === now.id && was.pays !== now.pays && now.billed !== "plan" && now.billed !== "nobody" ? `what ${now.name} costs or may do` : undefined);
+
 /** Who gets the owner's words and on what terms, as `Act` wants it, with all that the page says about it. */
 export const whoGets = (account: Terms | undefined, ...more: unknown[]): string => JSON.stringify([account, ...more]);
 
-/** What does not come from the tool itself. */
-const withoutAnswer = ({ ready: _, signedIn: __, ...rests }: Terms) => rests;
+/** What does not come from the tool itself. Who could pay stands in `pays` before it answers. */
+const withoutAnswer = ({ ready: _, signedIn: __, billed: ___, ...rests }: Terms) => rests;
 
 const withoutWho = ({ signedIn: _, runsAs: __, ...rests }: Terms) => rests;
 

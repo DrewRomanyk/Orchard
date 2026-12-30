@@ -25,6 +25,11 @@ pub enum In<'a> {
         project: NewProject<'a>,
         folder: &'a str,
     },
+    /// The owner selected an existing checkout and its settings.
+    Checkout {
+        project: NewProject<'a>,
+        folder: &'a str,
+    },
     /// One that had no Lead on screen.
     Project(&'a str),
 }
@@ -65,6 +70,7 @@ impl Store {
         let space = tap.space;
         let says = word.says.trim();
         let (new, known) = match place {
+            In::Checkout { .. } => (None, None),
             In::New { project, folder } => (Some((project.name, folder)), None),
             In::Project(id) => (None, Some(id)),
         };
@@ -82,6 +88,11 @@ impl Store {
             (order.account, order.asks),
             (with, aim_told),
         ));
+        // Keep earlier receipts readable. A checkout also binds the branch, checks and preview.
+        let what = match place {
+            In::Checkout { project, folder } => json(&(what, project.receipt(folder))),
+            _ => what,
+        };
         let what = with_pause(what, order.pause);
         let mut tx = self.write().await?;
         let touches = known.map_or(Touches::NoWork, Touches::Project);
@@ -92,7 +103,9 @@ impl Store {
             return Ok(Refusal::NoteNeeded.into());
         }
         let project = match place {
-            In::New { project, .. } => projects::create(&mut tx, space, project).await?,
+            In::New { project, .. } | In::Checkout { project, .. } => {
+                projects::create(&mut tx, space, project).await?
+            }
             In::Project(id) => {
                 let lead: Option<Option<String>> =
                     sqlx::query_scalar("SELECT lead_account FROM projects WHERE space=? AND id=?")

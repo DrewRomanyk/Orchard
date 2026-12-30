@@ -60,10 +60,12 @@ async fn the_owner_signs_in_acts_and_signs_out() {
         "signed_out"
     );
 
-    let owner = host.sign_in().await;
-    let signed = host.signed(&owner);
+    let fresh = host.try_code(&host.door.new_code()).await;
+    let signed = host.signed(&Owner::of(&fresh));
     let session = host.ask("GET", "/api/session", &signed, "").await.json();
-    assert_eq!(session, json!({ "signedIn": true, "owner": "Drew" }));
+    let began = fresh.json()["began"].as_i64().unwrap();
+    let said = json!({ "signedIn": true, "owner": "Drew", "began": began });
+    assert_eq!(session, said);
     let inbox = host.ask("GET", "/api/inbox", &signed, "").await;
     assert_eq!(
         (inbox.status, inbox.body.as_str()),
@@ -101,6 +103,15 @@ async fn the_owner_signs_in_acts_and_signs_out() {
         );
     }
     assert_eq!(host.desk.done().len(), 2);
+    // The answer to signing out can get lost. Whoever still has both halves hears what became of it.
+    let session = host.ask("GET", "/api/session", &signed, "").await;
+    let left = json!({ "signedIn": false, "left": true, "began": began });
+    assert_eq!((session.status, session.json()), (200, left));
+    for half in ["Cookie", PAGE_KEY] {
+        let half = with(&signed, half, "");
+        let session = host.ask("GET", "/api/session", &half, "").await;
+        assert_eq!(session.body, nobody.body);
+    }
 }
 
 #[tokio::test]
@@ -254,7 +265,11 @@ async fn a_link_opened_while_signed_in_is_used_up_and_changes_nothing() {
     let body = json!({ "code": code }).to_string();
     let again = host.ask("POST", "/api/session", &signed, &body).await;
     assert_eq!((again.status, again.header("set-cookie")), (200, None));
-    assert_eq!(again.json(), json!({ "signedIn": true, "owner": "Drew" }));
+    let again = again.json();
+    let said = json!({ "signedIn": true, "owner": "Drew", "began": again["began"] });
+    assert_eq!(again, said);
+    let session = host.ask("GET", "/api/session", &signed, "").await;
+    assert_eq!(session.json(), said, "it is still the same session");
     assert_eq!(host.try_code(&code).await.status, 401);
     assert_eq!(host.ask("GET", "/api/inbox", &signed, "").await.status, 200);
 }
@@ -296,6 +311,13 @@ async fn the_cookie_alone_opens_nothing() {
         ),
         ("the right one twice", twice),
         ("the key without the cookie", with(&signed, "Cookie", "")),
+        (
+            "the cookie of an ended session with another key",
+            host.signed(&Owner {
+                cookie: gone.cookie.clone(),
+                page_key: owner.page_key.clone(),
+            }),
+        ),
     ];
     let owned: Vec<_> = routes::<Desk>()
         .into_iter()
@@ -462,16 +484,62 @@ async fn they_run_out_after(life: Duration) -> bool {
     sleep(life - Duration::from_secs(1)).await;
     // First, because the next request with this session would clear it away.
     events.closes().await;
+    let over = host.ask("GET", "/api/session", &signed, "").await;
+    assert_eq!(over.body, r#"{"signedIn":false}"#, "nobody signed out");
     assert_eq!(host.try_code(&replaced).await.status, 401);
     assert_eq!(
         host.ask("GET", "/api/inbox", &signed, "").await.refusal(),
         "signed_out"
     );
 
+    // That the owner signed out is known for no longer than the session would have lasted.
+    let gone = host.signed(&host.sign_in().await);
+    host.ask("DELETE", "/api/session", &gone, "").await;
+    let left = host.ask("GET", "/api/session", &gone, "").await;
+    assert_eq!(left.json()["left"], true);
     let code = host.door.new_code();
     sleep(life + Duration::from_millis(100)).await;
     assert_eq!(host.try_code(&code).await.status, 401);
+    sleep(Duration::from_millis(500)).await;
+    let left = host.ask("GET", "/api/session", &gone, "").await;
+    assert_eq!(left.body, over.body);
     true
+}
+
+/// Only the last ones, or somebody who signs in and out for ever would fill the memory.
+#[tokio::test]
+async fn the_host_remembers_the_last_eight_that_the_owner_signed_out_of() {
+    let host = host();
+    // It begins before all the others, and ends after eight of them.
+    let first = host.signed(&host.sign_in().await);
+    let mut gone = vec![];
+    for at in 0..10 {
+        let signed = match at {
+            8 => first.clone(),
+            _ => host.signed(&host.sign_in().await),
+        };
+        host.ask("DELETE", "/api/session", &signed, "").await;
+        gone.push(signed);
+    }
+    for (at, signed) in gone.iter().enumerate() {
+        let session = host.ask("GET", "/api/session", signed, "").await;
+        assert_eq!(session.json()["left"] == true, at > 1, "{at}");
+    }
+}
+
+/// The page keeps the words for a demo apart from those for the real Orchard at the same address.
+#[tokio::test]
+async fn a_demo_says_that_the_owner_signed_out_of_a_demo() {
+    let mut desk = Desk::default();
+    desk.demo = true;
+    let host = Running::start_at(0, Limits::default(), Path::new("/nowhere"), desk.into());
+    let signed = host.signed(&host.sign_in().await);
+    host.ask("DELETE", "/api/session", &signed, "").await;
+    let left = host.ask("GET", "/api/session", &signed, "").await;
+    let left = left.json();
+    let said = json!({ "signedIn": false, "left": true, "demo": true, "began": left["began"] });
+    assert_eq!(left, said);
+    assert!(left["began"].is_i64());
 }
 
 /// A browser sends the cookie to every port of a name, so the owner's side has a name of its own.
@@ -870,6 +938,7 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/repository", "repository c1"),
     ("GET /api/folders", "folders Some(\"c1\")"),
     ("GET /api/new-folder", "new_folder c1"),
+    ("POST /api/new-folder", "Drew create_folder 1"),
     ("POST /api/beginnings", "Drew begin_with_lead 1"),
     ("GET /api/projects/:id/tasks", "project_tasks x"),
     (
@@ -1253,6 +1322,8 @@ fn every_tap_says_what_it_is_compared_with() {
         assert!(real.remove(&route), "{route} is no tap, or is there twice");
         // Making an initiative rests on nothing that is on screen, and asking a tool changes nothing.
         let alone = [
+            // The owner chooses both name and path. Creation refuses an occupied folder.
+            "POST /api/new-folder",
             "POST /api/projects/:id/initiatives",
             "POST /api/accounts/:id/ask",
             // One more tool may read, or this one may not any more. Nothing else can change under it.

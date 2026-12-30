@@ -263,6 +263,14 @@ words! {
     enum DeliveryState { Waiting, Delivered, Failed, }
     enum AccountKind { StandIn, Codex, Antigravity, Claude, }
     enum Budget { NotSet, NoLimit, Left, Spent, }
+    /// Who pays for a run, as far as the Host knows it now.
+    ///
+    /// - `plan`: the owner's own plan at the maker of the tool, as the tool said last.
+    /// - `by_use`: each run costs money.
+    /// - `nobody`: a script, which asks no model.
+    /// - `unknown`: nothing says it, such as before the first answer, of a tool that is signed out, or of an
+    ///   account that a plugin used to run.
+    enum Billed { Plan, ByUse, Nobody, Unknown, }
     /// The two amounts an owner can choose in the MVP.
     enum BudgetChoice { NotSet, NoLimit, }
     enum Starts { Ask, Balanced, }
@@ -333,6 +341,14 @@ sent! {
         page_key: String,
         /// Only stand-ins work here, and everything is gone when Orchard stops.
         demo: bool,
+        /// Higher than for every session that began before this one, unless the computer's clock was
+        /// set back and Orchard started again between the two. A browser cannot order them itself,
+        /// because what it remembers can be thrown away.
+        began: i64,
+        /// The owner signed out of the session whose cookie and key came with this. Any other end
+        /// is not said. This one is forgotten when the session would have run out, after several
+        /// newer ones, and when Orchard stops.
+        left: bool,
     }
 
     /// A task has its initiative's, and that has its project's, unless it says its own.
@@ -440,7 +456,37 @@ sent! {
         waited_for_by: Vec<TaskTitle>,
         /// The tasks with a pull request that did not get to its end. The project cannot be archived
         /// before the owner finishes or leaves each of them.
-        half_sent: Vec<TaskTitle>,
+        half_sent: Vec<UnfinishedRequest>,
+        /// All live rollouts that may still expose somebody to the flag.
+        flags: Vec<WatchedFlag>,
+    }
+
+    struct ArchiveBlocked {
+        half_sent: Vec<UnfinishedRequest>,
+        flags: Vec<WatchedFlag>,
+    }
+
+    struct UnfinishedRequest {
+        task_id: Id,
+        title: String,
+        shown: SendingShown,
+        state: SendingState,
+    }
+
+    struct WatchedFlag {
+        task_id: Id,
+        title: String,
+        /// The rollout ID. Its artifact can be used by another rollout later.
+        id: Id,
+        artifact_id: Id,
+        flag: String,
+        /// The rollout counter. A fresh observation can change the share without advancing it. Use shown for handover.
+        revision: i64,
+        /// As on Rollout. An action still needs the rights on that task.
+        shown: String,
+        ;
+        /// Who had it at the last look. Missing when that is unknown.
+        share: String,
     }
 
     struct OpenRequest { task_id: Id, title: String, number: i64, url: String, }
@@ -2358,6 +2404,9 @@ sent! {
         /// Plain words shown before Start: what it can reach and who pays.
         reach: String,
         pays: String,
+        /// The page takes who pays from this and never from something that is missing. `pays` has the details, and is
+        /// empty where the Host does not have them.
+        billed: Billed,
         /// Amounts come later. The owner can only choose "not_set" or "no_limit" in the MVP.
         budget: Budget,
         /// "ask" means that only what the owner approved beforehand starts by itself on this account.
@@ -2670,6 +2719,9 @@ sent! {
     struct WhoAccepts {
         /// The newest one of each workflow, also one that was taken back.
         settings: Vec<AcceptSetting>,
+        /// The Lead may do something else without a tap, such as an action of an artifact or opening a
+        /// pull request. Another Lead or none ends that, like what this one may accept.
+        lead_acts: bool,
         ;
         /// Absent also if the project has no Lead. As long as it is there, every result comes to the
         /// owner, whatever they set.
@@ -2993,6 +3045,8 @@ sent! {
         ;
         /// It is in the way that the owner archived this project. It can be brought back.
         archived_project: Id,
+        /// From the transaction that refused an archive, even when its preflight was clear.
+        archive_blocked: ArchiveBlocked,
     }
 
     #[derive(Default)]
@@ -4195,7 +4249,23 @@ received! {
 
     struct FreshProject {
         name: String,
-        /// The whole path as it was on screen. Refused if anything is there.
+        /// The whole path on screen. It must be unused unless a checkout is named.
+        folder: String,
+        checkout: Option<Checkout>,
+    }
+
+    /// An existing repository, with the same settings as NewProject.
+    struct Checkout {
+        git: String,
+        base: String,
+        checks: Vec<CheckCommand>,
+        how_to_try: Option<HowToTry>,
+    }
+
+    /// Make an empty project without choosing or starting a Lead.
+    struct CreateFolder {
+        request_id: RequestId,
+        name: String,
         folder: String,
     }
 

@@ -33,12 +33,24 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
                 owner: None,
                 page_key: None,
                 demo: None,
+                began: None,
+                left: None,
+            }),
+            json(&Session {
+                signed_in: false,
+                owner: None,
+                page_key: None,
+                demo: Some(true),
+                began: Some(1_798_502_400_000),
+                left: Some(true),
             }),
             json(&Session {
                 signed_in: true,
                 owner: Some(s("Drew")),
                 page_key: Some(s("c")),
                 demo: Some(true),
+                began: Some(1_798_502_400_001),
+                left: None,
             }),
         ],
     );
@@ -87,6 +99,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("ProjectIdentity", looks);
     let nothing_set = WhoAccepts {
         settings: vec![],
+        lead_acts: false,
         only_by_tap: None,
     };
     let reasons = all(OnlyByTap::ALL, |why| json(&who_accepts(why)));
@@ -422,7 +435,19 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Allowing", vec![json(&allowing())]);
     add("Archiving", vec![json(&archiving())]);
     add("OpenRequest", vec![json(&archiving().pull_requests[0])]);
-    add("TaskTitle", vec![json(&archiving().half_sent[0])]);
+    add("TaskTitle", vec![json(&archiving().waited_for_by[0])]);
+    add("UnfinishedRequest", vec![json(&archiving().half_sent[0])]);
+    let mut unknown = archiving().flags.remove(0);
+    unknown.share = None;
+    add(
+        "WatchedFlag",
+        vec![json(&archiving().flags[0]), json(&unknown)],
+    );
+    let blocked = ArchiveBlocked {
+        half_sent: archiving().half_sent,
+        flags: archiving().flags,
+    };
+    add("ArchiveBlocked", vec![json(&blocked)]);
     add("ArchivedProject", vec![json(&archived_project())]);
     let asked = Storage {
         is_measuring: true,
@@ -491,6 +516,10 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let codex = AccountKind::Codex;
     accounts.extend(all(Budget::ALL, |b| {
         account(codex, b, Starts::Balanced, false)
+    }));
+    accounts.extend(all(Billed::ALL, |billed| Account {
+        billed,
+        ..account(codex, Budget::Left, Starts::Ask, false)
     }));
     accounts.push(Account {
         asking: Some(true),
@@ -648,6 +677,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
             all(Problem::ALL, |error| json(&Refusal::new(error, "No."))),
             vec![json(&Refusal {
                 archived_project: Some(s("tide")),
+                archive_blocked: Some(blocked),
                 ..Refusal::new(Problem::Blocked, "No.")
             })],
         ]
@@ -1108,6 +1138,8 @@ fn the_host_reads_what_the_client_sends() {
             "SeenSetting" => reads::<SeenSetting>(name, &body, required),
             "SeenTask" => reads::<SeenTask>(name, &body, required),
             "BeginWithLead" => reads::<BeginWithLead>(name, &body, required),
+            "CreateFolder" => reads::<CreateFolder>(name, &body, required),
+            "Checkout" => reads::<Checkout>(name, &body, required),
             "FreshProject" => reads::<FreshProject>(name, &body, required),
             "NewAim" => reads::<NewAim>(name, &body, required),
             "NewInitiative" => reads::<NewInitiative>(name, &body, required),

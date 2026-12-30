@@ -19,7 +19,7 @@ use crate::{
     Feed,
     desk::{LogPart, OwnerDesk, Reply},
     door::Visitor,
-    guard::{Sent, cookie_name},
+    guard::{Sent, cookie_name, left},
     panel,
     server::{Access, App, Route},
     types::*,
@@ -364,6 +364,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             },
         ),
         change(
+            "/api/new-folder",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(new)| {
+                app.desk.create_folder(&by.owner, new).await.map(Json)
+            },
+        ),
+        change(
             "/api/beginnings",
             async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(new)| {
                 app.desk.begin_with_lead(&by.owner, new).await.map(Json)
@@ -497,14 +503,25 @@ fn session(visitor: Option<&Visitor>, page_key: Option<String>, demo: bool) -> J
         owner: visitor.map(|v| v.owner.clone()),
         page_key,
         demo: visitor.filter(|_| demo).map(|_| true),
+        began: visitor.map(|v| v.began),
+        left: None,
     })
 }
 
 async fn who<D: OwnerDesk>(
     State(app): Host<D>,
     visitor: Option<Extension<Visitor>>,
+    headers: HeaderMap,
 ) -> Json<Session> {
-    session(visitor.as_deref(), None, app.demo)
+    let mut session = session(visitor.as_deref(), None, app.demo);
+    if visitor.is_none()
+        && let Some(began) = left(&app, &headers)
+    {
+        session.began = Some(began);
+        session.left = Some(true);
+        session.demo = app.demo.then_some(true);
+    }
+    session
 }
 
 async fn sign_in<D: OwnerDesk>(

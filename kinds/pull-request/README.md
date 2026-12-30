@@ -31,6 +31,7 @@ Without a sign-in that it can reach, the kind opens no pull request either. In t
 | `approvals` | Approvals of the newest commit by people who may write. Everybody with an account can approve, and apps can too, and that does not count here. An account of a machine that is no app looks like a person. |
 | `asked_without_approval` | How many people and teams were asked for a review and have not approved the newest commit since. See [below](#who-was-asked-and-has-not-approved). |
 | `in_queue` | The merge queue. It has a way to merge of its own, whatever was chosen. |
+| `changedAt` | `updatedAt`. A push moves it, also one that brings an earlier commit back. An answer with an earlier one than the last is [an old answer](../../contracts/artifact/README.md#an-old-answer). |
 
 ## Who was asked and has not approved
 
