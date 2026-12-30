@@ -3012,6 +3012,134 @@ fn archiving(shown: &Value) -> Value {
     })
 }
 
+/// A worker, a Lead and the agent of a thread, all at work.
+struct Three<'a> {
+    orchard: &'a Orchard,
+    task: String,
+    lead: String,
+    thread: String,
+}
+
+impl<'a> Three<'a> {
+    fn at_work(place: &Place, orchard: &'a Orchard) -> Self {
+        let project = orchard.add_project_with(place, &json!([]));
+        let task = orchard.add_task(&project, "Quiet hours");
+        orchard.start_phase(&task, BUILD);
+        orchard.add_lead(&project);
+        let lead = format!("/api/projects/{project}/lead");
+        orchard.tap(&format!("{lead}/messages"), &Self::words(0, &json!(0)));
+        let begin = json!({ "text": "Why?", "accountId": STAND_IN, "signedIn": STAND_IN });
+        let thread = orchard.tap("/api/threads", &begin);
+        let thread = format!("/api/threads/{}", text(&thread["id"]));
+        let three = Self {
+            orchard,
+            task,
+            lead,
+            thread,
+        };
+        three.all_say("in the middle of it");
+        three
+    }
+
+    fn words(generation: i64, newest: &Value) -> Value {
+        json!({
+            "text": "Leave the alarm alone.", "accountId": STAND_IN, "signedIn": STAND_IN,
+            "generation": generation, "working": generation > 0, "newest": newest,
+        })
+    }
+
+    fn all_say(&self, words: &str) {
+        let (orchard, began) = (self.orchard, Instant::now());
+        let says = |log: &dyn Fn() -> String| {
+            while !log().contains(words) {
+                assert!(began.elapsed().as_secs() < 60, "{}", log());
+                sleep(Duration::from_millis(40));
+            }
+        };
+        says(&|| orchard.log_text(phase(&orchard.task(&self.task), BUILD)));
+        for path in [&self.lead, &self.thread] {
+            says(&|| orchard.get(&format!("{path}/log")).to_string());
+        }
+    }
+
+    /// The taps that write to each of them, as the page sends them now.
+    fn taps(&self) -> [(&'static str, String, Value); 3] {
+        let mut to_lead = Self::words(1, &json!(1));
+        to_lead["about"] =
+            json!({ "kind": "task", "taskId": self.task, "says": "Task: Quiet hours" });
+        let there = Self::words(1, &self.orchard.get(&self.thread)["newest"]);
+        let (notes, first) = note(
+            &self.orchard.task(&self.task),
+            BUILD,
+            "Leave the alarm alone.",
+        );
+        [
+            ("POST /api/phases/:id/notes", notes, first),
+            (
+                "POST /api/projects/:id/lead/messages",
+                format!("{}/messages", self.lead),
+                to_lead,
+            ),
+            (
+                "POST /api/threads/:id/messages",
+                format!("{}/messages", self.thread),
+                there,
+            ),
+        ]
+    }
+}
+
+/// The same words with `steer` are told to an agent at work, so an old screen must not be able to do that
+/// either. The agent hears nothing, and nothing is written down. After that the right screen can.
+#[test]
+fn a_steer_is_for_the_screen_it_was_made_on() {
+    const HEARS: &str = "call get_brief {}\ncall take_messages {}\n\
+        say I am in the middle of it.\nhear\nhang\n";
+    let place = Place::new();
+    for role in ["implement", "lead", "thread"] {
+        place.script(role, HEARS);
+    }
+    keep_account(&place, "claude", "https://gateway.example", "true");
+    let orchard = Orchard::start(&place);
+    let three = Three::at_work(&place, &orchard);
+    let mut taps = Taps {
+        orchard: &orchard,
+        left: taps::table(),
+        sent: vec![],
+    };
+    let written = || {
+        ["deliveries", "lead_messages", "thread_messages"]
+            .map(|what| place.number(&format!("SELECT count(*) FROM {what}")))
+    };
+    for (route, path, mut body) in three.taps() {
+        body["steer"] = true.into();
+        let before = written();
+        taps.compare(route, &path, &body);
+        assert_eq!(written(), before, "{route}");
+        // The first thing that it hears is what the right screen sends.
+        let logs = || {
+            let part = orchard.log_text(phase(&orchard.task(&three.task), BUILD));
+            let others = [&three.lead, &three.thread]
+                .map(|path| orchard.get(&format!("{path}/log")).to_string());
+            [vec![part], others.to_vec()].concat()
+        };
+        let hear = |logs: Vec<String>| logs.iter().filter(|log| log.contains("I hear: ")).count();
+        let already = hear(logs());
+        orchard.tap(&path, &body);
+        let began = Instant::now();
+        while hear(logs()) == already {
+            assert!(began.elapsed().as_secs() < 60, "{route}: {:?}", logs());
+            sleep(Duration::from_millis(40));
+        }
+        assert_eq!(hear(logs()), already + 1, "{route}");
+    }
+    let runs = place.number("SELECT count(*) FROM runs WHERE ending IS NOT NULL");
+    assert_eq!(runs, Some(0), "nobody was stopped");
+    let mut left = taps.left.iter();
+    let missed = left.find(|tap| tap.own.contains(&"steer".to_owned()));
+    assert!(missed.is_none(), "{:?}", missed.map(|tap| &tap.route));
+}
+
 /// The same words with `interrupt` end an agent, so an old screen must not be able to do that either.
 /// It works on, and nothing is written down. After that the right screen can.
 #[test]
@@ -3025,59 +3153,17 @@ fn an_interrupt_is_for_the_screen_it_was_made_on() {
     }
     keep_account(&place, "claude", "https://gateway.example", "true");
     let orchard = Orchard::start(&place);
-    let project = orchard.add_project_with(&place, &json!([]));
-    let task = orchard.add_task(&project, "Quiet hours");
-    orchard.start_phase(&task, BUILD);
-    orchard.add_lead(&project);
-    let lead = format!("/api/projects/{project}/lead");
-    let write = |generation: i64, newest: &Value| {
-        json!({
-            "text": "Leave the alarm alone.", "accountId": STAND_IN, "signedIn": STAND_IN,
-            "generation": generation, "working": generation > 0, "newest": newest,
-        })
-    };
-    orchard.tap(&format!("{lead}/messages"), &write(0, &json!(0)));
-    let begin = json!({ "text": "Why?", "accountId": STAND_IN, "signedIn": STAND_IN });
-    let thread = orchard.tap("/api/threads", &begin);
-    let thread = format!("/api/threads/{}", text(&thread["id"]));
-
-    let began = Instant::now();
-    let all_say = |words: &str| {
-        let says = |log: &dyn Fn() -> String| {
-            while !log().contains(words) {
-                assert!(began.elapsed().as_secs() < 60, "{}", log());
-                sleep(Duration::from_millis(40));
-            }
-        };
-        says(&|| orchard.log_text(phase(&orchard.task(&task), BUILD)));
-        for path in [&lead, &thread] {
-            says(&|| orchard.get(&format!("{path}/log")).to_string());
-        }
-    };
-    all_say("in the middle of it");
-    let mut to_lead = write(1, &json!(1));
-    to_lead["about"] = json!({ "kind": "task", "taskId": task, "says": "Task: Quiet hours" });
-    let there = write(1, &orchard.get(&thread)["newest"]);
-    let (notes, first) = note(&orchard.task(&task), BUILD, "Leave the alarm alone.");
+    let three = Three::at_work(&place, &orchard);
+    let Three {
+        task, lead, thread, ..
+    } = &three;
     let mut taps = Taps {
         orchard: &orchard,
         left: taps::table(),
         sent: vec![],
     };
     let count = |what: &str| place.number(&format!("SELECT count(*) FROM {what}"));
-    for (at, (route, path, mut body)) in (1..).zip([
-        ("POST /api/phases/:id/notes", notes, first),
-        (
-            "POST /api/projects/:id/lead/messages",
-            format!("{lead}/messages"),
-            to_lead,
-        ),
-        (
-            "POST /api/threads/:id/messages",
-            format!("{thread}/messages"),
-            there,
-        ),
-    ]) {
+    for (at, (route, path, mut body)) in (1..).zip(three.taps()) {
         body["interrupt"] = true.into();
         let tables = [
             "deliveries",
@@ -3095,8 +3181,8 @@ fn an_interrupt_is_for_the_screen_it_was_made_on() {
     }
 
     // The same agents again, with words that wait in line by then.
-    all_say("I go on with it");
-    let (notes, body) = note(&orchard.task(&task), BUILD, "Quieter.");
+    three.all_say("I go on with it");
+    let (notes, body) = note(&orchard.task(task), BUILD, "Quieter.");
     let noted = orchard.tap(&notes, &body);
     let waits = phase(&noted, BUILD)["waiting"].as_array().unwrap();
     let noted = waits.iter().find(|one| one["text"] == "Quieter.").unwrap();
@@ -3105,7 +3191,7 @@ fn an_interrupt_is_for_the_screen_it_was_made_on() {
     let told = orchard.tap(&format!("{lead}/messages"), &to_lead);
     let told = told.as_array().unwrap().last().unwrap()["n"].to_string();
     let there = json!({ "text": "Quieter.", "accountId": STAND_IN, "generation": 2, "working": true,
-        "newest": orchard.get(&thread)["newest"] });
+        "newest": orchard.get(thread)["newest"] });
     let written = orchard.tap(&format!("{thread}/messages"), &there)["newest"].to_string();
     let with = |message: &Value| json!({ "message": message, "was": "Quieter.", "generation": 2 });
     let mut with_note = with(&noted["id"]);
