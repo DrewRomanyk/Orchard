@@ -95,6 +95,7 @@ export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.strin
 
 /** The key of a session that began in another tab comes some milliseconds after the news of it, or never, if the browser keeps none. */
 const KEY_COMES = 1000;
+const NOT_IN: Outcome<never> = { kind: "refused", refusal: { error: "signed_out", message: "That code did not work." } };
 /** So that a day of looking at results does not fill the memory. */
 const MOST_FILES = 40;
 
@@ -431,15 +432,18 @@ export class Host {
         this.#sent = undefined;
         // Of a sign-out whose answer was lost nobody knows whether it ended the session, so this must begin none.
         if (goesOn.aborted || this.#wished !== undefined && this.#before.has(code)) outcome = { kind: "ignored" };
+        // It found the session that was signed out of meanwhile, and began none.
+        if (outcome.kind === "done" && isIn && outcome.value.pageKey === undefined && this.#status.phase.kind === "signed_out") outcome = NOT_IN;
         if (code === this.#last) ofLast = outcome;
         // Whoever was signed in gets another session only if the one here had ended without this page knowing.
         if (outcome.kind === "done" && (!isIn || outcome.value.pageKey !== undefined)) this.#enter(outcome.value);
       }
+      if (this.#last === undefined) ofLast = { kind: "ignored" };
       if (ofLast.kind === "refused") this.#didNotSignIn(ofLast.refusal.message);
       if (ofLast.kind === "unknown") this.#didNotSignIn("Orchard did not answer. Check that it is running, then try again.");
       // Only if Orchard was just there, and nothing that the owner did since would be lost. Otherwise the page says that it is old.
       const isThere = outcome.kind === "done" || outcome.kind === "refused";
-      if (this.#loadsAfter && isThere && this.#status.phase.kind === "signed_in" && this.#busy.size === 0 && !this.#leaving && !this.hasDrafts()) this.#renew?.();
+      if (this.#loadsAfter && isThere && this.#status.phase.kind === "signed_in" && this.#busy.size === 0 && this.#unsure.size === 0 && !this.#leaving && !this.hasDrafts()) this.#renew?.();
       return ofLast;
     } finally {
       this.#signs = undefined;
@@ -453,7 +457,7 @@ export class Host {
         return answer.ok ? (await answer.json()) as Session : refusalOf(answer);
       }, goesOn);
       if ("error" in session) return { kind: "refused", refusal: session };
-      if (!session.signedIn) return { kind: "refused", refusal: { error: "signed_out", message: "That code did not work." } };
+      if (!session.signedIn) return NOT_IN;
       return { kind: "done", value: session };
     } catch {
       return { kind: "unknown" };
@@ -473,8 +477,7 @@ export class Host {
    */
   async signOut(): Promise<Outcome<undefined>> {
     if (this.#status.phase.kind !== "signed_in" || this.#leaving) return { kind: "ignored" };
-    this.#before = new Set(this.#codes);
-    if (this.#sent !== undefined) this.#before.add(this.#sent);
+    this.#before = new Set([this.#last, this.#sent, ...this.#codes].filter((code) => code !== undefined));
     const leaving = this.#signOut(this.#life);
     this.#leaving = leaving;
     this.#tell();
@@ -1068,9 +1071,13 @@ export class Host {
       return;
     }
     if (ended !== "itself") {
-      this.#codes = ended ? [] : this.#codes.filter((code) => !this.#before.has(code));
-      this.#signing.abort();
-      this.#signing = new AbortController();
+      const goes = (code: string | undefined) => code !== undefined && (ended === "elsewhere" || this.#before.has(code));
+      this.#codes = this.#codes.filter((code) => !goes(code));
+      if (goes(this.#last)) this.#last = undefined;
+      if (goes(this.#sent)) {
+        this.#signing.abort();
+        this.#signing = new AbortController();
+      }
     }
     const was = this.#key;
     // Only the tab that signs out does. Any other one can still read the old key after the next one came, and would drop that.
