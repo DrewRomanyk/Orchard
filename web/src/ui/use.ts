@@ -264,15 +264,18 @@ export function useCreation<T, B extends Command>(path: string, draft: string) {
   const change = useChange(undefined, true);
   const sending = useSending(path);
   const key = `${draft} sent`;
-  const [tap, keep] = useDraft<{ body: Omit<B, "requestId">; requestId: string }>(key);
+  const [tap, keep] = useDraft<{ body: Omit<B, "requestId">; requestId: string; written: unknown }>(key);
   const forget = () => keep(undefined);
   const send = (body: Omit<B, "requestId">, then: Omit<Then<T>, "at" | "sent" | "refused" | "again">) => {
-    const one = tap ?? { body, requestId: host.newId() };
+    const written = host.draft(draft);
+    const one = tap ?? { body, requestId: host.newId(), written };
     if (!tap) keep(one);
     host.recall(path, one.body, one.requestId);
-    void change.send<T, B>(path, one.body, { ...then, sent: [draft, key], refused: forget, again: tap !== undefined });
+    // A repeat still answers the first tap. It must leave anything written since that tap.
+    const sent = written === one.written ? [draft, key] : key;
+    void change.send<T, B>(path, one.body, { ...then, sent, refused: forget, again: tap !== undefined });
   };
-  return { change: { ...change, busy: change.busy || sending }, sent: tap?.body, unsure: tap !== undefined && !sending, send, forget };
+  return { here: change, change: { ...change, busy: change.busy || sending }, sent: tap?.body, unsure: tap !== undefined && !sending, send, forget };
 }
 
 /** True while nobody knows whether the creation at this address, or by this form, happened. */

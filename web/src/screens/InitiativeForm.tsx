@@ -121,13 +121,14 @@ export function NewInitiativeForm({ project, from = "", next, done }: { project:
   const key = `new-initiative ${project.id}`;
   const path = paths.project(project.id) + "/initiatives";
   const [intent = {}, keep] = useDraft<Intent>(key);
-  const { change, unsure, sent, send, forget } = useCreation<Initiative, NewInitiative>(path, key);
-  const aim = sent ? { ...EMPTY, ...sent } : meant(intent, from);
+  const { here, change, unsure, sent, send, forget } = useCreation<Initiative, NewInitiative>(path, key);
+  // After Cancel a new form can be written while the earlier one waits. Only one can go out at a time.
+  const aim = sent && (here.busy || unsure) ? { ...EMPTY, ...sent } : meant(intent, from);
   const wanted = trimmed(aim);
   return (
     <>
       <p className="text-muted-foreground">An initiative joins several tasks of this project to one goal. Orchard asks you whether it is complete once nothing in it is open.</p>
-      <Fields change={change} unsure={unsure}><AimFields begins={intent} empty={from !== ""} aim={aim} set={(part) => keep(kept({ ...intent, ...part }))} /></Fields>
+      <Fields change={here} unsure={unsure}><AimFields begins={intent} empty={from !== ""} aim={aim} set={(part) => keep(kept({ ...intent, ...part }))} /></Fields>
       {unsure && <Unsure at={path} what="initiative" where="the project" onForget={forget} />}
       <Act look="go" change={change} shown={useNothingShown()} off={wanted.name || wanted.goal || intent.name !== undefined ? wrongAim(wanted) : "Write what it is about first."}
         onAct={() => send(sentAim(wanted), { say: "Initiative created. Nothing has started.", ...(next && { next }), ...(done && { done }) })}>Create initiative</Act>
