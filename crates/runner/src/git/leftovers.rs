@@ -1,7 +1,10 @@
 //! What takes room on the disk and is needed by nobody any more, and how one finds that out.
 
 use std::{
-    fs, io,
+    collections::{HashMap, HashSet},
+    fs,
+    hash::{DefaultHasher, Hash, Hasher},
+    io,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -15,21 +18,38 @@ use crate::error::Result;
 pub struct Size {
     /// What it takes of the disk. Blocks that a copy shares count each time.
     pub bytes: u64,
+    /// What the disk has again at most once it is gone. A file that has a name elsewhere too stays
+    /// there, but nobody says which blocks a copy shares.
+    pub freed: u64,
     /// When anything in it was last written, renamed or removed.
     pub touched: SystemTime,
+    /// Another one once anything in it changed, whatever time a tool gave its files.
+    pub state: u64,
 }
 
 impl Size {
     /// Fails if a part cannot be read, because then nobody knows how old it is.
     pub fn of(folder: &Path) -> io::Result<Self> {
+        Self::of_while(folder, || true)
+    }
+
+    /// Fails also once it should not go on.
+    pub fn of_while(folder: &Path, goes_on: impl Fn() -> bool) -> io::Result<Self> {
         let top = fs::symlink_metadata(folder)?;
         let mut size = Self {
             bytes: 0,
+            freed: 0,
             touched: UNIX_EPOCH,
+            state: 0,
         };
-        size.add(&top);
+        // How many names of a file are still to be found.
+        let mut names = HashMap::new();
+        size.add(&top, &mut names);
         let mut open = Vec::from_iter(top.is_dir().then(|| folder.to_owned()));
         while let Some(folder) = open.pop() {
+            if !goes_on() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
             let entries = match fs::read_dir(&folder) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 entries => entries?,
@@ -41,7 +61,7 @@ impl Size {
                     Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                     found => found?,
                 };
-                size.add(&found);
+                size.add(&found, &mut names);
                 if found.is_dir() {
                     open.push(entry.path());
                 }
@@ -50,13 +70,81 @@ impl Size {
         Ok(size)
     }
 
-    fn add(&mut self, one: &fs::Metadata) {
-        self.bytes = self.bytes.saturating_add(one.blocks().saturating_mul(512));
+    fn add(&mut self, one: &fs::Metadata, names: &mut HashMap<(u64, u64), u64>) {
+        let bytes = one.blocks().saturating_mul(512);
+        self.bytes = self.bytes.saturating_add(bytes);
+        let is_last = one.is_dir() || one.nlink() <= 1 || {
+            let left = names.entry((one.dev(), one.ino())).or_insert(one.nlink());
+            *left = left.saturating_sub(1);
+            *left == 0
+        };
+        if is_last {
+            self.freed = self.freed.saturating_add(bytes);
+        }
+        let mut state = DefaultHasher::new();
+        (one.dev(), one.ino(), one.size()).hash(&mut state);
+        (one.ctime(), one.ctime_nsec()).hash(&mut state);
+        // The same in whatever order a folder is read.
+        self.state = self.state.wrapping_add(state.finish());
         // Nobody can set this time, but the modified one can also be later than it.
         let changed = u64::try_from(one.ctime()).unwrap_or(0);
         let changed = UNIX_EPOCH + Duration::from_secs(changed);
         let written = one.modified().unwrap_or(changed);
         self.touched = self.touched.max(changed).max(written);
+    }
+}
+
+/// What several places take of the disk together. A file with a second name in another one counts once.
+#[derive(Default)]
+pub struct Tally {
+    seen: HashSet<(u64, u64)>,
+    /// Something could not be read, so there is more than was counted.
+    pub is_short: bool,
+}
+
+impl Tally {
+    /// Only what no earlier call has counted. No link is followed. `None` if it should not go on.
+    pub fn add(&mut self, place: &Path, goes_on: impl Fn() -> bool) -> Option<u64> {
+        let mut bytes: u64 = 0;
+        let mut open = vec![place.to_owned()];
+        while let Some(one) = open.pop() {
+            let found = match fs::symlink_metadata(&one) {
+                Ok(found) => found,
+                Err(error) => {
+                    self.is_short |= error.kind() != io::ErrorKind::NotFound;
+                    continue;
+                }
+            };
+            let is_folder = found.is_dir();
+            if !is_folder && found.nlink() > 1 && !self.seen.insert((found.dev(), found.ino())) {
+                continue;
+            }
+            bytes = bytes.saturating_add(found.blocks().saturating_mul(512));
+            if !is_folder {
+                continue;
+            }
+            if !goes_on() {
+                return None;
+            }
+            open.extend(self.inside(&one));
+        }
+        Some(bytes)
+    }
+
+    /// What stands right in there, as far as it can be read.
+    pub fn inside(&mut self, folder: &Path) -> Vec<PathBuf> {
+        let entries = match fs::read_dir(folder) {
+            Ok(entries) => entries,
+            Err(error) => {
+                self.is_short |= error.kind() != io::ErrorKind::NotFound;
+                return vec![];
+            }
+        };
+        let read = entries.filter_map(|entry| {
+            self.is_short |= entry.is_err();
+            entry.ok()
+        });
+        read.map(|entry| entry.path()).collect()
     }
 }
 
@@ -248,7 +336,7 @@ impl Project {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
     use super::*;
 
@@ -303,6 +391,63 @@ mod tests {
         assert!((10_000..200_000).contains(&size.bytes), "{size:?}");
         assert!(size.touched.elapsed().unwrap_or_default() < Duration::from_secs(60));
         assert!(Size::of(&dir.path().join("gone")).is_err());
+    }
+
+    #[cfg_attr(
+        on_a_mac_too,
+        doc = "What a file takes on its disk, and when it says that one changed"
+    )]
+    #[test]
+    fn a_folder_frees_only_what_has_no_name_elsewhere_and_every_change_shows() {
+        let dir = tempfile::tempdir().unwrap();
+        let (own, other) = (dir.path().join("own"), dir.path().join("other"));
+        fs::create_dir_all(own.join("deep")).unwrap();
+        fs::create_dir(&other).unwrap();
+        fs::write(own.join("inside"), vec![1; 1024 * 1024]).unwrap();
+        fs::hard_link(own.join("inside"), own.join("deep/inside")).unwrap();
+        fs::write(other.join("shared"), vec![1; 4 * 1024 * 1024]).unwrap();
+        fs::hard_link(other.join("shared"), own.join("shared")).unwrap();
+        let before = Size::of(&own).unwrap();
+        assert!((1_000_000..2_000_000).contains(&before.freed), "{before:?}");
+        assert!(before.bytes > 6_000_000, "{before:?}");
+        assert_eq!(Size::of(&own).unwrap().state, before.state);
+        assert!(Size::of_while(&own, || false).is_err());
+
+        // One time in the future hides that of every other file.
+        let far = SystemTime::now() + Duration::from_secs(1_000_000_000);
+        let set = |name: &str| fs::File::open(own.join(name)).unwrap().set_modified(far);
+        set("shared").unwrap();
+        let before = Size::of(&own).unwrap();
+        // As large as before. A kernel can move its clock in steps of some milliseconds.
+        std::thread::sleep(Duration::from_millis(50));
+        fs::write(own.join("inside"), vec![2; 1024 * 1024]).unwrap();
+        let after = Size::of(&own).unwrap();
+        assert_eq!(after.touched, before.touched);
+        assert_ne!(after.state, before.state);
+    }
+
+    #[cfg_attr(on_a_mac_too, doc = "Rights, and what a file takes on its disk")]
+    #[test]
+    fn a_file_with_two_names_counts_once_and_what_nobody_can_read_is_said() {
+        let dir = tempfile::tempdir().unwrap();
+        let (own, copy) = (dir.path().join("own"), dir.path().join("copy"));
+        fs::create_dir_all(own.join("deep")).unwrap();
+        fs::create_dir(&copy).unwrap();
+        fs::write(own.join("deep/large"), vec![1; 1024 * 1024]).unwrap();
+        fs::hard_link(own.join("deep/large"), copy.join("large")).unwrap();
+        symlink(&own, copy.join("link")).unwrap();
+        let mut tally = Tally::default();
+        let mut add = |place: &Path| tally.add(place, || true).unwrap();
+        assert!(add(&own) >= 1024 * 1024);
+        assert!(add(&copy) < 100_000);
+        assert_eq!(add(&dir.path().join("gone")), 0);
+        assert!(!tally.is_short);
+        assert_eq!(tally.add(&own, || false), None);
+        let closed = own.join("deep");
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+        let _ = tally.add(&own, || true);
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(tally.is_short);
     }
 
     #[test]

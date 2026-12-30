@@ -1684,6 +1684,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "checks" => json!({ "name": "Another", "state": "pass", "attempt": 1 }),
         "setAside" => json!("refs/orchard/aside/p99/1"),
         "newerBase" => json!("1".repeat(40)),
+        "of" => json!({ "is": "copy", "id": "none", "version": 1 }),
         "was" => json!({ "accountId": STAND_IN, "startsItself": true }),
         "continues" => {
             json!({ "accountId": STAND_IN, "plan": 99, "newest": 99, "startsFrom": "b99" })
@@ -2111,6 +2112,34 @@ fn tap_a_first_lead(left: &mut Vec<taps::Tap>) {
     assert_eq!(begun["projectId"], project);
     let said = orchard.get(&format!("/api/projects/{project}/lead/messages"));
     assert_eq!(said.as_array().unwrap().len(), 1, "sent twice, it is one");
+    *left = taps.left;
+    orchard.stop();
+}
+
+/// Nothing can be cleared before the owner prepared some downloads.
+fn tap_the_storage(left: &mut Vec<taps::Tap>) {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let mut taps = Taps {
+        orchard: &orchard,
+        left: std::mem::take(left),
+        sent: vec![],
+    };
+    let project = orchard.add_project(&place);
+    let own = place.data().join("prepared").join(&project);
+    fs::create_dir_all(own.join("orchard")).unwrap();
+    fs::write(own.join("orchard/bun.lock"), "0".repeat(40)).unwrap();
+    fs::create_dir_all(own.join("bun")).unwrap();
+    let clearable = || orchard.get("/api/storage")["measured"]["clearable"][0].clone();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while clearable().is_null() {
+        assert!(Instant::now() < deadline, "it was never measured");
+        sleep(Duration::from_millis(40));
+    }
+    let shown = clearable();
+    let of = json!([{ "is": shown["is"], "id": shown["id"], "version": shown["version"] }]);
+    let route = "POST /api/storage/clear";
+    taps.tap(route, "/api/storage/clear", &json!({ "of": of }));
     *left = taps.left;
     orchard.stop();
 }
@@ -3420,6 +3449,7 @@ finish
     tap_a_review(&mut taps, &place, &project);
     end_work(&mut taps, &project, &id);
     tap_a_first_lead(&mut taps.left);
+    tap_the_storage(&mut taps.left);
     tap_who_may_open(&mut taps.left);
     tap_a_flag(&mut taps.left);
     tap_things_outside(&mut taps.left);
