@@ -731,7 +731,7 @@ test("the queue gates both systems, retries only broken runs and always decides 
 });
 
 test("the queue stops the automatic checks only after the switch and with evidence on the pushed commit", () => {
-  const step = /name: Say what happens[^]*?run: \|\n((?: {10}.*\n)+)/.exec(jobs.plan)[1];
+  const step = /name: Say what happens[^]*?run: \|\n((?: {10}.*\n|\n)+)/.exec(jobs.plan)[1];
   const ask = (event, active, passed) => {
     const gh = `gh() {
       case "$2" in
