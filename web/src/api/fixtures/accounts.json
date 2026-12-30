@@ -7,6 +7,7 @@
     "budget": "no_limit",
     "starts": "balanced",
     "pays": "Your ChatGPT plan. Each run uses its limits.",
+    "billed": "plan",
     "reach": "Only the folder that Orchard gives it, for a task a copy of the project. No network, and none of your other tools.",
     "cannot": { "steer": "The way Orchard runs this tool today, it takes no words while it works.", "interrupt": "Orchard cannot do this yet. You can stop the agent and then write." }
   },
@@ -18,6 +19,7 @@
     "budget": "not_set",
     "starts": "ask",
     "pays": "Your Claude plan. Each run uses its limits.",
+    "billed": "plan",
     "reach": "Only the folder that Orchard gives it, for a task a copy of the project. No network, and none of your other tools.",
     "cannot": { "steer": "The way Orchard runs this tool today, it takes no words while it works.", "interrupt": "Orchard cannot do this yet. You can stop the agent and then write." }
   },
@@ -30,6 +32,7 @@
     "budget": "not_set",
     "starts": "balanced",
     "pays": "Your Google plan.",
+    "billed": "plan",
     "reach": "Only the folder that Orchard gives it, for a task a copy of the project.",
     "cannot": { "steer": "The way Orchard runs this tool today, it takes no words while it works.", "interrupt": "Orchard cannot do this yet. You can stop the agent and then write." }
   },
@@ -41,6 +44,7 @@
     "budget": "no_limit",
     "starts": "balanced",
     "pays": "Nobody. It is a small script for trying things out.",
+    "billed": "nobody",
     "reach": "Only the folder that Orchard gives it, for a task a copy of the project.",
     "cannot": { "steer": "The way Orchard runs this tool today, it takes no words while it works.", "interrupt": "Orchard cannot do this yet. You can stop the agent and then write." }
   }

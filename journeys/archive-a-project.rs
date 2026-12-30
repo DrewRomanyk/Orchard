@@ -374,7 +374,10 @@ impl<T: std::fmt::Debug> Why for Tapped<T> {
 
 /// The taps that an archived project does not refuse, and why.
 const STILL: &[(&str, &str)] = &[
-    ("create_project", "about no project that is there"),
+    (
+        "add_project",
+        "both ways of creating a project touch no existing project",
+    ),
     ("bring_project_back", "ends it"),
     ("delete_project", "only an archived one can be deleted"),
     ("stop", "a worker can be stopped at any time"),
@@ -536,7 +539,13 @@ async fn a_card_that_is_out_of_date_archives_nothing() -> Result<()> {
         Ok::<_, sqlx::Error>(waiter)
     });
     let waiter = waiter.await?;
+    let before = desk.card().await?;
     let worker = done(desk.start(&own, 0).await?).worker;
+    assert_eq!(
+        desk.archive_as(tap(), &before).await?,
+        Tapped::Refused(Refusal::Outdated)
+    );
+    assert_eq!(desk.phases(&own).await?[0].1, Status::Working);
     let card = desk.card().await?;
     assert_eq!(card.stops, [(worker.phase.clone(), worker.generation)]);
     assert_eq!(card.pull_requests, [(sent.clone(), 7)]);
@@ -587,8 +596,23 @@ async fn half_a_pull_request_is_finished_or_left_first() -> Result<()> {
     let desk = Desk::open().await?;
     let task = desk.ready("Alarms").await?;
     let on = desk.sends(&task).await?;
-    let refused = Tapped::Refused(Refusal::HalfSent("Alarms".into()));
-    assert_eq!(desk.archive_as(tap(), &desk.card().await?).await?, refused);
+    let request = |sending| orchard_store::UnfinishedRequest {
+        task: task.clone(),
+        title: "Alarms".into(),
+        id: on.0.clone(),
+        tries: on.1,
+        sending,
+    };
+    let refused = |sending| {
+        Tapped::Refused(Refusal::ArchiveBlocked {
+            half_sent: vec![request(sending)],
+            flags: Vec::new(),
+        })
+    };
+    assert_eq!(
+        desk.archive_as(tap(), &desk.card().await?).await?,
+        refused(true)
+    );
     let half = SendingState::Half {
         why: "GitHub did not answer.".into(),
         seen: String::new(),
@@ -601,8 +625,11 @@ async fn half_a_pull_request_is_finished_or_left_first() -> Result<()> {
         .sent("home", (&on.0, on.1), &half, there)
         .await?;
     let shown = desk.store.archiving("home", &desk.project).await?;
-    assert_eq!(shown.half_sent, [(task.clone(), "Alarms".to_owned())]);
-    assert_eq!(desk.archive_as(tap(), &desk.card().await?).await?, refused);
+    assert_eq!(shown.half_sent, [request(false)]);
+    assert_eq!(
+        desk.archive_as(tap(), &desk.card().await?).await?,
+        refused(false)
+    );
     assert_eq!(desk.lists().await?, (1, 0));
 
     let was = desk.store.half_sendings("home").await?.remove(0).1;

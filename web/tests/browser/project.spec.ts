@@ -1,6 +1,6 @@
 // Guards tap, rights, data: a check or a right changes only as it was on screen, and nothing written is lost
 import { noProgram, STOPPED } from "../../mock/server.ts";
-import { audit, dock, expect, startLater, test, toSettings, type Orchard, takes, beside, projectChoice, SEND, tray } from "./orchard.ts";
+import { useRepository, audit, dock, expect, startLater, test, toSettings, type Orchard, takes, beside, projectChoice, SEND, tray } from "./orchard.ts";
 import type { Page } from "@playwright/test";
 
 const FIELD = "Write to the Lead";
@@ -66,7 +66,7 @@ test("the settings name the agent for new work, and the owner chooses another or
   project(orchard).agent = { accountId: "acc-codex", asks: { effort: "low" } };
   await orchard.open("projects/prj-orchard/settings/work");
   const area = page.getByRole("region", { name: "Agent for new tasks" });
-  await expect(area).toContainText("Codex chooses the model · low. Chosen already for all new tasks.");
+  await expect(area).toContainText("Codex chooses the model · low. The default for new tasks.");
   await area.getByRole("button", { name: "Change the agent for new tasks" }).click();
   await expect(area.getByRole("button", { name: "Save this agent" })).toHaveAccessibleDescription("Nothing is changed.");
   await audit(page);
@@ -899,13 +899,14 @@ test("the field for the Lead is locked while a message is sent, and stays in vie
   await expect(field).toBeFocused();
 });
 
-test("a message goes to a Lead at work whatever a start would cost, and the line below the field says who pays", async ({ page, orchard }) => {
+test("a message goes to a Lead at work whatever a start would cost, and the line at the field says who pays", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
   const field = page.getByRole("textbox", { name: FIELD });
   await field.fill("One more thing");
   const codex = mock.world.accounts.find((one) => one.id === "acc-codex")!;
-  codex.pays = "Your ChatGPT plan, which has changed.";
+  codex.pays = "Paid by use, which has changed.";
+  codex.billed = "by_use";
   mock.changed();
   const send = page.getByRole("button", { name: SEND });
   await expect.poll(() => page.evaluate(() => fetch("/api/accounts", { headers: { "x-orchard-page-key": localStorage.getItem("orchard.page-key")! } }).then((answer) => answer.text()))).toContain("which has changed");
@@ -914,7 +915,7 @@ test("a message goes to a Lead at work whatever a start would cost, and the line
   mock.leadReplies("prj-orchard", "Done.");
   await expect(page.getByRole("log").getByText("Done.")).toBeVisible();
   await page.getByRole("button", { name: /^Who answers: Codex/ }).click();
-  await expect(page.getByRole("dialog").getByText("Paid by: Your ChatGPT plan, which has changed.")).toBeVisible();
+  await expect(page.getByRole("dialog").getByText("Paid by use, which has changed.")).toBeVisible();
 });
 
 test("the owner says how a result is tried, changes it and takes it away", async ({ page, orchard }) => {
@@ -1133,6 +1134,7 @@ test("new work starts from the branch that the folder stands on, unless the owne
   mock.standsOn.set("/Users/drew/guide", "next");
   mock.standsOn.set("/Users/drew/loose", undefined);
   await orchard.open("projects/new");
+  await useRepository(page);
   // That folder stands on no branch, and nothing is guessed.
   await page.getByLabel("Repository folder").fill("/Users/drew/loose");
   await page.getByLabel("Name", { exact: true }).fill("Guide");
@@ -1166,6 +1168,7 @@ test("new work starts from the branch that the folder stands on, unless the owne
 test("a lost answer is asked again for the same branch, also if the folder stands on another one by then", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill("/Users/drew/guide");
   await page.getByLabel("Name", { exact: true }).fill("Guide");
   await expect(base(page)).toHaveValue("main");
@@ -1190,6 +1193,7 @@ test("a repository is chosen from the folders here, and comes with the checks th
   const howToTry = { command: ["sh", "-c", "npm ci && exec node_modules/.bin/vite --port $PORT"], opens: "/" };
   mock.fits.set(folder, { checks, howToTry });
   await orchard.open("projects/new");
+  await useRepository(page);
   const folders = page.getByRole("region", { name: "Folders" });
   await expect(folders.getByRole("listitem")).toHaveText([/^door-scanner/, /^guide/, /^website/, /^experiments$/]);
   await audit(page);
@@ -1204,7 +1208,10 @@ test("a repository is chosen from the folders here, and comes with the checks th
   await expect(folders.getByRole("listitem")).toHaveText([/^door-scanner/]);
   await folders.getByRole("button", { name: "door-scanner" }).click();
 
-  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Door scanner");
+  const name = page.getByLabel("Name", { exact: true });
+  await expect(name).toHaveValue("");
+  await expect(add(page)).toHaveAttribute("aria-disabled", "true");
+  await name.fill("Door scanner");
   await expect(folders).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Tests" })).toContainText("npm ci && npm run test");
   await expect(page.getByRole("region", { name: "Trying a result" })).toContainText("vite --port $PORT");
@@ -1232,8 +1239,10 @@ test("a folder that is a project already is opened instead, and never added twic
   const [own] = mock.world.projects;
   Object.assign(own!, { repo: "/Users/drew/code/guide", git: "/Users/drew/code/guide/.git", base: "main" });
   await orchard.open("projects/new");
+  await useRepository(page);
   await expect(page.getByRole("link", { name: /^guide/ })).toContainText(`Added already as ${own!.name}`);
   await page.getByLabel("Repository folder").fill(own!.repo);
+  await page.getByLabel("Name", { exact: true }).fill("Guide");
   await expect(add(page)).toHaveAccessibleDescription("There is a project for this branch already. Use that, or enter another branch.");
   await base(page).fill("next");
   await expect(add(page)).toHaveAttribute("aria-disabled", "false");
@@ -1264,7 +1273,8 @@ test("somebody new signs in with a command that is there, and is led to a first 
   await expect(page.getByText("target/release/orchard link", { exact: true })).toBeVisible();
   await orchard.open();
   await page.getByRole("main").getByRole("link", { name: "add a repository", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Which repository?");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("New project");
+  await useRepository(page);
   await expect(page.getByRole("button", { name: "door-scanner" })).toBeVisible();
   await audit(page);
   // Who has none yet does not need one.

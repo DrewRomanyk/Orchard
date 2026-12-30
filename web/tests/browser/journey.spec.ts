@@ -1,6 +1,6 @@
 // Guards tap, rights, leaves, data: the whole way of the owner, a worker's text stays text, and nothing is done twice
 import type { Page } from "@playwright/test";
-import { audit, beside, dock, doing, expect, made, more, needsYou, newTask, picker, standing, startLater, step, takes, test } from "./orchard.ts";
+import { useRepository, audit, beside, dock, doing, expect, made, more, needsYou, newTask, picker, standing, startLater, step, takes, test } from "./orchard.ts";
 
 const wide = () => test.info().project.name === "desktop";
 
@@ -264,7 +264,7 @@ test("start shows who pays first, sends one request, and can be stopped", async 
   const open = await picker(start);
   await expect(open.locator("[data-row]").filter({ hasText: /Antigravity/ }).last()).toHaveAttribute("aria-disabled", "true");
   await open.press("Escape");
-  await expect(start).toContainText(/Codex chooses the model.*On your ChatGPT plan/);
+  await expect(start).toContainText(/Codex chooses the model.*ChatGPT plan/);
   await start.getByText("What it gets").click();
   await expect(start).toContainText("Brief r1, approved");
   await expect(start).toContainText("No network, and none of your other tools.");
@@ -290,7 +290,7 @@ test("continue shows what was left, and the log is there for who wants it", asyn
   const next = page.getByRole("region", { name: "Continue Build" });
   await expect(next).toContainText("The last worker reached the limit of its account");
   await expect(next).toContainText("The next one starts from save 2.");
-  await expect(next).toContainText(/Codex chooses the model.*On your ChatGPT plan/);
+  await expect(next).toContainText(/Codex chooses the model.*ChatGPT plan/);
   const go = dock(page).getByRole("button", { name: "Continue with Codex" });
   await expect(go).toHaveAttribute("aria-disabled", "false");
 
@@ -525,6 +525,7 @@ test("the offline message stays in sight on every page of a task", async ({ page
 
 test("a lost answer is not taken for success, and trying again does nothing twice", async ({ page, orchard }) => {
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill("/Users/drew/guide");
   await page.getByLabel("Name", { exact: true }).fill("Guide");
   orchard.mock.loseAnswers = true;

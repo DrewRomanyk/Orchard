@@ -1394,6 +1394,7 @@ fn a_tool_that_fails_once_keeps_its_good_answer_and_starts_nothing() {
     let shown = ask();
     assert_eq!(shown["available"], false);
     assert_eq!(shown["why"], "Codex is signed out. Run codex login.");
+    assert_eq!(shown["billed"], "unknown", "no plan is there to pay");
     assert_eq!(shown["kept"], Value::Null);
 
     // Nobody asks from here on, and reading the accounts does so only once a minute.
@@ -1850,7 +1851,10 @@ fn without_a_choice_every_result_goes_to_the_owner() {
     let place = Place::new();
     let (orchard, project) = has_a_lead(&place);
     let path = format!("/api/projects/{project}/accepts");
-    assert_eq!(orchard.get(&path), json!({ "settings": [] }));
+    assert_eq!(
+        orchard.get(&path),
+        json!({ "settings": [], "leadActs": false })
+    );
     let task = orchard.add_task(&project, "Quiet at night");
     orchard.start_phase(&task, "Implement");
     let said = until_tried(&orchard, &task, "Implement");

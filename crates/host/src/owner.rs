@@ -377,6 +377,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             },
         ),
         change(
+            "/api/new-folder",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(new)| {
+                app.desk.create_folder(&by.owner, new).await.map(Json)
+            },
+        ),
+        change(
             "/api/beginnings",
             async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(new)| {
                 app.desk.begin_with_lead(&by.owner, new).await.map(Json)

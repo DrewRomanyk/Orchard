@@ -192,12 +192,11 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
   const panel = turning(page);
   await panel.getByLabel("Name", { exact: true }).fill("Bells");
   // Without a project Orchard would take the home folder, which is no place for a test.
-  await panel.getByRole("button", { name: "Change the folder" }).click();
+  await panel.getByText("More details", { exact: true }).click();
   await panel.getByLabel("New folder").fill(join(orchard.dir, "bells"));
   await takes(panel, /^Stand-in/);
-  await panel.getByText("Name an initiative, if you like").click();
   const initiative = panel.getByRole("group", { name: "Initiative" });
-  await initiative.getByLabel("Name", { exact: true }).fill("A fast export");
+  await initiative.getByLabel("Initiative name").fill("A fast export");
   await initiative.getByLabel("What is it about?").fill("Nobody waits for it.");
 
   const list = { message: 1, why: "It is slow.", tasks: [{ key: "cache", title: "Cache the export", outcome: "It is fast.", workflow: "engineering/small-change", waits: [], thread, design: { text: "# Cache it", accept: false } }] };
@@ -221,4 +220,34 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
   await (await about(page)).getByRole("link", { name: "Why is the export slow?" }).click();
   await expect(page.getByText(/^Became/)).toHaveText("Became Cache the export.");
   await expect(page.getByText(/^Handed to the Lead of Bells at/)).toBeVisible();
+});
+
+test("a thread alone goes to a new project's Lead at the revision shown", async ({ page, orchard }) => {
+  orchard.script("lead", 'call take_messages {}\ncall reply_to_owner {"answers": 1, "text": "Read the thread."}\ncall finish {"note": "Read"}\nfinish\n');
+  await orchard.open("threads/new");
+  await page.getByLabel("What do you want to think over?").fill("Why is it slow?");
+  await withStandIn(page);
+  await page.getByRole("button", { name: SEND }).click();
+  await expect(page.getByRole("log").getByText("The cache is missing.")).toBeVisible();
+  await expect(page.getByRole("log").getByText(/^Working/)).toHaveCount(0);
+  const threadId = page.url().split("/").at(-1)!;
+  await turnIntoTask(page);
+  const panel = turning(page);
+  await expect(panel.getByLabel("What do you want from the Lead?")).toHaveValue("");
+  const name = panel.getByLabel("Name", { exact: true });
+  await expect(name).toHaveValue("");
+  await name.fill("Cache");
+  await panel.getByText("More details", { exact: true }).click();
+  await panel.getByRole("button", { name: "Use a local Git repository" }).click();
+  await panel.getByLabel("Repository folder").fill(orchard.repo);
+  await expect(panel.getByLabel("Branch new work starts from")).toHaveValue("main");
+  await takes(panel, /^Stand-in/);
+  await panel.getByRole("button", { name: "Create and send thread" }).click();
+  await expect(page.getByText("Read the thread.")).toBeVisible();
+  const sent = orchard.sent().filter(({ path }) => path === "/api/beginnings");
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.body).toMatchObject({
+    project: { name: "Cache", folder: orchard.repo, checkout: { base: "main" } },
+    text: "Make a task of this thread.", thread: { threadId, newest: 2 },
+  });
 });

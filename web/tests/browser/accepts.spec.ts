@@ -261,7 +261,7 @@ test("where no result reaches the Lead by itself, that stands before every choic
   // It says so, and still lets the owner choose for later.
   await expect(flow(page, "Investigate").getByRole("button", { name: "Change" })).toBeEnabled();
   project.lead!.accountId = "acc-codex";
-  Object.assign(codex, { starts: "ask", byUse: { mark: "m", number: 1 } });
+  Object.assign(codex, { starts: "ask", billed: "by_use", byUse: { mark: "m", number: 1 } });
   orchard.mock.changed([], ["prj-orchard"]);
   await expect(says).toContainText("You did not allow that work on Codex starts by itself");
   await expect(says.getByRole("link", { name: "Go to Agents and plans" })).toBeVisible();

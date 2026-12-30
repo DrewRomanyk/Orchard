@@ -2224,6 +2224,11 @@ fn tap_a_first_lead(left: &mut Vec<taps::Tap>) {
         left: std::mem::take(left),
         sent: vec![],
     };
+    let folder = place.path("empty");
+    let empty = json!({ "name": "Empty", "folder": folder });
+    let made = taps.tap("POST /api/new-folder", "/api/new-folder", &empty);
+    assert_eq!(made["repo"], json!(folder));
+    assert!(made.get("lead").is_none());
     let project = orchard.add_project(&place);
     let begin = json!({
         "projectId": project, "text": "Ring only by day.", "accountId": STAND_IN,

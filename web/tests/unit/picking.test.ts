@@ -5,7 +5,7 @@ import type { Account, LeftOf, Models, WhatIsLeft } from "../../src/api/types.ts
 import { CANNOT } from "../../mock/fates.ts";
 import { effortsFor, favoriteRow, fits, isChosen, isListed, isModelName, rowsOf, search, shareOf, taken, type Row } from "../../src/screens/picking.ts";
 
-const account = (id: string, kind: Account["kind"], more: Partial<Account> = {}): Account => ({ id, kind, name: id, available: true, pays: "", reach: "", budget: "no_limit", starts: "balanced", cannot: CANNOT, ...more });
+const account = (id: string, kind: Account["kind"], more: Partial<Account> = {}): Account => ({ id, kind, name: id, available: true, pays: "", billed: kind === "stand_in" ? "nobody" : "plan", reach: "", budget: "no_limit", starts: "balanced", cannot: CANNOT, ...more });
 const [codex, claude, standIn] = [account("Codex", "codex"), account("Claude Code", "claude"), account("Stand-in", "stand_in")];
 const list = (...models: Models["models"]): Models => ({ models });
 const says = (rows: Row[]) => rows.map((one) => one.says);
@@ -100,6 +100,8 @@ test("what is left is the tool's number, or that nobody knows it", () => {
   assert.deepEqual([share(undefined), share(undefined, line, true)], [{ is: "asking" }, { is: "unknown" }]);
   const of = (more: Partial<Account>) => shareOf({ ...line!, account: { ...codex, ...more } }, left({ name: "Weekly", left: 12 }), false, now);
   assert.deepEqual(of({ limit: { until: "2026-12-29T01:42:00Z", guessed: true } }), { is: "used_up", until: "2026-12-29T01:42:00Z", probably: true });
+  assert.deepEqual(of({ billed: "by_use", limit: { until: "2026-12-29T01:42:00Z", guessed: false } }), { is: "used_up", until: "2026-12-29T01:42:00Z" });
+  assert.deepEqual(of({ billed: "by_use" }), { is: "by_use" });
   assert.deepEqual(of({ available: false }), { is: "unknown" });
   assert.deepEqual(shareOf(rowsOf(standIn, undefined)[0]!, undefined, false, now), { is: "free" });
 

@@ -15,6 +15,7 @@ impl Refusal {
             error,
             message: message.into(),
             archived_project: None,
+            archive_blocked: None,
         }
     }
 }
@@ -214,6 +215,7 @@ desk! {
         /// What takes room on the disk, as it was measured last. An old answer is measured again.
         storage() -> Storage;
 
+        create_folder(owner: &str, new: CreateFolder) -> Project;
         add_project(owner: &str, new: NewProject) -> Project;
         /// The first words to the Lead of a project that has none, or that this makes.
         begin_with_lead(owner: &str, new: BeginWithLead) -> Begun;

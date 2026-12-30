@@ -73,7 +73,7 @@ export function follows({ asked, answers, phase, task, project, accounts }: Answ
   const waits = next !== "older" && task.requests.some((one) => one.phaseId === phase.id && one.state === "open" && !answers.includes(one.id));
   return { account, next: waits ? "waits" as const : next, later: next, receives: worker(phase).working || !phase.run };
 }
-type Next = ReturnType<typeof follows>["next"];
+export type Next = ReturnType<typeof follows>["next"];
 
 const asks = (request: HelpRequest) => ({ id: request.id, ...wording(request) });
 type Asks = ReturnType<typeof asks>;

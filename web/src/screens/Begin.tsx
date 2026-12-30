@@ -16,7 +16,7 @@ import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useHost, useRead, useStatus } from "../ui/use.ts";
 import { accountName, afterInterrupt, checkWord, count, GOES_ON_SOON, hasFailed, howItEnded, isGoingOn, isRunning, leadAccepts, list, messageWord, short, silence, sureSilence, whatItDoes } from "../ui/words.ts";
-import { AgentLine, isOnPlan, PaidBy, useAgent } from "./AgentLine.tsx";
+import { AgentLine, useAgent } from "./AgentLine.tsx";
 import { sentAsks, takesChanged } from "./Asks.tsx";
 import { askingFirst } from "./AskAgain.tsx";
 import { AskMeInstead, GoesOnAfter, NextAfterLimit } from "./AtLimit.tsx";
@@ -246,12 +246,10 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   // What keeps it from starting by itself is said with that, and not twice.
   const tries = goesOn?.stuck ?? itself?.stuck;
   const after = phase.afterLimit;
-  const pays = after && accounts?.find(({ id }) => id === after.accountId);
   if (after?.next === "goes_on" && !after.stuck) {
     return (
       <section className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label={`Continue ${phase.name}`}>
         <h2 id={`begin-${phase.id}`} tabIndex={-1} className="text-title font-semibold"><GoesOnAfter phase={phase} task={task} accounts={accounts} held={held} /></h2>
-        {pays && !isOnPlan(pays) && <p className="text-muted-foreground"><PaidBy account={pays} /></p>}
         {phase.handoffBlocked && <p className="note"><Inert text={phase.handoffBlocked} /></p>}
         <Waiting phase={phase} task={task} title="It gets this first" />
         <AskMeInstead phase={phase} task={task} />

@@ -270,7 +270,8 @@ export const refuses = (says: () => void): void => shifts(says, NEAR);
 export function useMoved(button: RefObject<HTMLElement | null>, who?: string): Meant {
   const host = useHost();
   const before = useRef<Stand>(undefined);
-  const reaches = useRef(who);
+  // An answer on Home first appears with its reader, outside the bar and the field.
+  const reaches = useRef<string>(undefined);
   const look = useRef((ends = true) => {
     const [was, el] = [before.current, button.current];
     if (ends) before.current = undefined;

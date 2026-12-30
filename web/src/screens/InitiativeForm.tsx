@@ -68,7 +68,7 @@ const [ABOUT, WANTED] = ["What is it about?", "Wanted by"];
 /** What stands at a name that Orchard may still guess. */
 export const guessed = (by: boolean, name: string) => (by ? (name ? "Orchard guessed it. You can change it here, and any time later." : "Orchard guesses it from what you write. You can change it here, and any time later.") : "You can change it any time later.");
 
-interface Aiming { aim: Aim; set: (next: Said) => void; /** What the owner wrote about one that is not there yet. Its name is a guess at first. */ begins?: Intent }
+interface Aiming { flat?: boolean; aim: Aim; set: (next: Said) => void; /** What the owner wrote about one that is not there yet. Its name is a guess at first. */ begins?: Intent }
 
 /** The same wherever an initiative is made or changed. */
 function AimFields({ empty = false, ...of }: Aiming & { /** What it is for is known without words. */ empty?: boolean }) {
@@ -83,29 +83,31 @@ function AimFields({ empty = false, ...of }: Aiming & { /** What it is for is kn
 }
 
 /** All but what it is about. What nobody has to say waits behind "More". */
-export function BesideIt({ aim, set, begins, label = "Name" }: Aiming & { /** Where something else has a name too. */ label?: string }) {
+export function BesideIt({ aim, set, begins, label = "Name", flat }: Aiming & { /** Where something else has a name too. */ label?: string }) {
+  const required = !!flat && !!aimMeant(begins);
+  const details = (
+    <>
+      <Field label="Reached when" hint="How anybody can see that it is reached. Orchard shows it to you when it asks whether the initiative is complete.">
+        {(ids) => <textarea {...ids} rows={3} value={aim.reachedWhen} onChange={(e) => set({ reachedWhen: e.target.value })} />}
+      </Field>
+      <Field label={WANTED} hint="Only for you to see. Nothing happens on that day.">
+        {(ids) => <Day ids={ids} label={WANTED} value={aim.wantedBy} set={(wantedBy) => set({ wantedBy })} />}
+      </Field>
+    </>
+  );
   return (
     <>
-      <Field label={label} {...(begins && { hint: guessed(begins.name === undefined, aim.name) })}>
-        {(ids) => <input {...ids} value={aim.name} autoComplete="off" onChange={(e) => set({ name: e.target.value })} onBlur={() => { if (begins && !aim.name.trim()) set({ name: undefined }); }} />}
+      <Field label={flat ? required ? "Initiative name (required)" : "Initiative name" : label} {...(!flat && begins && { hint: guessed(begins.name === undefined, aim.name) })}>
+        {(ids) => <input {...ids} required={required} value={aim.name} autoComplete="off" onChange={(e) => set({ name: e.target.value })} onBlur={() => { if (begins && !aim.name.trim()) set({ name: undefined }); }} />}
       </Field>
-      <More title="More, if you like" open={aim.reachedWhen !== "" || aim.wantedBy !== ""} of={`${aim.wantedBy} ${aim.reachedWhen}`}>{() => (
-        <>
-          <Field label="Reached when" hint="How anybody can see that it is reached. Orchard shows it to you when it asks whether the initiative is complete.">
-            {(ids) => <textarea {...ids} rows={3} value={aim.reachedWhen} onChange={(e) => set({ reachedWhen: e.target.value })} />}
-          </Field>
-          <Field label={WANTED} hint="Only for you to see. Nothing happens on that day.">
-            {(ids) => <Day ids={ids} label={WANTED} value={aim.wantedBy} set={(wantedBy) => set({ wantedBy })} />}
-          </Field>
-        </>
-      )}</More>
+      {flat ? details : <More title="More, if you like" open={aim.reachedWhen !== "" || aim.wantedBy !== ""} of={`${aim.wantedBy} ${aim.reachedWhen}`}>{() => details}</More>}
     </>
   );
 }
 
 /** For one that is not there yet, in whatever else is sent with it. */
 export const IntentFields = ({ intent = {}, set }: { intent: Intent | undefined; set: (next: Intent | undefined) => void }) =>
-  <AimFields begins={intent} aim={meant(intent)} set={(part) => set(kept({ ...intent, ...part }))} />;
+  <AimFields flat begins={intent} aim={meant(intent)} set={(part) => set(kept({ ...intent, ...part }))} />;
 
 /** Nothing is left of it once all is empty again. Then its name is a guess again too. */
 export const kept = (intent: Said): Intent | undefined => {

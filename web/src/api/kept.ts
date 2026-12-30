@@ -60,7 +60,7 @@ export const WISH_IN = inOf(NEW_TASK);
 export const startOf = (words: string): string => `${words} start`;
 /** The same beside a thread that becomes one. */
 export const turnOf = (words: string): string => `${words} turn`;
-const BESIDE = ["start", "turn", "way", "sent", "begun"];
+const BESIDE = ["start sent", "start", "turn", "way", "sent", "begun"];
 const ENDS = new RegExp(` (in|${BESIDE.join("|")})$`);
 /** The words that this belongs to. */
 export const wordsOf = (key: string): string => key.replace(ENDS, "");

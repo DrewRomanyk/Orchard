@@ -227,14 +227,19 @@ fn an_agent_does_what_it_may_and_the_rest_is_a_draft() {
     // It ends with that Lead, and does not come back with the same one.
     let was = json!({"accountId": STAND_IN, "startsItself": true});
     let off = json!({"startsItself": false, "was": was});
+    let accepts = format!("/api/projects/{}/accepts", desk.project);
+    assert_eq!(host.get(&accepts)["leadActs"], true);
     host.tap(&format!("/api/projects/{}/lead", desk.project), &off);
     assert_eq!(host.get(&desk.at(""))["rules"], json!([]));
+    assert_eq!(host.get(&accepts)["leadActs"], false);
     let (status, why) = host.refused(&desk.at(""), &desk.rule("lead", up_to_30.clone()));
     assert!(status == 422 && why.contains("no Lead"), "{status} {why}");
     host.tap(&format!("/api/projects/{}/lead", desk.project), &was);
     assert_eq!(host.get(&desk.at(""))["rules"], json!([]));
 
     desk.let_act("worker", up_to_30);
+    // What a worker may do is not the Lead's and stays with another one.
+    assert_eq!(host.get(&accepts)["leadActs"], false);
     let done = propose(id, "20");
     assert_eq!(done["state"], "did", "{done}");
     assert_eq!(done["programSaid"], "20 % of the people get it now.");

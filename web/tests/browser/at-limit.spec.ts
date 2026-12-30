@@ -174,21 +174,21 @@ test("where a start needs a person, the agent that they chose for the limit is r
   await expect(page.getByRole("main")).toContainText(`Codex is at its limit. ${says}`);
 });
 
-test("who gets the bill for a backup stands below the one line about what happens next", async ({ page, orchard }) => {
+test("that a backup is paid by use stands in the one line about what happens next", async ({ page, orchard }) => {
   const pays = "By use, whoever gets the bill of gateway.example. Orchard does not count it.";
-  orchard.mock.world.accounts.push({ ...orchard.mock.world.accounts[0]!, id: "acc-paid", name: "Paid", pays, byUse: { mark: "m", number: 1 } });
+  orchard.mock.world.accounts.push({ ...orchard.mock.world.accounts[0]!, id: "acc-paid", name: "Paid", pays, billed: "by_use", byUse: { mark: "m", number: 1 } });
   const [phase] = orchard.mock.phase("t-drafts-build");
   phase.afterLimit = after({ step: "backup", accountId: "acc-paid", asks: { model: "gpt-small" } });
   await orchard.open("tasks/t-drafts");
   const next = page.getByRole("region", { name: "Continue Build" });
   await expect(next.getByRole("heading")).toHaveText(/^Goes on in a moment with\s+Paid · gpt-small, paid by use$/);
   await expect(page.getByRole("main")).toContainText("It goes on by itself with Paid.");
-  await expect(next).toContainText(`Who pays: ${pays}`);
   await audit(page);
   // At such an account itself nobody can promise anything about a reset.
   await orchard.open("accounts");
   await expect(part(page, "Paid")).toContainText("Asks you at once. That is fixed for Codex paid by use, because it never says for certain when a limit resets.");
   await expect(part(page, "Paid").getByRole("button")).toHaveCount(0);
+  await expect(page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Paid", exact: true }) })).toContainText(`Who pays${pays}`);
 });
 
 test("a plan that is used up is no failure, and everything else that failed says so", async ({ page, orchard }) => {
