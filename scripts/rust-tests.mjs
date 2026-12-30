@@ -126,8 +126,9 @@ const rankOf = ({ program, name }) => flags.only.findIndex((one) => {
   return source === program.source && (!chosen || fits(name, chosen));
 });
 if (end !== undefined) for (const test of tests) test.rank = rankOf(test);
-// One that nobody has timed yet can be long.
-tests.sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0) || (before[b.is] ?? Infinity) - (before[a.is] ?? Infinity) || 0);
+// One that nobody has timed yet can be long. A computer that has timed none, such as each of GitHub's, goes by weights.json.
+const isNew = Object.keys(before).length === 0, lasts = ({ is }) => before[is] ?? (isNew ? secondsOfRust(is) : Infinity);
+tests.sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0) || lasts(b) - lasts(a) || 0);
 
 const from = performance.now();
 const waiting = [...tests], running = new Map();
@@ -237,8 +238,9 @@ if (flags.write) {
     wrong: failed.filter(test => test.program === program).length,
     failed: [...new Set(failed.filter(test => test.program === program).map(test => test.name))],
   }]));
+  // In one order, because Cargo names the programs as it built them, and each of GitHub's Macs builds them itself.
   // Without `isWhole` nobody can say of those that did not fail that they passed.
-  writeFileSync(flags.write, JSON.stringify({ isWhole: !stopped && missing.length === 0, files, ...(flags.part && { share: { all: all.map(one => one.key), ran: [...new Set(ran.filter(test => !test.isCut).map(test => test.key))], late: late.map(test => test.key), untried: [...new Set(ran.filter(test => test.passed && /Not tried: /.test(test.said)).map(test => test.is))] } }), ...(end !== undefined && { late: late.map(({ program, name, rank }) => ({ source: program.source, name, rank })), untried: untried.map(({ source, name }) => ({ source, name })) }) }));
+  writeFileSync(flags.write, JSON.stringify({ isWhole: !stopped && missing.length === 0, files, ...(flags.part && { share: { all: all.map(one => one.key).sort(), ran: [...new Set(ran.filter(test => !test.isCut).map(test => test.key))], late: late.map(test => test.key), untried: [...new Set(ran.filter(test => test.passed && /Not tried: /.test(test.said)).map(test => test.is))] } }), ...(end !== undefined && { late: late.map(({ program, name, rank }) => ({ source: program.source, name, rank })), untried: untried.map(({ source, name }) => ({ source, name })) }) }));
 }
 
 if (!stopped) {

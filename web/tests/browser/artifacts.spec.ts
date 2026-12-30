@@ -1,6 +1,6 @@
 // Guards tap, rights, leaves, data: an action outside needs a tap on what was shown, and no words are lost
 import type { Locator, Page } from "@playwright/test";
-import { audit, beside, doing as besideTask, expect, more, NOTHING_SENT, part, presses, rested, test } from "./orchard.ts";
+import { audit, beside, doing as besideTask, expect, holdRequest, more, NOTHING_SENT, part, presses, rested, tapRow, test } from "./orchard.ts";
 import type { Artifacts } from "../../mock/artifacts.ts";
 
 const PULL = "tasks/t-pays?panel=artifact.t-pays.art-pull";
@@ -236,8 +236,10 @@ test("an artifact is added with a link, and a kind that waits says so", async ({
   await audit(page);
   await field.fill("https://github.example/orchard/orchard/pull/7");
   await field.press("Enter");
-  await expect(page.getByText("Pull request, github.example/orchard/orchard/pull/7")).toBeVisible();
+  const pull = page.getByText("Pull request, github.example/orchard/orchard/pull/7");
+  await expect(pull).toBeVisible();
   await field.fill("/home/kim/flags.json#menu");
+  await expect(pull).toBeHidden();
   await expect(page.getByText("“Ticket” may know this")).toBeHidden();
   await page.getByRole("button", { name: "Look what it is" }).click();
   await expect(page.getByLabel("What it is here")).toHaveValue("The local flagd flag of this task");
@@ -1039,22 +1041,20 @@ for (const late of ["kinds", "artifacts/art-flag"]) {
     const { mock } = orchard;
     const { artifacts } = mock;
     await orchard.open(FLAG);
+    if (late !== "kinds") await page.getByText("What the task hears").click();
     await openActions(page);
     await doing(page, "Switch the flag").getByRole("button", { name: "Switch the flag…" }).click();
     const ask = question(page);
-    let go = () => {};
-    const waits = new Promise<void>((done) => { go = done; });
-    let asked = () => {};
-    const held = new Promise<void>((done) => { asked = done; });
-    // In the mock, because WebKit asks past a route of Playwright.
-    const answer = mock.handle.bind(mock);
-    mock.handle = async (req, res) => { if (req.url === `/api/${late}`) { asked(); await waits; } return answer(req, res); };
-    const other = page.waitForResponse((answer) => answer.url().endsWith(late === "kinds" ? "/api/artifacts/art-flag" : "/api/kinds"));
+    const original = "When off, everyone gets the app’s own default.";
+    await expect(ask).toContainText(original);
+    const held = holdRequest(mock, "GET", `/api/${late}`);
+    // Only the kinds answer supplies the event names behind the open question.
+    const event = "The flag file was edited";
+    artifacts.kind("orchard/flag-file").events[0]!.says = event;
     artifacts.change(["kinds", "orchard/flag-file", "override"], {
       text: JSON.stringify({ format: 1, kind: "orchard/flag-file", defaults: { actions: { switch: { says: "It is loud." } } } }), after: 0, files: "files-of-flag-file",
     } as never);
-    await held;
-    await other;
+    await held.asked;
     const send = ask.getByRole("button", { name: "Switch the flag" });
     if (late === "kinds") {
       // The new words are there, so they have to be read first.
@@ -1063,12 +1063,14 @@ for (const late of ["kinds", "artifacts/art-flag"]) {
       await expect(send).toHaveAttribute("aria-disabled", "true");
     } else {
       // The old words are there, so the yes is for those, and Orchard refuses it.
+      await expect(page.getByText(event, { exact: true })).toBeVisible();
+      await expect(ask).toContainText(original);
       await expect(ask).not.toContainText("It is loud.");
       await send.click();
       await expect(page.getByText("The files of its kind changed since the page showed them.")).toBeVisible();
       expect(orchard.sent().at(-1)).toMatchObject({ body: { action: "switch", shown: "files-of-flag-file" } });
     }
-    go();
+    held.release();
   });
 }
 
@@ -1557,7 +1559,20 @@ test("one whose first reading says another place than the link waits for the own
   const add = await find(page, "https://github.com/acme/old/pull/41");
   await expect(add).toBeEnabled();
   await expect(page.getByText(/can then happen by/)).toHaveCount(0);
+  const title = besideTask(page).getByRole("heading", { name: "Add an artifact", exact: true });
+  await expect(title).toBeVisible();
+  const changed = await title.evaluateHandle((heading) => {
+    const name = heading.textContent;
+    const names: string[] = [];
+    const watch = new MutationObserver(() => {
+      if (heading.isConnected && heading.textContent !== name) names.push(heading.textContent);
+    });
+    watch.observe(heading, { childList: true, characterData: true, subtree: true });
+    return () => { watch.disconnect(); return names; };
+  });
   await add.click();
+  await expect(besideTask(page)).toHaveCount(0);
+  expect(await changed.evaluate((names) => names())).toEqual([]);
   await expect(page.getByRole("region", { name: "It is somewhere else now" })).toContainText("It was in github.com/acme/old, and now it is in github.com/acme/site.");
   expect(orchard.sent().findLast(({ path }) => path === "/api/artifacts")).toMatchObject({ body: { place: "github.com/acme/old", byItself: [] } });
   await audit(page);
@@ -1669,7 +1684,8 @@ test("an artifact type is readable without JSON, edits an action in the panel, a
   await page.getByRole("link", { name: "Write a comment" }).click();
   const panel = (page.viewportSize()?.width ?? 0) >= 960 ? page.getByRole("complementary", { name: "Action" }) : page.locator("#main");
   await expect(panel.getByRole("button", { name: "Save" })).toBeDisabled();
-  await panel.getByLabel("Who may").selectOption("lead");
+  await panel.getByRole("button", { name: /^Who may:/ }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "You and the Lead" }));
   await expect(panel.getByRole("region", { name: "What would change" })).toContainText("The Lead may do “Write a comment” everywhere");
   await panel.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("heading", { name: "Different from Orchard’s version" })).toBeVisible();
@@ -1704,7 +1720,8 @@ test("what stands in for an action says what it really does, and the form keeps 
   const form = formOf(page);
   await expect(form).toContainText("The Lead may do “Merge with the bot” everywhere without asking you");
   await form.getByLabel("Name").fill("Merge by comment");
-  await form.getByLabel("Who may").selectOption("worker");
+  await form.getByRole("button", { name: /^Who may:/ }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "You and the worker" }));
   await expect(form.getByRole("region", { name: "What would change" })).toContainText("The worker of a linked task may do “Merge by comment”");
   await audit(page);
   const overrides = () => orchard.sent().filter(({ path }) => path.endsWith("/override"));
@@ -1738,9 +1755,11 @@ test("a place says that somebody else may there, and can be made stricter than e
   await page.getByRole("link", { name: "Write a comment" }).click();
   const form = formOf(page);
   await expect(form).toContainText("With “Write a comment” an agent can also give orders to bots that listen there.");
-  await form.getByLabel("For", { exact: true }).selectOption(PLACE);
-  await expect(form.getByLabel("Who may").locator("option:checked")).toHaveText("As everywhere (You and the Lead)");
-  await form.getByLabel("Who may").selectOption("owner");
+  await form.getByRole("button", { name: /^For:/ }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: PLACE }));
+  await expect(form.getByRole("button", { name: "Who may: As everywhere (You and the Lead)" })).toBeVisible();
+  await form.getByRole("button", { name: /^Who may:/ }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "Only you" }));
   await form.getByRole("button", { name: "Save" }).click();
   await expect.poll(() => orchard.sent().filter(({ path }) => path.endsWith("/override")).length).toBe(1);
   expect(JSON.parse((orchard.sent().findLast(({ path }) => path.endsWith("/override"))!.body as { text: string }).text)).toMatchObject({ defaults: { actions: { comment: { who: { may: "lead" } } } }, places: { [PLACE]: { actions: { comment: { who: { may: "owner" } }, close: { hide: true } } } } });

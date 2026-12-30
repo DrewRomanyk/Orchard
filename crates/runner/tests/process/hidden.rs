@@ -4,7 +4,7 @@
 
 use orchard_runner::{Traces, stop_hidden};
 
-use super::*;
+use super::{common::protection, *};
 
 /// Detaches twice, into a session of its own. `also` is Perl for what else it does before it becomes
 /// the program.
@@ -17,6 +17,16 @@ fn hide(name: &str, also: &str, program: &str) -> String {
 }
 
 const APPLES: &str = r#""/bin/sleep", "30""#;
+
+/// What Perl does before it becomes a program of Apple's that has to hide its mark.
+fn hides_its_mark() -> &'static str {
+    if protection::is_off() {
+        "%ENV = ()"
+    } else {
+        ""
+    }
+}
+
 /// The run's own folder for temporary files. `ps` and `lsof` have their own way to write such a letter.
 const SCRATCH: &str = "scratch of André";
 const SAYS: &str = r#"echo '{"kind":"said","text":"ready"}'"#;
@@ -87,7 +97,7 @@ fn what_surely_belongs_to_a_run_ends_with_it_and_the_rest_is_only_named() {
             // Only a group of its own, and no parent.
             "set -m; (sh -c 'echo $$ > group.new; mv group.new group; exec /bin/sleep 30' &); set +m",
             &hide("marked", "chdir \"/\"", &other()),
-            &hide("near", "", APPLES),
+            &hide("near", hides_its_mark(), APPLES),
             &hide("away", "chdir \"/\"; %ENV = ()", APPLES),
             "while [ ! -f group ]; do sleep 0.05; done",
             if finishes { FINISHED } else { SAYS },
@@ -128,7 +138,7 @@ fn a_host_that_started_again_finds_what_hides_too() {
     let stage = Stage::new();
     let script = [
         &hide("marked", "chdir \"/\"", &other()),
-        &hide("near", "", APPLES),
+        &hide("near", hides_its_mark(), APPLES),
         "sleep 60",
     ];
     let (_, launch) = stage.marked(&script.join("\n"));
@@ -214,11 +224,11 @@ fn what_the_owner_started_from_the_folder_for_temporary_files_lives_on() {
 #[test]
 fn what_is_left_in_the_session_of_a_dead_guard_is_only_named() {
     let stage = Stage::new();
-    let script = [
-        "set -m; (cd /; sh -c 'echo $$ > \"$0\"; exec /bin/sleep 30' \"$OLDPWD/group\" &); set +m",
-        "echo $$ > agent",
-        "exec sleep 60",
-    ];
+    let bare = if protection::is_off() { "env -i" } else { "" };
+    let group = format!(
+        "set -m; (cd /; sh -c 'echo $$ > \"$0\"; exec {bare} /bin/sleep 30' \"$OLDPWD/group\" &); set +m"
+    );
+    let script = [group.as_str(), "echo $$ > agent", "exec sleep 60"];
     let (_, launch) = stage.marked(&script.join("\n"));
     let mut host = Host::start("run", &launch, &stage.path("record"));
     wait_for("both have a number", || {
