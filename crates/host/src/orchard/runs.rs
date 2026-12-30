@@ -1150,8 +1150,22 @@ impl Orchard {
             return Ok(Started::Stopped);
         };
         fault::point("agent runs");
-        self.note_default(worker, account, kind, (asked, talk.model.clone()));
+        let default = self.note_default(worker, account, kind, (asked, talk.model.clone()));
         let ended = self.watch(worker, kind, run, events, told).await?;
+        // watch captured the choice and time before this wait. A lost lookup leaves the
+        // model unknown, so the store will ask instead of trying it a second time.
+        if let Some(default) = default
+            && matches!(
+                ended.ending,
+                Exit::Failed {
+                    failure: Failure::UsageLimit { .. },
+                    ..
+                }
+            )
+            && self.live.at_the_end(worker).is_some_and(|end| end.lighter)
+        {
+            let _ = default.await;
+        }
         Ok(Started::Ended(ended, recorded))
     }
 
@@ -1425,19 +1439,20 @@ impl Orchard {
         account: &str,
         kind: Kind,
         (asked, had): (Option<&str>, Option<String>),
-    ) {
+    ) -> Option<tokio::task::JoinHandle<()>> {
         if kind != Kind::Codex || asked.is_some() {
-            return;
+            return None;
         }
         let (worker, account) = (worker.clone(), account.to_owned());
-        self.spawn(|orchard| async move {
+        Some(self.spawn(|orchard| async move {
+            fault::point("looking up the default");
             let tools = orchard.clone();
             let found = blocking(move || had.or_else(|| tools.tools.default_model(&account)));
             let found = found.await;
             if let Ok(Some(model)) = found {
                 orchard.keep_model(&worker, model, false).await;
             }
-        });
+        }))
     }
 
     /// Losing it must not change anything else.

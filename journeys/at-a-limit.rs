@@ -579,6 +579,7 @@ async fn a_guessed_moment_is_told_from_a_named_one() -> Result<()> {
         done(desk.choose(Some(new)).await?);
         let (one, two) = (desk.ready("One").await?, desk.ready("Two").await?);
         let first = desk.starts_as(&one, "drew").await?;
+        large(&desk, &first).await?;
         desk.hits(&first, desk.soon().await?).await?;
         let after = async || {
             let view = desk.store.task("home", &one).await?.unwrap();
@@ -631,6 +632,55 @@ async fn a_guess_counts_if_the_named_limit_was_over_early() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn a_late_default_does_not_retry_the_same_model() -> Result<()> {
+    let mut desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let task = desk.ready("Default").await?;
+    let worker = desk.starts_as(&task, BOTH.own.unwrap()).await?;
+    desk.hits(&worker, desk.soon().await?).await?;
+    let named = Named {
+        model: SMALL.into(),
+        answered: false,
+    };
+    assert!(desk.store.name_model(&worker, &named).await?);
+    let before = desk.next(&task).await?;
+    // An earlier Host could already have promised to go on before it learned the default.
+    assert_eq!(desk.by_hand("UPDATE after_limits SET asks=NULL").await?, 1);
+    desk.time_goes_by().await?;
+    desk.restart().await?;
+    let after = desk.next(&task).await?;
+    let started = desk.go_on().await?.len();
+    let asks = rule(Rule::SameModel);
+    assert_eq!((before, after, started), (asks.clone(), asks, 0));
+    Ok(())
+}
+
+/// A default different from the chosen lighter model was confirmed before the decision.
+async fn large(desk: &Desk, worker: &Worker) -> Result<()> {
+    let named = Named {
+        model: "large".into(),
+        answered: false,
+    };
+    assert!(desk.store.name_model(worker, &named).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_missing_default_asks_even_if_a_different_model_is_named_later() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let task = desk.ready("Unknown default").await?;
+    let worker = desk.starts_as(&task, BOTH.own.unwrap()).await?;
+    desk.hits(&worker, desk.soon().await?).await?;
+    assert_eq!(desk.next(&task).await?, rule(Rule::SameModel));
+    large(&desk, &worker).await?;
+    desk.time_goes_by().await?;
+    assert_eq!(desk.next(&task).await?, rule(Rule::SameModel));
+    assert!(desk.go_on().await?.is_empty());
+    Ok(())
+}
+
 /// Without a named model the tool takes one by itself, and that can be the lighter one already.
 #[tokio::test]
 async fn the_lighter_model_is_not_the_one_at_its_limit() -> Result<()> {
@@ -639,6 +689,7 @@ async fn the_lighter_model_is_not_the_one_at_its_limit() -> Result<()> {
     let (one, two) = (desk.ready("One").await?, desk.ready("Two").await?);
     let first = desk.starts_as(&one, "drew").await?;
     let second = desk.starts_as(&two, "drew").await?;
+    large(&desk, &second).await?;
     let named = Named {
         model: SMALL.into(),
         answered: false,
@@ -679,6 +730,7 @@ async fn the_lighter_model_goes_on_and_the_first_one_waits_for_the_reset() -> Re
     let task = desk.ready("One").await?;
     done(desk.by_itself(&task, &[0, 1]).await?);
     let first = desk.start_approved().await?.remove(0).1.worker;
+    large(&desk, &first).await?;
     desk.store.runs_for(&first, "drew").await?;
     desk.hits(&first, desk.soon().await?).await?;
     assert_eq!(desk.next(&task).await?, Some(NOW));
@@ -711,7 +763,9 @@ async fn it_steps_aside_only_once() -> Result<()> {
     done(desk.choose(Some(lighter())).await?);
     let (one, two) = (desk.ready("One").await?, desk.ready("Two").await?);
     let first = desk.starts_as(&one, "drew").await?;
+    large(&desk, &first).await?;
     let second = desk.starts_as(&two, "drew").await?;
+    large(&desk, &second).await?;
     let soon = desk.soon().await?;
     desk.hits(&first, soon).await?;
     let light = desk.go_on().await?.remove(0).worker;
@@ -886,6 +940,7 @@ async fn ends(new: NewLimitChoice<'_>, sql: &str) -> Result<Option<NextAfterLimi
     done(desk.choose(Some(new)).await?);
     let task = desk.ready("One").await?;
     let worker = desk.starts_as(&task, "drew").await?;
+    large(&desk, &worker).await?;
     desk.hits(&worker, desk.soon().await?).await?;
     assert!(desk.by_hand(sql).await? > 0, "{sql}");
     desk.time_goes_by().await?;
@@ -1084,6 +1139,7 @@ async fn a_model_that_is_gone_ends_the_choice() -> Result<()> {
     done(desk.choose(Some(lighter())).await?);
     let task = desk.ready("One").await?;
     let worker = desk.starts_as(&task, "drew").await?;
+    large(&desk, &worker).await?;
     desk.hits(&worker, desk.soon().await?).await?;
     let one = desk.store.to_go_on("home").await?.remove(0);
     (desk.store)
@@ -1209,6 +1265,7 @@ async fn a_worker_that_may_still_run_holds_the_next_one_back() -> Result<()> {
     done(desk.choose(Some(lighter())).await?);
     let task = desk.ready("One").await?;
     let worker = desk.starts_as(&task, "drew").await?;
+    large(&desk, &worker).await?;
     desk.by_hand("UPDATE workers SET own_logins=1").await?;
     let soon = Some(desk.soon().await?);
     let end = desk.store.end_run(&worker, Ending::Failed, "Limit", soon);
@@ -1228,6 +1285,7 @@ async fn a_paused_project_waits_and_names_what_goes_on_then() -> Result<()> {
     done(desk.choose(Some(lighter())).await?);
     let task = desk.ready("One").await?;
     let worker = desk.starts_as(&task, "drew").await?;
+    large(&desk, &worker).await?;
     let paused = (desk.store).pause(tap(), &desk.project, 0, Running::MayFinish);
     done(paused.await?);
     desk.hits(&worker, desk.soon().await?).await?;
@@ -1253,6 +1311,7 @@ async fn a_budget_that_ran_out_starts_nothing_and_ends_nothing() -> Result<()> {
         done(desk.choose(Some(new)).await?);
         let task = desk.ready("One").await?;
         let worker = desk.starts_as(&task, "drew").await?;
+        large(&desk, &worker).await?;
         desk.hits(&worker, desk.soon().await?).await?;
         desk.by_hand("UPDATE accounts SET budget='spent' WHERE id='codex'")
             .await?;
