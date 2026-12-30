@@ -44,7 +44,7 @@ const SECTIONS: { label: string; to: string; section: Section }[] = [
 ];
 
 const SCHEMES = { system: "System", light: "Light", dark: "Dark" };
-const STATES = { standard: "Standard", "blue-orange": "Blue and orange" };
+const STATES = { standard: "Standard", "blue-orange": "Red–green alternative" };
 const TEXT_SIZES = { small: "Small", default: "Default", large: "Large" };
 const MOTIONS = { system: "System", reduce: "Reduce" };
 const THEMES = [
@@ -58,6 +58,17 @@ const THEMES = [
 ] as const;
 
 const CHANGED = { files: [], more: [{ path: "", added: 15, removed: 2 }] };
+
+function StateExamples() {
+  return (
+    <>
+      <span className={groupColor.done}><Sign state="done">Merged</Sign></span>
+      <Sign state="question">Needs you</Sign>
+      <span className="font-semibold"><Wrong>Failed</Wrong></span>
+      <span className={groupColor.working}><Sign state="working">Working</Sign></span>
+    </>
+  );
+}
 
 /** One miniature page of Orchard in a theme and scheme, drawn from the same tokens as the pages. */
 function Preview({ scheme, title, project, state, needs }: {
@@ -87,10 +98,7 @@ function Preview({ scheme, title, project, state, needs }: {
           <span className="truncate text-foreground">Tests pass. Ready for you.</span>
         </span>
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2.5 py-1.5">
-          <span className={groupColor.done}><Sign state="done">Merged</Sign></span>
-          <Sign state="question">Needs you</Sign>
-          <span className="font-semibold"><Wrong>Failed</Wrong></span>
-          <span className={groupColor.working}><Sign state="working">Working</Sign></span>
+          <StateExamples />
           <span className="text-muted-foreground"><Size of={CHANGED} /></span>
         </span>
       </span>
@@ -131,8 +139,17 @@ function Appearance() {
       <Setting name="Light or dark">
         {(names) => <Segmented {...names} options={SCHEMES} value={scheme ?? "system"} onValueChange={(next) => choose({ scheme: next === "system" ? undefined : next })} />}
       </Setting>
-      <Setting name="Colors for states" about="Blue and orange is for people who see red and green alike. The signs stay the same.">
-        {(names) => <Segmented {...names} options={STATES} value={states ?? "standard"} onValueChange={(next) => choose({ states: next === "standard" ? undefined : next })} />}
+      <Setting name="Colors for states">
+        {(names) => (
+          <>
+            <Segmented {...names} options={STATES} value={states ?? "standard"} onValueChange={(next) => choose({ states: next === "standard" ? undefined : next })} />
+            <div role="group" aria-label="State and change colors" className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold">
+              <StateExamples />
+              <span className="text-done">+ Added</span>
+              <span className="text-destructive">− Removed</span>
+            </div>
+          </>
+        )}
       </Setting>
       <Setting name="Theme">
         {(names) => (
