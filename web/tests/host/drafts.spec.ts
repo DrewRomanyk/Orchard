@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import { about as aboutTask, startLater, takes, SEND } from "../browser/orchard.ts";
 import { expect, QUIET_PLAN, test } from "./orchard.ts";
 
-test("a tool leaves a draft over its own line, and the Lead makes a task of it word for word", async ({ page, orchard }) => {
+test("a tool leaves a draft over its own line, and the Lead makes a task of it word for word", async ({ page, orchard, wrong }) => {
   await orchard.open("projects/new");
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await page.getByLabel("Name", { exact: true }).fill("Bells");
@@ -51,7 +51,9 @@ test("a tool leaves a draft over its own line, and the Lead makes a task of it w
   await expect(page.locator("h1")).toHaveText("Quiet hours");
   await (await startLater(page)).click();
   await expect(page.getByText("Write your own plan before approving a connected tool’s draft.")).toBeVisible();
-  await expect(page.getByRole("region", { name: "Approve r1" })).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: /^Your yes/ })).toContainText("Ready to approve");
+  const id = /#\/tasks\/([^/?]+)/.exec(page.url())![1]!;
+  expect(wrong.shift()).toBe(`422 ${orchard.url}api/tasks/${id}/approve`);
   await expect(await aboutTask(page)).toContainText("First written byMy laptop, a connected tool");
   await page.goto(`${orchard.url}#/needs-you`);
   await expect(page.locator("main [data-slot=many]")).toBeVisible();
