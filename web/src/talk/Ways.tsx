@@ -58,8 +58,6 @@ export function seenWith(from: string, to: string, alone: boolean): void {
   if (seen.has(from) && (alone || seen.has(to) && seen.get(to) === seen.get(from))) seen.set(to, seen.get(from));
   else seen.delete(to);
 }
-/** For words of another window that come into a field. */
-export const seenElsewhere = (key: string): void => { seen.delete(key); };
 
 /** `key` is that of the words, `run` names the one that is at work, if any is. `text` is what the owner wrote, and `empty` says that there is nothing to send. */
 export function useWays(key: string, tap: RefObject<HTMLButtonElement | null>, account: Account | undefined, run: string | undefined, text: string, empty = text.trim() === ""): Ways {
