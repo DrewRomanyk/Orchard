@@ -248,6 +248,8 @@ fn search(
             match command.and_then(|command| line.strip_prefix(command.as_str())) {
                 Some(variables) if is_ours(variables) => match is_sure(one.id)? {
                     true => found.ours.push(one),
+                    // One that just becomes another shows nothing for a moment.
+                    false if left > 0 => left_out.push(one),
                     false => found.unsure.push(one),
                 },
                 // Without a title of its own, its variables stand where its command does.
@@ -640,6 +642,29 @@ mod tests {
         assert_eq!(shown_at(1), std::slice::from_ref(&own));
         assert_eq!(shown_at(TRIES - 1), std::slice::from_ref(&own));
         assert_eq!(shown_at(TRIES), []);
+        // The same if `ps` still saw it whole, and the list of the system is empty then.
+        let listed_at = |try_: usize| {
+            looks.set(0);
+            let look = |_: &[Seen], more: &[&str]| {
+                let mark = "node TMPDIR=/data/scratch/p1-1";
+                let said = if more.is_empty() { "node" } else { mark };
+                Ok(Told::from([(own.id, said.to_owned())]))
+            };
+            let listed = |id| {
+                looks.set(looks.get() + 1);
+                if looks.get() > try_ {
+                    marked(id)
+                } else {
+                    Ok(vec![])
+                }
+            };
+            let found = traces().marked(std::slice::from_ref(&own), look, listed);
+            let Found { ours, unsure, .. } = found.unwrap();
+            (ours.len(), unsure.len())
+        };
+        assert_eq!(listed_at(1), (1, 0));
+        assert_eq!(listed_at(TRIES - 1), (1, 0));
+        assert_eq!(listed_at(TRIES), (0, 1));
     }
 
     #[test]
