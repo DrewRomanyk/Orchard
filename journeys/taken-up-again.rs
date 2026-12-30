@@ -1,4 +1,4 @@
-// Guards rights, tap, data: taking up or going back starts no agent, and the news come once
+// Guards rights, tap, data: taking up or bringing back starts no agent, and the news come once
 //! The owner puts work aside and takes it up again. That starts nothing, whatever they had allowed before, and
 //! the next agent reads once what came meanwhile. Each case runs over real connections to one SQLite file.
 //! The Host, the letters and the agents are stand-ins.
@@ -27,6 +27,8 @@ use sqlx::Result;
 
 const DROPPED: &str = "You dropped the task meanwhile.";
 const WENT_ON: &str = "You went on without this phase meanwhile.";
+const REOPENED: &str = "You opened earlier work again meanwhile.";
+const APPROVED: &str = "You approved another brief meanwhile.";
 const ALLOWED: &str = "You allowed its account without a limit meanwhile.";
 
 /// What an agent waits for. The kind says of the second one that a task only observes it, so without the wait
@@ -317,6 +319,7 @@ async fn a_take_up_that_cannot_write_everything_writes_nothing() -> Result<()> {
     for write in [
         "UPDATE ON drops",
         "UPDATE ON news_waits",
+        "INSERT ON resting_rules",
         "INSERT ON commands",
     ] {
         let full =
@@ -477,6 +480,97 @@ async fn a_phase_that_was_left_out_starts_no_agent_and_loses_no_news() -> Result
         }
     }
     Ok(())
+}
+
+/// A later phase waits for news while the owner goes back to what comes before it: they open that work again and
+/// accept it anew, or approve another design and start nothing with it.
+async fn goes_back_with(way: Returns) -> Result<()> {
+    let cases = EVENTS.iter().flat_map(|event| {
+        COMES
+            .iter()
+            .flat_map(move |when| [false, true].map(|own| (*event, *when, own)))
+    });
+    // The letter can belong to the whole task or to the later phase itself, and then nobody else gets its news.
+    for (event, comes, own) in cases {
+        println!("{event} {comes:?} {way:?}, its own: {own}");
+        let desk = free().await?;
+        let store = &desk.store;
+        let task = desk.ready("A").await?;
+        let result = desk.accept(&task, 0).await?;
+        let waits = Waits::for_event(&desk, task, 1, event).await?;
+        let task = &waits.task;
+        if own {
+            let link = sqlx::query("UPDATE artifact_links SET phase=? WHERE id=?");
+            let link = link.bind(&waits.phase).bind(&waits.letter.link);
+            link.execute(&desk.raw).await?;
+        }
+        if comes == Comes::Before {
+            waits.news_comes(store).await?;
+            host_looks(store).await?;
+            assert_eq!(store.to_continue("home").await?.len(), 1, "it would go on");
+        }
+        let why = match way {
+            Returns::Reopened => {
+                let undoes = Undoes {
+                    publication: 1,
+                    saves: &[(waits.phase.clone(), 1)],
+                    ..Undoes::default()
+                };
+                done(store.reopen(tap(), &result, undoes, "Again").await?);
+                if comes == Comes::Meanwhile {
+                    waits.news_comes(store).await?;
+                }
+                desk.accept(task, 0).await?;
+                REOPENED
+            }
+            _ => {
+                done(store.revise(tap(), task, "Another", 1).await?);
+                if comes == Comes::Meanwhile {
+                    waits.news_comes(store).await?;
+                }
+                let shown = Approve {
+                    revision: 2,
+                    newest: 2,
+                    publication: 1,
+                    plan: desk.plan(task).await?.version,
+                    closes: &[],
+                    stops: &[],
+                    outdates: &[],
+                    left_out: None,
+                    starts: None,
+                    optional: &[],
+                    rollouts: &[],
+                };
+                done(store.approve(tap(), task, shown).await?);
+                APPROVED
+            }
+        };
+        if comes == Comes::Afterwards {
+            waits.news_comes(store).await?;
+        }
+        waits.rests(store, why).await?;
+        match way {
+            // The desk starts only what the first approval allows.
+            Returns::ApprovedAgain => waits.is_shown(store).await?,
+            // The agent that did the earlier work anew had it on the way.
+            _ => {
+                waits
+                    .is_told(&desk, !own && comes != Comes::Afterwards)
+                    .await?
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn earlier_work_that_is_opened_again_starts_no_later_agent() -> Result<()> {
+    goes_back_with(Returns::Reopened).await
+}
+
+#[tokio::test]
+async fn another_design_without_a_start_starts_no_agent() -> Result<()> {
+    goes_back_with(Returns::ApprovedAgain).await
 }
 
 /// How the wait of a later agent ended without its news.
@@ -739,7 +833,12 @@ async fn asks_later(back: Back, looked: bool) -> Result<()> {
             done(store.go_on(tap(), &desk.project, 1, &[]).await?);
         }
     }
-    waits.rests(store, ALLOWED).await?;
+    // Opening the earlier work again ended this wait already, so the later tap finds none.
+    let why = match back {
+        Back::EarlierWork => REOPENED,
+        _ => ALLOWED,
+    };
+    waits.rests(store, why).await?;
     // The agent that did the earlier work again got the news too.
     waits
         .is_told(&desk, matches!(back, Back::EarlierWork))

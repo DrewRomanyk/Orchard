@@ -440,6 +440,7 @@ impl Orchard {
     async fn kind_is_different(&self, kind: &str) {
         self.changed();
         self.look_for_rules(kind.into(), None).await;
+        self.create_soon();
     }
 
     pub(super) async fn is_there(

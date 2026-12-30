@@ -803,6 +803,7 @@ impl Orchard {
             data: whole.artifact.data.clone(),
             panel: known.and_then(|known| self.panel_at(known)),
             began_again_at: whole.artifact.began_again.map(moment),
+            rules_rest: self.rules_rest(store::RestsAt::Artifact(id)).await?,
         })
     }
 

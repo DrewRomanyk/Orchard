@@ -7,6 +7,7 @@ mod artifacts;
 mod beforehand;
 mod begin;
 mod board;
+mod came_back;
 mod checks;
 mod commands;
 mod contained;
@@ -57,8 +58,8 @@ mod words;
 mod workers;
 
 pub use action_rules::{
-    Allowed, ByRule, Draft, NewRule, NotNow, PreparedAction, RuleHere, RulePlace, RuleView,
-    RulesFor, ToActFor,
+    Allowed, AskedByRule, ByRule, Draft, NewRule, NotNow, PreparedAction, RuleHere, RulePlace,
+    RuleView, RulesFor, ToActFor,
 };
 pub use archives::{ArchivedProject, Archiving, Deleted, Deleting, OpenPullRequest, SeenArchiving};
 pub use artifact_actions::{
@@ -77,6 +78,7 @@ pub use artifacts::{
 pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsView, ToStart};
 pub use begin::{Begin, BegunWithLead, In};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
+pub use came_back::{CameBack, LetAct, RestView, RestsAt, Would};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
 pub use contained::Change;
@@ -220,7 +222,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 73; // pauses during a disk wait
+pub const VERSION: i64 = 75; // only accept
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -629,6 +631,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1))",
         ),
         ("artifact_actions", "runs", "TEXT"),
+        ("artifact_actions", "rests", "TEXT"),
         (
             "artifact_actions",
             "settings",
@@ -690,6 +693,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("action_rules", "turn", "INTEGER"),
         ("result_decisions", "turn", "INTEGER"),
+        (
+            "result_decisions",
+            "only_accept",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (only_accept IN (0, 1))",
+        ),
         (
             "proposals",
             "message",

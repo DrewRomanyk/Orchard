@@ -1020,11 +1020,19 @@ const DOES: &[(&str, &str)] = &[
         "POST /api/initiatives/:id/reopen",
         "Drew open_initiative x 1",
     ),
+    (
+        "POST /api/initiatives/:id/let-rules-act",
+        "Drew let_rules_act_for_all x 1",
+    ),
     ("POST /api/tasks/:id/initiative", "Drew move_task x 1"),
     ("POST /api/tasks/:id/waits", "Drew set_plan x 1"),
     ("POST /api/tasks/:id/points", "Drew say_point x 1"),
     ("POST /api/tasks/:id/drop", "Drew drop_task x 1"),
     ("POST /api/tasks/:id/take-up", "Drew take_up x 1"),
+    (
+        "POST /api/tasks/:id/let-rules-act",
+        "Drew let_rules_act x 1",
+    ),
     ("POST /api/tasks/:id/leave-out", "Drew leave_out x 1"),
     ("POST /api/tasks/:id/bring-back", "Drew bring_back x 1"),
     (
