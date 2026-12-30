@@ -673,6 +673,48 @@ async fn large(desk: &Desk, worker: &Worker) -> Result<()> {
 }
 
 #[tokio::test]
+async fn a_new_agent_cannot_borrow_the_failed_resumes_default() -> Result<()> {
+    use orchard_core::same_agent::Why;
+    let mut desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let task = desk.ready("Lost conversation").await?;
+    let who = BOTH.own.unwrap();
+    let now = Now {
+        keeps: true,
+        person: Some(who),
+        had: Some("large"),
+    };
+    let first = desk.starts_as(&task, who).await?;
+    let store = &desk.store;
+    store.decide_agent(&first, now, || false).await?.unwrap();
+    store.name_conversation(&first, "previous").await?;
+    store.read_its_brief(&first).await?;
+    store.brief_arrived(&first).await?;
+    assert!(store.end_run(&first, Ending::Stopped, "", None).await?);
+    assert!(store.confirm_stopped(&first).await?);
+    store.set_aside(&first, None).await?;
+
+    let next = desk.before_default(&task, who).await?;
+    let same = store.decide_agent(&next, now, || false).await?.unwrap();
+    assert_eq!(same.agent, Agent::Same);
+    large(&desk, &next).await?;
+    let fresh = Now { had: None, ..now };
+    let new = store.begin_anew(&next, Why::Stuck, fresh, || false).await?;
+    assert_eq!(new.unwrap().conversation.unwrap().model, None);
+    // The new lookup fails. Only the previous conversation named a default.
+    desk.hits(&next, desk.soon().await?).await?;
+    let before = desk.next(&task).await?;
+    assert_eq!(desk.by_hand("UPDATE after_limits SET asks=NULL").await?, 1);
+    desk.time_goes_by().await?;
+    desk.restart().await?;
+    let after = desk.next(&task).await?;
+    let started = desk.go_on().await?.len();
+    let asks = rule(Rule::SameModel);
+    assert_eq!((before, after, started), (asks.clone(), asks, 0));
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_missing_default_asks_even_if_a_different_model_is_named_later() -> Result<()> {
     let desk = desk().await?;
     done(desk.choose(Some(lighter())).await?);
