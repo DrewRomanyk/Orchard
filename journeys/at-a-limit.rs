@@ -674,6 +674,11 @@ async fn large(desk: &Desk, worker: &Worker) -> Result<()> {
 
 #[tokio::test]
 async fn a_new_agent_cannot_borrow_the_failed_resumes_default() -> Result<()> {
+    after_a_failed_resume(false).await?;
+    after_a_failed_resume(true).await
+}
+
+async fn after_a_failed_resume(confirmed: bool) -> Result<()> {
     use orchard_core::same_agent::Why;
     let mut desk = desk().await?;
     done(desk.choose(Some(lighter())).await?);
@@ -701,8 +706,16 @@ async fn a_new_agent_cannot_borrow_the_failed_resumes_default() -> Result<()> {
     let fresh = Now { had: None, ..now };
     let new = store.begin_anew(&next, Why::Stuck, fresh, || false).await?;
     assert_eq!(new.unwrap().conversation.unwrap().model, None);
-    // The new lookup fails. Only the previous conversation named a default.
+    if confirmed {
+        store.conversation_asks_for(&next, "large").await?;
+    }
     desk.hits(&next, desk.soon().await?).await?;
+    if confirmed {
+        assert_eq!(desk.next(&task).await?, Some(NOW));
+        assert_eq!(desk.go_on().await?.len(), 1);
+        return Ok(());
+    }
+    // The new lookup failed. Only the previous conversation named a default.
     let before = desk.next(&task).await?;
     assert_eq!(desk.by_hand("UPDATE after_limits SET asks=NULL").await?, 1);
     desk.time_goes_by().await?;

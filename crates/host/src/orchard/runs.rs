@@ -29,7 +29,7 @@ use orchard_store::{
     Reason as Because, SetAside, Standing, Worker,
 };
 use tokio::{
-    sync::{mpsc, watch},
+    sync::{mpsc, oneshot, watch},
     time::{Instant, sleep, sleep_until},
 };
 
@@ -1163,8 +1163,12 @@ impl Orchard {
                 }
             )
             && self.live.at_the_end(worker).is_some_and(|end| end.lighter)
+            && let Ok(model) = default.await
+            && talk.agent == Agent::New(NotSame::Stuck)
         {
-            let _ = default.await;
+            // A failed resume and its replacement share run_models. Only the latter's
+            // lookup can name the default of the new conversation.
+            self.note_conversation_model(worker, &model).await;
         }
         Ok(Started::Ended(ended, recorded))
     }
@@ -1379,13 +1383,7 @@ impl Orchard {
                         eprintln!("The name of a conversation was lost: {error}");
                     }
                 }
-                Event::AsksFor(model) => {
-                    // The page shows it, and a gateway could repeat a token here.
-                    let model = self.tokens.hide(&model);
-                    if let Err(error) = self.store.conversation_asks_for(worker, &model).await {
-                        eprintln!("The model of a conversation was lost: {error}");
-                    }
-                }
+                Event::AsksFor(model) => self.note_conversation_model(worker, &model).await,
                 Event::Heard(heard) => self.live.answer_arrives(worker, &heard.tool, &heard.text),
                 Event::Shortened => {
                     self.live.is_shortened(worker);
@@ -1439,20 +1437,31 @@ impl Orchard {
         account: &str,
         kind: Kind,
         (asked, had): (Option<&str>, Option<String>),
-    ) -> Option<tokio::task::JoinHandle<()>> {
+    ) -> Option<oneshot::Receiver<String>> {
         if kind != Kind::Codex || asked.is_some() {
             return None;
         }
         let (worker, account) = (worker.clone(), account.to_owned());
-        Some(self.spawn(|orchard| async move {
+        let (send, found_model) = oneshot::channel();
+        self.spawn(|orchard| async move {
             fault::point("looking up the default");
             let tools = orchard.clone();
             let found = blocking(move || had.or_else(|| tools.tools.default_model(&account)));
             let found = found.await;
             if let Ok(Some(model)) = found {
-                orchard.keep_model(&worker, model, false).await;
+                orchard.keep_model(&worker, model.clone(), false).await;
+                let _ = send.send(model);
             }
-        }))
+        });
+        Some(found_model)
+    }
+
+    async fn note_conversation_model(&self, worker: &Worker, model: &str) {
+        // The page shows it, and a gateway could repeat a token here.
+        let model = self.tokens.hide(model);
+        if let Err(error) = self.store.conversation_asks_for(worker, &model).await {
+            eprintln!("The model of a conversation was lost: {error}");
+        }
     }
 
     /// Losing it must not change anything else.

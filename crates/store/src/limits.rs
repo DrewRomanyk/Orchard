@@ -582,7 +582,9 @@ macro_rules! same_model {
                 AND m.generation=r.generation AND m.model=c.model)
             OR EXISTS (SELECT 1 FROM accounts k WHERE k.space=r.space AND k.id=r.account AND k.kind='codex')
                 AND NOT EXISTS (SELECT 1 FROM run_models m WHERE m.space=r.space AND m.phase=r.phase
-                    AND m.generation=r.generation AND m.answered=0 AND m.model<>'')))"
+                    AND m.generation=r.generation AND m.answered=0 AND m.model<>''
+                    AND (r.new_agent IS NOT 'stuck' OR m.model=(SELECT t.model FROM conversations t
+                        WHERE t.space=r.space AND t.phase=r.phase AND t.began=r.generation)))))"
     };
 }
 
