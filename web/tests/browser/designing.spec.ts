@@ -292,3 +292,28 @@ for (const typesOn of [true, false]) test(`a lost yes that is recognized late le
   await expect(page.getByRole("heading", { name: "Editing r3" })).toBeVisible();
   await expect(box).toHaveValue(kept);
 });
+
+test("what the owner types before the answer comes goes on from the brief that it saved", async ({ page, orchard }) => {
+  const task = designed(orchard, [BRIEF], [], { draft: { status: "working", run: { ...run, endedAt: undefined, ending: undefined }, result: undefined } as unknown as Partial<Phase> });
+  await orchard.open("tasks/t-guide?show=brief");
+  await part(page, "Brief").getByRole("button", { name: "Edit the brief" }).click();
+  const box = page.getByRole("textbox", { name: "Brief" });
+  await box.fill(FILM);
+  let answers = () => {};
+  const late = new Promise<void>((resolve) => { answers = resolve; });
+  // The answer is the first that the page hears of it.
+  await page.route("**/api/tasks/t-guide/accept-brief", async (route) => {
+    await late;
+    orchard.mock.world.texts.get(task.id)!.set(2, FILM);
+    task.design.revisions.push({ number: 2, author: "Drew", at: AT });
+    task.design.latest = task.designing!.brief = { number: 2, text: FILM };
+    task.designing!.accepted = yes(2, 2);
+    await route.fulfill({ response: await route.fetch({ url: new URL("/api/tasks/t-guide", route.request().url()).href, method: "GET" }) });
+  });
+  await dock(page).getByRole("button", { name: AGAIN }).click();
+  await box.fill(`${FILM}And a song.\n`);
+  answers();
+  await expect(page.getByRole("heading", { name: "Editing r2" })).toBeVisible();
+  await expect(box).toHaveValue(`${FILM}And a song.\n`);
+  await expect(part(page, "Brief")).not.toContainText("was saved while you were editing.");
+});
