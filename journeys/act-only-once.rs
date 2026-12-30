@@ -1935,6 +1935,22 @@ async fn news_in_an_archived_project_is_named() -> Result<()> {
     Ok(())
 }
 
+/// Nothing can happen in the archive, so no page says that it goes on from there, although the owner let it.
+#[tokio::test]
+async fn news_in_an_archived_project_goes_on_only_once_that_is_back() -> Result<()> {
+    let post = Post::open().await?;
+    let (desk, store) = (&post.desk, &post.desk.store);
+    let rests = NewsRests::begin(&post, true).await?;
+    assert_eq!(rests.setting_ends(desk, true).await?.len(), 1);
+    desk.goes_to_the_archive().await?;
+    let then = store.continues_when_it_goes_on("home", &desk.project);
+    assert_eq!(then.await?, []);
+    desk.comes_back().await?;
+    let then = store.continues_when_it_goes_on("home", &desk.project);
+    assert_eq!(then.await?.len(), 1);
+    Ok(())
+}
+
 /// What the task itself wrote outside is no news for its next agent, also once the task was put aside.
 #[tokio::test]
 async fn a_task_that_is_taken_up_again_does_not_hear_its_own_words() -> Result<()> {

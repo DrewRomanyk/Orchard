@@ -579,7 +579,11 @@ async fn a_newer_word_that_starts_need_a_person_ends_an_interrupt() -> Result<()
         let scene = Scene::begin(kind).await?;
         let store = &scene.desk.store;
         scene.interrupts().await?;
-        let here = NeedsAt::Project(&scene.desk.project);
+        // Only the one of the whole space can reach a thread, which is in no project.
+        let here = match kind {
+            Kind::Thread => NeedsAt::Space,
+            _ => NeedsAt::Project(&scene.desk.project),
+        };
         let number = done(
             store
                 .always_needs_person(tap(), here, Action::Start)
