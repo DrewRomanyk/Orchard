@@ -1335,3 +1335,195 @@ async fn a_crash_while_deleting_leaves_all_or_nothing() -> Result<()> {
     }
     Ok(())
 }
+
+async fn delete_archived(desk: &Desk) -> Result<()> {
+    let shown = desk.store.archived_projects("home").await?.remove(0);
+    done(
+        desk.store
+            .delete_project(
+                tap(),
+                &shown.id,
+                shown.pause,
+                &shown.name,
+                shown.only_here,
+                &[],
+            )
+            .await?,
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleting_a_project_does_not_clear_a_limit_in_another() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let other = desk.elsewhere().await?;
+    let task = desk.ready("At the limit").await?;
+    let worker = done(desk.start(&task, 0).await?).worker;
+    let until = sqlx::query_scalar("SELECT unixepoch()+3600")
+        .fetch_one(&desk.raw)
+        .await?;
+    assert!(
+        desk.store
+            .end_run(&worker, Ending::Failed, "Private detail", Some(until))
+            .await?
+    );
+    assert!(desk.store.confirm_stopped(&worker).await?);
+    desk.in_project(&other, async |there| {
+        let task = there.ready("Waiting").await?;
+        done(there.by_itself(&task, &[0]).await?);
+        Ok::<_, sqlx::Error>(())
+    })
+    .await?;
+    desk.archive().await?;
+    let before = desk.store.to_start("home").await?.remove(0);
+    assert!(before.limited);
+    delete_archived(&desk).await?;
+    assert!(desk.store.to_start("home").await?.remove(0).limited);
+    desk.restart().await?;
+    let start = desk
+        .store
+        .start_approved(
+            "home",
+            &before.phase,
+            "base",
+            order(),
+            before.signed_in.as_deref(),
+        )
+        .await?;
+    assert_eq!(start, Err(Refusal::Handoff(Blocked::Denied)));
+    assert!(desk.store.to_start("home").await?.remove(0).limited);
+    let limit = desk.store.accounts("home").await?.remove(0).limit.unwrap();
+    assert_eq!((limit.until_at, limit.guessed), (until, false));
+    assert!(!limit.said.contains("Private detail"));
+    sqlx::query("UPDATE kept_limits SET limited_until=unixepoch()-1")
+        .execute(&desk.raw)
+        .await?;
+    assert_eq!(desk.start_approved().await?.len(), 1);
+    assert!(desk.start_approved().await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleting_the_retry_does_not_revive_a_guessed_limit() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let other = desk.elsewhere().await?;
+    desk.in_project(&other, async |there| {
+        let task = there.ready("At the limit").await?;
+        let worker = done(there.start(&task, 0).await?).worker;
+        assert!(
+            there
+                .store
+                .end_run(
+                    &worker,
+                    Ending::Failed,
+                    "Limit",
+                    Some(orchard_store::NO_RESET)
+                )
+                .await?
+        );
+        assert!(there.store.confirm_stopped(&worker).await?);
+        Ok::<_, sqlx::Error>(())
+    })
+    .await?;
+    sqlx::query("UPDATE runs SET ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute')")
+        .execute(&desk.raw)
+        .await?;
+    assert!(
+        desk.store
+            .accounts("home")
+            .await?
+            .remove(0)
+            .limit
+            .unwrap()
+            .guessed
+    );
+    let retry = desk.ready("Try again").await?;
+    desk.accept(&retry, 0).await?;
+    assert!(desk.store.accounts("home").await?.remove(0).limit.is_none());
+    desk.archive().await?;
+    delete_archived(&desk).await?;
+    desk.restart().await?;
+    assert!(desk.store.accounts("home").await?.remove(0).limit.is_none());
+    sqlx::query("UPDATE kept_recoveries SET expires=unixepoch()-1")
+        .execute(&desk.raw)
+        .await?;
+    sqlx::query("UPDATE runs SET ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-2 hours')")
+        .execute(&desk.raw)
+        .await?;
+    desk.restart().await?;
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM kept_recoveries")
+        .fetch_one(&desk.raw)
+        .await?;
+    assert_eq!(count, 0);
+    assert!(desk.store.accounts("home").await?.remove(0).limit.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deleted_projects_default_model_still_waits_the_extra_minute() -> Result<()> {
+    use orchard_core::limit::Step;
+    use orchard_store::{KnownAs, Named, NewLimitChoice, StartsShown};
+    let mut desk = Desk::open().await?;
+    let other = desk.elsewhere().await?;
+    let who = tap().owner;
+    done(desk.store.set_balanced(tap(), "codex", true, false).await?);
+    let asks = Asks {
+        model: Some("small".into()),
+        effort: None,
+    };
+    let choice = NewLimitChoice {
+        step: Step::Lighter,
+        onto: "codex",
+        asks: &asks,
+        person: Some(who),
+        onto_person: Some(who),
+        known: KnownAs {
+            own: Some(who),
+            onto: Some(who),
+        },
+    };
+    done(
+        desk.store
+            .choose_at_limit(tap(), "codex", StartsShown::default(), Some(choice))
+            .await?,
+    );
+    let until: i64 = sqlx::query_scalar("SELECT unixepoch()+3600")
+        .fetch_one(&desk.raw)
+        .await?;
+    let hit = async |desk: &Desk, model: &str| {
+        let task = desk.ready("At the limit").await?;
+        let worker = done(desk.start(&task, 0).await?).worker;
+        desk.store.runs_for(&worker, who).await?;
+        let named = Named {
+            model: model.into(),
+            answered: false,
+        };
+        assert!(desk.store.name_model(&worker, &named).await?);
+        assert!(
+            desk.store
+                .end_run(&worker, Ending::Failed, "Usage limit", Some(until))
+                .await?
+        );
+        assert!(desk.store.confirm_stopped(&worker).await?);
+        Ok::<_, sqlx::Error>(())
+    };
+    desk.in_project(&other, async |there| hit(there, "large").await)
+        .await?;
+    assert_eq!(desk.store.to_go_on("home").await?.len(), 1);
+    hit(&desk, "small").await?;
+    desk.archive().await?;
+    delete_archived(&desk).await?;
+    desk.restart().await?;
+    assert!(desk.store.to_go_on("home").await?.is_empty());
+    let moments = desk.store.moments_after_limits("home", until).await?;
+    assert_eq!(moments[0].0, until + 60);
+    sqlx::query("UPDATE kept_limits SET limited_until=unixepoch()-1")
+        .execute(&desk.raw)
+        .await?;
+    assert!(desk.store.to_go_on("home").await?.is_empty());
+    sqlx::query("UPDATE kept_limits SET limited_until=unixepoch()-61")
+        .execute(&desk.raw)
+        .await?;
+    assert_eq!(desk.store.to_go_on("home").await?.len(), 1);
+    Ok(())
+}

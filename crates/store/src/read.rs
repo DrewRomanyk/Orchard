@@ -761,15 +761,11 @@ pub(crate) async fn limits(
 ) -> Result<HashMap<String, AtLimit>> {
     let rows: Vec<(String, String, String, i64, bool)> = sqlx::query_as(
         "WITH named AS (SELECT *, limited_until<=?2 OR datetime(limited_until,'unixepoch') IS NULL
-            AS guessed FROM runs WHERE space=?1 AND limited_until IS NOT NULL),
+            AS guessed FROM limit_hits WHERE space=?1),
         hits AS (SELECT account, detail, ended_at, guessed,
             iif(guessed, unixepoch(ended_at)+3600, limited_until) AS until FROM named h
-            WHERE NOT EXISTS (SELECT 1 FROM runs n WHERE n.space=?1 AND n.account=h.account
-                AND n.started_at>h.ended_at AND n.ending IN ('asked','finished')
-                -- A lighter model that works says nothing about the one that reached the limit.
-                AND NOT EXISTS (SELECT 1 FROM after_limits a JOIN limit_choices c ON c.number=a.choice
-                    WHERE a.space=n.space AND a.phase=n.phase AND a.next=n.generation
-                    AND c.step='lighter')))
+            WHERE NOT EXISTS (SELECT 1 FROM limit_recoveries n WHERE n.space=?1 AND n.account=h.account
+                AND n.started_at>h.ended_at AND NOT n.lighter))
         SELECT account, detail, strftime('%Y-%m-%dT%H:%M:%SZ',until,'unixepoch'), until, guessed
         FROM hits h WHERE unixepoch()-?3<until
         -- A guess says nothing if a tool named the time of a limit that held at that moment. Otherwise it

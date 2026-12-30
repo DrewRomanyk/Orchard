@@ -3011,3 +3011,50 @@ SELECT t.space, t.id, CASE
             AND r.decision = 'accepted' AND r.superseded = 0)) THEN 'design_approved'
     ELSE 'accepted' END
 FROM tasks t WHERE NOT EXISTS (SELECT 1 FROM plans p WHERE p.space = t.space AND p.task = t.id);
+
+-- A project can be deleted while its account still has a limit. Nothing here identifies the
+-- project, phase or run, or repeats what its tool said about the limit.
+CREATE TABLE IF NOT EXISTS kept_limits (
+    space TEXT NOT NULL,
+    account TEXT NOT NULL,
+    signed_in TEXT,
+    asked_model TEXT,
+    models TEXT,
+    ended_at TEXT NOT NULL,
+    limited_until INTEGER NOT NULL,
+    expires INTEGER NOT NULL,
+    FOREIGN KEY (space, account) REFERENCES accounts (space, id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS kept_recoveries (
+    space TEXT NOT NULL,
+    account TEXT NOT NULL,
+    signed_in TEXT,
+    asked_model TEXT,
+    lighter INTEGER NOT NULL,
+    started_at TEXT NOT NULL,
+    expires INTEGER NOT NULL,
+    FOREIGN KEY (space, account) REFERENCES accounts (space, id)
+) STRICT;
+
+-- A named reset can still suppress an hour's guess made just before it. Both count for one
+-- more minute when deciding whether work can go on after a limit.
+CREATE VIEW IF NOT EXISTS limit_hits AS
+SELECT space, account, signed_in, asked_model, phase, ended_at, limited_until, detail,
+    CASE WHEN asked_model IS NULL THEN (SELECT json_group_array(DISTINCT m.model) FROM run_models m
+        WHERE m.space=r.space AND m.phase=r.phase AND m.generation=r.generation) END AS models,
+    iif(limited_until>0 AND datetime(limited_until,'unixepoch') IS NOT NULL,
+        limited_until, unixepoch(ended_at))+3660 AS expires
+FROM runs r WHERE limited_until IS NOT NULL
+UNION ALL
+SELECT space, account, signed_in, asked_model, NULL, ended_at, limited_until,
+    'The account reached its usage limit.', models, expires FROM kept_limits;
+
+CREATE VIEW IF NOT EXISTS limit_recoveries AS
+SELECT space, account, signed_in, asked_model, phase, started_at,
+    EXISTS (SELECT 1 FROM after_limits a JOIN limit_choices c ON c.number=a.choice
+        WHERE a.space=n.space AND a.phase=n.phase AND a.next=n.generation
+        AND c.step='lighter') AS lighter
+FROM runs n WHERE ending IN ('asked','finished')
+UNION ALL
+SELECT space, account, signed_in, asked_model, NULL, started_at, lighter FROM kept_recoveries;

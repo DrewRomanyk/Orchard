@@ -477,6 +477,7 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
     .bind(project)
     .fetch_one(&mut *tx)
     .await?;
+    crate::limits::keep_limits(tx, space, &ids).await?;
     let lists: String = sqlx::query_scalar(
         "SELECT json_group_array(CAST(number AS TEXT)) FROM proposals WHERE space=? AND project=?",
     )

@@ -323,7 +323,7 @@ impl Store {
             "WITH hits AS (SELECT account, iif(limited_until>0
                     AND datetime(limited_until,'unixepoch') IS NOT NULL,
                     limited_until, unixepoch(ended_at)+3600) AS at
-                FROM runs WHERE space=?1 AND limited_until IS NOT NULL)
+                FROM limit_hits WHERE space=?1)
             SELECT DISTINCT h.at, p.task FROM hits h
             JOIN runs r ON r.space=?1 AND r.account=h.account AND r.limited_until IS NOT NULL
             JOIN phases p ON p.space=r.space AND p.id=r.phase
@@ -674,6 +674,45 @@ async fn fruitless(tx: &mut SqliteConnection, worker: &Worker) -> Result<usize> 
     Ok(runs.iter().take_while(in_vain).count())
 }
 
+/// A recovery matters only while it can clear an earlier limit. Keep the latest such success
+/// for each model and sign-in, including when the project with the earlier limit went first.
+pub(crate) async fn keep_limits(tx: &mut SqliteConnection, space: &str, ids: &str) -> Result<()> {
+    forget_expired(tx).await?;
+    sqlx::query(
+        "INSERT INTO kept_recoveries(space,account,signed_in,asked_model,lighter,started_at,expires)
+        SELECT n.space,n.account,n.signed_in,n.asked_model,n.lighter,max(n.started_at),max(h.expires)
+        FROM limit_recoveries n JOIN limit_hits h USING(space,account)
+        WHERE n.space=?1 AND n.phase IN (SELECT value FROM json_each(?2))
+            AND h.ended_at<n.started_at AND h.expires>unixepoch()
+        GROUP BY n.space,n.account,n.signed_in,n.asked_model,n.lighter",
+    )
+    .bind(space)
+    .bind(ids)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO kept_limits(space,account,signed_in,asked_model,models,ended_at,limited_until,expires)
+        SELECT space,account,signed_in,asked_model,models,ended_at,limited_until,expires
+        FROM limit_hits WHERE space=?1 AND phase IN (SELECT value FROM json_each(?2))
+            AND expires>unixepoch()",
+    )
+    .bind(space)
+    .bind(ids)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn forget_expired(tx: &mut SqliteConnection) -> Result<()> {
+    sqlx::query("DELETE FROM kept_limits WHERE expires<=unixepoch()")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM kept_recoveries WHERE expires<=unixepoch()")
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
 /// Until when runs with this model of the account ended at a limit, or 0. The account itself is at its
 /// limit then anyway. One counts for `more` seconds after its end.
 async fn busy_model(
@@ -687,10 +726,9 @@ async fn busy_model(
         "SELECT iif(limited_until>0 AND datetime(limited_until,'unixepoch') IS NOT NULL,
             limited_until, unixepoch(ended_at)+3600) AS until,
             limited_until<=0 OR datetime(limited_until,'unixepoch') IS NULL AS guessed
-        FROM runs r WHERE space=?1 AND account=?2 AND limited_until IS NOT NULL
+        FROM limit_hits WHERE space=?1 AND account=?2
         -- What the tool took by itself can be the same model.
-        AND (asked_model IS ?3 OR asked_model IS NULL AND EXISTS (SELECT 1 FROM run_models m
-            WHERE m.space=r.space AND m.phase=r.phase AND m.generation=r.generation AND m.model=?3))
+        AND (asked_model IS ?3 OR asked_model IS NULL AND ?3 IN (SELECT value FROM json_each(models)))
         ORDER BY until DESC, guessed LIMIT 1",
     )
     .bind(space)
