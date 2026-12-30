@@ -166,7 +166,7 @@ test("only main's own workflow says it, begun by hand, and what runs a commit ca
   assert.match(head, /^on:\n {2}workflow_dispatch:\n {4}inputs:\n {6}commit:\n/m);
   assert.doesNotMatch(flow, /pull_request|push:|schedule|secrets\.|write-all/);
   assert.match(head, /^permissions:\n {2}contents: read\n(?=\S)/m);
-  assert.match(head, /^  workflow_call:\n    inputs:\n      round:/m);
+  assert.match(head, /^  workflow_call:\n    inputs:\n      division:\n        type: string\n      round:/m);
   assert.match(head, /^  BASE: \$\{\{ github.event.merge_group.base_sha \|\| github.sha \}\}$/m);
   assert.match(head, /^  COMMIT: \$\{\{ github.event.merge_group.head_sha \|\| inputs.commit \}\}$/m);
   assert.match(head, /^cache-mode: none$/m);

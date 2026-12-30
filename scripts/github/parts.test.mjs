@@ -9,7 +9,7 @@ import { join as path, matchesGlob } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PARTS, isDivided, kindOf, readPart, secondsOfStep, share } from "../divide.mjs";
-import { EACH, GROUP, GROUPS, LINUX, MACS, PLACES, SINGLES, WHOLES } from "../places.mjs";
+import { EACH, GROUP, GROUPS, LINUX, MACS, PLACES, SINGLES, WHOLES as TRIES } from "../places.mjs";
 import { TRUNK } from "../trunk.mjs";
 import { AT_GITHUB, coveredBy, hasRepeated, WHOLES } from "../what-ran.mjs";
 import { forCheck, gaps, PAGE, partsOf, queueResult, result } from "./parts.mjs";
@@ -24,10 +24,10 @@ const said = { rust: many => `test result: ok. ${many} passed; 0 failed; 1 ignor
 
 /** What each part says if all is well. */
 function good(its = plan) {
-  const { build, behind, alone } = partsOf(its);
+  const { build, behind, alone } = partsOf(its), everyStep = its.steps.map(one => one.name);
   return [...build, ...behind, ...alone].map((text) => {
-    const part = readPart(text), names = NAMES.filter(name => kindOf(name) === part.kind && (part.at === 1 || isDivided(name)));
-    return { commit: SHA, since: OLD, part: text, what: "the quick check", everyStep: NAMES, guarded: its.guarded, leftOut: ["Contracts"], isStopped: false, late: [], repeated: { all: ["a", "b"], missed: [] },
+    const part = readPart(text), names = everyStep.filter(name => kindOf(name) === part.kind && (part.at === 1 || isDivided(name)));
+    return { commit: SHA, since: OLD, part: text, what: "the quick check", everyStep, guarded: its.guarded, leftOut: ["Contracts"], isStopped: false, late: [], repeated: { all: ["a", "b"], missed: [] },
       steps: names.map((name) => {
         const all = isDivided(name) ? TESTS : undefined, ran = all && share(all, part, { keyOf: one => one, secondsOf: () => 1 }).flatMap(key => Array(Number(/, (\d+) times$/.exec(name)?.[1] ?? 1)).fill(key));
         return { name, is: "pass", took: "   1.0 s", command: "x", said: all ? said.rust(ran.length) : said.other, isRepeat: name === AGAIN, ...(all && { share: { all, ran, late: [], untried: [] } }) };
@@ -855,7 +855,7 @@ test("a group divides the whole check within its reservation, including when it 
   const { build, behind, alone } = partsOf(its);
   assert.deepEqual(build, ["build"]);
   assert.equal(behind.length + alone.length, LINUX);
-  assert(LINUX * GROUPS + MACS + SINGLES + WHOLES * EACH <= PLACES);
+  assert(LINUX * GROUPS + MACS + SINGLES + TRIES * EACH <= PLACES);
   assert(behind.length <= 20 && alone.length <= 20);
   for (const [kind, count] of Object.entries(GROUP)) assert.equal([...behind, ...alone].filter(one => readPart(one).kind === kind).length, count);
   assert.throws(() => partsOf({ ...its, division: "unknown" }), /Unknown division/);
