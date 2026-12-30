@@ -262,6 +262,7 @@ mod tests {
         }
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "Links, and what a file takes on its disk")]
     #[test]
     fn a_size_follows_no_link() {
         let dir = tempfile::tempdir().unwrap();
