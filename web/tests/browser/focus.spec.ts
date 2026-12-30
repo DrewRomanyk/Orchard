@@ -1,5 +1,5 @@
 // Guards nothing
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { connected, drafted } from "../../mock/story.ts";
 import { audit, dock, doing, expect, more, pick, sidebar, styled, test, turning, type Orchard } from "./orchard.ts";
 
@@ -774,7 +774,8 @@ test("who went to another page before the panel closed gets nothing of the drop 
   await expect(title(page)).toBeFocused();
 });
 
-test("a panel closes after a drop also if the browser has forgotten the step before it", async ({ page, orchard }) => {
+/** Goes to and fro between two tabs until the browser has forgotten the steps before them. The drop is the second one, and is open. */
+async function pastWhatIsKept(page: Page, orchard: Orchard): Promise<Locator> {
   await orchard.open("tasks/t-aside");
   await more(page, "Add an artifact…");
   // On a phone the menu is on the page. Back leaves the tab open.
@@ -784,7 +785,27 @@ test("a panel closes after a drop also if the browser has forgotten the step bef
   await expect(tabs).toHaveCount(2);
   // Each is a step, and Chrome keeps 50.
   for (let i = 0; i < 52; i++) await tabs.nth(i % 2).evaluate((tab: HTMLElement) => tab.click());
+  return tabs;
+}
+
+test("a panel closes after a drop also if the browser has forgotten the step before it", async ({ page, orchard }) => {
+  await pastWhatIsKept(page, orchard);
   await doing(page).getByRole("button", { name: "Drop this task" }).click();
+  await expect(page).not.toHaveURL(/panel=/);
+  await expect(dropped(page)).toBeFocused();
+});
+
+test("Back ends at the page if all that the browser still knows are steps to closed tabs, and a drop after that works as ever", async ({ page, orchard }) => {
+  const tabs = await pastWhatIsKept(page, orchard);
+  await tabs.nth(0).press("Delete");
+  await expect(tabs).toHaveCount(1);
+  await tabs.press("Delete");
+  await expect(tabs).toHaveCount(0);
+  await page.goBack();
+  // Not only until the next of them.
+  await expect.poll(() => page.evaluate(() => (history.state as { at: number }).at)).toBeLessThan(10);
+  await expect(page).not.toHaveURL(/panel=/);
+  await (await more(page, "Drop this task…")).getByRole("button", { name: "Drop this task" }).click();
   await expect(page).not.toHaveURL(/panel=/);
   await expect(dropped(page)).toBeFocused();
 });

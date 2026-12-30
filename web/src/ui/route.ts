@@ -207,7 +207,7 @@ export function openAddress(later: (code: string) => void): string | undefined {
     if (!old) history.replaceState(entry, "");
     if (old && becomes === undefined && wasClosed(parse(location.hash), leaving)) {
       // The step before one that `opened` a tab is on the same page. One that a link led to stays a step, without the panel.
-      if (entry.opened && (way < 0 && isKept() || Number.isFinite(last) && entry.at < last)) {
+      if (entry.opened && (way < 0 ? isKept() : Number.isFinite(last) && entry.at < last)) {
         passing = true;
         history.go(way);
         return;
