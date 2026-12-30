@@ -485,6 +485,7 @@ async fn new_words_and_the_yes_to_them_are_one_step() -> Result<()> {
     };
     // Whatever is not as it was on screen, nothing of the tap happens.
     let moved = by_itself(&design, "another branch");
+    let nobody = ["p-9".into()];
     let old = [
         AcceptBrief {
             revision: 1,
@@ -501,7 +502,7 @@ async fn new_words_and_the_yes_to_them_are_one_step() -> Result<()> {
             ..shown
         },
         AcceptBrief {
-            undoes: &["p-9".into()],
+            undoes: &nobody,
             ..shown
         },
         AcceptBrief {
