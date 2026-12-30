@@ -526,7 +526,7 @@ test("a change that was undone again still has to be read", async ({ page, orcha
   const account = orchard.mock.world.accounts[0]!;
   const before = account.pays;
   const start = page.getByRole("region", { name: "Start Build" });
-  await start.getByText("Details", { exact: true }).click();
+  await start.getByText("What it gets", { exact: true }).click();
   for (const pays of ["Your own card.", before]) {
     account.pays = pays;
     orchard.mock.changed();

@@ -524,7 +524,7 @@ test("whoever does not see the page hears what goes out, and the button says it 
   await expect(page.locator("#folder-says")).toHaveText("The folder stands on no branch. Check one out there first.");
   await page.goto(`${orchard.url}#/threads/h1`);
   await field(page).fill("And now?");
-  await expect(send(page)).toHaveAccessibleDescription(/^ChatGPT plan Reads \/Users\/drew\/orchard ?\. Everything in that commit goes to the company behind Codex\.$/);
+  await expect(send(page)).toHaveAccessibleDescription(/^Reads \/Users\/drew\/orchard ?\. Everything in that commit goes to the company behind Codex\.$/);
 });
 
 test("after a lost answer the page says which commit goes out again, and what is newer beside it", async ({ page, orchard }) => {
