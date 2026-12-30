@@ -1150,7 +1150,11 @@ test("the parts of all of trunk run together exactly what one computer runs, and
     }
 
     // Of a page and of Rust. Both pass each time after that.
-    const pages = partOf("pages:1/2", [" --grep ", 0, pageReport(Array(5).fill([MAY, "a", "expected"]))], ["test:browser", 1, pageReport([...names.map(name => [`web/tests/browser/${name}.spec.ts`, "good", "expected"]), [MAY, "a", "unexpected"]])]);
+    const ranOf = part => part.steps.find(step => step.name === "Browser: test:browser").share.ran, before = told.find(one => one.part === "pages:1/2");
+    // Playwright names only files of this part. One whose tests stay together can be in the other one.
+    const itsFiles = [...new Set(ranOf(before).map(one => /^\[\w+\] (\S+) /.exec(one)[1]))];
+    assert(itsFiles.includes(MAY) && itsFiles.length < names.length);
+    const pages = partOf("pages:1/2", [" --grep ", 0, pageReport(Array(5).fill([MAY, "a", "expected"]))], ["test:browser", 1, pageReport([...itsFiles.map(file => [file, "good", "expected"]), [MAY, "a", "unexpected"]])]);
     const ofRust = partOf("rust:1/2", [" --limit ", 0, rustReport([[HELD, [], 6]])], rust(1, ["it_breaks"]));
     for (const [its, name] of [[pages, "group › a"], [ofRust, "it_breaks"]]) {
       assert.equal(its.status, 1, its.said);
@@ -1158,8 +1162,7 @@ test("the parts of all of trunk run together exactly what one computer runs, and
     }
     assert.match(ofRust.began.find(line => line.includes(" --limit ")), / --times 6 .* --built \S+\/target\/check\/built\.json /, "nobody builds there");
     // The stand-in for Playwright reports only some of the tests, and a real one all of its share.
-    const ranOf = part => part.steps.find(step => step.name === "Browser: test:browser").share.ran;
-    ranOf(pages.told).push(...ranOf(told.find(one => one.part === pages.told.part)));
+    ranOf(pages.told).push(...ranOf(before));
     const red = part => told.map(one => one.part === part.told.part ? part.told : one);
     assert.match(result({ plan, told: red(pages), commit: head(), seconds: 1, what: "the whole" }).title, /^Red by chance only: 1 test passed in all tries$/);
   } finally {
