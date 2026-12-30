@@ -1,0 +1,142 @@
+# Plays the Mac's part of one commit on GitHub's own Macs, so that nobody needs the owner's. `node scripts/merge.mjs mac <number> --at-github`
+# starts it. ITS RESULT COUNTS FOR A MERGE: the last job writes the status `Mac` to exactly this commit, and merge.mjs asks GitHub whether
+# such a status really comes from this file as it stands in main. docs/decisions/005-join.md says why it is made like this.
+name: The Mac's part
+# merge.mjs reads this name, so that a run of one commit says nothing about another.
+run-name: The Mac's part of ${{ inputs.commit }}
+# GitHub lets only somebody start this who may write to the repository.
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: The whole ID of a commit that is at GitHub
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      round:
+        required: true
+        type: string
+    outputs:
+      state:
+        value: ${{ jobs.result.outputs.state }}
+      commit:
+        value: ${{ jobs.result.outputs.commit }}
+permissions:
+  contents: read
+# This runs for main, so without this line the code of a branch could write what a later run of main reads.
+cache-mode: none
+concurrency:
+  group: mac-${{ github.event.merge_group.head_sha || inputs.commit }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+env:
+  COMMIT: ${{ github.event.merge_group.head_sha || inputs.commit }}
+  BASE: ${{ github.event.merge_group.base_sha || github.sha }}
+  # As in github.yml, so that Cargo builds less.
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+jobs:
+  play:
+    # The scripts that choose, join and judge are always those of main, whatever the commit has.
+    if: (github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/main')
+    name: ${{ matrix.share }}
+    runs-on: macos-26
+    timeout-minutes: 40
+    strategy:
+      # One that failed hides no other.
+      fail-fast: false
+      matrix:
+        # As SHARES in scripts/github/mac.mjs.
+        share: ["rust:1/3", "rust:2/3", "rust:3/3", others]
+    steps:
+      - name: Fetch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo "This is no whole ID of a commit."; exit 1; }
+          git init --quiet
+          git config remote.origin.url "https://github.com/$GITHUB_REPOSITORY.git"
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main "$COMMIT" "$BASE"
+          git worktree add --quiet --detach "$RUNNER_TEMP/own" "$BASE"
+          git checkout --quiet --force --detach "$COMMIT"
+      - name: Tools
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: exec "$RUNNER_TEMP/own/scripts/github/ready.sh" room
+      - name: Packages of the page
+        run: exec mise exec -- pnpm --dir web install --frozen-lockfile
+      - name: Safari's engine
+        if: matrix.share == 'others'
+        run: exec mise exec -- pnpm --dir web exec playwright install webkit
+      - name: Play
+        # Shorter than the job, so that what it says by then is still kept.
+        timeout-minutes: 30
+        env:
+          SHARE: ${{ matrix.share }}
+        run: exec mise exec -- node "$RUNNER_TEMP/own/scripts/github/mac.mjs" play "$SHARE"
+      - name: Keep what it says
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # With the number of the attempt, because one that is started again keeps the results of the earlier one. Two reds could make a green.
+          name: mac-${{ inputs.round }}-${{ github.run_attempt }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/told
+          retention-days: 3
+  result:
+    # The only job that may write, and nothing of the commit runs in it. It also runs after one that failed, was cut or never began.
+    needs: play
+    outputs:
+      state: ${{ steps.join.outputs.state }}
+      commit: ${{ steps.join.outputs.commit }}
+    if: always() && (github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/main')
+    name: Result
+    runs-on: ubuntu-24.04
+    # GitHub may refuse the status for a while, and mac.mjs tries it again.
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - name: Fetch the scripts of main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo "This is no whole ID of a commit."; exit 1; }
+          git init --quiet
+          git config remote.origin.url "https://github.com/$GITHUB_REPOSITORY.git"
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags --depth 1 origin "$BASE"
+          git checkout --quiet --force --detach "$BASE"
+      - name: Node
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: exec scripts/github/ready.sh web
+      - name: What the Macs say
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mac-${{ inputs.round }}-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/told
+          merge-multiple: true
+      - name: Read what the first attempt reported
+        if: github.event_name == 'merge_group' && inputs.round == 'second'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mac-first-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/previous
+          merge-multiple: true
+      - name: Join
+        id: join
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: exec mise exec -- node scripts/github/mac.mjs say
+      # Else the status says for good that it runs. What was joined counts, or a red one would look like one that may run again.
+      - name: Say it if the step before could not
+        if: (failure() || cancelled()) && steps.join.outputs.said != 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || exit 1
+          [ ! -s "$RUNNER_TEMP/verdict.json" ] || exec gh api "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" --silent --method POST --input "$RUNNER_TEMP/verdict.json"
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" --silent -f context=Mac -f state=error -f description="No result: the last job failed, on GitHub's Macs" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

@@ -39,8 +39,17 @@ function gitHub(path) {
     now.issues.push({ number, title: fields.title, body: fields.body, state: "open", html_url: `https://example.test/issues/${number}` });
     answer(now.issues.at(-1));
   } else if (what.includes("/check-runs?")) answer({ check_runs: now.checks.filter(one => one.sha === sha).slice(what.includes("&filter=all") ? 0 : -1) });
-  else if (group === "api" && what.includes("/statuses/")) now.statuses.unshift({ sha, created_at: new Date().toISOString(), ...fields });
+  else if (group === "api" && what.includes("/statuses/")) now.statuses.unshift({ sha, created_at: new Date().toISOString(), creator: { login: "somebody", type: "User" }, ...fields });
+  else if (what.endsWith("/workflows/mac.yml/dispatches")) {
+    const id = 100 + now.runs.length, title = `The Mac's part of ${fields["inputs[commit]"]}`;
+    if (!args.includes("POST") || fields.ref !== "trunk") process.exit(1);
+    now.runs.push({ id, status: "queued", conclusion: null, path: ".github/workflows/mac.yml", event: "workflow_dispatch", head_branch: "trunk", display_title: title, html_url: `https://example.test/actions/runs/${id}` });
+    answer({ workflow_run_id: id, html_url: `https://example.test/actions/runs/${id}` });
+  } else if (what.includes("/workflows/mac.yml/runs?")) answer({ workflow_runs: now.runs });
   else if (group === "api" && now.isSilent?.some(one => what.includes(one))) process.exit(1);
+  else if (what === "graphql" && fields.query.includes("mergeQueue(")) answer({ data: { repository: { mergeQueue: now.queue && { entries: { nodes: now.queue, pageInfo: {} } } } } });
+  else if (what.endsWith("/rules/branches/trunk")) answer(now.rules ?? []);
+  else if (what.endsWith("/check-runs")) now.checks.push({ sha: fields.head_sha, output: { text: fields["output[text]"] } });
   else if (what === "graphql") {
     const one = now.pulls.find(one => args.includes(`number=${one.number}`));
     if (!/itemTypes:\[HEAD_REF_FORCE_PUSHED_EVENT,HEAD_REF_DELETED_EVENT\]/.test(fields.query)) process.exit(1);
@@ -49,11 +58,18 @@ function gitHub(path) {
   } else if (group === "api" && what.includes("/pulls/")) {
     const one = now.pulls.find(one => what.endsWith(`/pulls/${one.number}`)), here = { id: 7, full_name: "somebody/some" };
     answer({ state: one.state === "OPEN" ? "open" : "closed", user: { login: "somebody" }, ...one.asked, head: { sha: one.headRefOid, repo: here, ...one.asked?.head }, base: { repo: here, ...one.asked?.base } });
-  } else if (what.includes("/collaborators/")) answer({ permission: now.may[/collaborators\/(.+)\/permission$/.exec(what)[1]] ?? "none" });
-  else if (group === "api") answer(now.statuses.filter(one => one.sha === sha).slice(100 * (/&page=(\d+)/.exec(what)[1] - 1), 100 * /&page=(\d+)/.exec(what)[1]));
+  } else if (/\/actions\/runs\/\d+\/jobs\?/.test(what)) answer({ jobs: now.runs.find(one => what.includes(`/${one.id}/`))?.jobs });
+  else if (/\/actions\/runs\/\d+$/.test(what)) answer(now.runs.find(one => what.endsWith(`/${one.id}`)) ?? {});
+  else if (what.includes("/collaborators/")) answer({ permission: now.may[/collaborators\/(.+)\/permission$/.exec(what)[1]] ?? "none" });
+  else if (group === "api") {
+    answer(now.statuses.filter(one => one.sha === sha).slice(100 * (/&page=(\d+)/.exec(what)[1] - 1), 100 * /&page=(\d+)/.exec(what)[1]));
+    if (now.forgets) now.statuses = now.statuses.filter(one => one.state !== "failure");
+  }
   else if (what === "list") answer(now.pulls.filter(one => one.state === "OPEN" && (!args.includes("--base") || one.baseRefName === value("--base"))).map(asked));
   else if (what === "view") answer(asked(now.pulls.find(one => one.number === Number(args[2]))));
   else if (what === "comment") now.said.push(value("--body"));
+  else if (what === "edit") now.edited = args;
+  else if (what === "merge" && args.includes("--auto")) now.auto = args;
   else if (what === "merge") {
     const one = now.pulls.find(one => one.number === Number(args[2]));
     if (value("--match-head-commit") !== one.headRefOid || !args.includes("--merge")) process.exit(1);
@@ -63,7 +79,7 @@ function gitHub(path) {
 }
 
 const ago = minutes => new Date(Date.now() - minutes * 60_000).toISOString();
-const says = (sha, state, description, { context = "Linux", minutes = 0 } = {}) => change(now => now.statuses.unshift({ sha, context, state, description, created_at: ago(minutes) }));
+const says = (sha, state, description, { context = "Linux", minutes = 0, ...more } = {}) => change(now => now.statuses.unshift({ sha, context, state, description, created_at: ago(minutes), creator: { login: "somebody", type: "User" }, ...more }));
 const GREEN = "Passed the quick check: 12 tests, 1 skipped, in 9 min. Without the Mac's part";
 const review = (commit, { by = "Opus", kind = "Review", found = "nothing open", strict = "Strict: no", more = {} } = {}) => change((now) => {
   const { comments } = now.pulls.find(one => one.number === 1);
@@ -112,7 +128,7 @@ beforeEach(() => {
   git("commit", "--quiet", "-m", "Begin");
   git("push", "--quiet", "origin", "trunk");
   git("fetch", "--quiet", "origin");
-  write(join(root, "hub.json"), JSON.stringify({ pulls: [], statuses: [], checks: [], issues: [], said: [], may: { somebody: "write" } }));
+  write(join(root, "hub.json"), JSON.stringify({ pulls: [], statuses: [], checks: [], issues: [], said: [], runs: [], may: { somebody: "write" } }));
   program("gh", `#!${process.execPath}\n(${gitHub})(${JSON.stringify(join(root, "hub.json"))});\n`);
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -374,11 +390,11 @@ test("a word in the text or in any review makes a change strict, and none makes 
 test("a change of what starts an agent also needs the Mac's part", () => {
   const head = pull({ "crates/host/src/orchard/runs.rs": "fn a() {}\n" }, { check: STRICT.replace("data", "start") });
   review(head, { kind: "Strict review", strict: "Strict: start" });
-  refuses(/^#1 can alter how an agent starts, and no Mac ran its part at \w{7}\. On a Mac: node scripts\/merge\.mjs mac 1$/m);
+  refuses(/^#1 can alter how an agent starts, and no Mac ran its part at \w{7}\. To play it: node scripts\/merge\.mjs mac 1 --at-github, or on a Mac without the last word$/m);
   says(git("rev-parse", "origin/trunk"), "success", "Passed the Mac's part: 5 tests", { context: "Mac" });
   refuses(/no Mac ran its part/);
   says(head, "error", "No result: somebody stopped it", { context: "Mac" });
-  refuses(/the Mac's part did not pass at \w{7}: No result: .*\. On a Mac: node scripts\/merge\.mjs mac 1$/m);
+  refuses(/the Mac's part did not pass at \w{7}: No result: .*\. To play it: node scripts\/merge\.mjs mac 1 --at-github, or on a Mac without the last word$/m);
   says(head, "success", "Passed the whole: 5 tests", { context: "Mac" });
   refuses(/the Mac's part did not pass at/);
   const none = hub(), PASSED = ["success", "Passed the Mac's part: 5 tests, 1 skipped, in 22 min"], RED = ["failure", "Failed: Rust: the Mac's part"];
@@ -403,7 +419,7 @@ test("the Mac's part counts after trunk was merged in without a conflict, and af
     return head;
   };
   ofMac(ran, "success", PASSED);
-  const moved = trunk({ "b.txt": "b\n" }), none = /and no Mac ran its part at \w{7}\. On a Mac: /;
+  const moved = trunk({ "b.txt": "b\n" }), none = /and no Mac ran its part at \w{7}\. To play it: /;
   // A line that is of neither side, in a file of the change, in one of trunk and in a new one.
   for (const file of [runs, "b.txt", "new.txt"]) {
     again(ran, moved, () => write(join(repo, file), "fn smuggled() {}\n"), check);
@@ -609,7 +625,7 @@ test("it says which line it read as which area, and how to say only no", () => {
   refuses(/has no strict review, .* counts as data and start\. Each area that such a line names counts/);
   review(head, { kind: "Strict review", strict: "Strict: data" });
   const { error } = run("merge", "1");
-  assert.match(error, /and no Mac ran its part at \w{7}\. "\*\*Strict:.* counts as data and start\. Each area that such a line names counts.* On a Mac: .* mac 1$/m);
+  assert.match(error, /and no Mac ran its part at \w{7}\. "\*\*Strict:.* counts as data and start\. Each area that such a line names counts.* To play it: .* mac 1 --at-github, or on a Mac without the last word$/m);
   assert(!error.includes('"Strict: data"'), "what is plain");
   change(now => now.pulls[0].comments.pop());
   // Written as it says, it is a change like any other.
@@ -631,11 +647,11 @@ test("a line that says only its areas is told without a way out, and not if the 
   says(head, "success", STRICT.replace("data", "data, rights, start"));
   review(head, { kind: "Strict review", strict: "Strict: start" });
   review(head, { strict: "Strict: no, except rights" });
-  assert.match(run("merge", "1").error, /no Mac ran its part at \w{7}\. On a Mac: .* mac 1$/m);
+  assert.match(run("merge", "1").error, /no Mac ran its part at \w{7}\. To play it: .* mac 1 --at-github, or on a Mac without the last word$/m);
   head = pull({ "crates/host/src/orchard/runs.rs": "fn a() {}\n" }, { isRead: false, comments: [], check: STRICT.replace("data", "rights, start") });
   review(head, { kind: "Strict review", strict: "Strict: no, rights and start are as before" });
   assert.match(works("status", "1"), /as before" in a review at GitHub counts as rights and start\./);
-  assert.match(run("merge", "1").error, /no Mac ran its part at \w{7}\. On a Mac: .* mac 1$/m, "the files ask for that anyway");
+  assert.match(run("merge", "1").error, /no Mac ran its part at \w{7}\. To play it: .* mac 1 --at-github, or on a Mac without the last word$/m, "the files ask for that anyway");
   pull({ "scripts/check.mjs": "void 0;\n" }, { isRead: false, body: "Strict: rights\n", comments: [] });
   assert.match(works("status", "1"), /\n {2}strict: rights\n {4}"Strict: rights" in its text counts as rights\.\n$/, "its guards run only for this line");
 });
@@ -833,7 +849,7 @@ test("a red Mac's part at any commit of a change stops the merge until a later o
   const fresh = hub();
   works("merge", "1");
   write(join(root, "hub.json"), JSON.stringify(fresh));
-  const red = pull(), isRed = new RegExp(`^#1 is red on a Mac, because the Mac's part did not pass at ${red.slice(0, 7)}: Failed: process a_guard\\. Only a pass at a later commit takes that back\\. On a Mac: node scripts/merge\\.mjs mac 1$`, "m");
+  const red = pull(), isRed = new RegExp(`^#1 is red on a Mac, because the Mac's part did not pass at ${red.slice(0, 7)}: Failed: process a_guard\\. Only a pass at a later commit takes that back\\. To play it: node scripts/merge\\.mjs mac 1 --at-github, or on a Mac without the last word$`, "m");
   ofMac(red, "failure", "Failed: process a_guard");
   const later = pull({ "c.txt": "c\n" }, { onto: red }), last = pull({}, { onto: later });
   refuses(isRed);
@@ -856,7 +872,7 @@ test("a red Mac's part at any commit of a change stops the merge until a later o
 });
 
 test("a red Mac's part that somebody pushed over stops the merge until the last commit passed, and so does one that GitHub cannot show", () => {
-  const ofMac = (at, state, words) => says(at, state, words, { context: "Mac" }), PASSED = "Passed the Mac's part: 5 tests", UNKNOWN = /^Somebody took commits out of #1, or GitHub does not answer whether they did, .* a pass at \w{7} does\. On a Mac: node scripts\/merge\.mjs mac 1$/m;
+  const ofMac = (at, state, words) => says(at, state, words, { context: "Mac" }), PASSED = "Passed the Mac's part: 5 tests", UNKNOWN = /^Somebody took commits out of #1, or GitHub does not answer whether they did, .* a pass at \w{7} does\. To play it: node scripts\/merge\.mjs mac 1 --at-github, or on a Mac without the last word$/m;
   const red = pull(), gone = pull({ "c.txt": "c\n" }, { onto: red }), head = pull({ "a.txt": "again\n" });
   edit(one => one.pushedOver = [gone]);
   const quiet = hub(), back = () => write(join(root, "hub.json"), JSON.stringify(quiet));
@@ -1016,7 +1032,105 @@ test("each test here that plays the Mac's part runs on a Mac too", () => {
 
 test("only a Mac runs that part", { skip: process.platform === "darwin" && "This is one" }, () => {
   const { status, stderr } = spawnSync(process.execPath, ["scripts/merge.mjs", "mac", "1"], { cwd: repo, env: env(), encoding: "utf8" });
-  assert.deepEqual([status, stderr], [1, "Only a Mac can run the Mac's part.\n"]);
+  assert.deepEqual([status, stderr], [1, "Only a Mac can run the Mac's part. With --at-github one of GitHub's does.\n"]);
+});
+
+/** From a computer that is no Mac, unless this is one. */
+function atGitHub(...args) {
+  const { status, stdout, stderr } = spawnSync(process.execPath, ["scripts/merge.mjs", "mac", ...args, "--at-github"], { cwd: repo, env: env(), encoding: "utf8" });
+  return { code: status, out: stdout, error: stderr };
+}
+test("GitHub's Macs are asked for exactly the last commit, once, and only for what may run here, also on a Mac", () => {
+  const head = pull(), titles = () => hub().runs.map(one => one.display_title), clean = hub();
+  assert.match(atGitHub("1").out, new RegExp(`^GitHub's Macs play ${head.slice(0, 7)}: https://example\\.test/actions/runs/100\\n.*node scripts/wait\\.mjs run 100$`, "m"));
+  assert.deepEqual([titles(), ofMac(head)], [[`The Mac's part of ${head}`], ["pending The Mac's part runs on GitHub's Macs, or waits for one"]]);
+  assert.equal(existsSync(join(home, ".cache/orchard/mac")), false, "nothing of it is brought here");
+  assert.match(atGitHub("1").error, /^GitHub's Macs already play \w{7}: https:\/\/example\.test\/actions\/runs\/100$/m);
+  // One that ended is no reason to wait, and neither is one of another commit.
+  change(now => now.runs[0].status = "completed");
+  assert.equal(atGitHub("1").code, 0);
+  const now = trunk({ "b.txt": "b\n" });
+  assert.equal(atGitHub("trunk").code, 0);
+  assert.equal(titles().at(-1), `The Mac's part of ${now}`);
+  assert.equal(atGitHub(now).code, 1, "it plays already");
+  // A red one stays red here too.
+  write(join(root, "hub.json"), JSON.stringify(clean));
+  says(head, "failure", "Failed: process a_guard, on GitHub's Macs", { context: "Mac" });
+  assert.match(atGitHub("1").error, /^The Mac's part of \w{7} is red\. Failed: process a_guard, on GitHub's Macs\nWhat helps is a new commit/m);
+  write(join(root, "hub.json"), JSON.stringify(clean));
+  assert.match(atGitHub(head).error, /^trunk was never at /m);
+  edit(one => one.asked = { head: { repo: { id: 8, full_name: "stranger/some" } } });
+  assert.match(atGitHub("1").error, /^#1 comes from stranger\/some, /m);
+  assert.match(run("mac", "1", "--somewhere").error, /^After the number, .* only --at-github can stand\.$/m);
+  assert.match(run("mac", "1", "--at-github", "2").error, /^After the number, /m);
+  assert.deepEqual([titles(), ofMac(head)], [[], []], "nobody was asked");
+});
+
+test("a yes of GitHub's Macs counts only if mac.yml of trunk said it of this very commit, and a red one whoever said it, also on a Mac", () => {
+  const runs = "crates/host/src/orchard/runs.rs", check = STRICT.replace("data", "start"), SAYS = "Passed the Mac's part: 5 tests, 1 skipped, in 12 min, on GitHub's Macs";
+  const old = git("rev-parse", "origin/trunk"), other = commit({ "x.txt": "x\n" }, { onto: old, branch: "other" }), head = pull({ [runs]: "// a\nfn a() {}\n" }, { check, isRead: false });
+  review(head, { kind: "Strict review", strict: "Strict: start" });
+  const ofGitHub = { context: "Mac", creator: { login: "github-actions[bot]", type: "Bot" }, target_url: "https://github.com/a/b/actions/runs/100" };
+  const good = { id: 100, status: "completed", conclusion: "success", path: ".github/workflows/mac.yml", event: "workflow_dispatch", head_branch: "trunk", head_sha: old, display_title: `The Mac's part of ${head}`, jobs: [{ name: "rust:1/3", conclusion: "success" }, { name: "Result", conclusion: "success" }] }, clean = hub();
+  const NOT = /the Mac's part did not pass at \w{7}: No result: GitHub does not show that \.github\/workflows\/mac\.yml of trunk said "Passed the Mac's part: .*", or its run has not ended yet\./;
+  for (const [name, its, more] of [
+    ["the workflow of a branch", { path: ".github/workflows/github.yml" }], ["a run of the same file in a branch", { head_branch: "part" }], ["one that a push began", { event: "push" }],
+    ["one of another commit", { display_title: `The Mac's part of ${other}` }], ["one that did not end well", { conclusion: "failure" }], ["one that still runs", { conclusion: null, status: "in_progress" }],
+    ["a file that trunk never had, under its name", { head_sha: other }], ["a run that GitHub does not know", { id: 101 }], ["no run at all", {}, { target_url: null }], ["an address that is none", {}, { target_url: "https://github.com/a/b/actions/runs/100/x" }],
+    ["one that joined nothing, as after a tag with the name of trunk", { jobs: good.jobs.map(one => ({ ...one, conclusion: "skipped" })) }], ["one without the job that joins", { jobs: good.jobs.slice(0, 1) }], ["one whose jobs GitHub does not name", { jobs: null }],
+    ["somebody whom GitHub does not name", { conclusion: "failure" }, { creator: null }],
+  ]) {
+    write(join(root, "hub.json"), JSON.stringify(clean));
+    change(now => now.runs = [{ ...good, ...its }]);
+    says(head, "success", SAYS, { ...ofGitHub, ...more });
+    refuses(NOT);
+    assert(!name || hub().pulls[0].state === "OPEN", name);
+  }
+  // A silent GitHub is a no.
+  write(join(root, "hub.json"), JSON.stringify(clean));
+  change(now => Object.assign(now, { runs: [good], isSilent: ["/actions/runs/"] }));
+  says(head, "success", SAYS, ofGitHub);
+  refuses(NOT);
+  change(now => delete now.isSilent);
+  const before = hub();
+  assert(readFileSync(new URL("../.github/workflows/mac.yml", import.meta.url), "utf8").includes("\n    name: Result\n"));
+  // Nobody has to prove a no.
+  says(head, "failure", "Failed: process a_guard, on GitHub's Macs", { ...ofGitHub, target_url: null, minutes: 5 });
+  refuses(/^#1 is red on a Mac, because the Mac's part did not pass at \w{7}: Failed: process a_guard, on GitHub's Macs\./m);
+  // A no that a later answer lacks was still said.
+  change(now => now.forgets = true);
+  const forgets = hub();
+  assert.match(works("status", "1"), /^ {2}red on a Mac at /m);
+  write(join(root, "hub.json"), JSON.stringify(forgets));
+  refuses(/^#1 is red on a Mac, because the Mac's part did not pass at \w{7}: Failed: process a_guard, on GitHub's Macs\./m);
+  write(join(root, "hub.json"), JSON.stringify(before));
+  assert.match(works("status", "1"), new RegExp(`^ {2}on a Mac at ${head.slice(0, 7)}: Passed the Mac's part: 5 tests, 1 skipped, in 12 min, on GitHub's Macs$`, "m"));
+  assert.match(works("merge", "1"), /^The Mac's part: Passed the Mac's part: 5 tests, 1 skipped, in 12 min, on GitHub's Macs$/m);
+});
+
+test("a yes of GitHub's Macs also counts at an older commit of a change and at trunk, by the run of that commit, also on a Mac", () => {
+  const runs = "crates/host/src/orchard/runs.rs", check = STRICT.replace("data", "start"), first = git("rev-parse", "origin/trunk"), byGitHub = (at, of = at) => {
+    change(now => now.runs = [{ id: 100, status: "completed", conclusion: "success", path: ".github/workflows/mac.yml", event: "workflow_dispatch", head_branch: "trunk", head_sha: first, display_title: `The Mac's part of ${of}`, jobs: [{ name: "Result", conclusion: "success" }] }]);
+    says(at, "success", "Passed the Mac's part: 5 tests, 1 skipped, in 12 min, on GitHub's Macs", { context: "Mac", creator: { type: "Bot" }, target_url: "https://github.com/a/b/actions/runs/100" });
+  };
+  // Trunk was red on a Mac, and only its own later yes ends that.
+  const second = trunk({ "b.txt": "b\n" }), isRed = new RegExp(`^trunk IS RED ON A MAC since ${first.slice(0, 7)} or before: Failed: process a_guard$`, "m"), newest = () => /passed everything, also the Mac's part: (\w+)/.exec(works("status"))?.[1];
+  says(first, "failure", "Failed: process a_guard", { context: "Mac" });
+  says(second, "success", "Passed the whole: 5 tests");
+  const before = hub();
+  byGitHub(second, first);
+  assert.equal(newest(), undefined);
+  assert.match(works("status"), isRed);
+  write(join(root, "hub.json"), JSON.stringify(before));
+  byGitHub(second);
+  assert.equal(newest(), second);
+  assert.doesNotMatch(works("status"), isRed);
+  const ran = pull({ [runs]: "// a\nfn a() {}\n" }, { onto: first, check, isRead: false }), last = merged(ran, second, undefined, check);
+  review(last, { kind: "Strict review", strict: "Strict: start" });
+  byGitHub(ran, last);
+  refuses(/the Mac's part did not pass at \w{7}: No result: GitHub does not show that/);
+  byGitHub(ran);
+  assert.match(works("merge", "1"), new RegExp(`The Mac's part passed at ${ran.slice(0, 7)}, and only trunk came after that\\.`));
 });
 
 test("what GitHub's check of trunk left there gets its issue", () => {
@@ -1042,4 +1156,173 @@ test("it asks GitHub over HTTPS, also in a copy that was made over SSH, also on 
     assert.match(run("chance", "trunk").error, /https:\/\/github\.com\/somebody\/some\.git/);
     assert(!existsSync(join(root, "ssh")));
   }
+});
+
+function groupOf(head, base = git("rev-parse", "origin/trunk"), tree = git("merge-tree", "--write-tree", base, head)) {
+  const commit = git("commit-tree", tree, "-p", base, "-p", head, "-m", "Queue");
+  git("push", "--quiet", "origin", `${commit}:refs/heads/temporary-${commit}`);
+  change(now => now.queue = [{ state: "QUEUED", pullRequest: { number: 1, headRefOid: head } }]);
+  return { base_ref: "refs/heads/trunk", base_sha: base, head_sha: commit, head_ref: `refs/heads/gh-readonly-queue/trunk/pr-1-${base}` };
+}
+const queueRun = "https://example.test/somebody/some/actions/runs/8";
+function gate(when, group, jobs = {}) {
+  const event = join(root, "event"), output = join(root, "output");
+  write(event, JSON.stringify(when === "admit" ? { pull_request: group } : { merge_group: group }));
+  write(output, "");
+  const { status, stdout, stderr } = spawnSync(process.execPath, ["scripts/merge.mjs", "gate", when], { cwd: repo, encoding: "utf8",
+    env: { ...env(), GITHUB_SHA: group.head_sha, GITHUB_REPOSITORY: "somebody/some", GITHUB_RUN_ID: "8", GITHUB_SERVER_URL: "https://example.test", GITHUB_EVENT_PATH: event, GITHUB_OUTPUT: output, JOBS: JSON.stringify(jobs) } });
+  return { status, said: stdout + stderr, output: readFileSync(output, "utf8") };
+}
+const encoded = failures => Buffer.from(JSON.stringify(failures)).toString("base64");
+const passed = (commit, failures = []) => ({
+  review: { result: "success", outputs: { mac: "no" } },
+  linux: { result: "success", outputs: { state: "success", commit, passed: "500", guarded: "data,rights,start", failures: encoded(failures) } },
+  retry: { result: "skipped", outputs: {} }, mac: { result: "skipped", outputs: {} }, second: { result: "skipped", outputs: {} },
+});
+
+test("queue admission and both reads of the group enforce the review, origin and current head before a run", () => {
+  const head = pull(DATA, { check: "" }), group = groupOf(head), admission = { number: 1, head: { sha: head } };
+  assert.equal(gate("admit", admission).status, 0, "labels have no effect before activation");
+  change(now => now.rules = [queueRule, requiredGate]);
+  assert.match(gate("admit", admission).said, /no strict review/);
+  assert.match(gate("before", group).said, /no strict review/);
+  review(head, { kind: "Strict review" });
+  assert.equal(gate("admit", admission).status, 0);
+  assert.match(gate("admit", { ...admission, head: { sha: group.base_sha } }).said, /moved/);
+  assert.equal(gate("before", group).output, "mac=no\n");
+  assert.match(works("status"), /Queue: #1 \(QUEUED\)/);
+  const before = hub();
+  for (const [how, why] of [
+    [one => one.asked = { head: { repo: { id: 9 } } }, /comes from/],
+    [one => one.asked = { user: { login: "outsider" } }, /may write/],
+    [one => one.reviews.push({ authorAssociation: "MEMBER", author: { login: "me" }, state: "CHANGES_REQUESTED", body: "" }), /asked for changes/],
+    [one => one.comments.push({ authorAssociation: "OWNER", body: "Please wait." }), /may say no/],
+    [one => one.isDraft = true, /draft/],
+  ]) {
+    edit(how);
+    for (const when of ["before", "after"]) assert.match(gate(when, group, passed(group.head_sha)).said, why);
+    write(join(root, "hub.json"), JSON.stringify(before));
+  }
+  review(head, { kind: "Strict review", found: "one thing open" });
+  assert.match(gate("after", group, passed(group.head_sha)).said, /one thing open/);
+  assert.deepEqual(hub().statuses, []);
+});
+
+test("queue checks exactly the merge tree and refuses a second change, an older base or a different branch, also on a Mac", () => {
+  const head = pull(), base = trunk({ "b.txt": "new\n" }), group = groupOf(head);
+  const ok = gate("before", group);
+  assert.equal(ok.status, 0, ok.said);
+  const wrong = groupOf(head, base, git("rev-parse", `${head}^{tree}`));
+  assert.match(gate("before", wrong).said, /not exactly/);
+  for (const how of [{ base_ref: "refs/heads/other" }, { head_ref: "refs/heads/gh-readonly-queue/trunk/pr-2-x" }, { head_sha: head }]) assert.equal(gate("before", { ...group, ...how }).status, 1);
+  change(now => now.queue = []);
+  assert.match(gate("before", group).said, /in the queue/);
+  groupOf(head);
+  trunk({ "c.txt": "newer\n" });
+  assert.match(gate("after", group, passed(group.head_sha)).said, /trunk moved/);
+  assert.equal(hub().statuses.some(one => one.context === "Linux at GitHub"), false);
+});
+
+test("queue requires all guards, an explicit pass on the group and a Mac for start, also on a Mac", () => {
+  const head = pull(DATA, { check: "" }), group = groupOf(head), commit = group.head_sha;
+  review(head, { kind: "Strict review", strict: "Strict: start" });
+  assert.equal(gate("before", group).output, "mac=yes\n");
+  const jobs = passed(commit);
+  jobs.review.outputs.mac = "yes";
+  jobs.mac = structuredClone(jobs.linux);
+  assert.match(gate("after", group, jobs).said, /Mac's part did not pass/);
+  says(commit, "success", "Passed the Mac's part: 5 tests", { context: "Mac", target_url: queueRun, creator: { type: "Bot" } });
+  for (const how of [one => one.review.result = "skipped", one => one.linux.result = "cancelled", one => one.linux.outputs.passed = "0", one => one.linux.outputs.guarded = "data", one => one.linux.outputs.commit = head,
+    one => one.mac.outputs.commit = head, one => one.mac.outputs.state = "error", one => one.linux.outputs = {}, one => one.linux.outputs.state = "failure"]) {
+    const wrong = structuredClone(jobs);
+    how(wrong);
+    assert.equal(gate("after", group, wrong).status, 1, String(how));
+  }
+  assert.equal(hub().statuses.length, 1);
+  jobs.retry = structuredClone(jobs.linux);
+  jobs.linux.outputs.state = "failure";
+  assert.equal(gate("after", group, jobs).status, 1, "no retry erases a failure");
+  jobs.linux.outputs.state = "error";
+  const yes = gate("after", group, jobs);
+  assert.equal(yes.status, 0, yes.said);
+  const [linux] = hub().statuses;
+  assert.deepEqual([linux.sha, linux.context, linux.state, linux.target_url], [commit, "Linux at GitHub", "success", queueRun]);
+  says(commit, "failure", "Failed: a_guard", { context: "Mac" });
+  assert.match(gate("after", group, jobs).said, /Failed: a_guard/);
+  assert.match(gate("before", group).said, /red on a Mac/);
+});
+
+test("queue records the first twenty passes for the keeper and stops at an open issue", () => {
+  const head = pull(), group = groupOf(head), commit = group.head_sha;
+  const one = { commit, file: "journeys/go-back.rs", name: "goes back", step: "Rust: the tests", is: "held", tries: { of: 20, passed: 20 }, load: { then: 3, again: 2 }, said: "first" };
+  for (const wrong of [{ commit: head }, { tries: { of: 20, passed: 19 } }, { tries: { of: 5, passed: 5 } }, { is: "real" }]) assert.equal(gate("after", group, passed(commit, [{ ...one, ...wrong }])).status, 1);
+  assert.deepEqual(hub().checks, []);
+  const first = gate("after", group, passed(commit, [one]));
+  assert.equal(first.status, 0, first.said);
+  assert.equal(hub().issues.length, 0);
+  assert.match(works("chance", commit), /goes back/);
+  assert.match(gate("after", group, passed(commit, [one])).said, /failed again. See #100/);
+});
+
+const queueRule = { type: "merge_queue" }, requiredGate = { type: "required_status_checks", parameters: { required_status_checks: [{ context: "Orchard queue", integration_id: 15368 }] } };
+test("queue refuses auto-merge before both rules and pins it to a reviewed head", () => {
+  const head = pull();
+  for (const rules of [[], [queueRule], [requiredGate]]) {
+    change(now => now.rules = rules);
+    refuses(/before auto-merge/, "queue", "1");
+  }
+  assert.equal(hub().auto, undefined);
+  change(now => now.rules = [queueRule, requiredGate]);
+  works("queue", "1");
+  assert.deepEqual(hub().auto, ["pr", "merge", "1", "--auto", "--match-head-commit", head]);
+  refuses(/Use queue 1/);
+  change(now => now.rules = []);
+  edit(one => one.autoMergeRequest = {});
+  refuses(/auto-merge before the queue/);
+});
+
+test("queue evidence on the commit that landed proves the Mac's part only with both completed jobs, also on a Mac", () => {
+  const head = pull(), group = groupOf(head), commit = group.head_sha;
+  const jobs = passed(commit);
+  jobs.review.outputs.mac = "yes";
+  jobs.mac = structuredClone(jobs.linux);
+  says(commit, "success", "Passed the Mac's part: 5 tests", { context: "Mac", target_url: queueRun, creator: { type: "Bot" } });
+  const ready = gate("after", group, jobs);
+  assert.equal(ready.status, 0, ready.said);
+  git("push", "--quiet", "origin", `${commit}:refs/heads/trunk`);
+  edit(one => one.state = "MERGED");
+  const proof = { id: 8, status: "completed", path: ".github/workflows/queue.yml", event: "merge_group", head_sha: commit,
+    jobs: ["Group on Mac again / Result", "Orchard queue"].map(name => ({ name, conclusion: "success" })) };
+  const newest = () => /passed everything, also the Mac's part: (\w+)/.exec(works("status"))?.[1];
+  for (const bad of [{ head_sha: head }, { event: "pull_request" }, { status: "in_progress" }, { jobs: proof.jobs.slice(1) }, { jobs: proof.jobs.slice(0, 1) }]) {
+    change(now => now.runs = [{ ...proof, ...bad }]);
+    assert.equal(newest(), undefined);
+  }
+  change(now => now.runs = [proof]);
+  assert.equal(newest(), commit);
+});
+
+test("queue repairs require a writer's explanation for this exact reviewed head and every red commit", () => {
+  change(now => now.rules = [queueRule, requiredGate]);
+  const before = git("rev-parse", "origin/trunk"), red = trunk({ "bad.txt": "bad\n" });
+  says(red, "failure", "Red, and real: Web", { minutes: 90, context: "Linux at GitHub" });
+  pull(undefined, { onto: before });
+  refuses(/Use queue 1 --repairs/, "merge", "1", "--repairs", "Fix");
+  refuses(/queue 1 --repairs/, "queue", "1");
+  refuses(/does not contain/, "queue", "1", "--repairs", "Fix");
+  const head = pull(undefined, { onto: red }), group = groupOf(head), admission = { number: 1, head: { sha: head } };
+  for (const args of [["--repairs", " "], ["--force", "Fix"], ["--repairs", "Fix", "more"]]) refuses(/Name one/, "queue", "1", ...args);
+  assert.equal(hub().auto, undefined);
+  works("queue", "1", "--repairs", "Restore the missing page.");
+  const [body] = hub().said;
+  assert.equal(body, `Answer: ${head} repairs trunk at ${red}. Restore the missing page.`);
+  const comment = { authorAssociation: "COLLABORATOR", author: { login: "somebody" }, body, createdAt: ago(1) };
+  const check = () => [gate("admit", admission), gate("before", group), gate("after", group, passed(group.head_sha))];
+  edit(one => one.comments.push(comment));
+  for (const bad of [{ author: { login: "stranger" } }, { body: body.replace(head, before) }, { body: body.replace(red, before) }, { body: body.replace("Restore the missing page.", "") }]) {
+    edit(one => one.comments[one.comments.length - 1] = { ...comment, ...bad });
+    for (const result of check()) assert.match(result.said, /queue 1 --repairs/);
+  }
+  edit(one => one.comments[one.comments.length - 1] = comment);
+  for (const result of check()) assert.equal(result.status, 0, result.said);
 });

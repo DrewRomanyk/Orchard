@@ -11,6 +11,7 @@ import { arrive, isUnheard, staysThere } from "./focus.ts";
 import { NEEDS_YOU } from "./route.ts";
 import { useClock, useSettings } from "./settings.ts";
 import { useNothingShown, type Shown } from "./shown.ts";
+import { isHeld } from "./keys.ts";
 import { beganOn, useMoved } from "./moved.ts";
 import { FRAME } from "./trouble.ts";
 import { VoiceContext, useHost, useSent, useStatus, type Change, type Words } from "./use.ts";
@@ -30,7 +31,7 @@ const LOOKS = { go: "default", plain: "outline", first: "outline", stop: "destru
  * few seconds, for something that can take long. `second` is for a button beside another one with the same `shown` and
  * `change`: that one already says what changed and what the Host refused. `hush` keeps the reason for a screen reader, where nobody has to be told, and "all" does so also with what holds for every button.
  */
-export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false, hush = false, className, button: given }: {
+export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false, hush = false, className, button: given, beside, means: more }: {
   children: ReactNode;
   shown: Shown<T>;
   onAct: (was: T) => void;
@@ -48,6 +49,10 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   hush?: boolean | "all";
   className?: string;
   button?: RefObject<HTMLButtonElement | null>;
+  /** The other half of this button, such as a menu with more ways to do it. It works also while this half is off. */
+  beside?: ReactNode;
+  /** What a tap can do besides that is not in the facts, such as with a key held. If it changes under a finger, that tap counts for nothing, and so if the key itself goes down or up. */
+  means?: string | undefined;
 }) {
   const { online } = useStatus();
   const id = useId();
@@ -56,14 +61,14 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   const button = given ?? mine;
   const { press, isMeant } = useMoved(button);
   // Whether the owner reads that a tap was not meant for this.
-  const [missed, miss] = useState(false);
+  const [missed, miss] = useState<string>();
   const { facts, changed } = shown;
   const reason = !online ? "Off until Orchard answers again."
     : changed.length ? "Off until you have read what changed."
     : !facts ? "Off until everything has loaded."
     : off;
   const disabled = Boolean(reason) || change.busy;
-  const means = () => (disabled ? undefined : JSON.stringify(facts));
+  const means = (held = false) => (disabled ? undefined : JSON.stringify([facts, more, more !== undefined && held]));
   const all = [{ name: children, onAct, look, title }, ...also];
   // The page moves all of them together, so the first one says it for all.
   const draw = ({ name, onAct, look = "plain", title }: (typeof all)[number], i: number) => (
@@ -81,12 +86,14 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
         if (!event.repeat) press(event.currentTarget, "key", means());
         else if (event.key === "Enter") event.preventDefault();
       }}
-      onPointerDown={(event) => press(event.currentTarget, "finger", means())}
+      onPointerDown={(event) => press(event.currentTarget, "finger", means(isHeld(event)))}
       // The second tap of a double tap was aimed at whatever was here before.
       onClick={(event) => {
         if (disabled || !facts || event.detail > 1) return;
-        const meant = isMeant(event.currentTarget, event.detail === 0 ? "key" : "finger", means());
-        miss(!meant);
+        // A key on the button does what the button says, whatever else is held.
+        const by = event.detail === 0 ? "key" : "finger", held = by === "finger" && isHeld(event);
+        const meant = isMeant(event.currentTarget, by, means(held));
+        miss(meant ? undefined : more !== undefined && by === "finger" && isMeant(event.currentTarget, by, means(!held)) ? "The key went down or up during the click, so nothing was sent." : "The page had just changed here, so nothing was sent.");
         if (meant) onAct(facts);
       }}
     >
@@ -97,9 +104,10 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
     <div className="act">
       {!second && <Place id={change.place} />}
       {!second && changed.length > 0 && <Changed shown={shown} then={button} about={own} why={id} />}
-      {also.length ? <div className="flex max-w-full flex-wrap gap-1.5">{all.map(draw)}</div> : all.map(draw)}
+      {also.length ? <div className="flex max-w-full flex-wrap gap-1.5">{all.map(draw)}</div>
+        : beside ? <div className="flex max-w-full gap-px [&>:first-child]:rounded-r-none">{all.map(draw)}{beside}</div> : all.map(draw)}
       {reason ? <span className={hush === "all" || hush && reason === off ? "sr-only" : "hint"} id={id}>{reason}</span>
-        : missed && <span className="hint" role="status">The page had just changed here, so nothing was sent.</span>}
+        : missed && <span className="hint" role="status">{missed}</span>}
       {!second && change.busy && <Sending text={sending} late={late} />}
     </div>
   );
@@ -198,19 +206,19 @@ export function Place({ id }: { id: string }) {
 }
 
 /** A creation nobody confirmed. The form stays as it was sent until the Host says what happened. */
-export function Unsure({ at, what, where }: { at: string; what: string; where: string }) {
+export function Unsure({ at, what, where, onForget }: { at: string; what: string; where: string; onForget?: () => void }) {
   const host = useHost();
   return (
     <div className="note">
       <p>It is not known whether this {what} was created. Send it again to find out. It will not be created twice.</p>
-      <button type="button" className="link" onClick={() => host.forget(at)}>Change it and add another one</button>
+      <button type="button" className="link" onClick={() => { host.forget(at); onForget?.(); }}>Change it and add another one</button>
       <p className="quiet">Look in {where} first. If it is already there, you would have two.</p>
     </div>
   );
 }
 
 /**
- * The button of every form that shows `Unsure`, so that its promise holds. `send` gets what `make` says, or what was sent before,
+ * A creation that can be repeated until this session ends. `send` gets what `make` says, or what was sent before,
  * unchanged, until it is known what became of that. Nothing that the form reads meanwhile can withdraw or change it.
  */
 export function Create<T extends object, B extends Command>({ at, shown, off, make, send, ...button }: {
