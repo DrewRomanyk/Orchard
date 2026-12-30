@@ -287,6 +287,11 @@ export class Artifacts {
 
   rules = (project: string): T.Rules => ({ rules: this.#rules.get(project) ?? [], everywhere: [] });
 
+  /** With the Lead goes what it might do. */
+  endLead(project: string): void {
+    this.#rules.set(project, this.rules(project).rules.filter(({ who }) => who !== "lead"));
+  }
+
   /** The kind with what is different for the owner where this one is. */
   #here(one: Kept) {
     const kind = this.kind(one.kindId);

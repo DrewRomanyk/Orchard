@@ -878,6 +878,44 @@ impl RolloutsOf<'_> {
     }
 }
 
+/// The last observation and the revision used to hand a flag over. An unknown share still blocks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WatchedFlag {
+    pub task: String,
+    pub title: String,
+    pub id: String,
+    pub artifact: String,
+    pub flag: String,
+    pub turn: i64,
+    pub shown: String,
+    pub share: Option<String>,
+}
+
+pub(crate) async fn blocking_flags(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+) -> Result<Vec<WatchedFlag>> {
+    let (open, which, id) = RolloutsOf::Project(project).sql();
+    let sql = format!("{COLUMNS} WHERE {open}{which} AND {CAN_BE_OPEN} ORDER BY r.rowid");
+    let rows = sqlx::query(&sql).bind(space).bind(id).fetch_all(tx).await?;
+    rows.iter()
+        .map(|row| {
+            let seen: Option<f64> = row.try_get("seen")?;
+            Ok(WatchedFlag {
+                task: row.try_get("task")?,
+                title: row.try_get("task_title")?,
+                id: row.try_get("id")?,
+                artifact: row.try_get("artifact")?,
+                flag: row.try_get("title")?,
+                turn: row.try_get("turn")?,
+                shown: on_screen(row)?,
+                share: seen.map(percent),
+            })
+        })
+        .collect()
+}
+
 /// The title of a flag there that somebody can have, and that Orchard watches or asks about. Whoever ends a
 /// task asks this first, because after that nobody would.
 pub(crate) async fn watched(
@@ -1081,7 +1119,7 @@ async fn last_move(
 }
 
 const COLUMNS: &str = concat!(
-    "SELECT r.*, t.project, a.title, ",
+    "SELECT r.*, t.project, t.title AS task_title, a.title, ",
     can_be_open!(),
     " AS may_be_open, ",
     looked_since!(),

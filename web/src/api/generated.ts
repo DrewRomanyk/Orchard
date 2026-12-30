@@ -115,6 +115,11 @@ export type Account = {
   /** Plain words shown before Start: what it can reach and who pays. */
   reach: string,
   pays: string,
+  /**
+   * The page takes who pays from this and never from something that is missing. `pays` has the details, and is
+   * empty where the Host does not have them.
+   */
+  billed: Billed,
   /** Amounts come later. The owner can only choose "not_set" or "no_limit" in the MVP. */
   budget: Budget,
   /**
@@ -429,6 +434,11 @@ export type Approval = {
   rollouts?: Array<ReadPlan>,
 };
 
+export type ArchiveBlocked = {
+  halfSent: Array<UnfinishedRequest>,
+  flags: Array<WatchedFlag>,
+};
+
 /**
  * Archives the project, with all of `Archiving` as it was on screen. Its workers
  * stop, and it is paused when it comes back.
@@ -477,7 +487,9 @@ export type Archiving = {
    * The tasks with a pull request that did not get to its end. The project cannot be archived
    * before the owner finishes or leaves each of them.
    */
-  halfSent: Array<TaskTitle>,
+  halfSent: Array<UnfinishedRequest>,
+  /** All live rollouts that may still expose somebody to the flag. */
+  flags: Array<WatchedFlag>,
 };
 
 export type Artifact = {
@@ -914,6 +926,16 @@ export type Begun = {
   initiativeId?: string,
 };
 
+/**
+ * Who pays for a run, as far as the Host knows it now.
+ * - `plan`: the owner's own plan at the maker of the tool, as the tool said last.
+ * - `by_use`: each run costs money.
+ * - `nobody`: a script, which asks no model.
+ * - `unknown`: nothing says it, such as before the first answer, of a tool that is signed out, or of an
+ * account that a plugin used to run.
+ */
+export type Billed = "plan" | "by_use" | "nobody" | "unknown";
+
 export type BringBack = {
   requestId: string,
   /** `Task.leftOut.id` as on screen. */
@@ -1165,6 +1187,14 @@ export type CheckThen = {
   attempt: number,
 };
 
+/** An existing repository, with the same settings as NewProject. */
+export type Checkout = {
+  git: string,
+  base: string,
+  checks: Array<CheckCommand>,
+  howToTry?: HowToTry,
+};
+
 export type ChoosePerson = {
   requestId: string,
   /** `ArtifactEntry.by_id`. Absent for everybody. */
@@ -1371,6 +1401,13 @@ export type CreateChoice = {
   /** Title and text can be words of an agent that the owner did not read. */
   words: boolean,
   says: string,
+};
+
+/** Make an empty project without choosing or starting a Lead. */
+export type CreateFolder = {
+  requestId: string,
+  name: string,
+  folder: string,
 };
 
 export type Decided = {
@@ -1746,8 +1783,9 @@ export type FoundTask = {
 
 export type FreshProject = {
   name: string,
-  /** The whole path as it was on screen. Refused if anything is there. */
+  /** The whole path on screen. It must be unused unless a checkout is named. */
   folder: string,
+  checkout?: Checkout,
 };
 
 /**
@@ -3894,6 +3932,8 @@ export type Refusal = {
   message: string,
   /** It is in the way that the owner archived this project. It can be brought back. */
   archivedProject?: string,
+  /** From the transaction that refused an archive, even when its preflight was clear. */
+  archiveBlocked?: ArchiveBlocked,
 };
 
 /** A folder that the owner gave, of which nothing counts. */
@@ -5538,6 +5578,13 @@ export type TryCheck = {
  */
 export type TryStep = "later" | "again" | "interrupted" | "owner";
 
+export type UnfinishedRequest = {
+  taskId: string,
+  title: string,
+  shown: SendingShown,
+  state: SendingState,
+};
+
 export type Unlink = {
   requestId: string,
   number: number,
@@ -5676,6 +5723,21 @@ export type WarnedTask = {
   says: string,
 };
 
+export type WatchedFlag = {
+  taskId: string,
+  title: string,
+  /** The rollout ID. Its artifact can be used by another rollout later. */
+  id: string,
+  artifactId: string,
+  flag: string,
+  /** The rollout counter. A fresh observation can change the share without advancing it. Use shown for handover. */
+  revision: number,
+  /** As on Rollout. An action still needs the rights on that task. */
+  shown: string,
+  /** Who had it at the last look. Missing when that is unknown. */
+  share?: string,
+};
+
 /**
  * - `blocks`: it must not be taken like this.
  * - `matters`: it should be repaired.
@@ -5709,6 +5771,11 @@ export type WhatIsLeft = {
 export type WhoAccepts = {
   /** The newest one of each workflow, also one that was taken back. */
   settings: Array<AcceptSetting>,
+  /**
+   * The Lead may do something else without a tap, such as an action of an artifact or opening a
+   * pull request. Another Lead or none ends that, like what this one may accept.
+   */
+  leadActs: boolean,
   /**
    * Absent also if the project has no Lead. As long as it is there, every result comes to the
    * owner, whatever they set.
@@ -5989,7 +6056,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent", optional: "LineOptional" },
   AcceptSetting: { phases: "AcceptBy", since: "SinceSet", changes: "WorkflowChange" },
   AcceptWho: ["owner", "lead_when_sure"],
-  Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", cannot: "Cannot", kept: "KeptAnswer", limit: "UsageLimit", atLimit: "LimitChoice", keeps: "KeepsRest", byUse: "PaidByUse" },
+  Account: { kind: "AccountKind", billed: "Billed", budget: "Budget", starts: "Starts", cannot: "Cannot", kept: "KeptAnswer", limit: "UsageLimit", atLimit: "LimitChoice", keeps: "KeepsRest", byUse: "PaidByUse" },
   AccountKind: ["stand_in", "codex", "antigravity", "claude"],
   ActOnArtifact: { input: "InputValue" },
   ActionBy: ["owner", "agent", "lead", "kind", "rule"],
@@ -6006,9 +6073,10 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
   Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself", optional: "ChosenOptional", rollouts: "ReadPlan" },
+  ArchiveBlocked: { halfSent: "UnfinishedRequest", flags: "WatchedFlag" },
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   ArchivedProject: { identity: "ProjectIdentity" },
-  Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "TaskTitle" },
+  Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "UnfinishedRequest", flags: "WatchedFlag" },
   Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", rulesRest: "RulesRest", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
@@ -6024,6 +6092,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AskedWhy: ["real", "flaky", "unknown", "silent", "unended", "passed"],
   Becomes: { byItself: "ActsThen" },
   BeginWithLead: { project: "FreshProject", thread: "UpTo", newInitiative: "NewAim", asks: "Asks" },
+  Billed: ["plan", "by_use", "nobody", "unknown"],
   Budget: ["not_set", "no_limit", "left", "spent"],
   BudgetChoice: ["not_set", "no_limit"],
   Bundle: { later: "BundlePart" },
@@ -6041,6 +6110,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   CheckNews: { state: "CheckState" },
   CheckState: ["waiting", "running", "pass", "fail", "cancelled", "skipped", "unknown"],
   CheckThen: { state: "CheckState" },
+  Checkout: { checks: "CheckCommand", howToTry: "HowToTry" },
   ChosenBefore: { asks: "Asks" },
   ChosenOptional: { part: "OptionalPart" },
   ClearStorage: { of: "ClearThis" },
@@ -6079,6 +6149,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   FolderRead: { at: "ReadAt" },
   Folders: { folders: "OneFolder" },
   Found: { found: "FoundArtifact" },
+  FreshProject: { checkout: "Checkout" },
   FromYou: ["everywhere", "place"],
   GoOn: { starts: "SeenStart" },
   HelpKind: ["clarification", "decision", "permission", "dependency", "environment", "failure"],
@@ -6175,7 +6246,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PullRequest: { sends: "Sends", changes: "Changes", leaves: "LeftBranch", stays: "StaysThere", create: "KindAction", wish: "WishToSend", instead: "SendingShown" },
   Ran: { asks: "Asks", models: "Model" },
   Ranked: { level: "Priority", from: "PriorityFrom" },
-  Refusal: { error: "Problem" },
+  Refusal: { error: "Problem", archiveBlocked: "ArchiveBlocked" },
   Refused: { what: "FolderKind" },
   RenewChecks: { checks: "CheckCommand", was: "CheckCommand" },
   Reopen: { closes: "SeenRequest", saves: "SeenSave", opens: "SeenInitiative" },
@@ -6263,6 +6334,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Try: { failed: "FailedCheck" },
   TryCheck: { check: "CheckCommand" },
   TryStep: ["later", "again", "interrupted", "owner"],
+  UnfinishedRequest: { shown: "SendingShown", state: "SendingState" },
   UsualAgent: { agent: "Agent" },
   Verdict: ["accept", "only_accept", "send_back"],
   Wait: { step: "StepKind", until: "Point", reads: "PointRead" },

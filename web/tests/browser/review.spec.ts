@@ -15,7 +15,7 @@ const start = (page: Page) => page.getByRole("button", { name: /^Review #12/ });
 /** An account of a plugin, from before Orchard started agents only by itself. */
 function ofPlugin({ mock }: Orchard) {
   mock.world.accounts.push({
-    id: "plugin-t3-code", name: "Codex through t3-code", kind: "codex", cannot: CANNOT, available: false, why: "Nothing starts on this account any more.", budget: "no_limit", starts: "ask", pays: "", reach: "", plugin: "t3-code",
+    id: "plugin-t3-code", name: "Codex through t3-code", kind: "codex", cannot: CANNOT, available: false, why: "Nothing starts on this account any more.", budget: "no_limit", starts: "ask", billed: "unknown", pays: "", reach: "", plugin: "t3-code",
   });
 }
 

@@ -1,6 +1,6 @@
 // Guards data: a project is added once
 import type { Page } from "@playwright/test";
-import { expect, more, SEND, test, type Orchard } from "./orchard.ts";
+import { useRepository, expect, more, SEND, test, type Orchard } from "./orchard.ts";
 
 // "Send it again to find out. It will not be created twice." That is a promise, whatever changed since the first tap.
 
@@ -36,6 +36,7 @@ const FOLDERS = {
 for (const [what, change] of Object.entries(FOLDERS)) {
   test(`a project is added once, also if its folder ${what} before it is sent again`, async ({ page, orchard }) => {
     await orchard.open("projects/new");
+    await useRepository(page);
     await page.getByLabel("Repository folder").fill(REPO);
     await page.getByLabel("Name", { exact: true }).fill("Guide");
     await loses(orchard, page, "Add project", () => change(orchard));

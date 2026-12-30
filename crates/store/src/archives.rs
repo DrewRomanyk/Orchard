@@ -18,7 +18,7 @@ use crate::{
     leads::{Which, hand_up, hand_up_held},
     pauses,
     read::{open_tasks, settled},
-    rollouts::{RolloutsOf, watched},
+    rollouts::{RolloutsOf, WatchedFlag, blocking_flags, watched},
     runs::{AtWork, Of, at_work, cut_off},
     values::{from_json, json},
 };
@@ -37,7 +37,17 @@ pub struct Archiving {
     pub waited_for_by: Vec<(String, String)>,
     /// The tasks with a pull request of which only a part is outside. As long as there is one, the
     /// project cannot be archived.
-    pub half_sent: Vec<(String, String)>,
+    pub half_sent: Vec<UnfinishedRequest>,
+    pub flags: Vec<WatchedFlag>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnfinishedRequest {
+    pub task: String,
+    pub title: String,
+    pub id: String,
+    pub tries: i64,
+    pub sending: bool,
 }
 
 /// A project that is gone, and what of it can still be there.
@@ -189,8 +199,12 @@ impl Store {
             return Ok(Refusal::Missing.into());
         }
         let now = read(&mut tx, space, project, Vec::new()).await?;
-        if let Some((_, title)) = now.half_sent.into_iter().next() {
-            return Ok(Refusal::HalfSent(title).into());
+        if !now.half_sent.is_empty() || !now.flags.is_empty() {
+            return Ok(Refusal::ArchiveBlocked {
+                half_sent: now.half_sent,
+                flags: now.flags,
+            }
+            .into());
         }
         let open = now.pull_requests.iter();
         let open: BTreeSet<_> = open.map(|one| (&*one.task, one.number)).collect();
@@ -201,9 +215,6 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
 
-        if let Some(title) = watched(&mut tx, space, RolloutsOf::Project(project)).await? {
-            return Ok(Refusal::FlagIsOpen(title).into());
-        }
         // A pause of its own, because in the one before the owner may have let tasks go on.
         let at = tick(&mut tx).await?;
         sqlx::query(
@@ -731,8 +742,9 @@ async fn read(
     .fetch_all(&mut *tx)
     .await?;
     // One that the owner left as it is asks for nothing any more.
-    let half_sent = sqlx::query_as(
-        "SELECT t.id, t.title FROM sendings s JOIN tasks t ON t.space=s.space AND t.id=s.task
+    let half_sent: Vec<(String, String, String, i64, bool)> = sqlx::query_as(
+        "SELECT t.id, t.title, s.id, s.tries, s.state='sending' FROM sendings s
+        JOIN tasks t ON t.space=s.space AND t.id=s.task
         WHERE s.space=? AND t.project=? AND (s.state='sending' OR s.state='half' AND s.let_be=0)
         ORDER BY s.rowid",
     )
@@ -762,6 +774,16 @@ async fn read(
         waited_for_by: waiters
             .map(|known| (known.id.clone(), known.title.clone()))
             .collect(),
-        half_sent,
+        half_sent: half_sent
+            .into_iter()
+            .map(|(task, title, id, tries, sending)| UnfinishedRequest {
+                task,
+                title,
+                id,
+                tries,
+                sending,
+            })
+            .collect(),
+        flags: blocking_flags(tx, space, project).await?,
     })
 }

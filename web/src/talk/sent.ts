@@ -1,6 +1,6 @@
 import type { Host } from "../api/host.ts";
 import { NEW_INITIATIVE, startOf } from "../api/kept.ts";
-import type { NewAim } from "../api/types.ts";
+import type { BeginWithLead, NewAim } from "../api/types.ts";
 import { guess, UNNAMED_INITIATIVE } from "../screens/named.ts";
 
 // What a tap took of the owner's words for a new task or initiative, until its end is known. Every window has these in the
@@ -14,12 +14,17 @@ export const tappedOf = (key: string) => `${key} begun`;
 
 type Drafts = Pick<Host, "draft" | "setDraft" | "wentWith" | "catchUp">;
 
-interface Sent { text?: string }
+interface Sent { text?: string; prompt?: string }
+
+interface Begun { prompt?: string; body: Pick<BeginWithLead, "text" | "newInitiative" | "project"> }
+
+/** Only the prompt goes back in its field. Context stays with the project. */
+export const original = ({ body, prompt }: Begun) => prompt === undefined ? body : { ...body, text: prompt };
 
 /** Of a tap from before 2026-12-29 only its words say what it took. Another window may have written others since. */
 const sameWords = (host: Drafts, key: string, tap: string): boolean => {
   const [words, sent] = [host.draft<string | { goal?: string }>(key), host.draft<{ body?: Sent; told?: Sent } & Sent>(tap)];
-  return ((typeof words === "object" ? words.goal : words) ?? "").trim() === ((sent?.body ?? sent?.told ?? sent)?.text ?? "");
+  return ((typeof words === "object" ? words.goal : words) ?? "").trim() === (sent?.prompt ?? sent?.told?.prompt ?? (sent?.body ?? sent?.told ?? sent)?.text ?? "");
 };
 const went = (host: Drafts, one: string, key: string, tap: string): boolean => host.wentWith(one, tap) ?? sameWords(host, key, tap);
 
@@ -43,7 +48,8 @@ const standsIn = (there: string, words: string) => hasLines(there, words) || the
  * about a new initiative comes back where nothing stands now. A name that is only the guess from these words does not. If all of
  * it is there nothing is written: the tap can arrive after all, and then these go with it.
  */
-export function giveBack(host: Drafts, key: string, { text, newInitiative: aim }: { text?: string; newInitiative?: NewAim } = {}): void {
+export function giveBack(host: Drafts, key: string, { text: sent, prompt, newInitiative: aim }: Sent & { newInitiative?: NewAim } = {}): void {
+  const text = prompt ?? sent;
   host.catchUp(key, host.draft(tappedOf(key)) ? tappedOf(key) : toldOf(key));
   if (!text?.trim()) return;
   const kept = host.draft<string | { goal?: string }>(key);
@@ -67,9 +73,10 @@ export function giveBack(host: Drafts, key: string, { text, newInitiative: aim }
 export function letGo(host: Drafts, key: string): void {
   const tap = tappedOf(key);
   host.catchUp(key, tap);
-  const body = host.draft<{ body: { text?: string; newInitiative?: NewAim; project?: { name: string; folder: string } } }>(tap)?.body, project = body?.project;
+  const sent = host.draft<Begun>(tap);
+  const project = sent?.body.project;
   const isChosen = host.draft(startOf(key)) !== undefined && !went(host, startOf(key), key, tap);
-  giveBack(host, key, body);
-  if (project && !isChosen) host.setDraft(startOf(key), { ...host.draft<object>(startOf(key)), name: project.name, folder: project.folder });
+  if (sent) giveBack(host, key, original(sent));
+  if (project && !isChosen) host.setDraft(startOf(key), { ...host.draft<object>(startOf(key)), name: project.name, ...(!project.checkout && { folder: project.folder }) });
   host.setDraft(tap, undefined);
 }

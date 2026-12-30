@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { dock, newTask, step, toSettings } from "../browser/orchard.ts";
+import { useRepository, dock, newTask, step, toSettings } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 test("from an empty Orchard to an accepted branch", async ({ page, orchard }) => {
@@ -13,6 +13,7 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   expect(await page.evaluate(async () => (await fetch("/look.js")).headers.get("content-type"))).toMatch(/javascript/);
 
   await page.goto(`${orchard.url}#/projects/new`);
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await page.getByLabel("Name", { exact: true }).fill("Bells");
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");

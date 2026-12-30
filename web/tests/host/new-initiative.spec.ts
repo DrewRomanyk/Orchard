@@ -1,6 +1,6 @@
 // Guards tap, data: one tap makes one initiative and starts its Lead, also when the answer got lost
 import type { Page } from "@playwright/test";
-import { projectChoice, SEND, sidebar, takes } from "../browser/orchard.ts";
+import { useRepository, projectChoice, SEND, sidebar, takes } from "../browser/orchard.ts";
 import { expect, loses, test, type Orchard } from "./orchard.ts";
 
 // A new initiative against the real Host: one tap makes it and gives the owner's words to the Lead.
@@ -13,6 +13,7 @@ const answers = (message: number, text: string) => `call take_messages {}\ncall 
 test("one tap makes an initiative and starts the Lead with the words, also when the answer got lost", async ({ page, orchard }) => {
   orchard.script("lead", answers(1, "When does the night begin?"));
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await page.getByLabel("Name", { exact: true }).fill("Bells");
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");

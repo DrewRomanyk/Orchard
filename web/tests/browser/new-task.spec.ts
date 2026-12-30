@@ -1,6 +1,6 @@
 // Guards tap, data: one tap makes a project, its Lead and its task once
 import type { Page } from "@playwright/test";
-import { addProject, asBefore, audit, expect, pickProject, projectChoice, takes, tapRow, test, type Orchard } from "./orchard.ts";
+import { addProject, asBefore, audit, expect, holdRequest, pickProject, projectChoice, takes, tapRow, useRepository, SEND, test, type Orchard } from "./orchard.ts";
 
 // A new project begins with the words for its first task. One tap makes its folder, its Lead and the message, or nothing.
 
@@ -15,6 +15,7 @@ const unknown = (page: Page) => page.getByText("It is not known whether this arr
 /** All that the tap needs. */
 const begins = async (page: Page, words = "Build me a recipe box") => {
   await wish(page).fill(words);
+  await name(page).fill("Recipe box");
   await takes(page, /^Codex/);
 };
 
@@ -29,14 +30,15 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(projectChoice(page)).toHaveAccessibleName("Project: New project");
     await expect(wish(page)).toBeFocused();
     await expect(wish(page)).toHaveValue("Build me a recipe box that works on my phone");
-    await expect(name(page)).toHaveValue("Recipe box");
+    await expect(name(page)).toHaveValue("");
+    await name(page).fill("Recipe box");
     await expect(folder(page, `${CODE}/recipe-box`)).toBeVisible();
-    await expect(page.locator("#new-project-what")).toHaveText(`Orchard makes the folder ${CODE}/recipe-box with an empty git repository, and nothing on GitHub.`);
+    await expect(page.locator("#new-project-what")).toHaveText(`New local repository ${CODE}/recipe-box · main`);
     await expect(create(page)).toHaveAttribute("aria-disabled", "true");
     await expect(create(page)).toHaveAccessibleDescription(/Choose a model for the Lead first\./);
     await audit(page);
     await takes(page, /^Codex/);
-    await expect(create(page)).toHaveAccessibleDescription(/Orchard makes the folder .*recipe-box/);
+    await expect(create(page)).toHaveAccessibleDescription(/New local repository .*recipe-box/);
     await audit(page);
     // Until the tap nothing is made.
     expect(orchard.sent()).toEqual([]);
@@ -53,54 +55,168 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
-test("before there are words nothing is guessed, and what only says how to make something is no name", async ({ page, orchard }) => {
+test("a changed bill waits beside the empty message and leaves Create project available", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const account = mock.world.accounts.find(({ id }) => id === "acc-codex")!;
+  Object.assign(account, { byUse: { mark: "m", number: 1 }, billed: "by_use", pays: "Paid by the minute." });
   await orchard.open("new");
-  const says = page.locator("#new-project-what");
-  await expect(says).toHaveText("Orchard makes a folder for it with an empty git repository, and nothing on GitHub.");
-  await expect(name(page)).toHaveValue("");
-  await expect(name(page)).toHaveAccessibleDescription(/^Orchard guesses it from what you write\./);
-  await wish(page).fill("I want an app to track my plants");
-  await expect(name(page)).toHaveValue("Track my plants");
-  await expect(name(page)).toHaveAccessibleDescription(/^Orchard guessed it\./);
-  await expect(folder(page, `${CODE}/track-my-plants`)).toBeVisible();
-  await wish(page).fill("Yes, build it");
-  await expect(name(page)).toHaveValue("New project");
-  await name(page).fill("Plants");
-  await expect(name(page)).toHaveAccessibleDescription("You can change it any time later.");
+  await begins(page, "");
+  const alone = page.getByRole("button", { name: "Create project" });
+  await expect(alone).toBeEnabled();
+  account.pays = "Paid by the hour.";
+  mock.changed();
+  const read = page.getByRole("button", { name: "I read what changed" });
+  await expect(read).toBeVisible();
+  await expect(create(page)).toBeDisabled();
+  await expect(alone).toBeEnabled();
+  await wish(page).fill("Build me a recipe box");
+  await expect(create(page)).toBeDisabled();
+  await read.click();
+  await expect(create(page)).toBeEnabled();
+  expect(orchard.sent()).toEqual([]);
 });
 
-test("the name follows the words until the owner changes it, and the folder follows the name", async ({ page, orchard }) => {
+test("creating a project without a message never says the Lead is being asked, even after a lost answer", async ({ page, orchard }) => {
+  await page.clock.install();
+  await orchard.open("new");
+  await begins(page, "");
+  const held = holdRequest(orchard.mock, "POST", "/api/new-folder");
+  const lead = page.locator("[data-slot=words]").getByRole("status").filter({ hasText: /Sending…|asking Codex first/i });
+  orchard.mock.loseAnswers = orchard.mock.loseNews = true;
+  await page.getByRole("button", { name: "Create project", exact: true }).click();
+  try {
+    await held.asked;
+    await expect(page.getByText("No agent starts.")).toBeVisible();
+    await expect(lead).toHaveCount(0);
+    await page.clock.fastForward(3500);
+    await expect(lead).toHaveCount(0);
+  } finally {
+    held.release();
+  }
+  await expect(page.getByText(/It is not known whether this project was created/)).toBeVisible();
+  await expect(lead).toHaveCount(0);
+  const before = orchard.sent().length;
+  const saved = await page.evaluate(() => localStorage.getItem("orchard.words.2 new task"));
+  expect(saved).toContain(orchard.sent()[0]!.body["requestId"]);
+  orchard.mock.loseAnswers = orchard.mock.loseNews = false;
+  await page.reload();
+  await expect(page.getByText(/It is not known whether this project was created/)).toBeVisible();
+  await expect(lead).toHaveCount(0);
+  expect(orchard.sent()).toHaveLength(before);
+  await page.getByRole("button", { name: "Create project", exact: true }).click();
+  await expect(projectChoice(page)).toHaveAccessibleName("Project: Recipe box");
+  expect(orchard.sent()).toHaveLength(before + 1);
+  const [first, ...retries] = orchard.sent();
+  expect(first).toEqual({ path: "/api/new-folder", body: { name: "Recipe box", folder: `${CODE}/recipe-box`, requestId: expect.any(String) } });
+  for (const retry of retries) expect(retry).toEqual(first);
+});
+
+for (const how of ["the retry is refused", "the owner changes it", "the other window chose a folder"] as const) test(`a lost project after a reload keeps another window's words and the right choices when ${how}`, async ({ page, orchard }) => {
+  await orchard.open("new");
+  const other = await page.context().newPage();
+  await other.goto(`${orchard.url}#/new`);
+  await expect(wish(other)).toHaveValue("");
+  const existing = how === "the retry is refused";
+  const changed = how === "the other window chose a folder";
+  await name(page).fill("Recipe box");
+  if (existing) {
+    await useRepository(page);
+    await page.getByLabel("Repository folder").fill("/code/recipes");
+    await page.getByLabel("Branch new work starts from").fill("next");
+  }
+  const add = page.getByRole("button", { name: existing ? "Add project" : "Create project", exact: true });
+  orchard.mock.loseAnswers = orchard.mock.loseNews = true;
+  await add.click();
+  const lost = page.getByText(/It is not known whether this project was created/);
+  await expect(lost).toBeVisible();
+  const sent = orchard.sent();
+  expect(sent[0]?.path).toBe(existing ? "/api/projects" : "/api/new-folder");
+  for (const retry of sent.slice(1)) expect(retry).toEqual(sent[0]);
+  orchard.mock.loseAnswers = orchard.mock.loseNews = false;
+  await wish(other).fill("Paint the tower");
+  if (changed) {
+    await name(other).fill("Bells");
+    await other.getByText("More details", { exact: true }).click();
+    await other.getByLabel("New folder").fill("/bells");
+  }
+  await other.close();
+  await page.reload();
+  await expect(lost).toBeVisible();
+  if (existing) {
+    await page.route("**/api/projects", (route) => route.request().method() === "POST"
+      ? route.fulfill({ status: 409, json: { error: "blocked", message: "Not now." } }) : route.continue());
+    await add.click();
+    await expect(page.getByText("Not now.")).toBeVisible();
+  } else await page.getByRole("button", { name: "Change it and add another one" }).click();
+  await expect(lost).toHaveCount(0);
+  await page.reload();
+  await expect(wish(page)).toHaveValue("Paint the tower");
+  await expect(name(page)).toHaveValue(changed ? "Bells" : "Recipe box");
+  if (existing) {
+    await expect(page.getByLabel("Repository folder")).toHaveValue("/code/recipes");
+    await expect(page.getByLabel("Branch new work starts from")).toHaveValue("next");
+  } else await expect(page.getByLabel("New folder")).toHaveValue(changed ? "/bells" : `${CODE}/recipe-box`);
+  expect(orchard.sent()).toEqual(sent);
+});
+
+test("only a typed name counts and clearing it lasts through blur and reload", async ({ page, orchard }) => {
+  await orchard.open("new");
+  await expect(name(page)).toHaveAttribute("required", "");
+  await expect(page.getByText("Required", { exact: true })).toBeVisible();
+  await wish(page).fill("I want an app to track my plants");
+  await takes(page, /^Codex/);
+  for (const value of ["", "   "]) {
+    await name(page).fill(value);
+    await expect(create(page)).toHaveAttribute("aria-disabled", "true");
+    await expect(create(page)).toHaveAccessibleDescription(/Give the project a name/);
+    await expect(page.getByRole("button", { name: "Create project" })).toHaveAttribute("aria-disabled", "true");
+  }
+  await name(page).fill("Plants");
+  await expect(folder(page, `${CODE}/plants`)).toBeVisible();
+  await name(page).clear();
+  await wish(page).focus();
+  await expect(name(page)).toHaveValue("");
+  await page.reload();
+  await expect(name(page)).toHaveValue("");
+  await expect(wish(page)).toHaveValue("I want an app to track my plants");
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("the folder follows the typed name until the owner chooses a path", async ({ page, orchard }) => {
   orchard.mock.taken.add(`${CODE}/rook`);
   await orchard.open("new");
   await wish(page).fill("A chess game");
-  await expect(name(page)).toHaveValue("Chess game");
+  await expect(name(page)).toHaveValue("");
   await wish(page).fill("A chess clock");
-  await expect(name(page)).toHaveValue("Chess clock");
+  await expect(name(page)).toHaveValue("");
   await name(page).fill("Rook");
   await wish(page).fill("A chess board");
   await expect(name(page)).toHaveValue("Rook");
   // Something is there already, so it is another one.
   await expect(folder(page, `${CODE}/rook-2`)).toBeVisible();
 
-  await page.getByRole("button", { name: "Change the folder" }).click();
+  await page.getByText("More details", { exact: true }).click();
   const path = page.getByLabel("New folder");
-  await expect(path).toBeFocused();
-  await expect(path).toHaveValue(`${CODE}/rook-2`);
+  await expect(path).toHaveAttribute("placeholder", `${CODE}/rook-2`);
   await takes(page, /^Codex/);
   await path.fill("games/rook");
+  await expect(path).toHaveAttribute("aria-invalid", "true");
+  await page.getByText("More details", { exact: true }).click();
+  await expect(path).toBeHidden();
+  await page.getByRole("button", { name: "Edit details" }).click();
+  await expect(path).toBeFocused();
+  await expect(path).toHaveValue("games/rook");
   await expect(create(page)).toHaveAccessibleDescription(/Enter the full path of the folder, starting with “\/”\./);
   await path.fill("/Users/drew/games/rook");
   await audit(page);
   await name(page).fill("");
   await expect(create(page)).toHaveAccessibleDescription(/Give the project a name\./);
-  // Whoever goes away from an empty name gets the guess again.
   await path.focus();
-  await expect(name(page)).toHaveValue("Chess board");
+  await expect(name(page)).toHaveValue("");
   await name(page).fill("Rook");
   await expect(path).toHaveValue("/Users/drew/games/rook");
-  await page.getByRole("button", { name: "Let Orchard choose the folder" }).click();
+  await path.clear();
   await expect(folder(page, `${CODE}/rook-2`)).toBeVisible();
-  await page.getByRole("button", { name: "Change the folder" }).click();
   await path.fill("/Users/drew/games/rook");
   await create(page).click();
   await expect(page).toHaveURL(/\?panel=lead\./);
@@ -111,9 +227,10 @@ test("the owner can name an initiative, and nobody asks for one", async ({ page,
   await orchard.open("new");
   await begins(page);
   await expect(create(page)).not.toHaveAttribute("aria-disabled", "true");
-  await page.getByText("Name an initiative, if you like").click();
+  await page.getByText("More details", { exact: true }).click();
+  await expect(page.locator("details details")).toHaveCount(0);
   const box = page.getByRole("group", { name: "Initiative" });
-  await box.getByLabel("Name", { exact: true }).fill("Cook more");
+  await box.getByLabel("Initiative name").fill("Cook more");
   await expect(create(page)).toHaveAttribute("aria-disabled", "false");
   await box.getByLabel("What is it about?").fill("We cook at home.");
   await audit(page);
@@ -129,7 +246,7 @@ test("a refusal keeps the model and initiative beside another window's words", a
   await other.goto(`${orchard.url}#/new`);
   await expect(wish(other)).toHaveValue("");
   await begins(page, "Ring only by day");
-  await page.getByText("Name an initiative, if you like").click();
+  await page.getByText("More details", { exact: true }).click();
   const aim = page.getByRole("group", { name: "Initiative" }).getByLabel("What is it about?");
   await aim.fill("Nobody wakes up at night");
   await page.route(`**${TAP}`, async (route) => {
@@ -179,13 +296,15 @@ test("the owner can take a repository that they have, and their words go along",
   orchard.mock.standsOn.set("/Users/drew/guide", "main");
   await orchard.open("new");
   await wish(page).fill("Build me a recipe box");
-  await page.getByRole("button", { name: "Use a repository that I have" }).click();
-  await expect(page.getByRole("heading", { name: "Your repository" })).toBeFocused();
-  await expect(create(page)).toHaveAccessibleDescription(/First choose your repository, or go back to a new folder\./);
+  await name(page).fill("Recipe box");
+  await page.getByText("More details", { exact: true }).click();
+  await page.getByRole("button", { name: "Use a local Git repository" }).click();
+  await expect(page.getByRole("heading", { name: "Local Git repository" })).toBeFocused();
+  await expect(create(page)).toHaveAccessibleDescription(/Choose a local Git repository\./);
   await audit(page);
   await page.getByRole("button", { name: "Back to a new folder" }).click();
   await expect(folder(page, `${CODE}/recipe-box`)).toBeVisible();
-  await page.getByRole("button", { name: "Use a repository that I have" }).click();
+  await page.getByRole("button", { name: "Use a local Git repository" }).click();
   await page.getByLabel("Repository folder").fill("/Users/drew/guide");
   await page.getByLabel("Name", { exact: true }).fill("Guide");
   await page.getByRole("button", { name: "Add project" }).click();
@@ -224,7 +343,7 @@ test("a lost answer makes nothing twice, and the page goes on once the project i
   mock.loseAnswers = mock.loseNews = true;
   await create(page).click();
   await expect(unknown(page)).toBeVisible();
-  for (const one of [wish(page), name(page), projectChoice(page), page.getByRole("button", { name: "Change the folder" })]) await expect(one).toBeDisabled();
+  for (const one of [wish(page), name(page), projectChoice(page), page.getByLabel("New folder")]) await expect(one).toBeDisabled();
   await audit(page);
   mock.loseAnswers = false;
   await create(page).click();
@@ -345,7 +464,7 @@ test("in the demo a new project is made too, and nobody is sent to a repository 
   orchard.mock.demo = true;
   await orchard.open("new");
   await begins(page);
-  await expect(page.getByRole("button", { name: "Use a repository that I have" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Use a local Git repository" })).toHaveCount(0);
   await create(page).click();
   await expect(page).toHaveURL(/\?panel=lead\./);
   expect(taps(orchard)).toHaveLength(1);
@@ -361,4 +480,30 @@ test("a task about an artifact begins in the field, below what stands there alre
   await expect(page).toHaveURL(/#\/projects\/prj-orchard\/new$/);
   await expect(wish(page)).toHaveValue(/^Ring only by day\n\nAbout “[^]+”, https:\/\/[^]+:\n$/);
   expect(orchard.sent()).toEqual([]);
+});
+
+test("context stays visible and goes once when choosing another project", async ({ page, orchard }) => {
+  await orchard.open("new");
+  await wish(page).fill("Build a clock.");
+  await page.getByText("More details", { exact: true }).click();
+  await page.getByLabel("Context for the Lead").fill("Keep the bell.");
+  await pickProject(page, "Engineering pack");
+  const all = "Build a clock.\n\nKeep the bell.";
+  await expect(wish(page)).toHaveValue(all);
+  await addProject(page);
+  await pickProject(page, "Engineering pack");
+  await expect(wish(page)).toHaveValue(all);
+  await page.getByRole("button", { name: SEND }).click();
+  await expect.poll(() => orchard.sent().map(({ body }) => body.text)).toEqual([all]);
+});
+
+test("creating a project alone keeps the model for the unsent task", async ({ page, orchard }) => {
+  await orchard.open("new");
+  await begins(page);
+  await page.getByRole("button", { name: "Create project", exact: true }).click();
+  await expect(projectChoice(page)).toHaveAccessibleName("Project: Recipe box");
+  await expect(wish(page)).toHaveValue("Build me a recipe box");
+  expect(taps(orchard)).toEqual([]);
+  await page.getByRole("button", { name: SEND }).click();
+  await expect.poll(() => taps(orchard)).toEqual([expect.objectContaining({ accountId: "acc-codex", text: "Build me a recipe box" })]);
 });

@@ -33,6 +33,21 @@ pub struct NewProject<'a> {
     pub how_to_try: Option<&'a HowToTry>,
 }
 
+impl NewProject<'_> {
+    pub(crate) fn receipt(&self, folder: &str) -> String {
+        let how = self.how_to_try.map(|h| (&h.command, &h.opens, &h.note));
+        json(&(
+            "project",
+            self.name,
+            folder,
+            self.git,
+            self.base,
+            json(self.checks),
+            how,
+        ))
+    }
+}
+
 /// What the owner can change about a project later.
 #[derive(Clone, Copy, Debug)]
 pub struct Settings<'a> {
@@ -357,16 +372,27 @@ impl Store {
         tap: Tap<'_>,
         new: NewProject<'_>,
     ) -> Result<Tapped<String>> {
-        let how = new.how_to_try.map(|h| (&h.command, &h.opens, &h.note));
-        let what = json(&(
-            "project",
-            new.name,
-            new.repo,
-            new.git,
-            new.base,
-            json(new.checks),
-            how,
-        ));
+        let what = new.receipt(new.repo);
+        self.add_project(tap, new, what).await
+    }
+
+    /// A retry needs only the path on screen, even if the folder has since gone away.
+    pub async fn create_empty_project(
+        &self,
+        tap: Tap<'_>,
+        new: NewProject<'_>,
+        folder: &str,
+    ) -> Result<Tapped<String>> {
+        let what = json(&("empty-project", new.name, folder));
+        self.add_project(tap, new, what).await
+    }
+
+    async fn add_project(
+        &self,
+        tap: Tap<'_>,
+        new: NewProject<'_>,
+        what: String,
+    ) -> Result<Tapped<String>> {
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());

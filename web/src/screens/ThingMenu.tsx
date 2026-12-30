@@ -1,9 +1,10 @@
-import { useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { ArtifactSummary, Project, TaskSummary, Thread } from "../api/types.ts";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLink, DropdownMenuSeparator } from "../components/dropdown-menu.tsx";
 import { Popover, PopoverContent } from "../components/popover.tsx";
 import { Question, QuestionTitle } from "../components/question.tsx";
+import type { OpenTabs } from "../frame/Tabs.tsx";
 import { afterMenu } from "../frame/SidePanel.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
@@ -11,7 +12,7 @@ import { inOneLine, ofArtifact } from "../ui/chips.ts";
 import { closed } from "../ui/focus.ts";
 import { missOf } from "../ui/moved.ts";
 import { Place } from "../ui/parts.tsx";
-import { href, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
+import { href, isFull, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
 import { readOf } from "../ui/tabs.ts";
 import { useRead, useSay } from "../ui/use.ts";
 import { ArchiveArea, useArchiving } from "./Archived.tsx";
@@ -43,9 +44,11 @@ function touched(button: HTMLElement): DOMRect {
  * browser's own one stays. A drawer needs an area of its own, with `near` for what
  * is refused there, because it hides what stands on the page.
  */
-export function MenuArea({ near, children }: { near?: string; children: ReactNode }) {
+export function MenuArea({ near, tabs, children }: { near?: string; tabs?: Pick<OpenTabs, "all" | "close">; children: ReactNode }) {
   // Whoever goes to another page leaves the menu too, and whatever a tap in it still waits for.
-  const page = withPanel(usePlace().hash);
+  const here = usePlace();
+  // Close others can only close the tabs that stood there when the menu opened.
+  const page = tabs ? JSON.stringify([here.hash, tabs.all.map(({ key, link }) => [key, link])]) : withPanel(here.hash);
   const [at, stand] = useState<At>();
   const count = useRef(0);
   const [open, setOpen] = useState(false);
@@ -70,7 +73,7 @@ export function MenuArea({ near, children }: { near?: string; children: ReactNod
       onKeyDown={(event) => {
         if (event.defaultPrevented || event.repeat || event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
         const from = find(event.target);
-        if (from) show(event, from, from.dataset["menu"]!, from.getBoundingClientRect());
+        if (from && !isSelected(from)) show(event, from, from.dataset["menu"]!, from.getBoundingClientRect());
       }}
       onClick={(event) => {
         const from = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-more]") : null;
@@ -79,7 +82,8 @@ export function MenuArea({ near, children }: { near?: string; children: ReactNod
       }}>
       {children}
       {near !== undefined && <div className="absolute inset-x-2.5 bottom-2.5 z-1 empty:hidden"><Place id={near} /></div>}
-      {at && <Of key={at.n} at={at} near={near} open={open} setOpen={setOpen} />}
+      {at && (tabs ? <OfTab key={at.n} at={at} near={near} open={open} setOpen={setOpen} tabs={tabs} />
+        : <Of key={at.n} at={at} near={near} open={open} setOpen={setOpen} />)}
     </div>
   );
 }
@@ -90,6 +94,7 @@ function Of(has: Has) {
   const { about } = has.at;
   const dot = about.indexOf("."), id = about.slice(dot + 1);
   switch (about.slice(0, dot)) {
+    case "initiative": return <OfInitiative {...has} id={id} />;
     case "task": return <OfTask {...has} id={id} />;
     case "thread": return <OfThread {...has} id={id} />;
     case "project": return <OfProject {...has} id={id} />;
@@ -131,6 +136,42 @@ function CopyLink({ address, close }: { address: string; close: () => void }) {
       }}>Copy link</DropdownMenuItem>
       {failed && <p role="status" className="px-2 py-1 text-sm text-muted-foreground">The browser did not let Orchard copy it: <span className="font-mono text-xs wrap-anywhere text-foreground select-all"><Inert text={address} /></span></p>}
     </>
+  );
+}
+
+function OfTab({ tabs, ...has }: Has & { tabs: Pick<OpenTabs, "all" | "close"> }) {
+  const here = usePlace();
+  const current = useRef<typeof tabs | undefined>(tabs);
+  useLayoutEffect(() => {
+    current.current = tabs;
+    return () => { current.current = undefined; };
+  }, [tabs]);
+  const tab = tabs.all.find(({ link }) => has.at.about === `tab.${link}`);
+  if (!tab) return null;
+  const to = withPanel(here.hash, tab.link, isFull(here));
+  // Let the menu give the keyboard back to the strip before the next panel can take it.
+  const close = (others = false) => void closed().then(() => {
+    current.current?.close(tab.key, others);
+  });
+  return (
+    <Menu {...has} name={tab.whole}>
+      <DropdownMenuLink href={to} target="_blank" rel="noopener">Open in new tab</DropdownMenuLink>
+      <CopyLink address={new URL(to, location.href).href} close={() => has.setOpen(false)} />
+      <DropdownMenuSeparator />
+      <DropdownMenuItem onClick={() => close()}>Close</DropdownMenuItem>
+      <DropdownMenuItem disabled={tabs.all.length < 2} onClick={() => close(true)}>Close others</DropdownMenuItem>
+    </Menu>
+  );
+}
+
+function OfInitiative({ id, ...has }: Has & { id: string }) {
+  const initiative = useRead(paths.read.initiatives).value?.find((one) => one.id === id);
+  const at = ["initiatives", id];
+  return initiative && (
+    <Menu {...has} name={initiative.name}>
+      <DropdownMenuLink href={href(at)}>Open</DropdownMenuLink>
+      <CopyLink address={addressOf(at)} close={() => has.setOpen(false)} />
+    </Menu>
   );
 }
 

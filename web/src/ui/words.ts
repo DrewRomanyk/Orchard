@@ -66,14 +66,28 @@ export const priorityWord: Record<Priority, string> = { urgent: "Urgent", high: 
 export const endingMayWait = (ending: Run["ending"]): boolean =>
   ending !== "failed" && ending !== "lost" && ending !== "asked";
 
-/** What a thread is at, if there is anything to say. */
-export const threadWord = ({ place, status, waits, isEnding, unread, back, run }: Pick<Thread, "place" | "status" | "waits" | "isEnding" | "unread" | "back"> & { run?: Pick<Thread["run"], "closing" | "ending"> }): string | undefined =>
-  (waits ? "Your message waits"
-    : place === "working" || status === "working" ? "Working"
-    : unread ? "New answer"
-    : back ? "Back from a snooze"
-    : (place as string) === "waiting" || (place === "yours" && (isEnding || run?.closing === true) && endingMayWait(run?.ending)) ? "Waiting"
-    : undefined);
+export type ThreadStanding = Pick<Thread, "place" | "status" | "waits" | "isEnding" | "unread" | "back"> & { run?: Pick<Thread["run"], "closing" | "ending"> };
+export const threadLabel = { yours: "Open", working: "Working", waiting: "Waiting", snoozed: "Snoozed", settled: "Settled", needs: "Needs you" };
+
+/** Reading an answer or seeing a returned thread never changes what its agent is doing. */
+export function threadState({ place, status, waits, isEnding, run }: ThreadStanding, needs = false): keyof typeof threadLabel {
+  if (waits !== undefined || needs) return "needs";
+  if (place === "working" || status === "working") return "working";
+  if (place === "snoozed" || place === "settled") return place;
+  if ((place as string) === "waiting" || (isEnding || run?.closing === true) && endingMayWait(run?.ending)) return "waiting";
+  return "yours";
+}
+
+/** The sidebar already names the folded groups. Chips and tabs give the full state. */
+export function threadWord(thread: ThreadStanding, state = threadState(thread), full = false): string | undefined {
+  const news: string[] = [];
+  if (thread.unread) news.push("New answer");
+  if (thread.back !== undefined) news.push("Back from a snooze");
+  const word = thread.waits !== undefined ? "Your message waits" : threadLabel[state];
+  const named = full || state === "needs" || state === "working" || state === "waiting" && !news.length;
+  const [first, ...rest] = named ? [word, ...news] : news;
+  return first ? [first, ...rest.map((one) => one.toLowerCase())].join(", ") : undefined;
+}
 
 const INITIATIVE: Record<InitiativeState, string> = {
   empty: "No tasks yet",

@@ -41,14 +41,15 @@ export const useInPlace = (): boolean => useContext(Whole);
 const Full = createContext(false);
 
 /** Says in full what the tab above it says in a word, and stays there. In place of a page it is that page's title. `end` stands at its right. */
-export function PanelTitle({ name, end, children }: { name: string; end?: ReactNode; children: ReactNode }) {
+export function PanelTitle({ name, end, children, inTab }: { name: string; inTab?: boolean; end?: ReactNode; children: ReactNode }) {
   // The page has one title, and its own cannot be seen then.
   const Heading = useContext(Full) ? "h1" : "h2";
   const stays = useRef(false);
   useEffect(() => { stays.current = true; }, []);
-  const looks = "min-w-0 font-sans text-base font-semibold tracking-normal";
+  const hidden = inTab && !end;
+  const looks = hidden ? "sr-only" : "min-w-0 font-sans text-base font-semibold tracking-normal";
   return (
-    <div data-slot="panel-title" className="sticky top-(--panel-top) z-1 flex min-h-11 items-center justify-between gap-2 border-b border-border bg-background px-4 py-1.5">
+    <div data-slot="panel-title" className={`sticky top-(--panel-top) z-1 ${hidden ? "h-0" : "flex min-h-11 items-center justify-between gap-2 border-b border-border bg-background px-4 py-1.5"}`}>
       {useContext(Whole) ? <OwnTitle stays={stays} name={name} className={looks}>{children}</OwnTitle> : <Heading className={looks}>{children}</Heading>}
       {end}
     </div>
