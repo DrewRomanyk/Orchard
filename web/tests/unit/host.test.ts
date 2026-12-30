@@ -2019,6 +2019,78 @@ test("signing out takes back the codes that were opened before, and says nothing
   assert.deepEqual([host.status().phase, wire.posts().length, wire.keep.read()], [{ kind: "signed_out" }, 1, undefined]);
 });
 
+test("a link that is opened again while another one waits is the last one, and the page speaks of it", async () => {
+  const { host, wire, codes, says, answers } = await signedOut();
+  await host.open();
+  for (const code of ["first", "second", "first"]) void host.signIn(code);
+  await settle();
+  wire.posts()[0]!.drop();
+  await settle();
+  await answers(1, 403, USED);
+  assert.deepEqual(codes(), ["first", "second"]);
+  assert.match(says()!, /^Orchard did not answer/);
+  for (const code of ["third", "fourth", "fifth", "fourth"]) void host.signIn(code);
+  await settle();
+  for (const nth of [2, 3, 4]) await answers(nth, 403, USED);
+  assert.deepEqual(codes().slice(2), ["third", "fifth", "fourth"]);
+});
+
+for (const why of ["Orchard did not answer the last code", "a change is on its way"]) test(`a page that signed in does not load again after its codes while ${why}`, async () => {
+  const { host, wire, renewed, answers } = await signedOut();
+  await host.open();
+  void host.signIn("first");
+  void host.signIn("second");
+  await settle();
+  await answers(0, 200, { signedIn: true, owner: "Drew", pageKey: "token" });
+  if (why.startsWith("Orchard")) wire.posts()[1]!.drop();
+  else {
+    wire.held.add("POST /api/act");
+    void host.change("/api/act", {});
+    await settle();
+    wire.posts()[1]!.answer(200, { signedIn: true, owner: "Drew" });
+  }
+  await settle();
+  const { phase, old } = host.status();
+  assert.deepEqual([renewed(), phase.kind, old], [0, "signed_in", true], "it says that it is old");
+  if (!why.startsWith("Orchard")) wire.posts()[2]!.answer(200, {});
+  await settle();
+});
+
+for (const lost of [false, true]) test(`a code that was opened before "Sign out" begins no session${lost ? ", also if the answer to that tap was lost" : ""}`, async () => {
+  const { host, wire } = await open();
+  wire.held.add("POST /api/session").add("DELETE /api/session");
+  void host.signIn("code");
+  await settle();
+  const out = host.signOut();
+  wire.key = "another";
+  wire.posts()[0]!.answer(200, { signedIn: true, owner: "Drew", pageKey: "another" });
+  await settle();
+  assert.equal(host.isLeaving(), true, "the tap is not cut off");
+  const tap = wire.calls.find(({ method }) => method === "DELETE")!;
+  if (lost) tap.drop();
+  else tap.answer(401, { error: "signed_out", message: "Bye" });
+  wire.held.delete("DELETE /api/session");
+  await out;
+  await settle();
+  await settle();
+  assert.deepEqual([host.status().phase, wire.keep.read()], [{ kind: "signed_out" }, undefined]);
+});
+
+test("a link that is opened after the tap at \"Sign out\" goes out once that is done, and signs in", async () => {
+  const { host, wire } = await open();
+  wire.held.add("DELETE /api/session");
+  const out = host.signOut();
+  const signs = host.signIn("code");
+  await settle();
+  assert.equal(wire.posts().length, 0);
+  wire.key = "another";
+  wire.calls.find(({ method }) => method === "DELETE")!.answer(200, {});
+  await out;
+  await signs;
+  await settle();
+  assert.deepEqual([host.status().phase.kind, wire.keep.read(), wire.posts().length], ["signed_in", "another", 1]);
+});
+
 for (const away of [false, true]) test(`a code that is opened while the page ${away ? "cannot reach Orchard" : "still asks who is signed in"} goes out after the one it was loaded with`, async () => {
   const { wire, host, kind, codes, says, answers } = await signedOut();
   wire.up = !away;

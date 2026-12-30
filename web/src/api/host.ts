@@ -193,6 +193,10 @@ export class Host {
   #codes: string[] = [];
   /** The one that has no answer yet. */
   #sent: string | undefined;
+  /** The one that the owner opened last. The page speaks of no other. */
+  #last: string | undefined;
+  /** Those that they opened before the tap at "Sign out", which takes them back. */
+  #before = new Set<string>();
   /** While codes go out, one after the other. */
   #signs: Promise<Outcome<Session>> | undefined;
   /** Aborted when the owner signs out. A session that ends by itself, or one that begins, must not take a code along. */
@@ -400,37 +404,49 @@ export class Host {
 
   #sendCode(code: string): Promise<Outcome<Session>> {
     this.#didNotSignIn(undefined);
+    this.#last = code;
+    this.#before.delete(code);
     // The same link opened twice is one code, and the Host would count the second as a wrong one.
-    if (code !== this.#sent && !this.#codes.includes(code)) this.#codes.push(code);
+    this.#codes = this.#codes.filter((one) => one !== code);
+    if (code !== this.#sent) this.#codes.push(code);
     return this.#signs ??= this.#sendEach();
   }
 
-  /** Each goes out once, and after the answer to the one before, so what the page says in the end is about the last one. */
+  /** Each goes out once, and after the answer to the one before. */
   async #sendEach(): Promise<Outcome<Session>> {
-    let outcome: Outcome<Session> = { kind: "ignored" };
+    let outcome: Outcome<Session> = { kind: "ignored" }, ofLast: Outcome<Session> = outcome;
     this.#loadsAfter = false;
     try {
       while (this.#codes.length > 0) {
         // Until then it stays in the line, so that entering does not load the page again and take it along.
-        while (this.#asks) await this.#opens;
-        const isIn = this.#status.phase.kind === "signed_in";
-        this.#sent = this.#codes.shift()!;
-        outcome = await this.#send(this.#sent);
+        const first = this.#asks ? this.#opens : this.#leaving;
+        if (first) {
+          await first;
+          continue;
+        }
+        const isIn = this.#status.phase.kind === "signed_in", { signal: goesOn } = this.#signing;
+        const code = this.#sent = this.#codes.shift()!;
+        outcome = await this.#send(code, goesOn);
+        await this.#leaving; // Entering would take back that the owner signs out.
         this.#sent = undefined;
+        // Of a sign-out whose answer was lost nobody knows whether it ended the session, so this must begin none.
+        if (goesOn.aborted || this.#wished !== undefined && this.#before.has(code)) outcome = { kind: "ignored" };
+        if (code === this.#last) ofLast = outcome;
         // Whoever was signed in gets another session only if the one here had ended without this page knowing.
         if (outcome.kind === "done" && (!isIn || outcome.value.pageKey !== undefined)) this.#enter(outcome.value);
       }
-      if (outcome.kind === "refused") this.#didNotSignIn(outcome.refusal.message);
-      if (outcome.kind === "unknown") this.#didNotSignIn("Orchard did not answer. Check that it is running, then try again.");
-      if (this.#loadsAfter && this.#status.phase.kind === "signed_in" && !this.hasDrafts()) this.#renew?.();
-      return outcome;
+      if (ofLast.kind === "refused") this.#didNotSignIn(ofLast.refusal.message);
+      if (ofLast.kind === "unknown") this.#didNotSignIn("Orchard did not answer. Check that it is running, then try again.");
+      // Only if Orchard was just there, and nothing that the owner did since would be lost. Otherwise the page says that it is old.
+      const isThere = outcome.kind === "done" || outcome.kind === "refused";
+      if (this.#loadsAfter && isThere && this.#status.phase.kind === "signed_in" && this.#busy.size === 0 && !this.#leaving && !this.hasDrafts()) this.#renew?.();
+      return ofLast;
     } finally {
       this.#signs = undefined;
     }
   }
 
-  async #send(code: string): Promise<Outcome<Session>> {
-    const { signal: goesOn } = this.#signing;
+  async #send(code: string, goesOn: AbortSignal): Promise<Outcome<Session>> {
     try {
       const session = await this.#inTime(async (signal) => {
         const answer = await this.#ask("POST", "/api/session", { code }, signal);
@@ -440,7 +456,7 @@ export class Host {
       if (!session.signedIn) return { kind: "refused", refusal: { error: "signed_out", message: "That code did not work." } };
       return { kind: "done", value: session };
     } catch {
-      return { kind: goesOn.aborted ? "ignored" : "unknown" };
+      return { kind: "unknown" };
     }
   }
 
@@ -457,6 +473,8 @@ export class Host {
    */
   async signOut(): Promise<Outcome<undefined>> {
     if (this.#status.phase.kind !== "signed_in" || this.#leaving) return { kind: "ignored" };
+    this.#before = new Set(this.#codes);
+    if (this.#sent !== undefined) this.#before.add(this.#sent);
     const leaving = this.#signOut(this.#life);
     this.#leaving = leaving;
     this.#tell();
@@ -1050,7 +1068,7 @@ export class Host {
       return;
     }
     if (ended !== "itself") {
-      this.#codes = [];
+      this.#codes = ended ? [] : this.#codes.filter((code) => !this.#before.has(code));
       this.#signing.abort();
       this.#signing = new AbortController();
     }
