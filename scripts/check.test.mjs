@@ -984,20 +984,27 @@ test("a change repeats its tests, and a joint commit only those that no pull req
 });
 
 test("page tests that one worker has to play one after the other stay in one part, in every division", () => {
-  const files = { "browser/fresh": 5, "browser/notices": 4, "host/prepared": 2, "browser/app": 9, "host/thread": 4 }, together = ["browser/fresh", "browser/notices", "host/prepared"];
-  const lists = Object.entries(files).flatMap(([file, many]) => (file.startsWith("host") ? ["desktop"] : ["desktop", "phone"]).flatMap(project => Array.from({ length: many }, (_, at) => ({ file: `tests/${file}.spec.ts`, title: `${file} ${at}`, line: at + 1, project }))));
+  const files = { "browser/fresh": 5, "browser/notices": 4, "host/prepared": 2, "browser/app": 9, "host/thread": 4 }, together = ["browser/fresh", "browser/notices", "host/prepared"], added = "browser/a-new-one";
+  const lists = Object.entries({ ...files, [added]: 4 }).flatMap(([file, many]) => (file.startsWith("host") ? ["desktop"] : ["desktop", "phone"]).flatMap(project => Array.from({ length: many }, (_, at) => ({ file: `tests/${file}.spec.ts`, title: `${file} ${at}`, line: at + 1, project }))));
   // Those that say so in their text, and no others.
   const said = Object.keys(files).filter(file => staysInOneWorker(readFileSync(join(here, `web/tests/${file}.spec.ts`), "utf8")));
   assert.deepEqual(said, together);
-  assert.deepEqual(['mode: "serial"', "mode: 'default'", "test.describe.serial(", 'mode: "parallel"', "timeout: 180_000", 'mode:"no-cors"'].map(staysInOneWorker), [true, true, true, false, false, false]);
+  // Playwright takes all of these for the same. What this cannot tell for sure stays together.
+  const of = (...words) => words.map(one => staysInOneWorker(`test.describe${one}`));
+  assert.deepEqual(of('.configure({ mode: "serial" })', '.configure({ "mode": "serial" })', '.configure({ mode : "default" })', '.configure({ mode: /* why */ "serial" })', ".configure(ONE)", '["configure"](ONE)', ".serial(", '["serial"](', '.configure({ timeout: 1, mode: "serial" })', ".configure({ timeout: 1_000 }); test.describe.configure(ONE)"), Array(10).fill(true));
+  assert.deepEqual(of(".configure({ timeout: 180_000 })", '("one", () => {}); fetch("/", { mode: "no-cors" })'), [false, false]);
+  assert.deepEqual(["fullyParallel: true", "fullyParallel: false", "test.describe.configure(ONE)"].map(shared => staysInOneWorker("", shared)), [false, true, true]);
+  writeFileSync(join(root, `web/tests/${added}.spec.ts`), 'test.describe.configure({ "mode": "serial" });\n');
+  together.push(added);
   const tell = root + "-tell.json", most = { pages: new Set(), host: new Set() };
+  const partsFor = (kind, name, of) => Array.from({ length: of }, (_, at) => {
+    // Nothing plays here, so the step says at its end that files are missing. What counts is what it was given.
+    runWith({ lists }, [], "--part", `${kind}:${at + 1}/${of}`, "--tell", tell);
+    return JSON.parse(readFileSync(tell, "utf8")).steps.find(one => one.name === name).share.ran;
+  });
   for (const { host, pages } of Object.values(DIVISIONS)) most.pages.add(pages.most) && most.host.add(host.most);
   for (const [kind, name] of [["pages", "Browser: test:browser"], ["host", "Browser: test:host"]]) for (const of of most[kind]) {
-    const parts = Array.from({ length: of }, (_, at) => {
-      // Nothing plays here, so the step says at its end that files are missing. What counts is what it was given.
-      runWith({ lists }, [], "--part", `${kind}:${at + 1}/${of}`, "--tell", tell);
-      return JSON.parse(readFileSync(tell, "utf8")).steps.find(one => one.name === name).share.ran;
-    });
+    const parts = partsFor(kind, name, of);
     const all = lists.filter(one => one.file.startsWith(`tests/${kind === "pages" ? "browser" : "host"}/`));
     assert.deepEqual([parts.flat().length, new Set(parts.flat()).size], [all.length, all.length]);
     for (const file of together) for (const project of ["desktop", "phone"]) {
@@ -1005,6 +1012,16 @@ test("page tests that one worker has to play one after the other stay in one par
       if (all.some(one => `[${one.project}] web/${one.file} ` === start)) assert.equal(parts.filter(ran => ran.some(one => one.startsWith(start))).length, 1, `${start} of ${of}`);
     }
   }
+  // Any file can get it from what all of them use.
+  const withThread = () => partsFor("host", "Browser: test:host", 3).filter(ran => ran.some(one => one.includes("tests/host/thread.spec.ts"))).length;
+  assert.equal(withThread() > 1, true, "each test by itself where nothing says otherwise");
+  for (const file of ["web/tests/host/orchard.ts", "web/playwright.host.config.ts"]) {
+    const before = readFileSync(join(root, file), "utf8");
+    appendFileSync(join(root, file), "\ntest.describe.configure(ONE);\n");
+    assert.equal(withThread(), 1, file);
+    writeFileSync(join(root, file), before);
+  }
+  rmSync(join(root, `web/tests/${added}.spec.ts`));
 });
 
 test("the parts of a divided check run together exactly what the whole one runs", () => {

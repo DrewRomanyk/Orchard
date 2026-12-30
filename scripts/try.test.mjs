@@ -281,10 +281,10 @@ function gitHub(file) {
   // So many answers of this kind are bad ones.
   const bad = Object.keys(hub.breaks ?? {}).find(one => path.includes(one) && hub.breaks[one]-- > 0);
   if (bad) { put(); console.error(`gh: ${bad === "/logs" ? "Not Found (HTTP 404)" : bad.endsWith("/jobs") ? "API rate limit exceeded (HTTP 403)" : hub.words ?? "Bad Gateway (HTTP 502)"}`); process.exit(1); }
-  const run = id => hub.runs.find(one => one.id === Number(id)), isUnset = path.endsWith("/variables/PLACES") && hub.places === undefined;
+  const run = id => hub.runs.find(one => one.id === Number(id)), isUnset = path.endsWith("/variables/PLACES") && [hub.places].flat()[0] == null;
   const [, id, what] = /\/actions\/runs\/(\d+)(?:\/(\w+))?/.exec(path) ?? [];
   if (isUnset) { console.error("gh: Not Found (HTTP 404)"); process.exitCode = 1; }
-  else if (path.endsWith("/variables/PLACES")) said.push({ name: "PLACES", value: [hub.places].flat().at(0), updated_at: hub.changed }), hub.places.length > 1 && Array.isArray(hub.places) && hub.places.shift();
+  else if (path.endsWith("/variables/PLACES")) said.push({ name: "PLACES", value: [hub.places].flat().at(0), updated_at: hub.changed ?? "2026-01-01T00:00:00Z" }), hub.places.length > 1 && Array.isArray(hub.places) && hub.places.shift();
   else if (/\/git\/commits\//.test(path)) { if (hub.isUnknown) { console.error("gh: Not Found (HTTP 404)"); process.exitCode = 1; } }
   else if (/dispatches$/.test(path)) {
     const place = args.find(one => one.startsWith("inputs[place]=")).slice("inputs[place]=".length), id = 100 + hub.runs.length;
@@ -378,8 +378,8 @@ test("a try that began with more places goes for a check, also beside a repeat o
   // And if a repeat has the computer that would do for both.
   const ended = { status: "completed", conclusion: "cancelled", jobs: [{ steps: [{ name: "Try" }], started_at: "2026-12-29T00:00:05Z", completed_at: "2026-12-29T00:01:05Z" }] };
   const stops = () => ({ 1: waits }), isStopped = id => ({ 1: { ...waits, jobs: [job("Build")] }, [id]: ended });
-  // And if the check was planned with another number of places.
-  for (const [many, places, comes, more = [], changed] of [[9, "24", stops], [6, "24", isStopped], [0, "19", stops, [repeated(30)]], [0, "23", isStopped, [repeated(30)]], [0, "20", stops, [], CHANGED], [0, "24", isStopped, [], CHANGED]]) {
+  // And if the check was planned with another number of places, also if somebody removed the variable since.
+  for (const [many, places, comes, more = [], changed] of [[9, "24", stops], [6, "24", isStopped], [0, "19", stops, [repeated(30)]], [0, "23", isStopped, [repeated(30)]], [0, "20", stops, [], CHANGED], [0, "24", isStopped, [], CHANGED], [0, null, stops]]) {
     const others = [...Array.from({ length: many }, (_, at) => tried(at + 10, at + 1)), ...more], id = 101 + others.length;
     const then = [{}, {}, {}, comes(id), {}, {}, {}, {}, Object.fromEntries([1, ...others.map(one => one.id)].map(id => [id, DONE])), {}, {}, {}, { [id + 1]: DONE }];
     rmSync(join(root, "home/.cache/orchard/tries/asked"), { recursive: true, force: true });
@@ -393,9 +393,10 @@ test("a try that began with more places goes for a check, also beside a repeat o
 });
 
 test("a try waits beside a check that can have been planned with more places than there are now", async () => {
-  for (const [created_at, begins] of [[BEFORE, /^Waits: 1 check may want 23 of GitHub's 21 computers\.\nTries /], [AFTER, /^Tries /]]) {
+  // Without the variable nobody can say since when, so any check can be such a one.
+  for (const [created_at, begins, places = "21"] of [[BEFORE, /^Waits: 1 check may want 23 of GitHub's 21 computers\.\nTries /], [AFTER, /^Tries /], [AFTER, /^Waits: 1 check may want 23 of GitHub's 20 computers\.\nTries /, null]]) {
     rmSync(join(root, "home/.cache/orchard/tries/asked"), { recursive: true, force: true });
-    const { code, said } = await tries({ runs: [{ ...check(1), created_at, jobs: [job("Build")] }], then: [{}, {}, { 1: DONE }, {}, { 101: DONE }], log: logOf(END), places: "21", changed: CHANGED }, "journeys/a.rs");
+    const { code, said } = await tries({ runs: [{ ...check(1), created_at, jobs: [job("Build")] }], then: [{}, {}, { 1: DONE }, {}, { 101: DONE }], log: logOf(END), places, changed: CHANGED }, "journeys/a.rs");
     assert.equal(code, 0, said);
     assert.match(said, begins);
   }

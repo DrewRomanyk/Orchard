@@ -224,7 +224,8 @@ function placesNow(its) {
   } catch (error) {
     if (!/HTTP 40[34]/.test(error.stderr ?? "") || /rate limit/i.test(error.stderr)) throw error;
   }
-  return heard = { at: Date.now(), places: placesOf(said?.value), since: Date.parse(said?.updated_at ?? "") };
+  // Where nobody can say since when, somebody may have removed it a moment ago.
+  return heard = { at: Date.now(), places: placesOf(said?.value), since: said?.updated_at ? Date.parse(said.updated_at) : Infinity };
 }
 /**
  * Who runs now, asked in one question of `answered`, and with `isWhole` the jobs of the checks too, which costs one more question for each.
