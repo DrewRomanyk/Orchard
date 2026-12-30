@@ -707,9 +707,7 @@ pub(crate) async fn handed_in(
         return Ok(());
     };
     let open = there.iter().find(|(_, is_open, _)| *is_open);
-    if open.is_none() {
-        end(tx, space, task, "replaced", WishBy::Rule.name()).await?;
-    }
+    end(tx, space, task, "replaced", WishBy::Rule.name()).await?;
     sqlx::query(
         "UPDATE create_wishes SET state='open', ended_by=NULL, ended_at=NULL,
             problem=iif(problem='',?,problem) WHERE space=? AND id=?",
