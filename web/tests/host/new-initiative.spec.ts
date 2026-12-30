@@ -1,12 +1,12 @@
 // Guards tap, data: one tap makes one initiative and starts its Lead, also when the answer got lost
 import type { Page } from "@playwright/test";
-import { projectChoice, sidebar, takes } from "../browser/orchard.ts";
+import { projectChoice, SEND, sidebar, takes } from "../browser/orchard.ts";
 import { expect, loses, test, type Orchard } from "./orchard.ts";
 
 // A new initiative against the real Host: one tap makes it and gives the owner's words to the Lead.
 
 const wish = (page: Page) => page.getByLabel("What do you want to reach?");
-const send = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
+const send = (page: Page) => page.getByRole("button", { name: SEND });
 const taps = (orchard: Orchard) => orchard.sent().filter(({ path }) => /\/(beginnings|lead\/messages)$/.test(path));
 const answers = (message: number, text: string) => `call take_messages {}\ncall reply_to_owner ${JSON.stringify({ answers: message, text })}\ncall finish {"note": "Answered"}\nfinish\n`;
 
