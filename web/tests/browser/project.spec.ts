@@ -1,6 +1,6 @@
 // Guards tap, rights, data: a check or a right changes only as it was on screen, and nothing written is lost
 import { noProgram, STOPPED } from "../../mock/server.ts";
-import { audit, dock, expect, startLater, test, toSettings, type Orchard, takes, beside, projectChoice } from "./orchard.ts";
+import { audit, dock, expect, startLater, test, toSettings, type Orchard, takes, beside, projectChoice, SEND, tray } from "./orchard.ts";
 import type { Page } from "@playwright/test";
 
 const FIELD = "Write to the Lead";
@@ -677,8 +677,8 @@ test("write to the Lead at work and at rest, always with the same button", async
   await expect(page.getByRole("heading", { name: "The Lead of Orchard" })).toBeVisible();
   const talk = page.getByRole("log", { name: "What you and the Lead wrote" });
   const field = page.getByRole("textbox", { name: FIELD });
-  const [send, stop] = ["Send", "Stop"].map((name) => page.getByRole("button", { name, exact: true }));
-  const mine = talk.getByRole("group", { name: "You" });
+  const [send, stop] = [SEND, /^Stop$/].map((name) => page.getByRole("button", { name }));
+  const mine = page.getByRole("group", { name: "You" });
   await expect(talk).toContainText("The question about kept edits.");
   await expect(talk.getByText("The Lead").first()).toBeVisible();
   await expect(stop!).toBeVisible();
@@ -690,7 +690,7 @@ test("write to the Lead at work and at rest, always with the same button", async
   await expect(field).toHaveValue("  Look at the guide too.  \n");
   if (test.info().project.name === "phone") await send!.click();
   else await page.keyboard.press("Enter");
-  await expect(mine.last()).toHaveText(/^Look at the guide too\.Waits in line · \d\d:\d\dChangeTake back$/);
+  await expect(mine.last()).toHaveText(/^Look at the guide too\.Waits in line · \d\d:\d\dChangeTake backInterrupt now$/);
   await expect(field).toHaveValue("");
   await expect(field).toBeFocused();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/lead/messages", body: { text: "Look at the guide too.", accountId: "acc-codex", generation: 4, working: true, newest: 2 } });
@@ -733,7 +733,7 @@ test("a message to the Lead that waits goes out without more words, and the page
   await expect(page.getByText("Engineering pack has no Lead yet.")).toBeVisible();
   await expect(talk).toContainText("Is the review skill still too long?");
   await page.getByRole("textbox", { name: FIELD }).fill("Go on");
-  await expect(page.getByRole("button", { name: "Send", exact: true })).toHaveAccessibleDescription(/Choose a model for the Lead first\./);
+  await expect(page.getByRole("button", { name: SEND })).toHaveAccessibleDescription(/Choose a model for the Lead first\./);
   expect(orchard.sent()).toHaveLength(1);
 });
 
@@ -742,20 +742,22 @@ const said = (orchard: Orchard, id = "prj-orchard") => orchard.mock.world.leadTa
 
 test.describe("without a service worker, which can take a request past the route", () => {
   test.use({ serviceWorkers: "block" });
-  test("a message that may not have arrived goes out again as it was, also if the owner chose another way meanwhile", async ({ page, orchard }) => {
+  test("a message that may not have arrived goes out again as it was, also if another way is the usual one meanwhile", async ({ page, orchard }) => {
     await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
     const field = page.getByRole("textbox", { name: FIELD });
-    const send = page.getByRole("button", { name: "Send", exact: true });
-    const ways = page.getByRole("radiogroup", { name: "What happens with your words" });
+    const send = page.getByRole("button", { name: SEND });
     let lose = () => {};
     const lost = new Promise<void>((done) => { lose = done; });
     await page.route("**/prj-orchard/lead/messages", async (route) => { if (route.request().method() !== "POST") return route.fallback(); await lost; await route.abort(); });
     await field.fill("Do it once");
     await send.click();
-    await ways.getByRole("radio", { name: "Interrupt" }).check();
+    await page.evaluate(() => localStorage.setItem("orchard.settings", '{"sends":"interrupt"}'));
+    await page.evaluate(() => dispatchEvent(new StorageEvent("storage", { key: "orchard.settings" })));
     lose();
     await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
-    await expect(ways).toHaveCount(0);
+    // It is named after what it does once more, and leaves no choice.
+    await expect(send).toHaveText("Queue");
+    await expect(page.getByRole("button", { name: "Other ways to send" })).toHaveCount(0);
     await expect(send).toHaveAccessibleDescription("");
     await page.unroute("**/prj-orchard/lead/messages");
     await send.click();
@@ -768,12 +770,12 @@ test("a message to the Lead whose answer was lost arrives once, whatever happens
   const { mock } = orchard;
   await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
   const field = page.getByRole("textbox", { name: FIELD });
-  const send = page.getByRole("button", { name: "Send", exact: true });
+  const send = page.getByRole("button", { name: SEND });
   // It arrived, and only the answer was lost.
   await field.fill("Do it once");
   mock.loseAnswers = true;
   await send.click();
-  await expect(page.getByRole("log")).toContainText("Do it once");
+  await expect(tray(page)).toContainText("Do it once");
   mock.loseAnswers = false;
   await expect(field).toHaveValue("");
   await expect(field).toBeEnabled();
@@ -788,7 +790,7 @@ test("a message to the Lead whose answer was lost arrives once, whatever happens
   await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
   await expect(field).toHaveValue("Do this too");
   await expect(send).toHaveAccessibleDescription("");
-  await expect(page.getByRole("radiogroup", { name: "What happens with your words" }), "the same tap goes out again").toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Other ways to send" }), "the same tap goes out again").toHaveCount(0);
   await audit(page);
   if (test.info().project.name === "phone") {
     // Every width breaks the sentence with the link in it elsewhere.
@@ -814,7 +816,7 @@ test("a message to the Lead whose answer was lost arrives once, whatever happens
   await expect.poll(() => said(orchard).length).toBe(4);
   await page.getByLabel("One-time code").fill(mock.code);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("log")).toContainText("And that");
+  await expect(tray(page)).toContainText("And that");
   await expect(field).toHaveValue("");
   await expect(field).toBeEnabled();
   expect(said(orchard)).toHaveLength(4);
@@ -829,7 +831,7 @@ test("a tap to the Lead that rests on something older is refused after a lost an
   const field = page.getByRole("textbox", { name: FIELD });
   await field.fill("Look again");
   mock.leavesAtTap = true;
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: SEND }).click();
   await expect(field).toBeDisabled();
   // Brought back sooner, the browser would send the tap once more by itself. Stop says it too, only for a screen reader.
   await expect(page.getByText("Off until Orchard answers again.").last()).toBeVisible();
@@ -838,7 +840,7 @@ test("a tap to the Lead that rests on something older is refused after a lost an
   mock.up = true;
   go();
   await expect(page.getByRole("log")).toContainText("I am done.");
-  const button = page.getByRole("button", { name: "Send", exact: true });
+  const button = page.getByRole("button", { name: SEND });
   await button.click();
   await expect(page.getByRole("alert")).toContainText("This has changed since the page showed it.");
   await expect(field).toHaveValue("Look again");
@@ -854,7 +856,7 @@ test("the field for the Lead is locked while a message is sent, and stays in vie
   for (let i = 0; i < 20; i++) mock.leftForLead("prj-orchard", `Line ${i}`);
   await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
   const field = page.getByRole("textbox", { name: FIELD });
-  const send = page.getByRole("button", { name: "Send", exact: true });
+  const send = page.getByRole("button", { name: SEND });
   // A long conversation opens at its end.
   await expect(field).toBeInViewport({ ratio: 1 });
   await field.fill("First");
@@ -881,7 +883,7 @@ test("a message goes to a Lead at work whatever a start would cost, and the line
   codex.pays = "Paid by use, which has changed.";
   codex.billed = "by_use";
   mock.changed();
-  const send = page.getByRole("button", { name: "Send", exact: true });
+  const send = page.getByRole("button", { name: SEND });
   await expect.poll(() => page.evaluate(() => fetch("/api/accounts", { headers: { "x-orchard-page-key": localStorage.getItem("orchard.page-key")! } }).then((answer) => answer.text()))).toContain("which has changed");
   await send.click();
   await expect(field).toHaveValue("");
