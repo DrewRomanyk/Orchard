@@ -65,6 +65,8 @@ export const testComponents = base.extend<{ url: string }>({
 export const SEND = /^(Send|Queue|Steer|Interrupt)$/;
 /** Sends what is written in another way than the usual one, out of the menu. */
 export async function sendAs(part: Page | Locator, way: "Queue" | "Steer" | "Interrupt"): Promise<void> {
+  // The menu closes with a tap that came too soon, so nobody could try the same one again.
+  await rested(part.getByRole("button", { name: SEND }));
   await part.getByRole("button", { name: "Other ways to send" }).click();
   const page = "mouse" in part ? part : part.page();
   await page.getByRole("menuitem", { name: new RegExp(`^${way}`) }).click();

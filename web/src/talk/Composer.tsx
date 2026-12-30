@@ -24,7 +24,7 @@ import { isHeld } from "../ui/keys.ts";
 import { GOES_ON_SOON, isGoingOn, tooLong } from "../ui/words.ts";
 import { isWaiting } from "./steps.ts";
 import type { Line, Partner } from "./Conversation.tsx";
-import { againOf, halfOf, useWays, wayOf, type Ways } from "./Ways.tsx";
+import { againOf, halfOf, keyOf, useWays, wayOf, type Ways } from "./Ways.tsx";
 
 // Where the owner writes to an agent. The Lead of a project and the agent of a thread go by the same rules, so there is
 // one piece of code for both.
@@ -398,7 +398,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
     : (account && notReady(account)) ?? payer.off ?? not);
   // Also while nothing is written, when nobody has to read a change: words can come and go out in one moment. A pause and the
   // end of a run ask nobody to confirm them, but the owner has to be able to see that this starts an agent, and where.
-  const who = whoGets(payer.of(payer.facts), payer.says, payer.more?.(payer.facts), lastMark(talk), about && !about.gone && about.says, thread?.newest, initiative?.name, starts, isGoingOn(run), paused?.number);
+  const who = whoGets(payer.of(payer.facts), payer.says, payer.more?.(payer.facts), lastMark(talk), about && !about.gone && about.says, thread?.newest, initiative?.name, starts, isGoingOn(run), paused?.number, keyOf(ways));
   // An empty field shows no words that would go out, so the button says it.
   const says = idle ? undefined : starts && account?.limit ? "Try anyway" : text || draft ? undefined : "Send it now";
   const was = written.told && !change.busy ? wayOf(written.told) : undefined;

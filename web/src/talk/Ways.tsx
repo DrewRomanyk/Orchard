@@ -119,6 +119,8 @@ const named = (way: Way) => ({ look: LOOKS[way], children: <>{SIGNS[way]}{NAMES[
 export const halfOf = (ways: Ways) => ways.usual && {
   ...named(ways.usual), means: ways.other, title: `${NAMES[ways.usual]}: ${ENTER}. ${NAMES[ways.other]}: ${WITH_ENTER} or ${WITH_CLICK}`, beside: <Others key={ways.run} ways={ways} />,
 };
+/** What the longer key does while an agent works. The button does not show it, and another usual way changes it. */
+export const keyOf = ({ run, other }: Ways): Way | undefined => (run === undefined ? undefined : other);
 /** The way of a tap that went out, if an agent was at work then. */
 export const wayOf = ({ interrupt, working }: { interrupt?: boolean; working: boolean }): Way | undefined => (interrupt ? "interrupt" : working ? "queue" : undefined);
 /** For a tap that goes out again as it was. It is named after what it does, whatever would be usual now, and there is nothing to choose. */

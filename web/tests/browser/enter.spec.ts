@@ -1,7 +1,7 @@
 // Guards tap, rights: Enter sends nothing until the owner could read who gets it
 import type { Page } from "@playwright/test";
 import type { Mock } from "../../mock/server.ts";
-import { addProject, expect, NOTHING_SENT, pickInitiative, picker, rested, SEND, takeRow, takes, test, turning } from "./orchard.ts";
+import { addProject, expect, NOTHING_SENT, pickInitiative, picker, rested, SEND, takeRow, takes, test, turning, usually } from "./orchard.ts";
 
 // Enter sends like a tap: only what the owner can have read, and to whom they can have read. Where a finger types it begins a new line.
 test.beforeEach(() => test.skip(test.info().project.name === "phone", "A finger types a new line."));
@@ -311,6 +311,28 @@ for (const [what, button, why] of [["the longer key", "longer", TOO_NEW], ["a wa
     mock.changed(["t-pays"]);
     await heldBack(page, orchard.sent, why);
   });
+
+test("the longer key right after another window changed what it does sends nothing", async ({ page, orchard }) => {
+  await usually(page, "queue");
+  await orchard.open("tasks/t-pays?panel=talk.t-pays.t-pays-review");
+  const field = page.locator("[data-slot=words] textarea"), button = page.locator("[data-slot=words]").getByRole("button", { name: "Queue", exact: true });
+  await field.fill("Ring by day");
+  await expect(button).toHaveAttribute("title", / Steer: /);
+  await rested(button);
+  await page.evaluate(() => {
+    localStorage.setItem("orchard.settings", "{}");
+    dispatchEvent(new StorageEvent("storage", { key: "orchard.settings" }));
+    const field = document.querySelector("[data-slot=words] textarea")!, mac = /^(Mac|iP)/.test(navigator.platform);
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const button = [...field.closest("[data-slot=words]")!.querySelectorAll("button")].find((one) => one.textContent === "Queue");
+      document.body.dataset.pressed = `Send off: ${button?.getAttribute("aria-disabled")}`;
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
+    }));
+  });
+  // It looks the same, and the key would interrupt now.
+  await expect(button).toHaveAttribute("title", / Interrupt: /);
+  await heldBack(page, orchard.sent);
+});
 
 const INITIATIVE = "Nothing is lost when a worker stops";
 const renamed = (mock: Mock) => { mock.world.initiatives.find(({ name }) => name === INITIATIVE)!.name = "Ring twice"; mock.changed([], ["prj-orchard"]); };
