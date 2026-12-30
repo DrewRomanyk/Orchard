@@ -951,9 +951,33 @@ async fn an_old_screen_cannot_answer_after_the_design_changed_and_changed_back()
 
 #[tokio::test]
 async fn an_answer_and_an_approval_at_once_leave_one_of_them() -> Result<()> {
+    #[derive(Debug)]
+    enum Round {
+        AnswerFirst,
+        ApprovalFirst,
+        Race(usize),
+    }
+    use Round::{AnswerFirst, ApprovalFirst, Race};
+
+    // Polling first does not decide who gets the write lock. Hold the other connection's
+    // first command until the winner has committed.
+    async fn ahead_of<A, B>(
+        first: impl Future<Output = Result<A>>,
+        second: impl Future<Output = Result<B>>,
+    ) -> Result<(A, B)> {
+        let (gate, dispatch) = Gate::new();
+        let mut second = pin!(second);
+        assert!(gate.until(&dispatch, 1, second.as_mut()).await.is_none());
+        let won = first.await;
+        gate.set(true);
+        Ok((won?, second.await?))
+    }
+
     let team = Team::open().await?;
-    let (mut answers, mut approvals) = (0, 0);
-    for round in 0..20 {
+    for round in [AnswerFirst, ApprovalFirst]
+        .into_iter()
+        .chain((0..20).map(Race))
+    {
         let task = team.new_task(&team.project).await?;
         let phase = &team.phases_of(&task).await?[0];
         let id = team.ask(phase, &asking("Louder?")).await?;
@@ -978,28 +1002,34 @@ async fn an_answer_and_an_approval_at_once_leave_one_of_them() -> Result<()> {
         let yes = [choice(&question, Some(0), "")];
         let answer = team.one.answer(tap(), &yes, ENDED);
         let approve = team.two.approve(tap(), &task, shown);
-        // Whichever is asked for first usually wins, so take turns.
-        let (answered, approved) = if round % 2 == 0 {
-            tokio::try_join!(answer, approve)?
-        } else {
-            let (approved, answered) = tokio::try_join!(approve, answer)?;
-            (answered, approved)
+        let (answered, approved) = match round {
+            AnswerFirst => ahead_of(answer, approve).await?,
+            ApprovalFirst => {
+                let (approved, answered) = ahead_of(approve, answer).await?;
+                (answered, approved)
+            }
+            Race(n) if n % 2 == 0 => tokio::try_join!(answer, approve)?,
+            Race(_) => {
+                let (approved, answered) = tokio::try_join!(approve, answer)?;
+                (answered, approved)
+            }
         };
         let kinds: Vec<_> = team.phase(phase).await?.waiting;
         let kinds: Vec<_> = kinds.iter().map(|m| &*m.kind).collect();
-        match (answered, approved) {
-            (Tapped::Done(_), Tapped::Refused(Refusal::Outdated)) => {
+        match (round, answered, approved) {
+            (AnswerFirst | Race(_), Tapped::Done(_), Tapped::Refused(Refusal::Outdated)) => {
                 assert_eq!(kinds, ["decision"]);
-                answers += 1;
             }
-            (Tapped::Refused(Refusal::Answer(Refused::Closed)), Tapped::Done(_)) => {
+            (
+                ApprovalFirst | Race(_),
+                Tapped::Refused(Refusal::Answer(Refused::Closed)),
+                Tapped::Done(_),
+            ) => {
                 assert_eq!(kinds, ["design"]);
-                approvals += 1;
             }
             other => panic!("{other:?}"),
         }
     }
-    assert!(answers > 0 && approvals > 0, "{answers} {approvals}");
     Ok(())
 }
 
