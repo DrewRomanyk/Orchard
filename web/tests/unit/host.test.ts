@@ -1819,6 +1819,48 @@ for (const [how, end] of [["the owner changes it", tappedOf], ["Orchard refuses 
   assert.deepEqual([here, there].map((host) => host.hasDrafts()), [false, true]);
 });
 
+for (const reload of [false, true]) for (const change of [false, true]) test(`a tap that ${change ? "the owner changes" : "Orchard refuses"} keeps its choices beside another window's words${reload ? " after a reload" : ""}`, async () => {
+  const { hosts: [here, there], another, shared } = await twoWindows();
+  const project = { name: "Tower", folder: "/tower" };
+  const start = { agent: { accountId: "a" }, aim: { goal: "Nobody wakes up at night" } };
+  const body = { text: "Ring", project };
+  here.setDraft("new task", body.text);
+  here.setDraft("new task start", start);
+  here.setDraft("new task begun", { body, requestId: "first" });
+  there.setDraft("new task", "Paint");
+  const owner = reload ? another() : here;
+  if (reload) {
+    await owner.open();
+    await settled();
+  }
+  if (change) letGo(owner, "new task");
+  else {
+    giveBack(owner, "new task", body);
+    owner.setDraft("new task begun", undefined);
+  }
+  const expected = change ? { ...start, ...project } : start;
+  assert.deepEqual(owner.draft("new task start"), expected);
+  assert.deepEqual(foundIn(shared), { "new task": "Paint\n\nRing", "new task start": expected });
+  assert.equal(owner.hasDrafts(), false);
+});
+
+test("a refused tap for a thread keeps its project and initiative when the other window chose neither", async () => {
+  const { hosts: [here], shared, another } = await twoWindows();
+  const key = "new task of thread 1";
+  const turn = { project: "prj-1", initiatives: { "prj-1": { id: "i", name: "Rest" } } };
+  here.setDraft(key, "Ring");
+  here.setDraft(`${key} turn`, turn);
+  here.setDraft(toldOf(key), { text: "Ring", requestId: "first" });
+  const there = another();
+  await there.open();
+  await settled();
+  there.setDraft(`${key} turn`, undefined);
+  there.setDraft(key, "Paint");
+  giveBack(here, key, { text: "Ring" });
+  here.setDraft(toldOf(key), undefined);
+  assert.deepEqual(foundIn(shared), { [key]: "Paint\n\nRing", [`${key} turn`]: turn });
+});
+
 test("a page that goes on with the words of another window leaves it its tap", async () => {
   const { hosts: [here], another, shared } = await twoWindows();
   here.setDraft("new task", "Paint");
@@ -2143,6 +2185,23 @@ test("what is not waited for, and says again and again that the page is signed o
   const refuse = () => { if (host.status().online) wire.calls.filter(({ path }) => path === slow).forEach((one) => one.answer(401, { error: "signed_out", message: "Bye" })); };
   while (waited.length < 5) { await settle(); refuse(); }
   assert.deepEqual(waited, [250, 500, 1000, 2000, 4000]);
+});
+
+test("a healthy stream between lost taps brings the short wait back", async () => {
+  let now = 0;
+  const [wire, waited] = [new Wire(), [] as number[]];
+  const host = new Host({ keep: wire.keep, fetch: wire.fetch, tabs: tab(), now: () => new Date(now), wait: async (ms) => { waited.push(ms); } });
+  wire.held.add("POST /api/act");
+  await host.open();
+  await settle();
+  for (let i = 0; i < 3; i++) {
+    now += 30_000;
+    const lost = host.change("/api/act", { i });
+    wire.calls.at(-1)!.drop();
+    assert.deepEqual(await lost, { kind: "unknown" });
+    await settle();
+  }
+  assert.deepEqual(waited, [250, 250, 250]);
 });
 
 test("a page that is told again and again that it is signed out asks less and less often", async () => {

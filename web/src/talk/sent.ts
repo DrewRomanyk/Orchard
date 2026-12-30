@@ -44,8 +44,8 @@ const standsIn = (there: string, words: string) => hasLines(there, words) || the
  * it is there nothing is written: the tap can arrive after all, and then these go with it.
  */
 export function giveBack(host: Drafts, key: string, { text, newInitiative: aim }: { text?: string; newInitiative?: NewAim } = {}): void {
+  host.catchUp(key, host.draft(tappedOf(key)) ? tappedOf(key) : toldOf(key));
   if (!text?.trim()) return;
-  host.catchUp(key);
   const kept = host.draft<string | { goal?: string }>(key);
   const there = (typeof kept === "object" ? kept.goal : kept) ?? "";
   const words = standsIn(there, text) ? there : beside(there, text);
@@ -66,7 +66,7 @@ export function giveBack(host: Drafts, key: string, { text, newInitiative: aim }
  */
 export function letGo(host: Drafts, key: string): void {
   const tap = tappedOf(key);
-  host.catchUp(key);
+  host.catchUp(key, tap);
   const body = host.draft<{ body: { text?: string; newInitiative?: NewAim; project?: { name: string; folder: string } } }>(tap)?.body, project = body?.project;
   const isChosen = host.draft(startOf(key)) !== undefined && !went(host, startOf(key), key, tap);
   giveBack(host, key, body);

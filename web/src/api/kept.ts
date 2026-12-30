@@ -39,7 +39,13 @@ export interface Whose { owner: string; demo: boolean }
  * has the same one. Words, what was chosen for them and the tap that sent them have the same `mark`, which is a new one each
  * time that somebody writes. Pages from before 2026-12-29 said neither.
  */
-export interface Written { value: unknown; began?: number | undefined; mark?: string | undefined }
+export interface Written {
+  value: unknown;
+  began?: number | undefined;
+  mark?: string | undefined;
+  /** A tap can be all that remains after another window writes beside it. These stay in the browser, outside the request. */
+  choices?: { start?: unknown; turn?: unknown };
+}
 
 /** By their names. */
 export type Parts = ReadonlyMap<string, Written>;
@@ -74,7 +80,7 @@ export const ANSWER = "answer ";
 /** The number goes up if what stands there means something else, because another version of the page wrote what is there. */
 const place = ({ demo }: Pick<Whose, "demo">, version = 2) => `orchard.${demo ? "demo-" : ""}words.${version} `;
 
-type Part = Pick<Written, "value" | "mark">;
+type Part = Pick<Written, "value" | "mark" | "choices">;
 interface Stored extends Partial<Part> { owner?: string; began?: number; beside?: Record<string, Part>; in?: unknown }
 
 /** Of a real browser, or one for a test. */
@@ -90,7 +96,7 @@ export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
   /** Without the project: another window may say that anew for the same words, and nothing is lost then. */
   const single = (text: string | undefined): string[] => {
     const { owner, began, value, mark, beside } = parsed(text);
-    return Object.entries({ "": { value, mark }, ...beside }).flatMap(([end, one]) => (one?.value === undefined ? [] : [JSON.stringify([owner, began, end, one.value, one.mark])]));
+    return Object.entries<Partial<Part>>({ "": { value, mark }, ...beside }).flatMap(([end, one]) => (one?.value === undefined ? [] : [JSON.stringify([owner, began, end, one.value, one.mark, one.choices])]));
   };
   const rest = (text: string | undefined) => text && JSON.stringify(single(text));
   /** Whether nothing stands in the one that is not in the other, just as it is there. */
@@ -99,13 +105,13 @@ export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
   const written = ({ owner }: Whose, words: string, parts: Parts): string | undefined => {
     const all = partsOf(words).slice(0, -1).flatMap((key) => { const one = parts.get(key); return one ? [{ key, ...one }] : []; });
     if (!all[0]) return undefined;
-    const beside = all.filter(({ key }) => key !== words).map(({ key, value, mark }) => [key.slice(words.length + 1), { value, mark }] as const);
+    const beside = all.filter(({ key }) => key !== words).map(({ key, value, mark, choices }) => [key.slice(words.length + 1), { value, mark, choices }] as const);
     const own = parts.get(words);
     return JSON.stringify({ owner, value: own?.value, began: all[0].began, mark: own?.mark, ...(beside.length > 0 && { beside: Object.fromEntries(beside) }), in: parts.get(inOf(words))?.value });
   };
   const found = (words: string, { value, began, mark, beside, in: project }: Stored): Map<string, Written> => new Map(
     [[words, { value, mark }] as const, ...BESIDE.map((end) => [`${words} ${end}`, beside?.[end]] as const), [inOf(words), { value: project, mark: undefined }] as const]
-      .flatMap(([key, one]) => (one?.value === undefined ? [] : [[key, { value: one.value, began, mark: one.mark }] as const])));
+      .flatMap(([key, one]) => (one?.value === undefined ? [] : [[key, { value: one.value, began, mark: one.mark, ...("choices" in one && one.choices && { choices: one.choices }) }] as const])));
   const names = (from: string) => quietly((all) => Array.from({ length: all.length }, (_, i) => all.key(i) ?? "").filter((name) => name.startsWith(from))) ?? [];
   const there = (name: string) => quietly((all) => all.getItem(name)) ?? undefined;
   const put = (name: string, text: string) => quietly((all) => { all.setItem(name, text); return true; }) ?? false;
@@ -200,6 +206,8 @@ export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
       if (known && adds) known.read = false;
       if (others) return;
       const isKept = put(name, next);
+      // A failed write never showed this page the tap that stood there.
+      if (!isKept && !isWithin(now, known?.text)) return;
       if (isKept && known?.older) removeOlder(whose, words);
       const text = isKept ? next : now;
       if (text !== undefined) last.set(name, { text, read: (known?.read ?? false) && (isKept || project), older: !isKept && known?.older === true, beside: isKept ? beside : known?.beside ?? [] });

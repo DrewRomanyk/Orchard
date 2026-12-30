@@ -323,6 +323,23 @@ test("once all that stands there went out with a tap, the words of another windo
   }
 });
 
+test("a failed write beside an unseen tap gives no right to erase or replace it", () => {
+  for (const clears of [true, false]) {
+    let room = true;
+    const box = storage(() => room);
+    const [one, two, reader] = windows(box);
+    two.read(drew);
+    one.write(drew, "new task", taps("Paint", "1"));
+    room = false;
+    two.write(drew, "new task", says("Ring only by day", "2"));
+    assert.equal(two.holds(drew, "new task", says("Ring only by day", "2")), false);
+    room = true;
+    two.write(drew, "new task", clears ? none : says("Ring", "3"));
+    assert.deepEqual(reader.read(drew).get("new task sent"), { value: { text: "Paint" }, mark: "1", began: undefined });
+    assert.equal(reader.read(drew).get("new task")?.value, clears ? "Paint" : "Ring");
+  }
+});
+
 test("there is room for one tap, so a second one is told and takes only its own words along", () => {
   const box = storage();
   const [one, two] = windows(box);

@@ -1,5 +1,5 @@
 import { eventReader } from "./events.ts";
-import { ANSWER, inOf, isTap, isWish, keptNowhere, partsOf, startOf, WISH_IN, wordsOf, type Kept, type Parts, type Whose, type Written } from "./kept.ts";
+import { ANSWER, inOf, isTap, isWish, keptNowhere, partsOf, startOf, turnOf, WISH_IN, wordsOf, type Kept, type Parts, type Whose, type Written } from "./kept.ts";
 import { inMemory, type Keep } from "./key.ts";
 import { knowsAll, typeAt } from "./known.ts";
 import type { Command, LogLine, Refusal, Session } from "./types.ts";
@@ -281,15 +281,27 @@ export class Host {
 
   /**
    * Shows what another window wrote in the place of these words since, with what it chose for them. What this page could not
-   * write there is only here, and what stands there is older.
+   * write there is only here, and what stands there is older. When returning a tap, keep its choices
+   * where the other window made none, also after a reload that left only the tap.
    */
-  catchUp(key: string): void {
+  catchUp(key: string, returning?: string): void {
     const words = wordsOf(key);
     const theirs = this.#whose && this.#keptAt(key)?.catchUp(this.#whose, words, this.#parts(words));
-    if (!theirs) return;
-    for (const one of partsOf(words)) if (!isTap(one)) this.#drafts.delete(one);
-    for (const [one, part] of theirs) if (!isTap(one)) this.#drafts.set(one, part);
-    this.#tell();
+    const tap = returning === undefined ? undefined : this.#drafts.get(returning);
+    if (theirs) {
+      for (const one of partsOf(words)) {
+        if (isTap(one)) continue;
+        const part = theirs.get(one);
+        if (part) this.#drafts.set(one, part);
+        else if (!tap || (one !== startOf(words) && one !== turnOf(words))) this.#drafts.delete(one);
+      }
+    }
+    if (tap?.choices) {
+      for (const [one, value] of [[startOf(words), tap.choices.start], [turnOf(words), tap.choices.turn]] as const) {
+        if (value !== undefined && !this.#drafts.has(one)) this.#drafts.set(one, { value, mark: tap.mark, began: tap.began });
+      }
+    }
+    if (theirs || tap?.choices) this.#tell();
   }
 
   setDraft(key: string, value: unknown): void {
@@ -314,8 +326,10 @@ export class Host {
     const mark = again ? was.mark : Math.random().toString(36).slice(2);
     const began = key === inOf(words) && rest[0] ? rest[0][1].began : this.#whose?.began;
     const takes = again ? [] : key === words ? [startOf(words)] : isTap(key) ? [words, startOf(words)] : [];
-    for (const [one, part] of rest) this.#drafts.set(one, { value: part.value, began, mark: takes.includes(one) ? mark : part.mark });
-    this.#drafts.set(key, { value, began, mark });
+    for (const [one, part] of rest) this.#drafts.set(one, { ...part, began, mark: takes.includes(one) ? mark : part.mark });
+    const [start, turn] = [this.draft(startOf(words)), this.draft(turnOf(words))];
+    const choices = again ? was.choices : isTap(key) && (start !== undefined || turn !== undefined) ? { start, turn } : undefined;
+    this.#drafts.set(key, { value, began, mark, ...(choices && { choices }) });
   }
 
   /** What the page has of all that belongs to these words. */
@@ -1032,7 +1046,7 @@ export class Host {
       };
       const lost = new Promise<never>((_, reject) => line.signal.addEventListener("abort", () => reject(new Error("Lost"))));
       lost.catch(() => {});
-      let whole = false;
+      let onlineSince: number | undefined;
       try {
         heard();
         // The cookie may belong to a newer session by now. Its state and its key are not ours.
@@ -1065,7 +1079,7 @@ export class Host {
         })();
         if (!(await Promise.race([this.#renewAll(), ended.then(() => false)]))) throw new Error("Not everything was loaded");
         if (life !== this.#life) return;
-        whole = true;
+        onlineSince = this.#now().getTime();
         this.#set({ ...this.#status, online: true });
         const came = early.join("");
         early = undefined;
@@ -1079,9 +1093,10 @@ export class Host {
       }
       if (life !== this.#life) return;
       this.#set({ ...this.#status, online: false, failedAt: this.#now() });
-      // What is lost over and over although it can be loaded, as over a wrong 401, is asked for less and less often too.
-      if (whole && line.signal.reason !== DOUBT) failures = 0;
-      else whole = false;
+      // A wrong 401 can keep breaking a stream as soon as it opens. A stream that lasted a full
+      // retry interval breaks that streak.
+      const whole = onlineSince !== undefined && (line.signal.reason !== DOUBT || this.#now().getTime() - onlineSince >= LONGEST_PAUSE);
+      if (whole) failures = 0;
       await this.#wait(whole ? 250 : pause(failures++));
     }
   }
@@ -1182,8 +1197,9 @@ export class Host {
 /** Why the page itself let go of a stream. */
 const DOUBT = new DOMException("Lost", "AbortError");
 
+const LONGEST_PAUSE = 5000;
 function pause(failures: number): number {
-  return Math.min(5000, 500 * 2 ** failures);
+  return Math.min(LONGEST_PAUSE, 500 * 2 ** failures);
 }
 
 async function refusalOf(answer: Response): Promise<Refusal> {
