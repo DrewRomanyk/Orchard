@@ -583,14 +583,14 @@ test("a long name of an account stays whole on a narrow phone, and what is left 
 
 test("above its button the list keeps its height where a tool that is not ready can be asked again", async ({ page, orchard }) => {
   const [codex] = orchard.mock.world.accounts;
-  await orchard.open(`threads/${orchard.mock.world.threads[0]!.id}`);
-  // Every list is there, so only the account that is not ready can still bring one.
-  await expect((await picker(page)).getByRole("button", { name: /^All models \(/ })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog")).toHaveCount(0);
   Object.assign(codex!, { available: false, why: "Codex is signed out." });
-  orchard.mock.changed();
+  await orchard.open(`threads/${orchard.mock.world.threads[0]!.id}`);
   const open = await picker(page);
+  await expect(open.getByRole("button", { name: /^All models \(/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(open).toHaveCount(0);
+  // Every list is known by now, so only what is not ready can still bring one.
+  await picker(page);
   await expect(open).toHaveAttribute("data-side", "top");
   await expect(open.locator("[data-tall]")).toHaveCount(1);
   // It grows for a moment as it opens.
