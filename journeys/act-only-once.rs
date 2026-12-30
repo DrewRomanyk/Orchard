@@ -1241,6 +1241,10 @@ async fn what_a_rule_could_do_at_the_tap_and_was_not_listed_still_asks() -> Resu
         ("the version of then, unread at the tap", true),
         ("another version, unread at the tap", true),
         ("the version of then, never read before", true),
+        (
+            "another version than the first one that was read, unread at the tap",
+            false,
+        ),
         ("another version after it asked", true),
     ] {
         println!("{case}");
@@ -1262,7 +1266,14 @@ async fn what_a_rule_could_do_at_the_tap_and_was_not_listed_still_asks() -> Resu
         desk.lets_rules_act_as_listed(task).await?;
         assert_eq!(desk.store.resting_rules("home", at).await?, []);
 
+        if case.contains("unread") {
+            let here = (desk.store).rules_here("home", &post.ids.artifact, &post.kind, 2);
+            assert_eq!(here.await?[0].came_back, Some(CameBack::TakenUp));
+        }
         let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+        if case.contains("first one") {
+            post.see(&signed(1)).await?;
+        }
         if case.contains("after it asked") {
             assert_eq!(post.by_rule(None, 2).await?, rests);
         }
@@ -1289,11 +1300,42 @@ async fn what_a_rule_could_do_at_the_tap_and_was_not_listed_still_asks() -> Resu
     Ok(())
 }
 
+/// Nobody could know at the tap what an agent proposes later, so its rule counts for that, also at the same version.
+#[tokio::test]
+async fn what_an_agent_proposes_after_the_tap_goes_by_the_rules() -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    post.let_act(Who::Worker).await?;
+    desk.drop(task).await?;
+    desk.take_up(task).await?;
+    let worker = done(desk.start(task, 0).await?).worker;
+    desk.lets_rules_act_as_listed(task).await?;
+    let here = (desk.store).rules_here("home", &post.ids.artifact, &post.kind, 2);
+    assert_eq!(here.await?[0].came_back, None);
+    let draft = post.wants(&worker).await?;
+    began(post.by_rule(Some(of(&draft, &worker)), 2).await?);
+    Ok(())
+}
+
 /// The list named one of them. That is no yes to the other one, nor to another action at the same artifact.
 #[tokio::test]
 async fn the_tap_is_only_for_what_the_list_named() -> Result<()> {
     let mut post = Post::open().await?;
     post.let_act(Who::ByItself).await?;
+    let prints = NewRule {
+        kind: "letter",
+        action: "print",
+        place: RulePlace::Project,
+        choice: Some(&if_signed(Who::ByItself)),
+        says: "Print it",
+        digest: &post.kind.digest,
+        was: 0,
+    };
+    let set = post
+        .desk
+        .store
+        .set_rule(tap(), &post.desk.project, prints, 1);
+    done(set.await?);
     let (first, task) = (post.ids.artifact.clone(), post.task.clone());
     let other = link(&post.desk.store, "home", outside::letter("two", &task)).await?;
     see(&post.desk.store, "home", &other.artifact, 1, &signed(1)).await?;
@@ -1302,12 +1344,22 @@ async fn the_tap_is_only_for_what_the_list_named() -> Result<()> {
     let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
     assert_eq!(post.by_rule(None, 2).await?, rests);
     post.desk.lets_rules_act_as_listed(&task).await?;
-    let sql =
-        "SELECT artifact || ' ' || seen FROM still_resting WHERE artifact<>'' ORDER BY artifact=?";
-    let seen = sqlx::query_scalar::<_, String>(sql).bind(&first);
-    let seen = seen.fetch_all(&post.desk.raw).await?;
-    let one = format!("{first} [\"{SEND}\"]");
-    assert_eq!(seen, [format!("{} []", other.artifact), one]);
+    let here = |artifact: String| {
+        let (post, task) = (&post, &task);
+        async move {
+            let here = post.desk.store.rules_here("home", &artifact, &post.kind, 3);
+            let here = here.await?.into_iter().filter(|one| one.task == *task);
+            let here = here.map(|one| (one.rule.action, one.came_back));
+            Ok::<_, sqlx::Error>(here.collect::<BTreeMap<_, _>>())
+        }
+    };
+    let waits = Some(CameBack::TakenUp);
+    let expected = [("print".to_owned(), waits), (SEND.into(), None)];
+    assert_eq!(here(first).await?, expected.into());
+    let expected = [("print".to_owned(), waits), (SEND.into(), waits)];
+    assert_eq!(here(other.artifact.clone()).await?, expected.into());
+    let looks = post.desk.store.artifacts_that_rest("home").await?;
+    assert_eq!(looks.len(), 2, "other rules ask there at once");
     began(post.by_rule(None, 3).await?);
     post.ids.artifact = other.artifact;
     assert_eq!(post.by_rule(None, 3).await?, rests, "nobody saw this one");
