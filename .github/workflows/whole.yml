@@ -1,0 +1,250 @@
+# A rehearsal on GitHub's test merge. No job can write a commit status or check.
+name: Whole try
+run-name: Whole try of ${{ inputs.number }}${{ inputs.mac && ' with Mac' || '' }} in place ${{ inputs.place }}
+on:
+  workflow_dispatch:
+    inputs:
+      number:
+        required: true
+        type: string
+      head:
+        required: true
+        type: string
+      place:
+        required: true
+        type: choice
+        options: ["1", "2"]
+      mac:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+cache-mode: none
+concurrency:
+  group: whole-${{ inputs.place }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+env:
+  BASE: ${{ github.sha }}
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main' && (inputs.place == '1' || inputs.place == '2')
+    name: Choose parts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.join.outputs.sha }}
+      alone: ${{ steps.plan.outputs.alone }}
+      behind: ${{ steps.plan.outputs.behind }}
+      parallel: ${{ steps.join.outputs.parallel }}
+    steps:
+      - &base
+        name: Fetch main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet
+          git config remote.origin.url "https://github.com/$GITHUB_REPOSITORY.git"
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin "$BASE"
+          git checkout --quiet --detach "$BASE"
+      - name: Tools
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: exec scripts/github/ready.sh
+      - name: Check the merge before running it
+        id: join
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ inputs.number }}
+          HEAD: ${{ inputs.head }}
+          PLACE: ${{ inputs.place }}
+          MAC: ${{ inputs.mac }}
+        run: |
+          [[ $NUMBER =~ ^[1-9][0-9]*$ ]]
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin "refs/pull/$NUMBER/merge:refs/remotes/origin/joined"
+          exec mise exec -- node scripts/github/whole.mjs joined
+      - name: Plan
+        id: plan
+        env:
+          SHA: ${{ steps.join.outputs.sha }}
+          RUST_TEST_THREADS: "2"
+        run: |
+          git update-ref refs/remotes/origin/main "$BASE"
+          git checkout --quiet --detach "$SHA"
+          mise trust --quiet
+          exec mise exec -- node scripts/github/parts.mjs plan
+      - &tell
+        name: Keep each report
+        if: always()
+        uses: &upload actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/told
+          retention-days: 1
+  build:
+    needs: plan
+    name: Build once
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SHA: ${{ needs.plan.outputs.sha }}
+      RUST_TEST_THREADS: "2"
+    steps:
+      - &fetch
+        name: Fetch exactly the planned commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ $SHA =~ ^[0-9a-f]{40}$ ]]
+          git init --quiet
+          git config remote.origin.url "https://github.com/$GITHUB_REPOSITORY.git"
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin "$SHA" "$BASE"
+          git update-ref refs/remotes/origin/main "$BASE"
+          git worktree add --quiet --detach "$RUNNER_TEMP/own" "$BASE"
+          git checkout --quiet --detach "$SHA"
+      - &tools
+        name: Tools
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: exec "$RUNNER_TEMP/own/scripts/github/ready.sh" room "${PART:-}"
+      - &web
+        name: Packages
+        run: exec mise exec -- pnpm --dir web install --frozen-lockfile
+      - name: Build and pack
+        run: |
+          mise exec -- node scripts/github/parts.mjs run build
+          exec mise exec -- node scripts/github/parts.mjs pack
+      - name: Keep the build
+        uses: *upload
+        with:
+          name: build-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/built
+          compression-level: 0
+          retention-days: 1
+      - *tell
+  alone:
+    needs: plan
+    name: Try ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.alone) }}
+    env: &part
+      SHA: ${{ needs.plan.outputs.sha }}
+      RUST_TEST_THREADS: "2"
+      PART: ${{ matrix.part }}
+    steps:
+      - *fetch
+      - *tools
+      - *web
+      - &run
+        name: Play the part
+        run: exec mise exec -- node scripts/github/parts.mjs run "$PART"
+      - *tell
+  behind:
+    needs: [plan, build]
+    name: Try ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(needs.plan.outputs.parallel) }}
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.behind) }}
+    env: *part
+    steps:
+      - *fetch
+      - *tools
+      - *web
+      - name: Get the build
+        uses: &download actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: build-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/built
+      - name: Unpack
+        run: exec mise exec -- node scripts/github/parts.mjs unpack
+      - *run
+      - *tell
+  apples:
+    needs: plan
+    if: inputs.mac
+    name: Try on Mac ${{ matrix.share }}
+    runs-on: macos-26
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        share: ["rust:1/3", "rust:2/3", "rust:3/3", others, lint]
+    env:
+      SHA: ${{ needs.plan.outputs.sha }}
+      COMMIT: ${{ needs.plan.outputs.sha }}
+    steps:
+      - *fetch
+      - *tools
+      - *web
+      - name: WebKit
+        if: matrix.share == 'others'
+        run: exec mise exec -- pnpm --dir web exec playwright install webkit
+      - name: Yield to the queue
+        timeout-minutes: 30
+        env:
+          SHARE: ${{ matrix.share }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          own="$RUNNER_TEMP/own/scripts/github"
+          free() { (cd "$RUNNER_TEMP/own" && node "$own/whole.mjs" free); }
+          free
+          env -u GH_TOKEN mise exec -- node "$own/mac.mjs" play "$SHARE" &
+          pid=$!
+          while kill -0 "$pid" 2>/dev/null; do
+            sleep 20
+            free || { kill "$pid" || true; exit 1; }
+          done
+          wait "$pid"
+      - name: Keep Mac reports
+        if: always()
+        uses: *upload
+        with:
+          name: apple-${{ github.run_attempt }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/told
+          retention-days: 1
+  result:
+    needs: [plan, build, alone, behind, apples]
+    if: always() && needs.plan.result == 'success'
+    name: Whole report
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      SHA: ${{ needs.plan.outputs.sha }}
+      COMMIT: ${{ needs.plan.outputs.sha }}
+      MAC: ${{ inputs.mac }}
+    steps:
+      - *base
+      - name: Node
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: exec scripts/github/ready.sh web
+      - name: Linux reports
+        uses: *download
+        with:
+          pattern: linux-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/told
+          merge-multiple: true
+      - name: Mac reports
+        if: inputs.mac
+        uses: *download
+        with:
+          pattern: apple-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/mac
+          merge-multiple: true
+      - name: Gather the results
+        run: exec mise exec -- node scripts/github/whole.mjs report
