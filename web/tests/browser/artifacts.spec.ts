@@ -196,7 +196,7 @@ test("an initiative says for which one of its tasks your rules ask", async ({ pa
   mock.rest({ taskId, title: "Second", since: 3, because: BECAUSE, then: [{ id: "a", title: "Open the pull request of this work" }] });
   await orchard.open("initiatives/i-handoff");
   const rests = page.getByRole("region", { name: "Your rules ask first" });
-  await expect(rests.getByText(/^For “/)).toHaveText(["For “Second”"]);
+  await expect(rests.getByText(/^For “/)).toHaveText([/^For “Second” ORC-\d+$/]);
   await expect(rests.getByRole("button", { name: "Let my rules act for this task again" })).toBeVisible();
   await audit(page);
 });
