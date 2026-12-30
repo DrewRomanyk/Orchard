@@ -1,8 +1,6 @@
 //! What agents get to know of things outside, and what they may do about them: link one to their task
 //! and wait for it. What others wrote stays apart from the facts.
 
-use std::collections::BTreeSet;
-
 use orchard_core::{
     artifact::{Asker, Input, Type},
     request::State,
@@ -520,13 +518,8 @@ impl Orchard {
         position: usize,
     ) -> Reply<Vec<LinkedOutside>> {
         let task = &view.summary.id;
-        let own = view.summary.phases[position].line.as_ref();
-        // A step that designs is of none, so all of them are for it.
-        let others = view.lines.iter();
-        let others = others.filter(|line| own.is_some_and(|own| line.id != *own));
-        let others: BTreeSet<_> = others
-            .filter_map(|line| line.sending.as_ref()?.artifact.as_ref())
-            .collect();
+        let phase = &view.summary.phases[position].id;
+        let others = self.store.of_other_changes(SPACE, phase).await?;
         let there = self.store.artifacts(SPACE).await?;
         if there
             .iter()

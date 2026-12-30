@@ -62,7 +62,7 @@ export function GoOn({ task, rest }: { task: OneChange; rest: NonNullable<Task["
 
 /** The names of the phases that the owner went on without and can bring back. Not once something was sent or merged like this. */
 export const comesBack = (task: OneChange): string | undefined =>
-  (task.leftOut && task.change?.state !== "out" && !task.leftOut.sent && !wasMerged(task) && task.stage !== "dropped" ? list(leftOut(task)!.phases) : undefined);
+  (task.leftOut && !task.change?.out && !task.leftOut.sent && !wasMerged(task) && task.stage !== "dropped" ? list(leftOut(task)!.phases) : undefined);
 
 export function BringItBack({ task, left }: { task: Task; left: NonNullable<Task["leftOut"]> }) {
   const change = useChange();

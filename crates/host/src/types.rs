@@ -945,6 +945,8 @@ sent! {
         ;
         /// The number of the one that is open, and stays so.
         pull_request: i64,
+        /// Sending it has not finished, so nobody knows what of it is there.
+        unfinished: bool,
     }
 
     struct TaskChange {
@@ -960,6 +962,8 @@ sent! {
         ;
         /// The `id` of the change that has to be merged before it.
         stands_on: Id,
+        /// The design left it out, whatever became of it since. It can be merged all the same.
+        out: bool,
     }
 
     /// Orchard opens a draft of the work by itself, and puts later work of the task onto it. It ends with
@@ -3674,7 +3678,7 @@ received! {
 
     struct ReadChange { name: String, id: Option<Id>, merged: Option<bool>, }
 
-    struct ReadChangeOut { id: Id, pull_request: Option<i64>, }
+    struct ReadChangeOut { id: Id, pull_request: Option<i64>, unfinished: Option<bool>, }
 
     /// Both from `MayDraft`, as they were on screen. If one is another one now, the tap is outdated.
     struct YesToDrafts { says: String, shown: String, }

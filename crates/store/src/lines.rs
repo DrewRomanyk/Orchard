@@ -152,6 +152,10 @@ pub(crate) async fn of_task(
 /// one.
 pub type ChangeShown = (String, Option<String>);
 
+/// What a change that is out leaves at its place: the number of its open pull request, or `None` if sending it
+/// has not finished, so nobody knows what is there.
+pub type Stays = Option<i64>;
+
 /// What the owner read about the changes of the design that they approve.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ChangesShown<'a> {
@@ -161,8 +165,8 @@ pub struct ChangesShown<'a> {
     pub out: &'a [String],
     /// Those of `named` that were merged already, in any order.
     pub merged: &'a [String],
-    /// The pull request of each of `out` that is open, and stays so.
-    pub open: &'a [(String, i64)],
+    /// What each of `out` leaves outside, see [`Stays`].
+    pub stay: &'a [(String, Stays)],
     /// What the owner went on without in those that are still to do, see [`crate::LeftOut`]. It ends with
     /// this.
     pub left_out: &'a [String],
@@ -181,8 +185,8 @@ pub struct Named {
     pub merged: Vec<String>,
     /// Those of `lines` that an earlier version left out and on which somebody works again.
     pub back: Vec<String>,
-    /// The pull request of each of `out` that is open. Orchard does not close it.
-    pub open: Vec<(String, i64)>,
+    /// What each of `out` leaves outside. Orchard closes nothing there.
+    pub stay: Vec<(String, Stays)>,
     /// The lines for which it ends what the owner went on without, because they are still to do.
     ends: Vec<String>,
 }
@@ -192,7 +196,7 @@ pub(crate) fn told(shown: ChangesShown<'_>) -> String {
     if shown.named.is_empty() && shown.left_out.is_empty() {
         return String::new();
     }
-    let becomes = (set(shown.out), set(shown.merged), set(shown.open));
+    let becomes = (set(shown.out), set(shown.merged), set(shown.stay));
     json(&("changes", shown.named, becomes, set(shown.left_out)))
 }
 
@@ -230,7 +234,7 @@ pub(crate) async fn named(
             goes_on: None,
             merged: vec![],
             back: vec![],
-            open: vec![],
+            stay: vec![],
             ends: rows.into_iter().map(|(id, ..)| id).collect(),
         }));
     }
@@ -253,11 +257,11 @@ pub(crate) async fn named(
     let there = |id: &str| had.iter().find(|one| one.id == id);
     let kept = || becomes.lines.iter().flatten().filter_map(|id| there(id));
     let still = kept().filter(|one| !one.is_merged);
-    let mut open = Vec::new();
+    let mut stay = Vec::new();
     for id in &becomes.out {
         let sending = sending(tx, space, id).await?;
-        let number = sending.and_then(|one| one.state.open_number());
-        open.extend(number.map(|number| (own(id), number)));
+        let stays = sending.and_then(|one| one.state.stays());
+        stay.extend(stays.map(|stays| (own(id), stays)));
     }
     let ends = match changes.is_empty() {
         // The design names none, so the one that is there goes on.
@@ -277,13 +281,33 @@ pub(crate) async fn named(
         back: (still.filter(|one| one.is_out))
             .map(|one| own(one.id))
             .collect(),
-        open,
+        stay,
         ends: ends.into_iter().map(|one| own(one.id)).collect(),
         changes,
     }))
 }
 
 impl Store {
+    /// The pull requests of only the other changes of its task, under each kind that knows them. They are not for
+    /// whoever works on this step. One that designs is of no change, so all of them are for it.
+    pub async fn of_other_changes(&self, space: &str, phase: &str) -> Result<BTreeSet<String>> {
+        let all: Vec<String> = sqlx::query_scalar(
+            "WITH own AS (SELECT task, line FROM phases WHERE space=?1 AND id=?2 AND line IS NOT NULL),
+            known AS MATERIALIZED (SELECT line, artifact FROM changes_of_artifacts
+                    WHERE space=?1 AND task=(SELECT task FROM own)
+                UNION ALL SELECT line, artifact FROM linked_changes
+                    WHERE space=?1 AND task=(SELECT task FROM own) AND artifact IN (SELECT artifact
+                        FROM artifact_links WHERE space=?1 AND task=(SELECT task FROM own) AND ended IS NULL))
+            SELECT DISTINCT artifact FROM known WHERE line<>(SELECT line FROM own)
+                AND artifact NOT IN (SELECT artifact FROM known WHERE line=(SELECT line FROM own))",
+        )
+        .bind(space)
+        .bind(phase)
+        .fetch_all(&self.0)
+        .await?;
+        Ok(all.into_iter().collect())
+    }
+
     /// What the page shows beside the tap that approves this revision, or what is wrong with it.
     pub async fn changes_named(
         &self,
@@ -313,7 +337,7 @@ pub(crate) async fn as_shown(
     let same = list == shown.named
         && set(&now.out) == set(shown.out)
         && set(&now.merged) == set(shown.merged)
-        && set(&now.open) == set(shown.open);
+        && set(&now.stay) == set(shown.stay);
     let ends = now.ends.iter();
     // The page of a task with one change shows it whatever became of that.
     let only = left_out.is_some() && now.ends.is_empty();

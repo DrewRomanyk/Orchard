@@ -967,8 +967,16 @@ fn a_no_to_one_change_leaves_the_yes_to_drafts_of_the_others() {
     body["changes"] = read_changes(&orchard.task(&id));
     orchard.tap(&approve(&id), &body);
     hands_in(&orchard, &id);
-    let step = text(&phase(&orchard.task(&id), "Implement")["id"]).to_owned();
     let says_no = |change: i64| {
+        // The one who built it asked for it.
+        let step = format!(
+            "SELECT id FROM phases WHERE task='{id}' AND line='{id}-{change}' AND name='Implement'"
+        );
+        let step = desk.place.rows(&step).remove(0);
+        desk.place.rows(&format!(
+            "INSERT OR IGNORE INTO workers(space,phase,generation,state,automatic,own_logins,stopped)
+            VALUES ('home','{step}',1,'fenced',0,0,1) RETURNING phase"
+        ));
         desk.place.rows(&format!(
             "INSERT INTO create_wishes(space,id,task,line,phase,generation,by,input,why,how,state,turn,at,
                 ended_by,ended_at)

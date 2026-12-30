@@ -647,8 +647,7 @@ SELECT e.space, e.seq FROM events e WHERE trim(e.author, ' ' || char(9, 10, 13))
 -- there. `hold` is what the last reading said about a hold on its merge at its source, or NULL if none said
 -- something since Orchard asks for it. `held_versions` are all that were held there or in Orchard, so
 -- nothing merges them by itself. `held_until` is there if a version can have come while it was held, and
--- the first look with a higher number than that is the last one to add its version. `same_as` is one name for
--- all that are the same change, of which each kind has at most one, and it is empty if nothing else is. `drafted_again` is
+-- the first look with a higher number than that is the last one to add its version. `drafted_again` is
 -- the highest number that its kind ever said for how often it was made a draft again. All times are Unix
 -- milliseconds.
 CREATE TABLE IF NOT EXISTS artifacts (
@@ -687,13 +686,38 @@ CREATE TABLE IF NOT EXISTS artifacts (
     hold TEXT CHECK (hold IN ('none', 'no', 'yes', 'unknown')),
     held_versions TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(held_versions)),
     held_until INTEGER,
-    same_as TEXT,
     drafted_again INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (space, id),
     UNIQUE (space, kind, theirs),
     CHECK ((why IS NULL) = (why_since IS NULL)),
     CHECK (gone = 0 OR why IS NOT NULL)
 ) STRICT;
+
+-- Every address that this one ever had, as a hash like in `holds_known`. Two of different kinds that ever had the
+-- same one are the same change. That stays so, because nobody can tell which of the two went elsewhere since.
+CREATE TABLE IF NOT EXISTS artifact_addresses (
+    space TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    address TEXT NOT NULL,
+    PRIMARY KEY (space, artifact, address),
+    FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS artifacts_at_address ON artifact_addresses (space, address, artifact);
+
+-- What is the same change: two of different kinds that ever had the same address, or that each had one with
+-- a third. **Two of one kind never are,** because their kind gave them two IDs. A pair can be in it more than
+-- once. `y` is `x` itself if nothing is between them. Without statistics SQLite would begin with every address of
+-- the space, and `CROSS JOIN` keeps this order. A `UNION` would be read as a whole for each row outside of it.
+CREATE VIEW IF NOT EXISTS same_changes AS
+SELECT x.space, x.id AS artifact, z.id AS other FROM artifacts x
+CROSS JOIN artifact_addresses a ON a.space = x.space AND a.artifact = x.id
+CROSS JOIN artifact_addresses b ON b.space = a.space AND b.address = a.address
+CROSS JOIN artifacts y ON y.space = b.space AND y.id = b.artifact
+CROSS JOIN artifact_addresses c ON c.space = y.space AND c.artifact = y.id
+CROSS JOIN artifact_addresses d ON d.space = c.space AND d.address = c.address
+CROSS JOIN artifacts z ON z.space = d.space AND z.id = d.artifact
+WHERE z.kind <> x.kind AND (y.id = x.id OR (y.kind <> x.kind AND y.kind <> z.kind));
 
 -- Every entry that was ever read. `here` is 0 once its source does not have it any more.
 CREATE TABLE IF NOT EXISTS artifact_entries (
@@ -983,17 +1007,18 @@ CREATE TABLE IF NOT EXISTS drafts_known (
     PRIMARY KEY (space, mark)
 ) STRICT;
 
--- Changes that were on hold when their project was deleted, with the same `mark`. `by` is who holds it in
--- Orchard, on the clock of `at`, and it is empty if that was over or stood at its source. `versions` are hashes
--- of those that were held, and `of_address` says that the mark is that of an address and not of an ID.
+-- What was on hold when its project was deleted. `id`, `kind`, `addresses` and `versions` are hashes, so nobody
+-- can read from them what that was. `by` is who holds it in Orchard, since `at`, and it is empty if that is over
+-- or stood at its source.
 CREATE TABLE IF NOT EXISTS holds_known (
     space TEXT NOT NULL,
-    mark TEXT NOT NULL,
+    id TEXT NOT NULL,
+    kind TEXT NOT NULL,
     by TEXT,
     at INTEGER NOT NULL,
     versions TEXT NOT NULL CHECK (json_valid(versions)),
-    of_address INTEGER NOT NULL CHECK (of_address IN (0, 1)),
-    PRIMARY KEY (space, mark)
+    addresses TEXT NOT NULL CHECK (json_valid(addresses)),
+    PRIMARY KEY (space, id)
 ) STRICT;
 
 -- The same version later is not the one that the owner saw, because something else was there meanwhile.
@@ -1081,12 +1106,13 @@ AND NOT (x.state = 'asks' AND EXISTS (SELECT 1 FROM artifact_actions w, json_eac
         WHERE w.space = x.space AND w.id = x.id AND d.value = 'merge')
     AND EXISTS (SELECT 1 FROM artifacts a WHERE a.space = x.space AND a.id = x.artifact AND (a.hold IS 'yes'
         OR EXISTS (SELECT 1 FROM needs_person n JOIN artifacts o ON o.space = n.space AND o.id = n.artifact
-            WHERE n.space = a.space AND n.ended_at IS NULL
-            AND (o.id = a.id OR o.same_as = a.same_as))
+            WHERE n.space = a.space AND n.ended_at IS NULL AND (o.id = a.id
+                OR o.id IN (SELECT s.other FROM same_changes s WHERE s.space = a.space AND s.artifact = a.id)))
         -- The same as `STILL_READ` in `holds.rs`.
         OR EXISTS (SELECT 1 FROM artifacts o JOIN artifact_links l ON l.space = o.space AND l.artifact = o.id
             JOIN tasks t ON t.space = l.space AND t.id = l.task
-            WHERE o.space = a.space AND o.same_as = a.same_as AND o.hold = 'yes' AND o.gone = 0
+            WHERE o.space = a.space AND o.hold = 'yes' AND o.gone = 0
+            AND o.id IN (SELECT s.other FROM same_changes s WHERE s.space = a.space AND s.artifact = a.id)
             AND l.ended IS NULL
             AND NOT EXISTS (SELECT 1 FROM archived_projects p
                 WHERE p.space = t.space AND p.project = t.project)
@@ -1887,22 +1913,40 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.line, p.position,
 FROM phases p
 WHERE NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = p.space AND x.phase = p.id);
 
+-- Of which changes the steps are at which the owner has an artifact, also under another kind or for another
+-- task. Without statistics SQLite would begin with every step, and `CROSS JOIN` keeps this order.
+CREATE VIEW IF NOT EXISTS linked_steps AS
+SELECT b.space, p.task, p.line, b.id AS artifact FROM artifacts b
+CROSS JOIN artifact_links k ON k.space = b.space AND k.ended IS NULL AND k.confirmed = 1 AND k.artifact IN
+    (SELECT b.id UNION ALL SELECT m.other FROM same_changes m WHERE m.space = b.space AND m.artifact = b.id)
+CROSS JOIN phases p ON p.space = k.space AND p.id = k.phase AND p.line IS NOT NULL;
+
+-- Of which changes a pull request is that Orchard did not open. This is apart from `changes_of_artifacts`,
+-- because SQLite would read a `UNION` of both as a whole for each row outside of it.
+CREATE VIEW IF NOT EXISTS linked_changes AS
+SELECT space, task, line, artifact FROM linked_steps k
+WHERE NOT EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = k.space AND c.artifact = k.artifact);
+
 -- Which phase gets the news of a link: its own as long as that is not over, and otherwise the first
--- one of its change that is not. That is the one that it is the pull request of, or else the one of the
--- phase. NULL after the last one, and then the owner gets it, because the agent of another change is about
--- something else.
+-- one of its change that is not. That is one of those that it is the pull request of, also if somebody linked it
+-- to a step of another one, or else the one of the phase. NULL after the last one, and then the owner gets
+-- it, because the agent of another change is about something else.
 CREATE VIEW IF NOT EXISTS link_phases AS
 SELECT l.space, l.id AS link, l.task, l.artifact, coalesce(
     (SELECT f.phase FROM phase_facts f WHERE f.space = l.space AND f.phase = l.phase
-        AND f.accepted = 0 AND f.left_out = 0),
+        AND f.accepted = 0 AND f.left_out = 0 AND (f.line IS NULL OR l.of IS NULL
+            OR f.line IN (SELECT value FROM json_each(l.of)))),
     (SELECT f.phase FROM phase_facts f WHERE f.space = l.space AND f.task = l.task
-        AND f.accepted = 0 AND f.left_out = 0 AND iif(EXISTS (SELECT 1 FROM changes_of_artifacts c
-            WHERE c.space = l.space AND c.task = l.task AND c.artifact = l.artifact),
-        f.line IN (SELECT c.line FROM changes_of_artifacts c
-            WHERE c.space = l.space AND c.task = l.task AND c.artifact = l.artifact),
-        coalesce(f.line = (SELECT p.line FROM phases p WHERE p.space = l.space AND p.id = l.phase), 1))
+        AND f.accepted = 0 AND f.left_out = 0 AND iif(l.of IS NULL,
+            coalesce(f.line = (SELECT p.line FROM phases p WHERE p.space = l.space AND p.id = l.phase), 1),
+            f.line IN (SELECT value FROM json_each(l.of)))
         ORDER BY f.position LIMIT 1)) AS phase
-FROM artifact_links l WHERE l.ended IS NULL;
+FROM (SELECT k.space, k.id, k.task, k.artifact, k.phase, coalesce(
+        (SELECT json_group_array(c.line) FROM changes_of_artifacts c
+            WHERE c.space = k.space AND c.task = k.task AND c.artifact = k.artifact HAVING count(*) > 0),
+        (SELECT json_group_array(c.line) FROM linked_steps c
+            WHERE c.space = k.space AND c.task = k.task AND c.artifact = k.artifact HAVING count(*) > 0)) AS of
+    FROM artifact_links k WHERE k.ended IS NULL) l;
 
 -- Every check that counts for a phase's current save, with its state there. One that did not run
 -- yet, or ran as another command, still waits. `counts` is 0 if its row is about another command.
@@ -3443,15 +3487,15 @@ UNION SELECT t.space, t.task, b.id FROM linked_or_sent t
     JOIN artifacts a ON a.space = t.space AND a.id = t.artifact AND a.link IS NOT NULL
     JOIN artifacts b ON b.space = a.space AND lower(b.link) = lower(a.link);
 
--- Of which changes an artifact is the pull request, also under another kind. `same_as` knows it after one of
--- them moved, and the address before anybody linked or read it again. Never one after the other: the address
--- can lead to an entry that is still the same as another pull request.
+-- Of which changes an artifact is the pull request, also under another kind. What Orchard sent and nobody linked
+-- yet is known by its address, and everything else by `same_changes`. Never one after the other: the address can
+-- lead to an entry that was the same as another pull request.
 CREATE VIEW IF NOT EXISTS changes_of_artifacts AS
 SELECT s.space, s.task, s.line, b.id AS artifact FROM sendings s
-LEFT JOIN artifacts a ON a.space = s.space AND a.id = s.artifact
-JOIN artifacts b ON b.space = s.space AND (b.id = a.id OR b.same_as = a.same_as
-    OR lower(b.link) = coalesce(lower(a.link),
-        lower('https://' || s.host || '/' || s.repository || '/pull/' || coalesce(s.number, s.onto))));
+JOIN artifacts b ON b.space = s.space AND (b.id = s.artifact
+    OR b.id IN (SELECT m.other FROM same_changes m WHERE m.space = s.space AND m.artifact = s.artifact)
+    OR s.artifact IS NULL AND lower(b.link) = lower('https://' || s.host || '/' || s.repository || '/pull/'
+        || coalesce(s.number, s.onto)));
 
 -- The owner opened the work again, so their yes was to something else than what comes now. The pull
 -- request of another change of this task is still what they saw. Another task that has it says nothing
@@ -3463,8 +3507,12 @@ WHEN new.superseded > old.superseded OR new.decision = 'sent_back' BEGIN
             WHERE p.space = new.space AND p.id = new.phase
             AND (EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = t.space
                     AND c.artifact = t.artifact AND c.line = p.line)
+                OR EXISTS (SELECT 1 FROM linked_changes c WHERE c.space = t.space
+                    AND c.artifact = t.artifact AND c.line = p.line)
                 OR NOT EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = t.space
-                    AND c.artifact = t.artifact AND c.task = p.task AND c.line <> p.line)));
+                        AND c.artifact = t.artifact AND c.task = p.task AND c.line <> p.line)
+                    AND NOT EXISTS (SELECT 1 FROM linked_changes c WHERE c.space = t.space
+                        AND c.artifact = t.artifact AND c.task = p.task AND c.line <> p.line)));
 END;
 
 CREATE TRIGGER IF NOT EXISTS draft_yes_new_design AFTER INSERT ON publications BEGIN
@@ -3481,8 +3529,12 @@ WHEN new.taken_back IS NOT NULL AND old.taken_back IS NULL BEGIN
             WHERE t.space = new.space AND t.task = new.task
             AND (EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = t.space
                     AND c.artifact = t.artifact AND c.line = p.line)
+                OR EXISTS (SELECT 1 FROM linked_changes c WHERE c.space = t.space
+                    AND c.artifact = t.artifact AND c.line = p.line)
                 OR NOT EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = t.space
-                    AND c.artifact = t.artifact AND c.task = p.task AND c.line <> p.line)));
+                        AND c.artifact = t.artifact AND c.task = p.task AND c.line <> p.line)
+                    AND NOT EXISTS (SELECT 1 FROM linked_changes c WHERE c.space = t.space
+                        AND c.artifact = t.artifact AND c.task = p.task AND c.line <> p.line)));
 END;
 
 CREATE TRIGGER IF NOT EXISTS draft_yes_dropped AFTER INSERT ON drops BEGIN

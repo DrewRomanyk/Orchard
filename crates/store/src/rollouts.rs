@@ -1315,7 +1315,8 @@ impl Store {
         };
         let seen = all.iter().map(|(seen, watched)| seen.filter(|_| *watched));
         let Some(seen) = seen.collect::<Option<Vec<_>>>() else {
-            let about = Some((&*task, &*result));
+            // What it said before can name the result of another change, see `Known::heard_of_the_task`.
+            let about = Some((&*task, None));
             return self.cannot_read(space, source, &project, about).await;
         };
         let least = seen.into_iter().fold(100.0, f64::min);

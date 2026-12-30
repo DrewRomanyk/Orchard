@@ -763,6 +763,7 @@ fn task_change(view: &store::TaskView, line: &store::LineView, around: &Around) 
             .collect(),
         facts: change_facts(line, around),
         stands_on: line.stands_on.clone(),
+        out: line.is_out.then_some(true),
     }
 }
 
@@ -778,7 +779,8 @@ fn how_it_stands(
     }
     if line.is_out {
         let mut says = "Not in the design any more. Nobody works on it.".to_owned();
-        if let Some(stays) = super::lines::stays_outside(line) {
+        let stays = line.sending.as_ref().and_then(|one| one.state.stays());
+        if let Some(stays) = stays.map(super::lines::stays_outside) {
             says = format!("{says} {stays}");
         }
         return (ChangeState::Out, says);

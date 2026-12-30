@@ -935,7 +935,8 @@ impl Store {
         let done = sqlx::query(
             "UPDATE create_wishes SET state='declined', ended_by=?1,
                 ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER)
-            WHERE space=?2 AND task=?3 AND id=?4 AND (state='open' OR state='sent' AND EXISTS (
+            WHERE space=?2 AND task=?3 AND id=?4 AND line IN (SELECT l.id FROM lines l WHERE l.space=?2
+                AND l.task=?3 AND l.out_by IS NULL) AND (state='open' OR state='sent' AND EXISTS (
                 SELECT 1 FROM sendings s WHERE s.space=?2 AND s.task=?3 AND s.wish=?4
                 AND coalesce(s.allowed_by, s.by_design) IS NOT NULL AND s.rule_ended=0 AND s.let_be=0
                 AND s.later IS NULL AND (s.state='half' OR s.state='sending' AND s.asked=0)))",
@@ -950,6 +951,7 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
         // Of several changes only this one opens nothing more, because the wish says no for it alone.
+        // The right is for whatever this approval names, so one that is out does not count.
         if lines::of_task(&mut tx, tap.space, task).await?.len() < 2 {
             draft_rights::end(&mut tx, (tap.space, task), tap.owner).await?;
         }

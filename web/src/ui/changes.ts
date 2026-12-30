@@ -62,7 +62,7 @@ export function changeNow(task: Pick<Task, "changes">, needs: ReadonlySet<Id>, w
   const all = task.changes ?? [];
   const open = all.filter(({ state }) => state !== "merged" && state !== "out");
   const next = open.find(({ id }) => id === was && needs.has(id)) ?? open.find(({ id }) => needs.has(id)) ?? open.find(({ state }) => state === "yours") ?? open.find(({ state }) => state === "working") ?? open[0];
-  return (next ?? all.findLast(({ state }) => state === "merged") ?? all[0])?.id;
+  return (next ?? all.findLast(({ state, out }) => state === "merged" && !out) ?? all[0])?.id;
 }
 
 /** The change that an address names, by itself, by one of its steps or by a question of one. */

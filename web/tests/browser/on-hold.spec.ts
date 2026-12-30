@@ -83,6 +83,22 @@ test("what nobody can tell is no yes, and a merge under way is not stopped by a 
   await audit(page);
 });
 
+test("a hold on another artifact with the same change says on which one, and can end here", async ({ page, orchard }) => {
+  const pull = orchard.mock.artifacts.all.get("art-pull")!;
+  pull.held = { number: 5, by: "drew", at: "2026-12-28T10:00:00Z", on: "The card <b>" };
+  await orchard.open(PULL);
+  await expect(held(page)).toContainText("On hold in Orchard, on “The card <b>”. drew set this");
+  await expect(held(page)).toContainText("there, and that is the same change. Until it is taken away");
+  await expect(held(page)).toContainText("Taking it away merges nothing, and ends it there too.");
+  await audit(page);
+  // It can hold this one by itself as well.
+  await menu(page).click();
+  await page.getByRole("menuitem", { name: "Hold the merge" }).click();
+  await expect(held(page)).toContainText("On hold in Orchard. drew set this");
+  await held(page).getByRole("button", { name: "Take the hold away" }).click();
+  await expect(held(page)).toHaveCount(0);
+});
+
 test("a page from before a new hold does not end that one", async ({ page, orchard }) => {
   const pull = orchard.mock.artifacts.all.get("art-pull")!;
   pull.held = { number: 3, by: "drew", at: "2026-12-28T10:00:00Z" };

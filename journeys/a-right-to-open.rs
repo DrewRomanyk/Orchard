@@ -1570,6 +1570,31 @@ async fn a_no_to_a_repair_counts_until_it_leaves() -> Result<()> {
     Ok(())
 }
 
+/// The owner said no in a window from before another version of the design left that change out. The right that
+/// came with that version is for the others.
+#[tokio::test]
+async fn a_late_no_to_a_change_that_is_out_ends_no_right() -> Result<()> {
+    let office = Office::open(Who::Owner).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let task = office.drafts("A").await?;
+    desk.another_change(&task).await?;
+    for sql in [
+        "INSERT INTO workers(space,phase,generation,state,automatic,own_logins,stopped)
+        SELECT space,id,1,'fenced',0,0,1 FROM phases WHERE line=?1||'-2' ORDER BY position LIMIT 1",
+        "INSERT INTO create_wishes(space,id,task,line,phase,generation,by,input,why,how,turn,at)
+        SELECT p.space,'late',?1,p.line,p.id,1,'agent','{}','','',1,1 FROM phases p
+            JOIN workers w ON w.space=p.space AND w.phase=p.id WHERE p.line=?1||'-2'",
+        "UPDATE lines SET out_by=1 WHERE id=?1||'-2'",
+    ] {
+        let done = sqlx::query(sql).bind(&task).execute(&desk.raw).await?;
+        assert_eq!(done.rows_affected(), 1, "{sql}");
+    }
+    let no = store.decline_wish(tap(), &task, "late").await?;
+    assert_eq!(no, Tapped::Refused(Refusal::Outdated));
+    assert!(store.draft_right("home", &task).await?.is_some());
+    Ok(())
+}
+
 /// The draft is open and nobody has read it there yet, when a later commit for it stops half way.
 #[tokio::test]
 async fn an_open_draft_is_linked_also_while_its_repair_did_not_arrive() -> Result<()> {
@@ -1960,6 +1985,16 @@ async fn opening_one_change_again_leaves_the_yes_to_another() -> Result<()> {
         done(desk.decide(store, tap(), &result).await?);
         office.accepts_the_rest(&task, &[4, 5], "two").await?;
         let other = office.has_a_yes(&task, &sent, 8).await?;
+        // Somebody opened one more by hand, and the owner linked that to a step of the same change.
+        let nine = "https://github.com/tide/timer/pull/9";
+        let by_hand = office.adds(&task, KIND, "9", nine).await?;
+        let its = "UPDATE artifact_links SET at=5, phase=(SELECT id FROM phases WHERE position=4) WHERE artifact=?";
+        let its = sqlx::query(its).bind(&by_hand).execute(&desk.raw).await?;
+        assert_eq!(its.rows_affected(), 1);
+        for draft in [true, false] {
+            office.reads(&by_hand, nine, "own", Some(draft)).await?;
+        }
+        done(office.says_yes(&by_hand, "own").await?);
 
         let first = office.hands_in(&task, "one").await?;
         if how == "brought back" {
@@ -1972,19 +2007,19 @@ async fn opening_one_change_again_leaves_the_yes_to_another() -> Result<()> {
             let of = office.due(&task).await?.expect("it is due");
             let sent = office.opens_as(&of, "one", 7).await?;
             office.has_a_yes(&task, &sent, 7).await?;
-            assert_eq!(office.acts().await?, [&*task, &*task]);
+            assert_eq!(office.acts().await?, [&*task; 3]);
             if how == "taken back" {
                 office.accepts(&task, &first).await?;
-                assert_eq!(office.acts().await?.len(), 2, "accepting ends nothing");
+                assert_eq!(office.acts().await?.len(), 3, "accepting ends nothing");
                 office.takes_back(&task, &first).await?;
             } else {
                 office.send_back(&first, "one").await?;
             }
         }
-        assert_eq!(office.acts().await?, [&*task], "{how}");
-        let left = "SELECT artifact FROM draft_yeses WHERE ended IS NULL";
+        assert_eq!(office.acts().await?, [&*task; 2], "{how}");
+        let left = "SELECT artifact FROM draft_yeses WHERE ended IS NULL ORDER BY rowid";
         let left: Vec<String> = sqlx::query_scalar(left).fetch_all(&desk.raw).await?;
-        assert_eq!(left, [other], "{how}");
+        assert_eq!(left, [other, by_hand], "{how}");
     }
     Ok(())
 }

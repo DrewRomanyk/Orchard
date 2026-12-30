@@ -56,8 +56,8 @@ function Known({ words, about, point }: { words: Word[]; about: About; point: Ou
   );
 }
 
-/** Whether something is known about an accepted result outside Orchard, or can be said. Nobody merges a review, and the Host takes no word about it. */
-export const saysMerged = (task: Task): boolean => delivered(task) !== undefined && !task.onlyReads;
+/** Whether something is known about an accepted result outside Orchard, or can be said. Nobody merges a review, and the Host takes no word about it or about a change that the design left out. */
+export const saysMerged = (task: OneChange): boolean => delivered(task) !== undefined && !task.onlyReads && !task.change?.out;
 
 /** What is known about an accepted result outside Orchard, and the way to say it by hand. `bare` is without its title. Orchard merges nothing itself. */
 export function Merged({ task, bare = false }: { task: OneChange; bare?: boolean }) {
@@ -66,15 +66,14 @@ export function Merged({ task, bare = false }: { task: OneChange; bare?: boolean
 
 /**
  * Which points can be said here, and about what. Each of several changes is merged for itself, and the flag is about all of them, so
- * it comes once they are. The Host keeps its words with the last one.
+ * it comes once they are. The Host keeps its words with the last one. The same holds if only one is left.
  */
 function pointsOf(task: OneChange, resultId: string) {
   const { flag } = task.plan;
   const whole = wholeOf(task), several = task.change !== undefined;
-  const all = whole.changesMerged;
-  const last = whole.changes?.findLast(({ state }) => state !== "out");
+  const named = whole.changes?.filter(({ out }) => !out) ?? [], last = named.at(-1);
   const about = (point: Outside): About => (!several ? { resultId, flag } : point === "merged" ? { resultId, flag: undefined } : { resultId: delivered(ofChange(whole, last?.id)) ?? resultId, flag });
-  return { several, about, points: outside(several && all?.merged !== all?.of ? undefined : flag) };
+  return { several, about, points: outside(several && !named.every(({ state }) => state === "merged") ? undefined : flag) };
 }
 
 function Accepted({ task, resultId, bare }: { task: OneChange; resultId: string; bare: boolean }) {

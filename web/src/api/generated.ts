@@ -1146,6 +1146,8 @@ export type ChangeOut = {
   says: string,
   /** The number of the one that is open, and stays so. */
   pullRequest?: number,
+  /** Sending it has not finished, so nobody knows what of it is there. */
+  unfinished?: boolean,
 };
 
 export type ChangeProject = {
@@ -3355,6 +3357,11 @@ export type OwnHold = {
   number: number,
   by: string,
   at: string,
+  /**
+   * The title of the other artifact on which the owner set it, if that is not this one. It is the same
+   * change, and the hold ends there.
+   */
+  on?: string,
 };
 
 /** How a limit is used, compared with its time, when it was read. It holds up nothing. */
@@ -4132,6 +4139,7 @@ export type ReadChange = {
 export type ReadChangeOut = {
   id: string,
   pullRequest?: number,
+  unfinished?: boolean,
 };
 
 export type ReadChanges = {
@@ -5574,6 +5582,8 @@ export type TaskChange = {
   phaseIds: Array<string>,
   /** The `id` of the change that has to be merged before it. */
   standsOn?: string,
+  /** The design left it out, whatever became of it since. It can be merged all the same. */
+  out?: boolean,
   pullRequest?: SentPullRequest,
   /** What the owner went on without. */
   leftOut?: LeftOut,

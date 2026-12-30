@@ -316,14 +316,14 @@ impl Store {
         tx.commit().await
     }
 
-    /// A source cannot be read now, for one result of a task or for all of the project. Its yes does not
-    /// count until it can, and its no does. This is no news and undoes nothing.
+    /// A source cannot be read now, for one result of a task, for the whole task or for all of the project. Its
+    /// yes does not count until it can, and its no does. This is no news and undoes nothing.
     pub async fn cannot_read(
         &self,
         space: &str,
         source: Source<'_>,
         project: &str,
-        about: Option<(&str, &str)>,
+        about: Option<(&str, Option<&str>)>,
     ) -> Result<()> {
         let (source, name) = named(source);
         let (task, result) = about.unzip();
@@ -339,7 +339,7 @@ impl Store {
             .bind(name)
             .bind(project)
             .bind(task)
-            .bind(result),
+            .bind(result.flatten()),
         )
         .await?;
         Ok(())
@@ -378,6 +378,7 @@ impl Store {
             result = known.results().find(|one| Some(*one) == says.result);
             if says.point == Point::Merged {
                 (now.result, now.also, now.flag) = (result, &[], None);
+                now.several = false;
             }
         }
         if (result, flag, newest) != (says.result, says.flag, says.newest) {

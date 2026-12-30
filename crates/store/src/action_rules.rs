@@ -1699,11 +1699,13 @@ async fn is_over(
     Ok(who != Who::ByItself && is_accepted(tx, space, task).await?)
 }
 
-/// Whether nobody works any more on whatever this is the pull request of. Whoever opened it.
+/// Whether nobody works any more on whatever this is the pull request of. If Orchard did not open it, the steps
+/// where the owner has it say that. Without one nobody can tell, and then it is of the whole task.
 async fn is_of_what_is_out(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<bool> {
     sqlx::query_scalar(
-        "SELECT count(*)>0 AND count(*)=count(l.out_by) FROM changes_of_artifacts c
-        JOIN lines l ON l.space=c.space AND l.id=c.line WHERE c.space=? AND c.artifact=?",
+        "WITH its AS (SELECT line FROM changes_of_artifacts WHERE space=?1 AND artifact=?2
+            UNION ALL SELECT line FROM linked_changes WHERE space=?1 AND artifact=?2)
+        SELECT count(*)>0 AND count(*)=count(l.out_by) FROM its JOIN lines l ON l.space=?1 AND l.id=its.line",
     )
     .bind(space)
     .bind(artifact)

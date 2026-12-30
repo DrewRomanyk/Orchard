@@ -7,7 +7,7 @@ mod desk;
 #[allow(dead_code)]
 mod outside;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use desk::*;
 use orchard_core::{
@@ -539,7 +539,7 @@ struct Seen {
     named: Vec<ChangeShown>,
     out: Vec<String>,
     merged: Vec<String>,
-    open: Vec<(String, i64)>,
+    stay: Vec<(String, Option<i64>)>,
     left_out: Vec<String>,
 }
 
@@ -569,7 +569,7 @@ async fn writes(desk: &Desk, task: &str, text: &str) -> Result<Seen> {
             .collect(),
         out: now.out,
         merged: now.merged,
-        open: now.open,
+        stay: now.stay,
         ..seen
     })
 }
@@ -599,7 +599,7 @@ async fn approve(
             named: &seen.named,
             out: &seen.out,
             merged: &seen.merged,
-            open: &seen.open,
+            stay: &seen.stay,
             left_out: &seen.left_out,
         },
     };
@@ -983,7 +983,7 @@ async fn a_change_begins_in_the_branch_only_on_a_merge_that_can_be_seen_now() ->
     }
     let page = first_of(&desk, &task, "page").await?;
     let cannot_read = async |result: &str| {
-        let about = Some((&*task, result));
+        let about = Some((&*task, Some(result)));
         let store = &desk.store;
         store
             .cannot_read("home", Source::Repository, &desk.project, about)
@@ -1074,6 +1074,64 @@ async fn a_yes_to_the_flag_says_of_no_change_that_it_is_merged() -> Result<()> {
     Ok(())
 }
 
+/// The flag is about all changes, so neither their order nor which of them is the last one says what counts.
+#[tokio::test]
+async fn the_last_word_about_the_flag_counts_in_every_order_of_the_changes() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Alarms").await?;
+    let ab = [("data", "nothing"), ("page", "nothing")];
+    approved(&desk, &task, &ab).await?;
+    let mut results = Vec::new();
+    for (name, _) in ab {
+        let result = builds(&desk, &task, name).await?;
+        desk.store.report(repository(&task, &result, true)).await?;
+        results.push(result);
+    }
+    done(desk.set(&task, Some("alarms"), &[]).await?.unwrap());
+    done(desk.say(&task, Point::FlagEveryone, true).await?.unwrap());
+    assert_eq!(desk.plan(&task).await?.stage, Stage::Done);
+
+    approved(&desk, &task, &[ab[1], ab[0]]).await?;
+    assert_eq!(desk.plan(&task).await?.stage, Stage::Done, "only the order");
+    done(desk.say(&task, Point::FlagEveryone, false).await?.unwrap());
+    for order in [ab, [ab[1], ab[0]]] {
+        approved(&desk, &task, &order).await?;
+        assert_eq!(desk.plan(&task).await?.stage, Stage::OnItsWay);
+    }
+    // One of them is built again since, and nobody said yet that the flag is on for that.
+    done(desk.say(&task, Point::FlagEveryone, true).await?.unwrap());
+    assert_eq!(desk.plan(&task).await?.stage, Stage::Done);
+    let later = "UPDATE result_decisions SET turn=(SELECT last+1 FROM clock) WHERE result=?";
+    let later = sqlx::query(later).bind(&results[0]);
+    later.execute(&desk.raw).await?;
+    let words = desk.plan(&task).await?.words;
+    assert!(
+        words.iter().all(|word| word.point == Point::Merged),
+        "{words:?}"
+    );
+    Ok(())
+}
+
+/// It was one of two, so its page says of it alone whether it is merged, and that is the only way to say it.
+#[tokio::test]
+async fn a_yes_to_the_flag_merges_no_change_that_is_left_alone() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Alarms").await?;
+    let ab = [("data", "nothing"), ("page", "nothing")];
+    approved(&desk, &task, &ab).await?;
+    let result = builds(&desk, &task, "data").await?;
+    approved(&desk, &task, &ab[..1]).await?;
+    done(desk.set(&task, Some("alarms"), &[]).await?.unwrap());
+    let said = desk.say(&task, Point::FlagEveryone, true).await?;
+    assert_eq!(said.unwrap_err(), NotTheirs::NotMerged);
+    assert!(desk.plan(&task).await?.merged.is_empty());
+    done(desk.say(&task, Point::Merged, true).await?.unwrap());
+    assert_eq!(desk.plan(&task).await?.merged, [result]);
+    done(desk.say(&task, Point::FlagEveryone, true).await?.unwrap());
+    assert_eq!(desk.plan(&task).await?.stage, Stage::Done);
+    Ok(())
+}
+
 /// The owner read that one is still built, or that no pull request of it stays open.
 #[tokio::test]
 async fn an_approval_is_for_what_becomes_of_each_change_as_it_was_shown() -> Result<()> {
@@ -1089,7 +1147,7 @@ async fn an_approval_is_for_what_becomes_of_each_change_as_it_was_shown() -> Res
     let watch = builds(&desk, &task, "watch").await?;
     let seen = writes(&desk, &task, &design(&THREE[..2])).await?;
     assert_eq!(
-        (&seen.merged, &seen.open),
+        (&seen.merged, &seen.stay),
         (&vec![format!("{task}-1")], &vec![])
     );
     let sent = |state: &str| {
@@ -1104,13 +1162,17 @@ async fn an_approval_is_for_what_becomes_of_each_change_as_it_was_shown() -> Res
         .execute(&desk.raw)
         .await?;
     assert_eq!(desk.store.half_sendings("home").await?.len(), 1);
+    let old = why(approve(&desk, &task, &seen, None).await?);
+    assert_eq!(old, Some(Refusal::Outdated), "something of it may be there");
+    let halfway = writes(&desk, &task, &design(&THREE[..2])).await?;
+    assert_eq!(halfway.stay, [(format!("{task}-3"), None)]);
     sqlx::query("UPDATE sendings SET state='opened', request_there='yes', number=8, stood='open'")
         .execute(&desk.raw)
         .await?;
-    let old = why(approve(&desk, &task, &seen, None).await?);
+    let old = why(approve(&desk, &task, &halfway, None).await?);
     assert_eq!(old, Some(Refusal::Outdated), "its pull request stays open");
     let seen = writes(&desk, &task, &design(&THREE[..2])).await?;
-    assert_eq!(seen.open, [(format!("{task}-3"), 8)]);
+    assert_eq!(seen.stay, [(format!("{task}-3"), Some(8))]);
     done(approve(&desk, &task, &seen, None).await?);
 
     sqlx::query("UPDATE sendings SET state='half', request_there='no', number=NULL, stood=NULL")
@@ -1143,6 +1205,17 @@ async fn what_was_accepted_without_its_last_steps_stays_so_once_nobody_works_on_
     desk.store
         .report(repository(&task, &results[0], true))
         .await?;
+    sqlx::query(
+        "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
+            files,author,title,text,credit,at,sent_by,commit_id,state,line,request_there,number,stood)
+        VALUES ('home','x',?1,?2,'github','github.com','tide/timer',0,'main','b','','','','','','',1,
+            '','','opened',?1||'-2','yes',8,'open')",
+    )
+    .bind(&task)
+    .bind(&results[1])
+    .execute(&desk.raw)
+    .await?;
+    let followed = async || desk.store.open_sendings("home", &desk.project).await;
     let has = async || -> Result<Vec<Option<String>>> {
         // The page of a change that is out has none, so this asks what a merge counts for.
         let sql = "SELECT (SELECT r.result FROM task_results r WHERE r.line=l.id)
@@ -1170,11 +1243,14 @@ async fn what_was_accepted_without_its_last_steps_stays_so_once_nobody_works_on_
         .await?;
     let back = desk.store.bring_back(tap(), &task, &left).await?;
     assert_eq!(why(back), Some(Refusal::Outdated), "nobody works on it");
+    // The task is merged without it, and its pull request stays open.
+    assert_eq!(followed().await?.len(), 1);
 
     // Somebody merged it in the meantime, so nothing of it is done again.
     desk.store
         .report(repository(&task, &results[1], true))
         .await?;
+    assert!(followed().await?.is_empty());
     approved(&desk, &task, &[("data", "nothing"), ("watch", "nothing")]).await?;
     let now = ["1 data merged", "2 watch merged", "3 page out"];
     assert_eq!(told(&desk, &task).await?, now);
@@ -1216,7 +1292,10 @@ async fn the_agent_of_the_next_change_hears_nothing_that_was_for_the_last_one() 
             ?1||'-1')";
     let sent = sqlx::query(sql).bind(&task).bind(&result);
     sent.execute(&desk.raw).await?;
-    let ids = outside::link(&desk.store, "home", outside::letter("7", &task)).await?;
+    let mut its = outside::letter("7", &task);
+    let address = Some("https://github.com/tide/timer/pull/7");
+    its.link = address;
+    let ids = outside::link(&desk.store, "home", its).await?;
     sqlx::query("UPDATE sendings SET artifact=?")
         .bind(&ids.artifact)
         .execute(&desk.raw)
@@ -1227,6 +1306,29 @@ async fn the_agent_of_the_next_change_hears_nothing_that_was_for_the_last_one() 
         .fetch_one(&desk.raw)
         .await?;
     assert_eq!(whose, None, "the owner hears it");
+    // Somebody links it once more, under another kind and to a step of the other change.
+    let phases = desk
+        .store
+        .task("home", &task)
+        .await?
+        .unwrap()
+        .summary
+        .phases;
+    let mut again = outside::letter("seven", &task);
+    again.link = address;
+    (again.kind, again.about.phase) = ("card", Some(phases[3].id.as_str()));
+    let twin = outside::link(&desk.store, "home", again).await?.artifact;
+    let whose: Vec<Option<String>> = sqlx::query_scalar("SELECT phase FROM link_phases")
+        .fetch_all(&desk.raw)
+        .await?;
+    assert_eq!(
+        whose,
+        [None, None],
+        "it is the pull request of the first one"
+    );
+    let others = async |at: usize| desk.store.of_other_changes("home", &phases[at].id).await;
+    assert_eq!(others(0).await?, BTreeSet::new());
+    assert_eq!(others(3).await?, BTreeSet::from([ids.artifact, twin]));
 
     let next = done(desk.start(&task, 3).await?);
     let told = desk.store.told_before(&next.worker).await?;

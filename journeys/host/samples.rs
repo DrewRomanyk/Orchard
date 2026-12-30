@@ -2758,6 +2758,7 @@ pub fn task_change(state: ChangeState) -> TaskChange {
         phase_ids: vec![s("p-4"), s("p-5")],
         facts: change_facts(),
         stands_on: Some(s("t-1-1")),
+        out: Some(true),
     }
 }
 
@@ -2769,6 +2770,7 @@ pub fn named_changes() -> NamedChanges {
             title: s("Quiet hours on the watch"),
             says: s("Its pull request stays open, and nobody works on it."),
             pull_request: Some(8),
+            unfinished: Some(true),
         }],
         wrong: Some(s("Two changes are called “phone”.")),
     }
@@ -3337,6 +3339,7 @@ pub fn artifact() -> Artifact {
                 number: 7,
                 by: s("Kim"),
                 at: s(AT),
+                on: Some(s("The card")),
             }),
             there: Some(s("the label “hold”, set by lee")),
         }),

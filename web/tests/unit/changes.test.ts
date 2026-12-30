@@ -76,6 +76,7 @@ test("the page is about the change that needs the owner, and stays there until i
   assert.equal(at(["yours", "yours", "yours"], ["data"], "page"), "data");
   assert.equal(at(["merged", "accepted", "waits"]), "page");
   assert.equal(at(["merged", "merged", "out"]), "page", "the last one that was merged");
+  assert.equal(changeNow({ changes: changes!.map((one) => ({ ...one, state: "merged", ...(one.id === "watch" && { out: true }) })) }, new Set()), "page", "and not one that the design left out");
   assert.equal(at(["out", "out", "out"]), "data");
 });
 
