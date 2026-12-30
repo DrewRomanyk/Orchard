@@ -35,6 +35,7 @@ import { Panel, type Asks } from "./Panel.tsx";
 import { activeBot, mergeHelps, nextIsWrong, parsePrData, prNextStep, prState, prWrong, flagSummary, saidOfFlag } from "./pullRequestView.ts";
 import { ChecksList, PrBadge, ReviewersList } from "./PullState.tsx";
 import { reopenPanel } from "./OnTask.tsx";
+import { RestingRules } from "./RulesRest.tsx";
 import { Wrong } from "./Wrong.tsx";
 import { ChooseWhoMay, WhoMayLine } from "./WhoMay.tsx";
 
@@ -315,6 +316,7 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
       {here && !here.confirmed && <Confirm link={here} artifact={artifact} />}
       {unsure.map((one) => <Unsure key={one.id} action={one} of={of(one.action)} kind={kind} ask={ask} open={open} />)}
       {drafts.map((one, i) => <Draft key={one.id} draft={one} artifact={artifact} kind={kind} action={of(one.action)} ask={ask} tell={(says) => setCame({ key: says + Date.now(), at: "happened", says })} primary={!movedOrConfirm && unsure.length === 0 && i === 0} />)}
+      {artifact.rulesRest.map((rest) => <section key={rest.taskId} className={cardVariants({ tone: "needs" })} aria-label="Your rules ask first"><RestingRules rests={[rest]} path={paths.task(rest.taskId)} focus="artifact" names={artifact.rulesRest.length > 1 || rest.taskId !== task.id} /></section>)}
       {mine && mine.held.length > 0 && <Held at={mine} artifact={artifact} task={task} primary={heldPrimary} />}
 
       {kind && artifact.panel && !state && <Panel artifact={artifact} kind={kind} asks={asks} />}

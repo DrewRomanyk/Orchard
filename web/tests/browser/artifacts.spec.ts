@@ -1,6 +1,6 @@
 // Guards tap, rights, leaves, data: an action outside needs a tap on what was shown, and no words are lost
 import type { Locator, Page } from "@playwright/test";
-import { audit, beside, doing as besideTask, expect, holdRequest, more, NOTHING_SENT, part, presses, rested, styled, tapRow, test } from "./orchard.ts";
+import { audit, beside, doing as besideTask, expect, holdRequest, more, NOTHING_SENT, part, presses, rested, styled, tapRow, test, type Orchard } from "./orchard.ts";
 import type { Artifacts } from "../../mock/artifacts.ts";
 
 const PULL = "tasks/t-pays?panel=artifact.t-pays.art-pull";
@@ -77,6 +77,128 @@ test("where nobody works, one more thing is linked right at the list, and opens 
   await expect(page.getByRole("region", { name: "Artifact overview" }).getByRole("heading", { name: "menu" })).toBeVisible();
   // It took the place of what added it, so nothing is left to add there.
   await expect(page.getByRole("tablist", { name: "Open beside the page" }).getByRole("tab", { name: /^Add/ })).toHaveCount(0);
+});
+
+const BECAUSE = "You took this task up again, so your rules ask you first.";
+const LET = /^Let my rules act for (this task|these tasks) again$/;
+
+/** Your rule would merge the pull request of a task that came back. */
+function wouldMerge({ mock }: Orchard) {
+  const pull = mock.artifacts.get("art-pull");
+  const draft = pull.actions.find(({ id }) => id === "act-draft")!;
+  const { why: _, ...one } = draft;
+  pull.actions = [{ ...one, id: "act-merge", action: "merge", title: "Merge", input: [], by: "rule", why: BECAUSE, seenByOthers: true, canBeUndone: false }];
+  mock.rest({ taskId: "t-pays", title: mock.task("t-pays").title, since: 7, because: BECAUSE, then: [{ id: "act-merge", title: "Merge", changes: "It goes into main.", artifactId: "art-pull", on: pull.title }] });
+}
+
+test("a rule asks first for a task that came back, and one tap lets the rules act again", async ({ page, orchard }) => {
+  await orchard.open(PULL);
+  await expect(page.getByRole("region", { name: "Artifact overview" })).toBeVisible();
+  // Nothing says that rules rest while none would act.
+  await expect(page.getByRole("button", { name: LET })).toHaveCount(0);
+  wouldMerge(orchard);
+  await page.reload();
+  const ask = page.getByRole("region", { name: "Your rule wants to: Merge" });
+  await expect(ask).toContainText(BECAUSE);
+  // The sentence is Orchard's own, so nobody is quoted.
+  await expect(ask.locator("q")).toHaveCount(0);
+  await expect(ask.getByRole("button", { name: "Dismiss" })).toBeVisible();
+  const rests = page.getByRole("region", { name: "Your rules ask first" });
+  await expect(rests).toContainText("If you let them act again, this happens now:");
+  await expect(rests.getByRole("listitem")).toHaveText(["Merge at “Show who pays before every start”It goes into main."]);
+  await audit(page);
+  expect(orchard.sent()).toEqual([]);
+  await rests.getByRole("button", { name: LET }).click();
+  await expect(rests).toHaveCount(0);
+  await expect(ask).toHaveCount(0);
+  await expect(page.locator("#artifact")).toBeFocused();
+  expect(orchard.sent()).toMatchObject([{ path: "/api/tasks/t-pays/let-rules-act", body: { tasks: [{ taskId: "t-pays", since: 7, then: ["act-merge"] }] } }]);
+});
+
+test("an artifact says for which other task your rules ask", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const pull = mock.artifacts.get("art-pull");
+  const { why: _, ...draft } = pull.actions.find(({ id }) => id === "act-draft")!;
+  // The second one is of another project, and it has the same title.
+  const others = [mock.initiative("i-handoff").tasks.find((id) => id !== "t-pays")!, "t-council"];
+  mock.task(others[1]!).title = mock.task(others[0]!).title;
+  // This task is none of those that came back.
+  const asks = (i: number) => {
+    const [taskId, id, title] = [others[i]!, `act-${i}`, "Menu"];
+    pull.links = [...pull.links, { ...pull.links[0]!, id: `link-${i}`, taskId }];
+    pull.actions = [...pull.actions.filter(({ by }) => by === "rule"), { ...draft, id, action: "merge", title: "Merge", input: [], by: "rule", why: BECAUSE, canBeUndone: false, taskId }];
+    mock.rest({ taskId, title, since: 7, because: BECAUSE, then: [{ id, title: "Merge", changes: "It goes into main.", artifactId: "art-pull", on: pull.title }] });
+  };
+  asks(0);
+  await orchard.open(PULL);
+  const drafts = page.getByRole("region", { name: "Your rule wants to: Merge" });
+  const rests = page.getByRole("region", { name: "Your rules ask first" });
+  await expect(rests.getByText(/^For “/)).toHaveText([/^For “Menu” ORC-\d+$/]);
+  const says = (key: string) => new RegExp(`For “${mock.task(others[0]!).title}” ${key}-\\d+: You took this task up again`);
+  await expect(drafts).toContainText(says("ORC"));
+  // The rule of another project asks for the same thing.
+  asks(1);
+  await page.reload();
+  await expect(rests.getByText(/^For “/)).toHaveText([/^For “Menu” ORC-\d+$/, /^For “Menu” EP-\d+$/]);
+  await expect(drafts).toHaveCount(2);
+  await expect(drafts.first()).toContainText(says("ORC"));
+  await expect(drafts.last()).toContainText(says("EP"));
+  await audit(page);
+  // In a pause no rule can act again, and a yes or no to each question still counts.
+  mock.artifacts.resting = [];
+  await page.reload();
+  await expect(drafts).toHaveCount(2);
+  await expect(rests).toHaveCount(0);
+  await expect(drafts.first()).toContainText(says("ORC"));
+  await expect(drafts.last()).toContainText(says("EP"));
+});
+
+test("the tap that lets rules act counts only for what was on screen", async ({ page, orchard }) => {
+  wouldMerge(orchard);
+  const { mock } = orchard;
+  await orchard.open("tasks/t-pays");
+  const rests = page.getByRole("group", { name: "Rules that ask first" });
+  await expect(rests).toContainText(BECAUSE);
+  await audit(page);
+  const { rulesRest } = mock.task("t-pays");
+  rulesRest!.then.push({ id: "wish-1", title: "Open the pull request of this work" });
+  mock.changed(["t-pays"], ["prj-orchard"]);
+  await expect(rests.getByRole("listitem")).toHaveCount(2);
+  await expect(rests).toContainText("what your rules would do");
+  await expect(rests.getByRole("button", { name: LET })).toHaveAttribute("aria-disabled", "true");
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("one tap lets rules act for every task of an initiative that is open again", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const id = "i-handoff";
+  await orchard.open(`initiatives/${id}`);
+  await expect(page.getByRole("heading", { level: 1 })).toBeAttached();
+  await expect(page.getByRole("button", { name: LET })).toHaveCount(0);
+  const because = "You opened the initiative of this task again, so your rules ask you first.";
+  const [first, second] = mock.initiative(id).tasks;
+  mock.rest({ taskId: first!, title: "First", since: 3, because, then: [{ id: "a", title: "Merge", artifactId: "art-pull", on: "One" }] });
+  mock.rest({ taskId: second!, title: "Second", since: 3, because, then: [{ id: "a", title: "Merge", artifactId: "art-pull", on: "One" }, { id: "b", title: "Answer", artifactId: "art-pull", on: "Two", stillAsks: true }] });
+  await page.reload();
+  const rests = page.getByRole("region", { name: "Your rules ask first" });
+  await expect(rests.getByText(because)).toHaveCount(1);
+  await expect(rests.getByRole("listitem")).toHaveText([/^Merge at “One” · First ORC-\d+$/, /^Answer at “Two” · Second ORC-\d+$/]);
+  await expect(rests).toContainText("This still waits for your yes:");
+  await audit(page);
+  await rests.getByRole("button", { name: "Let my rules act for these tasks again" }).click();
+  await expect(rests).toHaveCount(0);
+  expect(orchard.sent()).toMatchObject([{ path: `/api/initiatives/${id}/let-rules-act`, body: { tasks: [{ taskId: first, since: 3, then: ["a"] }, { taskId: second, since: 3, then: ["a", "b"] }] } }]);
+});
+
+test("an initiative says for which one of its tasks your rules ask", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const taskId = mock.initiative("i-handoff").tasks[1]!;
+  mock.rest({ taskId, title: "Second", since: 3, because: BECAUSE, then: [{ id: "a", title: "Open the pull request of this work" }] });
+  await orchard.open("initiatives/i-handoff");
+  const rests = page.getByRole("region", { name: "Your rules ask first" });
+  await expect(rests.getByText(/^For “/)).toHaveText([/^For “Second” ORC-\d+$/]);
+  await expect(rests.getByRole("button", { name: "Let my rules act for this task again" })).toBeVisible();
+  await audit(page);
 });
 
 test("the owner changes what an agent prepared, and sends exactly that", async ({ page, orchard }) => {

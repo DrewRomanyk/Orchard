@@ -1638,14 +1638,14 @@ export class Mock {
     }
     if (kind === "initiatives") {
       const one = this.initiative(id);
-      if (!repeat) part === "complete" ? this.#complete(one, body) : part === "reopen" ? this.#openAgain(one, body) : this.#changeInitiative(one, body);
+      if (!repeat) part === "complete" ? this.#complete(one, body) : part === "reopen" ? this.#openAgain(one, body) : part === "let-rules-act" ? this.#letAct(body) : this.#changeInitiative(one, body);
       return this.#initiative(one);
     }
     let task: T.Task;
     let act: () => void;
     if (kind === "tasks") {
       task = this.task(id);
-      act = () => (part === "wish" ? (more === "put-away" ? this.#putAway(task, body) : more === "let-rule-count" ? this.#letRuleCount(task, body) : this.#decline(task, body)) : part === "pull-request" ? (more === "finish" ? this.#finish(task, body) : more === "leave" ? this.#leave(task, body) : this.#send(task, body)) : part === "leave-out" ? this.#leaveOut(task, body) : part === "bring-back" ? this.#bringBack(task, body) : part === "rollouts" ? this.#letMove(task, body) : part === "initiative" ? this.#move(task, body) : part === "waits" ? this.#setPlan(task, body) : part === "points" ? this.#say(task, body) : part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body)
+      act = () => (part === "wish" ? (more === "put-away" ? this.#putAway(task, body) : more === "let-rule-count" ? this.#letRuleCount(task, body) : this.#decline(task, body)) : part === "pull-request" ? (more === "finish" ? this.#finish(task, body) : more === "leave" ? this.#leave(task, body) : this.#send(task, body)) : part === "leave-out" ? this.#leaveOut(task, body) : part === "bring-back" ? this.#bringBack(task, body) : part === "rollouts" ? this.#letMove(task, body) : part === "initiative" ? this.#move(task, body) : part === "waits" ? this.#setPlan(task, body) : part === "points" ? this.#say(task, body) : part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "let-rules-act" ? this.#letAct(body) : part === "design" ? this.#newRevision(task, body)
         : part === "checks" ? this.#renewChecks(task, body) : part === "start-by-itself" ? this.#startLater(task, body) : part === "ask-first" ? this.#askFirst(task, body)
         : part === "go-on" || part === "hold" ? this.#inPause(task, part === "go-on", body) : this.#approve(task, body));
     } else if (kind === "rollouts") {
@@ -1823,7 +1823,7 @@ export class Mock {
     const goes = { state: "opens", now: "Orchard moves it, and waits until the flag shows that.", paused: false, can: ["pause", "off", "leave"] } satisfies Partial<T.Rollout>;
     const again = { id: "again 10%", yes: "Begin again with 10%" };
     if (does !== "leave") delete one.asks;
-    Object.assign(one, does === "pause" ? { state: "stands", now: "You paused it. A crossed limit still turns it off.", paused: true, can: ["go_on", "off", "leave"] }
+    Object.assign(one, does === "pause" ? { state: "stands", now: "It is paused. A crossed limit still turns it off.", paused: true, can: ["go_on", "off", "leave"] }
       : does === "off" ? { state: "asks", share: "0%", was: one.share, numbers: this.#unmeasured(one), now: "It is off for everyone. Shall it begin again with 10%?", asks: again, steps: one.steps.map((step) => ({ ...step, is: "next" })), can: ["yes", "leave"] }
       : does === "leave" ? { state: "left", now: "You move this flag yourself now.", can: [] } : goes);
   }
@@ -1852,6 +1852,25 @@ export class Mock {
     if (task.saidNo?.id !== no || task.saidNo.rule !== rule) throw outdated("What this allows has changed since.");
     this.#noes.delete(task.id);
     delete task.saidNo;
+  }
+
+  /** A task came back, so what rules would do for it now waits here. */
+  rest(rest: T.RulesRest): void {
+    this.task(rest.taskId).rulesRest = rest;
+    this.artifacts.resting.push(rest);
+    this.changed([rest.taskId], [this.task(rest.taskId).projectId]);
+  }
+
+  #letAct({ tasks }: T.LetRulesAct): void {
+    const same = ({ taskId, since, then }: T.RestShown) => {
+      const rest = this.task(taskId).rulesRest;
+      return rest?.since === since && rest.then.map(({ id }) => id).join() === then.join();
+    };
+    if (!tasks.length || !tasks.every(same)) throw outdated("What your rules would do has changed since.");
+    for (const { taskId } of tasks) {
+      delete this.task(taskId).rulesRest;
+      this.artifacts.actAgain(taskId);
+    }
   }
 
   #saysNo(task: T.Task): void {
@@ -2036,10 +2055,11 @@ export class Mock {
   /** Also what completing it now would mean. */
   #initiative(kept: T.InitiativeSummary): T.Initiative {
     const one = { ...kept, priority: this.home.ofInitiative(kept) };
-    if (one.confirmedAt) return { ...one, warning: { results: [], open: [], unchecked: [], waitedForBy: [] } };
+    const rulesRest = one.tasks.flatMap((id) => this.task(id).rulesRest ?? []);
+    if (one.confirmedAt) return { ...one, rulesRest, warning: { results: [], open: [], unchecked: [], waitedForBy: [] } };
     const tasks = one.tasks.map((id) => this.task(id));
     const open = tasks.filter((task) => task.stage === "open" || task.stage === "on_its_way");
-    return { ...one, warning: {
+    return { ...one, rulesRest, warning: {
       results: tasks.flatMap((task) => (task.stage === "dropped" ? [] : this.#delivered(task) ?? [])),
       open: open.map((task) => ({ taskId: task.id, state: JSON.stringify(task.phaseDetails.map((p) => [p.status, p.run?.generation])), says: task.stage === "on_its_way" ? `“${task.title}” is accepted and not merged. Its result is kept.` : `“${task.title}” is dropped. Its work so far is kept.` })),
       unchecked: [],
@@ -3238,6 +3258,7 @@ export class Mock {
     }
     if (what === "result") {
       const b = body as T.ResultDecision;
+      if (b.decision === "only_accept" && (b.sends || b.continues)) throw new Refused("invalid", "Only accept cannot send or continue.");
       const result = phase.result;
       if (!result || result.decision || phase.status !== "result" || result.id !== b.resultId || result.commit !== b.commit) throw outdated("This is not the newest result any more.");
       if (b.publication !== publication) throw outdated("The brief was approved again after this result was made.");

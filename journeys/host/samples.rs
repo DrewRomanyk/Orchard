@@ -648,6 +648,24 @@ pub fn initiative() -> Initiative {
             unchecked: vec![warned("“Alarms” was done when Orchard last looked.")],
             waited_for_by: vec![s("t-3")],
         },
+        rules_rest: vec![rules_rest()],
+    }
+}
+
+pub fn rules_rest() -> RulesRest {
+    RulesRest {
+        task_id: s("t-1"),
+        title: s("Quiet hours"),
+        since: 7,
+        because: s("You took this task up again, so your rules ask you first."),
+        then: vec![RuleWould {
+            id: s("x-1"),
+            title: s("Merge"),
+            changes: Some(s("The pull request is merged.")),
+            artifact_id: Some(s("a-1")),
+            on: Some(s("Quiet hours")),
+            still_asks: Some(true),
+        }],
     }
 }
 
@@ -758,6 +776,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         pull_request: None,
         wish: None,
         said_no: None,
+        rules_rest: None,
         left_out: None,
         rest: None,
         drafted_by: None,
@@ -2160,6 +2179,14 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "shown": {"id": "s", "tries": 1}, "problem": "n"}),
         ),
         (
+            "LetRulesAct",
+            json!({"requestId": "1", "tasks": [{"taskId": "t", "since": 7, "then": ["x"]}]}),
+        ),
+        (
+            "RestShown",
+            json!({"taskId": "t", "since": 7, "then": ["x"]}),
+        ),
+        (
             "TakeUpTask",
             json!({"requestId": "1", "publication": 1, "resultId": "r",
             "opens": {"id": "i", "version": 2}}),
@@ -2719,6 +2746,7 @@ pub fn full_task() -> Task {
             problem: Some(s("No check ran on it.")),
             allowed: Some(true),
         }),
+        rules_rest: Some(rules_rest()),
         said_no: Some(SaidNo {
             id: s("w0"),
             by: s("Drew"),
@@ -3230,6 +3258,7 @@ pub fn artifact() -> Artifact {
             link: Some(s("https://shop.test/deployments/7")),
         }],
         data: s("{\"history\":[5,10]}"),
+        rules_rest: vec![rules_rest()],
         panel: Some(PanelAt {
             address: s("p1"),
             version: s("f1"),

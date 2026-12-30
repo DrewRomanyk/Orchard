@@ -9,6 +9,7 @@ use crate::{
     Store,
     artifact_links::{About, Linked, LinkedBy, NewLink, link, stands_at},
     board::{Board, tick},
+    came_back::linked_late,
     commands::{Refusal, Tap, Tapped, Touches},
     read::upstream,
     requests_outside::holds,
@@ -370,7 +371,7 @@ pub(crate) async fn sending(
     let allowed = match allowed {
         None => None,
         Some((says, rule, wish, by_rule)) => {
-            let of = (task, row.try_get("result")?);
+            let of = (task, row.try_get("result")?, row.try_get("id")?);
             let by = (rule, &*wish.unwrap_or_default());
             let counts = by_rule && wishes::stops(tx, space, of, by).await?.is_none();
             let tries = row.try_get::<i64, _>("tries")? - row.try_get::<i64, _>("stopped")?;
@@ -623,7 +624,7 @@ async fn what_stops(
     }
     if let Some(rule) = rule {
         let by = (rule, &*wish.unwrap_or_default());
-        if let Some(why) = wishes::stops(tx, space, (&task, &result), by).await? {
+        if let Some(why) = wishes::stops(tx, space, (&task, &result, id), by).await? {
             return Ok(Some(why));
         }
     }
@@ -637,6 +638,29 @@ async fn what_stops(
     }
     let same_place = same_place(tx, space, &project, &one.what).await?;
     Ok((!same_place).then_some(Stops::Elsewhere))
+}
+
+/// The one with which a right would go on now if the task had not come back: it was cut short, or a try of it is under
+/// way since before that and stops before anything leaves. Once Orchard asks for the pull request nothing holds it back.
+pub(crate) async fn rests(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<Option<String>> {
+    let one: Option<(String, String, i64, String)> = sqlx::query_as(
+        "SELECT id, result, allowed_by, coalesce(wish,'') FROM sendings
+        WHERE space=? AND task=? AND later IS NULL AND allowed_by IS NOT NULL AND rule_ended=0
+            AND (state='sending' AND asked=0 OR state='half' AND let_be=0 AND tries-stopped<=1)",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((id, result, rule, wish)) = one else {
+        return Ok(None);
+    };
+    let stops = wishes::stops(tx, space, (task, &result, &id), (rule, &wish)).await?;
+    Ok(matches!(stops, Some(Stops::CameBack(_))).then_some(id))
 }
 
 /// A try that is stopped here is not the one that a right has, so it goes on once nothing stops it.
@@ -819,6 +843,7 @@ impl Store {
             } else {
                 of.is_new
             }
+            && of.came_back.is_none()
             && wishes::is_due(&mut tx, space, of).await?
             && still_so(&mut tx, space, (&project, task), new).await?;
         if !same {
@@ -1407,6 +1432,7 @@ impl Store {
                 .bind(&ids.link)
                 .execute(&mut *tx)
                 .await?;
+                linked_late(&mut tx, space, (&task, id), &ids.artifact).await?;
                 (ids.artifact, LinkedSending::Linked)
             }
         };

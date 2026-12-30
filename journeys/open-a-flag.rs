@@ -344,7 +344,7 @@ fn what_holds_a_flag_holds_it_after_the_next_approval_too() {
     approve(&host, &task);
     shop.passes(3 * DAY, 0.01);
     until_seen(&host, &task, |one| {
-        one["state"] == "stands" && text(&one["now"]).starts_with("You paused it.")
+        one["state"] == "stands" && text(&one["now"]).starts_with("It is paused.")
     });
     assert_eq!(shop.flag(), (true, 10));
     assert_eq!(waits_for_owner(&host), [""; 0]);
