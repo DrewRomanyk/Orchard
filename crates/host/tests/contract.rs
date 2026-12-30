@@ -166,6 +166,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         shown: None,
         before: None,
         not_enough: None,
+        again: None,
         ..rollout_plan()
     };
     add("RolloutPlan", vec![json(&rollout_plan()), json(&enough)]);

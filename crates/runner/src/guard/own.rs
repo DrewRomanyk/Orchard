@@ -1,17 +1,22 @@
 //! The Host's own short commands need all three streams, including stdin. Like the leash,
 //! this guard watches its parent. Unlike a worker it never has to be found again by number.
 //!
-//! If the Host is gone or gives a command up, everything ends that the command started. If the command
-//! ends by itself, the caller decides what goes on: nothing, what [`leave_detached`] allows, or
-//! all of it with [`leave_background`]. With [`ask_first`] it decides that only after the end.
+//! If the Host is gone, closes or gives a command up, everything ends that the command started. If
+//! the command ends by itself, the caller decides what goes on: nothing, what [`leave_detached`]
+//! allows, or all of it with [`leave_background`]. With [`ask_first`] it decides that only after the
+//! end.
 
 use std::{
+    cell::Cell,
     env,
     ffi::OsStr,
     fs::{self, File},
     io::{self, Read, Write},
     os::fd::AsRawFd,
-    os::unix::process::{CommandExt, ExitStatusExt, parent_id},
+    os::unix::{
+        fs::FileExt,
+        process::{CommandExt, ExitStatusExt, parent_id},
+    },
     path::{Path, PathBuf},
     process::{Child, Command, ExitCode},
     sync::{
@@ -31,7 +36,7 @@ fn close_inherited() {
 }
 
 static HOST: OnceLock<PathBuf> = OnceLock::new();
-static LOCK: OnceLock<PathBuf> = OnceLock::new();
+static LOCK: OnceLock<(PathBuf, String)> = OnceLock::new();
 
 /// Once in the serving process, before it starts any threads.
 pub fn install() -> io::Result<()> {
@@ -41,9 +46,111 @@ pub fn install() -> io::Result<()> {
         .map_err(|_| io::Error::other("already serving"))
 }
 
-/// Demo setup runs before the data folder exists. From here on, recovery waits for us.
-pub fn in_folder(lock: &Path) {
-    LOCK.set(lock.into()).expect("only one data folder");
+/// Demo setup runs before the data folder exists. From here on, recovery waits for us. With the word that
+/// [`begin`] gave.
+pub fn in_folder(lock: &Path, word: &str) -> io::Result<()> {
+    LOCK.set((lock.into(), word.into()))
+        .map_err(|_| io::Error::other("only one data folder"))
+}
+
+/// Ends the word of a Host in the lock. Without it the Host closes.
+const OPEN: char = '.';
+
+/// Lets the guards of this process act, and none of an earlier one: also not a guard that was so slow that
+/// it has the lock only now. Linux lets go of the locks of a process that ends before that process stops
+/// being the parent, so a look at the parent alone would come too early. Only for who has the lock alone.
+/// Returns the word.
+pub fn begin(lock: &File) -> io::Result<String> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.unwrap_or_default().as_nanos();
+    lock.set_len(0)?;
+    let word = format!("{}-{now}", std::process::id());
+    lock.write_all_at(format!("{word}{OPEN}").as_bytes(), 0)?;
+    Ok(word)
+}
+
+/// Every guard of this Host ends its command from now on, and a new one starts nothing. Who they are can
+/// still be read. It takes no room on the disk. If it fails, they only end once this process is gone.
+pub fn close(lock: &File, word: &str) -> io::Result<()> {
+    lock.set_len(word.len() as u64)
+}
+
+fn said_in(lock: &File) -> io::Result<String> {
+    let mut said = [0; 64];
+    let read = loop {
+        match lock.read_at(&mut said, 0) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            read => break read?,
+        }
+    };
+    Ok(String::from_utf8_lossy(&said[..read]).into_owned())
+}
+
+/// Whether the Host with this word still wants what its guards do.
+fn is_open(lock: &File, word: &str) -> bool {
+    said_in(lock).is_ok_and(|said| said.strip_suffix(OPEN) == Some(word))
+}
+
+/// The guards of the Host that wrote its word into this lock last. None of an earlier one keeps the lock,
+/// but one that was too slow has it until it has read the word. And an Orchard from before 2026-12-30 left
+/// no word. Nobody can tell which process it is then. Another program can have the same words, such as one
+/// that looks for them, so it also has to have this file open.
+pub fn left(lock: &File) -> io::Result<Vec<u32>> {
+    let said = said_in(lock)?;
+    let word = said.trim_end_matches(OPEN);
+    if word.is_empty() {
+        return Ok(vec![]);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let ours = lock.metadata()?;
+        let ours = (ours.dev(), ours.ino());
+        let is_same = |to: &Path| fs::metadata(to).is_ok_and(|one| (one.dev(), one.ino()) == ours);
+        let is_one = |all: &[u8]| {
+            let mut words = all.split(|byte| *byte == 0).skip(1);
+            words.next() == Some(b"guard-own") && words.next() == Some(word.as_bytes())
+        };
+        let all = fs::read_dir("/proc")?.filter_map(|entry| {
+            let entry = entry.ok()?;
+            let id = entry.file_name().to_str()?.parse().ok()?;
+            let is_it = is_one(&fs::read(entry.path().join("cmdline")).ok()?);
+            let mut open = fs::read_dir(is_it.then(|| entry.path().join("fd"))?).ok()?;
+            open.any(|one| one.is_ok_and(|one| is_same(&one.path())))
+                .then_some(id)
+        });
+        Ok(all.collect())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let known = format!(" guard-own {word} ");
+        let commands = asked("/bin/ps", &["-x", "-ww", "-o", "pid=,command="])?;
+        let lines = commands.lines().filter(|line| line.contains(&known));
+        let may: Vec<_> = lines
+            .filter_map(|line| line.split_whitespace().next())
+            .collect();
+        if may.is_empty() {
+            return Ok(vec![]);
+        }
+        let place = rustix::fs::getpath(lock)?;
+        let place = place.to_str().map_err(io::Error::other)?;
+        // It fails if one of them has ended meanwhile, and says the rest all the same.
+        let ids = may.join(",");
+        let open = asked(
+            "/usr/sbin/lsof",
+            &["-w", "-t", "-a", "-p", &ids, "--", place],
+        )?;
+        Ok(open.lines().filter_map(|id| id.parse().ok()).collect())
+    }
+}
+
+/// Without a guard, because none starts anything while the Host closes.
+#[cfg(not(target_os = "linux"))]
+fn asked(program: &str, words: &[&str]) -> io::Result<String> {
+    let mut command = Command::new(program);
+    command.args(words).env_clear().env("LC_ALL", "C");
+    let output = crate::group::listed(&mut command, Duration::from_secs(2))?;
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 pub fn command(program: impl AsRef<OsStr>) -> Command {
@@ -56,11 +163,15 @@ pub fn named(program: &OsStr, name: &OsStr) -> Command {
         command.arg0(name);
         return command;
     };
+    let (lock, word) = match LOCK.get() {
+        Some((lock, word)) => (lock.as_os_str(), word.clone()),
+        None => (OsStr::new(""), std::process::id().to_string()),
+    };
     let mut command = Command::new(host);
     command
         .arg("guard-own")
-        .arg(std::process::id().to_string())
-        .arg(LOCK.get().map_or(OsStr::new(""), |path| path.as_os_str()))
+        .arg(word)
+        .arg(lock)
         .arg(program)
         .arg(name);
     command
@@ -201,12 +312,12 @@ fn run() -> io::Result<u8> {
     rustix::process::setsid()?;
     let mut args = env::args_os().skip(2);
     let missing = || io::Error::other("incomplete command");
-    let parent = args
-        .next()
-        .and_then(|s| s.to_str()?.parse::<u32>().ok())
-        .ok_or_else(missing)?;
-    // Lock before checking the parent. If a new Host already passed its exclusive lock,
-    // this one's parent has gone and nothing can start.
+    let word = args.next().and_then(|word| word.into_string().ok());
+    let word = word.ok_or_else(missing)?;
+    let parent = word.split('-').next().and_then(|id| id.parse::<u32>().ok());
+    let parent = parent.ok_or_else(missing)?;
+    // Lock before reading the word. If a new Host already had the lock alone, it left another word, and
+    // nothing can start.
     let path = args.next().ok_or_else(missing)?;
     let lock = (!path.is_empty()).then(|| File::open(path)).transpose()?;
     if let Some(file) = &lock {
@@ -255,7 +366,17 @@ fn run() -> io::Result<u8> {
     signal_hook::flag::register(SIGCHLD, Arc::new(AtomicBool::new(false)))?;
     #[cfg(target_os = "linux")]
     rustix::process::set_child_subreaper(Some(rustix::process::getpid()))?;
-    if parent_id() != parent || stop.load(Ordering::Relaxed) || force.load(Ordering::Relaxed) {
+    let closes = || lock.as_ref().is_some_and(|lock| !is_open(lock, &word));
+    // Once and for all, because one look at the word can fail and the next one work.
+    let is_over = Cell::new(false);
+    let given_up = || {
+        let now = || parent_id() != parent || force.load(Ordering::Relaxed) || closes();
+        is_over.set(is_over.get() || now());
+        is_over.get()
+    };
+    if given_up() || stop.load(Ordering::Relaxed) {
+        // No code, because that could count as an answer of the command that never ran.
+        signal_hook::low_level::emulate_default_handler(Signal::KILL.as_raw())?;
         return Ok(1);
     }
     // Without a name for this start of the computer the mark simply holds for longer.
@@ -283,12 +404,17 @@ fn run() -> io::Result<u8> {
     #[cfg(not(target_os = "linux"))]
     let mut found = false;
     while !crate::group::has_ended(child.id())? {
-        if parent_id() != parent || force.load(Ordering::Relaxed) {
+        if given_up() {
             #[cfg(not(target_os = "linux"))]
             {
                 // Standing still, it can neither start another one after this look nor end by itself.
+                // Once it has ended, nothing leads to what has a session of its own. So it stands until
+                // a look has worked, and whoever waits for the lock can name this guard.
                 let _ = kill_process_group(group, Signal::STOP);
-                found = tree.look().is_ok();
+                while tree.look().is_err() {
+                    thread::sleep(Duration::from_millis(100));
+                }
+                found = true;
                 tree.signal_outside(Signal::KILL);
             }
             break;
@@ -300,7 +426,7 @@ fn run() -> io::Result<u8> {
         delay = (delay * 2).min(Duration::from_millis(20));
     }
     // The leader is our unreaped child until after the last signal.
-    let interrupted = parent_id() != parent || force.load(Ordering::Relaxed);
+    let interrupted = given_up();
     if interrupted || after != "leave" {
         let _ = kill_process_group(group, Signal::KILL);
     }
@@ -310,7 +436,7 @@ fn run() -> io::Result<u8> {
         // Its group is gone, so nothing of that can still write.
         let _ = report.iter_mut().try_for_each(|pipe| pipe.write_all(b"."));
         while !kept.load(Ordering::Relaxed) {
-            if parent_id() != parent || force.load(Ordering::Relaxed) {
+            if given_up() {
                 refused = true;
                 break;
             }
@@ -318,9 +444,7 @@ fn run() -> io::Result<u8> {
         }
     }
     #[cfg(not(target_os = "linux"))]
-    if refused
-        || !kept.load(Ordering::Relaxed) && (parent_id() != parent || force.load(Ordering::Relaxed))
-    {
+    if refused || !kept.load(Ordering::Relaxed) && given_up() {
         while !tree
             .stop_others(&mut || {})
             .is_ok_and(|left| left.is_empty())

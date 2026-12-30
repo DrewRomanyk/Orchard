@@ -743,6 +743,10 @@ export class Mock {
 
   inbox(): T.InboxItem[] {
     const items: T.InboxItem[] = [];
+    // Nobody watches these, also if their task was dropped.
+    for (const task of this.world.tasks) for (const one of task.rollouts.filter(({ state, can }) => state === "over" && can.includes("leave"))) {
+      items.push({ id: `${task.id}:rollout:${one.id}`, taskId: task.id, project: this.project(task.projectId).name, section: "needs_you", kind: "rollout", title: `Nobody watches the flag ${one.flag}`, detail: one.now, at: one.at });
+    }
     for (const task of this.world.tasks.filter((t) => t.stage !== "dropped")) {
       const project = this.project(task.projectId).name;
       const { publication, edit, latest } = task.design;
@@ -1673,7 +1677,7 @@ export class Mock {
     }
     if (!repeat) {
       // What touches no work, or opens the initiative again itself, as `Touches` in the Host's store.
-      const free = part === "take-up" || part === "points" || part === "stop" || part === "hold" || (part === "checks" && more === "stop");
+      const free = kind === "rollouts" || part === "take-up" || part === "points" || part === "stop" || part === "hold" || (part === "checks" && more === "stop");
       if (task.stage === "dropped" && !free) throw new Refused("blocked", "This task was dropped. Take it up again first.");
       const over = this.initiatives.find((one) => one.id === task.initiativeId && one.confirmedAt);
       if (over && !free && part !== "reopen" && part !== "branch") throw new Refused("blocked", `“${over.name}” is complete. Open it again first.`);

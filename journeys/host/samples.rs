@@ -2831,6 +2831,7 @@ pub fn rollout_plan() -> RolloutPlan {
         shown: Some(s("k1 k2")),
         before: Some(s("[\"o1\",\"left\",\"[4,2,0.0,true]\",2]")),
         not_enough: Some(s("orders that were made have to be sent again")),
+        again: Some(s("o-1")),
     }
 }
 

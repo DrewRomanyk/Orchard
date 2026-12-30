@@ -2156,7 +2156,7 @@ pub fn other_name(branch: &str, result: &str) -> String {
 }
 
 /// Everything that waits for the owner or goes on without them, in no order yet. Nothing about a
-/// task that was dropped.
+/// task that was dropped, but for a flag that nobody watches.
 pub fn inbox(
     known: &store::InboxView,
     around: &Around,
@@ -2168,11 +2168,17 @@ pub fn inbox(
     let mut items: Vec<_> = (tasks.clone())
         .flat_map(|task| about(task, &known.tasks, around))
         .collect();
+    let dropped = (known.tasks.iter()).filter(|task| task.plan.dropped.is_some());
+    items.extend(dropped.flat_map(|task| {
+        let flags = around.rollouts.iter().filter(|one| one.task == task.id);
+        flags.filter_map(|one| Some(flag_asks(task, one, rollouts::asks_although_dropped(one)?)))
+    }));
     for one in &around.rollouts {
         let task = known.put_away.iter().find(|task| task.id == one.task);
         let detail = task.and_then(|task| {
             let names = (task.title.as_str(), task.project_name.as_str());
-            rollouts::asks_although_put_away(one, &around.outside, names)
+            let is_dropped = task.plan.dropped.is_some();
+            rollouts::asks_although_put_away(one, &around.outside, names, is_dropped)
         });
         items.extend(
             task.zip(detail)
@@ -2664,12 +2670,17 @@ fn flag_asks(task: &store::TaskSummary, one: &store::RolloutView, detail: String
         id: format!("{}:rollout:{}", task.id, one.id),
         section: Section::NeedsYou,
         kind: InboxKind::Rollout,
-        title: match one.flag_title == task.title {
-            true => "Its flag stands still".into(),
-            false => format!("The flag {} stands still", one.flag_title),
+        title: match (one.flag_title == task.title, one.unwatched) {
+            (true, false) => "Its flag stands still".into(),
+            (false, false) => format!("The flag {} stands still", one.flag_title),
+            (true, true) => "Nobody watches its flag".into(),
+            (false, true) => format!("Nobody watches the flag {}", one.flag_title),
         },
         detail,
-        at: moment(one.stands.as_ref().map_or(one.set_at, |(_, since)| *since)),
+        at: moment(match &one.ended {
+            Some((.., ended)) => *ended,
+            None => one.stands.as_ref().map_or(one.set_at, |(_, since)| *since),
+        }),
         ..item(task)
     }
 }

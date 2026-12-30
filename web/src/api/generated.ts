@@ -4356,6 +4356,8 @@ export type RolloutPlan = {
   before?: string,
   /** What else has to happen after it is off, if that is not enough. */
   notEnough?: string,
+  /** The one of `Task.rollouts` that nobody watches now, and that this yes lets Orchard move again. */
+  again?: string,
 };
 
 export type RolloutPlans = {
@@ -4372,7 +4374,8 @@ export type RolloutPlans = {
  * - `off`: Orchard turns it off, or tries that again.
  * - `replaced`: another design was approved.
  * - `left`: the owner moves the flag now.
- * - `over`: its task was dropped, or an older Orchard came back.
+ * - `over`: its task was dropped, or an older Orchard came back. If `can` has `leave` then, somebody can
+ * have the flag, nobody watches it, and the owner did not say how it goes on.
  */
 export type RolloutState = "waits" | "opens" | "stands" | "asks" | "off" | "done" | "replaced" | "left" | "over";
 
