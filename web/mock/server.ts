@@ -480,6 +480,7 @@ export class Mock {
     }
     const { lead } = this.project(projectId);
     if (!lead) throw new Refused("blocked", "This project has no Lead.");
+    this.#maySteer({ ...body, ...(text !== undefined && { text }) }, lead.run);
     const talk = this.#talk(projectId);
     const working = lead.status === "working";
     this.#sameTalk(projectId, body);
@@ -505,6 +506,7 @@ export class Mock {
     }
     lead.had = 0;
     if (body.interrupt) this.#interrupts(projectId);
+    if (body.steer) fates.isTold(lead.run!);
     if (!working) {
       lead.status = "working";
       lead.run = { generation: body.generation + 1, accountId: lead.accountId, startedAt: iso(), ownLogins: false, publication: 0, revision: 0, ...(lead.asks && { asks: lead.asks }) };
@@ -564,10 +566,12 @@ export class Mock {
       if (no) throw new Refused(...no);
       if (!body.working) this.#maySend(body);
       this.#mayInterrupt(body, one.run.accountId);
+      this.#maySteer(body, one.run);
       const not = this.threads.write(one, body, !body.working && one.reads ? this.#readAt(one.reads.folder) : undefined);
       if (not) throw new Refused(...not);
       if (!body.working) this.#answersIn(one);
       if (body.interrupt) this.#interrupts(one.id);
+      if (body.steer) fates.isTold(one.run);
     }
     this.changed([], [], [one.id]);
     return one.id;
@@ -579,6 +583,16 @@ export class Mock {
     if (text === undefined) throw new Refused("invalid", "Write what the agent should do instead. To end it without that, stop it.");
     if (!working) throw outdated("No agent is at work here now.");
     const why = this.#account(accountId).cannot.interrupt;
+    if (why !== undefined) throw new Refused("blocked", why);
+  }
+
+  /** A way that cannot be done is refused, and never becomes another one. */
+  #maySteer({ steer, interrupt, text, working }: { steer?: boolean; interrupt?: boolean; text?: string; working: boolean }, run: T.Run | undefined): void {
+    if (!steer) return;
+    if (interrupt) throw new Refused("invalid", "An agent can go on with its work or be interrupted, and not both.");
+    if (text === undefined) throw new Refused("invalid", "Write what the agent should know.");
+    if (!working) throw outdated("No agent is at work here now.");
+    const why = fates.isDeaf(this.#account(run!.accountId).cannot, run);
     if (why !== undefined) throw new Refused("blocked", why);
   }
 
@@ -3127,9 +3141,13 @@ export class Mock {
       if (b.publication !== publication) throw outdated("The brief was approved again after this was shown.");
       sameReceiver(phase, b);
       this.#mayInterrupt(b, phase.run?.accountId ?? "");
+      this.#maySteer(b, phase.run);
       if (phase.status === "result") withdraw(phase);
       if (b.interrupt) this.#interrupts(phase.id);
-      return this.#deliver(task, phase.id, "note", b.text);
+      this.#deliver(task, phase.id, "note", b.text);
+      // After it was written, or it would not be among what the agent was told of.
+      if (b.steer) fates.isTold(phase.run!);
+      return;
     }
     if (what === "branch") {
       const b = body as T.AddBranch;

@@ -72,7 +72,7 @@ rust() {
 beside rust "${1:-}"
 GITHUB_TOKEN=$asks patiently "$bin/mise" install node pnpm uv
 if [ "${1:-}" = room ]; then
-  # Two programs of tests run the real Codex against a played model. Without it they say "Not tried". It may not stand beside Node,
+  # Three programs of tests run the real Codex against a played model. Without it they say "Not tried". It may not stand beside Node,
   # where the journeys want no agent. npm ends well without the program for this system, so only a Codex that answers counts.
   codex() {
     rm -rf "$HOME/.local/share/codex" && "$bin/mise" exec -- npm install --global --prefix "$HOME/.local/share/codex" --silent --ignore-scripts @openai/codex@0.179.0 \

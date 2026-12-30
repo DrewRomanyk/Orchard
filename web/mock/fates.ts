@@ -9,10 +9,16 @@ export const CANNOT: Cannot = {
 };
 export const CANNOT_GO_ON: Cannot = { ...CANNOT, interrupt: "Orchard cannot let this tool go on in the same thread yet. You can stop the agent and then write." };
 
+/** Why nobody can steer this agent, as in `steering.rs`. */
+export const isDeaf = ({ steer }: Cannot, run: Run | undefined): string | undefined => steer ?? (run?.hears ? run.hears.whyNot : "Orchard does not look after this agent any more. It is about to end.");
+/** Orchard told it that words wait. */
+export const isTold = (run: Run): void => { run.hears = { toldAt: new Date().toISOString() }; };
+
 /** What becomes of a run that the owner interrupted, as in `interrupts.rs`. */
 export const interrupts = (run: Run): void => {
   Object.assign(run, { endedAt: new Date().toISOString(), ending: "stopped", detail: "You interrupted it.", interrupted: { goesOn: true } });
   delete run.lastSign;
+  delete run.hears;
 };
 /** True if it was only still about to go on. */
 export const goesNotOn = (run: Run | undefined, why: string): boolean => {

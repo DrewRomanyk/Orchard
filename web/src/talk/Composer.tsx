@@ -23,7 +23,7 @@ import { isHeld } from "../ui/keys.ts";
 import { GOES_ON_SOON, isGoingOn, tooLong } from "../ui/words.ts";
 import { isWaiting } from "./steps.ts";
 import type { Line, Partner } from "./Conversation.tsx";
-import { againOf, halfOf, useWays, wayOf, type Ways } from "./Ways.tsx";
+import { againOf, asksFor, atWorkIn, halfOf, useWays, wayOf, type Ways } from "./Ways.tsx";
 
 // Where the owner writes to an agent. The Lead of a project and the agent of a thread go by the same rules, so there is
 // one piece of code for both.
@@ -220,7 +220,7 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   const unsure = useUnsure(at);
   const sending = useSending(at);
   const tap = useRef<HTMLButtonElement>(null);
-  const ways = useWays(key, tap, send.payer.account, to.atWork ? `${to.stop.path} ${to.run?.generation}` : undefined, written.text, written.text.trim() === "" && send.draft === undefined);
+  const ways = useWays(key, tap, send.payer.account, to.atWork ? atWorkIn(to.stop.path, to.run) : undefined, written.text, written.text.trim() === "" && send.draft === undefined);
   const sent = useEffectEvent((about: IsAbout["of"] | undefined) => done?.(about));
   // The answer to a tap can be lost. What it wrote is then in the conversation, and nothing is left to send.
   const arrived = told !== undefined && !change.busy && talk?.findLast((one) => one.from === "owner" && one.n > told.newest && isWhatWasSent(one, told));
@@ -392,7 +392,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
       const way = written.told ? undefined : ways.take();
       if (!written.told && !way) return;
       const tapped: Told = written.told ?? {
-        ...(text && { text }), ...(way === "interrupt" && { interrupt: true }), ...chosenAccount(by), ...(starts && payer.more?.(was.payer)), generation: was.run.generation ?? 0, working: was.run.working, newest: was.newest, ...(was.mark !== undefined && { mark: was.mark }), ...was.pause,
+        ...(text && { text }), ...asksFor(way), ...chosenAccount(by), ...(starts && payer.more?.(was.payer)), generation: was.run.generation ?? 0, working: was.run.working, newest: was.newest, ...(was.mark !== undefined && { mark: was.mark }), ...was.pause,
         ...(text && was.about?.says !== undefined && { about: { ...was.about, says: was.about.says } }),
         ...(thread && was.thread && { thread: { threadId: thread.id, newest: was.thread.newest } }),
         ...(was.draft && { draft: was.draft.number }),
@@ -406,7 +406,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
       if (text || draft) written.tell(tapped);
       void change.send<unknown, Body>(to.talk, told, {
         at,
-        say: told.interrupt ? `${begins ? "The initiative is there. " : ""}Interrupted. ${GOES_ON_SOON}` : begins ? `The initiative is there. The Lead ${starts ? "has started with your words" : "gets your words when it has finished what it does now"}` : starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { over(); putAway(host, written.key, told.text); done?.(told.about); },
+        say: told.interrupt ? `${begins ? "The initiative is there. " : ""}Interrupted. ${GOES_ON_SOON}` : begins ? `The initiative is there. The Lead ${starts ? "has started with your words" : "gets your words when it has finished what it does now"}` : starts ? `The ${to.is} has started and gets your message` : told.steer ? `Sent. The ${to.is} reads it at its next step` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { over(); putAway(host, written.key, told.text); done?.(told.about); },
         // Without an ID the page lets go of it after signing in, see `anew`. One with an ID would stay unknown, though a first one that nobody looked at did not happen.
         refused: (why) => {
           if (why.error === "signed_out" && requestId === undefined) return;

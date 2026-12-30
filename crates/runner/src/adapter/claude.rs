@@ -450,6 +450,7 @@ impl Adapter for Claude {
             env,
             folder: assignment.folder.clone(),
             stdin: Some(run.write("task", assignment.task.as_bytes())?),
+            talks: false,
         })
     }
 
