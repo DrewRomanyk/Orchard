@@ -727,13 +727,15 @@ test("a Host that falls silent while a link signs in leaves no page that waits f
     const opened = host.open("code");
     await settle();
     assert.equal(wire.posts().length, 1);
-    assert.equal(host.status().phase.kind, signedOut ? "signed_out" : "opening");
+    assert.equal(host.status().phase.kind, signedOut ? "signed_out" : "signed_in");
     t.mock.timers.tick(40);
     assert.equal((await opened).kind, signedOut ? "unknown" : "done");
     const { phase } = host.status();
     if (phase.kind === "signed_out") assert.match(phase.problem ?? "", /^Orchard did not answer\./);
     else assert.equal(phase.kind, "signed_in");
-    assert.equal(host.isBusy("sign-in"), false);
+    void host.signIn("next");
+    await settle();
+    assert.equal(wire.posts().length, 2, "the next code goes out");
   }
 });
 
@@ -911,7 +913,7 @@ function beside(kept?: string, wait = () => new Promise<void>((done) => setImmed
     wire.held.add(what);
     return async (body: unknown) => {
       wire.held.clear();
-      wire.calls.at(-1)!.answer(200, body);
+      wire.calls.filter(({ method, path }) => `${method} ${path}` === what).at(-1)!.answer(200, body);
       await settle();
       await settle();
     };
@@ -1076,7 +1078,7 @@ test("a code that is on its way is not cut off by a sign-in in another tab, and 
   void other.host.open("code");
   await settle();
   await other.news();
-  assert.equal(other.wire.calls.length, 2, "nothing asks beside it");
+  assert.equal(other.wire.calls.length, 3, "signed in already, it asks once whose session this is");
   await used({ signedIn: true, owner: "Drew" });
   assert.equal(other.wire.calls.filter(({ method, path }) => method === "GET" && path === "/api/session").length, 2);
   assert.equal(other.kind(), "signed_in");
@@ -1097,10 +1099,10 @@ test("the session that a link began is the one of this page, also if another tab
 test("a link that begins a session tells the other tabs, and one that begins none does not", async () => {
   const { wire, host, said } = beside("token");
   await host.open("code");
-  await host.useUp("code");
+  await host.signIn("code");
   assert.deepEqual(said, []);
   wire.key = "another";
-  await host.useUp("code");
+  await host.signIn("code");
   assert.deepEqual(said, ["began"]);
 });
 
@@ -1825,7 +1827,7 @@ test("a link opened before the page knows that its session ended signs in", asyn
   const { host, wire } = await open({ renew: () => void renewed++ });
   // Orchard started again, and the page still waits to ask.
   wire.key = "another";
-  await host.useUp("code");
+  await host.signIn("code");
   assert.equal(wire.keep.read(), "another");
   assert.equal(renewed, 1);
 });
@@ -1855,7 +1857,7 @@ test("a link that does not sign in says why", async () => {
 
 /** A page that is signed out, whose codes the test answers one by one. */
 async function signedOut() {
-  const { wire, host, kind, renewed } = beside();
+  const { wire, host, kind, renewed, news } = beside();
   wire.held.add("POST /api/session");
   const codes = () => wire.posts().map(({ body }) => body!["code"]);
   const says = () => {
@@ -1863,15 +1865,15 @@ async function signedOut() {
     return phase.kind === "signed_out" ? phase.problem : phase.kind;
   };
   const answers = async (nth: number, status: number, body?: unknown) => { wire.posts()[nth]!.answer(status, body); await settle(); };
-  return { wire, host, kind, renewed, codes, says, answers };
+  return { wire, host, kind, renewed, news, codes, says, answers };
 }
 const USED = { error: "forbidden", message: "That code does not work." };
 
 test("a code that is opened while an earlier one is on its way goes out after it, and the page says only what became of the last one", async () => {
   const { wire, host, codes, says, answers } = await signedOut();
   await host.open();
-  void host.take("first");
-  void host.take("second");
+  void host.signIn("first");
+  void host.signIn("second");
   await settle();
   assert.deepEqual(codes(), ["first"], "each waits for the one before");
   const heard: unknown[] = [];
@@ -1887,14 +1889,134 @@ test("a code that is opened while an earlier one is on its way goes out after it
 test("a code that is opened while an earlier one signs in is used up before the page loads again", async () => {
   const { wire, host, codes, answers, renewed } = await signedOut();
   await host.open();
-  void host.take("first");
-  void host.take("second");
+  void host.signIn("first");
+  void host.signIn("second");
   await settle();
   await answers(0, 200, { signedIn: true, owner: "Drew", pageKey: "token" });
-  assert.deepEqual([codes(), renewed()], [["first", "second"], 0]);
+  assert.deepEqual([codes(), renewed(), wire.keep.read()], [["first", "second"], 0, "token"]);
   assert.equal(wire.posts()[1]!.headers["x-orchard-page-key"], "token", "so the Host begins no second session");
   await answers(1, 200, { signedIn: true, owner: "Drew" });
   assert.deepEqual([wire.keep.read(), renewed()], ["token", 1]);
+});
+
+test("a link that is opened twice while its code is on its way or waits goes out once", async () => {
+  const { host, codes, answers } = await signedOut();
+  await host.open();
+  for (const code of ["first", "first", "second", "second"]) void host.signIn(code);
+  await settle();
+  await answers(0, 403, USED);
+  await answers(1, 403, USED);
+  assert.deepEqual(codes(), ["first", "second"]);
+  void host.signIn("second");
+  await settle();
+  assert.deepEqual(codes(), ["first", "second", "second"], "after its answer the owner may try it again");
+  await answers(2, 403, USED);
+});
+
+test("a session that another tab begins while a later code is used up stays", async () => {
+  const { wire, host, codes, answers, news } = await signedOut();
+  await host.open();
+  void host.signIn("first");
+  void host.signIn("second");
+  await settle();
+  await answers(0, 200, { signedIn: true, owner: "Drew", pageKey: "token" });
+  assert.deepEqual(codes(), ["first", "second"]);
+  wire.key = "another";
+  wire.keep.write("another");
+  await news();
+  await answers(1, 200, { signedIn: true, owner: "Drew" });
+  assert.equal(wire.keep.read(), "another");
+});
+
+test("another tab that signs in sends no code out of its turn", async () => {
+  const { wire, host, kind, codes, answers, news } = await signedOut();
+  await host.open();
+  wire.held.add("GET /api/session");
+  void host.signIn("first");
+  await settle();
+  wire.key = "another";
+  wire.keep.write("another");
+  await news();
+  void host.signIn("second");
+  await settle();
+  assert.deepEqual(codes(), ["first"]);
+  await answers(0, 403, USED);
+  assert.deepEqual(codes(), ["first"], "the second waits until the page knows who is signed in");
+  wire.calls.at(-1)!.answer(200, { signedIn: true, owner: "Drew" });
+  await settle();
+  assert.deepEqual([codes(), wire.posts()[1]!.headers["x-orchard-page-key"], kind()], [["first", "second"], "another", "signed_in"]);
+});
+
+test("a page that enters another tab's session loads again only once its own code has an answer", async () => {
+  const { wire, host, renewed, answers, news } = await signedOut();
+  await host.open();
+  void host.signIn("first");
+  await settle();
+  wire.key = "another";
+  wire.keep.write("another");
+  await news();
+  assert.deepEqual([host.status().phase.kind, renewed()], ["signed_in", 0]);
+  await answers(0, 403, USED);
+  assert.equal(renewed(), 1);
+});
+
+test("the words about a code go as soon as the next one is opened, also while the page asks who is signed in", async () => {
+  const { wire, host, says, answers, news } = await signedOut();
+  await host.open();
+  void host.signIn("first");
+  await settle();
+  await answers(0, 403, USED);
+  assert.equal(says(), USED.message);
+  wire.held.add("GET /api/session");
+  await news();
+  void host.signIn("second");
+  assert.equal(says(), undefined);
+  wire.calls.at(-1)!.answer(200, { signedIn: false });
+  await settle();
+  await answers(1, 403, USED);
+  assert.equal(says(), USED.message);
+});
+
+test("two links opened before the page knows that its session ended go out one after the other, and the page loads again after both", async () => {
+  let renewed = 0;
+  const { host, wire } = await open({ renew: () => void renewed++ });
+  wire.key = "another";
+  wire.held.add("POST /api/session");
+  void host.signIn("first");
+  void host.signIn("second");
+  await settle();
+  assert.equal(wire.posts().length, 1);
+  wire.posts()[0]!.answer(200, { signedIn: true, owner: "Drew", pageKey: "another" });
+  await settle();
+  assert.deepEqual([wire.posts()[1]!.headers["x-orchard-page-key"], wire.keep.read(), renewed], ["another", "another", 0]);
+  wire.posts()[1]!.answer(200, { signedIn: true, owner: "Drew" });
+  await settle();
+  assert.equal(renewed, 1);
+});
+
+test("a code on its way signs in although the page finds meanwhile that its session ended", async () => {
+  const { host, wire } = await open();
+  wire.held.add("POST /api/session");
+  void host.signIn("code");
+  wire.key = "another";
+  wire.streams[0]!.drop();
+  await settle();
+  assert.equal(host.status().phase.kind, "signed_out");
+  wire.posts()[0]!.answer(200, { signedIn: true, owner: "Drew", pageKey: "another" });
+  await settle();
+  assert.deepEqual([host.status().phase.kind, wire.keep.read()], ["signed_in", "another"]);
+});
+
+test("signing out takes back the codes that were opened before, and says nothing of them", async () => {
+  const { host, wire } = await open();
+  wire.held.add("POST /api/session");
+  void host.signIn("first");
+  void host.signIn("second");
+  await settle();
+  await host.signOut();
+  wire.posts()[0]!.answer(200, { signedIn: true, owner: "Drew", pageKey: "another" });
+  await settle();
+  assert.deepEqual([host.status().phase, wire.posts().length, wire.keep.read()], [{ kind: "signed_out" }, 1, undefined]);
 });
 
 for (const away of [false, true]) test(`a code that is opened while the page ${away ? "cannot reach Orchard" : "still asks who is signed in"} goes out after the one it was loaded with`, async () => {
@@ -1903,7 +2025,7 @@ for (const away of [false, true]) test(`a code that is opened while the page ${a
   wire.held.add("GET /api/session");
   void host.open("first");
   await settle();
-  void host.take("second");
+  void host.signIn("second");
   await settle();
   assert.deepEqual([kind(), codes()], [away ? "unreachable" : "opening", []]);
   wire.held.delete("GET /api/session");

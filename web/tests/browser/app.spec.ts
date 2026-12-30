@@ -198,8 +198,8 @@ for (const last of ["lost-on-the-way", "one that works"]) test(`a link opened be
 test("a link opened by an owner who is signed in goes to Orchard, and they stay signed in", async ({ page, orchard }) => {
   await orchard.open("settings");
   const answered = page.waitForResponse((one) => one.url().endsWith("/api/session") && one.request().method() === "POST");
-  await page.goto(`${orchard.url}#code=${orchard.mock.code}`);
-  expect((await answered).status()).toBe(200);
+  await page.goto(`${orchard.url}#code=opened-later`);
+  expect((await answered).request().postDataJSON()).toEqual({ code: "opened-later" });
   await expect(page.locator("#main")).toBeVisible();
   await expect(page).toHaveURL(orchard.url);
 });

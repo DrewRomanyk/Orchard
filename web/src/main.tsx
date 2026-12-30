@@ -19,7 +19,7 @@ openSettings();
 openWindow();
 focusOnClick();
 followSections();
-const code = openAddress((later) => void host.take(later));
+const code = openAddress((later) => void host.signIn(later));
 const host = new Host({ tabs: new BroadcastChannel("orchard"), renew: () => location.reload(), keep: inBrowser, words: wordsInBrowser, answers: answersInTab });
 followPresses(host);
 void host.open(code);
