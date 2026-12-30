@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useId, useMemo, useState } from "react";
 import { LONGEST_DESIGN } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { NewRevision, Task } from "../api/types.ts";
@@ -15,6 +15,7 @@ import { designPanel } from "../ui/tabs.ts";
 import { useChange, useDraft, useHost, useRead, useSent, useTapped, VoiceContext } from "../ui/use.ts";
 import { count, list, ONLY_YOU, tooLong } from "../ui/words.ts";
 import { WithChips } from "./Chip.tsx";
+import { OneOf } from "./Choices.tsx";
 import { Approve, useSwitched } from "./Approve.tsx";
 import { LeftToOwner, OPTIONAL } from "./Optional.tsx";
 import { leadTo } from "./Part.tsx";
@@ -56,6 +57,7 @@ export function DesignView({ view, revision, exact, bar }: { view: TaskView; rev
   const { kept, lapsed, switched, set: setSwitched } = useSwitched(task);
   const [picked, pick] = useState<Mode>();
   const [full, setFull] = useState(0);
+  const revisionId = useId();
   const shown = revision ?? at.revision;
   const isLatest = shown === latest.number;
   const approved = publication?.revision === shown;
@@ -109,14 +111,11 @@ export function DesignView({ view, revision, exact, bar }: { view: TaskView; rev
             )}
           </p>
           {design.revisions.length > 1 && (
-            <label className="flex max-w-full items-center gap-2 font-normal">
-              <span>Revision</span>
-              <select value={shown} onChange={(e) => read(Number(e.target.value))} className="min-h-7.5 w-auto min-w-0 rounded-md px-2 py-0.5 font-semibold text-foreground touch:min-h-touch">
-                {[...design.revisions].reverse().map((r) => (
-                  <option key={r.number} value={r.number}>{nameOf(r.number, publication?.revision, latest.number)}</option>
-                ))}
-              </select>
-            </label>
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 font-normal">
+              <label htmlFor={revisionId}>Revision</label>
+              <OneOf id={revisionId} label="Revision" align="end" className="w-auto font-semibold" value={String(shown)} onChange={(next) => read(Number(next))}
+                options={[...design.revisions].reverse().map((r) => ({ value: String(r.number), name: nameOf(r.number, publication?.revision, latest.number) }))} />
+            </div>
           )}
         </div>
       )}

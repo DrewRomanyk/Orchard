@@ -523,8 +523,9 @@ test("only a computer that GitHub throws away is called one, and check.mjs gets 
 test("a computer that reaches nothing for a while tries each download again for two minutes, and then gives up", () => {
   const ready = readFileSync(new URL("ready.sh", import.meta.url), "utf8"), [patiently] = /^patiently\(\) \{\n[^]*?^\}\n/m.exec(ready);
   // `after` is how often it fails before it works.
+  // Each line goes out in one piece: `cat` passes on what it has, so "ready" could land in the middle of a line written in two.
   const plays = (after) => {
-    const { status, stdout } = spawnSync("bash", ["-euo", "pipefail", "-c", `n=0; sleep() { echo "pause $1"; }; load() { n=$((n + 1)); printf "<%s>" "$@"; echo; [ "$n" -gt ${after} ]; }\n${patiently}patiently load "a b" c > >(cat) || exit 7; echo ready`], { encoding: "utf8" });
+    const { status, stdout } = spawnSync("bash", ["-euo", "pipefail", "-c", `n=0; sleep() { echo "pause $1"; }; load() { n=$((n + 1)); local said; printf -v said "<%s>" "$@"; echo "$said"; [ "$n" -gt ${after} ]; }\n${patiently}patiently load "a b" c > >(cat) || exit 7; echo ready`], { encoding: "utf8" });
     return { status, asked: stdout.match(/^<a b><c>$/gm).length, pauses: [...stdout.matchAll(/^pause (\d+)$/gm)].map(([, one]) => Number(one)) };
   };
   assert.deepEqual([plays(0), plays(2), plays(4)], [{ status: 0, asked: 1, pauses: [] }, { status: 0, asked: 3, pauses: [5, 15] }, { status: 0, asked: 5, pauses: [5, 15, 40, 60] }]);
