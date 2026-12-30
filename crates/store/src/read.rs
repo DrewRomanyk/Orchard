@@ -2134,10 +2134,10 @@ const EVIDENCE: &str = "SELECT e.*, s.files, f.files IS s.files AND EXISTS (
     JOIN workers w ON w.space=s.space AND w.phase=s.phase AND w.generation=s.generation
     WHERE e.space=?1 AND f.task=?2 ORDER BY e.id";
 
-macro_rules! old_note {
+macro_rules! earlier_approval {
     () => {
-        "e.kind='note' AND ((d.state='done' AND d.generation<=p.redo_after) OR e.revision<>(SELECT coalesce(max(b.number),0)
-        FROM publications b WHERE b.space=p.space AND b.task=p.task)) AS outdated"
+        "e.revision<>(SELECT coalesce(max(b.number),0)
+        FROM publications b WHERE b.space=p.space AND b.task=p.task)"
     };
 }
 
@@ -2145,7 +2145,8 @@ macro_rules! old_note {
 /// printed is left out if another command ran under its name since.
 const WAITING: &str = concat!("SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e.at, ", note_fate!(), ",
     coalesce(o.consequence,'') AS consequence, coalesce(k.output,'') AS output,
-    iif(e.kind='check_changed',e.revision,'') AS ran_on, ", old_note!(), "
+    iif(e.kind='check_changed',e.revision,'') AS ran_on,
+    e.kind='note' AND ", earlier_approval!(), " AS outdated
     FROM deliveries d JOIN events e ON e.space=d.space AND e.seq=d.seq
     LEFT JOIN answers a ON a.space=d.space AND a.request=e.artifact AND a.kind=e.kind
     LEFT JOIN responses o ON o.space=a.space AND o.id=a.response
@@ -2179,9 +2180,9 @@ macro_rules! said {
             note_fate!(),
             ",
     coalesce(o.consequence,'') AS consequence, '' AS output, '' AS ran_on,
-    ",
-            old_note!(),
-            "
+    e.kind='note' AND (d.generation<=p.redo_after OR ",
+            earlier_approval!(),
+            ") AS outdated
     FROM deliveries d JOIN events e ON e.space=d.space AND e.seq=d.seq
     JOIN phases p ON p.space=d.space AND p.id=d.phase
     LEFT JOIN requests q ON q.space=d.space AND q.id=e.artifact
