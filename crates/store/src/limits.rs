@@ -593,7 +593,8 @@ macro_rules! same_model {
 /// you" could start by itself hours later.
 ///
 /// A run that went to a lighter model or a backup because of a limit is asked about whatever holds at the
-/// account where it ended, so the choice that sent it there stands beside it.
+/// account where it ended, so the choice that sent it there stands beside it. The same agent that went on
+/// there after an interrupt is still that one.
 pub(crate) async fn reached(
     tx: &mut SqliteConnection,
     worker: &Worker,
@@ -606,7 +607,8 @@ pub(crate) async fn reached(
     } = worker;
     let came_by = sqlx::query(
         "SELECT a.choice, c.step FROM after_limits a JOIN limit_choices c ON c.number=a.choice
-        WHERE a.space=? AND a.phase=? AND a.next=?",
+        WHERE a.space=?1 AND a.phase=?2 AND a.next<=?3 AND ?3-a.next=(SELECT count(*) FROM interrupts i
+            WHERE i.space=?1 AND i.phase=?2 AND i.started>a.next AND i.started<=?3)",
     )
     .bind(space)
     .bind(phase)
@@ -694,8 +696,44 @@ async fn fruitless(tx: &mut SqliteConnection, worker: &Worker) -> Result<usize> 
     Ok(runs.iter().take_while(in_vain).count())
 }
 
-/// Until when runs with this model of the account ended at a limit, or 0. The account itself is at its
-/// limit then anyway. One counts for `more` seconds after its end.
+/// Whether the run `n` works on the lighter model that the owner chose for the limit of its account. That is
+/// the one that began because of the choice, and each later one there with the same model, such as after an
+/// interrupt.
+macro_rules! on_lighter {
+    () => {
+        "EXISTS (SELECT 1 FROM after_limits a JOIN limit_choices c ON c.number=a.choice
+            WHERE a.space=n.space AND a.phase=n.phase AND a.next<=n.generation AND c.step='lighter'
+            AND c.account=n.account AND c.model=n.asked_model)"
+    };
+}
+pub(crate) use on_lighter;
+
+/// Whether the agent of this run would meet a limit if it went on now. The one of the account is why it
+/// works on the lighter model, so there that model has to be at its limit too.
+pub(crate) async fn is_at_limit(tx: &mut SqliteConnection, worker: &Worker) -> Result<bool> {
+    let space = &*worker.space;
+    let (account, lighter): (String, Option<String>) = sqlx::query_as(concat!(
+        "SELECT account, iif(",
+        on_lighter!(),
+        ", asked_model, NULL) FROM runs n WHERE space=? AND phase=? AND generation=?"
+    ))
+    .bind(space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !limits(&mut *tx, space, 0).await?.contains_key(&account) {
+        return Ok(false);
+    }
+    let Some(model) = lighter else {
+        return Ok(true);
+    };
+    let busy = busy_model(tx, space, &account, Some(&model), 0).await?;
+    Ok(busy.is_some())
+}
+
+/// Until when runs with this model of the account ended at a limit. One counts for `more` seconds after
+/// its end, unless the model worked there since. The account can be free again before that.
 async fn busy_model(
     tx: &mut SqliteConnection,
     space: &str,
@@ -711,6 +749,8 @@ async fn busy_model(
         -- What the tool took by itself can be the same model.
         AND (asked_model IS ?3 OR asked_model IS NULL AND EXISTS (SELECT 1 FROM run_models m
             WHERE m.space=r.space AND m.phase=r.phase AND m.generation=r.generation AND m.model=?3))
+        AND NOT EXISTS (SELECT 1 FROM runs n WHERE n.space=?1 AND n.account=?2 AND n.asked_model IS ?3
+            AND n.started_at>r.ended_at AND n.ending IN ('asked','finished'))
         ORDER BY until DESC, guessed LIMIT 1",
     )
     .bind(space)

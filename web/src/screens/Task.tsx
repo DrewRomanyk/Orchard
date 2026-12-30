@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Phase, Project, Task } from "../api/types.ts";
 import { Covered, DockPlace, type Covers } from "../frame/Bar.tsx";
+import { staysThere } from "../ui/focus.ts";
 import { Place, WaitPage, When } from "../ui/parts.tsx";
 import { namedBy } from "../talk/models.ts";
 import { hasRollout, phasesOf } from "../ui/phases.ts";
@@ -170,7 +171,8 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     if (leads === "changes" && named) arriveAt(`r-${named.id}`, CHANGES);
     else if (flag) arriveAt(flagHeading(flag), ROLLOUT);
     else if (leads) arriveAt(leads);
-    else if (isNew && !params.has("question")) focusOn("title");
+    // This also runs when the page comes back from behind a panel, and then the owner can be writing in that.
+    else if (isNew && !params.has("question") && !staysThere()) focusOn("title");
   }, [place]);
 
   const asks = at !== "design" && hasBar(question, task);

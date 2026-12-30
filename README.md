@@ -61,7 +61,7 @@ All five commands ran on a Mac on December 28, 2026, with the tools and packages
 |---|---|---|
 | Codex | Your ChatGPT plan | Did real tasks, also on Orchard itself, on a Mac |
 | Antigravity | Your Google plan | Did real tasks on a Mac |
-| Claude Code | Your Claude plan | **Never run through Orchard so far.** Built from its documentation. |
+| Claude Code | Your Claude plan | Did [two small tasks](https://github.com/Zulbi-Labs/Orchard/issues/228#issuecomment-8203722234) on a Mac on December 29, 2026, with Haiku. Not tried at real work or on Linux. |
 | Claude Code or Codex | By use, at their maker or [a gateway](docs/pay-by-use.md) | The real tools worked against a stand-in on Linux. No real gateway was tried. |
 
 Orchard starts the tool that you installed, with your own sign-in, and never copies the sign-in. **Whether your plan or your company allows that is for you to find out.** [What we read in the makers' terms](docs/decisions/003-dispatch.md#what-the-providers-say) has links and a date. It is no legal advice.
@@ -92,7 +92,7 @@ Agents and checks run programs, so most of them get a closed room. The table say
 | | Kept out | Not kept out |
 |---|---|---|
 | **A check** of your project, in Orchard's own sandbox (`sandbox-exec` on a Mac, bubblewrap on Linux). Without a sandbox no check runs. | Your home folder and sign-ins, the network, other programs, and what an earlier check left | The package caches that your projects share. On a Mac also most files outside of home folders, such as in `/opt`, and a program that hides from Orchard can outlive its check. If you allow a check this computer's own network, on a Mac it reaches every program that listens there, and other computers may reach the check. |
-| **The commands of an agent**, in the sandbox of its own tool | With Codex and Antigravity we tried this on a Mac: writing outside the worker's folder, reading your home folder and sign-ins, and the network | The package caches that your projects share, so code of your private packages in there can go to the agent's maker. Antigravity's commands can use `/tmp`. For Claude Code we only read what its sandbox does, and Anthropic itself says that it "isn't a security boundary". |
+| **The commands of an agent**, in the sandbox of its own tool | With Codex, Antigravity and Claude Code we tried this on a Mac: writing outside the worker's folder, reading your home folder and sign-ins, and the network | The package caches that your projects share, so code of your private packages in there can go to the agent's maker. Antigravity's commands can use `/tmp`. Claude Code's can write into `.git` of their own copy, which Orchard does not trust, and Anthropic itself says of that sandbox that it "isn't a security boundary". |
 | **The agent tool itself** | Nothing. It runs as you, with your sign-in. | It can reach what you can reach. On an account that is paid by use, Linux holds its network to the one gateway, but it can still send through programs such as Docker. A Mac does not hold it. |
 | **Plugins and artifact types** | Nothing. You agree to their files before they run. | They run as you, and so can an agent that a plugin of your own starts. |
 

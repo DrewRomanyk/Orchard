@@ -961,8 +961,8 @@ finish
 fn reopen(orchard: &Orchard, view: &Value, name: &str) -> Value {
     let done = phase(view, name);
     let body = json!({
-        "resultId": done["result"]["id"], "publication": 1, "undoes": [], "closes": [],
-        "saves": [], "note": "That was wrong. Look again.",
+        "resultId": done["result"]["id"], "publication": view["design"]["publication"]["number"],
+        "undoes": [], "closes": [], "saves": [], "note": "That was wrong. Look again.",
     });
     orchard.tap(&at(done, "reopen"), &body)
 }
@@ -1130,6 +1130,104 @@ fn evidence_of_a_withdrawn_result_does_not_count_for_its_replacement() {
     assert_eq!(brief["earlier"][0]["evidence"], handed_on);
 }
 
+#[test]
+fn a_returned_review_is_history_after_another_approval() {
+    let (place, orchard, task) = a_review(&[reviews(&[]), "hang".into()]);
+    orchard.start_phase(&task, EVIDENCE);
+    let result = orchard.until_status(&task, EVIDENCE, "result");
+    let (path, mut back) = decide(&result, EVIDENCE, "send_back");
+    back["note"] = "Check the bell.".into();
+    orchard.tap(&path, &back);
+    orchard.until_status(&task, EVIDENCE, "continue");
+
+    let edit = json!({ "text": "## Scope\n\nOnly the lights.\n", "after": 1 });
+    let next = orchard.tap(&format!("/api/tasks/{task}/design"), &edit);
+    orchard.tap(&format!("/api/tasks/{task}/approve"), &approval(&next));
+    let view = orchard.resume(&task, EVIDENCE);
+    let reviewer = phase(&view, EVIDENCE);
+    let brief = call(&place, reviewer, "get_brief", &json!({})).unwrap();
+    let told = call(&place, reviewer, "take_messages", &json!({})).unwrap();
+    assert_eq!(brief["design"]["text"], edit["text"]);
+    assert!(
+        brief.get("returned").is_none(),
+        "{}: {told}",
+        brief["returned"]
+    );
+    assert!(
+        text(&told["messages"][0]["text"])
+            .starts_with("Check the bell.\n\nSaid before the current approval")
+    );
+    let (path, fresh) = note(&view, EVIDENCE, "Count the lights.");
+    orchard.tap(&path, &fresh);
+    let read = || call(&place, reviewer, "get_brief", &json!({})).unwrap();
+    assert!(read().get("returned").is_none());
+    let all = call(&place, reviewer, "take_messages", &json!({})).unwrap();
+    let messages = all["messages"].as_array().unwrap();
+    assert_eq!(messages.last().unwrap()["text"], fresh["text"]);
+    let ids: Vec<_> = messages.iter().map(|m| &m["id"]).collect();
+    let saved = json!({ "note": "Read both notes.", "handled": ids });
+    call(&place, reviewer, "save_progress", &saved).unwrap();
+    let after = read();
+    assert!(after.get("returned").is_none());
+    assert_eq!(after["takenUp"][0]["text"], told["messages"][0]["text"]);
+    assert_eq!(after["takenUp"][1]["text"], fresh["text"]);
+}
+
+#[test]
+fn reopening_an_older_review_gives_a_new_order() {
+    let (place, orchard, task) = a_review(&[reviews(&[]), "hang".into()]);
+    orchard.start_phase(&task, EVIDENCE);
+    orchard.until_status(&task, EVIDENCE, "result");
+    orchard.accept(&task, EVIDENCE, false);
+    let edit = json!({ "text": "## Scope\n\nOnly the lights.\n", "after": 1 });
+    let next = orchard.tap(&format!("/api/tasks/{task}/design"), &edit);
+    let approved = orchard.tap(&format!("/api/tasks/{task}/approve"), &approval(&next));
+    let opened = reopen(&orchard, &approved, EVIDENCE);
+    let (path, fresh) = note(&opened, EVIDENCE, "Count the lights.");
+    orchard.tap(&path, &fresh);
+    orchard.until_status(&task, EVIDENCE, "continue");
+    let view = orchard.resume(&task, EVIDENCE);
+    let reviewer = phase(&view, EVIDENCE);
+    let read = || call(&place, reviewer, "get_brief", &json!({})).unwrap();
+    let brief = read();
+    let told = call(&place, reviewer, "take_messages", &json!({})).unwrap();
+    let reason = &told["messages"][0];
+    assert_eq!(reason["text"], "That was wrong. Look again.");
+    let id = text(&reason["id"]);
+    assert!(text(&brief["returned"]).contains(&format!("take_messages (message {id})")));
+    let saved = json!({ "note": "Read the reason.", "handled": [id] });
+    call(&place, reviewer, "save_progress", &saved).unwrap();
+    assert!(text(&read()["returned"]).contains(&format!("`takenUp` (message {id})")));
+}
+
+/// Before data 58 a delivered reason had no marker. The upgrade marked every pending note.
+#[test]
+fn old_reviews_find_the_reason_even_with_unmarked_or_mislabelled_notes() {
+    for accepted in [false, true] {
+        let (place, orchard, task) = a_review(&[reviews(&[]), "hang".into()]);
+        orchard.start_phase(&task, EVIDENCE);
+        let result = orchard.until_status(&task, EVIDENCE, "result");
+        let returned = if accepted {
+            reopen(&orchard, &orchard.accept(&task, EVIDENCE, false), EVIDENCE)
+        } else {
+            let (path, mut back) = decide(&result, EVIDENCE, "send_back");
+            back["note"] = "Read it again.".into();
+            orchard.tap(&path, &back)
+        };
+        let reason = phase(&returned, EVIDENCE)["waiting"][0]["id"].clone();
+        let (path, other) = note(&returned, EVIDENCE, "Count the lights.");
+        orchard.tap(&path, &other);
+        assert!(orchard.stop().success());
+        place.sql("UPDATE events SET key=CASE WHEN value='Count the lights.' THEN 'decided' ELSE '' END WHERE kind='note'");
+        let orchard = Orchard::start(&place);
+        orchard.until_status(&task, EVIDENCE, "continue");
+        let view = orchard.resume(&task, EVIDENCE);
+        let reviewer = phase(&view, EVIDENCE);
+        let brief = call(&place, reviewer, "get_brief", &json!({})).unwrap();
+        assert!(text(&brief["returned"]).contains(&format!("message {})", text(&reason))));
+    }
+}
+
 /// The next worker starts from other work then, so a note on the old result is not its order.
 #[test]
 fn a_brief_does_not_speak_of_a_returned_result_whose_base_was_reopened() {
@@ -1243,6 +1341,67 @@ hang
         told,
         [format!("{passed}\n\nThe end of its output:\n{output}")]
     );
+}
+
+/// The design leaves a point open, and the owner settles it while somebody builds. Whoever verifies that has to
+/// know, or names a gap that is none.
+#[test]
+fn a_later_step_hears_what_the_owner_decided_in_an_earlier_one() {
+    let (place, orchard, _, task) = a_task(
+        r#"
+call request_help {"kind": "decision", "goal": "Choose", "situation": "The design leaves it open.", "ask": "What does an empty name do?", "subjectRevision": "publication-1", "blocking": true, "options": [{"label": "Refuse it", "consequence": "The form says why."}, {"label": "Take it", "consequence": "The list shows a dash."}], "recommendation": "Refuse it", "safeDefault": "Wait."}
+finish
+
+== run 2
+call take_messages {}
+call finish_phase {"summary": "Refused", "gaps": [], "handled": "$ids"}
+finish
+
+== run 3
+call take_messages {}
+call finish_phase {"summary": "Refused twice", "gaps": []}
+finish
+"#,
+    );
+    place.script("verify", "hang\n");
+    orchard.start_phase(&task, BUILD);
+    let asks = orchard.until_status(&task, BUILD, "asks");
+    let (path, mut chosen) = answer(&asks, open_question(&asks));
+    chosen["responseId"] = open_question(&asks)["options"][1]["responseId"].clone();
+    chosen["note"] = "Never a space.".into();
+    orchard.tap(&path, &chosen);
+    orchard.until_status(&task, BUILD, "continue");
+    orchard.resume(&task, BUILD);
+    orchard.until_status(&task, BUILD, "result");
+    let done = orchard.until_checked(&task, BUILD);
+    let (path, mut back) = decide(&done, BUILD, "send_back");
+    back["note"] = "The dash is a long one.".into();
+    orchard.tap(&path, &back);
+    orchard.until_status(&task, BUILD, "continue");
+    orchard.resume(&task, BUILD);
+    orchard.until_status(&task, BUILD, "result");
+    orchard.until_checked(&task, BUILD);
+    orchard.accept(&task, BUILD, false);
+
+    let view = orchard.start_phase(&task, "Verify");
+    let run = phase(&view, "Verify");
+    let brief = call(&place, run, "get_brief", &json!({})).unwrap();
+    let heard = brief["earlier"][0]["told"].as_array().unwrap();
+    let says = |n: usize| {
+        let words = ["kind", "subjectRevision", "text"].map(|name| text(&heard[n][name]));
+        assert!(heard[n].get("id").is_none(), "nobody else can handle it");
+        words
+    };
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    let answer = "What does an empty name do?\n\nTake it\n\nNever a space.\n\n\
+        What it means: The list shows a dash.";
+    assert_eq!(says(0), ["decision", "publication-1", answer]);
+    let note = "The dash is a long one.";
+    assert_eq!(says(1), ["note", "publication-1", note]);
+    // It decides nothing for this step, and is no message to its agent.
+    let messages = call(&place, run, "take_messages", &json!({})).unwrap();
+    assert!(!messages.to_string().contains("dash"), "{messages}");
+    assert!(brief.get("takenUp").is_none() && brief.get("toldBefore").is_none());
 }
 
 /// The second reviewer must not read the first review. Whoever resolves the two has to know who

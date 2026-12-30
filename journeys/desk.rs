@@ -287,12 +287,47 @@ impl Desk {
         position: usize,
         publication: i64,
     ) -> Result<Tapped<Handed>> {
+        self.start_ordered(
+            task,
+            position,
+            Order {
+                publication,
+                ..order()
+            },
+        )
+        .await
+    }
+
+    pub async fn start_on(
+        &self,
+        task: &str,
+        position: usize,
+        account: &str,
+        asks: &orchard_store::Asks,
+    ) -> Result<Tapped<Handed>> {
+        self.start_ordered(
+            task,
+            position,
+            Order {
+                account,
+                asks,
+                ..order()
+            },
+        )
+        .await
+    }
+
+    async fn start_ordered(
+        &self,
+        task: &str,
+        position: usize,
+        ordered: Order<'_>,
+    ) -> Result<Tapped<Handed>> {
         let phases = self.phases(task).await?;
         let order = Order {
-            publication,
             pause: self.sees(task).await?,
             plan: self.plan(task).await?.version,
-            ..order()
+            ..ordered
         };
         let (phase, _, ran, _) = &phases[position];
         if *ran == 0 {

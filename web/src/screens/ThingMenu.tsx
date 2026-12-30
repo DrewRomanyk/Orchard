@@ -200,7 +200,7 @@ function KnownThread({ thread, ...has }: Has & { thread: Thread }) {
   const { at: { from, place: where } } = has;
   // Nobody sees here what comes in meanwhile. So a tap is about how the thread stood when the menu opened, and the Host refuses if that is over.
   const [opened] = useState(thread);
-  const { busy, put } = usePutAway(opened, opened.newest, has.near);
+  const { busy, put } = usePutAway(opened, opened.newest, has.near, thread);
   const [snoozing, snooze] = useState(false);
   const works = place === "working" || opened.place === "working", settled = place === "settled", at = ["threads", id];
   return (
@@ -212,14 +212,14 @@ function KnownThread({ thread, ...has }: Has & { thread: Thread }) {
         <DropdownMenuSeparator />
         <DropdownMenuItem disabled={works || busy} onClick={() => void closed().then(() => snooze(true))}>{place === "snoozed" ? "Snoozed…" : "Snooze…"}</DropdownMenuItem>
         {/* A row that begins to do the opposite is another row, so a tap that was meant for this one does nothing. */}
-        <DropdownMenuItem key={settled ? "back" : "settle"} disabled={works || busy} onClick={() => put(!settled)}>{settled ? "Take it back" : "Settle"}</DropdownMenuItem>
+        <DropdownMenuItem key={settled ? "back" : "settle"} disabled={works || busy} onClick={() => put(undefined, !settled)}>{settled ? "Take it back" : "Settle"}</DropdownMenuItem>
         {works && <p className="px-2 pb-1 text-xs text-muted-foreground">{AT_WORK}</p>}
         <DropdownMenuSeparator />
         <CopyLink address={addressOf(at)} close={() => has.setOpen(false)} />
       </Menu>
       <Popover open={snoozing} onOpenChange={(open) => snooze(open)}>
         <PopoverContent anchor={{ getBoundingClientRect: () => where }} finalFocus={() => (from.isConnected ? from : true)} aria-label="Snooze" className="w-72 p-1.5">
-          <Until place={place} until={until} put={(until) => { snooze(false); put(until !== undefined, until); }} />
+          <Until thread={id} place={place} until={until} put={(on, until) => { if (put(on, until !== undefined, until)) snooze(false); }} />
         </PopoverContent>
       </Popover>
     </>

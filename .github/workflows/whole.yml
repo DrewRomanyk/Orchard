@@ -42,7 +42,8 @@ jobs:
       sha: ${{ steps.join.outputs.sha }}
       alone: ${{ steps.plan.outputs.alone }}
       behind: ${{ steps.plan.outputs.behind }}
-      parallel: ${{ steps.join.outputs.parallel }}
+      aloneLimit: ${{ steps.join.outputs.aloneLimit }}
+      behindLimit: ${{ steps.join.outputs.behindLimit }}
     steps:
       - &base
         name: Fetch main
@@ -137,7 +138,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: ${{ fromJSON(needs.plan.outputs.aloneLimit) }}
       matrix:
         part: ${{ fromJSON(needs.plan.outputs.alone) }}
     env: &part
@@ -159,7 +160,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      max-parallel: ${{ fromJSON(needs.plan.outputs.parallel) }}
+      max-parallel: ${{ fromJSON(needs.plan.outputs.behindLimit) }}
       matrix:
         part: ${{ fromJSON(needs.plan.outputs.behind) }}
     env: *part
@@ -221,7 +222,7 @@ jobs:
           retention-days: 1
   result:
     needs: [plan, build, alone, behind, apples]
-    if: always() && needs.plan.result == 'success'
+    if: always() && !cancelled() && needs.plan.result == 'success'
     name: Whole report
     runs-on: ubuntu-24.04
     timeout-minutes: 5
