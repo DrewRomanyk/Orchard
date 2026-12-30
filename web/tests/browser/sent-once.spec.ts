@@ -337,3 +337,43 @@ test("coming back during a tap shows what is on its way until the answer comes",
   await form.done(page);
   expect(postsTo(orchard, form.path)).toHaveLength(1);
 });
+
+test("a new initiative can be written while the first goes out and survives its lost answer", async ({ page, orchard }) => {
+  const form = FORMS["a new initiative"]!;
+  await form.open(page, orchard);
+  await form.fill(page);
+  const held = Promise.withResolvers<void>();
+  orchard.mock.holdAnswers = held.promise;
+  orchard.mock.loseAnswers = orchard.mock.loseNews = true;
+  await form.button(page).click();
+  await expect.poll(() => form.made(orchard)).toBe(1);
+  await expect(form.field(page)).toBeDisabled();
+  await turning(page).getByRole("button", { name: "Cancel" }).click();
+  await addInitiative(page);
+  await expect(form.field(page)).toBeEnabled();
+  await form.field(page).fill("Another one");
+  await expect(form.field(page)).toHaveValue("Another one");
+  await expect(form.button(page)).toHaveAttribute("aria-disabled", "true");
+  await expect(page.getByText(form.unknown)).toHaveCount(0);
+
+  held.resolve();
+  await expect(page.getByText(form.unknown)).toBeVisible();
+  orchard.mock.loseAnswers = orchard.mock.loseNews = false;
+  orchard.mock.endSessions();
+  await signIn(page, orchard);
+  await expect(page.getByText(form.unknown)).toBeVisible();
+  await expect(form.field(page)).toBeDisabled();
+  await expect(form.field(page)).toHaveValue(form.filled);
+  const before = postsTo(orchard, form.path);
+  await form.button(page).click();
+  await form.done(page);
+  expect(postsTo(orchard, form.path)).toEqual([...before, before[0]]);
+  expect(form.made(orchard)).toBe(1);
+
+  await addInitiative(page);
+  await expect(form.field(page)).toBeEnabled();
+  await expect(form.field(page)).toHaveValue("Another one");
+  await form.button(page).click();
+  await expect(initiativeChoice(page)).toHaveAccessibleName("Initiative: Another one");
+  expect(postsTo(orchard, form.path).at(-1)!.requestId).not.toBe(before[0]!.requestId);
+});
