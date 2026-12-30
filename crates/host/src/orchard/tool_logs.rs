@@ -106,7 +106,8 @@ impl Orchard {
         let (folder, places) = (self.places.tool_logs(), self.places.clone());
         let found = blocking(move || {
             let mut all = places.inside(&folder);
-            let halves = halves(&folder);
+            let mut halves = halves(&folder);
+            halves.retain(|half| log_worker(&half.of).is_some());
             all.retain(|one| halves.iter().all(|half| half.place != *one));
             logs(&folder).map(|logs| (all, logs))
         });
@@ -271,6 +272,16 @@ impl Log {
     }
 }
 
+fn log_worker(name: &str) -> Option<Worker> {
+    let run = name.strip_suffix(".log").or(name.strip_suffix(".new"))?;
+    let (phase, generation) = places::run_named(run)?;
+    places::numbered(&phase, 'p').then(|| Worker {
+        space: SPACE.into(),
+        phase,
+        generation,
+    })
+}
+
 /// The logs in there, by exactly the names that they get. Nothing else is ours to remove. `None` if this is no
 /// folder to look into.
 fn logs(folder: &Path) -> Option<Vec<Log>> {
@@ -283,14 +294,7 @@ fn logs(folder: &Path) -> Option<Vec<Log>> {
         return None;
     }
     let log = |file: PathBuf| {
-        let name = places::name_of(&file);
-        let run = name.strip_suffix(".log").or(name.strip_suffix(".new"))?;
-        let (phase, generation) = places::run_named(run)?;
-        let worker = Worker {
-            space: SPACE.into(),
-            phase,
-            generation,
-        };
+        let worker = log_worker(places::name_of(&file))?;
         Some(Log { file, worker })
     };
     let entries = fs::read_dir(folder).into_iter().flatten().flatten();

@@ -1504,6 +1504,8 @@ fn what_the_owner_puts_into_orchards_own_folders_stays_and_is_named() {
         "private/conversations/.photos.12-0.new",
         "private/plugin-notes/.photos.12-0.new",
         "private/runs/.photos.12-0.old",
+        "private/tool-logs/.photos.12-0.old",
+        "private/tool-logs/.photos-1.log.12-0.old",
         "private/tool-logs/p1-0.new",
         "private/tool-logs/p1-0.log",
         "scratch/photos-2026",
@@ -1841,6 +1843,28 @@ fn cleanup_recovers_only_downloads_that_orchard_set_aside() {
     );
     let found = keep.map(|name| fs::read_to_string(root.join(name).join("file")).ok());
     assert_eq!(found, keep.map(|name| Some(name.to_owned())));
+}
+
+#[test]
+fn noted_downloads_left_aside_can_go_without_touching_their_replacement() {
+    let mut world = World::new(PLENTY);
+    let id = world.project();
+    world.stop();
+    let own = world.data("prepared").join(&id);
+    let aside = own.with_file_name(format!("{id}.123.aside"));
+    fs::create_dir_all(aside.join("orchard")).unwrap();
+    fs::write(aside.join("orchard/bun.lock"), "0".repeat(40)).unwrap();
+    fs::create_dir_all(aside.join("bun")).unwrap();
+    fs::write(aside.join("bun/large"), "Downloads").unwrap();
+    fs::create_dir_all(own.join("orchard")).unwrap();
+    let file = own.join("orchard/cleared");
+    fs::write(&file, "Original").unwrap();
+    world.start(&[("ORCHARD_LIMITS", &at_once())]);
+    until("the old downloads go", || {
+        all(&world.data("prepared")) == std::slice::from_ref(&own)
+    });
+    world.stop();
+    assert_eq!(fs::read_to_string(file).unwrap(), "Original");
 }
 
 #[test]

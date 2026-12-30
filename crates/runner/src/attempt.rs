@@ -129,5 +129,5 @@ pub fn is_a_try(name: &str) -> bool {
         return false;
     };
     let is_digit = |one: u8| matches!(one, b'0'..=b'9' | b'a'..=b'f');
-    time.len() == 16 && time.bytes().all(is_digit) && crate::git::is_unique(unique)
+    time.len() == 16 && time.bytes().all(is_digit) && crate::git::maker_of(unique).is_some()
 }

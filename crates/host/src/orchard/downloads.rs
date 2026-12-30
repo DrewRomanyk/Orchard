@@ -257,9 +257,8 @@ pub(super) fn clear(places: &Places, held: &RwLock<()>, limit: &Limit, now: Syst
     }
     bring_back(root, held);
     let entries = fs::read_dir(root).into_iter().flatten().flatten();
-    let found = entries.filter(|entry| {
-        places::numbered(places::name_of(&entry.path()), 'j') && is_folder(&entry.path())
-    });
+    let found = entries
+        .filter(|entry| is_prepared(places::name_of(&entry.path())) && is_folder(&entry.path()));
     let found: Vec<_> = found
         .map(|entry| {
             let size = Size::of(&entry.path()).ok();
@@ -282,8 +281,9 @@ pub(super) fn clear(places: &Places, held: &RwLock<()>, limit: &Limit, now: Syst
         super::fault::point("downloads looked at");
         let old = set_aside(folder);
         super::fault::point("downloads moved away");
-        if matches!(old, Ok(Some(_))) {
-            let notes = own_place(folder).join(NOTES);
+        // A different set of downloads can already occupy the original place.
+        if matches!(old, Ok(Some(_))) && own_place(folder) == *folder {
+            let notes = folder.join(NOTES);
             _ = fs::create_dir_all(&notes).and_then(|()| fs::write(notes.join(CLEARED), ""));
         }
         drop(alone);
@@ -301,7 +301,8 @@ const ASIDE: &str = ".aside";
 /// since the last look. Where they stood nobody can do that any more.
 fn set_aside(folder: &Path) -> orchard_runner::Result<Option<PathBuf>> {
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
-    let project = places::name_of(folder);
+    let own = own_place(folder);
+    let project = places::name_of(&own);
     if !places::numbered(project, 'j') {
         places::say_that_it_stays(folder);
         return Ok(None);

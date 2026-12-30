@@ -88,7 +88,7 @@ pub(super) fn half_of(name: &str) -> Option<(&str, bool)> {
         _ => return None,
     };
     let (of, number) = rest.rsplit_once('.')?;
-    (!of.is_empty() && super::is_unique(number)).then_some((of, removed))
+    (!of.is_empty() && super::maker_of(number).is_some()).then_some((of, removed))
 }
 
 pub struct Half {

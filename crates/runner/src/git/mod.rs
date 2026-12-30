@@ -426,14 +426,12 @@ fn swap_reference(
     Err(Error::Moved(at.map(|c| c.0)))
 }
 
-pub(crate) fn is_unique(name: &str) -> bool {
-    let Some((maker, count)) = name.split_once('-') else {
-        return false;
-    };
-    let (Ok(pid), Ok(next)) = (maker.parse::<u32>(), count.parse::<u64>()) else {
-        return false;
-    };
-    pid > 0 && name == format!("{pid}-{next}")
+/// The process that gave this name, in the exact spelling of [`unique`].
+pub(crate) fn maker_of(name: &str) -> Option<u32> {
+    let (maker, count) = name.split_once('-')?;
+    let pid = maker.parse::<u32>().ok()?;
+    let next = count.parse::<u64>().ok()?;
+    (pid > 0 && name == format!("{pid}-{next}")).then_some(pid)
 }
 
 pub(crate) fn unique() -> String {
