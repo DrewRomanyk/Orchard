@@ -1868,9 +1868,13 @@ fn cleanup_after_a_success_checks_each_earlier_run_before_removing_its_logs() {
         "UPDATE runs SET asked_effort=CAST(x'ff' AS TEXT) WHERE phase='{id}' AND generation=1"
     ));
     world.go();
-    host.until_status(&task, BUILD, "result");
+    // The task page also needs the damaged row.
     until("the successful run is cleaned up", || {
-        world.made().is_empty()
+        world
+            .place
+            .number("SELECT count(*) FROM results WHERE generation=3")
+            == Some(1)
+            && world.made().is_empty()
     });
     assert!(logs(2).iter().all(|log| !log.exists()));
     assert_eq!(
