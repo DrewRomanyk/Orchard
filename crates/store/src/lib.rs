@@ -220,7 +220,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 81; // plan limits after deletion
+pub const VERSION: i64 = 77; // plan limits after deletion
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -244,7 +244,7 @@ const ARTIFACTS: i64 = 41;
 const CREATING: i64 = 45;
 
 /// The version that follows an agent through news and answers after a plan limit.
-const STEPPED: i64 = 81;
+const STEPPED: i64 = 77;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
