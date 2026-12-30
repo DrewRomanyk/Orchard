@@ -2498,3 +2498,68 @@ fn pause_refuses_if_a_waiter_on_screen_has_begun() {
         host.tap(&path, &body);
     }
 }
+
+#[test]
+fn a_thread_copy_keeps_the_last_readable_bytes_of_an_older_file() {
+    let mut world = World::new(PLENTY);
+    world.place.script("thread", ANSWERS);
+    let place = &world.place;
+    place.git(&["commit", "-qm", "Keep the staged file"]);
+    let blob = place.git(&["rev-parse", "HEAD:staged.md"]);
+    place.git(&["rm", "-q", "staged.md"]);
+    place.git(&["commit", "-qm", "Remove it"]);
+    read_a_folder(&world);
+    world.stop();
+    let copies = world.data("private/folders");
+    let [copy] = <[_; 1]>::try_from(all(&copies)).unwrap();
+    let read = || git(&copy, &["cat-file", "blob", &blob]);
+    let object = world
+        .place
+        .repo()
+        .join(".git/objects")
+        .join(&blob[..2])
+        .join(&blob[2..]);
+    let away = world.place.path("missing");
+    fs::rename(&object, &away).unwrap();
+    assert_eq!(read(), "Staged");
+    let limits = at_once();
+    world.start(&[("ORCHARD_LIMITS", &limits)]);
+    cleaned();
+    world.stop();
+    assert!(copy.exists(), "the only copy of the file was removed");
+    assert_eq!(read(), "Staged");
+    let manual = format!("{LIMITS}|just asked=0");
+    world.start(&[("ORCHARD_LIMITS", &manual)]);
+    let shown = storage(&world);
+    assert_eq!(shown["measured"]["clearable"][0]["is"], "copy");
+    world.host().tap(CLEAR, &all_of(&shown));
+    assert_eq!(storage(&world)["cleared"]["stayed"], 1);
+    world.stop();
+    assert_eq!(read(), "Staged");
+
+    fs::rename(away, object).unwrap();
+    assert_eq!(world.place.git(&["show", "HEAD^:staged.md"]), "Staged");
+    world.start(&[("ORCHARD_LIMITS", &limits)]);
+    until("the copy can be made again", || all(&copies).is_empty());
+}
+
+#[test]
+fn a_slow_history_check_keeps_the_copy_and_releases_the_clear_button() {
+    let mut world = World::new(PLENTY);
+    world.place.script("thread", ANSWERS);
+    read_a_folder(&world);
+    world.stop();
+    let marker = world.place.path("checking");
+    world.place.before_git(&format!(
+        "if [ \"$1\" = fsck ]; then : > '{}'; sleep 20; fi",
+        marker.display()
+    ));
+    let limits = format!("{LIMITS}|just asked=0|compare copy=2000");
+    world.start(&[("ORCHARD_LIMITS", &limits)]);
+    let shown = storage(&world);
+    world.host().tap(CLEAR, &all_of(&shown));
+    let cleared = &storage(&world)["cleared"];
+    assert!(marker.exists());
+    assert_eq!(cleared["stayed"], 1);
+    assert_eq!(all(&world.data("private/folders")).len(), 1);
+}

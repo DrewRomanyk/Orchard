@@ -116,7 +116,8 @@ for (const [who, { at, field }] of Object.entries(PLACES)) {
     if (isPhone) await sendAs(page, "Interrupt");
     else if (who === "the Lead") await send(page).click({ modifiers: [mod] });
     else {
-      // Held down, or pressed twice, it is one tap.
+      // Held down, or pressed twice, it is one tap. Before the owner could read the button's new name no key sends at all.
+      await rested(send(page));
       await box.focus();
       await page.keyboard.down(mod);
       for (let i = 0; i < 3; i++) await page.keyboard.down("Enter");
@@ -304,6 +305,8 @@ test("a key that is held or pressed twice confirms nothing that the owner has no
     await expect(page.getByText(/^Working for 10 min/)).toBeVisible();
     orchard.mock.nextIn("h3");
     await expect(page.getByText(/^Working for \d+ sec/)).toBeVisible();
+    // Before that no key sends at all, whichever run it is.
+    await rested(send(page));
     await box.focus();
     if (text === "Hold the key") {
       await page.keyboard.down("Enter");

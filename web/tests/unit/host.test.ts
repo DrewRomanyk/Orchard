@@ -184,6 +184,23 @@ test("what was sent stays as it was until it is known what became of it", async 
   assert.equal(host.tappedAt("/api/act"), undefined);
 });
 
+test("whoever listens hears what is news and what follows at once from the owner", async () => {
+  const { wire, host } = await open();
+  const heard: boolean[] = [];
+  host.subscribe((isNews) => heard.push(isNews));
+  const since = () => heard.splice(0);
+  host.setDraft("note", "Ring");
+  assert.deepEqual(since(), [false], "they write");
+  const sent = host.change("/api/act", {});
+  assert.deepEqual(since(), [false], "they tap");
+  wire.posts()[0]!.answer(200, {});
+  await sent;
+  assert.equal(since().at(-1), true, "the answer");
+  host.watch(THING);
+  await settle();
+  assert.deepEqual(new Set(since()), new Set([true]), "what loads");
+});
+
 test("a refusal gives the Host's words and loads everything again", async () => {
   const { wire, host } = await open();
   host.watch(THING);
