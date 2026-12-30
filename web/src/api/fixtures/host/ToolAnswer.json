@@ -32,7 +32,6 @@
       "cannot": {
         "steer": "It takes no words while it works."
       },
-      "confirmedAt": "2026-12-21T22:20:00Z",
       "id": "codex",
       "keeps": {
         "percent": 20
@@ -42,20 +41,10 @@
         "why": "It is too slow."
       },
       "kind": "codex",
-      "lost": {
-        "generation": 2,
-        "phaseId": "p1",
-        "says": "Nobody can confirm whether that agent has ended."
-      },
       "name": "Codex",
       "pays": "Your plan",
       "plugin": "t3-code",
       "reach": "Its worktree",
-      "risk": {
-        "acceptedAt": "2026-07-28T09:12:00Z",
-        "number": 3,
-        "says": "T3 Code closes the agent's thread, but can't prove that every program it started has ended."
-      },
       "runsAs": "It runs as whoever is signed in then.",
       "signedIn": "m1",
       "starts": "ask"

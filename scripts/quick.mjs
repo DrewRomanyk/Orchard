@@ -9,13 +9,12 @@
 export const GUARDS = {
   rights: ["a-right-to-open", "accept-a-list", "answer-once", "archive-a-project", "begin-a-project", "change-checks", "connected-tool", "contract", "end-an-initiative", "lead-accepts", "one-conversation", "optional-phases", "pause-a-project",
     "recover-approval", "review-a-pull-request", "show-proof", "sign-in", "survive-handoff", "talk-in-a-thread", "told-once", "who-accepts", "worker-tools"],
-  room: ["agent_room", "checks", "claude_commands", "closed-room", "held-checks", "locks", "only_gateway", "port", "process", "programs", "project-settings", "room-on-the-disk", "run-in-a-room", "sandbox", "sandbox_linux", "second_mount", "try-a-result", "way_in"],
+  room: ["agent_room", "checks", "claude_commands", "closed-room", "held-checks", "locks", "only_gateway", "port", "process", "programs", "project-settings", "room-on-the-disk", "sandbox", "sandbox_linux", "second_mount", "try-a-result", "way_in"],
   accounts: ["adapters", "conversations", "only_gateway", "paid-by-use", "private-tools"],
-  start: ["after-a-limit", "at-a-limit", "every-claude-start-asks", "first-things-first", "interrupt-an-agent", "interrupt-and-go-on", "one-agent-per-phase", "one-tap", "pause-a-project", "same-agent", "start-a-thread", "steer-an-agent", "taken-up-again", "tries-again", "words_to_claude", "words_to_codex"],
-  data: ["as-a-service", "go-back", "killed-host", "room-on-the-disk"],
+  start: ["after-a-limit", "at-a-limit", "every-claude-start-asks", "first-things-first", "interrupt-an-agent", "interrupt-and-go-on", "left-by-a-plugin", "one-agent-per-phase", "one-tap", "pause-a-project", "same-agent", "start-a-thread", "steer-an-agent", "taken-up-again", "tries-again", "words_to_claude", "words_to_codex"],
+  data: ["as-a-service", "go-back", "killed-host", "left-by-a-plugin", "room-on-the-disk"],
   outside: ["act-on-an-artifact", "act-only-once", "act-without-asking", "ask-to-open", "git", "merged-is-live", "right-repository"],
   kinds: ["act-on-an-artifact", "bring-in-a-kind", "extensions", "kinds", "make-a-kind-yours", "merged-is-live", "overrides", "packs"],
-  plugins: ["plugin-runs", "run-in-a-room", "run-through-a-plugin", "runner_contract"],
 };
 /** Small ones that found something again and again by 2026-12-28, whatever part of the Host or the store had changed. They come before the other guards. */
 export const EVERY_TIME = ["right-repository", "sign-in"];
@@ -32,10 +31,9 @@ const HOST = names => new RegExp(`^crates/host/src/(orchard/)?(${names.join("|")
 const ROWS = [
   [/^crates\/runner\/src\/(adapter\/|claude_names|stand_in|step|toolbox)/, ["accounts", "room"]],
   [/^crates\/runner\/src\/git\//, ["outside"]],
-  [/^crates\/runner\/src\/contract\/|^contracts\/runner\//, ["plugins"]],
   [/^crates\/runner\//, ["room", "accounts"]],
-  [/^crates\/packs\//, ["kinds", "plugins"]],
-  [/^extensions\/.*\//, ["kinds", "plugins", "room"]],
+  [/^crates\/packs\//, ["kinds"]],
+  [/^extensions\/.*\//, ["kinds", "room"]],
   [/^crates\/core\/src\/room\.rs$/, ["rights", "room", "start", "outside"]],
   [/^crates\/core\//, ["rights", "start", "outside"]],
   [/^crates\/store\/src\/artifact_links\.rs$/, ["rights", "outside", "start"]],
@@ -46,13 +44,12 @@ const ROWS = [
   [HOST(["bridge", "crowd", "door", "guard", "link", "owner", "proof", "reader", "readers", "room_tools", "run_file", "schema", "secret", "server", "tools", "turns", "types"]), ["rights", "room"]],
   [HOST(["accounts", "by_use"]), ["rights", "accounts", "start"]],
   [HOST(["checks", "downloads", "previews", "programs", "trials"]), ["rights", "room"]],
-  [HOST(["held_room", "rooms"]), ["rights", "room", "accounts", "plugins"]],
   [HOST(["fits", "follow", "found", "incoming", "may_create", "merges", "newer", "review_text", "reviews", "sending", "upstream"]), ["rights", "outside"]],
   [HOST(["acting", "agents_outside", "artifacts", "kinds", "kinds_copied", "kinds_different", "named_entries", "panel", "show", "who_may"]), ["rights", "outside", "kinds"]],
   [HOST(["runs"]), ALL],
   [HOST(["asks", "beforehand", "begin", "brief", "conversations", "first", "interrupts", "lead", "limits", "threads"]), ["rights", "accounts", "start", "data"]],
   [HOST(["worker"]), ["rights", "room", "start", "data"]],
-  [HOST(["attached", "plugins", "through"]), ["rights", "room", "accounts", "plugins"]],
+  [HOST(["left_by_plugins"]), ["rights", "start", "data"]],
   [/^(crates|contracts)\//, ALL],
   [/^(kinds|packs)\//, ["kinds"]],
 ];
@@ -102,4 +99,4 @@ export function hostTestsThatSay(diff, tests) {
 }
 
 /** Files of web/tests/browser about the closed frame, rights, signing in and what a tap decides. Any change of the page reaches them. */
-export const GUARDS_OF_PAGE = ["accepts", "app", "artifacts", "connected-tools", "decisions", "journey", "pause", "plugins", "proof", "pull-request"];
+export const GUARDS_OF_PAGE = ["accepts", "accounts", "app", "artifacts", "connected-tools", "decisions", "journey", "pause", "proof", "pull-request"];

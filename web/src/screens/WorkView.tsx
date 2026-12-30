@@ -8,7 +8,7 @@ import { Glyph } from "../frame/Glyph.tsx";
 import { useLines, type Waiting } from "../frame/lines.ts";
 import { PanelLink } from "../frame/SidePanel.tsx";
 import { WORK, type Work } from "../frame/Sidebar.tsx";
-import { beforeTry, groupColor, groupOf, GROUPS, inWords, live, mergedColor, needing, phaseDot, unseenIn, type Group, type State } from "../frame/state.ts";
+import { beforeTry, groupColor, groupOf, GROUPS, inWords, live, mergedColor, needing, phaseDot, type Group, type State } from "../frame/state.ts";
 import { Agent } from "../talk/Agent.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
@@ -22,7 +22,6 @@ import { cn } from "cn";
 import { Choice } from "./Choices.tsx";
 import { DependsView } from "./Depends.tsx";
 import { COVERS, Long, News, Now, OnItsWay, saysOf } from "./InShort.tsx";
-import { AtNow } from "./OutOfSight.tsx";
 import { Bars } from "./Priority.tsx";
 
 // The one view of work. All work, a project and an initiative show it, each with its own tasks. See docs/proposals/calm-pages.md.
@@ -283,7 +282,6 @@ export function What({ one: { task, state, group, about, needs }, tasks, artifac
   }
   if (state === "on_its_way") return <OnItsWay task={task} artifacts={artifacts} />;
   if (group === "working") {
-    if (unseenIn(task, state, about).unseen.length) return <AtNow task={task} state={state} about={about} />;
     const now = about.filter(({ section }) => section === "working" || section === "waiting");
     return now.length > 1 ? <><Now item={now[0]!} /> <span className="whitespace-nowrap">and {count(now.length - 1, "more phase")}</span></> : now[0] && <Now item={now[0]} />;
   }

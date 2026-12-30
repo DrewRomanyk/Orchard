@@ -29,8 +29,8 @@ use orchard_packs as packs;
 use orchard_store::{self as store, NextAfterLimit};
 
 use super::{
-    Reply, asks, attached::quoted, brief, checks::Now, limits, merges::StartsWithout, newer,
-    optional, rollouts, runs::OutOfSight, upstream::Asked,
+    Reply, asks, brief, checks::Now, left_by_plugins::of_plugin, limits, merges::StartsWithout,
+    newer, optional, quoted, rollouts, upstream::Asked,
 };
 use crate::{
     desk::{HandedThread, TalkLine},
@@ -63,10 +63,8 @@ pub struct Around {
     pub last_signs: BTreeMap<(String, i64), i64>,
     /// What the runs of now hear of the owner.
     pub hears: BTreeMap<(String, i64), Hears>,
-    /// The name that each attached plugin gives its product, by ID.
+    /// See [`super::left_by_plugins::products`].
     pub products: BTreeMap<String, String>,
-    /// The runs of now whose agents Orchard cannot see.
-    pub unseen: BTreeMap<(String, i64), OutOfSight>,
     /// Why a worker waits for room on the disk, by its phase.
     pub no_room: BTreeMap<String, String>,
     /// The same for the checks of the project.
@@ -226,7 +224,6 @@ pub fn summary(task: &store::TaskLine) -> TaskSummary {
         id: phase.id.clone(),
         name: phase.name.clone(),
         status: status(phase.status),
-        unseen: None,
         no_room: None,
     });
     TaskSummary {
@@ -277,31 +274,13 @@ fn waits_for_room<'a>(
         .filter(|_| is_open && check.counts && !runs)
 }
 
-/// Names what Orchard cannot see now, and what waits for room. A phase whose worker handed its result
-/// in misses nothing.
-pub fn with_sight(
-    mut task: TaskSummary,
-    unseen: &BTreeMap<(String, i64), OutOfSight>,
-    no_room: &BTreeMap<String, String>,
-) -> TaskSummary {
+/// Names what waits for room. A phase whose worker handed its result in needs none.
+pub fn with_room(mut task: TaskSummary, no_room: &BTreeMap<String, String>) -> TaskSummary {
     let working = task.phases.iter_mut();
     for phase in working.filter(|phase| phase.status == PhaseStatus::Working) {
-        phase.unseen = out_of_sight(&phase.id, unseen).map(|one| Unseen {
-            since: moment(one.since),
-            why: one.why.clone(),
-        });
         phase.no_room = no_room.get(&phase.id).cloned();
     }
     task
-}
-
-/// A phase has one run at a time.
-fn out_of_sight<'a>(
-    phase: &str,
-    unseen: &'a BTreeMap<(String, i64), OutOfSight>,
-) -> Option<&'a OutOfSight> {
-    let mut all = unseen.iter();
-    all.find(|((id, _), _)| id == phase).map(|(_, one)| one)
 }
 
 fn task_plan(task: &store::TaskSummary) -> TaskPlan {
@@ -622,7 +601,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
     });
     let snapshot = brief::snapshot(view);
     Task {
-        summary: with_sight(summary(&design.line()), &around.unseen, &around.no_room),
+        summary: with_room(summary(&design.line()), &around.no_room),
         outcome: view.outcome.clone(),
         design: Design {
             // A task has one design, so they share an ID.
@@ -1267,20 +1246,20 @@ fn steered(one: &store::Steered, products: &BTreeMap<String, String>) -> Steered
         word: match one.wrote {
             store::Wrote::Yes => SteeredWord::Yes,
             store::Wrote::Unknown => SteeredWord::Unknown,
-            store::Wrote::NotYet => SteeredWord::NotYet,
         },
         products: named(&one.plugins, products),
         plugins: one.plugins.clone(),
     }
 }
 
-/// The names of these plugins' products, each once. One that is not attached has only its ID.
+/// The names of these plugins' products, each once.
 pub fn named(plugins: &[String], products: &BTreeMap<String, String>) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for plugin in plugins {
-        let name = products.get(plugin).unwrap_or(plugin);
-        if !names.contains(name) {
-            names.push(name.clone());
+        let known = products.get(plugin).cloned();
+        let name = known.unwrap_or_else(|| of_plugin(plugin));
+        if !names.contains(&name) {
+            names.push(name);
         }
     }
     names
@@ -2117,7 +2096,7 @@ pub fn other_name(branch: &str, result: &str) -> String {
 }
 
 /// Everything that waits for the owner or goes on without them, in no order yet. Nothing about a
-/// task that was dropped.
+/// task that was dropped, but for a flag that nobody watches.
 pub fn inbox(
     known: &store::InboxView,
     around: &Around,
@@ -2129,11 +2108,17 @@ pub fn inbox(
     let mut items: Vec<_> = (tasks.clone())
         .flat_map(|task| about(task, &known.tasks, around))
         .collect();
+    let dropped = (known.tasks.iter()).filter(|task| task.plan.dropped.is_some());
+    items.extend(dropped.flat_map(|task| {
+        let flags = around.rollouts.iter().filter(|one| one.task == task.id);
+        flags.filter_map(|one| Some(flag_asks(task, one, rollouts::asks_although_dropped(one)?)))
+    }));
     for one in &around.rollouts {
         let task = known.put_away.iter().find(|task| task.id == one.task);
         let detail = task.and_then(|task| {
             let names = (task.title.as_str(), task.project_name.as_str());
-            rollouts::asks_although_put_away(one, &around.outside, names)
+            let is_dropped = task.plan.dropped.is_some();
+            rollouts::asks_although_put_away(one, &around.outside, names, is_dropped)
         });
         items.extend(
             task.zip(detail)
@@ -2391,7 +2376,7 @@ pub struct More {
     pub leads: Vec<(Id, String)>,
     pub proposals: Vec<store::OpenList>,
     pub drafts: Vec<store::DraftView>,
-    pub plugins: usize,
+    pub left_runs: usize,
     pub threads: Vec<store::ThreadView>,
     /// The kinds of artifacts that stand still until the owner agreed again.
     pub kinds: Vec<Id>,
@@ -2446,7 +2431,7 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
         sorted: sorted(known.sorted),
         items,
         asks: asking.iter().map(|one| one.id.clone()).collect(),
-        plugins: count(more.plugins),
+        left_runs: count(more.left_runs),
         kinds: more.kinds,
         leads: more.leads.into_iter().map(|(project, _)| project).collect(),
         proposals: (more.proposals.into_iter())
@@ -2625,12 +2610,17 @@ fn flag_asks(task: &store::TaskSummary, one: &store::RolloutView, detail: String
         id: format!("{}:rollout:{}", task.id, one.id),
         section: Section::NeedsYou,
         kind: InboxKind::Rollout,
-        title: match one.flag_title == task.title {
-            true => "Its flag stands still".into(),
-            false => format!("The flag {} stands still", one.flag_title),
+        title: match (one.flag_title == task.title, one.unwatched) {
+            (true, false) => "Its flag stands still".into(),
+            (false, false) => format!("The flag {} stands still", one.flag_title),
+            (true, true) => "Nobody watches its flag".into(),
+            (false, true) => format!("Nobody watches the flag {}", one.flag_title),
         },
         detail,
-        at: moment(one.stands.as_ref().map_or(one.set_at, |(_, since)| *since)),
+        at: moment(match &one.ended {
+            Some((.., ended)) => *ended,
+            None => one.stands.as_ref().map_or(one.set_at, |(_, since)| *since),
+        }),
         ..item(task)
     }
 }
@@ -3114,19 +3104,6 @@ fn phase_item(
         }
         Status::Working => {
             let run = run?;
-            // One for as long as it lasts, however often Orchard looks meanwhile.
-            if let Some(one) = out_of_sight(&phase.id, &around.unseen).filter(|one| one.asks) {
-                return Some(InboxItem {
-                    kind: InboxKind::Unseen,
-                    detail: format!(
-                        "{} That does not end it, and what it hands in counts. Stop it if this \
-                         stays so.",
-                        one.why
-                    ),
-                    at: moment(one.since),
-                    ..base
-                });
-            }
             InboxItem {
                 section: Section::Working,
                 kind: InboxKind::Working,

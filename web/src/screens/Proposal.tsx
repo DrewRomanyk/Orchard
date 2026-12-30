@@ -534,7 +534,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
               <p key={some[0]!.line.key}>{ways.length > 1 ? <Titles of={some.map(({ line }) => line)} /> : left.length > 0 && tasks.length === 1 ? <Titles of={tasks} /> : share(mine.length, tasks.length)} {some.length === 1 ? "starts by itself" : "start by themselves"}{project.paused && " once the project goes on,"} with <AgentWords exact account={account} of={{ next: true, ...(some[0]!.agent.asks && { asks: some[0]!.agent.asks }) }} /></p>
             ))}
             {mine.some(({ takes }) => takes.asks?.model !== undefined) && <MayGo name={account.name} />}
-            <BeforeStart alone account={account} who="worker" />
+            <BeforeStart alone account={account} />
           </div>
         );
       })}
@@ -564,7 +564,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
                 ["Starts", <ul className="grid list-none gap-1">{mine.map(({ line, phases }) => <WhenItStarts key={line.key} line={line} phases={phases} account={account} />)}</ul>],
                 // A tool either names a person, whom Orchard can tell from another one, or the Host says above that it cannot.
                 ...(account.runsAs !== undefined || account.signedIn === undefined ? [] : [["Runs as", <>The person who is signed in to <Inert text={account.name} /> now. If that is somebody else later, it asks you before each start.</>] as [string, ReactNode]]),
-                ...(account.plugin === undefined ? [["Can reach", <Inert text={account.reach} />] as [string, ReactNode]] : []),
+                ["Can reach", <Inert text={account.reach} />],
                 ["Changes files", <Inert text={writers(mine)} />],
               ]} />
             );

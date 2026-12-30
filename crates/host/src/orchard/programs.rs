@@ -61,40 +61,6 @@ impl Programs {
         tools
     }
 
-    /// The brief of a run through a plugin. Its commands run in the shell of that product, which
-    /// knows nothing of what the project pins. So the worker puts it before each command itself.
-    pub(super) fn tell_outside(&self, worker: &Worker, product: &str, tools: &Toolbox) {
-        let usual = self.here.get().map(|here| (&*here.path, &*here.env));
-        let first = usual.and_then(|usual| pinned(tools, usual));
-        let missing = tools.missing.iter().map(|one| not_installed(one));
-        let commands = Commands {
-            tried_in: format!(
-                "Nothing was tried. Your commands run in {product} and not in Orchard's sandbox, \
-                 so what your skills say about the limits of that sandbox need not hold for you."
-            ),
-            run: vec![],
-            do_not_run: missing.collect(),
-            first,
-        };
-        lock(&self.told).insert(runs::key(worker), commands);
-    }
-
-    /// The brief of a run in a closed room. What the owner has beyond the system is not in there.
-    pub(super) fn tell_in_room(&self, worker: &Worker, tools: &Toolbox) {
-        let missing = tools.missing.iter().map(|one| not_installed(one));
-        let commands = Commands {
-            tried_in: "Nothing was tried. Your commands run in a closed room. It has the programs \
-                       of this computer's system and what the owner confirmed for this account, and \
-                       no others. So a program that this project pins can be missing. Say so in \
-                       your result, and do not try to install it."
-                .into(),
-            run: vec![],
-            do_not_run: missing.collect(),
-            first: None,
-        };
-        lock(&self.told).insert(runs::key(worker), commands);
-    }
-
     pub fn told(&self, worker: &Worker) -> Option<Commands> {
         lock(&self.told).get(&runs::key(worker)).cloned()
     }
@@ -209,34 +175,6 @@ fn not_installed(pinned: &str) -> String {
     format!("{pinned}: the project pins it, but it is not installed here")
 }
 
-/// What the tools of this project have before the usual path and beyond the usual variables, for a
-/// shell. Also what Orchard has itself, because whoever starts it can have given it the same
-/// programs, and the shell knows nothing of that.
-fn pinned(tools: &Toolbox, (path, env): (&str, &[(String, String)])) -> Option<String> {
-    let all: Vec<_> = env::split_paths(&tools.path).collect();
-    let usual = env::split_paths(path).filter(|folder| folder.is_absolute());
-    let own = &all[..all.len().saturating_sub(usual.count())];
-    let own = env::join_paths(own).ok()?.into_string().ok()?;
-    let mut sets: Vec<String> = (tools.env.iter().filter(|one| !env.contains(one)))
-        .map(|(name, value)| format!("{name}={}", quoted(value)))
-        .collect();
-    if !own.is_empty() {
-        sets.push(format!("PATH={}:\"$PATH\"", quoted(&own)));
-    }
-    (!sets.is_empty()).then(|| {
-        format!(
-            "Your shell can miss what Orchard sets for this project, or find other programs. Begin \
-             each command line with `export {};`",
-            sets.join(" ")
-        )
-    })
-}
-
-/// One word for a shell, whatever is in it.
-fn quoted(text: &str) -> String {
-    format!("'{}'", text.replace('\'', r"'\''"))
-}
-
 fn in_words(place: Where, tried: &[Tried], missing: &[String]) -> Commands {
     let mut commands = Commands {
         tried_in: match place {
@@ -306,37 +244,5 @@ mod tests {
         let files = programs.of("", &Places::open(folder.path()).unwrap(), folder.path());
         assert_eq!(files.files, now);
         assert!(now.contains(&other) && of_before.iter().all(|file| !now.contains(file)));
-    }
-
-    #[test]
-    fn a_shell_outside_gets_only_what_the_project_adds() {
-        let usual = (
-            "/usr/bin:/bin",
-            &[("OPENSSL_CONF".into(), "/dev/null".into())][..],
-        );
-        let mut tools = Toolbox {
-            path: "/usr/bin:/bin".into(),
-            env: usual.1.to_vec(),
-            readable: vec![],
-            files: vec![],
-            missing: vec![],
-        };
-        assert_eq!(pinned(&tools, usual), None);
-        tools.path = "/it's/pnpm 12:/rust/bin:/usr/bin:/bin".into();
-        tools.env.push(("RUSTUP_TOOLCHAIN".into(), "1.95.0".into()));
-        let first = pinned(&tools, usual).unwrap();
-        let set = first.split('`').nth(1).unwrap();
-        let said = std::process::Command::new("/bin/sh")
-            .args(["-c", &format!("{set} echo \"$RUSTUP_TOOLCHAIN $PATH\"")])
-            .env("PATH", "/usr/bin")
-            .output()
-            .unwrap();
-        let said = String::from_utf8(said.stdout).unwrap();
-        assert_eq!(said, "1.95.0 /it's/pnpm 12:/rust/bin:/usr/bin\n");
-        assert!(!first.contains("OPENSSL"));
-        // Orchard was started with one of them itself, as `mise exec` does.
-        let own = "/it's/pnpm 12:/usr/bin:/bin";
-        tools.path = format!("/it's/pnpm 12:/rust/bin:{own}");
-        assert_eq!(pinned(&tools, (own, usual.1)), Some(first));
     }
 }

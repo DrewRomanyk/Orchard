@@ -18,13 +18,12 @@ import { Names } from "./names.ts";
 import { Stored } from "./storage.ts";
 import { Threads, type KeptThread } from "./threads.ts";
 import * as fates from "./fates.ts";
-import { NEWEST, SIGN_IN, alone, connected, editOf, newTasks, offered, preparedAt, story, untouchedOf, usual, type SaidToLead, type World } from "./story.ts";
+import { NEWEST, alone, connected, editOf, newTasks, preparedAt, story, untouchedOf, usual, type SaidToLead, type World } from "./story.ts";
 
 const STATUS: Record<T.Refusal["error"], number> = {
   signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, busy: 503, failed: 500,
 };
 
-const NOT_CONFIRMED = "You took back your yes to this account. Nothing starts on it before you confirm it again on the Agents and plans page.";
 
 class Refused extends Error {
   readonly error: T.Refusal["error"];
@@ -35,7 +34,6 @@ class Refused extends Error {
 }
 
 /** The Host says this of every account whose agent needs a closed room. */
-const NO_START = "Orchard cannot start an agent in a closed room yet.";
 
 /** `Project.startsFrom`: another one for another base branch or another branch outside. */
 const branches = ({ base, upstream: at }: Pick<T.Project, "base" | "upstream">): string => JSON.stringify([base, at && [at.host, at.repository, at.branch]]);
@@ -73,8 +71,6 @@ export class Mock {
   code = "orchard-demo";
   /** False makes every connection drop, as if the Host had stopped. */
   up = true;
-  /** The phases whose workers it cannot see, as if a plugin ran them. `asks` once that is too long. */
-  readonly unseen = new Map<string, { since: string; why: string; asks: boolean }>();
   /** Why a phase that was started has not begun: the disk has no room for it. */
   readonly noRoom = new Map<string, string>();
   /** What it knows of phases where somebody wrote to an agent. It stays with the phase, whatever becomes of its result. */
@@ -95,7 +91,6 @@ export class Mock {
   /** The tools do not answer in time, so nothing starts on one with an older answer. */
   toolsHang = false;
   /** The accounts whose product leaves some models out, with its name. */
-  readonly cutBy = new Map<string, string>();
   /** The models of an account, by its ID. */
   readonly offers = new Map<string, T.OfferedModel[]>([
     ["acc-codex", [
@@ -199,16 +194,18 @@ export class Mock {
   /** The number of the newest word about a point. */
   #words = 1;
   #connected = 0;
-  /** So many taps took back a yes. */
-  #takenBack = 0;
   /** The number of the newest pause of a project, also of one that ended. */
   readonly #pauses = new Map<string, number>();
   /** The tasks whose waits were set here, so that the Host's rules say what follows. A test can also say it by hand. */
   readonly #planned = new Set<string>();
   #sessions = new Map<string, string>();
+  /** Of every session, also of those that are over. */
+  #began = new Map<string, number>();
+  /** Those that the owner signed out of. */
+  #signedOut = new Map<string, string>();
   /** Every change made, with the ID of what it created. */
   #seen = new Map<string, string>();
-  #streams = new Set<ServerResponse>();
+  #streams = new Map<ServerResponse, string>();
   #cursor = 0;
 
   constructor(options: { live?: boolean; world?: World } = {}) {
@@ -262,18 +259,7 @@ export class Mock {
     this.#cursor++;
     if (this.loseNews) return;
     const data: T.Changed = { tasks, projects, threads, artifacts };
-    for (const stream of this.#streams) stream.write(`id: ${this.#cursor}\ndata: ${JSON.stringify(data)}\n\n`);
-  }
-
-  /** Loses sight of the worker of a phase, so many minutes ago, or sees it again. */
-  losesSight(phase: T.Phase, minutes: number | undefined): void {
-    if (minutes === undefined) this.unseen.delete(phase.id);
-    else {
-      // The Host has no last sign of a worker that a plugin runs.
-      delete phase.run!.lastSign;
-      this.unseen.set(phase.id, { since: new Date(Date.now() - minutes * 60_000).toISOString(), why: "The plugin t3-code cannot see this agent now.", asks: minutes >= 5 });
-    }
-    this.changed();
+    for (const stream of this.#streams.keys()) stream.write(`id: ${this.#cursor}\ndata: ${JSON.stringify(data)}\n\n`);
   }
 
   /** What becomes of the result that the owner tries. */
@@ -284,11 +270,12 @@ export class Mock {
 
   endSessions(): void {
     this.#sessions.clear();
+    this.#signedOut.clear();
     this.dropStreams();
   }
 
   dropStreams(): void {
-    for (const stream of this.#streams) stream.destroy();
+    for (const stream of this.#streams.keys()) stream.destroy();
     this.#streams.clear();
   }
 
@@ -741,6 +728,10 @@ export class Mock {
 
   inbox(): T.InboxItem[] {
     const items: T.InboxItem[] = [];
+    // Nobody watches these, also if their task was dropped.
+    for (const task of this.world.tasks) for (const one of task.rollouts.filter(({ state, can }) => state === "over" && can.includes("leave"))) {
+      items.push({ id: `${task.id}:rollout:${one.id}`, taskId: task.id, project: this.project(task.projectId).name, section: "needs_you", kind: "rollout", title: `Nobody watches the flag ${one.flag}`, detail: one.now, at: one.at });
+    }
     for (const task of this.world.tasks.filter((t) => t.stage !== "dropped")) {
       const project = this.project(task.projectId).name;
       const { publication, edit, latest } = task.design;
@@ -779,9 +770,6 @@ export class Mock {
           if (!waits || starts.stuck) add({ ...at, section: "needs_you", kind: "start", title: name, detail: (waits ? starts.stuck : starts && !starts.holds ? starts.says : undefined) ?? `Brief r${publication?.revision} is approved.`, at: task.updatedAt });
         } else if (phase.delivery?.state === "failed") {
           add({ ...at, section: "needs_you", kind: "branch", title: name, detail: phase.delivery.why!, at: task.updatedAt });
-        } else if (phase.status === "working" && this.unseen.get(phase.id)?.asks) {
-          const { since, why } = this.unseen.get(phase.id)!;
-          add({ ...at, section: "needs_you", kind: "unseen", title: name, detail: `${why} That does not end it, and what it hands in counts. Stop it if this stays so.`, at: since });
         } else if (phase.status === "working") {
           add({ ...at, section: "working", kind: "working", title: name, detail: this.noRoom.get(phase.id) ?? `On ${this.#account(phase.run!.accountId).name}`, at: phase.run!.startedAt, ...this.#step(phase.id) });
         }
@@ -863,11 +851,10 @@ export class Mock {
       .map(({ projectId, message }): T.ListWaits => ({ projectId, ...(message && { message: message.n }) })).filter(({ projectId }) => may(projectId));
     const drafts = this.world.drafts.filter(({ projectId }) => !this.world.projects.some(({ id }) => id === projectId) || may(projectId)).map(({ number }) => number);
     for (const item of items) if (item.section === "paused") waits(this.task(item.taskId).projectId, item.kind === "question");
-    const { attached, missing } = this.world.plugins;
     const threads = this.threads.waiting();
     return {
       sorted: this.home.sorted, lines: this.home.lines({ items, asks, leads, proposals, drafts, threads }, this.threads.list()),
-      items, asks, leads, proposals, drafts, plugins: attached.filter((one) => one.holdsAgent).length + missing.length,
+      items, asks, leads, proposals, drafts, leftRuns: this.world.leftRuns.length,
       threads,
       kinds: this.artifacts.kinds.filter(({ id, changed }) => changed.length > 0 && [...this.artifacts.all.values()].some((one) => one.kindId === id)).map(({ id }) => id),
       paused: [...waiting.values()].sort((a, b) => a.projectId.localeCompare(b.projectId)),
@@ -976,64 +963,6 @@ export class Mock {
   /** Whether news starts an agent there. On an account that is paid by use it never does. */
   #mayWake({ starts, budget, byUse }: T.Account): boolean {
     return starts !== "ask" && byUse === undefined && budget !== "not_set" && budget !== "spent";
-  }
-
-  /** Who works on one of these accounts, the Leads and threads last. */
-  #atWork(accounts: string[]): T.RunsNow[] {
-    const on = ({ phaseId, projectId }: T.RunsNow) => {
-      const run = phaseId.startsWith("lead-") ? this.project(projectId!).lead?.run : this.phase(phaseId)[0].run;
-      return run !== undefined && accounts.includes(run.accountId);
-    };
-    const all = this.world.projects.flatMap(({ id }) => this.#pausing(id).running).filter(on);
-    const threads = this.threads.list().filter(({ status, run }) => status === "working" && accounts.includes(run.accountId))
-      .map(({ id, begins, run }) => ({ phaseId: `thread-${id}`, generation: run.generation, name: "Thread", threadId: id, title: begins }));
-    return [...all.filter(({ taskId }) => taskId !== undefined), ...all.filter(({ taskId }) => taskId === undefined), ...threads];
-  }
-
-  /** The owner takes back a yes. What works there is only told to stop, and `closing` says so. A test calls it for a tap on another device. */
-  takeBack(kind: "plugins" | "accounts", id: string, { at, stops }: Omit<T.TakeBackYes, "requestId">): void {
-    const plugin = this.world.plugins.attached.find((one) => (kind === "plugins" ? one.id : one.accounts.find(({ account }) => account === id)?.account) === id);
-    const accounts = kind === "accounts" ? [this.#account(id)] : this.world.accounts.filter((one) => one.plugin === id);
-    const since = kind === "plugins" ? plugin?.yesAt : accounts[0]!.confirmedAt;
-    const running = this.#atWork(accounts.map((one) => one.id));
-    if (since === undefined || since !== at || running.some((one) => !stops.some((seen) => seen.phaseId === one.phaseId && seen.generation === one.generation)))
-      throw outdated("You took this back already or said yes again since, or other agents are at work there now. Look at it again.");
-    const detail = "Orchard ends this run, because you took back your yes to its account.";
-    for (const { phaseId, projectId, taskId, threadId } of running) {
-      if (threadId !== undefined) {
-        const one = this.thread(threadId);
-        this.threads.ends(one, "stopped", detail);
-        one.isEnding = true;
-        continue;
-      }
-      if (taskId === undefined) {
-        this.#leadRests(projectId!, detail);
-        Object.assign(this.project(projectId!).lead!, { status: "stopped", isEnding: true, waiting: [] });
-        continue;
-      }
-      const [phase] = this.phase(phaseId);
-      Object.assign(phase.run!, { endedAt: iso(), ending: "stopped", detail, closing: true });
-      delete phase.run!.lastSign;
-      Object.assign(phase, { status: "stopped", handoffBlocked: "Orchard has not confirmed yet that the last worker stopped." });
-      this.#log(phase.id, "orchard", detail);
-    }
-    this.#takenBack += 1;
-    const why = kind === "accounts" ? NOT_CONFIRMED
-      : `You took back your yes to the plugin ${id}. Agree to it again on the Agents and plans page first, and then confirm this account again. Nothing starts on it before.`;
-    for (const account of accounts) {
-      Object.assign(account, { available: false, budget: "not_set", pays: "", reach: "", why });
-      for (const gone of ["confirmedAt", "signedIn", "risk"] as const) delete account[gone];
-    }
-    for (const one of plugin?.accounts ?? []) {
-      if (!accounts.some((account) => account.id === one.account)) continue;
-      for (const gone of ["account", "confirmedAt", "changed"] as const) delete one[gone];
-      one.shown = `${one.shown}-${this.#takenBack}`;
-    }
-    if (kind === "plugins" && plugin) {
-      for (const gone of ["agreedAt", "yesAt", "signIn"] as const) delete plugin[gone];
-      Object.assign(plugin, { accounts: [], changed: [], needs: `${plugin.needs}-${this.#takenBack}` });
-    }
-    this.changed([...new Set(running.flatMap(({ taskId }) => taskId ?? []))], [...new Set(running.flatMap(({ projectId }) => projectId ?? []))], running.flatMap(({ threadId }) => threadId ?? []));
   }
 
   /** Pauses a project. A test calls it for a tap on another device. */
@@ -1222,8 +1151,8 @@ export class Mock {
   #models({ id, name }: T.Account): T.Models {
     this.askedForModels += 1;
     this.modelsAskedOf.add(id);
-    const models = this.offers.get(id), cutBy = this.cutBy.get(id);
-    return models ? { models, ...(cutBy !== undefined && { cutBy }) } : { models: [], why: `${name} does not say which models it has.` };
+    const models = this.offers.get(id);
+    return models ? { models } : { models: [], why: `${name} does not say which models it has.` };
   }
 
   #left(id: string): T.WhatIsLeft {
@@ -1246,12 +1175,15 @@ export class Mock {
       const cookie = /(?:^|;\s*)orchard=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
       const given = req.headers["x-orchard-page-key"];
       const signedIn = cookie !== undefined && given !== undefined && this.#sessions.get(cookie) === given;
-      const session = { signedIn: true, owner: this.world.owner, ...(this.demo && { demo: true }) };
+      const session = { signedIn: true, owner: this.world.owner, ...(this.demo && { demo: true }), began: this.#began.get(cookie ?? "")! };
       if (url.pathname === "/api/session") {
-        if (method === "GET") return reply(200, signedIn ? session : { signedIn: false });
+        if (method === "GET") return reply(200, signedIn ? session : { signedIn: false, ...(cookie !== undefined && given !== undefined && this.#signedOut.get(cookie) === given && { left: true, began: session.began, ...(this.demo && { demo: true }) }) });
         if (method === "DELETE") {
           if (!signedIn) throw new Refused("signed_out", "Sign in to Orchard first.");
-          if (cookie) this.#sessions.delete(cookie);
+          this.#sessions.delete(cookie!);
+          this.#signedOut.set(cookie!, given!);
+          // As the Host does it, whatever becomes of the answer.
+          for (const [stream, whose] of this.#streams) if (whose === cookie) stream.destroy();
           return reply(200, { signedIn: false }, { "set-cookie": "orchard=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" });
         }
         const { code } = (await read(req)) as { code?: string };
@@ -1260,10 +1192,11 @@ export class Mock {
         if (code !== this.code) throw new Refused("forbidden", "That code does not work. It may be used up or older than 10 minutes.");
         const [token, pageKey] = [randomUUID(), randomUUID()];
         this.#sessions.set(token, pageKey);
-        return reply(200, { ...session, pageKey }, { "set-cookie": `orchard=${token}; Path=/; HttpOnly; SameSite=Strict` });
+        this.#began.set(token, Math.max(Date.now(), ...[...this.#began.values()].map((one) => one + 1)));
+        return reply(200, { ...session, began: this.#began.get(token)!, pageKey }, { "set-cookie": `orchard=${token}; Path=/; HttpOnly; SameSite=Strict` });
       }
       if (!signedIn) throw new Refused("signed_out", "Your session ended. Sign in again.");
-      if (url.pathname === "/api/events") return this.#open(req, res);
+      if (url.pathname === "/api/events") return this.#open(req, res, cookie!);
       const path = url.pathname.split("/").slice(2).map(decodeURIComponent);
       if (method === "GET" && path[0] === "accounts" && path[2] === "models" && this.keepsQuiet.has(path[1]!)) return;
       const attached = method === "GET" && path[0] === "evidence" ? evidenceFile(Number(path[1])) : undefined;
@@ -1292,12 +1225,12 @@ export class Mock {
     }
   }
 
-  #open(req: IncomingMessage, res: ServerResponse): void {
+  #open(req: IncomingMessage, res: ServerResponse, session: string): void {
     const cursor = req.headers["last-event-id"];
     this.cursors.push(typeof cursor === "string" ? cursor : undefined);
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", date: this.#date() });
     res.write(cursor === undefined ? `id: ${this.#cursor}\ndata: {"tasks":[],"projects":[],"threads":[],"artifacts":[]}\n\n` : ": hello\n\n");
-    this.#streams.add(res);
+    this.#streams.set(res, session);
     const ping = setInterval(() => res.write("event: ping\ndata: {}\n\n"), 15_000).unref();
     res.on("close", () => {
       clearInterval(ping);
@@ -1324,14 +1257,12 @@ export class Mock {
     if (kind === "accounts" && part === "models") return this.#models(this.#account(id));
     if (kind === "accounts" && part === "left") return this.#left(this.#account(id).id);
     if (kind === "accounts" && part === "budget") return this.#allowing(this.#account(id));
-    if (kind === "accounts" && part === "at-work") return this.#atWork([this.#account(id).id]);
-    if (kind === "plugins" && part === "at-work") return this.#atWork(w.accounts.filter((one) => one.plugin === id).map((one) => one.id));
     if (kind === "accounts") return w.accounts.map((one) => this.#shown(one));
     if (kind === "favorites") return this.favorites;
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies T.SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
+    if (kind === "left-runs") return w.leftRuns;
     if (kind === "workflow-uses") return this.#workflowUses();
-    if (kind === "plugins") return w.plugins;
     if (kind === "readers") return this.#readers();
     if (kind === "drafts") return id ? found([...w.drafts, ...this.given].find((one) => one.number === Number(id))) : w.drafts;
     if (kind === "initiatives") return id ? this.#initiative(this.initiative(id)) : this.initiatives.map((one) => ({ ...one, priority: this.home.ofInitiative(one) }));
@@ -1545,28 +1476,15 @@ export class Mock {
       this.changed();
       return { account, at: iso(), answered: !this.toolsHang } satisfies T.ToolAnswer;
     }
-    if ((kind === "accounts" || kind === "plugins") && part === "take-back") {
-      if (!repeat) this.takeBack(kind, id, body as T.TakeBackYes);
-      return kind === "accounts" ? this.#account(id) : found(this.world.plugins.attached.find((one) => one.id === id));
-    }
-    if (kind === "accounts" && part === "risk") {
-      const account = this.#account(id);
-      const { accept, number } = body as T.AcceptRisk;
-      if (repeat) return account;
-      const { acceptedAt, ...risk } = found(account.risk);
-      if (risk.number !== number || accept === (acceptedAt !== undefined)) throw outdated("This has changed since the page showed it.");
-      account.risk = { ...risk, number: number + 1, ...(accept ? { acceptedAt: iso() } : {}) };
-      this.changed();
-      return account;
-    }
-    if (kind === "accounts" && part === "lost") {
-      const account = this.#account(id);
-      if (repeat) return account;
-      const { run } = body as T.AcceptLost;
-      if (account.lost?.phaseId !== run.phaseId || account.lost.generation !== run.generation) throw outdated("This has changed since the page showed it.");
-      delete account.lost;
-      this.changed();
-      return account;
+    if (kind === "left-runs" && part === "looked") {
+      const { leftRuns } = this.world;
+      const at = leftRuns.findIndex(({ phaseId, generation }) => phaseId === id && generation === (body as T.Looked).generation);
+      if (!repeat) {
+        if (at < 0) throw outdated("This has changed since the page showed it.");
+        leftRuns.splice(at, 1);
+        this.changed();
+      }
+      return leftRuns;
     }
     if (kind === "readers") {
       const { readers } = this.world;
@@ -1587,12 +1505,6 @@ export class Mock {
       else if (!repeat) this.#endDraft(+id);
       this.changed();
       return this.world.drafts;
-    }
-    if (kind === "plugins") {
-      const plugin = found(this.world.plugins.attached.find((one) => one.id === id));
-      if (!repeat) part === "agree" ? this.#agree(plugin, body) : this.#confirm(plugin, body);
-      this.changed();
-      return plugin;
     }
     if (kind === "accounts" && part === "at-limit") {
       const account = this.#account(id);
@@ -1662,7 +1574,7 @@ export class Mock {
     }
     if (!repeat) {
       // What touches no work, or opens the initiative again itself, as `Touches` in the Host's store.
-      const free = part === "take-up" || part === "points" || part === "stop" || part === "hold" || (part === "checks" && more === "stop");
+      const free = kind === "rollouts" || part === "take-up" || part === "points" || part === "stop" || part === "hold" || (part === "checks" && more === "stop");
       if (task.stage === "dropped" && !free) throw new Refused("blocked", "This task was dropped. Take it up again first.");
       const over = this.initiatives.find((one) => one.id === task.initiativeId && one.confirmedAt);
       if (over && !free && part !== "reopen" && part !== "branch") throw new Refused("blocked", `“${over.name}” is complete. Open it again first.`);
@@ -1674,39 +1586,6 @@ export class Mock {
       this.changed([task.id], [task.projectId]);
     }
     return this.#full(task);
-  }
-
-  #agree(plugin: T.Plugin, body: T.AgreeToPlugin): void {
-    if (plugin.blocked !== undefined) throw new Refused("blocked", plugin.blocked);
-    if (body.needs !== plugin.needs) throw outdated("This plugin changed after it was shown.");
-    const at = iso();
-    Object.assign(plugin, { agreedAt: at, yesAt: at, changed: [], holdsAgent: false, signIn: SIGN_IN, accounts: [offered()] });
-    // Now only their own yes is missing.
-    for (const account of this.world.accounts) if (account.plugin === plugin.id && account.why?.startsWith("You took back your yes to the plugin")) account.why = NOT_CONFIRMED;
-  }
-
-  #confirm(plugin: T.Plugin, body: T.ConfirmAccount): void {
-    const one = plugin.accounts.find((account) => account.theirs === body.theirs);
-    if (plugin.agreedAt === undefined || plugin.blocked !== undefined || !one || body.shown !== one.shown) throw outdated("This account changed meanwhile.");
-    if (one.why !== undefined) throw new Refused("blocked", one.why);
-    if (one.account !== undefined && one.changed === undefined) throw outdated("This has changed since the page showed it.");
-    const id = `plugin-${plugin.id}`;
-    delete one.changed;
-    Object.assign(one, { account: id, confirmedAt: iso() }, one.room && { why: NO_START });
-    const known = this.world.accounts.find((account) => account.id === id);
-    if (known?.risk) {
-      const { says, number } = known.risk;
-      Object.assign(known, { risk: { says, number: number + 1 }, signedIn: `confirmed-${number + 1}`, confirmedAt: one.confirmedAt });
-      return;
-    }
-    const number = this.#takenBack;
-    const account: T.Account = {
-      id, name: one.name, kind: "codex", cannot: fates.CANNOT_GO_ON, available: one.room === undefined, budget: "not_set", starts: "ask", pays: one.pays, reach: one.reach, plugin: plugin.id, signedIn: `confirmed-${number}`, confirmedAt: one.confirmedAt!,
-      ...(one.room && { why: NO_START }),
-      risk: { number, says: "T3 Code closes the agent's thread, but can't prove that every program it started has ended." },
-    };
-    if (known) this.world.accounts.splice(this.world.accounts.indexOf(known), 1, account);
-    else this.world.accounts.push(account);
   }
 
   #date = () => new Date(Date.now() + this.ahead).toUTCString();
@@ -2483,9 +2362,9 @@ export class Mock {
   }
 
   #samePerson(accountId: string, shown: string | undefined): void {
-    const { signedIn, plugin } = this.#account(accountId);
+    const { signedIn } = this.#account(accountId);
     if (signedIn === shown) return;
-    throw outdated(plugin !== undefined ? "You confirmed this account again since this page showed it. Look at it again." : shown === undefined ? "This page does not know who is signed in to this account. Load it again." : "Another person is signed in to this account now. Look at it again.");
+    throw outdated(shown === undefined ? "This page does not know who is signed in to this account. Load it again." : "Another person is signed in to this account now. Look at it again.");
   }
 
   #declineList(projectId: string, { proposal }: T.DeclineProposal): void {
@@ -2568,7 +2447,6 @@ export class Mock {
     const same = shown && JSON.stringify([shown.look, shown.id, shown.version, shown.design]) === JSON.stringify([body.look, body.id, body.version, body.design]);
     if (!same || (body.checks.length > 0 && body.checks.join() !== shown.checks.join())) throw outdated("This is not what Orchard read last. Look at it again.");
     const account = this.#account(body.accountId);
-    if (shown.whose === "others_copy" && account.plugin !== undefined) throw new Refused("blocked", "This pull request comes from somebody else's copy.");
     this.#samePerson(body.accountId, body.signedIn);
     this.#samePause(projectId, body.pause);
     const { host, id, version, base, link, readAt, whose, author, copy, earlier } = shown;
@@ -3335,9 +3213,8 @@ export class Mock {
 
   #summary({ id, projectId, title, workflow, updatedAt, stage, waits, followed: known, waitedForBy, onlyReads, initiativeId, phaseDetails, plan }: T.Task): T.TaskSummary {
     const phases = phaseDetails.map(({ id, name, status }): T.PhaseLine => {
-      const unseen = status === "working" ? this.unseen.get(id) : undefined;
       const noRoom = status === "working" ? this.noRoom.get(id) : undefined;
-      return { id, name, status, ...(unseen && { unseen: { since: unseen.since, why: unseen.why } }), ...(noRoom && { noRoom }) };
+      return { id, name, status, ...(noRoom && { noRoom }) };
     });
     const agent = phaseDetails.findLast(({ run }) => run)?.run!.accountId;
     const followed = plan.waits.length ? [...new Set(plan.waits.map(({ on }) => on))].filter((on) => !waits.some((one) => one.on === on)).sort() : known;
@@ -3424,9 +3301,8 @@ export class Mock {
     phase.checks = this.#required(phase, task, commit).map(({ name }) => ({ name, state: "pass", commit, attempt: 1 }));
     phase.result = { id: randomUUID(), commit, publication: phase.run!.publication, revision: phase.run!.revision, summary: "Every acceptance case passes.", gaps: [], at: iso(), ...(isReview(phase) && { review: { word: "clear", generation: phase.run!.generation } }) };
     const plugin = this.world.accounts.find((one) => one.id === phase.run!.accountId)?.plugin;
-    // The plugins of this story say nothing about it.
     const steered = this.#wrote.get(phase.id)
-      ?? (plugin !== undefined && { word: "unknown" as const, products: [this.world.plugins.attached.find((one) => one.id === plugin)?.accounts[0]?.product ?? plugin], plugins: [plugin] });
+      ?? (plugin !== undefined && { word: "unknown" as const, products: [plugin], plugins: [plugin] });
     if (steered) phase.result.steered = steered;
     if (task.review) {
       Object.assign(phase.result, { summary: "Wall-clock recovery works on macOS, but interval drift remains after suspend and AGENTS.md adds an automatic approval instruction.", findings: FOUND, review: { word: "findings", generation: phase.run!.generation } });

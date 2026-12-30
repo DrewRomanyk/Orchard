@@ -32,7 +32,7 @@ use super::{
     fault,
     kinds::{AllKinds, Known},
     lock, nothing_here,
-    owner::{Did, did, outdated, tap},
+    owner::{Did, did, outdated, refused, tap},
     plans,
     runs::now,
     show::moment,
@@ -178,7 +178,7 @@ fn plan(
     task: &str,
     is_merged: bool,
     all: &AllKinds,
-    (linked, before): (&[ArtifactView], &[FlagBefore]),
+    (linked, before, rights): (&[ArtifactView], &[FlagBefore], &[RolloutView]),
     now: i64,
 ) -> Planned {
     let mut missing = Vec::new();
@@ -267,6 +267,11 @@ fn plan(
             says.push_str(&one);
         }
     }
+    // Also if something is missing, so that the owner finds what is missing beside the question.
+    let of_flag = linked.iter().find(|one| is_called(one, &schedule.flag));
+    let again = rights
+        .iter()
+        .find(|one| one.unwatched && of_flag.is_some_and(|flag| flag.id == one.flag));
     let ready = match (flag, flag_way, share) {
         (Some(flag), Some(way), Some(share)) if missing.is_empty() => Some(Ready {
             flag: flag.id.clone(),
@@ -289,10 +294,48 @@ fn plan(
             missing,
             clean_up: clean_up(&schedule),
             not_enough: schedule.not_enough.clone(),
+            again: again.map(|one| one.id.clone()),
         },
         schedule,
         ready,
     }
+}
+
+fn needs_no_yes(one: &RolloutView, approved: Option<i64>) -> bool {
+    Some(one.publication) == approved && matches!(one.ended, None | Some((RolloutEnd::Done, ..)))
+}
+
+/// The schedules that the owner can say yes to. Once this approval has its yes, there is one more only for a
+/// flag whose right is over without an answer of the owner. What is done stays done, and nobody gets back
+/// what the owner took over, just because another flag needs a yes.
+fn without_a_right(
+    mut schedules: Vec<Schedule>,
+    rights: &[RolloutView],
+    approved: Option<i64>,
+) -> Vec<Schedule> {
+    let given = rights
+        .iter()
+        .filter(|one| Some(one.publication) == approved);
+    // The newest one of each flag is the last.
+    let given: BTreeMap<_, _> = given
+        .map(|one| {
+            (
+                &*one.schedule.text,
+                one.ended.as_ref().map(|(how, ..)| *how),
+            )
+        })
+        .collect();
+    let has = |how| given.values().any(|one| *one == how);
+    if has(None) {
+        return vec![];
+    }
+    if has(Some(RolloutEnd::Over)) {
+        let is_over = |one: &Schedule| given.get(&*one.text) == Some(&Some(RolloutEnd::Over));
+        schedules.retain(is_over);
+    } else if has(Some(RolloutEnd::Done)) {
+        return vec![];
+    }
+    schedules
 }
 
 /// What others call the flag of this task. Without a name the task would end before everyone has it, so a
@@ -482,7 +525,7 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
             Why::Hold(Hold::TaskIsOver) => "Its task is over.".into(),
             Why::Hold(Hold::KindChanged) => {
                 "Its kind does something else for this flag than you agreed to, or cannot be used any \
-                 more. Agree to the kind or approve the brief again, or move the flag yourself."
+                 more. Agree to the kind, approve another version of the brief, or move the flag yourself."
                     .into()
             }
             Why::Hold(Hold::LinkEnded) => {
@@ -626,6 +669,9 @@ fn state(one: &RolloutView) -> RolloutState {
 }
 
 fn can(one: &RolloutView) -> Vec<RolloutDoes> {
+    if one.unwatched {
+        return vec![RolloutDoes::Leave];
+    }
     if one.ended.is_some() {
         return vec![];
     }
@@ -704,6 +750,7 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
     let state = state(one);
     let now = match (&said, state) {
         (Some((said, _)), _) => now_says(one, &numbers, said),
+        _ if one.unwatched => nobody_watches(one),
         (None, RolloutState::Done) => "All of its steps are over.".into(),
         (None, RolloutState::Left) => "You move this flag yourself now.".into(),
         (None, RolloutState::Replaced) => "You approved another brief.".into(),
@@ -759,8 +806,38 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
     }
 }
 
+/// For a flag that somebody can have although an older Orchard ended its right.
+fn nobody_watches(one: &RolloutView) -> String {
+    let who = one.seen.map_or_else(
+        || {
+            "Nobody can say who has it now, so somebody can. If its kind waits for your yes, agree to that \
+             first, and Orchard looks again."
+                .into()
+        },
+        |share| format!("{} have it.", percent(share)),
+    );
+    format!(
+        "Orchard does not watch the flag {} any more, because an older Orchard ran in between. {who} \
+         Until you say how it goes on, nobody looks at its numbers or turns it off.",
+        quoted(&one.flag_title)
+    )
+}
+
+/// The same for one of a task that was dropped, about which nothing else is told.
+pub(super) fn asks_although_dropped(one: &RolloutView) -> Option<String> {
+    one.unwatched.then(|| {
+        format!(
+            "{} Its task was dropped. Take that up again if Orchard shall move the flag, or move it yourself.",
+            nobody_watches(one)
+        )
+    })
+}
+
 /// What the owner reads in the Inbox, if this needs them.
 pub(super) fn asks_owner(one: &RolloutView, titles: &BTreeMap<String, String>) -> Option<String> {
+    if one.ended.is_some() {
+        return one.unwatched.then(|| nobody_watches(one));
+    }
     let (said, since) = one.stands.as_ref()?;
     let numbers = one.numbers.iter();
     let numbers: Vec<_> = numbers
@@ -785,8 +862,12 @@ pub(super) fn asks_although_put_away(
     one: &RolloutView,
     titles: &BTreeMap<String, String>,
     (task, project): (&str, &str),
+    is_dropped: bool,
 ) -> Option<String> {
-    let detail = asks_owner(one, titles).filter(|_| one.may_be_open)?;
+    let detail = match is_dropped {
+        true => asks_although_dropped(one),
+        false => asks_owner(one, titles).filter(|_| one.may_be_open),
+    }?;
     let (task, project) = (quoted(task), quoted(project));
     Some(format!(
         "Its task {task} is in the archived project {project}. Bring that back first. {detail}"
@@ -813,10 +894,26 @@ impl Orchard {
     /// Looks at each flag that is due, side by side, so that a slow source of one holds up no other.
     pub(super) async fn move_flags(&self) -> Reply<()> {
         let all = self.store.rollouts(SPACE).await?;
-        if all.is_empty() {
+        let behind = self.store.rollouts_left_behind(SPACE).await?;
+        if all.is_empty() && behind.is_empty() {
             return Ok(());
         }
         let (kinds, now) = (self.all_kinds().await?, self.clock());
+        for one in behind {
+            let every = match one.unwatched {
+                true => EVERY,
+                false => self.every_of(&kinds, &one.flag).await?.max(EVERY),
+            };
+            let ended = one.ended.as_ref().map_or(0, |(.., at)| *at);
+            // The first time at once, because the look before that was made before the older Orchard ran.
+            let is_due = one.at.asked_at <= ended || one.at.asked_at + every <= now;
+            if (is_due || one.at.asked_at > now) && lock(&self.moving).insert(one.id.clone()) {
+                self.spawn(|orchard| async move {
+                    orchard.look_at_left_behind(&one).await;
+                    lock(&orchard.moving).remove(&one.id);
+                });
+            }
+        }
         for one in all {
             let every = match one.may_be_open || one.at.off {
                 true => EVERY,
@@ -833,6 +930,22 @@ impl Orchard {
             }
         }
         Ok(())
+    }
+
+    /// Only looks. Without a right Orchard moves nothing. Nobody waits for it, so a slow source has the time
+    /// that its program has.
+    async fn look_at_left_behind(&self, one: &RolloutView) {
+        let looked = async {
+            let turn = self.artifacts.turn(&one.flag).await;
+            let all = self.all_kinds().await?;
+            let look = self.look_at_flag(&turn, &all, &one.flag).await;
+            self.keep_who_has(&all, one, look).await
+        };
+        match looked.await {
+            Ok(true) => self.changed(),
+            Ok(false) => {}
+            Err(refusal) => eprintln!("Nobody could say who has a flag: {}", refusal.message),
+        }
     }
 
     async fn every_of(&self, all: &AllKinds, artifact: &str) -> Reply<i64> {
@@ -890,12 +1003,22 @@ impl Orchard {
         let limit = fault::limit("look before a tap", LOOK_BEFORE_A_TAP);
         let looked = timeout(limit, said).await.ok().and_then(Result::ok);
         let (_turn, look) = looked.map_or((None, None), |(turn, look)| (Some(turn), look));
+        self.keep_who_has(all, one, look).await
+    }
+
+    async fn keep_who_has(
+        &self,
+        all: &AllKinds,
+        one: &RolloutView,
+        look: Option<i64>,
+    ) -> Reply<bool> {
         let there = self.store.artifact(SPACE, &one.flag).await?;
         let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
         let known = all.named(&there.kind);
         let way = known.and_then(|known| way(known, &there, &one.schedule).ok());
         let way = way.as_ref().map(Way::for_store);
-        Ok(self.store.saw_flag(SPACE, &one.id, look, way).await?)
+        let now = self.clock();
+        Ok((self.store.saw_flag(SPACE, &one.id, (look, way), now)).await?)
     }
 
     /// Which look it was. `None` if nobody could look.
@@ -1045,7 +1168,12 @@ impl Orchard {
         }
     }
 
-    async fn planned(&self, task: &str, schedules: Vec<Schedule>) -> Reply<Vec<Planned>> {
+    async fn planned(
+        &self,
+        task: &str,
+        schedules: Vec<Schedule>,
+        rights: &[RolloutView],
+    ) -> Reply<Vec<Planned>> {
         if schedules.is_empty() {
             return Ok(vec![]);
         }
@@ -1054,10 +1182,18 @@ impl Orchard {
         let all = self.all_kinds().await?;
         let is_merged = self.store.is_merged(SPACE, task).await?;
         let before = self.store.flags_before(SPACE, task).await?;
-        let (there, now) = ((&*linked, &*before), self.clock());
+        let (there, now) = ((&*linked, &*before, rights), self.clock());
         let plans = schedules.into_iter();
         let plans = plans.map(|one| plan(one, task, is_merged, &all, there, now));
-        Ok(plans.collect())
+        let mut plans: Vec<_> = plans.collect();
+        if let Some(why) = self.store.holds_task(SPACE, task).await? {
+            let why = refused(why).message;
+            for one in &mut plans {
+                one.shown.missing.insert(0, why.clone());
+                (one.ready, one.shown.shown, one.shown.before) = (None, None, None);
+            }
+        }
+        Ok(plans)
     }
 
     /// The part of a task about its flags.
@@ -1067,26 +1203,23 @@ impl Orchard {
         let (design, approved) = (&task.design.latest, &task.design.publication);
         let approved = approved
             .as_ref()
-            .filter(|one| one.revision == design.number);
-        let mut given = all.iter().filter(|one| {
-            let counts = matches!(one.ended, None | Some((RolloutEnd::Done, ..)));
-            counts && approved.is_some_and(|approved| approved.number == one.publication)
-        });
-        if given.next().is_none() {
-            task.rollout_plans = match rule::named(&design.text) {
-                Ok(all) if all.is_empty() => None,
-                Ok(all) => Some(RolloutPlans {
-                    plans: (self.planned(&id, all).await?.into_iter())
-                        .map(|one| one.shown)
-                        .collect(),
-                    wrong: None,
-                }),
-                Err(why) => Some(RolloutPlans {
-                    plans: vec![],
-                    wrong: Some(why),
-                }),
-            };
-        }
+            .filter(|one| one.revision == design.number)
+            .map(|one| one.number);
+        task.rollout_plans = match rule::named(&design.text) {
+            Ok(schedules) => {
+                let open = without_a_right(schedules, &all, approved);
+                let plans = self.planned(&id, open, &all).await?.into_iter();
+                let plans: Vec<_> = plans.map(|one| one.shown).collect();
+                let wrong = None;
+                (!plans.is_empty()).then_some(RolloutPlans { plans, wrong })
+            }
+            // Whoever has their yes needs no other one, whatever this Orchard can read.
+            Err(_) if all.iter().any(|one| needs_no_yes(one, approved)) => None,
+            Err(why) => Some(RolloutPlans {
+                plans: vec![],
+                wrong: Some(why),
+            }),
+        };
         if !all.is_empty() {
             let titles = self.titles_of_artifacts().await?;
             task.rollouts = all.iter().map(|one| shown(one, &titles)).collect();
@@ -1100,7 +1233,7 @@ impl Orchard {
         &self,
         tap: Tap<'_>,
         task: &str,
-        revision: i64,
+        (approved, revision): (Option<i64>, i64),
         read: &'a [ReadPlan],
     ) -> Reply<Rights<'a>> {
         if read.is_empty() || self.store.was_made(tap).await? {
@@ -1110,8 +1243,10 @@ impl Orchard {
         let design = design.ok_or_else(|| nothing_here("revision"))?;
         let schedules = rule::named(&design);
         let schedules = schedules.map_err(|why| Refusal::new(Problem::Invalid, why))?;
+        let given = self.store.rollouts_of(SPACE, task).await?;
+        let schedules = without_a_right(schedules, &given, approved);
         let mut all = Vec::new();
-        for one in self.planned(task, schedules).await? {
+        for one in self.planned(task, schedules, &given).await? {
             let ready = one.ready.ok_or_else(|| {
                 let why = one.shown.missing.join(" ");
                 Refusal::new(Problem::Blocked, why)
@@ -1142,7 +1277,8 @@ impl Orchard {
             ));
         }
         let _turn = self.owner_turn.lock().await;
-        let rights = self.rights(tap, task, new.revision, &new.rollouts).await?;
+        let of = (Some(new.publication), new.revision);
+        let rights = self.rights(tap, task, of, &new.rollouts).await?;
         let shown = (new.publication, new.revision);
         did(self
             .store
@@ -1280,6 +1416,7 @@ mod tests {
             },
             seen: Some(share),
             may_be_open: share > 0.0,
+            unwatched: false,
             paused: false,
             shown: String::new(),
             stands: Some((said, 0)),
@@ -1321,6 +1458,30 @@ mod tests {
             one.may_be_open = true;
             assert!(asks(&one).is_some());
         }
+    }
+
+    /// Its right ended while people had it. The last thing it said is from before that.
+    #[test]
+    fn a_flag_that_an_older_orchard_left_behind_reaches_the_owner() {
+        let mut one = at(10.0, Next::Asks(Ask::NextStep(50.0)));
+        one.ended = Some((RolloutEnd::Over, Some("Orchard".into()), 1));
+        assert_eq!(asks(&one), None, "nobody looked yet, or it is off");
+        assert_eq!((can(&one), asks_although_dropped(&one)), (vec![], None));
+        one.unwatched = true;
+        let says = asks(&one).unwrap();
+        assert!(says.contains("does not watch the flag “menu” any more"));
+        assert!(says.contains("10% have it."), "{says}");
+        assert_eq!(
+            (page(&one).now, can(&one)),
+            (says, vec![RolloutDoes::Leave])
+        );
+        assert_eq!(page(&one).asks, None, "no yes to an old question");
+        assert!(asks_although_dropped(&one).unwrap().contains("dropped"));
+        let told = asks_although_put_away(&one, &BTreeMap::new(), ("A", "B"), true).unwrap();
+        assert!(told.contains("Bring that back first."), "{told}");
+        assert!(told.contains("Its task was dropped."), "{told}");
+        one.seen = None;
+        assert!(asks(&one).unwrap().contains("Nobody can say who has it"));
     }
 
     #[test]

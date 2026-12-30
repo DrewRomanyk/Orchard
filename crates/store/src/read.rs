@@ -78,8 +78,8 @@ pub struct AccountView {
     pub balanced: bool,
     /// `None` for every other account.
     pub by_use: Option<PaidByUse>,
-    /// The plugin that starts its agents. `kind` then only says whose rules hold for who pays, and
-    /// not which tool works.
+    /// The plugin that started its agents. Nothing starts there any more, and `kind` only says whose
+    /// rules held for who paid.
     pub plugin: Option<String>,
     pub limit: Option<AtLimit>,
     /// What the owner chose for its limit last. `None` if they never did.
@@ -726,7 +726,7 @@ pub struct Loose {
     pub ended: bool,
     /// What Orchard's own guard started.
     pub process: Option<Process>,
-    /// The plugin that has to stop it. Never beside a process.
+    /// The plugin that was to start its agent. Never beside a process.
     pub plugin: Option<PluginRun>,
     /// The Host looked for edits after its last save.
     pub edits_kept: bool,
@@ -1238,10 +1238,10 @@ impl Store {
         let mut tx = self.write().await?;
         let rows = sqlx::query(
             "SELECT w.*, r.process_group, r.process_started, r.ending IS NOT NULL AS ended,
-            r.aside_files IS NOT NULL AS edits_kept, o.plugin, o.run, o.after,
-            o.room, o.let_go
+            r.aside_files IS NOT NULL AS edits_kept, u.plugin, u.go_at
             FROM workers w JOIN runs r USING(space,phase,generation)
             JOIN ran_on o USING(space,phase,generation)
+            LEFT JOIN plugin_runs u USING(space,phase,generation)
             WHERE space=? AND state<>'replaced' AND (state='active' OR stopped=0
                 OR r.ending IS NULL OR (o.let_go AND r.aside_files IS NULL))
             ORDER BY phase",
@@ -1253,10 +1253,7 @@ impl Store {
             let group: Option<i64> = row.try_get("process_group")?;
             let started: Option<String> = row.try_get("process_started")?;
             let plugin: Option<String> = row.try_get("plugin")?;
-            let run: Option<String> = row.try_get("run")?;
-            let after: Option<String> = row.try_get("after")?;
-            let room: Option<String> = row.try_get("room")?;
-            let let_go = row.try_get("let_go")?;
+            let go_at = row.try_get("go_at")?;
             Ok(Loose {
                 worker: Worker {
                     space: space.into(),
@@ -1269,13 +1266,7 @@ impl Store {
                 process: group
                     .zip(started)
                     .map(|(group, started)| Process { group, started }),
-                plugin: plugin.zip(run).map(|(plugin, run)| PluginRun {
-                    plugin,
-                    run,
-                    let_go,
-                    after,
-                    room,
-                }),
+                plugin: plugin.map(|plugin| PluginRun { plugin, go_at }),
                 edits_kept: row.try_get("edits_kept")?,
             })
         });
@@ -1918,7 +1909,7 @@ async fn phase_summaries(
     .bind(task)
     .fetch_all(&mut *tx)
     .await?;
-    let mut steered = steered(&mut *tx, space, task, None).await?;
+    let mut steered = steered(&mut *tx, space, task).await?;
     let mut results = BTreeMap::new();
     for row in &rows {
         let mut result = ResultView::from(row)?;

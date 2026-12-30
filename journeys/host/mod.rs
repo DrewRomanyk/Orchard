@@ -56,6 +56,7 @@ pub struct Desk {
     pub lead: Mutex<Option<Lead>>,
     /// What a real Host keeps in its folder, so it survives a restart as this desk does.
     pub key: HostKey,
+    pub demo: bool,
 }
 
 #[derive(Default)]
@@ -277,8 +278,8 @@ impl OwnerDesk for Desk {
         show favorites() -> Vec<Favorite> = vec![samples::favorite()];
         show packs() -> Vec<Pack> = vec![samples::pack()];
         show bundles() -> Bundles = samples::bundles();
+        show left_runs() -> Vec<LeftRun> = vec![samples::left_run()];
         show workflow_uses() -> Vec<WorkflowUse> = vec![samples::workflow_use()];
-        show plugins() -> Plugins = samples::plugins();
         show threads() -> Vec<Thread> = vec![samples::thread(LeadStatus::Idle)];
         show readers() -> Vec<Reader> = vec![samples::reader()];
         show drafts() -> Vec<Draft> = vec![samples::draft()];
@@ -321,8 +322,6 @@ impl OwnerDesk for Desk {
         read pausing(project: &str) -> Pausing = samples::pausing();
         read allowing(account: &str) -> Allowing = samples::allowing();
         read archiving(project: &str) -> Archiving = samples::archiving();
-        read at_work_on_account(account: &str) -> Vec<RunsNow> = vec![samples::runs_now(Some("t-1"))];
-        read at_work_on_plugin(plugin: &str) -> Vec<RunsNow> = vec![samples::runs_now(Some("t-1"))];
 
         tap take_out_kind(TakeOutKind) -> Kinds = samples::kinds();
         tap agree_to_kind(AgreeToKind) -> Kinds = samples::kinds();
@@ -344,16 +343,11 @@ impl OwnerDesk for Desk {
         tap set_at_limit(SetAtLimit) -> Account = samples::an_account();
         tap set_keeps(SetKeeps) -> Account = samples::an_account();
         tap set_favorite(SetFavorite) -> Vec<Favorite> = vec![samples::favorite()];
-        tap accept_risk(AcceptRisk) -> Account = samples::an_account();
-        tap accept_lost(AcceptLost) -> Account = samples::an_account();
-        tap agree_to_plugin(AgreeToPlugin) -> Plugin = samples::plugin();
+        tap looked(Looked) -> Vec<LeftRun> = vec![samples::left_run()];
         tap take_back_reader(TakeBackReader) -> Vec<Reader> = vec![samples::reader()];
         tap let_draft(LetDraft) -> Vec<Reader> = vec![samples::reader()];
         tap opened_draft(OpenedDraft) -> Vec<Draft> = vec![samples::draft()];
         tap throw_away_draft(ThrowAwayDraft) -> Vec<Draft> = vec![samples::draft()];
-        tap confirm_account(ConfirmAccount) -> Plugin = samples::plugin();
-        tap take_back_plugin(TakeBackYes) -> Plugin = samples::plugin();
-        tap take_back_account(TakeBackYes) -> Account = samples::an_account();
         tap write_in_thread(WriteInThread) -> Thread = samples::thread(LeadStatus::Idle);
         tap change_words_in_thread(ChangeWords) -> Thread = samples::thread(LeadStatus::Idle);
         tap interrupt_thread(InterruptWith) -> Thread = samples::thread(LeadStatus::Idle);
@@ -945,7 +939,7 @@ impl Running {
                 files: Files::read(&web).unwrap(),
                 limits: limits.clone(),
                 key: behind.key.clone(),
-                demo: false,
+                demo: behind.demo,
             };
             // A Host that was just stopped may hold its port a moment longer.
             let deadline = tokio::time::Instant::now() + Duration::from_secs(5);

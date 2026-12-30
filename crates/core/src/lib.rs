@@ -56,12 +56,7 @@ impl Subscription {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExecutionRoute {
     PersonalSubscription(Subscription),
-    Managed {
-        allow_automatic: bool,
-    },
-    /// It may not be able to prove that nothing is left. So only what the owner asked for runs there,
-    /// also beforehand.
-    Plugin,
+    Managed { allow_automatic: bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,16 +122,6 @@ pub enum Trigger {
     Answered,
 }
 
-impl Trigger {
-    /// A tap of the owner was for exactly this start, now or before.
-    fn is_the_owners(self) -> bool {
-        matches!(
-            self,
-            Self::OwnerRequest | Self::ApprovedStart | Self::Answered
-        )
-    }
-}
-
 /// See decision 003.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pace {
@@ -197,14 +182,9 @@ impl RoutePolicy {
         let may_start_itself = match self.route {
             ExecutionRoute::PersonalSubscription(plan) => plan.may_start_itself(),
             ExecutionRoute::Managed { .. } => true,
-            ExecutionRoute::Plugin => false,
         };
         match (self.route, trigger) {
-            (
-                ExecutionRoute::PersonalSubscription(_) | ExecutionRoute::Plugin,
-                Trigger::SharedJob,
-            ) => Disposition::Block,
-            (ExecutionRoute::Plugin, trigger) if !trigger.is_the_owners() => Disposition::Inbox,
+            (ExecutionRoute::PersonalSubscription(_), Trigger::SharedJob) => Disposition::Block,
             (_, trigger)
                 if self.budget == Budget::NotSet
                     && !matches!(trigger, Trigger::OwnerRequest | Trigger::Answered) =>
@@ -318,7 +298,7 @@ mod tests {
             policy.evaluate(trigger, Pace::Runs)
         };
         let plans = PLANS.map(ExecutionRoute::PersonalSubscription);
-        for route in plans.into_iter().chain([ExecutionRoute::Plugin]) {
+        for route in plans {
             for trigger in [Trigger::ApprovedStart, Trigger::Answered] {
                 let yes = Disposition::EligibleForDispatch;
                 assert_eq!(on(route, Budget::Left, trigger), yes, "{route:?}");
@@ -354,7 +334,6 @@ mod tests {
                 allow_automatic: true,
             },
             AccountKind::Claude.route_by_use(),
-            ExecutionRoute::Plugin,
         ];
         for route in routes {
             for budget in [Budget::Left, Budget::Spent] {
@@ -373,25 +352,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn a_plugin_runs_only_what_the_owner_asked_for() {
-        let on = |trigger| allowed(ExecutionRoute::Plugin).evaluate(trigger, Pace::Runs);
-        assert_eq!(on(Trigger::OwnerRequest), Disposition::EligibleForDispatch);
-        // A Lead that wakes, a restart after a failure, and all the rest. A Lead starts no worker.
-        for by in [
-            Trigger::LeadQuestion,
-            Trigger::Replacement,
-            Trigger::Awaited,
-            Trigger::AfterLimit,
-            Trigger::ChosenComment,
-            Trigger::ExternalMessage,
-            Trigger::FollowUp,
-        ] {
-            assert_eq!(on(by), Disposition::Inbox, "{by:?}");
-        }
-        assert_eq!(on(Trigger::SharedJob), Disposition::Block);
     }
 
     #[test]

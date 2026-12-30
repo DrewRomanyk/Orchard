@@ -1167,12 +1167,15 @@ async fn fits(
         if let Some(phase) = workflow.phases.iter().find(is_off) {
             return Ok(line.unfit(Unfit::StartsOff(phase.name.clone())));
         }
-        let is_there: bool =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM accounts WHERE space=? AND id=?)")
-                .bind(space)
-                .bind(&starts.account)
-                .fetch_one(&mut *tx)
-                .await?;
+        // The Lead is told of no account whose agents a plugin started, because nothing starts there.
+        let is_there: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM accounts a WHERE space=? AND id=? AND NOT EXISTS (
+                SELECT 1 FROM plugin_accounts p WHERE p.space=a.space AND p.account=a.id))",
+        )
+        .bind(space)
+        .bind(&starts.account)
+        .fetch_one(&mut *tx)
+        .await?;
         if !is_there {
             return Ok(line.unfit(Unfit::NoSuchAccount));
         }

@@ -123,6 +123,58 @@ test("the owner can name an initiative, and nobody asks for one", async ({ page,
   expect(orchard.mock.world.initiatives.at(-1)).toMatchObject({ name: "Cook more" });
 });
 
+test("a refusal keeps the model and initiative beside another window's words", async ({ page, orchard }) => {
+  await orchard.open("new");
+  const other = await page.context().newPage();
+  await other.goto(`${orchard.url}#/new`);
+  await expect(wish(other)).toHaveValue("");
+  await begins(page, "Ring only by day");
+  await page.getByText("Name an initiative, if you like").click();
+  const aim = page.getByRole("group", { name: "Initiative" }).getByLabel("What is it about?");
+  await aim.fill("Nobody wakes up at night");
+  await page.route(`**${TAP}`, async (route) => {
+    await wish(other).fill("Paint the tower");
+    await route.fulfill({ status: 409, json: { error: "blocked", message: "Not now." } });
+  }, { times: 1 });
+  await create(page).click();
+  await expect(page.getByText("Not now.")).toBeVisible();
+  await expect(wish(page)).toHaveValue("Paint the tower\n\nRing only by day");
+  await expect(aim).toHaveValue("Nobody wakes up at night");
+  await create(page).click();
+  await expect(page).toHaveURL(/\?panel=lead\./);
+  expect(taps(orchard)).toEqual([expect.objectContaining({ accountId: "acc-codex", newInitiative: expect.objectContaining({ goal: "Nobody wakes up at night" }) })]);
+  await other.close();
+});
+
+test("clearing a draft that did not fit leaves the other window's pending tap intact", async ({ page, orchard }) => {
+  await orchard.open("new");
+  const other = await page.context().newPage();
+  await other.goto(`${orchard.url}#/new`);
+  await expect(wish(other)).toHaveValue("");
+  await begins(page);
+  orchard.mock.loseAnswers = orchard.mock.loseNews = true;
+  await create(page).click();
+  await expect(unknown(page)).toBeVisible();
+  const saved = () => other.evaluate(() => localStorage.getItem("orchard.words.2 new task"));
+  const before = await saved();
+  expect(before).toContain(taps(orchard)[0]!.requestId);
+  await page.close();
+  await other.evaluate(() => {
+    for (const size of [65536, 512]) {
+      try {
+        for (let i = 0; i < 200; i++) localStorage.setItem(`full-${size}-${i}`, "x".repeat(size));
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === "QuotaExceededError")) throw error;
+      }
+    }
+  });
+  await wish(other).fill("Paint".repeat(500));
+  expect(await saved()).toBe(before);
+  await wish(other).fill("");
+  expect(await saved()).toBe(before);
+  await other.close();
+});
+
 test("the owner can take a repository that they have, and their words go along", async ({ page, orchard }) => {
   orchard.mock.standsOn.set("/Users/drew/guide", "main");
   await orchard.open("new");

@@ -60,16 +60,18 @@ async fn the_owner_signs_in_acts_and_signs_out() {
         "signed_out"
     );
 
-    let owner = host.sign_in().await;
-    let signed = host.signed(&owner);
+    let fresh = host.try_code(&host.door.new_code()).await;
+    let signed = host.signed(&Owner::of(&fresh));
     let session = host.ask("GET", "/api/session", &signed, "").await.json();
-    assert_eq!(session, json!({ "signedIn": true, "owner": "Drew" }));
+    let began = fresh.json()["began"].as_i64().unwrap();
+    let said = json!({ "signedIn": true, "owner": "Drew", "began": began });
+    assert_eq!(session, said);
     let inbox = host.ask("GET", "/api/inbox", &signed, "").await;
     assert_eq!(
         (inbox.status, inbox.body.as_str()),
         (
             200,
-            r#"{"items":[],"sorted":"blocking","lines":[],"asks":[],"plugins":0,"kinds":[],"leads":[],"proposals":[],"threads":[],"drafts":[],"paused":[]}"#
+            r#"{"items":[],"sorted":"blocking","lines":[],"asks":[],"leftRuns":0,"kinds":[],"leads":[],"proposals":[],"threads":[],"drafts":[],"paused":[]}"#
         )
     );
     let log = "/api/phases/p/log?after=7";
@@ -101,6 +103,15 @@ async fn the_owner_signs_in_acts_and_signs_out() {
         );
     }
     assert_eq!(host.desk.done().len(), 2);
+    // The answer to signing out can get lost. Whoever still has both halves hears what became of it.
+    let session = host.ask("GET", "/api/session", &signed, "").await;
+    let left = json!({ "signedIn": false, "left": true, "began": began });
+    assert_eq!((session.status, session.json()), (200, left));
+    for half in ["Cookie", PAGE_KEY] {
+        let half = with(&signed, half, "");
+        let session = host.ask("GET", "/api/session", &half, "").await;
+        assert_eq!(session.body, nobody.body);
+    }
 }
 
 #[tokio::test]
@@ -254,7 +265,11 @@ async fn a_link_opened_while_signed_in_is_used_up_and_changes_nothing() {
     let body = json!({ "code": code }).to_string();
     let again = host.ask("POST", "/api/session", &signed, &body).await;
     assert_eq!((again.status, again.header("set-cookie")), (200, None));
-    assert_eq!(again.json(), json!({ "signedIn": true, "owner": "Drew" }));
+    let again = again.json();
+    let said = json!({ "signedIn": true, "owner": "Drew", "began": again["began"] });
+    assert_eq!(again, said);
+    let session = host.ask("GET", "/api/session", &signed, "").await;
+    assert_eq!(session.json(), said, "it is still the same session");
     assert_eq!(host.try_code(&code).await.status, 401);
     assert_eq!(host.ask("GET", "/api/inbox", &signed, "").await.status, 200);
 }
@@ -296,6 +311,13 @@ async fn the_cookie_alone_opens_nothing() {
         ),
         ("the right one twice", twice),
         ("the key without the cookie", with(&signed, "Cookie", "")),
+        (
+            "the cookie of an ended session with another key",
+            host.signed(&Owner {
+                cookie: gone.cookie.clone(),
+                page_key: owner.page_key.clone(),
+            }),
+        ),
     ];
     let owned: Vec<_> = routes::<Desk>()
         .into_iter()
@@ -462,16 +484,62 @@ async fn they_run_out_after(life: Duration) -> bool {
     sleep(life - Duration::from_secs(1)).await;
     // First, because the next request with this session would clear it away.
     events.closes().await;
+    let over = host.ask("GET", "/api/session", &signed, "").await;
+    assert_eq!(over.body, r#"{"signedIn":false}"#, "nobody signed out");
     assert_eq!(host.try_code(&replaced).await.status, 401);
     assert_eq!(
         host.ask("GET", "/api/inbox", &signed, "").await.refusal(),
         "signed_out"
     );
 
+    // That the owner signed out is known for no longer than the session would have lasted.
+    let gone = host.signed(&host.sign_in().await);
+    host.ask("DELETE", "/api/session", &gone, "").await;
+    let left = host.ask("GET", "/api/session", &gone, "").await;
+    assert_eq!(left.json()["left"], true);
     let code = host.door.new_code();
     sleep(life + Duration::from_millis(100)).await;
     assert_eq!(host.try_code(&code).await.status, 401);
+    sleep(Duration::from_millis(500)).await;
+    let left = host.ask("GET", "/api/session", &gone, "").await;
+    assert_eq!(left.body, over.body);
     true
+}
+
+/// Only the last ones, or somebody who signs in and out for ever would fill the memory.
+#[tokio::test]
+async fn the_host_remembers_the_last_eight_that_the_owner_signed_out_of() {
+    let host = host();
+    // It begins before all the others, and ends after eight of them.
+    let first = host.signed(&host.sign_in().await);
+    let mut gone = vec![];
+    for at in 0..10 {
+        let signed = match at {
+            8 => first.clone(),
+            _ => host.signed(&host.sign_in().await),
+        };
+        host.ask("DELETE", "/api/session", &signed, "").await;
+        gone.push(signed);
+    }
+    for (at, signed) in gone.iter().enumerate() {
+        let session = host.ask("GET", "/api/session", signed, "").await;
+        assert_eq!(session.json()["left"] == true, at > 1, "{at}");
+    }
+}
+
+/// The page keeps the words for a demo apart from those for the real Orchard at the same address.
+#[tokio::test]
+async fn a_demo_says_that_the_owner_signed_out_of_a_demo() {
+    let mut desk = Desk::default();
+    desk.demo = true;
+    let host = Running::start_at(0, Limits::default(), Path::new("/nowhere"), desk.into());
+    let signed = host.signed(&host.sign_in().await);
+    host.ask("DELETE", "/api/session", &signed, "").await;
+    let left = host.ask("GET", "/api/session", &signed, "").await;
+    let left = left.json();
+    let said = json!({ "signedIn": false, "left": true, "demo": true, "began": left["began"] });
+    assert_eq!(left, said);
+    assert!(left["began"].is_i64());
 }
 
 /// A browser sends the cookie to every port of a name, so the owner's side has a name of its own.
@@ -787,28 +855,15 @@ const DOES: &[(&str, &str)] = &[
     ("POST /api/accounts/:id/favorite", "Drew set_favorite x 1"),
     ("GET /api/accounts/:id/models", "models x"),
     ("GET /api/accounts/:id/left", "what_is_left x"),
-    ("GET /api/accounts/:id/at-work", "at_work_on_account x"),
     ("GET /api/packs", ""),
     ("GET /api/packs/:pack/skills/:skill", "skill_text x x"),
     ("GET /api/bundles", ""),
+    ("GET /api/left-runs", ""),
     ("GET /api/workflow-uses", ""),
-    ("GET /api/plugins", ""),
-    ("GET /api/plugins/:id/at-work", "at_work_on_plugin x"),
     ("POST /api/accounts/:id/starts", "Drew set_starts x 1"),
     ("POST /api/accounts/:id/at-limit", "Drew set_at_limit x 1"),
     ("POST /api/accounts/:id/keeps", "Drew set_keeps x 1"),
-    ("POST /api/accounts/:id/risk", "Drew accept_risk x 1"),
-    ("POST /api/accounts/:id/lost", "Drew accept_lost x 1"),
-    ("POST /api/plugins/:id/agree", "Drew agree_to_plugin x 1"),
-    ("POST /api/plugins/:id/accounts", "Drew confirm_account x 1"),
-    (
-        "POST /api/plugins/:id/take-back",
-        "Drew take_back_plugin x 1",
-    ),
-    (
-        "POST /api/accounts/:id/take-back",
-        "Drew take_back_account x 1",
-    ),
+    ("POST /api/left-runs/:id/looked", "Drew looked x 1"),
     ("GET /api/kinds", ""),
     ("POST /api/kinds", "Drew bring_kind 1"),
     ("POST /api/kinds/:kind/take-out", "Drew take_out_kind x 1"),
@@ -1147,9 +1202,8 @@ fn sample_of(answer: &str) -> Value {
         "Pack" => json!(samples::pack()),
         "SkillText" => json!(samples::skill_text()),
         "Bundles" => json!(samples::bundles()),
+        "LeftRun" => json!(samples::left_run()),
         "WorkflowUse" => json!(samples::workflow_use()),
-        "Plugins" => json!(samples::plugins()),
-        "Plugin" => json!(samples::plugin()),
         "Kinds" => json!(samples::kinds()),
         "Found" => json!(samples::found()),
         "WouldAct" => json!(samples::would_act()),
@@ -2069,6 +2123,31 @@ fn the_program_says_how_to_use_it_and_which_one_it_is() {
     assert!(out.is_empty() && errors.contains("--hlep"));
 }
 
+/// A service from before still has them. If it started without a word, the owner would count on something that
+/// does nothing.
+#[test]
+fn what_was_only_for_plugins_is_refused_before_anything_is_there() {
+    let folder = tempfile::tempdir().unwrap();
+    let data = folder.path().join("orchard");
+    for flag in ["--runner", "--room-proxy"] {
+        let ended = std::process::Command::new(own(env!("CARGO_BIN_EXE_orchard")))
+            .args([
+                "serve",
+                "--data",
+                data.to_str().unwrap(),
+                flag,
+                "/some/plugin",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(ended.status.code(), Some(2));
+        let said = String::from_utf8(ended.stderr).unwrap();
+        let why = format!("{flag} was for plugins, and Orchard starts agents only by itself now.");
+        assert!(said.contains(&why), "{said}");
+        assert!(!data.exists());
+    }
+}
+
 /// A service writes this into a log, at each restart.
 #[test]
 fn a_password_in_the_wrong_place_is_not_repeated() {
@@ -2093,7 +2172,7 @@ fn a_password_in_the_wrong_place_is_not_repeated() {
         ),
         (
             &["serve", "--data", data, "--room-proxy", proxy],
-            "Orchard cannot sign in at a proxy yet.",
+            "--room-proxy was for plugins",
         ),
         (&["link", &joined], "Orchard does not know --room-proxy."),
         (&["account", "add", &account], "in a terminal"),
@@ -2109,23 +2188,6 @@ fn a_password_in_the_wrong_place_is_not_repeated() {
         assert!(all.contains(says), "{args:?}: {all}");
         assert!(!all.contains("q7"), "{all}");
     }
-}
-
-/// Otherwise the owner would count on something that does nothing.
-#[cfg_attr(on_a_mac_too, doc = "It has no closed rooms")]
-#[tokio::test]
-async fn a_proxy_for_closed_rooms_says_where_there_are_none() {
-    let dir = lasting_folder("");
-    let data = dir.path().join("orchard");
-    let proxy = ["--print-link", "--room-proxy", "http://proxy.example:3128"];
-    let mut serve = Serve::start(&data, &proxy);
-    serve.link().await;
-    serve.child.kill().await.unwrap();
-    let mut errors = String::new();
-    let mut stderr = serve.child.stderr.take().unwrap();
-    stderr.read_to_string(&mut errors).await.unwrap();
-    let says = errors.contains("--room-proxy does nothing here.");
-    assert_eq!(says, !cfg!(target_os = "linux"), "{errors}");
 }
 
 #[cfg_attr(on_a_mac_too, doc = "Rights of files, and other temporary folders")]

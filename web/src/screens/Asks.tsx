@@ -45,7 +45,7 @@ export function useAllTakes(agents: (Agent | null | undefined)[], accounts: Acco
   const from = agents.map((agent) => {
     const account = accounts?.find(({ id }) => id === agent?.accountId);
     const model = agent?.asks?.model;
-    return account && hasLimits(account) && (model === undefined ? account.plugin === undefined : isShort(model)) ? paths.read.models(account.id) : undefined;
+    return account && hasLimits(account) && (model === undefined || isShort(model)) ? paths.read.models(account.id) : undefined;
   });
   const all = [...new Set(from.filter((one) => one !== undefined))];
   const lists = useReads(all);

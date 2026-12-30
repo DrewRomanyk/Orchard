@@ -165,7 +165,6 @@ impl Orchard {
         if !self.has_settled(&one.phase, view.phases[position].blocked)? {
             return Ok(());
         }
-        self.may_go_on(&view, &one.account)?;
         let room = self.disk_for_start(&view.summary.project).await?;
         if one.follows > 0 {
             return self.follow_one(one, &account, room).await;
@@ -218,7 +217,7 @@ impl Orchard {
     /// The same for a phase that had a worker. It goes on from its save, on what the owner chose.
     async fn follow_one(&self, one: &ToStart, account: &AccountView, room: Taken) -> Reply<()> {
         self.is_known_to_have(account, &one.asks).await?;
-        if let Some(why) = self.just_said_no(&one.account) {
+        if let Some(why) = self.tools.just_said_no(&one.account) {
             return Err(Refusal::new(Problem::Blocked, why));
         }
         if !one.answers {
@@ -274,7 +273,7 @@ impl Orchard {
     /// Call this under the owner's turn. `base` is for the first worker of a task.
     async fn hand_to(&self, one: &ToStart, base: &str, order: Order<'_>, room: Taken) -> Reply<()> {
         let account = order.account.to_owned();
-        let who = self.mark_of(&account);
+        let who = self.tools.who(&account);
         if one.again {
             fault::point("try is due");
         }
@@ -374,7 +373,7 @@ impl Orchard {
         counts: bool,
     ) -> Reply<Option<String>> {
         let why = match self.is_known_to_have(account, asks).await {
-            Ok(()) => self.why_not_start(&account.id),
+            Ok(()) => self.tools.why_not_start(&account.id),
             Err(why) => Some(why.message),
         };
         match why {
@@ -390,7 +389,7 @@ impl Orchard {
         one: &ToStart,
         account: &AccountView,
     ) -> Option<String> {
-        let now = self.mark_of(&account.id);
+        let now = self.tools.who(&account.id);
         if one.signed_in == now {
             return None;
         }
@@ -411,17 +410,10 @@ impl Orchard {
 
     /// The tap is for the person whom the page knew. Ask the tool first, so that this is about who
     /// is signed in now. From here on pass on `shown`: whoever a second look finds was never on
-    /// screen. For an account of a plugin it is about the confirmation that was on screen, because that
-    /// names who is signed in there.
+    /// screen.
     pub(super) fn same_person(&self, account: &str, shown: &Option<String>) -> Reply<()> {
-        if self.mark_of(account) == *shown {
+        if self.tools.who(account) == *shown {
             return Ok(());
-        }
-        if let Some(known) = self.of_plugin(account) {
-            return Err(outdated(match known.holds {
-                true => "You confirmed this account again since this page showed it.",
-                false => "You took back your yes to this account since this page showed it.",
-            }));
         }
         if shown.is_some() {
             return Err(outdated("Another person is signed in to this account now."));
@@ -448,7 +440,7 @@ impl Orchard {
         Ok(ByItself {
             account,
             phases: &[],
-            policy: self.policy(&view),
+            policy: self.tools.policy(&view),
             signed_in: signed_in.as_deref(),
             before: store::StartsShown::default(),
             asks,

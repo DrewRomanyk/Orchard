@@ -2,7 +2,7 @@
 
 > **Replaced on 2026-12-29:** the owner decided that [Orchard runs agents only by itself](https://github.com/Zulbi-Labs/Orchard/issues/285). The plugins for T3 Code and Omnigent are gone, and the contract follows. This page keeps what the trials showed.
 
-Worked out from [decision 006](006-who-runs-agents.md), not yet accepted by Drew. The contract is in [contracts/runner](../../contracts/runner/README.md). Plugins run through it, and only what the owner started or approved. The built-in runner does not yet. See issue old-3.
+Worked out from [decision 006](006-who-runs-agents.md), not yet accepted by Drew. The contract is in [contracts/runner](https://github.com/Zulbi-Labs/Orchard/blob/668ebd772/contracts/runner/README.md). Plugins run through it, and only what the owner started or approved. The built-in runner does not yet. See issue old-3.
 
 **The shape, and why:**
 
@@ -70,7 +70,7 @@ A program that the agent started and that the owner then uses, such as a `tmux` 
 
 ### A room that the Host holds
 
-Omnigent's helpers can outlive its host program, so its plugin could never honestly say `nothing`. A guard in the plugin would be a second copy of the hardest part. So the plugin [says what belongs in the room](../../contracts/runner/README.md#a-room-that-orchard-holds), and the Host builds it and holds the guard. No owner can use that before a real plugin was tried: a variable opens it for the tests, and a released Orchard does not read it.
+Omnigent's helpers can outlive its host program, so its plugin could never honestly say `nothing`. A guard in the plugin would be a second copy of the hardest part. So the plugin [says what belongs in the room](https://github.com/Zulbi-Labs/Orchard/blob/668ebd772/contracts/runner/README.md#a-room-that-orchard-holds), and the Host builds it and holds the guard. No owner can use that before a real plugin was tried: a variable opens it for the tests, and a released Orchard does not read it.
 
 - **The mark of `go` comes before the room.** A run without it is settled without any proof, and in a room something runs before `go` is sent. With the mark, the store keeps the name that Linux gives to this start of the computer.
 - **Two proofs are needed:** the guard's record that nothing of the room is left, and the plugin's `stop` for the rest. If the record is missing or torn, the place stays taken. The owner's accepted risk does not help, because this is no doubt about the plugin.
@@ -86,7 +86,7 @@ Omnigent's helpers can outlive its host program, so its plugin could never hones
 
 ## 3. How a plugin is attached
 
-**One Rust trait in the Host, and behind it a bridge to separate programs.** The built-in runner will implement the trait directly, because its guard has to be the Host's own child. Omnigent and T3 Code are separate programs with a [manifest](../../contracts/runner/README.md#a-runner-as-a-program). A new release of the product then needs a new plugin and no new Orchard, and a crash hits one run.
+**One Rust trait in the Host, and behind it a bridge to separate programs.** The built-in runner will implement the trait directly, because its guard has to be the Host's own child. Omnigent and T3 Code are separate programs with a [manifest](https://github.com/Zulbi-Labs/Orchard/blob/668ebd772/contracts/runner/README.md#a-runner-as-a-program). A new release of the product then needs a new plugin and no new Orchard, and a crash hits one run.
 
 - **One process for each call.** One that lives on would answer faster. But then a `stop` could wait behind a `look`, a crash would hit all runs, and a plugin could get used to a memory that is gone after a restart.
 - **Each plugin has one folder for good,** `private/plugins/<id>` in Orchard's data folder, because that is what the sandboxes of workers keep closed. The ID belongs to the plugin as the owner attached it, so another one with the same name never gets this sign-in.
@@ -162,7 +162,6 @@ What each tool could do, looked up on 2026-12-27. Orchard starts every tool once
 
 - **Whatever a tool cannot do stays visible with the reason.** `cannot` of an account has it, and Orchard never does another thing in its place.
 - **An interrupt ends the process and starts another one,** also where a tool could end only the turn. So the end is proven in the way that every end is, and it works with each tool that can go on in a conversation: Codex, Claude Code and the stand-in ([the rules](003-dispatch.md#the-owner-interrupts-an-agent)). The price is a start, and whatever command ran is cut off. Antigravity and plugins say why they cannot.
-- **For a plugin steering becomes one more optional call.**
 
 #### How Orchard steers
 
@@ -226,4 +225,4 @@ The project's Lead answered these. The owner can change them.
 2. **Are 5 seconds for a call on its way and 30 for the last lines right?** They are guesses.
 3. **Do questions of Claude Code come through Omnigent, and any through T3 Code?** For Codex through Omnigent the answer is yes. Until it is tried, a plugin says `permission` or does not offer `answer`.
 
-**What the reviews taught.** A runner that started two agents and stopped one passed the first thirteen cases, and three more broken ones passed the next four. So a runner is judged by a bench that counts what really happened, with a death around each effect, and the [broken ones](../../contracts/runner/fake/broken.py) must be caught.
+**What the reviews taught.** A runner that started two agents and stopped one passed the first thirteen cases, and three more broken ones passed the next four. So a runner is judged by a bench that counts what really happened, with a death around each effect, and the [broken ones](https://github.com/Zulbi-Labs/Orchard/blob/668ebd772/contracts/runner/fake/broken.py) must be caught.

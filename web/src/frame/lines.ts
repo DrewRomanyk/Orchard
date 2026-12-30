@@ -26,7 +26,7 @@ export interface Waiting {
 }
 
 /** What the panel beside Home can decide about. A design has too many words for it. */
-const BESIDE: InboxItem["kind"][] = ["question", "result", "stopped", "unseen", "continue", "start"];
+const BESIDE: InboxItem["kind"][] = ["question", "result", "stopped", "continue", "start"];
 
 function openAt(item: InboxItem): string {
   if (!BESIDE.includes(item.kind) || item.phaseId === undefined || item.artifactId !== undefined) return placeOf(item);

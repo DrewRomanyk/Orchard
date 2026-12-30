@@ -18,7 +18,6 @@ import { accountsChanged, notReady, terms } from "./facts.ts";
 import { Files } from "./Files.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
-import { Through } from "./Plugins.tsx";
 import { ListsWait } from "./Proposal.tsx";
 import { href } from "../ui/route.ts";
 
@@ -202,7 +201,6 @@ export function Settings({ project, accounts, close, asked, place = "lead" }: { 
         <p className="note">The Lead at work goes on with what it has. Its next run asks for this.</p>
       )}
       {account && <RunsAs account={account} />}
-      {account && <Through account={account} who="Lead" />}
       <div className="flex flex-wrap items-start justify-end gap-2">
         <Button variant="outline" onClick={() => { if (asked === undefined) drop(); tick(undefined); close(); }}>Cancel</Button>
         <Act look="go" change={change} shown={shown} off={account && notReady(account)} onAct={(was) => {
