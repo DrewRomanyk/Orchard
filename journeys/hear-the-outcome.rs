@@ -409,9 +409,16 @@ fn no_next_try_waits_for_what_is_not_possible_any_more() {
     desk.stop();
 }
 
-/// Its question can stand for days, and an agent that waits for the next try hears that it takes longer.
+/// Its question can stand for days, and an agent that waits for the next try hears that it takes longer. A no holds it back
+/// for the other tasks of the project too.
 #[test]
 fn a_next_try_for_a_task_that_came_back_waits_for_the_owner_and_says_so() {
+    for says_no in [false, true] {
+        waits_and_says_so(says_no);
+    }
+}
+
+fn waits_and_says_so(says_no: bool) {
     let desk = Desk::open(with_a_bot(), Orchard::start);
     let (host, task) = (&desk.host, &desk.task);
     host.tap(&desk.rules(), &desk.rule(json!({"when": "tested"})));
@@ -437,7 +444,14 @@ fn a_next_try_for_a_task_that_came_back_waits_for_the_owner_and_says_so() {
     };
     due(1);
     desk.look();
-    until("asked", || host.task(task).get("rulesRest").cloned());
+    let asks = until("asked", || host.task(task).get("rulesRest").cloned());
+    if says_no {
+        let no = format!("/api/actions/{}/decline", text(&asks["then"][0]["id"]));
+        host.tap(&no, &json!({}));
+        let other = host.add_task(&desk.project, "Old menu");
+        link(host, &desk.outside, "new-menu", &other);
+        host.tap(&format!("{path}/drop"), &dropping(&host.task(task)));
+    }
     assert_eq!(told(), <[Value; 0]>::default(), "it can still come soon");
     due(61);
     until("told", || (!told().is_empty()).then_some(()));
