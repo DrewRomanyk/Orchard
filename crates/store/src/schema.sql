@@ -327,6 +327,8 @@ CREATE TABLE IF NOT EXISTS workers (
     stopped INTEGER NOT NULL DEFAULT 0 CHECK (stopped IN (0, 1)),
     reviewed_by TEXT,
     undone_after INTEGER CHECK (undone_after >= generation),
+    -- Only a wait for disk space consults this. A worker already at work may finish.
+    paused_since_start INTEGER NOT NULL DEFAULT 0 CHECK (paused_since_start IN (0, 1)),
     PRIMARY KEY (space, phase, generation),
     FOREIGN KEY (space, phase) REFERENCES phases (space, id),
     CHECK (stopped = 0 OR state <> 'active'),

@@ -2,7 +2,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Task } from "../../src/api/types.ts";
 import { optional, PARTS, step } from "../../mock/optional.ts";
-import { audit, dock, expect, part, reads, test, startLater, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, part, reads, test, startLater, tapRow, type Orchard } from "./orchard.ts";
 
 const approve = (page: Page) => page.getByRole("region", { name: /^Approve r/ });
 const box = (of: Page | Locator, name: string) => of.getByRole("checkbox", { name: new RegExp(`^Include ${name} optional`) });
@@ -236,6 +236,51 @@ for (const how of ["with nothing running", "with a start as news of its own", "w
   });
 }
 
+test("the sentence about switching follows the revision on screen after another window approves r2", async ({ page, orchard }) => {
+  usual(orchard);
+  const task = optional(orchard.mock);
+  task.design.publication = { number: 1, revision: 1, by: "Drew", at: new Date().toISOString() };
+  const address = "tasks/t-guide?show=design";
+  await orchard.open(address);
+  const changing = page.getByText("You are changing the optional parts of this task");
+  await left(page).getByRole("button", { name: "Change this" }).click();
+  await box(approve(page), "Rollout").click();
+  await expect(changing).toBeVisible();
+
+  const other = await page.context().newPage();
+  await other.goto(`${orchard.url}#/${address}`);
+  await other.getByRole("button", { name: "Edit the brief" }).click();
+  await other.getByRole("textbox", { name: "Brief" }).fill("Show the time zone of each reader.");
+  await dock(other).getByRole("button", { name: "Save as a new revision" }).click();
+  await expect(approve(other)).toHaveAccessibleName("Approve r2");
+  await (await startLater(other)).click();
+
+  const read = page.getByRole("button", { name: "Read r2" });
+  await expect(page.getByText("r1, an older revision")).toBeVisible();
+  await other.close();
+  await expect(approve(page)).toHaveCount(0);
+  await expect(changing).toHaveCount(0);
+  await read.click();
+  await expect(left(page)).toContainText("Rollout: left out.");
+  await left(page).getByRole("button", { name: "Change this" }).click();
+  await expect(box(approve(page), "Rollout")).not.toBeChecked();
+  await expect(changing).toBeVisible();
+
+  // The address need not name the revision that is still on screen.
+  await page.getByRole("button", { name: /^Revision: r2/ }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "r1" }));
+  await expect(read).toBeVisible();
+  await page.goto(`${orchard.url}#/${address}&read=exact`);
+  await expect(page.getByText(/This is its exact text/)).toBeVisible();
+  await expect(read).toBeVisible();
+  await expect(approve(page)).toHaveCount(0);
+  await expect(changing).toHaveCount(0);
+  await read.click();
+  await expect(box(approve(page), "Rollout")).toBeVisible();
+  await expect(changing).toBeVisible();
+  expect(taps(orchard)).toMatchObject([{ revision: 2 }]);
+});
+
 test("another choice that is begun ends with an approval elsewhere", async ({ page, orchard }) => {
   const task = optional(orchard.mock);
   const at = () => new Date().toISOString();
@@ -403,6 +448,26 @@ test("news about what can be left out stops the tap", async ({ page, orchard }) 
   orchard.mock.changed([task.id]);
   await expect(page.getByRole("group", { name: "What changed" })).toContainText("the optional parts of this task, or what the brief recommends for them");
   expect(taps(orchard)).toEqual([]);
+});
+
+test("one Rollout holds the workflow steps and then the flag's steps", async ({ page, orchard }) => {
+  const task = optional(orchard.mock);
+  task.plan.flag = "timer";
+  await orchard.open("tasks/t-guide?show=design");
+  await box(approve(page), "Log check").click();
+  await (await startLater(page)).click();
+  await expect(way(page)).toContainText("Switch it on");
+  const rollout = way(page).getByRole("link", { name: "Rollout" });
+  await expect(rollout).toHaveCount(1);
+  const steps = way(page).getByRole("list", { name: "Steps of Rollout" }).getByRole("listitem");
+  await expect(steps).toHaveText([/^Switch it on,/, /^Log check,/, /^Your OK,/, /^Merged,/, /^On for some people,/, /^On for everyone,/]);
+  await rollout.click();
+  await expect(part(page, "Rollout").getByRole("listitem")).toHaveText([/^On for some people:/, /^On for everyone:/]);
+  await expect(part(page, "Rollout").getByRole("heading", { name: "Rollout" })).toBeFocused();
+
+  orchard.mock.rolls(task, { state: "asks", now: "Nobody can say who gets the flag now, so it stands still.", can: ["pause", "off", "leave"] });
+  await expect(steps).toHaveText([/^Switch it on,/, /^Log check,/, /^Your OK,/, /^Merged,/, /^10%,/, /^50%,/, /^100%,/]);
+  await expect(way(page).getByRole("listitem").filter({ has: page.getByRole("link", { name: "Rollout" }) })).toContainText("Needs you");
 });
 
 test("another choice leaves the flag as the owner had it, and asks nothing about it", async ({ page, orchard }) => {

@@ -15,10 +15,12 @@ import { otherWay, usualWay, type Way } from "./way.ts";
 // one message in another way. Nothing stays switched, so nobody ends a run because of an earlier choice.
 
 export const NAMES: Record<Way, string> = { queue: "Queue", steer: "Steer", interrupt: "Interrupt" };
+/** Whether a button that says this sends words to an agent at work. */
+export const isWay = (says: string | null | undefined): boolean => Object.values(NAMES).some((name) => name === says);
 const DOES: Record<Way, string> = {
-  queue: "It gets this when it has finished what it does now. If it ends before that, this waits for the next one and does not start it.",
-  steer: "It reads this at its next step and goes on with its work.",
-  interrupt: "It stops what it does now and goes on with these words, in the same thread.",
+  queue: "It gets this when it has finished.",
+  steer: "It reads this and works on.",
+  interrupt: "It stops and goes on with this.",
 };
 const SIGNS: Record<Way, ReactNode> = { queue: <List />, steer: <ArrowUp className="rotate-45" />, interrupt: <Bolt /> };
 /** What stops work looks like what stops work. */
@@ -70,6 +72,23 @@ function cannot(way: Way, account: Account | undefined, atWork: AtWork | undefin
   if (account.cannot[way] !== undefined || way === "interrupt") return account.cannot[way];
   if (!atWork) return undefined;
   return atWork.hears ? atWork.hears.whyNot : "Orchard cannot tell this agent anything while it works.";
+}
+
+/**
+ * For the keys in the same field once no agent works there. Whoever pressed one meant the agent that was at work as they wrote, so
+ * the first press only says that it ended. A tap means what the button says by then. While another one is `coming`, words are for that one.
+ */
+export function useEnded(key: string, tap: RefObject<HTMLButtonElement | null>, text: string, coming: boolean): Pick<Ways, "sendOther" | "clicks" | "says"> & { sendUsual: () => void } {
+  const [said, say] = useState<{ text: string; at: number }>();
+  const empty = text.trim() === "";
+  useEffect(() => { if (empty && !coming) seen.set(key, undefined); }, [empty, coming, key]);
+  const press = () => {
+    const knows = seen.has(key) && seen.get(key) === undefined;
+    if (knows && !(said?.text === text && performance.now() - said.at < 500)) return tap.current?.click();
+    seen.set(key, undefined);
+    if (!knows) say({ text, at: performance.now() });
+  };
+  return { sendUsual: press, sendOther: press, clicks: { onClickCapture: () => say(undefined) }, says: said?.text === text ? "No agent is at work here now, so nothing was sent." : undefined };
 }
 
 /** `key` is that of the words, `atWork` is the run at work, if any is. `text` is what the owner wrote, and `empty` says that there is nothing to send. */
@@ -134,6 +153,8 @@ const named = (way: Way) => ({ look: LOOKS[way], children: <>{SIGNS[way]}{NAMES[
 export const halfOf = (ways: Ways) => ways.usual && {
   ...named(ways.usual), means: ways.other, title: `${NAMES[ways.usual]}: ${ENTER}. ${NAMES[ways.other]}: ${WITH_ENTER} or ${WITH_CLICK}`, beside: <Others key={ways.run} ways={ways} />,
 };
+/** What the longer key does while an agent works. The button does not show it, and another usual way changes it. */
+export const keyOf = ({ run, other }: Ways): Way | undefined => (run === undefined ? undefined : other);
 /** The way of a tap that went out, if an agent was at work then. */
 export const wayOf = ({ interrupt, steer, working }: { interrupt?: boolean; steer?: boolean; working: boolean }): Way | undefined => (interrupt ? "interrupt" : steer ? "steer" : working ? "queue" : undefined);
 /** For a tap that goes out again as it was. It is named after what it does, whatever would be usual now, and there is nothing to choose. */

@@ -156,6 +156,32 @@ test.describe("while the page still loads after a tap of the owner", () => {
   // A request can go past `page.route` while the service worker takes the page over.
   test.use({ serviceWorkers: "block" });
 
+  for (const hold of [false, true]) {
+    test(`a waiter begins on the way to ${hold ? "Hold" : "Pause"}`, async ({ page, orchard }) => {
+      const { mock } = orchard;
+      if (hold) {
+        mock.pause("prj-orchard");
+        mock.project("prj-orchard").paused!.goesOn = ["t-logs"];
+      }
+      mock.noRoom.set("t-logs-build", "The disk has too little room.");
+      Object.assign(mock.task("t-logs").phaseDetails[0]!, { status: "working", run: { generation: 1, accountId: "acc-codex", ownLogins: false, startedAt: new Date().toISOString(), publication: 1, revision: 1 } });
+      await orchard.open(hold ? "tasks/t-logs" : "projects/prj-orchard");
+      if (!hold) await pick(page, "Pause");
+      const ask = page.getByRole("region", { name: hold ? "This task goes on" : "Pause Orchard?" });
+      await expect(ask).toContainText("waits for room on the disk");
+      const path = hold ? "/api/tasks/t-logs/hold" : "/api/projects/prj-orchard/pause";
+      await page.route("**" + path, async (route) => {
+        if (route.request().method() === "POST") mock.noRoom.delete("t-logs-build");
+        await route.continue();
+      });
+      const answer = page.waitForResponse((res) => res.url().endsWith(path) && res.request().method() === "POST");
+      await ask.getByRole("button", { name: hold ? "Hold it again" : "Pause", exact: true }).click();
+      expect((await answer).status()).toBe(409);
+      expect(orchard.sent().at(-1)?.body).toMatchObject({ waits: [{ phaseId: "t-logs-build", generation: 1 }] });
+      expect(mock.project("prj-orchard").paused?.goesOn).toEqual(hold ? ["t-logs"] : undefined);
+    });
+  }
+
   test("words that go away are not gone without a word", async ({ page, orchard }) => {
     const { mock } = orchard;
     await orchard.open("projects/prj-orchard");
@@ -401,6 +427,16 @@ test("an agent whose news came meanwhile stands beside the tap that lets it go o
   mock.changed(["t-logs"]);
   await expect(page.getByRole("region", { name: /at work on/ })).toBeVisible();
   expect(mock.task("t-logs").phaseDetails[0]!.run!.generation).toBe(2);
+});
+
+test("an agent that was approved and whose news came is counted once", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  approved(orchard, "t-logs");
+  heard(orchard, "t-logs");
+  mock.pause("prj-orchard");
+  await orchard.open("projects/prj-orchard");
+  await expect(card(page).getByRole("listitem")).toHaveCount(2);
+  await expect(card(page).getByRole("button", { name: "Resume and start 1 agent", exact: true })).toBeVisible();
 });
 
 test("a tap is not said to start nothing before the Host answered whether an agent goes on", async ({ page, orchard }) => {

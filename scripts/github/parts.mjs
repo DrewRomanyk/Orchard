@@ -21,6 +21,7 @@ import { keyOf, MOST_BY_CHANCE, ROW_TRIES, verdict } from "../chance.mjs";
 import { isDivided, kindOf, readPart, sayPart } from "../divide.mjs";
 import { outside } from "../lane.mjs";
 import { AREAS, guardsOfAreas } from "../strict.mjs";
+import { GROUP } from "../places.mjs";
 import { ORIGINS } from "../trunk.mjs";
 import { AT_GITHUB, hidden, ONLY_BY_CHANCE, read as readLog, saysNoTest, TEST, testsIn } from "../what-ran.mjs";
 import { choose, judge } from "./checks.mjs";
@@ -33,10 +34,12 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 export const DIVIDED = { rust: { seconds: 1500, most: 5 }, pages: { seconds: 700, most: 3 }, host: { seconds: 1000, most: 2 } };
 
 /** The parts that a plan of check.mjs needs, those behind the build by themselves. */
-export function partsOf({ steps }) {
+export function partsOf({ steps, division = "ordinary" }) {
+  if (!["ordinary", "group"].includes(division)) throw new Error("Unknown division of the check.");
   const all = [...Map.groupBy(steps, one => one.kind)].flatMap(([kind, its]) => {
     const { seconds, most } = DIVIDED[kind] ?? { seconds: Infinity, most: 1 };
-    const of = its.some(one => isDivided(one.name)) ? Math.min(most, Math.max(1, Math.ceil(its.reduce((sum, one) => sum + one.seconds, 0) / seconds))) : 1;
+    const divided = its.some(one => isDivided(one.name));
+    const of = !divided ? 1 : division === "group" ? GROUP[kind] : Math.min(most, Math.max(1, Math.ceil(its.reduce((sum, one) => sum + one.seconds, 0) / seconds)));
     // The page alone is no reason for a build: whoever needs it builds it, see check.mjs.
     if (kind === "build" && its.every(one => one.name === "Web: build the page")) return [];
     return Array.from({ length: of }, (_, at) => ({ kind, at: at + 1, of }));
@@ -91,8 +94,14 @@ export function gaps({ plan, told, commit, wanted = Object.values(partsOf(plan))
     }
     // Only a repeat may lack time, because the same test has run once before it.
     const late = ran[0].isRepeat ? [...ran.flatMap(one => one.share.late ?? []), ...told.flatMap(one => one.late).filter(one => one.step === name).map(one => one.key)] : [];
-    const has = new Set([...ran.flatMap(one => one.share.ran), ...late]), without = unique(all).filter(one => !has.has(one));
+    const copies = Number(/, (\d+) times$/.exec(name)?.[1] ?? 1);
+    const played = Map.groupBy(ran.flatMap(one => one.share.ran), key => key), missed = new Set(late);
+    const expected = new Set(all), without = all.filter(key => !played.has(key) && !missed.has(key));
+    if (expected.size !== all.length) wrong.push(`the list of "${name}" names a test twice`);
     if (without.length > 0) wrong.push(`no part ran ${without.length} of ${all.length} tests of "${name}", such as ${without[0]}`);
+    if ([...played.keys(), ...missed].some(key => !expected.has(key))) wrong.push(`a part ran tests outside the list of "${name}"`);
+    const uneven = all.find(key => played.has(key) && (played.get(key).length !== copies || missed.has(key)));
+    if (uneven) wrong.push(`the parts of "${name}" disagree on how often to play ${uneven}`);
   }
   return wrong;
 }
@@ -174,7 +183,9 @@ export function queueResult({ plan, told, commit, base, seconds }) {
 
 const { SHA: commit, RUNNER_TEMP: temporary = "", GITHUB_REPOSITORY: repository } = process.env;
 const TOLD = path(temporary, "told"), PLAN = path(TOLD, "plan.json"), PACKED = path(temporary, "built", "built.tar.zst"), BUILT = path(root, "target/check/built.json");
-const event = () => JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+// A whole try plays the same steps on the test merge. It has its own read-only report.
+const event = () => process.env.GITHUB_EVENT_NAME === "workflow_dispatch" && process.env.BASE
+  ? { merge_group: { base_sha: process.env.BASE } } : JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
 /** What checks.mjs chooses on the own computers too. */
 const chosen = () => choose(event());
 /** What check.mjs gets. No test may have the job's token, nor words such as CI, which change what tools do. check.mjs needs to know that GitHub throws the computer away, and hands that on to nobody. */
@@ -196,7 +207,7 @@ async function plan() {
   mkdirSync(TOLD, { recursive: true });
   const code = await check("--plan", PLAN);
   if (code !== 0) return process.exitCode = code;
-  const said = { ...JSON.parse(readFileSync(PLAN, "utf8")), began: Date.now() };
+  const said = { ...JSON.parse(readFileSync(PLAN, "utf8")), began: Date.now(), division: process.env.DIVISION || "ordinary" };
   writeFileSync(PLAN, JSON.stringify(said));
   // The trunk as it is now, for all parts, because it can move until they begin.
   const trunk = execFileSync("git", ["rev-parse", ORIGINS], { cwd: root, encoding: "utf8" }).trim();
@@ -244,7 +255,7 @@ async function join() {
   const its = existsSync(PLAN) ? read("plan.json") : undefined, { runs } = chosen();
   const group = event().merge_group, parts = names.map(read);
   let answer = !its ? { state: "error", title: "No result: nobody planned this check. If only some jobs were started again, start all of them", text: "" }
-    : (group ? queueResult : result)({ plan: its, told: parts, commit, base: group?.base_sha, seconds: (Date.now() - its.began) / 1000, what: runs });
+    : (group ? queueResult : result)({ plan: its, told: parts, commit, base: process.env.BASE || group?.base_sha, seconds: (Date.now() - its.began) / 1000, what: runs });
   // A lost result job can hide a failure that its parts already reported. Never use an earlier pass to fill a gap.
   const previous = path(temporary, "previous");
   if (group && existsSync(previous)) {

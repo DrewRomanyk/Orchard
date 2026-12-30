@@ -1,6 +1,6 @@
 // Guards tap, rights, leaves, data: an action outside needs a tap on what was shown, and no words are lost
 import type { Locator, Page } from "@playwright/test";
-import { audit, beside, doing as besideTask, expect, holdRequest, more, NOTHING_SENT, part, presses, rested, tapRow, test } from "./orchard.ts";
+import { audit, beside, doing as besideTask, expect, holdRequest, more, NOTHING_SENT, part, presses, rested, styled, tapRow, test } from "./orchard.ts";
 import type { Artifacts } from "../../mock/artifacts.ts";
 
 const PULL = "tasks/t-pays?panel=artifact.t-pays.art-pull";
@@ -1036,6 +1036,117 @@ for (const height of [130, 640]) {
   });
 }
 
+const TOO_MUCH = `for (let i = 0; i < 100; i++) say("nothing");`;
+for (const [how, { under, moves }] of Object.entries<{ under: boolean; moves?: string }>({
+  "below a panel that gets another height": { under: true, moves: `say("ui/notifications/size-changed", { height: 640 }); ${READY}` },
+  "below a panel that is closed because it says too much": { under: true, moves: TOO_MUCH },
+  // At the end of the page, which gets shorter: the browser scrolls, and what stands above moves down.
+  "above a panel that gets lower": { under: false, moves: `say("ui/notifications/size-changed", { height: 120 });` },
+  "above a panel that is closed because it says too much": { under: false, moves: TOO_MUCH },
+  // The new one begins with the height that every panel begins with.
+  "above a high panel that comes in another version": { under: false },
+})) {
+  test(`a button takes no tap for a moment ${how}`, async ({ page, orchard }) => {
+    if (!under) await page.setViewportSize({ width: page.viewportSize()!.width, height: 1000 });
+    // The button rests for half a second. Here that lasts longer, so that a slow computer taps in time too.
+    await page.addInitScript(() => {
+      const later = window.setTimeout;
+      window.setTimeout = ((then: () => void, ms?: number) => later(then, ms === 500 ? 2500 : ms)) as typeof window.setTimeout;
+    });
+    orchard.mock.artifacts.files.set("orchard/flag-file", panel(""));
+    await orchard.open(FLAG);
+    const its = page.locator('iframe[title="Panel by orchard/flag-file"]');
+    const frame = (await (await its.elementHandle())!.contentFrame())!;
+    await frame.waitForFunction("typeof say === 'function'");
+    const height = () => its.evaluateAll(([one]) => one?.clientHeight);
+    if (!moves) {
+      await frame.evaluate(`say("ui/notifications/size-changed", { height: 640 }); ${READY}`);
+      await expect.poll(height).toBe(640);
+      await expect(its).toHaveAttribute("data-shown");
+    }
+    const began = await height();
+    if (under) {
+      await page.getByText("Details", { exact: true }).last().click(); // On a wide page the task beside it has some too.
+      await page.getByText("Take it off this task").click();
+      // Where the browser keeps it in its place, nothing has to rest.
+      await styled(page, "* { overflow-anchor: none }");
+    } else {
+      await page.getByRole("button", { name: /^More actions for/ }).last().click();
+      await page.getByRole("menuitem", { name: "Take off this task" }).click();
+    }
+    const button = page.getByRole("button", { name: "Take it off", exact: true });
+    await expect(button).toBeVisible();
+    if (!under) await its.evaluate((el) => {
+      let around: Element | null = el;
+      while (around && !(around.scrollHeight > around.clientHeight && /auto|scroll/.test(getComputedStyle(around).overflowY))) around = around.parentElement;
+      (around ?? document.documentElement).scrollTop = 1e6;
+    });
+    await rested(button);
+    const at = async () => (await button.boundingBox())!;
+    const taps = async () => {
+      await button.scrollIntoViewIfNeeded();
+      const { x, y, width, height } = await at();
+      await (await presses(page, { x: x + width / 2, y: y + height / 2 }))();
+    };
+    const was = await at();
+    if (moves) await frame.evaluate(moves);
+    else {
+      const { artifacts } = orchard.mock;
+      artifacts.kind("orchard/flag-file").shown = "another";
+      artifacts.changed(artifacts.get("art-flag"));
+    }
+    await expect.poll(height, "the panel has another height").not.toBe(began);
+    expect(Math.abs((await at()).y - was.y), "and it has moved the button").toBeGreaterThan(20);
+    await taps();
+    await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+    expect(orchard.sent()).toEqual([]);
+    await rested(button);
+    await taps();
+    await expect.poll(() => orchard.sent().map(({ path }) => path.split("/").at(-1))).toEqual(["unlink"]);
+  });
+}
+
+test("a panel that begins again and again gets no more time than any other", async ({ page, orchard }) => {
+  orchard.mock.artifacts.files.set("orchard/flag-file", panel(""));
+  await orchard.open(FLAG);
+  const its = page.locator('iframe[title="Panel by orchard/flag-file"]');
+  // From outside, because in Chrome a frame that loads itself again did so only once.
+  const loads = await its.evaluateHandle((el: HTMLIFrameElement) => {
+    const count = { all: 0 };
+    el.addEventListener("load", () => { count.all += 1; });
+    const again = setInterval(() => { if (el.isConnected) el.src = el.src; else clearInterval(again); }, 700);
+    return count;
+  });
+  await expect(page.getByText("The panel did not answer.")).toBeVisible({ timeout: 9000 });
+  expect(await loads.evaluate(({ all }) => all), "it did begin again").toBeGreaterThan(2);
+});
+
+test("a panel that had settled gets time of its own for another page", async ({ page, orchard }) => {
+  // Its first page has used up nearly all of the time by then, without anybody having to wait for it.
+  await page.addInitScript(() => {
+    const now = performance.now.bind(performance);
+    const clock = { later: 0, begun: 0 };
+    performance.now = () => now() + clock.later;
+    addEventListener("message", ({ data }) => { if ((data as { method?: string }).method === "ui/notifications/initialized") clock.begun += 1; });
+    Object.assign(window, { clock });
+  });
+  const begins = `say("ui/notifications/size-changed", { height: 200 }); ${READY}`;
+  orchard.mock.artifacts.files.set("orchard/flag-file", panel(begins));
+  await orchard.open(FLAG);
+  const its = page.locator('iframe[title="Panel by orchard/flag-file"]');
+  await expect(its).toHaveAttribute("data-shown");
+  // A slow one, and twice: right after one that was ready, the page can take the next for ready before it says so.
+  orchard.mock.artifacts.files.set("orchard/flag-file", panel(`setTimeout(() => { ${begins} }, 1200);`));
+  await its.evaluate((el: HTMLIFrameElement) => {
+    (window as unknown as { clock: { later: number } }).clock.later = 5500;
+    el.addEventListener("load", () => { el.src = el.src; }, { once: true });
+    el.src = el.src;
+  });
+  await expect.poll(() => page.evaluate(() => (window as unknown as { clock: { begun: number } }).clock.begun), "the last page began too").toBe(2);
+  await expect(its).toHaveAttribute("data-shown");
+  await expect(page.getByText("The panel did not answer.")).toHaveCount(0);
+});
+
 for (const late of ["kinds", "artifacts/art-flag"]) {
   test(`a yes names the words on screen, also while ${late} is still the old answer`, async ({ page, orchard }) => {
     const { mock } = orchard;
@@ -1338,11 +1449,11 @@ test("a press on the heading of a section counts once, and only while the owner 
   await heading.click();
   await expect(section).not.toHaveAttribute("open");
 
-  for (const over of ["a", "button", "summary", "input", "select", "textarea", "label", "menuitemradio", "option", "tab"]) {
+  for (const over of ["a", "button", "summary", "input", "select", "textarea", "label", "menuitemradio", "option", "tab", "switch"]) {
     await press(heading, async ({ x, y }) => {
       await moves(true);
       await page.evaluate(({ x, y, over }) => {
-        const role = /^(menu|option|tab)/.test(over);
+        const role = /^(menu|option|tab|switch)/.test(over);
         const el = document.body.appendChild(document.createElement(role ? "div" : over));
         if (role) el.role = over;
         if (over === "a") el.setAttribute("href", "#/tasks/t-pays?panel=artifact.t-pays.art-flag");
