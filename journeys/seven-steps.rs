@@ -1851,7 +1851,10 @@ fn without_a_choice_every_result_goes_to_the_owner() {
     let place = Place::new();
     let (orchard, project) = has_a_lead(&place);
     let path = format!("/api/projects/{project}/accepts");
-    assert_eq!(orchard.get(&path), json!({ "settings": [] }));
+    assert_eq!(
+        orchard.get(&path),
+        json!({ "settings": [], "leadActs": false })
+    );
     let task = orchard.add_task(&project, "Quiet at night");
     orchard.start_phase(&task, "Implement");
     let said = until_tried(&orchard, &task, "Implement");

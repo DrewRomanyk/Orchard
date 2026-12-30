@@ -10,7 +10,7 @@ import { choose, useSettings } from "../ui/settings.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { budgetWord, count, list } from "../ui/words.ts";
-import { AskAgain, Kept } from "./AskAgain.tsx";
+import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
 import { AtLimit } from "./AtLimit.tsx";
 import { terms } from "./facts.ts";
 import { Keeps } from "./Keeps.tsx";
@@ -139,6 +139,7 @@ function Row({ account, accounts }: { account: Account; accounts: Account[] }) {
       {!account.available && !account.limit && <p className="note">{!account.asking && "Not available. "}<Inert text={account.why ?? ""} /></p>}
       <Kept account={account} />
       <AskAgain account={account} useful={!account.needsRestart && !takenBack && (account.kept !== undefined || (!account.available && !account.limit))} />
+      <RunsAs account={account} />
       {/* One that is gone has nothing to say, but earlier work still names it. */}
       {account.pays !== "" && (
         <>
@@ -152,7 +153,6 @@ function Row({ account, accounts }: { account: Account; accounts: Account[] }) {
           <More title="Access and billing">{() => (
             <Facts rows={[
               ...(shows ? [] : bill),
-              ...(account.runsAs === undefined ? [] : [["Runs as", <Inert text={account.runsAs} />]] as [string, ReactNode][]),
               ["Starts", account.starts === "ask" && account.byUse !== undefined
                 ? "When you tap, or where you approved it beforehand. A project’s Lead does not start by itself on it, unless you allow that below."
                 : account.starts === "ask"
