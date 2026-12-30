@@ -1310,6 +1310,17 @@ async fn a_hold_that_only_the_program_saw_counts_too() -> Result<()> {
     change.reads(&good("two")).await?;
     goes(change.by_rule().await?);
 
+    // The next look can show another commit already, and the one that was held comes back later.
+    let change = Change::open().await?;
+    change.desk.store.held_there("home", &change.id).await?;
+    for commit in ["two", "three"] {
+        change.reads(&good(commit)).await?;
+    }
+    assert!(change.plan().await?.is_some(), "nobody held this one");
+    change.reads(&good("one")).await?;
+    let asked = Allowed::No(NotNow::AskedOwner);
+    assert_eq!(change.by_rule().await?, asked);
+
     // Another kind cannot see the label. That holds its merge too until the next look at this one.
     let mut change = Change::open().await?;
     let (_, card) = change.card(&change.task).await?;
