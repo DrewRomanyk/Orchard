@@ -374,7 +374,10 @@ impl<T: std::fmt::Debug> Why for Tapped<T> {
 
 /// The taps that an archived project does not refuse, and why.
 const STILL: &[(&str, &str)] = &[
-    ("create_project", "about no project that is there"),
+    (
+        "add_project",
+        "both ways of creating a project touch no existing project",
+    ),
     ("bring_project_back", "ends it"),
     ("delete_project", "only an archived one can be deleted"),
     ("stop", "a worker can be stopped at any time"),
