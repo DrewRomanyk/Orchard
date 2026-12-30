@@ -28,16 +28,16 @@ use crate::{
     by_use::Token,
     desk::*,
     types::{
-        Finding, HelpKind, HelpState, Id, NOT_ANSWERED, NOT_READ, Problem, Refusal, ReviewWord,
-        TaskStage, TaskSummary, Weight, With,
+        Finding, FindingBecame, HelpKind, HelpState, Id, NOT_ANSWERED, NOT_READ, Problem, Refusal,
+        ReviewWord, TaskStage, TaskSummary, Weight, With,
     },
 };
 
 const NO_SUCH_RESULT: &str = "No result with this ID waits for you, so nothing was accepted. Call \
     take_messages and use the `resultId` of one of the `results`.";
 
-const NO_LIST: &str = "Only the review of a pull request has the list `findings`. Leave it out, and \
-    name each finding in `gaps`.";
+const NO_LIST: &str = "Only the review of a pull request or of a design has the list `findings`. Leave \
+    it out, and name each finding in `gaps`.";
 
 const NO_DESIGN: &str = "There is no design that belongs to this brief yet. Save one with \
     write_design, then finish the step.";
@@ -1060,13 +1060,34 @@ impl WorkerDesk for Orchard {
         let snapshot = brief::snapshot(&view.await?)?;
         let advice = lists::advice(design.advice);
         advised(&optional::parts(&snapshot.workflow), &advice)?;
+        let answered = design.answered.into_iter().map(|one| store::FindingAnswer {
+            review: one.review,
+            finding: one.finding,
+            repaired: one.became == FindingBecame::Repaired,
+            why: one.why.trim().into(),
+        });
+        let answered: Vec<_> = answered.collect();
         let kept = (self.store)
-            .write_design(&worker, design.after, &design.text, &advice)
+            .write_design(&worker, design.after, &design.text, &advice, &answered)
             .await?;
         let revision = match kept {
             Designed::Saved(revision) | Designed::Already(revision) => revision,
             Designed::Fenced => return Err(over()),
             Designed::NotForThis => return Err(not_saved(&Progress::WrongRole)),
+            Designed::NoSuchFinding(at) => {
+                let one = &answered[at];
+                return Err(refuse(
+                    Problem::Invalid,
+                    &format!(
+                        "Entry {} of `answered` names finding {} of the review {}, which is not there or \
+                         is named twice. Nothing was saved. Copy both from `review` in `designSoFar` of \
+                         get_brief, and try again.",
+                        at + 1,
+                        one.finding,
+                        one_name(&one.review)
+                    ),
+                ));
+            }
             Designed::Unread => {
                 return Err(refuse(
                     Problem::Outdated,
@@ -1131,7 +1152,8 @@ impl WorkerDesk for Orchard {
         let note = "Proposed as the result.";
         let written = self.write(&worker, note, &finish.handled).await?;
         // The store asks again. Here nobody first repairs a place in a list that they may not have.
-        if !finish.findings.is_empty() && written.standing.before.is_none() {
+        let has_list = written.standing.designs && written.standing.review;
+        if !finish.findings.is_empty() && !has_list && written.standing.before.is_none() {
             return Err(not_proposed(NO_LIST));
         }
         self.is_solved(

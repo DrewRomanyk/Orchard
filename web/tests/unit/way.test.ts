@@ -44,6 +44,14 @@ test("the way has the task's own phases and only what follows them", () => {
   assert.deepEqual(nextIn(wayOf(half, github)).map(({ word }) => word), ["Pull request", "Checks and reviewers", "Merged"]);
 });
 
+test("a review of a design is left out only once the owner says so", () => {
+  const steps = [phase("draft", "stopped"), phase("read", "blocked")].map((one) => ({ ...one, designs: true }));
+  const own = (needsReview?: string) => task(steps, { design: { latest: { number: 2 } }, designing: { accepted: { number: 1, revision: 1 }, versions: [{ revision: 2, forBrief: true, reviews: [] }], needsReview } });
+  const words = (of: Task) => wayOf(of, undefined).slice(0, 4).map(({ word, is }) => `${word} ${is}`);
+  assert.deepEqual(words(own("read")), ["Brief past", "Draft left", "Read later", "Design now"]);
+  assert.deepEqual(words(own()), ["Brief past", "Draft left", "Read left", "Design now"]);
+});
+
 test("every address that a task ever had leads to its place", () => {
   const of = task([phase("build", "done"), phase("review", "result")], { requests: [{ id: "q", phaseId: "build" }] });
   for (const [address, leads] of [

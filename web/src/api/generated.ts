@@ -475,6 +475,16 @@ export type Approval = {
   outdates: Array<string>,
   /** `Task.leftOut.id`, which this ends. */
   leftOut?: string,
+  /**
+   * `review.resultId` of this version in `Task.designing`, or of the newest one before it that has one for
+   * the same `accepted`. Then this one changed since, and the owner approves it all the same.
+   */
+  review?: string,
+  /**
+   * The owner wants no review. Only with `Designing.needsReview` on screen, and without this it is
+   * refused then.
+   */
+  withoutReview?: boolean,
   /** With the same tap: these phases start by themselves from now on. */
   startsItself?: ByItself,
   /** One for each of `Task.optional`. The approval holds for exactly these. */
@@ -1381,6 +1391,8 @@ export type Continue = {
    * `baseCommit` is this one.
    */
   newerBase?: string,
+  /** As in `Start`. */
+  design?: number,
 };
 
 /**
@@ -1525,6 +1537,25 @@ export type DesignEdit = {
   closes: Array<string>,
 };
 
+export type DesignFinding = {
+  found: Finding,
+  /** Absent as long as it is open. */
+  answer?: FindingAnswer,
+};
+
+/** What somebody who did not write a design found in exactly one version of it. It approves nothing. */
+export type DesignReview = {
+  resultId: string,
+  accountId: string,
+  at: string,
+  word: ReviewWord,
+  summary: string,
+  /** What it should have looked at and could not. */
+  gaps: Array<string>,
+  /** The heaviest first. Everybody counts them from 1 in this order. */
+  findings: Array<DesignFinding>,
+};
+
 export type DesignRevision = {
   number: number,
   /** Markdown. Show it as inert text: no HTML, images or remote content. */
@@ -1537,7 +1568,9 @@ export type DesignVersion = {
   /** The owner, or the account whose agent wrote it. */
   by: string,
   at: string,
-  /** It was written for the brief that is accepted now. */
+  /** The number of the yes to the brief that it was written for. */
+  accepted: number,
+  /** That is the brief that is accepted now. */
   forBrief: boolean,
   /**
    * The runs that got exactly this version to review, oldest first. Whether one ended with a word
@@ -1546,6 +1579,8 @@ export type DesignVersion = {
   reviews: Array<RunOfTask>,
   /** Absent if the owner wrote it. */
   wrote?: RunOfTask,
+  /** The newest one that is over. */
+  review?: DesignReview,
 };
 
 /** How far a task is in which an agent designs with the owner. See decision 022. */
@@ -1562,6 +1597,16 @@ export type Designing = {
   accepted?: Publication,
   /** The newest of `versions`, with its text. */
   design?: DesignRevision,
+  /**
+   * The step of a review that is open only because the design changed after one. The owner can
+   * approve the newest version without it, or start it.
+   */
+  reviewAgain?: string,
+  /**
+   * The step of the workflow that reviews the design, while none is complete for the brief of the
+   * newest version. An approval waits for it, or says that the owner wants none.
+   */
+  needsReview?: string,
 };
 
 /** In bytes, as everything about storage. */
@@ -1776,6 +1821,20 @@ export type Finding = {
   evidence: string,
   place?: FoundAt,
 };
+
+/** Words of the agent that designs. Nobody checked them. */
+export type FindingAnswer = {
+  became: FindingBecame,
+  why: string,
+  /** The version that it wrote with this. */
+  revision: number,
+};
+
+/**
+ * - `repaired`: the next version of the design has it.
+ * - `not_followed`: the agent that designs decided against it, and said why.
+ */
+export type FindingBecame = "repaired" | "not_followed";
 
 export type FinishPullRequest = {
   requestId: string,
@@ -2098,6 +2157,8 @@ export type InboxItem = {
    * is the first of them. Those that the Lead has are not counted while others wait for the owner.
    */
   questions?: number,
+  /** Of `approve_design`, if nobody reviewed the newest version. */
+  unreviewed?: Unreviewed,
   /** Why somebody proposed the action, in the words of an agent or a kind. Show it as a quote. */
   why?: string,
   /** What the worker said or did last, while it is at work. */
@@ -4079,6 +4140,8 @@ export type Reopen = {
   opens?: SeenInitiative,
   /** `Task.leftOut.id`, which this ends. */
   leftOut?: string,
+  /** The newest design on screen. Only for a step that designs. */
+  design?: SeenDesign,
   note: string,
 };
 
@@ -4572,6 +4635,12 @@ export type SeenCheck = {
   attempt: number,
 };
 
+/** `review` is as in `Approval`. */
+export type SeenDesign = {
+  revision: number,
+  review?: string,
+};
+
 /** An initiative exactly as it was on screen. */
 export type SeenInitiative = {
   id: string,
@@ -5053,6 +5122,11 @@ export type Start = {
   asks?: Asks,
   /** As in `ByItself`. */
   keep?: boolean,
+  /**
+   * `revision` of the newest version in `Task.designing`, which this worker would read. Only for a step
+   * that reviews the design.
+   */
+  design?: number,
 };
 
 /**
@@ -5683,6 +5757,12 @@ export type Unlink = {
 };
 
 /**
+ * `changed`: somebody reviewed a version before it, and the owner can approve this one all the same.
+ * `never`: no review of a design for this brief is complete, see `Designing.needsReview`.
+ */
+export type Unreviewed = "changed" | "never";
+
+/**
  * Sections of a design that still say exactly what the template says. The template is the one of
  * the workflow as it was when the task or the list was made. It refuses nothing.
  */
@@ -6228,7 +6308,9 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Delivery: { state: "DeliveryState" },
   DeliveryState: ["waiting", "delivered", "failed"],
   Design: { revisions: "RevisionLine", latest: "DesignRevision", publication: "Publication", edit: "DesignEdit", untouched: "Untouched" },
-  DesignVersion: { reviews: "RunOfTask", wrote: "RunOfTask" },
+  DesignFinding: { found: "Finding", answer: "FindingAnswer" },
+  DesignReview: { word: "ReviewWord", findings: "DesignFinding" },
+  DesignVersion: { reviews: "RunOfTask", wrote: "RunOfTask", review: "DesignReview" },
   Designing: { brief: "DesignRevision", versions: "DesignVersion", accepted: "Publication", design: "DesignRevision" },
   Downloads: { preparing: "Preparing" },
   Draft: { mentions: "Mentions" },
@@ -6245,6 +6327,8 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   FileKind: ["program", "ordinary", "link"],
   FileWas: ["added", "changed", "removed"],
   Finding: { weight: "Weight", place: "FoundAt" },
+  FindingAnswer: { became: "FindingBecame" },
+  FindingBecame: ["repaired", "not_followed"],
   FinishPullRequest: { shown: "SendingShown", byItself: "ActsThen" },
   FolderKind: ["bundle", "pack", "kind"],
   FolderRead: { at: "ReadAt" },
@@ -6258,7 +6342,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   How: ["observe", "batch", "wake"],
   InPause: { waits: "SeenWorker" },
   Inbox: { items: "InboxItem", sorted: "Sorted", lines: "InboxLine", proposals: "ListWaits", paused: "WaitsThere" },
-  InboxItem: { section: "Section", kind: "InboxKind", step: "LatestStep" },
+  InboxItem: { section: "Section", kind: "InboxKind", unreviewed: "Unreviewed", step: "LatestStep" },
   InboxKind: ["question", "result", "stopped", "continue", "accept_brief", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "action", "news", "wish", "to_open", "rollout", "to_settle"],
   InboxLine: { of: "LineOf", priority: "Priority" },
   Incoming: { id: "VersionOf", whose: "Whose", files: "TheirFile", earlier: "EarlierReview" },
@@ -6349,7 +6433,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Refusal: { error: "Problem" },
   Refused: { what: "FolderKind" },
   RenewChecks: { checks: "CheckCommand", was: "CheckCommand" },
-  Reopen: { closes: "SeenRequest", saves: "SeenSave", opens: "SeenInitiative" },
+  Reopen: { closes: "SeenRequest", saves: "SeenSave", opens: "SeenInitiative", design: "SeenDesign" },
   Repository: { checks: "CheckCommand", howToTry: "HowToTry" },
   ResultDecision: { checks: "SeenCheck", decision: "Verdict", continues: "Continues", sends: "SendsThen" },
   ResultVerdict: ["accepted", "sent_back"],
@@ -6434,6 +6518,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Try: { failed: "FailedCheck" },
   TryCheck: { check: "CheckCommand" },
   TryStep: ["later", "again", "interrupted", "owner"],
+  Unreviewed: ["changed", "never"],
   UsualAgent: { agent: "Agent" },
   Verdict: ["accept", "only_accept", "send_back"],
   Wait: { step: "StepKind", until: "Point", reads: "PointRead" },

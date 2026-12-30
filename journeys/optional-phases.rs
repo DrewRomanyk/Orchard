@@ -70,6 +70,7 @@ async fn approves_with(
         stops: &[],
         outdates,
         left_out: None,
+        review: None,
         starts: starts.map(|phases| ByItself {
             account: "codex",
             phases,
@@ -101,6 +102,7 @@ fn first(chosen: &[Chosen]) -> Approve<'_> {
         stops: &[],
         outdates: &[],
         left_out: None,
+        review: None,
         starts: None,
         drafts: None,
         optional: chosen,
@@ -511,6 +513,7 @@ async fn begins(desk: &Desk, task: &str, name: &str) -> Result<(Handed, String)>
                 waiting: &waiting,
                 newer: None,
                 joins: None,
+                design: None,
             };
             let handed = done(desk.store.resume(tap(), &phase.id, shown, order).await?);
             let from = handed.files.clone();
@@ -940,6 +943,7 @@ async fn what_was_sent_or_merged_gets_no_further_step_after_another_approval() -
             stops: &[],
             outdates: &[],
             left_out: view.left_out.as_ref().map(|one| &*one.id),
+            review: None,
             starts: None,
             drafts: None,
             optional: &off,

@@ -82,7 +82,7 @@ pub use artifacts::{
 pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsView, ToStart};
 pub use begin::{Begin, BegunWithLead, In};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
-pub use briefs::{AcceptBrief, Designed};
+pub use briefs::{AcceptBrief, Designed, FindingAnswer};
 pub use came_back::{CameBack, LetAct, RestView, RestsAt, Would};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
@@ -150,7 +150,7 @@ pub use talk::{
     AboutKind, MessageAbout, Ran as LeadRan, Said as LeadSaid, TalkForLead, TalkShown, TalkState,
     TalkView, ThreadForLead, UpTo, WishedIn, WithThread, Word,
 };
-pub use tasks::{Approve, Began, NewPhase, NewTask, Published};
+pub use tasks::{Approve, Began, NewPhase, NewTask, Published, Reviewed};
 pub use threads::{
     Away, Became, CameFrom, FOR_LEAD as LONGEST_FOR_LEAD, Finds, Folder, FolderRead, FolderUsed,
     HandedTo, NewFolder, Place as ThreadPlace, ReadAt, ThreadView,
@@ -165,7 +165,8 @@ pub use wishes::{
 };
 pub use words::{AcceptedCommit, Report, Says, Taken};
 pub use workers::{
-    Asks, Batch, Handed, Joins, Order, Progress, Reach, Replaced, Saving, Shown, StartTap, Worker,
+    Asks, Batch, First, Handed, Joins, Order, Progress, Reach, Replaced, Saving, Shown, StartTap,
+    Worker,
 };
 
 use std::{
@@ -226,7 +227,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 79; // design phase
+pub const VERSION: i64 = 80; // design review
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -245,6 +246,10 @@ const ROOMS: i64 = 34;
 
 /// The version that brought artifacts, in the place of a design that no Host ever used.
 const ARTIFACTS: i64 = 41;
+
+/// The version whose reviews of a design open again once the design changes. A build that was never
+/// merged had the number before it already, and left them done.
+const DESIGN_REVIEW: i64 = 80;
 
 /// The version that brought the right to open something new.
 const CREATING: i64 = 45;
@@ -912,6 +917,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     if version < WITHOUT_PLUGINS {
         tx.execute("DROP VIEW IF EXISTS risks").await?;
         without_plugins::end_every_yes(&mut tx).await?;
+    }
+    if version < DESIGN_REVIEW {
+        briefs::open_older_reviews(&mut tx).await?;
     }
     if never_said_where_undone {
         // Of several times only the last one is known. The oldest data had no phases before the schema.

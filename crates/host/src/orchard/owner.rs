@@ -16,7 +16,7 @@ use orchard_core::{
 use orchard_runner::{Becomes, Commit, is_a_model};
 use orchard_store::{
     self as store, Accept, Allows, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
-    LeadSetting, LeadShown, NewPhase, Order, OwnWords, PauseShown, Plan, ProjectView, Ranks,
+    First, LeadSetting, LeadShown, NewPhase, Order, OwnWords, PauseShown, Plan, ProjectView, Ranks,
     Receiver, Refusal as No, RestsAt, RolloutsOf, Running, Says, SeenArchiving, Settings, Shown,
     StartsByItself, StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView, Undoes, Word,
 };
@@ -184,6 +184,10 @@ pub(super) fn refused(why: No) -> Refusal {
         No::NoDesign => (
             Problem::Blocked,
             "This is the brief. An agent designs in this task first, or you write the design yourself.",
+        ),
+        No::NotReviewed => (
+            Problem::Blocked,
+            "No review of this design is complete. Have it reviewed, or approve it without a review.",
         ),
         No::PhaseBlocked(Blocker::PreviousPhase) => {
             (Problem::Blocked, "Accept the phase before this one first.")
@@ -2479,6 +2483,16 @@ impl OwnerDesk for Orchard {
             stops: &stops,
             outdates: &approval.outdates,
             left_out: approval.left_out.as_deref(),
+            review: match (approval.review.as_deref(), approval.without_review) {
+                (Some(_), Some(true)) => {
+                    let why =
+                        "An approval names the review that you read, or says that you want none.";
+                    return Err(Refusal::new(Problem::Invalid, why));
+                }
+                (Some(id), _) => Some(orchard_store::Reviewed::Saw(id)),
+                (None, Some(true)) => Some(orchard_store::Reviewed::Without),
+                (None, _) => None,
+            },
             starts: self.with_the_yes(tap, starts, &phases, &asks).await?,
             drafts: drafts.as_ref().map(Drafts::right),
             optional: &chosen,
@@ -2580,20 +2594,14 @@ impl OwnerDesk for Orchard {
             ..self.order(&account, start.publication, start.plan, &asks)
         };
         let waiting = messages(&start.waiting)?;
-        let (base, earlier) = (&start.base_commit, &start.earlier);
-        let store = &self.store;
-        let done = match start.keep {
-            Some(true) => {
-                store
-                    .start_and_keep(tap, phase, base, earlier, &waiting, order)
-                    .await
-            }
-            _ => {
-                store
-                    .start(tap, phase, base, earlier, &waiting, order)
-                    .await
-            }
+        let first = First {
+            base: &start.base_commit,
+            earlier: &start.earlier,
+            waiting: &waiting,
+            keep: start.keep == Some(true),
+            design: start.design,
         };
+        let done = self.store.start_first(tap, phase, first, order).await;
         if let Did::Now(handed) = did(done?)? {
             self.launch(handed.worker, account.id, start.signed_in);
         }
@@ -2635,6 +2643,7 @@ impl OwnerDesk for Orchard {
             waiting: &waiting,
             newer: resume.newer_base.as_deref(),
             joins: together.as_ref().map(Together::joins),
+            design: resume.design,
         };
         let order = Order {
             pause: pause_shown(resume.pause, resume.pace),
@@ -2795,6 +2804,7 @@ impl OwnerDesk for Orchard {
             saves: &saves.map(|s| (s.phase_id, s.number)).collect::<Vec<_>>(),
             opens: opens(&reopen.opens),
             left_out: reopen.left_out.as_deref(),
+            design: (reopen.design.as_ref()).map(|one| (one.revision, one.review.as_deref())),
         };
         let done = (self.store).reopen(tap, &reopen.result_id, undoes, &reopen.note);
         did(done.await?)?;

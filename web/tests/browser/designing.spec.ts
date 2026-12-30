@@ -1,7 +1,7 @@
 // Guards tap: what the owner reads before their yes to a design is about that design, and every way to what its agent needs leads there
 import type { Locator, Page } from "@playwright/test";
-import type { DesignVersion, HelpRequest, Phase, Run, Task } from "../../src/api/types.ts";
-import { audit, dock, expect, part, tapRow, test, type Orchard } from "./orchard.ts";
+import type { Approval, DesignReview, DesignVersion, HelpRequest, Phase, Run, Task } from "../../src/api/types.ts";
+import { audit, dock, expect, type Orchard, part, step, tapRow, test } from "./orchard.ts";
 
 const AT = "2026-12-28T09:00:00Z";
 const run: Run = { generation: 1, accountId: "acc-codex", startedAt: AT, ownLogins: false, publication: 1, revision: 1, endedAt: AT, ending: "finished" };
@@ -26,7 +26,7 @@ function designed({ mock }: Orchard, texts: string[], designs: number[], more: {
   task.design = { id: task.design.id, title: task.title, revisions, latest: newest([texts.length]) };
   task.designing = {
     brief: newest(revisions.map(({ number }) => number).filter((number) => !designs.includes(number))),
-    versions: designs.map((revision) => ({ revision, by: "acc-codex", at: AT, forBrief: true, reviews: [], wrote: { phaseId: DRAFT, generation: 1 }, ...more.version })),
+    versions: designs.map((revision) => ({ revision, by: "acc-codex", at: AT, accepted: 1, forBrief: true, reviews: [], wrote: { phaseId: DRAFT, generation: 1 }, ...more.version })),
     undoes: [], template: "", accepted: yes(1, 1), ...(designs.length && { design: newest(designs) }),
   };
   mock.changed([task.id]);
@@ -39,41 +39,212 @@ const V2 = "# Guide\n\nOne page.\n";
 const approve = (page: Page, name: string) => page.getByRole("region", { name: `Approve ${name}` });
 const asked = (page: Page) => page.getByRole("region", { name: "What is asked of you" });
 
-test("what a review found in a design stands beside the yes to it, and a version that nobody reviewed says so", async ({ page, orchard }) => {
-  const review = { word: "findings" as const, generation: 1 };
-  const result = { id: "res-reads", commit: "", publication: 1, revision: 1, at: AT, summary: "The first page is missing.", gaps: ["Nobody says who signs in."], review, decision: { kind: "accepted" as const, by: "Orchard", at: AT } };
-  const task = designed(orchard, [BRIEF, V1], [2], { version: { reviews: [{ phaseId: READS, generation: 1 }] }, reads: { result } });
+const REVIEW: DesignReview = { resultId: "res-reads", accountId: "acc-codex", at: AT, word: "findings", summary: "The first page is missing.", gaps: ["Nobody says who signs in."], findings: [{ found: { weight: "blocks", text: "Nobody finds the door.", evidence: "I read each page." } }] };
+
+test("what a review found in a design stands beside the yes to it, and a version that came after it says so", async ({ page, orchard }) => {
+  const task = designed(orchard, [BRIEF, V1], [2], { version: { reviews: [{ phaseId: READS, generation: 1 }], review: REVIEW }, reads: {} });
   await orchard.open("tasks/t-guide");
   await expect(approve(page, "v1")).toBeVisible();
   const text = part(page, "Design");
-  await expect(text).toContainText("The review of v1: something has to be repaired or could not be checked.");
+  await expect(text).toContainText("The review of v1: 1 finding, 1 open.");
   await text.getByRole("button", { name: "Read it", exact: true }).click();
-  const found = text.getByRole("region", { name: "Review of the design" });
-  await expect(found.getByRole("heading", { name: "Review of the design" })).toBeFocused();
+  const found = text.getByRole("region", { name: "Review of v1" });
+  await expect(found.getByRole("heading", { name: "Review of v1" })).toBeFocused();
   await expect(found).toContainText("Nobody says who signs in.");
-  await expect(found).toContainText("The first page is missing.");
-  await expect(found).toContainText("Codex reviewed v1, ");
-  await expect(page.getByText(/Nobody (has )?reviewed/)).toHaveCount(0);
+  await expect(found).toContainText("Nobody finds the door.");
+  await expect(found).toContainText("You still decide.");
+  await expect(page.getByText(/[Cc]hanged since (the|its) review/)).toHaveCount(0);
   await audit(page);
 
-  // Its agent writes another one, which nobody looked at.
+  // Its agent writes another one, which nobody looked at. That one needs no review.
   const { versions } = task.designing!;
   orchard.mock.world.texts.get(task.id)!.set(3, V2);
   task.design.revisions.push({ number: 3, author: "acc-codex", at: AT });
   task.design.latest = task.designing!.design = { number: 3, text: V2 };
-  versions.push({ ...versions[0]!, revision: 3, reviews: [] });
+  const { review: _, ...before } = versions[0]!;
+  versions.push({ ...before, revision: 3, reviews: [] });
   orchard.mock.changed([task.id]);
   await page.reload();
   await expect(approve(page, "v2")).toBeVisible();
-  await expect(asked(page)).toContainText("Nobody has reviewed v2 yet.");
-  await expect(text).toContainText("Nobody has reviewed v2 yet. The review of v1:");
+  await expect(asked(page)).toContainText("It changed since its review.");
+  await expect(text).toContainText("Changed since the review. The review of v1:");
   await expect(found).toContainText("v2 came after it.");
+  await dock(page).getByRole("button", { name: "Approve the design and start Build" }).click();
+  await expect.poll(() => sentApproval(orchard).length).toBe(1);
+  expect(sentApproval(orchard)[0], "the Host hears which review the owner saw").toMatchObject({ revision: 3, review: "res-reads" });
+});
 
-  // While somebody reads it, nothing is missing.
-  Object.assign(task.phaseDetails[1]!, { status: "working", run: { ...run, generation: 2, endedAt: undefined, ending: undefined }, result: undefined });
+for (const [what, taps] of [["goes back", "/reopen"], ["is reviewed again", "/continue"]] as const) test(`a design ${what} as the version that was on screen`, async ({ page, orchard }) => {
+  const task = designed(orchard, [BRIEF, V1, V2], [2, 3], { reads: { status: "ready", baseCommit: "a1b2c3d", result: undefined } as unknown as Partial<Phase> });
+  Object.assign(task.designing!.versions[0]!, { reviews: [{ phaseId: READS, generation: 1 }], review: REVIEW });
+  task.designing!.reviewAgain = READS;
   orchard.mock.changed([task.id]);
-  await page.goto(`${orchard.url}#/tasks/t-guide?show=design`);
-  await expect(text).not.toContainText("Nobody has reviewed");
+  await orchard.open("tasks/t-guide");
+  const text = part(page, "Design");
+  if (taps === "/reopen") {
+    await text.getByText("Ask for changes, with 1 finding").click();
+    await text.getByRole("button", { name: "Send it back" }).click();
+  } else {
+    await text.getByRole("link", { name: "Have v2 reviewed" }).click();
+    await expect(page.getByRole("heading", { name: "Have v2 reviewed" })).toBeVisible();
+    await audit(page);
+    await page.getByRole("button", { name: "approve v2 as it is" }).click();
+    await expect(approve(page, "v2")).toBeVisible();
+    await page.goBack();
+    await dock(page).getByRole("button", { name: /^Review v2 with/ }).click();
+  }
+  const sent = () => orchard.sent().filter(({ path }) => path.endsWith(taps)).map(({ body }) => (body as { design?: unknown }).design);
+  await expect.poll(sent).toEqual([taps === "/reopen" ? { revision: 3, review: "res-reads" } : 3]);
+});
+
+/** The one that reads the design failed, so no review is complete. */
+function unread(orchard: Orchard): Task {
+  const task = designed(orchard, [BRIEF, V1], [2], { reads: { status: "stopped", run: { ...run, ending: "lost", detail: "Its tool ended." }, result: undefined } as unknown as Partial<Phase> });
+  task.designing!.needsReview = READS;
+  orchard.mock.changed([task.id]);
+  return task;
+}
+const WITHOUT = "Approve without a review and start Build";
+const sentApproval = (orchard: Orchard) => orchard.sent().filter(({ path }) => path.endsWith("/approve")).map(({ body }) => body as Approval);
+
+test("while no review is complete the page offers one, and to go without is a choice of its own", async ({ page, orchard }) => {
+  unread(orchard);
+  await orchard.open("tasks/t-guide");
+  // What failed comes first, and leads to the design.
+  await expect(dock(page).getByRole("button", { name: /^Continue/ })).toBeVisible();
+  await page.getByRole("button", { name: "approve it without a review" }).click();
+  const waits = page.getByRole("region", { name: "Review v1" });
+  await expect(waits).toContainText("No review of this design is complete.");
+  await expect(asked(page)).toContainText("No review of it is complete.");
+  await expect(dock(page).getByRole("button", { name: /and start Build/ })).toHaveCount(0);
+  await audit(page);
+  await dock(page).getByRole("link", { name: "Review again" }).click();
+  await expect(dock(page).getByRole("button", { name: /^Continue/ })).toBeVisible();
+  await page.goBack();
+  await dock(page).getByRole("button", { name: "Approve without a review", exact: true }).click();
+  await expect(approve(page, "v1")).toBeFocused();
+  expect(orchard.sent()).toEqual([]);
+  await audit(page);
+  await dock(page).getByRole("button", { name: WITHOUT }).click();
+  await expect.poll(() => sentApproval(orchard).length).toBe(1);
+  expect(sentApproval(orchard)[0]).toMatchObject({ withoutReview: true, startsItself: { phases: [{ phaseId: "t-guide-build" }] } });
+  expect(sentApproval(orchard)[0]).not.toHaveProperty("review");
+});
+
+test("a second review that failed says why, and the design can still be approved", async ({ page, orchard }) => {
+  const task = designed(orchard, [BRIEF, V1, V2], [2, 3], { reads: { status: "stopped", baseCommit: "a1b2c3d", run: { ...run, generation: 2, ending: "lost", detail: "Its tool ended." }, result: undefined } as unknown as Partial<Phase> });
+  Object.assign(task.designing!.versions[0]!, { reviews: [{ phaseId: READS, generation: 1 }], review: REVIEW });
+  Object.assign(task.designing!.versions[1]!, { reviews: [{ phaseId: READS, generation: 2 }] });
+  task.designing!.reviewAgain = READS;
+  orchard.mock.changed([task.id]);
+  await orchard.open("tasks/t-guide");
+  await part(page, "Design").getByRole("link", { name: "Have v2 reviewed" }).click();
+  await expect(page.getByRole("heading", { name: /^The last worker/ })).toBeVisible();
+  await expect(page.getByText("Its tool ended.").first()).toBeVisible();
+  await expect(page.getByText("An agent reads v2")).toHaveCount(0);
+  await expect(dock(page).getByRole("button", { name: /^Continue with/ })).toBeVisible();
+  await audit(page);
+  await page.getByRole("button", { name: "approve v2 as it is" }).click();
+  await expect(approve(page, "v2")).toBeVisible();
+});
+
+for (const between of [80, 450]) test(`two taps in one place, ${between} ms apart, are no choice to go without a review`, async ({ page, orchard }) => {
+  const task = unread(orchard);
+  // The owner wrote it, so the first button stands where the second one comes.
+  Object.assign(task.phaseDetails[1]!, { status: "blocked", run: undefined });
+  delete task.designing!.versions[0]!.wrote;
+  orchard.mock.changed([task.id]);
+  await orchard.open("tasks/t-guide?show=design");
+  const first = dock(page).getByRole("button", { name: "Approve without a review", exact: true });
+  await expect(first).toBeVisible();
+  const box = (await first.boundingBox())!;
+  const at = [box.x + box.width / 2, box.y + box.height / 2] as const;
+  // Each is a click of its own, as with a finger. The browser marks the second one of a mouse itself.
+  await page.mouse.click(...at);
+  await page.waitForTimeout(between);
+  const second = await dock(page).getByRole("button", { name: WITHOUT }).boundingBox();
+  expect(second && at[0] > second.x && at[0] < second.x + second.width && at[1] > second.y && at[1] < second.y + second.height, "it is the other button now").toBe(true);
+  await page.mouse.click(...at);
+  await expect(dock(page)).toContainText("The page had just changed here, so nothing was sent.");
+  expect(orchard.sent()).toEqual([]);
+  await expect(page.locator("[data-moved]")).toHaveCount(0);
+  await dock(page).getByRole("button", { name: WITHOUT }).click();
+  await expect.poll(() => sentApproval(orchard).length).toBe(1);
+});
+
+test("an approval says which findings it leaves, and leads to where they go back", async ({ page, orchard }) => {
+  designed(orchard, [BRIEF, V1], [2], { version: { reviews: [{ phaseId: READS, generation: 1 }], review: REVIEW }, reads: {} });
+  await orchard.open("tasks/t-guide");
+  await expect(asked(page)).toContainText("Finding 1 of its review is open.");
+  await expect(dock(page)).toContainText("Finding 1 does not go back with this.");
+  await audit(page);
+  await dock(page).getByRole("button", { name: "Ask for changes instead" }).click();
+  await expect(part(page, "Design").getByText("Ask for changes, with 1 finding")).toBeInViewport();
+  const tick = part(page, "Design").getByRole("checkbox", { name: "Send back finding 1" });
+  await expect(tick).toHaveAccessibleDescription("Nobody finds the door.");
+  await tick.uncheck();
+  await expect(dock(page)).not.toContainText("go back with this");
+});
+
+test("the way to a review says what stands there, and is as wide as the button beside it on a phone", async ({ page, orchard }) => {
+  const task = unread(orchard);
+  await orchard.open("tasks/t-guide?show=design");
+  const way = (name: string) => dock(page).getByRole("link", { name, exact: true });
+  await expect(way("Review again")).toBeVisible();
+  await expect(asked(page).getByText("Waits for you too"), "the bar offers it already").toHaveCount(0);
+  if (page.viewportSize()!.width < 500) {
+    const without = await dock(page).getByRole("button", { name: "Approve without a review", exact: true }).boundingBox();
+    expect((await way("Review again").boundingBox())!.width).toBeGreaterThanOrEqual(without!.width - 1);
+  }
+  const reads = task.phaseDetails[1]!;
+  reads.status = "asks";
+  orchard.mock.changed([task.id]);
+  await expect(way("Answer its question")).toBeVisible();
+  // While somebody reads it, the owner sees this only with an edit of their own, which they began before.
+  await dock(page).getByRole("button", { name: "Edit the design" }).click();
+  await page.getByRole("textbox", { name: "Design" }).fill(V2);
+  Object.assign(reads, { status: "working", run: { ...run, endedAt: undefined, ending: undefined } });
+  orchard.mock.changed([task.id]);
+  await orchard.open("tasks/t-guide?show=design&rev=2");
+  await expect(way("See the review")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Review v1" })).toContainText("An agent is still at work on one.");
+});
+
+test("a review that is complete by now is read before a yes that was meant to go without", async ({ page, orchard }) => {
+  const task = unread(orchard);
+  await orchard.open("tasks/t-guide?show=design");
+  await dock(page).getByRole("button", { name: "Approve without a review", exact: true }).click();
+  await expect(dock(page).getByRole("button", { name: WITHOUT })).toBeEnabled();
+  delete task.designing!.needsReview;
+  Object.assign(task.designing!.versions[0]!, { reviews: [{ phaseId: READS, generation: 2 }], review: REVIEW });
+  task.phaseDetails[1]!.status = "done";
+  orchard.mock.changed([task.id]);
+  await expect(dock(page).getByRole("status").filter({ hasText: "Changed while you were here:" })).toContainText("that a review of it is complete");
+  await expect(dock(page).getByRole("button", { name: WITHOUT })).toHaveCount(0);
+  await expect(part(page, "Design")).toContainText("Nobody finds the door.");
+  await dock(page).getByRole("button", { name: "I read what changed" }).click();
+  await dock(page).getByRole("button", { name: "Approve the design and start Build" }).click();
+  await expect.poll(() => sentApproval(orchard).length).toBe(1);
+  expect(sentApproval(orchard)[0]).toMatchObject({ review: "res-reads" });
+  expect(sentApproval(orchard)[0]).not.toHaveProperty("withoutReview");
+});
+
+test("where nobody can review yet the page says why, and only offers to go without", async ({ page, orchard }) => {
+  const task = unread(orchard);
+  // The owner wrote it, so the agent before the review never handed anything in.
+  const [draft, reads] = task.phaseDetails;
+  Object.assign(draft!, { status: "ready", run: undefined, result: undefined });
+  Object.assign(reads!, { status: "blocked", run: undefined, blockedBy: "Draft the design is not done yet." });
+  delete task.designing!.versions[0]!.wrote;
+  // The owner let the review start by itself, and not the agent before it.
+  task.startsItself = { number: 1, accountId: "acc-claude", phaseIds: [reads!.id], by: "Drew", at: AT, holds: true, tries: 0, triesUsed: 0, says: "It starts after the step before it." };
+  orchard.mock.changed([task.id]);
+  await orchard.open("tasks/t-guide");
+  await expect(page.getByRole("region", { name: "Review v1" })).toContainText("You wrote it yourself, and only a design from an agent can be reviewed so far.");
+  await expect(asked(page).getByText("Waits for you too"), "nobody waits for the agent that the owner did without").toHaveCount(0);
+  await expect(step(page, "Read the design"), "nobody left it out yet").toHaveText(/, later$/);
+  await expect(dock(page).getByRole("link", { name: /review/i })).toHaveCount(0);
+  await expect(dock(page).getByRole("button", { name: "Approve without a review", exact: true })).toBeVisible();
 });
 
 test("a question that the agent of a design asked leads to that question", async ({ page, orchard }) => {

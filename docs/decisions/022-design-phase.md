@@ -32,7 +32,23 @@ The first phase of a workflow can say [`designs`](../../contracts/pack/README.md
 - **The project's checks do not run for it,** because it changed no file. Else a check that fails on the base branch would send a design back.
 - **It ends a step with a design.** `finish_phase` is refused as long as there is none that the step wrote for the accepted brief. One that the owner writes by hand takes the step's place, so nobody has to finish it.
 - **It can recommend yes or no for each [optional part](003-dispatch.md#optional-phases-and-steps),** with a reason. The same text with another recommendation is another version, because the owner can be reading the one before. In a task with this phase the Lead recommends none, because nobody has designed anything yet.
-- **A reviewer gets one exact version,** the newest when its run begins, which the database notes down itself, and says about that one what they found. The page shows that beside the design before the owner approves it. If a newer version comes, the page says that nobody reviewed it.
+- **At most one step of the phase reviews.** Two would each say something about another version once the design changes between them.
+- **A reviewer gets one exact version,** the newest when its run begins, which the database notes down itself, and says about that one what they found. If a newer version comes, the page says that nobody reviewed it.
+- **A reviewer writes no design.** The Host offers it no `write_design`, and the store refuses one from a step that reviews.
+
+## What a review found
+
+A review is a step inside this phase. It has no conversation to offer and approves nothing. What it found stands on the page with the version that it is about.
+
+- **Each finding has a weight and a number,** the heaviest first. The number is the same for the agents and for the owner.
+- **The owner ticks what goes back.** Whatever is open and more than small is ticked at first. The tap sends one sentence with the numbers, which they read before, and their own words after it. A finding by itself starts nobody and is no order, because a model wrote it. An approval sends none of them, and says which it leaves.
+- **Whoever designs answers with the version that they write:** repaired, and where, or not followed, and why. An answer is saved together with its version or not at all, and is refused if it names a finding that no review of this task has. It is the word of the agent, so the page says whose word it is.
+- **What nobody answered is open.** Nothing asks the agent for an answer to each, because the owner can have sent only some. What is open or was not followed stands first, and what is repaired is folded below.
+- **Other words about a finding are another version.** The owner could be reading this one. Only a repeat that says exactly the same changes nothing.
+- **After a repair the task waits for the owner, not for another review.** The page and the list of what needs them say that it changed since the review. They can approve it like that, or have it reviewed. An agent that reviews every repair could go round for ever at the owner's cost. The same holds if the agent leaves the design as it is, or if the owner writes the next version by hand, also while somebody reads the one before.
+- **A tap is for the version and the review on screen.** An approval and a design that goes back name the review, also one of a version before, and so does the Host's record of them. The start of a review names the version that it would read. If either is another one by then, the owner reads that first.
+- **With a review in the workflow, an approval waits for one that is complete.** It has to be of this design or of a version before it for the same brief. If it failed, or nobody began, the page offers another one, and as a choice of its own to approve without a review. The tap says so, and the Host refuses it once a review is complete, because the owner then has something to read. After the first approval nobody reviews designs any more, so no later one waits for that.
+- **One reviewer is enough.** Several that read the same version side by side are not built.
 
 ## How it goes on
 

@@ -38,6 +38,7 @@
     {"schema": "worker-tools/save_progress.schema.json", "field": "note", "kind": "text", "most": 1200},
     {"schema": "worker-tools/save_progress.schema.json", "field": "handled", "kind": "refs", "most": 200},
     {"schema": "worker-tools/write_design.schema.json", "field": "text", "kind": "text", "most": 20000},
+    {"schema": "worker-tools/write_design.schema.json", "field": "answered", "kind": "answered", "most": 50},
     {"schema": "worker-tools/finish.schema.json", "field": "note", "kind": "text", "most": 1200},
     {"schema": "worker-tools/finish.schema.json", "field": "handled", "kind": "refs", "most": 200},
     {"schema": "worker-tools/attach_evidence.schema.json", "field": "claim", "kind": "text", "most": 1200},

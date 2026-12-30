@@ -37,9 +37,10 @@ const isMerged = (task: Task): boolean => {
 const isThere = (sent: SentPullRequest | undefined, result: string | undefined) => sent?.state === "opened" && sent.resultId === result;
 
 /** What a task is at until its first design is approved. One that the owner wrote themselves waits for no agent. */
-function designAt(task: Task, { accepted, versions }: Designing): At {
+function designAt(task: Task, { accepted, versions, reviewAgain }: Designing): At {
   if (!accepted) return "brief";
-  const next = open(task).find(({ designs }) => designs);
+  // Nobody has to review a design again that was repaired after a review.
+  const next = open(task).find(({ id, designs }) => designs && id !== reviewAgain);
   const newest = versions.at(-1);
   return next && !(newest?.forBrief && !newest.wrote) ? { phase: next.id } : "design";
 }
@@ -78,6 +79,8 @@ export function wayOf(task: Task, project: Project | undefined): WayStep[] {
     const phase = typeof at === "string" ? undefined : task.phaseDetails.find(({ id }) => id === at.phase);
     // The owner wrote the design themselves, so no agent did this step.
     const byHand = phase?.designs === true && !phase.run && i < place;
+    // Nobody said yet that the design does without its review.
+    if (byHand && phase.id === task.designing?.needsReview) return { at, word, key: keyOf(at), is: "later" };
     return { at, word, key: keyOf(at), is: phase?.status === "left_out" || byHand ? "left" : i < place || (i === place && over) ? "past" : i === place ? "now" : "later" };
   });
 }
@@ -133,6 +136,8 @@ export function placeIn(task: Task, project: Project | undefined, params: URLSea
     if (about) return { at: now, phase, named, made: { what: MADE[show as keyof typeof MADE], phase: about } };
   }
   const newer = task.stage === "dropped" ? undefined : newerIn(task);
+  // The owner asks for another review, which the task does not wait for.
+  if (named && named.id === task.designing?.reviewAgain && show === null && task.stage !== "dropped") return { at: { phase: named.id }, phase: named, named };
   if (show === "design" || show === "brief") {
     const text = textIn(task, show, Number(params.get("rev")) || undefined);
     const at = newer === text || task.stage !== "dropped" && (edits.includes(text) || text === "design" && canTake(task)) ? text : now;

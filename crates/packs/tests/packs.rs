@@ -540,6 +540,17 @@ fn a_workflow_can_begin_with_a_phase_that_designs() {
         ),
         (
             json!([
+                designs(vec![
+                    draft(),
+                    review(),
+                    step("Read it again", json!({"review": true}))
+                ]),
+                phase("Build", vec![write()])
+            ]),
+            "so at most one of its steps can be a review",
+        ),
+        (
+            json!([
                 step("Draft", json!({"designs": true})),
                 step("Write", json!({"readOnly": false}))
             ]),

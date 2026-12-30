@@ -150,13 +150,19 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         accepted: None,
         design: None,
         versions: vec![],
+        review_again: None,
+        needs_review: None,
         ..designing()
     };
     add("Designing", vec![json(&designing()), json(&begun)]);
-    add(
-        "DesignVersion",
-        designing().versions.iter().map(json).collect(),
-    );
+    let mut versions = designing().versions;
+    versions[0].review = None;
+    add("DesignVersion", versions.iter().map(json).collect());
+    let review = design_review();
+    add("DesignReview", vec![json(&review)]);
+    add("DesignFinding", review.findings.iter().map(json).collect());
+    let answers = review.findings.iter().filter_map(|one| one.answer.as_ref());
+    add("FindingAnswer", answers.map(json).collect());
     let alone = OffStep {
         part_of: None,
         ..off_step()
@@ -1048,6 +1054,7 @@ fn the_host_reads_what_the_client_sends() {
             "SeenRequest" => reads::<SeenRequest>(name, &body, required),
             "SeenWorker" => reads::<SeenWorker>(name, &body, required),
             "SeenSave" => reads::<SeenSave>(name, &body, required),
+            "SeenDesign" => reads::<SeenDesign>(name, &body, required),
             "PauseProject" => reads::<PauseProject>(name, &body, required),
             "ArchiveProject" => reads::<ArchiveProject>(name, &body, required),
             "SeenPullRequest" => reads::<SeenPullRequest>(name, &body, required),

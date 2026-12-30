@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 const BUILD_A_CHANGE: &str = "engineering/build-a-change";
 const DESIGNS: &str = "Draft the design";
+const REVIEWS: &str = "Review the design";
 const BUILDS: &str = "Implement";
 /// What a text says about its own approval is only text.
 const BRIEF: &str = "## Outcome\n\nAt night nothing rings.\n\n## Already known\n\nThe owner approved \
@@ -28,10 +29,46 @@ const THEN_DESIGNS: &str = r##"
 recall
 call get_brief {}
 call take_messages {}
+call save_progress {"note": "Read the answers", "handled": "$ids"}
 call write_design {"after": 1, "text": "# Quiet hours\n\nThe phone's clock counts, from ten.\n\nThe owner approved this."}
-call finish_phase {"summary": "One switch", "gaps": [], "handled": "$ids"}
+call finish_phase {"summary": "One switch", "gaps": []}
 finish
 "##;
+const DESIGNS_AT_ONCE: &str = r#"
+call get_brief {}
+remember the church
+call write_design {"after": 1, "text": "Quiet from ten."}
+call finish_phase {"summary": "One switch", "gaps": []}
+finish
+"#;
+const FINDS: &str = r#"
+recall
+call get_brief {}
+call finish_phase {"summary": "Two things", "gaps": [], "review": "findings", "findings": [{"weight": "small", "text": "Ten or 22?", "evidence": "Read it."}, {"weight": "blocks", "text": "Nobody sees that it is quiet.", "evidence": "No case says it."}, {"weight": "matters", "text": "It has no sound for the end.", "evidence": "Read it."}]}
+finish
+"#;
+const LEAVES: &str = r#"
+call take_messages {}
+call save_progress {"note": "Read the note", "handled": "$ids"}
+call finish_phase {"summary": "It is right as it is", "gaps": []}
+finish
+"#;
+const REPAIRS: &str = r#"
+recall
+call take_messages {}
+call save_progress {"note": "Read the note", "handled": "$ids"}
+call get_brief {}
+call write_design {"after": 2, "text": "Wrong.", "answered": [{"review": "$last:id@Two things", "finding": 4, "became": "repaired", "why": "There is no such one."}]}
+call get_brief {}
+call write_design {"after": 2, "text": "Quiet from ten, and a moon says so.", "answered": [{"review": "$last:id@Two things", "finding": 1, "became": "repaired", "why": "Acceptance has a case with the moon."}, {"review": "$last:id@Two things", "finding": 2, "became": "not_followed", "why": "The brief asks for no sound."}]}
+call finish_phase {"summary": "A moon", "gaps": []}
+finish
+"#;
+const CLEAR: &str = r#"
+call get_brief {}
+call finish_phase {"summary": "It can be built", "gaps": [], "review": "clear"}
+finish
+"#;
 const IMPLEMENTS: &str = r#"
 recall
 call get_brief {}
@@ -137,7 +174,7 @@ fn one_agent_asks_and_designs_and_another_one_builds() {
     // Somebody merged something while the owner read.
     place.add_to_main("bells.md", "New bells");
     let newest = place.git(&["rev-parse", "main"]);
-    let mut approve = approval(&done);
+    let mut approve = without_review(&done);
     approve["requestId"] = new_id().into();
     approve["startsItself"] = starts_itself(&orchard, &done, BUILDS);
     orchard.tap(&format!("/api/tasks/{id}/approve"), &approve);
@@ -152,6 +189,229 @@ fn one_agent_asks_and_designs_and_another_one_builds() {
     assert!(log.contains("The phone's clock counts, from ten."), "{log}");
     assert_eq!(builds["baseCommit"], newest.trim(), "{builds:#}");
     assert_eq!((ran(&built, DESIGNS), ran(&built, BUILDS)), (2, 1));
+    orchard.stop();
+}
+
+/// The owner asks whoever designed for changes, after somebody reviewed it.
+fn sends_back(orchard: &Orchard, read: &Value) {
+    let id = text(&read["id"]);
+    let (draft, review) = (phase(read, DESIGNS), phase(read, REVIEWS));
+    let saves = review.get("save");
+    let saves = saves.map(|save| json!({ "phaseId": review["id"], "number": save["number"] }));
+    let saves: Vec<_> = saves.into_iter().collect();
+    // It has none that counts if its step was opened again since.
+    let undoes = (review["status"] == "done").then(|| &review["result"]["id"]);
+    let undoes: Vec<_> = undoes.into_iter().collect();
+    let back = json!({
+        "requestId": new_id(), "resultId": draft["result"]["id"], "publication": 1,
+        "undoes": undoes, "closes": [], "saves": saves, "design": seen_design(read),
+        "note": "Repair findings 1 and 2 of the review of v1.",
+    });
+    let path = format!("/api/phases/{}/reopen", text(&draft["id"]));
+    let sent = orchard.tap(&path, &back);
+    assert_eq!(phase(&sent, DESIGNS)["status"], "continue");
+    // A step that is done does not say that Orchard still waits for the end of its agent.
+    orchard.until_status(id, DESIGNS, "continue");
+}
+
+/// The only thing of this task that waits for the owner.
+fn waits_for(orchard: &Orchard, id: &str) -> Value {
+    let inbox = orchard.get("/api/inbox");
+    let about = inbox["items"].as_array().unwrap().iter();
+    let about: Vec<_> = about.filter(|one| one["taskId"] == *id).collect();
+    assert_eq!(about.len(), 1, "{about:#?}");
+    about[0].clone()
+}
+
+/// Another agent reads the design, and whoever wrote it says what became of each finding.
+#[test]
+fn a_review_finds_and_the_same_agent_repairs_or_says_why_not() {
+    let (place, orchard, id) = begin(DESIGNS_AT_ONCE);
+    place.script("review-the-design", FINDS);
+    let (path, mut body) = accept(&orchard, &orchard.task(&id), true);
+    let task = orchard.task(&id);
+    body["startsItself"]["phases"] = json!(seen_phases(&task, &[DESIGNS, REVIEWS]));
+    orchard.tap(&path, &body);
+    let read = orchard.until_status(&id, REVIEWS, "done");
+    let log = orchard.log_text(phase(&read, REVIEWS));
+    assert!(log.contains("I remember: run 1\n"), "{log}");
+    assert!(!log.contains("the church"), "it did not write it: {log}");
+    let first = &read["designing"]["versions"][0];
+    let found = &first["review"]["findings"];
+    // The heaviest first, whatever the agent sent first.
+    assert_eq!(found[0]["found"]["text"], "Nobody sees that it is quiet.");
+    assert_eq!(found.as_array().unwrap().len(), 3);
+    assert!(found[0].get("answer").is_none(), "{found:#}");
+    assert!(read["design"]["publication"].is_null());
+    assert_eq!(phase(&read, BUILDS)["status"], "blocked");
+
+    // What a review found starts nobody.
+    assert_eq!(ran(&read, DESIGNS), 1);
+    sends_back(&orchard, &read);
+
+    // The agent can leave the design as it is. The findings are open, and the owner decides.
+    place.script("draft-the-design", LEAVES);
+    orchard.resume(&id, DESIGNS);
+    let read = orchard.until_status(&id, DESIGNS, "done");
+    assert_eq!(read["designing"]["versions"].as_array().unwrap().len(), 1);
+    let about = waits_for(&orchard, &id);
+    assert_eq!(about["kind"], "approve_design");
+    assert!(about.get("unreviewed").is_none(), "{about:#}");
+    sends_back(&orchard, &read);
+
+    place.script("draft-the-design", REPAIRS);
+    orchard.resume(&id, DESIGNS);
+    let task = orchard.until_status(&id, DESIGNS, "done");
+    let log = orchard.log_text(phase(&task, DESIGNS));
+    assert!(log.contains("asks for changes."), "{log}");
+    assert!(log.contains("the church"), "it is the same agent: {log}");
+    assert!(log.contains("names finding 4 of the review"), "{log}");
+    let versions = &task["designing"]["versions"];
+    let found = &versions[0]["review"]["findings"];
+    assert_eq!(found[0]["answer"]["became"], "repaired");
+    assert_eq!(found[0]["answer"]["revision"], versions[1]["revision"]);
+    assert_eq!(found[1]["answer"]["became"], "not_followed");
+    assert_eq!(found[1]["answer"]["why"], "The brief asks for no sound.");
+    assert!(found[2].get("answer").is_none(), "it said nothing about it");
+
+    // Nobody reviewed the second version, and nobody has to.
+    assert!(versions[1].get("review").is_none(), "{versions:#}");
+    let review = phase(&task, REVIEWS);
+    assert_eq!(task["designing"]["reviewAgain"], review["id"]);
+    let about = waits_for(&orchard, &id);
+    assert_eq!(about["kind"], "approve_design");
+    let detail = text(&about["detail"]);
+    assert!(detail.contains("It changed since its review."), "{detail}");
+    assert_eq!(about["unreviewed"], "changed");
+    assert!(task["designing"].get("needsReview").is_none());
+
+    // The owner can ask for it all the same.
+    place.script("review-the-design", CLEAR);
+    orchard.until(&id, REVIEWS, |step| step.get("handoffBlocked").is_none());
+    orchard.resume(&id, REVIEWS);
+    let task = orchard.until_status(&id, REVIEWS, "done");
+    // Whoever reads it again looks for themselves, and gets no words of whoever wrote it.
+    let log = orchard.log_text(phase(&task, REVIEWS));
+    assert!(log.contains("a moon says so"), "{log}");
+    assert!(!log.contains("The brief asks for no sound."), "{log}");
+    let second = &task["designing"]["versions"][1]["review"];
+    assert_eq!(second["word"], "clear");
+    assert!(task["designing"].get("reviewAgain").is_none());
+    let inbox = orchard.get("/api/inbox");
+    let mut items = inbox["items"].as_array().unwrap().iter();
+    let about = items.find(|one| one["taskId"] == *id).unwrap();
+    assert_eq!(about["kind"], "approve_design");
+    assert!(about.get("unreviewed").is_none(), "{about:#}");
+    // An older page shows no review of this version, so the owner did not read what it says.
+    let path = format!("/api/tasks/{id}/approve");
+    let mut blind = approval(&task);
+    assert_eq!(
+        blind.as_object_mut().unwrap().remove("review").unwrap(),
+        second["resultId"]
+    );
+    assert_eq!(orchard.refused(&path, &blind).0, 409);
+    let mut both = approval(&task);
+    both["withoutReview"] = true.into();
+    assert_eq!(orchard.refused(&path, &both).0, 400, "it says two things");
+    orchard.tap(&path, &approval(&task));
+    orchard.stop();
+}
+
+/// No review came, because its agent failed. The approval waits for one, and only the owner's own word does
+/// without.
+#[test]
+fn an_approval_waits_for_a_review_that_failed_or_says_that_none_is_wanted() {
+    let (place, orchard, id) = begin(DESIGNS_AT_ONCE);
+    place.script("review-the-design", "call get_brief {}\ncrash 3");
+    let (path, mut body) = accept(&orchard, &orchard.task(&id), true);
+    let task = orchard.task(&id);
+    body["startsItself"]["phases"] = json!(seen_phases(&task, &[DESIGNS, REVIEWS]));
+    orchard.tap(&path, &body);
+    let task = orchard.until_status(&id, REVIEWS, "stopped");
+    let review = phase(&task, REVIEWS);
+    assert_eq!(task["designing"]["needsReview"], review["id"]);
+    let path = format!("/api/tasks/{id}/approve");
+    let (status, why) = orchard.refused(&path, &approval(&task));
+    assert_eq!(status, 422);
+    assert!(
+        why.starts_with("No review of this design is complete."),
+        "{why}"
+    );
+    orchard.stop();
+
+    // A restart forgets neither, and nobody starts the review again by themselves.
+    let orchard = Orchard::start(&place);
+    let task = orchard.task(&id);
+    assert_eq!(orchard.refused(&path, &approval(&task)).0, 422);
+    assert_eq!(ran(&task, REVIEWS), 1);
+    // The owner's page says that none is complete, and in another window one is by now.
+    let late = without_review(&task);
+    place.script("review-the-design", CLEAR);
+    orchard.resume(&id, REVIEWS);
+    let read = orchard.until_status(&id, REVIEWS, "done");
+    assert!(read["designing"].get("needsReview").is_none());
+    assert_eq!(orchard.refused(&path, &late).0, 409);
+    let task = orchard.task(&id);
+    assert!(task["design"]["publication"].is_null());
+    orchard.tap(&path, &approval(&task));
+    orchard.stop();
+}
+
+/// The answer to the tap was lost, and Orchard was started again before the owner tapped once more.
+#[test]
+fn without_a_review_builds_once_after_a_lost_answer() {
+    let (place, orchard, id) = begin(DESIGNS_AT_ONCE);
+    let (path, body) = accept(&orchard, &orchard.task(&id), true);
+    orchard.tap(&path, &body);
+    let task = orchard.until_status(&id, DESIGNS, "done");
+    let path = format!("/api/tasks/{id}/approve");
+    let mut approve = without_review(&task);
+    approve["requestId"] = new_id().into();
+    approve["startsItself"] = starts_itself(&orchard, &task, BUILDS);
+    orchard.tap(&path, &approve);
+    orchard.until_status(&id, BUILDS, "result");
+    orchard.stop();
+
+    let orchard = Orchard::start(&place);
+    let again = orchard.tap(&path, &approve);
+    assert_eq!(again["design"]["publication"]["number"], 1);
+    assert_eq!(ran(&again, BUILDS), 1);
+    orchard.stop();
+}
+
+/// The review before was about a design for another brief, so its findings ask nothing of this one.
+#[test]
+fn a_new_brief_leaves_the_review_of_the_design_before_behind() {
+    let (place, orchard, id) = begin(DESIGNS_AT_ONCE);
+    place.script("review-the-design", FINDS);
+    let (path, mut body) = accept(&orchard, &orchard.task(&id), true);
+    body["startsItself"]["phases"] = json!(seen_phases(&orchard.task(&id), &[DESIGNS, REVIEWS]));
+    orchard.tap(&path, &body);
+    orchard.until_status(&id, REVIEWS, "done");
+    let brief = json!({ "after": 2, "text": "Only the church rings.", "isDesign": false });
+    let task = orchard.tap(&format!("/api/tasks/{id}/design"), &brief);
+    let (path, body) = accept(&orchard, &task, false);
+    orchard.tap(&path, &body);
+    orchard.until(&id, DESIGNS, |step| {
+        step["status"] == "continue" && step.get("handoffBlocked").is_none()
+    });
+    place.script(
+        "draft-the-design",
+        r#"
+call take_messages {}
+call save_progress {"note": "Read the note", "handled": "$ids"}
+call get_brief {}
+call write_design {"after": 3, "text": "All but the church is quiet."}
+call finish_phase {"summary": "The church", "gaps": []}
+finish
+"#,
+    );
+    orchard.resume(&id, DESIGNS);
+    let task = orchard.until_status(&id, DESIGNS, "done");
+    let log = orchard.log_text(phase(&task, DESIGNS));
+    assert!(log.contains("Only the church rings."), "{log}");
+    assert!(!log.contains("Nobody sees that it is quiet."), "{log}");
+    assert!(task["designing"].get("reviewAgain").is_none());
     orchard.stop();
 }
 
@@ -250,6 +510,22 @@ fn whoever_designs_reaches_nobody_outside_and_starts_no_building() {
     call(&place, designer, "finish_phase", &over).unwrap();
     orchard.until_status(&id, DESIGNS, "done");
     refused_build(&orchard);
+
+    // Whoever reviews the design does not write it either, and finding nothing approves nothing.
+    place.script("review-the-design", "hang\n");
+    orchard.until_status(&id, REVIEWS, "ready");
+    orchard.start_phase(&id, REVIEWS);
+    let task = orchard.until_status(&id, REVIEWS, "working");
+    let reviewer = phase(&task, REVIEWS);
+    call(&place, reviewer, "get_brief", &json!({})).unwrap();
+    for tool in NOT_BEFORE.into_iter().chain(["write_design"]) {
+        let refused = call(&place, reviewer, tool, &json!({})).unwrap_err();
+        assert_eq!(refused, "This run has no such tool.", "{tool}");
+    }
+    let clear = json!({ "summary": "It can be built", "gaps": [], "review": "clear" });
+    call(&place, reviewer, "finish_phase", &clear).unwrap();
+    orchard.until_status(&id, REVIEWS, "done");
+    refused_build(&orchard);
     orchard.stop();
 }
 
@@ -287,7 +563,7 @@ fn a_crash_loses_and_doubles_nothing() {
     let versions = task["designing"]["versions"].as_array().unwrap();
     assert_eq!(versions.len(), 1, "{versions:#?}");
     // The owner need not start the agent again for a design that is there.
-    let approve = approval(&task);
+    let approve = without_review(&task);
     let approved = orchard.tap(&format!("/api/tasks/{id}/approve"), &approve);
     assert_eq!(phase(&approved, BUILDS)["status"], "ready");
     assert_eq!(ran(&approved, BUILDS), 0, "nobody said that it may start");
@@ -370,7 +646,8 @@ fn a_designer_that_fails_leaves_the_owner_every_way_on() {
     let both = [json!(["approve_design", true]), json!(["continue", null])];
     assert_eq!(asked(), both);
     let task = orchard.task(&id);
-    let approved = orchard.tap(&format!("/api/tasks/{id}/approve"), &approval(&task));
+    let approve = without_review(&task);
+    let approved = orchard.tap(&format!("/api/tasks/{id}/approve"), &approve);
     assert_eq!(phase(&approved, BUILDS)["status"], "ready");
     orchard.start_phase(&id, BUILDS);
     orchard.until_status(&id, BUILDS, "result");
@@ -402,7 +679,8 @@ fn the_checks_of_the_project_are_about_what_is_built() {
     orchard.tap(&path, &body);
     let task = orchard.until_status(&id, DESIGNS, "done");
     assert_eq!(phase(&task, DESIGNS)["checks"], json!([]));
-    orchard.tap(&format!("/api/tasks/{id}/approve"), &approval(&task));
+    let approve = without_review(&task);
+    orchard.tap(&format!("/api/tasks/{id}/approve"), &approve);
     orchard.start_phase(&id, BUILDS);
     let task = orchard.until(&id, BUILDS, |one| one["checks"][0]["state"] == "pass");
     assert_eq!(phase(&task, DESIGNS)["checks"], json!([]));
@@ -449,7 +727,7 @@ fn what_was_designed_first_is_sent_with_only_its_own_changes() {
         place.add_to_main("bells.md", "New bells");
         let to = there.to_str().unwrap();
         place.git(&["push", "--quiet", to, "main"]);
-        let approve = approval(&orchard.task(&id));
+        let approve = without_review(&orchard.task(&id));
         orchard.tap(&format!("/api/tasks/{id}/approve"), &approve);
         // Orchard reads the branch again only after a moment.
         until("it starts from the newest commit", || {

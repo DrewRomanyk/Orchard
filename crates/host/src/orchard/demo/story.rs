@@ -689,6 +689,8 @@ impl Visitor {
             stops: vec![],
             outdates: vec![],
             left_out: None,
+            review: None,
+            without_review: None,
             starts_itself: by_itself.then_some(first),
             drafts: None,
             optional: None,
@@ -725,6 +727,7 @@ impl Visitor {
                 pace: None,
                 asks: asks.clone(),
                 keep: None,
+                design: None,
             };
             begun = self.orchard.start(&self.owner, &phase.id, start).await;
             match &begun {
@@ -760,6 +763,7 @@ impl Visitor {
             pace: None,
             asks: asks.clone(),
             newer_base: None,
+            design: None,
         };
         self.orchard.resume(&self.owner, &phase.id, resume).await?;
         Ok(())

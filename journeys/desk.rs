@@ -16,10 +16,10 @@ use orchard_core::{
 };
 use orchard_store::{
     Aim, Approve, Asked, Asking, Began, ByItself, Completing, Decide, DraftRight, Dropping,
-    Finished, Handed, Impossible, LetAct, NewPhase, NewProject, NewTask, NewWait, Order,
+    Finished, First, Handed, Impossible, LetAct, NewPhase, NewProject, NewTask, NewWait, Order,
     PauseShown, Plan, PlanView, ProjectView, Reach, Report, RestView, RestsAt, Saving, Says, Shown,
-    StartsByItself, StartsShown, Store, Taken, TakingUp, Tap, Tapped, Told, Undoes, Verdict,
-    Wording, Worker,
+    StartsByItself, StartsShown, Store, Taken, TakingUp, Tap, Tapped, TaskView, Told, Undoes,
+    Verdict, Wording, Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -30,6 +30,16 @@ static TAPS: AtomicU64 = AtomicU64::new(0);
 
 pub fn tap() -> Tap<'static> {
     named(TAPS.fetch_add(1, Ordering::Relaxed).to_string().leak())
+}
+
+/// The version of the design that this step would read, if it reviews one.
+pub fn reads(view: &TaskView, phase: &str) -> Option<i64> {
+    let now = view.summary.designing.as_ref()?;
+    let reviews = now.reviewers.iter().any(|one| one == phase);
+    now.versions
+        .last()
+        .filter(|_| reviews)
+        .map(|one| one.revision)
 }
 
 pub fn named(request: &str) -> Tap<'_> {
@@ -190,6 +200,7 @@ impl Desk {
             stops: &[],
             outdates,
             left_out: None,
+            review: None,
             starts: None,
             drafts,
             optional: &[],
@@ -375,9 +386,16 @@ impl Desk {
             ..ordered
         };
         let (phase, _, ran, _) = &phases[position];
+        let design = reads(&view, phase);
         if *ran == 0 {
-            let start = self.store.start(tap(), phase, base, &[], &[], order);
-            return start.await;
+            let first = First {
+                base,
+                earlier: &[],
+                waiting: &[],
+                keep: false,
+                design,
+            };
+            return self.store.start_first(tap(), phase, first, order).await;
         }
         let view = &view.phases[position];
         let waiting: Vec<_> = view.waiting.iter().map(|message| message.id).collect();
@@ -390,6 +408,7 @@ impl Desk {
             waiting: &waiting,
             newer: None,
             joins: None,
+            design,
         };
         self.store.resume(tap(), phase, shown, order).await
     }

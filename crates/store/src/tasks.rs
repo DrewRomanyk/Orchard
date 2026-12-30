@@ -7,7 +7,7 @@ use crate::{
     Store, Worker,
     beforehand::{ByItself, Had, Seen, add, is_as_seen, is_as_shown, keep_agent, told},
     board::{New, settle},
-    briefs::{designs, is_a_design, is_design},
+    briefs::{designs, is_a_design, is_design, is_reviewed_first, open_reviews, review_for},
     commands::{Refusal, Tap, Tapped, Touches},
     draft_rights::{self, DraftRight},
     drafts::{End, end},
@@ -99,6 +99,8 @@ pub struct Approve<'a> {
     pub outdates: &'a [String],
     /// What the owner went on without, see [`crate::LeftOut`]. It ends with this.
     pub left_out: Option<&'a str>,
+    /// What the owner knows of a review. `None` where no step of the workflow reviews a design.
+    pub review: Option<Reviewed<'a>>,
     /// The phases that start by themselves from now on, if the owner says so with the same tap.
     pub starts: Option<ByItself<'a>>,
     /// The right to open a draft without another tap, if the owner gives it with this one.
@@ -108,6 +110,15 @@ pub struct Approve<'a> {
     /// The flags that Orchard moves from now on, if the owner says so with the same tap. One for each
     /// schedule of the design in its order, or none.
     pub rollouts: &'a [MayMove<'a>],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reviewed<'a> {
+    /// The one that says the most about this version, by its result. If the design changed since, it is one of
+    /// a version before, and the owner approves this one knowing that.
+    Saw(&'a str),
+    /// The workflow has a review, none is complete, and the owner says that they want none.
+    Without,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -276,6 +287,7 @@ impl Store {
         if let Writes::Design(_) = writes {
             is_design(&mut tx, tap.space, task, after + 1, None).await?;
             optional::advise_nothing(&mut tx, tap.space, task).await?;
+            open_reviews(&mut tx, tap.space, task).await?;
         }
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
@@ -311,6 +323,11 @@ impl Store {
         )) + &told(shown.starts)
             + &ends(shown.left_out)
             + &draft_rights::told(shown.drafts)
+            + &match shown.review {
+                None => String::new(),
+                Some(Reviewed::Saw(id)) => json(&("review", id)),
+                Some(Reviewed::Without) => json(&["without a review"]),
+            }
             + &optional::chosen(shown.optional)
             + &moves(shown.rollouts)
             + &match shown.accepted {
@@ -369,6 +386,13 @@ impl Store {
                 Some(starts) => is_as_shown(&mut tx, space, task, starts).await?,
                 None => true,
             };
+        let (saw, without) = match shown.review {
+            None => (None, false),
+            Some(Reviewed::Saw(id)) => (Some(id), false),
+            Some(Reviewed::Without) => (None, true),
+        };
+        let known = review_for(&mut tx, space, task, shown.revision).await?;
+        let needs = known.is_none() && is_reviewed_first(&mut tx, space, task).await?;
         let counted: Option<i64> = sqlx::query_scalar(
             "SELECT revision FROM publications WHERE space=? AND task=? AND number=?",
         )
@@ -383,10 +407,15 @@ impl Store {
         if !same
             || shown.accepted != newest_yes(&mut tx, space, task).await?
             || !back_to_earlier(&mut tx, space, task, (shown.left_out, why)).await?
+            || known.as_deref() != saw
+            || without && !needs
             || !optional::fits(&mut tx, space, task, shown.optional).await?
             || (open, working, undecided) != (closes, stops, outdates)
         {
             return Ok(Refusal::Outdated.into());
+        }
+        if needs && !without {
+            return Ok(Refusal::NotReviewed.into());
         }
         let number = shown.publication + 1;
         let was_off = optional::off_in(&mut tx, space, task).await?;

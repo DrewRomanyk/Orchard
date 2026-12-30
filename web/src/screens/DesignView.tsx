@@ -1,8 +1,9 @@
 import { useContext, useEffect, useId, useMemo, useState } from "react";
+import { cn } from "cn";
 import { LONGEST_DESIGN } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { AcceptBrief as Sending, NewRevision, Phase, Task } from "../api/types.ts";
-import { Button } from "../components/button.tsx";
+import { Button, buttonVariants } from "../components/button.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { Decide } from "../frame/Bar.tsx";
 import { PanelLink } from "../frame/SidePanel.tsx";
@@ -11,16 +12,17 @@ import { compare, condense, type Row } from "../ui/lines.ts";
 import { nameOf, textAt, type TextAt } from "../ui/design.ts";
 import { Act, Field, More, Place, Wait, When } from "../ui/parts.tsx";
 import { chosenOf, everyStep, switchingOf, type Switched, type Switching } from "../ui/optional.ts";
+import { href } from "../ui/route.ts";
 import { same, useNothingShown, useShown } from "../ui/shown.ts";
 import { designPanel } from "../ui/tabs.ts";
 import { useChange, useHost, useRead, useSent, useTapped, VoiceContext } from "../ui/use.ts";
 import { accountName, count, isRunning, list, ONLY_YOU, tooLong } from "../ui/words.ts";
 import { AcceptBrief, sendsBrief } from "./AcceptBrief.tsx";
-import { Approve, useSwitched } from "./Approve.tsx";
+import { Approve, ASK_FOR_CHANGES, useSwitched } from "./Approve.tsx";
 import { Others } from "./Asked.tsx";
 import { WithChips } from "./Chip.tsx";
 import { OneOf } from "./Choices.tsx";
-import { ReviewLine, ReviewPart } from "./DesignReview.tsx";
+import { ReviewLine, ReviewPart, useTicks } from "./DesignReview.tsx";
 import { LeftToOwner, OPTIONAL } from "./Optional.tsx";
 import { leadTo } from "./Part.tsx";
 import { Reopen } from "./Reopen.tsx";
@@ -88,6 +90,7 @@ function Text({ view, at: part, reading, exact, bar }: Shows) {
   const [picked, pick] = useState<Mode>();
   const [full, setFull] = useState(0);
   const revisionId = useId();
+  const ticks = useTicks(task, shown);
   const isLatest = shown === latest.number;
   const approved = yes?.revision === shown;
   // Against the one that has the owner's yes, or else the version before.
@@ -134,6 +137,10 @@ function Text({ view, at: part, reading, exact, bar }: Shows) {
   const asked = part === "design" && designing ? task.requests.filter(({ phaseId }) => task.phaseDetails.some(({ id, designs }) => designs && id === phaseId)) : [];
   const drafts = version?.wrote && task.phaseDetails.find(({ id }) => id === version.wrote!.phaseId);
   const atWork = part === "design" && designing !== undefined && !design.publication && task.phaseDetails.some((phase) => phase.designs && isRunning(phase));
+  const { result: handedIn } = drafts || {};
+  const asks = bar && !dropped && !design.publication && !atWork;
+  const canAsk = isLatest && asks && handedIn !== undefined && drafts && drafts.status === "done";
+  const reviewAgain = isLatest && asks ? designing?.reviewAgain : undefined;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4 font-sans text-base">
       {(revisions.length > 1 || approved || !isLatest || version) && (
@@ -210,20 +217,22 @@ function Text({ view, at: part, reading, exact, bar }: Shows) {
       )}
       {again && <Approve key={`again ${shown}`} view={view} shown={shown} off={off} write={undefined} again={{ leave: () => { setSwitched(undefined); view.design({ at: part }); } }} />}
       {!bar && text !== undefined && <p><PanelLink panel={designPanel(task, part, isLatest ? undefined : shown)} className="inline-flex min-h-8 items-center text-primary touch:min-h-touch">Keep it open beside the task</PanelLink></p>}
-      {drafts && isLatest && <FromAgent phase={drafts} view={view} asks={bar && !dropped && !design.publication && !atWork} />}
-      {version && <ReviewPart view={view} revision={shown} />}
+      {drafts && isLatest && <FromAgent phase={drafts} view={view} />}
       {asked.length > 0 && isLatest && <Others title="Questions and answers" of={asked} task={task} />}
+      {version && <ReviewPart view={view} revision={shown} ticks={canAsk ? ticks : undefined} />}
+      {canAsk && <div id={ASK_FOR_CHANGES} tabIndex={-1}><More title={ticks.numbers.length > 0 ? `Ask for changes, with ${count(ticks.numbers.length, "finding")}` : "Ask for changes"}>{() => <Reopen phase={drafts} task={task} resultId={handedIn.id} ticks={ticks} />}</More></div>}
+      {reviewAgain && <p><a className={cn(buttonVariants({ variant: "outline" }), "text-foreground no-underline touch:min-h-touch")} href={href(["tasks", task.id], { phase: reviewAgain })}>Have {named(shown)} reviewed{version?.review && " again"}</a></p>}
       {isLatest && !approved && !dropped && !over && !bar && (atWork ? <p className="text-muted-foreground">Its agents still work on it. You decide once they are done.</p>
         : <p><Button variant="outline" onClick={() => view.design({ at: part })}>Decide about {named(shown)}</Button></p>)}
       {isLatest && !approved && !dropped && !over && bar && (part === "brief" ? <AcceptBrief key={shown} view={view} off={off} write={draft ? undefined : write} />
-        : <Approve key={shown} view={view} shown={shown} off={off} write={draft ? undefined : write} />)}
+        : <Approve key={shown} view={view} shown={shown} off={off} write={draft ? undefined : write} back={canAsk ? ticks.numbers : []} />)}
       {isLatest && approved && !dropped && !over && !draft && !again && <p><Button variant="outline" onClick={write}>Edit the {word}</Button></p>}
     </div>
   );
 }
 
-/** What the agent that wrote the newest design says about it, and the way back to that agent. */
-function FromAgent({ phase, view, asks }: { phase: Phase; view: TaskView; asks: boolean }) {
+/** What the agent that wrote the newest design says about it. */
+function FromAgent({ phase, view }: { phase: Phase; view: TaskView }) {
   const { result } = phase;
   return (
     <>
@@ -233,7 +242,6 @@ function FromAgent({ phase, view, asks }: { phase: Phase; view: TaskView; asks: 
           {result.gaps.length > 0 && <><p className="font-semibold">What it leaves open</p><ul className="pl-4.5">{result.gaps.map((gap, i) => <li key={i}><Prose text={gap} /></li>)}</ul></>}
         </section>
       )}
-      {asks && result && phase.status === "done" && <More title="Ask for changes">{() => <Reopen phase={phase} task={view.task} resultId={result.id} />}</More>}
       <Details phase={phase} view={view} />
     </>
   );

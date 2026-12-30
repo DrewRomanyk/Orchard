@@ -805,9 +805,11 @@ pub fn designing() -> Designing {
         revision,
         by: s("Drew"),
         at: s(AT),
+        accepted: 1,
         for_brief: wrote.is_some(),
         reviews: vec![run("p-0")],
         wrote,
+        review: Some(design_review()),
     };
     Designing {
         brief: text(1),
@@ -821,6 +823,38 @@ pub fn designing() -> Designing {
             at: s(AT),
         }),
         design: Some(text(3)),
+        review_again: Some(s("p-0")),
+        needs_review: Some(s("p-0")),
+    }
+}
+
+pub fn design_review() -> DesignReview {
+    let answer = |became| FindingAnswer {
+        became,
+        why: s("Under Acceptance."),
+        revision: 3,
+    };
+    let found = |answer| DesignFinding {
+        found: Finding {
+            weight: Weight::Matters,
+            text: s("No case says how anybody sees that it is quiet."),
+            evidence: s("Acceptance has one case, about the switch."),
+            place: None,
+        },
+        answer,
+    };
+    DesignReview {
+        result_id: s("r-2"),
+        account_id: s("a-1"),
+        at: s(AT),
+        word: ReviewWord::Findings,
+        summary: s("It can be built, but not tried."),
+        gaps: vec![s("Nobody can tell what a holiday is.")],
+        findings: vec![
+            found(None),
+            found(Some(answer(FindingBecame::Repaired))),
+            found(Some(answer(FindingBecame::NotFollowed))),
+        ],
     }
 }
 
@@ -1381,6 +1415,7 @@ pub fn inbox_item(section: Section, kind: InboxKind, full: bool) -> InboxItem {
         artifact_id: full.then(|| s("artifact-1")),
         action_id: full.then(|| s("action-1")),
         questions: full.then_some(3),
+        unreviewed: full.then_some(Unreviewed::Changed),
         why: full.then(|| s("The test passed.")),
         step: full.then(|| latest_step(LogKind::Ran)),
         is_design: full.then_some(true),
@@ -2036,7 +2071,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "Approval",
             json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "accepted": 1, "plan": 1, "closes": [{"id": "q", "version": 2}],
-            "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "leftOut": "l",
+            "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "review": "r2", "withoutReview": true, "leftOut": "l",
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
             "asks": asks(), "startsFrom": "main", "tries": 3},
             "drafts": {"says": "s", "shown": "mark"},
@@ -2183,6 +2218,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("SeenRequest", json!({"id": "q", "version": 2})),
         ("SeenWorker", json!({"phaseId": "p", "generation": 3})),
         ("SeenSave", json!({"phaseId": "p", "number": 3})),
+        ("SeenDesign", json!({"revision": 3, "review": "r2"})),
         (
             "PauseProject",
             json!({"requestId": "1", "newest": 0, "stops": [{"phaseId": "p", "generation": 3}],
@@ -2212,19 +2248,20 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "Start",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1, "generation": 0,
             "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "pause": 1, "pace": 2,
-            "asks": {"model": "big", "effort": "high"}, "keep": true}),
+            "asks": {"model": "big", "effort": "high"}, "keep": true, "design": 3}),
         ),
         (
             "Continue",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1,
-            "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "save": 1, "setAside": "refs/x", "newerBase": "c9",
+            "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "save": 1, "setAside": "refs/x", "newerBase": "c9", "design": 3,
             "pause": 1, "pace": 2, "asks": {"model": "big", "effort": "high"}}),
         ),
         (
             "Reopen",
             json!({"requestId": "1", "resultId": "r", "publication": 1, "undoes": ["r2"],
             "closes": [{"id": "q", "version": 2}], "saves": [{"phaseId": "p", "number": 3}],
-            "opens": {"id": "i", "version": 2}, "leftOut": "l", "note": "n"}),
+            "opens": {"id": "i", "version": 2}, "leftOut": "l",
+            "design": {"revision": 3, "review": "r2"}, "note": "n"}),
         ),
         (
             "ResultDecision",

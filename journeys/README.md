@@ -39,7 +39,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Ask an agent something without a project | [`start-a-thread`](start-a-thread.rs) |
 | Keep my own way of working in a private folder | [`private-tools`](private-tools.rs) |
 | Ask for changes, and have them made by the same agent, which still knows what it did | [`same-agent`](same-agent.rs) |
-| Talk my idea through with an agent, and let another one build only the design that I approved | [`ask-then-design`](ask-then-design.rs), with a stop at each point where something is saved |
+| Talk my idea through with an agent, have its design reviewed, and let another one build only the design that I approved | [`ask-then-design`](ask-then-design.rs), with a stop at each point where something is saved |
 | Let one agent do the steps of a phase, each with its own yes | [`one-agent-per-phase`](one-agent-per-phase.rs) |
 | Go back to the older Orchard after an upgrade | [`go-back`](go-back.rs) |
 | Update an Orchard whose plugin still has an agent at work, and say when that agent has ended | [`left-by-a-plugin`](left-by-a-plugin.rs), with a run that the test makes into one of a plugin |

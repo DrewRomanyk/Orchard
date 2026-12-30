@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use orchard_core::delivery::DESIGN;
-use sqlx::{Result, SqliteConnection};
+use orchard_core::{delivery::DESIGN, review::Word};
+use sqlx::{Result, Row, SqliteConnection};
 
 use crate::{
     Store, Worker,
@@ -13,10 +13,10 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     optional::{self, Advice},
-    read::{AcceptedBrief, DesignVersion, Designing},
-    results::{has_unread, starts_anew},
+    read::{AcceptedBrief, DesignReview, DesignVersion, Designing},
+    results::{Finding, has_unread, starts_anew},
     tasks::{Published, add_revision, fence_all, open_questions, project_of, working},
-    values::json,
+    values::{from_json, json},
     workers::is_active,
 };
 
@@ -56,6 +56,22 @@ pub enum Designed {
     Unread,
     /// The text changed since it read it. This is the newest revision now.
     Outdated(i64),
+    /// This answer, counted from 0, names no finding that a review of this task's designs has, or one
+    /// that another answer names too.
+    NoSuchFinding(usize),
+}
+
+/// What the agent that designs says about one finding of a review, with the version that it writes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FindingAnswer {
+    /// The result of the review.
+    pub review: String,
+    /// From 1, the heaviest first.
+    pub finding: i64,
+    /// If not, the agent did not follow it.
+    pub repaired: bool,
+    /// Where it is repaired, or why it is not.
+    pub why: String,
 }
 
 impl Store {
@@ -170,6 +186,7 @@ impl Store {
         after: i64,
         text: &str,
         advice: &[Advice],
+        answered: &[FindingAnswer],
     ) -> Result<Designed> {
         let Worker {
             space,
@@ -190,6 +207,9 @@ impl Store {
         let Some(task) = task else {
             return Ok(Designed::NotForThis);
         };
+        if let Some(at) = unknown(&mut tx, (space, &task), answered).await? {
+            return Ok(Designed::NoSuchFinding(at));
+        }
         let (newest, is_same): (i64, bool) = sqlx::query_as(
             "SELECT r.number, r.text=?5 AND EXISTS (SELECT 1 FROM design_versions d
                 WHERE d.space=r.space AND d.task=r.task AND d.revision=r.number
@@ -203,11 +223,12 @@ impl Store {
         .bind(text)
         .fetch_one(&mut *tx)
         .await?;
-        // Its answer can have been lost, and then it does not know that number. With other advice it is
-        // another proposal, and the owner could be reading this one.
+        // Its answer can have been lost, and then it does not know that number. With other advice, or
+        // another word about a finding, it is another proposal, and the owner could be reading this one.
         if is_same
             && (after == newest || after == newest - 1)
             && optional::is_advised(&mut tx, space, &task, advice).await?
+            && has_said(&mut tx, (space, &task), newest, answered).await?
         {
             return Ok(Designed::Already(newest));
         }
@@ -229,6 +250,7 @@ impl Store {
         add_revision(&mut tx, space, &account, &task, number, text).await?;
         is_design(&mut tx, space, &task, number, Some(worker)).await?;
         optional::advise(&mut tx, space, &task, advice).await?;
+        answer(&mut tx, (space, &task), number, answered).await?;
         tx.commit().await?;
         Ok(Designed::Saved(number))
     }
@@ -300,6 +322,7 @@ pub(crate) async fn read(
             brief,
             accepted: None,
             versions: vec![],
+            reviewers: vec![],
         };
         (task, new)
     };
@@ -355,25 +378,294 @@ pub(crate) async fn read(
                 wrote: phase.zip(generation),
                 publication,
                 reviews: vec![],
+                reviewed: false,
             });
         }
     }
-    let reviews: Vec<(String, i64, String, i64)> = sqlx::query_as(
-        "SELECT task, revision, phase, generation FROM design_reviews
-        WHERE space=?1 AND (?2 IS NULL OR task=?2) ORDER BY rowid",
+    let reviews: Vec<(String, i64, String, i64, bool)> = sqlx::query_as(
+        "SELECT v.task, v.revision, v.phase, v.generation, EXISTS (SELECT 1 FROM results r
+            WHERE r.space=v.space AND r.phase=v.phase AND r.generation=v.generation)
+        FROM design_reviews v WHERE v.space=?1 AND (?2 IS NULL OR v.task=?2) ORDER BY v.rowid",
     )
     .bind(space)
     .bind(task)
     .fetch_all(&mut *tx)
     .await?;
-    for (task, revision, phase, generation) in reviews {
+    for (task, revision, phase, generation, is_over) in reviews {
         let versions = all.get_mut(&task).map(|now| &mut now.versions);
         let of = |one: &&mut DesignVersion| one.revision == revision;
         if let Some(version) = versions.and_then(|all| all.iter_mut().find(of)) {
             version.reviews.push((phase, generation));
+            version.reviewed |= is_over;
+        }
+    }
+    let reviewers: Vec<(String, String)> = sqlx::query_as(
+        "SELECT task, id FROM phases WHERE space=?1 AND (?2 IS NULL OR task=?2)
+        AND designs=1 AND review=1 ORDER BY position",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (task, phase) in reviewers {
+        if let Some(now) = all.get_mut(&task) {
+            now.reviewers.push(phase);
         }
     }
     Ok(all)
+}
+
+/// The newest review of each version that has one, whether or not its step was opened again since.
+pub(crate) async fn reviews(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    now: &Designing,
+) -> Result<Vec<DesignReview>> {
+    let rows = sqlx::query(
+        "SELECT v.revision, r.id, n.account, r.at, r.review, r.summary, r.gaps, r.findings
+        FROM design_reviews v JOIN runs n ON n.space=v.space AND n.phase=v.phase
+            AND n.generation=v.generation
+        JOIN results r ON r.space=v.space AND r.phase=v.phase AND r.generation=v.generation
+        WHERE v.space=? AND v.task=? ORDER BY v.rowid",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut newest = BTreeMap::new();
+    for row in &rows {
+        let revision: i64 = row.try_get("revision")?;
+        newest.insert(revision, row);
+    }
+    // The last one about a finding counts.
+    let said: Vec<(String, i64, bool, String, i64)> = sqlx::query_as(
+        "SELECT review, finding, repaired, why, revision FROM finding_answers
+        WHERE space=? AND task=? ORDER BY revision",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut became = BTreeMap::new();
+    for (review, finding, repaired, why, revision) in said {
+        let one = FindingAnswer {
+            review: review.clone(),
+            finding,
+            repaired,
+            why,
+        };
+        became.insert((review, finding), (one, revision));
+    }
+    let mut all = Vec::new();
+    for version in &now.versions {
+        let Some(row) = newest.get(&version.revision) else {
+            continue;
+        };
+        let result: String = row.try_get("id")?;
+        let findings = in_order(row.try_get("findings")?)?.into_iter().zip(1..);
+        let findings =
+            findings.map(|(finding, at)| (finding, became.remove(&(result.clone(), at))));
+        all.push(DesignReview {
+            revision: version.revision,
+            findings: findings.collect(),
+            by: row.try_get("account")?,
+            at: row.try_get("at")?,
+            word: row
+                .try_get::<Option<&str>, _>("review")?
+                .and_then(Word::named),
+            summary: row.try_get("summary")?,
+            gaps: from_json(row.try_get("gaps")?)?,
+            result,
+        });
+    }
+    Ok(all)
+}
+
+/// The review that says the most about this design, by its result: its own, or else the newest one before
+/// it for the same brief. The page shows this one.
+pub(crate) async fn review_for(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    revision: i64,
+) -> Result<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT r.id FROM design_reviews v
+        JOIN results r ON r.space=v.space AND r.phase=v.phase AND r.generation=v.generation
+        JOIN design_versions d ON d.space=v.space AND d.task=v.task AND d.revision=v.revision
+        JOIN design_versions n ON n.space=d.space AND n.task=d.task AND n.accepted=d.accepted
+        WHERE v.space=?1 AND v.task=?2 AND n.revision=?3 AND d.revision<=n.revision
+        ORDER BY v.revision DESC, v.rowid DESC LIMIT 1",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(revision)
+    .fetch_optional(tx)
+    .await
+}
+
+/// Whether this is the newest design, with this review of it, see [`review_for`].
+pub(crate) async fn sees_reviewed(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    (revision, review): (i64, Option<&str>),
+) -> Result<bool> {
+    let newest: Option<i64> =
+        sqlx::query_scalar("SELECT max(revision) FROM design_versions WHERE space=? AND task=?")
+            .bind(space)
+            .bind(task)
+            .fetch_one(&mut *tx)
+            .await?;
+    let known = review_for(tx, space, task, revision).await?;
+    Ok(newest == Some(revision) && known.as_deref() == review)
+}
+
+/// The workflow of this task has a review of its design. If none is complete, see [`review_for`], only the
+/// owner's own word lets an approval do without. Once a design was approved nobody reviews any more.
+pub(crate) async fn is_reviewed_first(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM phases WHERE space=?1 AND task=?2 AND designs=1 AND review=1)
+        AND NOT EXISTS (SELECT 1 FROM publications WHERE space=?1 AND task=?2)",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_one(tx)
+    .await
+}
+
+/// The Orchard before this one left the step of a review done, whatever was written since.
+pub(crate) async fn open_older_reviews(tx: &mut SqliteConnection) -> Result<()> {
+    let tasks: Vec<(String, String)> =
+        sqlx::query_as("SELECT DISTINCT space, task FROM design_reviews")
+            .fetch_all(&mut *tx)
+            .await?;
+    for (space, task) in tasks {
+        open_reviews(&mut *tx, &space, &task).await?;
+    }
+    Ok(())
+}
+
+/// A review is over only for the version that it read. Once there is a newer one, its step is open
+/// again, and the owner can ask for another one or approve without it.
+pub(crate) async fn open_reviews(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<()> {
+    let over: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT p.id FROM phases p JOIN results r ON r.space=p.space AND r.phase=p.id
+        JOIN design_reviews v ON v.space=r.space AND v.phase=r.phase AND v.generation=r.generation
+        WHERE p.space=?1 AND p.task=?2 AND r.superseded=0
+        AND v.revision<(SELECT max(d.revision) FROM design_versions d
+            WHERE d.space=p.space AND d.task=p.task)
+        AND NOT EXISTS (SELECT 1 FROM publications b WHERE b.space=p.space AND b.task=p.task)",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
+    for phase in over {
+        starts_anew(&mut *tx, space, &phase).await?;
+    }
+    Ok(())
+}
+
+/// Everybody counts them like this, so a number always means the same finding.
+pub(crate) fn in_order(findings: &str) -> Result<Vec<Finding>> {
+    let mut findings: Vec<Finding> = from_json(findings)?;
+    findings.sort_by_key(|one| one.weight);
+    Ok(findings)
+}
+
+/// Which of these names no finding of a review of this task's designs, or one twice, counted from 0.
+async fn unknown(
+    tx: &mut SqliteConnection,
+    (space, task): (&str, &str),
+    answered: &[FindingAnswer],
+) -> Result<Option<usize>> {
+    if answered.is_empty() {
+        return Ok(None);
+    }
+    let known: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT r.id, json_array_length(r.findings) FROM design_reviews v JOIN results r
+            ON r.space=v.space AND r.phase=v.phase AND r.generation=v.generation
+        WHERE v.space=? AND v.task=?",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(tx)
+    .await?;
+    let known: BTreeMap<_, _> = known.into_iter().collect();
+    let mut named = BTreeSet::new();
+    Ok(answered.iter().position(|one| {
+        let many = known.get(&one.review).copied().unwrap_or(0);
+        !(1..=many).contains(&one.finding) || !named.insert((&one.review, one.finding))
+    }))
+}
+
+/// Whether exactly these stand with this version already, word for word.
+async fn has_said(
+    tx: &mut SqliteConnection,
+    (space, task): (&str, &str),
+    revision: i64,
+    answered: &[FindingAnswer],
+) -> Result<bool> {
+    let many: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM finding_answers WHERE space=? AND task=? AND revision=?",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(revision)
+    .fetch_one(&mut *tx)
+    .await?;
+    if usize::try_from(many) != Ok(answered.len()) {
+        return Ok(false);
+    }
+    for one in answered {
+        let same: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM finding_answers WHERE space=? AND task=? AND revision=?
+                AND review=? AND finding=? AND repaired=? AND why=?)",
+        )
+        .bind(space)
+        .bind(task)
+        .bind(revision)
+        .bind(&one.review)
+        .bind(one.finding)
+        .bind(one.repaired)
+        .bind(&one.why)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !same {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+async fn answer(
+    tx: &mut SqliteConnection,
+    (space, task): (&str, &str),
+    revision: i64,
+    answered: &[FindingAnswer],
+) -> Result<()> {
+    for one in answered {
+        sqlx::query(
+            "INSERT INTO finding_answers(space,review,finding,task,revision,repaired,why)
+            VALUES (?,?,?,?,?,?,?)",
+        )
+        .bind(space)
+        .bind(&one.review)
+        .bind(one.finding)
+        .bind(task)
+        .bind(revision)
+        .bind(one.repaired)
+        .bind(&one.why)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
 }
 
 /// Whether an agent designs in this task before anything is built.

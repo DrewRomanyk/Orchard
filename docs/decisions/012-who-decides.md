@@ -51,7 +51,7 @@ They are always about exactly the commit of the result and the approval in force
 
 ### The word of a review
 
-A phase marked with `review` ends with `clear`, which means that nothing has to be repaired before going on, or with `findings`, where each gap is one.
+A phase marked with `review` ends with `clear`, which means that nothing has to be repaired before going on, or with `findings`, where each gap is one. The review of a design sends them as a list instead, see [022](022-design-phase.md).
 
 - **It is the reviewer's word.** Orchard knows who said it and about which commit, not if it is true. The page never shows it as a check that passed, and the owner still decides about the result.
 - **Orchard refuses a result without it,** and one whose gaps do not fit. A phase without the mark cannot have the word.

@@ -890,6 +890,33 @@ told! {
         #[serde(skip_serializing_if = "is_false")]
         for_an_older_brief: bool,
         text: String,
+        /// For who designs, the newest review of a version for this brief.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        review: Option<ReviewToAnswer>,
+    }
+
+    struct ReviewToAnswer {
+        id: Id,
+        /// The version that it is about.
+        of_version: usize,
+        summary: String,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        could_not_check: Vec<String>,
+        findings: Vec<FindingToAnswer>,
+    }
+
+    struct FindingToAnswer {
+        number: usize,
+        weight: Weight,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        place: Option<FoundAt>,
+        text: String,
+        evidence: String,
+        /// What was said about it with an earlier version.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        became: Option<FindingBecame>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
     }
 
     #[derive(Deserialize)]
@@ -1402,7 +1429,11 @@ taken! {
         after: i64,
         #[serde(default)]
         advice: Vec<ProposedOptional>,
+        #[serde(default)]
+        answered: Vec<AnsweredFinding>,
     }
+
+    struct AnsweredFinding { review: Id, finding: i64, became: FindingBecame, why: String, }
 
     struct AnswerQuestion {
         request_id: Id,

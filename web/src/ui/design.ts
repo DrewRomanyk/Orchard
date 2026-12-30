@@ -1,4 +1,4 @@
-import type { DesignRevision, DesignVersion, Phase, Publication, RevisionLine, Task } from "../api/types.ts";
+import type { DesignFinding, DesignReview, DesignRevision, DesignVersion, Publication, RevisionLine, Task } from "../api/types.ts";
 
 // The texts that the owner says yes to. Every task has a brief, which says what somebody wants. Only where an agent designs is
 // there a design besides, which says what will be built. Both are revisions of one text, and the Host says which are designs.
@@ -49,27 +49,33 @@ export function newerIn({ design, designing }: Texts): TextAt | undefined {
   return !design.publication && accepted && accepted.revision !== designing.brief.number ? "brief" : undefined;
 }
 
+/**
+ * The review that says the most about this version: its own, or else the newest one before it for the same brief, because this one
+ * repairs what that found.
+ */
+export function reviewOf({ designing }: Pick<Task, "designing">, revision: number): { of: DesignVersion; review: DesignReview } | undefined {
+  const all = designing?.versions ?? [];
+  const at = all.findIndex((one) => one.revision === revision);
+  const of = all.slice(0, at + 1).findLast((one) => one.review && one.accepted === all[at]!.accepted);
+  return of && { of, review: of.review! };
+}
+
+/** Somebody reviewed a design for this brief, and this version came after that. */
+export const isUnreviewed = (task: Pick<Task, "designing">, revision: number): boolean => {
+  const found = reviewOf(task, revision);
+  return found !== undefined && found.of.revision !== revision;
+};
+
+/** A finding with the number that the agents know it by. */
+export interface Found { number: number; finding: DesignFinding }
+
+/** What became of each finding, as the agent of the design says. Whatever it said nothing about is open. */
+export function answersIn({ findings }: DesignReview): Record<"open" | "notFollowed" | "repaired", Found[]> {
+  const all = findings.map((finding, i) => ({ number: i + 1, finding }));
+  const are = (became: string | undefined) => all.filter(({ finding }) => finding.answer?.became === became);
+  return { open: are(undefined), notFollowed: are("not_followed"), repaired: are("repaired") };
+}
+
 /** The brief that a design was written for. The Host says only whether that is the one that has the owner's yes now. */
 export const madeFrom = (task: Pick<Task, "designing">, revision: number): string =>
   (task.designing?.versions.find((one) => one.revision === revision)?.forBrief ? nameOf(task, task.designing.accepted!.revision) : "an earlier brief than the one that you sent");
-
-/** What a step of the phase Design said about one version. */
-export interface DesignReviewed { of: DesignVersion; phase: Phase; result: NonNullable<Phase["result"]> }
-
-/** The reviews that still count, each with the version that it got. */
-export const reviewsIn = ({ designing, phaseDetails }: Pick<Task, "designing" | "phaseDetails">): DesignReviewed[] => phaseDetails.flatMap((phase) => {
-  const { designs, result } = phase;
-  const of = designs && result?.review && designing?.versions.find(({ reviews }) => reviews.some((one) => one.phaseId === phase.id && one.generation === result.review!.generation));
-  return of ? [{ of, phase, result: result! }] : [];
-});
-
-/**
- * Its workflow has a review of designs, and none about this version ended with a word. Whoever got it can have stopped before that.
- * Of an earlier run only its ending is known, because a phase has the result of the last one.
- */
-export const isUnreviewed = ({ designing, phaseDetails }: Pick<Task, "designing" | "phaseDetails">, revision: number): boolean => {
-  const version = designing?.versions.find((one) => one.revision === revision);
-  const ended = (id: string, generation: number) => phaseDetails.some((phase) => phase.id === id
-    && (phase.result?.review?.generation === generation || phase.history.some((run) => run.generation === generation && run.ending === "finished")));
-  return version !== undefined && phaseDetails.some(({ designs, review }) => designs && review) && !version.reviews.some(({ phaseId, generation }) => ended(phaseId, generation));
-};

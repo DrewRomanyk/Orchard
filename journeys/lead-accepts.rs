@@ -150,6 +150,7 @@ impl Trial {
             stops: &[],
             outdates: &[],
             left_out: None,
+            review: None,
             starts: None,
             drafts: None,
             optional: &[],
@@ -171,6 +172,7 @@ impl Trial {
             stops: &[],
             outdates: &[waits.into()],
             left_out: None,
+            review: None,
             starts: None,
             drafts: None,
             optional: &[],
@@ -214,6 +216,7 @@ impl Trial {
             waiting: &waiting,
             newer: None,
             joins: None,
+            design: None,
         };
         let order = Order {
             pause: self.sees(task).await?,

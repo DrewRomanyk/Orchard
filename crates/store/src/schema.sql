@@ -1267,6 +1267,31 @@ BEGIN
     WHERE p.space = new.space AND p.id = new.phase GROUP BY p.task;
 END;
 
+-- What the agent that designs says became of a finding of such a review, with the version that it wrote
+-- then. It is only its word. `finding` counts from 1, the heaviest first. What it says with a later
+-- version counts instead, and what has no row is open.
+CREATE TABLE IF NOT EXISTS finding_answers (
+    space TEXT NOT NULL,
+    review TEXT NOT NULL,
+    finding INTEGER NOT NULL CHECK (finding > 0),
+    task TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    repaired INTEGER NOT NULL CHECK (repaired IN (0, 1)),
+    why TEXT NOT NULL CHECK (why <> ''),
+    PRIMARY KEY (space, review, finding, revision),
+    FOREIGN KEY (space, review) REFERENCES results (space, id),
+    FOREIGN KEY (space, task, revision) REFERENCES design_versions (space, task, revision)
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS an_answer_is_about_a_finding BEFORE INSERT ON finding_answers
+WHEN NOT EXISTS (SELECT 1 FROM design_reviews v JOIN results r
+    ON r.space = v.space AND r.phase = v.phase AND r.generation = v.generation
+    WHERE v.space = new.space AND v.task = new.task AND r.id = new.review
+    AND new.finding <= json_array_length(r.findings))
+BEGIN
+    SELECT RAISE(ABORT, 'no review of a design of this task has this finding');
+END;
+
 -- What an agent and its model said to each other, as far as it is kept. That is at the tool, or in
 -- Orchard's private folder, and never here. `began` is the run with which it began.
 CREATE TABLE IF NOT EXISTS conversations (

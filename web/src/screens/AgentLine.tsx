@@ -164,17 +164,17 @@ export function AgentLine({ does, accounts, of, whyNot, phase, alone = false, sh
     chosen: accountId === was.id && (keepsUnknown || (goesOn!.model !== undefined && agent?.asks?.model === goesOn!.model)),
     onPick: () => pick({ accountId: was.id, ...(accountId === was.id && agent?.asks?.effort !== undefined && { asks: { effort: agent.asks.effort } }) }),
   };
-  const named = account && (account.kind === "stand_in" || accounts.some(({ id, kind }) => id !== account.id && kind === account.kind));
+  // The model button names it itself where two accounts have the same tool, and for the stand-in.
+  const isNamed = account?.kind === "stand_in" || accounts.some(({ id, kind }) => id !== account?.id && kind === account?.kind);
+  // What costs money for each use stands before the tap everywhere, in short as three words.
+  const inShort = account && [...(isNamed ? [] : [account.name]), ...(isOnPlan(account) ? [] : ["paid by use"])].join(", ");
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         {/* On a phone it stands behind the button, beside who pays. Before it, it would take a line of its own and push the button down. */}
         <span className="font-semibold max-sm:order-1">{does}<span className="max-sm:hidden">:</span></span>
         <ModelPicker accounts={accounts} chosen={agent} onPick={pick} whyNot={whyNot} alone={alone} keeps={keepsUnknown} {...(same && { others: [same] })} {...(before.length > 0 && { before: { title: "Chosen before", agents: before } })} />
-        {/* The model button names it itself where two accounts have the same tool, and for the stand-in. */}
-        {account && <span className="text-sm text-muted-foreground max-sm:order-2">
-          {short ? <>{!named && <Inert text={account.name} />}{account.byUse && (named ? "Paid by use" : ", paid by use")}</> : <PaidBy account={account} />}
-        </span>}
+        {account && (!short || inShort) && <span className="text-sm text-muted-foreground max-sm:order-2">{short ? <Inert text={inShort!} /> : <PaidBy account={account} />}</span>}
       </div>
       {account && <NotListed account={account} asks={agent?.asks} alone={alone} />}
       {account && takes && <IfNew account={account} asks={takes.asks} goesOn={goesOn} />}

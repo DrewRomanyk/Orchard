@@ -24,12 +24,12 @@ use orchard_core::{
 };
 use orchard_store::{
     About, AcceptBrief, ActionWords, Aim, Allowed, Allows, Answered, Approve, Asks, Begins, ByRule,
-    CameBack, Choice, Completing, Decide, Dropping, Ending, FoundSending, GoesOn, InitiativeView,
-    Interrupting, LeadShown, LeadStarted, LetAct, Linked, LinkedSending, Moved, NewPhase,
-    NewSending, NewTask, NewWish, NewWords, NewsView, NotNow, OwnWords, PauseShown, Plan, Planned,
-    Receiver, Refusal, Replaced, Report, Rest, RestsAt, Saving, Shown, Stops, Store, TakingUp, Tap,
-    Tapped, ToActFor, ToCreate, Told, Undoes, UpstreamView, Verdict, Waiting, WaitingWords,
-    WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker, Would,
+    CameBack, Choice, Completing, Decide, Dropping, Ending, First, FoundSending, GoesOn,
+    InitiativeView, Interrupting, LeadShown, LeadStarted, LetAct, Linked, LinkedSending, Moved,
+    NewPhase, NewSending, NewTask, NewWish, NewWords, NewsView, NotNow, OwnWords, PauseShown, Plan,
+    Planned, Receiver, Refusal, Replaced, Report, Rest, RestsAt, Saving, Shown, Stops, Store,
+    TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes, UpstreamView, Verdict, Waiting,
+    WaitingWords, WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker, Would,
 };
 use sqlx::Result;
 
@@ -354,6 +354,7 @@ async fn a_dropped_task_stops_keeps_its_work_and_can_be_taken_up() -> Result<()>
         stops: &[],
         outdates: &[],
         left_out: None,
+        review: None,
         starts: None,
         drafts: None,
         optional: &[],
@@ -1479,6 +1480,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         stops: &[],
         outdates: std::slice::from_ref(&result),
         left_out: None,
+        review: None,
         starts: None,
         drafts: None,
         optional: &[],
@@ -1527,10 +1529,17 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         .start(tap(), &of_half, "base", &[], &[], order)
         .await?;
     check("start", first == Tapped::Refused(NO)).await?;
+    let shown_first = First {
+        base: "base",
+        earlier: &[],
+        waiting: &[],
+        keep: true,
+        design: None,
+    };
     let said = store
-        .start_and_keep(tap(), &of_half, "base", &[], &[], order)
+        .start_first(tap(), &of_half, shown_first, order)
         .await?;
-    check("start_and_keep", said == Tapped::Refused(NO)).await?;
+    check("start_first", said == Tapped::Refused(NO)).await?;
     let said = store
         .start_approved("home", &of_asks, "base", order, None)
         .await?;
@@ -1551,6 +1560,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         waiting: &[],
         newer: None,
         joins: None,
+        design: None,
     };
     let said = store.resume(tap(), &of_half, shown, order).await?;
     check("resume", said == Tapped::Refused(NO)).await?;

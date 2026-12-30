@@ -2104,6 +2104,8 @@ impl Taps<'_> {
             let all = match (&*field, route.ends_with("/proposals/accept")) {
                 // These have nothing to leave out, see `an_approval_has_one_choice_for_each_part`.
                 ("optional", false) => vec![another],
+                ("review", _) => vec![json!("r99")],
+                ("design", _) if route.ends_with("/reopen") => vec![json!({ "revision": 99 })],
                 ("optional", true) => vec![json!([{ "key": "t99", "chosen": another }])],
                 _ => wrong(&field, body.get(&field)),
             };

@@ -2951,6 +2951,7 @@ async fn opening_the_work_again_ends_the_yes_after_a_draft() -> Result<()> {
                         outdates: &[],
                         left_out: left_out.as_ref().map(|one| &*one.id),
                         starts: None,
+                        review: None,
                         drafts: None,
                         optional: &[],
                         rollouts: &[],

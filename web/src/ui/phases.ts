@@ -182,7 +182,11 @@ function designPhase(task: Task, { brief, accepted, versions }: Designing): Task
     steps: [
       { key: "brief", word: "Brief", is: publication || accepted?.revision === brief.number ? "past" : "now", says: `r${counts}` },
       ...(drafting ?? []),
-      ...all.filter((phase) => phase !== drafts).map((phase): PhaseStep => ({ key: `phase-${phase.id}`, word: phase.name, is: isOf(phase), phase })),
+      ...all.filter((phase) => phase !== drafts).map((phase): PhaseStep => {
+        // It can be about an older version than the newest one.
+        const read = phase.review ? versions.findLast((one) => one.forBrief && one.review && one.reviews.some(({ phaseId }) => phaseId === phase.id)) : undefined;
+        return { key: `phase-${phase.id}`, word: phase.name, is: isOf(phase), ...(read && !isRunning(phase) && { says: nameOfText(task, read.revision) }), phase };
+      }),
       ...(publication ? [{ key: "approved", word: "Approved", is: "past", says: nameOfText(task, publication.revision) } as const] : []),
       ...(!publication || edit ? [{ key: "design", word: publication ? "Your next yes" : "Your yes", is: edit ? "now" : way.find(({ key }) => key === "design")!.is } as const] : []),
     ],

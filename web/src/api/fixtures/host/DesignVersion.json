@@ -1,5 +1,6 @@
 [
   {
+    "accepted": 1,
     "at": "2026-12-21T22:20:00Z",
     "by": "Drew",
     "forBrief": false,
@@ -12,9 +13,53 @@
     "revision": 2
   },
   {
+    "accepted": 1,
     "at": "2026-12-21T22:20:00Z",
     "by": "Drew",
     "forBrief": true,
+    "review": {
+      "accountId": "a-1",
+      "at": "2026-12-21T22:20:00Z",
+      "findings": [
+        {
+          "found": {
+            "evidence": "Acceptance has one case, about the switch.",
+            "text": "No case says how anybody sees that it is quiet.",
+            "weight": "matters"
+          }
+        },
+        {
+          "answer": {
+            "became": "repaired",
+            "revision": 3,
+            "why": "Under Acceptance."
+          },
+          "found": {
+            "evidence": "Acceptance has one case, about the switch.",
+            "text": "No case says how anybody sees that it is quiet.",
+            "weight": "matters"
+          }
+        },
+        {
+          "answer": {
+            "became": "not_followed",
+            "revision": 3,
+            "why": "Under Acceptance."
+          },
+          "found": {
+            "evidence": "Acceptance has one case, about the switch.",
+            "text": "No case says how anybody sees that it is quiet.",
+            "weight": "matters"
+          }
+        }
+      ],
+      "gaps": [
+        "Nobody can tell what a holiday is."
+      ],
+      "resultId": "r-2",
+      "summary": "It can be built, but not tried.",
+      "word": "findings"
+    },
     "reviews": [
       {
         "generation": 1,

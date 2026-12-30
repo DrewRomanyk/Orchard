@@ -716,9 +716,13 @@ fn designing(view: &store::TaskView, now: &store::Designing, template: String) -
         revision: one.revision,
         by: one.by.clone(),
         at: one.at.clone(),
+        accepted: one.publication,
         for_brief: (now.accepted.as_ref()).is_some_and(|yes| yes.number == one.publication),
         reviews: one.reviews.iter().map(of).collect(),
         wrote: one.wrote.as_ref().map(of),
+        review: (view.design_reviews.iter())
+            .find(|review| review.revision == one.revision)
+            .map(design_review),
     });
     let done = view.summary.phases.iter();
     let done = done.filter(|phase| phase.designs && phase.status == Status::Done);
@@ -740,6 +744,8 @@ fn designing(view: &store::TaskView, now: &store::Designing, template: String) -
             number: one.revision,
             text: text.clone(),
         }),
+        review_again: view.summary.review_again().map(|phase| phase.id.clone()),
+        needs_review: view.summary.needs_review().map(|phase| phase.id.clone()),
     }
 }
 
@@ -1348,7 +1354,36 @@ pub fn named(plugins: &[String], products: &BTreeMap<String, String>) -> Vec<Str
     names
 }
 
-fn finding(one: &store::Finding) -> Finding {
+pub fn became(one: &store::FindingAnswer) -> FindingBecame {
+    match one.repaired {
+        true => FindingBecame::Repaired,
+        false => FindingBecame::NotFollowed,
+    }
+}
+
+fn design_review(one: &store::DesignReview) -> DesignReview {
+    let findings = one.findings.iter();
+    let findings = findings.map(|(found, answer)| DesignFinding {
+        found: finding(found),
+        answer: answer.as_ref().map(|(answer, revision)| FindingAnswer {
+            became: became(answer),
+            why: answer.why.clone(),
+            revision: *revision,
+        }),
+    });
+    DesignReview {
+        result_id: one.result.clone(),
+        account_id: one.by.clone(),
+        at: one.at.clone(),
+        // The store takes no review without one.
+        word: one.word.map_or(ReviewWord::Findings, review_word),
+        summary: one.summary.clone(),
+        gaps: one.gaps.clone(),
+        findings: findings.collect(),
+    }
+}
+
+pub fn finding(one: &store::Finding) -> Finding {
     Finding {
         weight: match one.weight {
             store::Weight::Blocks => Weight::Blocks,
@@ -2714,6 +2749,7 @@ fn item(task: &store::TaskSummary) -> InboxItem {
         artifact_id: None,
         action_id: None,
         questions: None,
+        unreviewed: None,
         why: None,
         step: None,
         is_design: None,
@@ -2778,15 +2814,29 @@ fn about_design(task: &store::TaskSummary, now: &store::Designing) -> Vec<InboxI
     };
     // While its agent or a reviewer is still at it, there is nothing to decide. What the owner wrote
     // needs neither.
-    if approved == Some(newest.revision) || !(all_done || newest.wrote.is_none()) {
+    let can_wait = task.review_again().is_some();
+    let unreviewed = match task.is_unreviewed() {
+        true => Some(Unreviewed::Changed),
+        false => task.needs_review().map(|_| Unreviewed::Never),
+    };
+    if approved == Some(newest.revision) || !(all_done || can_wait || newest.wrote.is_none()) {
         return items;
     }
     items.push(InboxItem {
         id: format!("{}:design", task.id),
         section: Section::NeedsYou,
         kind: InboxKind::ApproveDesign,
+        unreviewed,
         is_design: Some(true),
         detail: match approved {
+            None if unreviewed == Some(Unreviewed::Changed) => format!(
+                "Design v{n} is ready to read. It changed since its review. Nothing is built before you \
+                 approve it."
+            ),
+            None if unreviewed == Some(Unreviewed::Never) => format!(
+                "Design v{n} is ready to read. No review of it is complete. Nothing is built before you \
+                 approve it."
+            ),
             None => {
                 format!("Design v{n} is ready to read. Nothing is built before you approve it.")
             }
@@ -3105,7 +3155,9 @@ fn phase_item(
     around: &Around,
 ) -> Option<InboxItem> {
     let phase = &task.phases[position];
-    if does_without(task, phase) {
+    // The yes to the design waits instead, and says so.
+    let review_waits = (task.review_again()).is_some_and(|review| review.id == phase.id);
+    if review_waits || does_without(task, phase) {
         return None;
     }
     let run = phase.run.as_ref();
