@@ -61,7 +61,7 @@ All five commands ran on a Mac on December 28, 2026, with the tools and packages
 |---|---|---|
 | Codex | Your ChatGPT plan | Did real tasks, also on Orchard itself, on a Mac |
 | Antigravity | Your Google plan | Did real tasks on a Mac |
-| Claude Code | Your Claude plan | **Never run through Orchard so far.** Built from its documentation. |
+| Claude Code | Your Claude plan | Did [two small tasks](https://github.com/Zulbi-Labs/Orchard/issues/228#issuecomment-8203722234) on a Mac on December 29, 2026, with Haiku. Not tried at real work or on Linux. |
 | Claude Code or Codex | By use, at their maker or [a gateway](docs/pay-by-use.md) | The real tools worked against a stand-in on Linux. No real gateway was tried. |
 
 Orchard starts the tool that you installed, with your own sign-in, and never copies the sign-in. **Whether your plan or your company allows that is for you to find out.** [What we read in the makers' terms](docs/decisions/003-dispatch.md#what-the-providers-say) has links and a date. It is no legal advice.
