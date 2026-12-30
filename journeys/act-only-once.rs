@@ -1246,6 +1246,11 @@ async fn what_a_rule_could_do_at_the_tap_and_was_not_listed_still_asks() -> Resu
             false,
         ),
         ("another version after it asked", true),
+        ("a new rule after it asked", false),
+        (
+            "the version of then, once Orchard did something there",
+            true,
+        ),
     ] {
         println!("{case}");
         let post = Post::open().await?;
@@ -1281,8 +1286,14 @@ async fn what_a_rule_could_do_at_the_tap_and_was_not_listed_still_asks() -> Resu
             post.see(&signed(2)).await?;
         } else if case.contains("the version of then") {
             post.see(&signed(1)).await?;
-        } else if case == "a new rule" {
+        }
+        if case.contains("a new rule") {
             post.let_act(Who::ByItself).await?;
+        }
+        if case.contains("did something") {
+            // As when a request of the owner ends in the look that sees it.
+            let own = "UPDATE artifacts SET reading=reading+1";
+            sqlx::query(own).execute(&desk.raw).await?;
         }
         if asks {
             assert_eq!(post.by_rule(None, 3).await?, rests);
@@ -1317,58 +1328,78 @@ async fn what_an_agent_proposes_after_the_tap_goes_by_the_rules() -> Result<()> 
     Ok(())
 }
 
-/// The list named one of them. That is no yes to the other one, nor to another action at the same artifact.
+impl Post {
+    /// For which actions here a rule of this task asks first.
+    async fn asks_first(&self, artifact: &str) -> Result<BTreeMap<String, bool>> {
+        let here = self.desk.store.rules_here("home", artifact, &self.kind, 3);
+        let here = here.await?.into_iter().filter(|one| one.task == self.task);
+        let here = here.map(|one| (one.rule.action, one.came_back.is_some()));
+        Ok(here.collect())
+    }
+
+    /// Two rules of the project act by themselves, and the task comes back.
+    async fn comes_back_with_two_rules(&self) -> Result<()> {
+        let prints = NewRule {
+            kind: "letter",
+            action: "print",
+            place: RulePlace::Project,
+            choice: Some(&if_signed(Who::ByItself)),
+            says: "Print it",
+            digest: &self.kind.digest,
+            was: 0,
+        };
+        let set = self
+            .desk
+            .store
+            .set_rule(tap(), &self.desk.project, prints, 1);
+        done(set.await?);
+        self.let_act(Who::ByItself).await?;
+        self.desk.drop(&self.task).await?;
+        self.desk.take_up(&self.task).await
+    }
+}
+
+fn asks_first(print: bool, send: bool) -> BTreeMap<String, bool> {
+    [("print".to_owned(), print), (SEND.to_owned(), send)].into()
+}
+
+/// The list named one of them. That is no yes to the other one, nor to another action at the same artifact, also once the
+/// first one is done.
 #[tokio::test]
 async fn the_tap_is_only_for_what_the_list_named() -> Result<()> {
     let mut post = Post::open().await?;
-    post.let_act(Who::ByItself).await?;
-    let prints = NewRule {
-        kind: "letter",
-        action: "print",
-        place: RulePlace::Project,
-        choice: Some(&if_signed(Who::ByItself)),
-        says: "Print it",
-        digest: &post.kind.digest,
-        was: 0,
-    };
-    let set = post
-        .desk
-        .store
-        .set_rule(tap(), &post.desk.project, prints, 1);
-    done(set.await?);
     let (first, task) = (post.ids.artifact.clone(), post.task.clone());
     let other = link(&post.desk.store, "home", outside::letter("two", &task)).await?;
     see(&post.desk.store, "home", &other.artifact, 1, &signed(1)).await?;
-    post.desk.drop(&task).await?;
-    post.desk.take_up(&task).await?;
+    post.comes_back_with_two_rules().await?;
     let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
     assert_eq!(post.by_rule(None, 2).await?, rests);
     post.desk.lets_rules_act_as_listed(&task).await?;
-    let here = |artifact: String| {
-        let (post, task) = (&post, &task);
-        async move {
-            let here = post.desk.store.rules_here("home", &artifact, &post.kind, 3);
-            let here = here.await?.into_iter().filter(|one| one.task == *task);
-            let here = here.map(|one| (one.rule.action, one.came_back));
-            Ok::<_, sqlx::Error>(here.collect::<BTreeMap<_, _>>())
-        }
-    };
-    let waits = Some(CameBack::TakenUp);
-    let expected = [("print".to_owned(), waits), (SEND.into(), None)];
-    assert_eq!(here(first).await?, expected.into());
-    let expected = [("print".to_owned(), waits), (SEND.into(), waits)];
-    assert_eq!(here(other.artifact.clone()).await?, expected.into());
+    assert_eq!(post.asks_first(&first).await?, asks_first(true, false));
+    assert_eq!(
+        post.asks_first(&other.artifact).await?,
+        asks_first(true, true)
+    );
     let looks = post.desk.store.artifacts_that_rest("home").await?;
     assert_eq!(looks.len(), 2, "other rules ask there at once");
-    began(post.by_rule(None, 3).await?);
+    let id = began(post.by_rule(None, 3).await?);
+    post.ends(&id, ActionState::Did).await?;
+    assert_eq!(post.asks_first(&first).await?, asks_first(true, false));
     post.ids.artifact = other.artifact;
     assert_eq!(post.by_rule(None, 3).await?, rests, "nobody saw this one");
+    // It waits for its answer. That holds nothing else back.
+    post.see(&signed(2)).await?;
+    assert_eq!(
+        post.asks_first(&post.ids.artifact).await?,
+        asks_first(false, true)
+    );
     Ok(())
 }
 
-/// Orchard could not read it any more when the owner tapped, so what the list said there can be about something else.
+/// Orchard could not read it any more when the owner tapped, so what its rule asked can be about something else, and the
+/// list does not promise it.
 #[tokio::test]
-async fn what_was_listed_and_cannot_be_read_at_the_tap_asks_again() -> Result<()> {
+async fn what_cannot_be_read_at_the_tap_is_not_listed_and_asks_again() -> Result<()> {
     let post = Post::open().await?;
     let Post { desk, task, .. } = &post;
     post.let_act(Who::ByItself).await?;
@@ -1379,7 +1410,14 @@ async fn what_was_listed_and_cannot_be_read_at_the_tap_asks_again() -> Result<()
     sqlx::query("UPDATE artifacts SET why='Nobody answers.', why_since=1")
         .execute(&desk.raw)
         .await?;
+    let rest = desk
+        .store
+        .resting_rules("home", RestsAt::Task(task))
+        .await?;
+    assert_eq!(rest[0].then, []);
     desk.lets_rules_act_as_listed(task).await?;
+    // Nobody answered it, so also something newer does not let it go.
+    post.see(&signed(1)).await?;
     post.see(&signed(2)).await?;
     assert_eq!(post.by_rule(None, 3).await?, rests);
     Ok(())

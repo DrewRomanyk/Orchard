@@ -133,24 +133,24 @@ test("an artifact says for which other task your rules ask", async ({ page, orch
   await orchard.open(PULL);
   const drafts = page.getByRole("region", { name: "Your rule wants to: Merge" });
   const rests = page.getByRole("region", { name: "Your rules ask first" });
-  await expect(rests.getByText(/^For “/)).toHaveText(["For “Menu”"]);
-  const says = (at = "") => `For “${mock.task(others[0]!).title}”${at}: You took this task up again`;
-  await expect(drafts).toContainText(says());
+  await expect(rests.getByText(/^For “/)).toHaveText([/^For “Menu” ORC-\d+$/]);
+  const says = (key: string) => new RegExp(`For “${mock.task(others[0]!).title}” ${key}-\\d+: You took this task up again`);
+  await expect(drafts).toContainText(says("ORC"));
   // The rule of another project asks for the same thing.
   asks(1);
   await page.reload();
-  await expect(rests.getByText(/^For “/)).toHaveText(["For “Menu” in Orchard", "For “Menu” in Engineering pack"]);
+  await expect(rests.getByText(/^For “/)).toHaveText([/^For “Menu” ORC-\d+$/, /^For “Menu” EP-\d+$/]);
   await expect(drafts).toHaveCount(2);
-  await expect(drafts.first()).toContainText(says(" in Orchard"));
-  await expect(drafts.last()).toContainText(says(" in Engineering pack"));
+  await expect(drafts.first()).toContainText(says("ORC"));
+  await expect(drafts.last()).toContainText(says("EP"));
   await audit(page);
   // In a pause no rule can act again, and a yes or no to each question still counts.
   mock.artifacts.resting = [];
   await page.reload();
   await expect(drafts).toHaveCount(2);
   await expect(rests).toHaveCount(0);
-  await expect(drafts.first()).toContainText(says(" in Orchard"));
-  await expect(drafts.last()).toContainText(says(" in Engineering pack"));
+  await expect(drafts.first()).toContainText(says("ORC"));
+  await expect(drafts.last()).toContainText(says("EP"));
 });
 
 test("the tap that lets rules act counts only for what was on screen", async ({ page, orchard }) => {

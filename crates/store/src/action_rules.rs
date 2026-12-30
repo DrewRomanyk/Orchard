@@ -1456,7 +1456,8 @@ async fn ask_owner(
     .bind(&instead.rule)
     .execute(&mut *tx)
     .await?;
-    asked_there(tx, space, wanted.what.task, wanted.what.artifact).await
+    let there = (wanted.what.artifact, wanted.what.action);
+    asked_there(tx, space, wanted.what.task, there).await
 }
 
 /// Whether nobody may act for this task any more without the owner. The accepted result of the whole

@@ -19,6 +19,7 @@ use crate::{
     action_rules::settle_grounds,
     artifact_actions::{ActionBy, ActionView, ActionWords, actions_of},
     artifact_links::{self, Link, LinkView, UNREADABLE},
+    came_back,
     contained::{self, STILL_WANTED},
     overrides::BY_ITSELF,
     requests_outside::{self, AskedNews, ComesLater, parts_json},
@@ -416,6 +417,7 @@ impl Store {
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
+                came_back::looked(&mut tx, space, id, !before.gone).await?;
                 requests_outside::unread(&mut tx, (space, id), before.began(now)?, now).await?;
                 (reading, news, vec![])
             }
@@ -575,6 +577,7 @@ async fn keep_reading(
     .bind(contains)
     .execute(&mut *tx)
     .await?;
+    came_back::looked(tx, space, id, !same).await?;
     requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;
     settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let own = new_actions(tx, space, id, kind).await?;

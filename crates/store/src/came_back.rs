@@ -163,6 +163,13 @@ fn why(opened: bool) -> CameBack {
     }
 }
 
+/// Nobody knows how this artifact is now: it was never read, or its place does not answer. One that is gone is known to be.
+macro_rules! unread {
+    () => {
+        "(a.gone=0 AND (a.why IS NOT NULL OR a.read_at IS NULL))"
+    };
+}
+
 /// What a rule would do by itself.
 #[derive(Clone, Copy)]
 pub(crate) enum ByItself<'a> {
@@ -173,8 +180,8 @@ pub(crate) enum ByItself<'a> {
 }
 
 /// **The same question for what happens by itself.** After the tap that lets rules act, it is also yes for what the owner
-/// did not see and what could have happened already then: the artifact was as it is now, and the rule was there. So it
-/// asks for itself. Once it asked, it waits for its own answer, whatever is read after that.
+/// did not see and what could have happened already then: the artifact is as it was, and the rule was there. So it asks for
+/// itself. Once it asked, it waits for the next such tap, whatever is read after that.
 pub(crate) async fn still_asks(
     tx: &mut SqliteConnection,
     space: &str,
@@ -189,11 +196,11 @@ pub(crate) async fn still_asks(
         ByItself::Open(result) => ("", "", result),
     };
     let row: Option<bool> = sqlx::query_scalar(
-        "SELECT s.initiative IS NOT NULL FROM still_resting s
-        LEFT JOIN artifacts a ON a.space=s.space AND a.id=s.artifact
-        WHERE s.space=?1 AND s.task=?2 AND s.artifact=?3
-            AND NOT EXISTS (SELECT 1 FROM json_each(s.seen) WHERE value=?4)
-            AND (s.asked=1 OR ?5<=s.rules AND iif(s.artifact='', s.result=?6, s.reading IS NULL OR s.reading=a.reading))",
+        "SELECT initiative IS NOT NULL FROM still_resting
+        WHERE space=?1 AND task=?2 AND artifact=?3 AND ?5<=rules
+            AND NOT EXISTS (SELECT 1 FROM json_each(seen) WHERE value=?4)
+            AND (EXISTS (SELECT 1 FROM json_each(asked) WHERE value=?4)
+                OR iif(artifact='', result=?6, stands<>'other'))",
     )
     .bind(space)
     .bind(task)
@@ -206,42 +213,94 @@ pub(crate) async fn still_asks(
     Ok(row.map(why))
 }
 
-/// A rule asked the owner there, or about opening something if `artifact` is empty.
+/// The same for one more try of what a right began to send. The owner did not see it on the list, because the try of then
+/// was past the point at which anything holds it back.
+pub(crate) async fn still_asks_to_try(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    sending: &str,
+) -> Result<Option<CameBack>> {
+    if let Some(because) = came_back(tx, space, task).await? {
+        return Ok(Some(because));
+    }
+    let row: Option<bool> = sqlx::query_scalar(
+        "SELECT initiative IS NOT NULL FROM still_resting WHERE space=? AND task=? AND artifact='' AND sending=?",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(sending)
+    .fetch_optional(tx)
+    .await?;
+    Ok(row.map(why))
+}
+
+/// A rule asked the owner about this action there, or about opening something if both are empty.
 pub(crate) async fn asked_there(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
-    artifact: &str,
+    (artifact, action): (&str, &str),
 ) -> Result<()> {
-    sqlx::query("UPDATE still_resting SET asked=1 WHERE space=? AND task=? AND artifact=?")
-        .bind(space)
-        .bind(task)
-        .bind(artifact)
-        .execute(tx)
-        .await?;
+    sqlx::query(
+        "UPDATE still_resting SET asked=json_insert(asked,'$[#]',?4) WHERE space=?1 AND task=?2 AND artifact=?3
+            AND NOT EXISTS (SELECT 1 FROM json_each(asked) WHERE value=?4)",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(artifact)
+    .bind(action)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// A look at this artifact found it as it is now, or gone. Only that says that it is another one than at the tap: its
+/// `reading` also goes on with what Orchard did itself.
+pub(crate) async fn looked(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    differs: bool,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE still_resting SET stands=iif(stands='unread','same','other')
+        WHERE space=? AND artifact=? AND (stands='unread' OR stands='same' AND ?)",
+    )
+    .bind(space)
+    .bind(artifact)
+    .bind(differs)
+    .execute(tx)
+    .await?;
     Ok(())
 }
 
 /// Rules act for this task from now on, except for what they did not ask so far, see [`still_asks`].
 async fn lets_act(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<()> {
-    let listed: Vec<(String, String)> = sqlx::query_as(
-        "SELECT DISTINCT artifact, action FROM artifact_actions
-        WHERE space=? AND task=? AND by='rule' AND state='asks' AND rests IS NOT NULL",
-    )
+    let listed: Vec<(String, String)> = sqlx::query_as(concat!(
+        "SELECT DISTINCT x.artifact, x.action FROM artifact_actions x
+        JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
+        WHERE x.space=? AND x.task=? AND x.by='rule' AND x.state='asks' AND x.rests IS NOT NULL AND NOT ",
+        unread!()
+    ))
     .bind(space)
     .bind(task)
     .fetch_all(&mut *tx)
     .await?;
     let opens = wishes::asks_for_rest(tx, space, task).await?;
+    let goes_on = sendings::rests(tx, space, task).await?;
     if came_back(tx, space, task).await?.is_some() {
         for sql in [
             "DELETE FROM still_resting WHERE space=?1 AND task=?2",
             "INSERT INTO still_resting(space,task,artifact,at,initiative)
             SELECT r.space, r.task, l.artifact, r.at, r.initiative FROM resting_rules r JOIN artifact_links l
                 ON l.space=r.space AND l.task=r.task AND l.ended IS NULL WHERE r.space=?1 AND r.task=?2",
-            "INSERT INTO still_resting(space,task,artifact,at,initiative,result)
-            SELECT r.space, r.task, '', r.at, r.initiative, t.result FROM resting_rules r JOIN task_results t
-                ON t.space=r.space AND t.task=r.task WHERE r.space=?1 AND r.task=?2",
+            "INSERT INTO still_resting(space,task,artifact,at,initiative,result,sending)
+            SELECT r.space, r.task, '', r.at, r.initiative, coalesce(t.result,s.result), s.id FROM resting_rules r
+            LEFT JOIN task_results t ON t.space=r.space AND t.task=r.task
+            LEFT JOIN sendings s ON s.space=r.space AND s.task=r.task AND s.later IS NULL
+                AND s.allowed_by IS NOT NULL AND s.state IN ('sending','half')
+            WHERE r.space=?1 AND r.task=?2 AND coalesce(t.result,s.result) IS NOT NULL",
             "DELETE FROM resting_rules WHERE space=?1 AND task=?2",
             LOOKED_AT,
         ] {
@@ -263,15 +322,22 @@ async fn lets_act(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<
             .await?;
     }
     for (artifact, action) in &listed {
-        // Nobody knows whether it is still what the question said, so the next reading asks.
         sqlx::query(
-            "UPDATE still_resting SET seen=json_insert(seen,'$[#]',?4)
-            WHERE space=?1 AND task=?2 AND artifact=?3 AND reading IS NOT NULL",
+            "UPDATE still_resting SET seen=json_insert(seen,'$[#]',?4) WHERE space=?1 AND task=?2 AND artifact=?3",
         )
         .bind(space)
         .bind(task)
         .bind(artifact)
         .bind(action)
+        .execute(&mut *tx)
+        .await?;
+    }
+    if goes_on.is_some() {
+        sqlx::query(
+            "UPDATE still_resting SET sending=NULL WHERE space=? AND task=? AND artifact=''",
+        )
+        .bind(space)
+        .bind(task)
         .execute(&mut *tx)
         .await?;
     }
@@ -286,13 +352,19 @@ async fn lets_act(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<
     Ok(())
 }
 
-/// How it stands there at this tap, or at each of them if `?3` is empty.
-const LOOKED_AT: &str = "UPDATE still_resting AS s SET asked=0, seen='[]',
+/// How it stands there at this tap, or at each of them if `?3` is empty. A question that is not on the list goes with the
+/// tap too, and its rule asks it again.
+const LOOKED_AT: &str = concat!(
+    "UPDATE still_resting AS s SET seen='[]',
+    asked=(SELECT json_group_array(DISTINCT x.action) FROM artifact_actions x WHERE x.space=s.space AND x.task=s.task
+        AND x.artifact=s.artifact AND x.by='rule' AND x.state='asks' AND x.rests IS NOT NULL),
     rules=coalesce((SELECT max(r.number) FROM action_rules r JOIN tasks t ON t.space=r.space AND t.project=r.project
         WHERE t.space=s.space AND t.id=s.task),0),
-    reading=(SELECT iif(a.gone=0 AND (a.why IS NOT NULL OR a.read_at IS NULL), NULL, a.reading) FROM artifacts a
-        WHERE a.space=s.space AND a.id=s.artifact)
-    WHERE space=?1 AND task=?2 AND (?3='' OR artifact=?3)";
+    stands=iif(EXISTS (SELECT 1 FROM artifacts a WHERE a.space=s.space AND a.id=s.artifact AND ",
+    unread!(),
+    "), 'unread', 'same')
+    WHERE space=?1 AND task=?2 AND (?3='' OR artifact=?3)"
+);
 
 /// Without those that are over. Their rules do nothing anyway. One whose rules act again is only there while something
 /// [still asks](still_asks).
@@ -342,12 +414,15 @@ async fn rests(tx: &mut SqliteConnection, space: &str, at: RestsAt<'_>) -> Resul
 }
 
 async fn then(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Vec<(String, Would)>> {
+    // What a rule asked at one that nobody can read now can be about something else, so no tap lets it happen at once.
     let acts: Vec<(String, String, String, String, bool)> = sqlx::query_as(concat!(
         "SELECT coalesce((SELECT y.id FROM artifact_actions y WHERE y.state='asks' AND ",
         same_question!(),
         " ORDER BY y.rowid LIMIT 1), x.id), x.words, a.id, a.title, x.by<>'rule' FROM artifact_actions x
         JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
-        WHERE x.space=? AND x.task=? AND x.rests<>'' AND x.state='asks' ORDER BY x.rowid"
+        WHERE x.space=? AND x.task=? AND x.rests<>'' AND x.state='asks' AND (x.by<>'rule' OR NOT ",
+        unread!(),
+        ") ORDER BY x.rowid"
     ))
     .bind(space)
     .bind(task)
@@ -381,7 +456,10 @@ impl Store {
     pub async fn asks_before_opening(&self, space: &str, task: &str) -> Result<bool> {
         sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM resting_rules WHERE space=?1 AND task=?2)
-                OR EXISTS (SELECT 1 FROM still_resting WHERE space=?1 AND task=?2 AND artifact='' AND asked=1)",
+                OR EXISTS (SELECT 1 FROM still_resting s JOIN tasks t ON t.space=s.space AND t.id=s.task
+                    JOIN action_rules a ON a.space=t.space AND a.project=t.project AND a.binds IS NOT NULL
+                        AND a.ended_at IS NULL AND a.who='by_itself' AND a.number<=s.rules
+                    WHERE s.space=?1 AND s.task=?2 AND s.artifact='' AND s.asked<>'[]')",
         )
         .bind(space)
         .bind(task)

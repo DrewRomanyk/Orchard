@@ -370,7 +370,7 @@ pub(crate) async fn sending(
     let allowed = match allowed {
         None => None,
         Some((says, rule, wish, by_rule)) => {
-            let of = (task, row.try_get("result")?);
+            let of = (task, row.try_get("result")?, row.try_get("id")?);
             let by = (rule, &*wish.unwrap_or_default());
             let counts = by_rule && wishes::stops(tx, space, of, by).await?.is_none();
             let tries = row.try_get::<i64, _>("tries")? - row.try_get::<i64, _>("stopped")?;
@@ -623,7 +623,7 @@ async fn what_stops(
     }
     if let Some(rule) = rule {
         let by = (rule, &*wish.unwrap_or_default());
-        if let Some(why) = wishes::stops(tx, space, (&task, &result), by).await? {
+        if let Some(why) = wishes::stops(tx, space, (&task, &result, id), by).await? {
             return Ok(Some(why));
         }
     }
@@ -658,7 +658,7 @@ pub(crate) async fn rests(
     let Some((id, result, rule, wish)) = one else {
         return Ok(None);
     };
-    let stops = wishes::stops(tx, space, (task, &result), (rule, &wish)).await?;
+    let stops = wishes::stops(tx, space, (task, &result, &id), (rule, &wish)).await?;
     Ok(matches!(stops, Some(Stops::CameBack(_))).then_some(id))
 }
 

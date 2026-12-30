@@ -2,18 +2,15 @@ import * as paths from "../api/paths.ts";
 import type { Artifact, LetRulesAct, RulesRest, RuleWould } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act } from "../ui/parts.tsx";
-import { ProjectName } from "../ui/project.tsx";
+import { TaskName } from "../ui/project.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
 
-/** For which of the tasks that have this artifact. Two projects can have tasks with the same title, so it names the project too if there are several. */
+/** For which of the tasks that have this artifact. Two of them can have the same title, so it says what it is called for short too. */
 export function ForTask({ id, title, links }: { id: string; /** If it is known already. */ title?: string; links: Artifact["links"] }) {
-  const [tasks, projects] = [useRead(paths.read.allTasks).value, useRead(paths.read.projects).value];
-  const task = tasks?.find((one) => one.id === id);
-  const several = new Set(tasks?.filter((one) => links.some(({ taskId }) => taskId === one.id)).map(({ projectId }) => projectId)).size > 1;
-  const project = several ? projects?.find((one) => one.id === task?.projectId) : undefined;
+  const task = useRead(paths.read.allTasks).value?.find((one) => one.id === id);
   const says = title ?? task?.title;
-  return says === undefined ? null : <>For “<Inert text={says} />”{project && <> in <ProjectName of={project} /></>}</>;
+  return says === undefined ? null : <>For “<Inert text={says} />”{links.length > 1 && task && <> <TaskName of={task} /></>}</>;
 }
 
 /**

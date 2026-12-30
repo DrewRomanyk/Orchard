@@ -548,6 +548,24 @@ async fn what_an_agent_asks_for_after_the_tap_goes_by_the_right() -> Result<()> 
     Ok(())
 }
 
+/// The right asked and waits. Then the owner lets only the Lead ask for one, so no page says that it waits for them.
+#[tokio::test]
+async fn a_page_says_that_the_right_asks_only_while_it_does() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let task = office.accepted("A").await?;
+    desk.drop(&task).await?;
+    desk.take_up(&task).await?;
+    desk.lets_rules_act_as_listed(&task).await?;
+    let of = office.due(&task).await?.expect("a question");
+    let asks = (HOW, CameBack::TakenUp.says());
+    assert!(store.wait_for_owner("home", &of, None, asks, 5).await?);
+    assert!(store.asks_before_opening("home", &task).await?);
+    office.allow(Who::Lead).await?;
+    assert!(!store.asks_before_opening("home", &task).await?);
+    Ok(())
+}
+
 /// Another run hands in the same files and the owner accepts them. The question from before was about the run before it,
 /// so the right asks again, and until then no list says that something would be opened.
 #[tokio::test]
@@ -697,6 +715,10 @@ async fn what_an_agent_asked_for_before_the_work_was_accepted_waits_too() -> Res
         assert_eq!(office.due(&task).await?, None, "nobody said yes to it");
         let asks = store.wishes_that_ask("home").await?;
         assert!(asks.iter().any(|one| one.id == wish.id));
+        // They take the newer words off the page, and those from before hold nothing back in secret.
+        done(store.put_wish_away(tap(), &task, &wish.id, None).await?);
+        let of = office.due(&task).await?;
+        assert_eq!(of.is_some(), who == Who::ByItself);
     }
     Ok(())
 }

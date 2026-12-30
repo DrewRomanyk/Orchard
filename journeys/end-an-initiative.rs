@@ -1875,8 +1875,14 @@ async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result
     desk.take_up(&of.task).await?;
     let rest = store.resting_rules("home", at).await?.remove(0);
     assert_eq!(rest.then, [], "it is asked for already, so no tap lets it");
+    // They let rules act for something else, and this one is cut short after all. One more try was not on their list.
+    desk.lets_rules_act_as_listed(&of.task).await?;
     store.stopped_sending().await?;
     let shown = (&*sent.id, sent.tries);
+    let said = store.send_on_by_rule("home", &of.task, shown).await?;
+    assert_eq!(said, None, "nobody saw it");
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    assert_eq!(rest.then, goes_on);
     desk.drop(&of.task).await?;
     let said = store.send_on_by_rule("home", &of.task, shown).await?;
     assert_eq!(said, None);

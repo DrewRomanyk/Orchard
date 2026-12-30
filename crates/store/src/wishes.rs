@@ -17,7 +17,7 @@ use crate::{
     action_rules::{choice, name, stored, who_of},
     artifacts::{values, values_json},
     board::tick,
-    came_back::{ByItself, CameBack, asked_there, came_back, still_asks},
+    came_back::{ByItself, CameBack, asked_there, came_back, still_asks, still_asks_to_try},
     commands::{Refusal, Tap, Tapped, Touches},
     leads::may_act,
     values::{PhaseFacts, from_json, json, new_id},
@@ -228,18 +228,6 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
             .bind(row.try_get::<i64, _>("generation")?)
             .fetch_optional(&mut *tx)
             .await?;
-    // Also if the agent said it in other words since, because it is about the same work.
-    let is_left = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM create_wishes WHERE space=? AND task=? AND phase=? AND generation=?
-            AND problem=? AND state<>'put_away')",
-    )
-    .bind(space)
-    .bind(&task)
-    .bind(row.try_get::<&str, _>("phase")?)
-    .bind(row.try_get::<i64, _>("generation")?)
-    .bind(LEFT)
-    .fetch_one(&mut *tx)
-    .await?;
     let id: String = row.try_get("id")?;
     let problem = match &own {
         Some(own) => kept_for_owner(tx, space, (&task, own), Some(&id)).await?,
@@ -254,7 +242,7 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
         why: row.try_get("why")?,
         how: row.try_get("how")?,
         problem: problem.unwrap_or_default(),
-        is_left,
+        is_left: row.try_get::<&str, _>("problem")? == LEFT,
         files: own,
         at: row.try_get("at")?,
         turn: row.try_get("turn")?,
@@ -266,7 +254,7 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
 /// Why these files wait for the owner, if something spoke against sending them by a right before. That
 /// stays so for the same files, whoever hands them in and whoever asks for them. But that the task came back is only the
 /// question of the wish `own`, and what is [`LEFT`] is only left while the run whose agent asked still stands and the owner
-/// did not put it away. Once another run handed the same in, nobody asks either any more, and the next look has to.
+/// did not put it away. Said again in other words, it goes on with the newer wish. Once another run handed the same in, nobody asks either any more, and the next look has to.
 async fn kept_for_owner(
     tx: &mut SqliteConnection,
     space: &str,
@@ -278,7 +266,7 @@ async fn kept_for_owner(
             ON o.space=w.space AND o.phase=w.phase AND o.generation=w.generation
         WHERE w.space=? AND w.task=? AND o.files=? AND w.problem<>''
             AND (w.id=? OR w.problem NOT IN (SELECT value FROM json_each(?)))
-            AND (w.problem<>? OR w.state<>'put_away') ORDER BY w.turn DESC",
+            AND (w.problem<>? OR w.state NOT IN ('put_away','replaced')) ORDER BY w.turn DESC",
     )
     .bind(space)
     .bind(task)
@@ -562,7 +550,7 @@ pub(crate) async fn is_due(tx: &mut SqliteConnection, space: &str, of: &ToCreate
 pub(crate) async fn stops(
     tx: &mut SqliteConnection,
     space: &str,
-    (task, result): (&str, &str),
+    (task, result, sending): (&str, &str, &str),
     (number, wish): (i64, &str),
 ) -> Result<Option<Stops>> {
     let row = sqlx::query(&format!(
@@ -584,7 +572,8 @@ pub(crate) async fn stops(
         if let Some(with) = with
             && may(&row, Some(&view(tx, space, &with).await?))?.is_some()
         {
-            return Ok(came_back(tx, space, task).await?.map(Stops::CameBack));
+            let rests = still_asks_to_try(tx, space, task, sending).await?;
+            return Ok(rests.map(Stops::CameBack));
         }
         return Ok(Some(Stops::Changed));
     }
@@ -822,9 +811,21 @@ impl Store {
         if sent {
             return Ok(Wished::IsSent);
         }
+        // Other words are no other work, so what waits for the owner goes on to do so.
+        let left: Option<String> = sqlx::query_scalar(
+            "SELECT problem FROM create_wishes WHERE space=? AND task=? AND phase=? AND generation=? AND problem=?
+                AND state='open'",
+        )
+        .bind(space)
+        .bind(new.task)
+        .bind(&phase)
+        .bind(generation)
+        .bind(LEFT)
+        .fetch_optional(&mut *tx)
+        .await?;
         end(&mut tx, space, new.task, "replaced", by.name()).await?;
         let about = (new.task, &*phase, generation);
-        let words = (&*input, new.why, new.how, "");
+        let words = (&*input, new.why, new.how, &*left.unwrap_or_default());
         let row = insert(&mut tx, space, about, (by, Some(&call)), words, now).await?;
         let there = view(&mut tx, space, &row).await?;
         tx.commit().await?;
@@ -1112,7 +1113,7 @@ impl Store {
             None => drop(by_rule(&mut tx, space, of, (how, problem), now).await?),
         }
         if of.came_back.is_some() {
-            asked_there(&mut tx, space, &of.task, "").await?;
+            asked_there(&mut tx, space, &of.task, ("", "")).await?;
         }
         tx.commit().await?;
         Ok(true)
