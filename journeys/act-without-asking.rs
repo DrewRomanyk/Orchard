@@ -855,7 +855,9 @@ fn what_nobody_could_read_at_the_tap_asks_for_itself() {
     assert_eq!(named(&first), ["new-menu"]);
     let path = format!("/api/tasks/{}/let-rules-act", desk.task);
     host.tap(&path, &lets(&first));
-    until("acted", || (desk.percents()[0] == 50).then_some(()));
+    until("acted", || {
+        (desk.outside.says("new-menu")["percent"] == 50).then_some(())
+    });
 
     fs::write(&file, switch.to_string()).unwrap();
     look(host, &older);

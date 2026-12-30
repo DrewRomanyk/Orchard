@@ -20,8 +20,8 @@ use orchard_core::{
 use orchard_store::{
     About, ActionEnd, ActionState, ActionView, ActionWords, Aim, Allowed, ByRule, CameBack,
     ChosenOver, Completing, Draft, Ending, LeadStarted, LinkIds, MadeArtifact, NewAction, NewRule,
-    NotNow, OfKind, Refusal, RestsAt, RulePlace, Running, Saving, Seen, Store, Tapped, ToActFor,
-    Waiting, WaitsFor, Wanted, WantedAction, Worker, Would,
+    NotNow, OfKind, Refusal, RestsAt, RulePlace, Saving, Seen, Store, Tapped, ToActFor, Waiting,
+    WaitsFor, Wanted, WantedAction, Worker, Would,
 };
 use outside::{Letter, link, see};
 use sqlx::Result;
