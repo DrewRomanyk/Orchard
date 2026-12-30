@@ -648,6 +648,9 @@ async fn what_is_linked_after_the_tap_asks_if_it_was_there_before() -> Result<()
         ("past the last question at the tap", true),
         ("cut short, and maybe opened", true),
         ("cut short, and not opened", false),
+        ("cut short by the owner, and maybe opened", true),
+        ("cut short by the owner, and not opened", false),
+        ("cut short by the owner, for one that was open", true),
         ("began after the tap", false),
     ] {
         println!("{case}");
@@ -717,6 +720,10 @@ async fn what_is_linked_after_the_tap_asks_if_it_was_there_before() -> Result<()
                 let own = "UPDATE sendings SET allowed_by=NULL";
                 sqlx::query(own).execute(&desk.raw).await?;
             }
+            if case.contains("was open") {
+                let onto = "UPDATE sendings SET onto=7";
+                sqlx::query(onto).execute(&desk.raw).await?;
+            }
         }
         desk.drop(&task).await?;
         desk.take_up(&task).await?;
@@ -728,14 +735,14 @@ async fn what_is_linked_after_the_tap_asks_if_it_was_there_before() -> Result<()
             }
             Some(sent) => {
                 let rest = store.resting_rules("home", at).await?.remove(0);
-                let goes_on = case.contains("cut short");
+                let goes_on = case.contains("cut short,");
                 let goes_on = goes_on.then(|| (sent.0.clone(), Would::GoOn));
                 assert_eq!(rest.then, Vec::from_iter(goes_on));
                 desk.lets_rules_act_as_listed(&task).await?;
                 sent
             }
         };
-        if case.contains("cut short") {
+        if case.contains("cut short,") {
             let on = store.send_on_by_rule("home", &task, (&sent.0, sent.1));
             assert!(on.await?.is_some(), "the owner saw that it goes on");
         }

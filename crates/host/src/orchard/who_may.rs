@@ -13,8 +13,8 @@ use orchard_core::{
 };
 use orchard_packs::CREATE;
 use orchard_store::{
-    self as store, Allowed, ArtifactView, ByRule, Draft, NewRule, RulePlace, RuleView, ToActFor,
-    ToLook,
+    self as store, Allowed, ArtifactView, AskedByRule, ByRule, Draft, NewRule, RulePlace, RuleView,
+    ToActFor, ToLook,
 };
 use tokio::sync::OwnedMutexGuard;
 
@@ -525,17 +525,14 @@ impl Orchard {
                 self.changed();
             }
         }
+        fault::point("rules looked at");
         self.ask_no_more(asked, &wanted).await
     }
 
     /// Takes back these questions of rules, except for the tasks and actions for which they still want it.
-    async fn ask_no_more(
-        &self,
-        asked: Vec<(String, (String, String))>,
-        wanted: &[(String, String)],
-    ) -> Reply<()> {
-        let over = asked.into_iter().filter(|(_, of)| !wanted.contains(of));
-        let over: Vec<_> = over.map(|(id, _)| id).collect();
+    async fn ask_no_more(&self, asked: Vec<AskedByRule>, wanted: &[(String, String)]) -> Reply<()> {
+        let over = asked.into_iter().filter(|one| !wanted.contains(&one.of));
+        let over: Vec<_> = over.map(|one| one.question).collect();
         if !over.is_empty() && self.store.ask_no_more(SPACE, &over, now()).await? {
             self.changed();
         }

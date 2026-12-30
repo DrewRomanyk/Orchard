@@ -2513,8 +2513,9 @@ CREATE TABLE IF NOT EXISTS resting_rules (
 -- while the artifact is the `same` as then for every look, or if it was `unread` then. A rule with a higher number than
 -- `rules` came later. What an override allows everywhere has no number, so it counts as from before. `seen` lists the
 -- actions that the owner did see, and `asked` those that a rule asked about since and that wait for the next such tap.
--- With an empty `artifact` it is about opening something for `result`, also as the action, and `sending` is one that was
--- there and not linked yet. No rule tries it once more if `seen` does not list it, and its artifact gets a row of its own.
+-- With an empty `artifact` it is about opening something for `result`, also as the action, and `sending` is one that no
+-- rule tries once more, and `opened` one that may have opened something by then which was not linked. Once it is, that
+-- artifact gets a row of its own.
 CREATE TABLE IF NOT EXISTS still_resting (
     space TEXT NOT NULL,
     task TEXT NOT NULL,
@@ -2524,12 +2525,13 @@ CREATE TABLE IF NOT EXISTS still_resting (
     stands TEXT NOT NULL DEFAULT 'same' CHECK (stands IN ('same', 'unread', 'other')),
     result TEXT,
     sending TEXT,
+    opened TEXT,
     rules INTEGER NOT NULL DEFAULT 0,
     seen TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(seen)),
     asked TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(asked)),
     PRIMARY KEY (space, task, artifact),
     CHECK ((artifact = '') = (result IS NOT NULL)),
-    CHECK (artifact = '' OR sending IS NULL),
+    CHECK (artifact = '' OR sending IS NULL AND opened IS NULL),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, initiative) REFERENCES initiatives (space, id)
 ) STRICT;

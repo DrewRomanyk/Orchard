@@ -225,8 +225,7 @@ pub(crate) async fn still_asks_to_try(
         return Ok(Some(because));
     }
     let row: Option<bool> = sqlx::query_scalar(
-        "SELECT initiative IS NOT NULL FROM still_resting WHERE space=?1 AND task=?2 AND artifact='' AND sending=?3
-            AND NOT EXISTS (SELECT 1 FROM json_each(seen) WHERE value=?3)",
+        "SELECT initiative IS NOT NULL FROM still_resting WHERE space=? AND task=? AND artifact='' AND sending=?",
     )
     .bind(space)
     .bind(task)
@@ -236,8 +235,8 @@ pub(crate) async fn still_asks_to_try(
     Ok(row.map(why))
 }
 
-/// `sending` was there already when the owner let their rules act for the task again, and only now it is known as this
-/// artifact. So no list could name what rules would do there, and they still ask.
+/// `sending` may have opened this artifact before the owner let their rules act for the task again, and only now it is
+/// linked. So no list could name what rules would do there, and they still ask.
 pub(crate) async fn linked_late(
     tx: &mut SqliteConnection,
     space: &str,
@@ -247,7 +246,7 @@ pub(crate) async fn linked_late(
     sqlx::query(
         "INSERT INTO still_resting(space,task,artifact,at,initiative,stands,rules)
         SELECT space, task, ?4, at, initiative, 'unread', rules FROM still_resting
-        WHERE space=?1 AND task=?2 AND artifact='' AND sending=?3
+        WHERE space=?1 AND task=?2 AND artifact='' AND opened=?3
         ON CONFLICT DO NOTHING",
     )
     .bind(space)
@@ -324,8 +323,9 @@ async fn lets_act(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<
             "INSERT INTO still_resting(space,task,artifact,at,initiative)
             SELECT r.space, r.task, l.artifact, r.at, r.initiative FROM resting_rules r JOIN artifact_links l
                 ON l.space=r.space AND l.task=r.task AND l.ended IS NULL WHERE r.space=?1 AND r.task=?2",
-            "INSERT INTO still_resting(space,task,artifact,at,initiative,result,sending)
-            SELECT r.space, r.task, '', r.at, r.initiative, coalesce(t.result,s.result), s.id FROM resting_rules r
+            "INSERT INTO still_resting(space,task,artifact,at,initiative,result,sending,opened)
+            SELECT r.space, r.task, '', r.at, r.initiative, coalesce(t.result,s.result), s.id,
+                iif(s.state='half' AND s.request_there='no' AND s.onto IS NULL, NULL, s.id) FROM resting_rules r
             LEFT JOIN task_results t ON t.space=r.space AND t.task=r.task
             LEFT JOIN sendings s ON s.space=r.space AND s.task=r.task AND s.later IS NULL
                 AND s.state<>'set_aside' AND s.artifact IS NULL
@@ -364,9 +364,9 @@ async fn lets_act(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<
     if goes_on.is_some() {
         // They saw that it goes on. What it may have opened before that was not on the list, see [`linked_late`].
         sqlx::query(
-            "UPDATE still_resting AS r SET seen=json_insert(seen,'$[#]',sending), sending=(SELECT s.id FROM sendings s
-                WHERE s.space=r.space AND s.id=r.sending AND s.request_there<>'no')
-            WHERE space=? AND task=? AND artifact='' AND sending IS NOT NULL",
+            "UPDATE still_resting AS r SET sending=NULL, opened=(SELECT s.id FROM sendings s
+                WHERE s.space=r.space AND s.id=r.opened AND s.request_there<>'no')
+            WHERE space=? AND task=? AND artifact=''",
         )
         .bind(space)
         .bind(task)

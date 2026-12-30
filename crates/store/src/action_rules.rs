@@ -715,32 +715,37 @@ impl Store {
         Ok(started)
     }
 
-    /// What rules asked the owner first here and nobody answered: the ID of each question, its task and its action.
-    pub async fn asked_by_rules(
-        &self,
-        space: &str,
-        artifact: &str,
-    ) -> Result<Vec<(String, (String, String))>> {
-        let all: Vec<(String, String, String)> = sqlx::query_as(
-            "SELECT id, task, action FROM artifact_actions
+    /// What rules asked the owner first here and nobody answered.
+    pub async fn asked_by_rules(&self, space: &str, artifact: &str) -> Result<Vec<AskedByRule>> {
+        let all: Vec<(String, Option<i64>, String, String)> = sqlx::query_as(
+            "SELECT id, reading, task, action FROM artifact_actions
             WHERE space=? AND artifact=? AND by='rule' AND state='asks'",
         )
         .bind(space)
         .bind(artifact)
         .fetch_all(&self.0)
         .await?;
-        let one = |(id, task, action)| (id, (task, action));
+        let one = |(id, reading, task, action)| AskedByRule {
+            question: (id, reading),
+            of: (task, action),
+        };
         Ok(all.into_iter().map(one).collect())
     }
 
-    /// Rules want what they [asked](Self::asked_by_rules) with these questions no more. Says whether that took any back.
-    pub async fn ask_no_more(&self, space: &str, questions: &[String], now: i64) -> Result<bool> {
+    /// Rules want what they [asked](Self::asked_by_rules) with these questions no more, except for one that a rule wanted
+    /// again since, at another reading. Says whether that took any back.
+    pub async fn ask_no_more(
+        &self,
+        space: &str,
+        questions: &[(String, Option<i64>)],
+        now: i64,
+    ) -> Result<bool> {
         let ended = self
             .change(
                 sqlx::query(
                     "UPDATE artifact_actions SET state='outdated',
                     why='What your rule waits for is different now.', ended_at=?
-                    WHERE space=? AND id IN (SELECT value FROM json_each(?)) AND by='rule' AND state='asks'",
+                    WHERE space=? AND json_array(id,reading) IN (SELECT value FROM json_each(?)) AND by='rule' AND state='asks'",
                 )
                 .bind(now)
                 .bind(space)
@@ -1414,6 +1419,15 @@ impl From<NotNow> for Not {
     fn from(why: NotNow) -> Self {
         Self { why, instead: None }
     }
+}
+
+/// A question of a rule that waits for the owner.
+#[derive(Clone, Debug)]
+pub struct AskedByRule {
+    /// Its ID, and the reading at which a rule wanted it last.
+    pub question: (String, Option<i64>),
+    /// Its task and its action.
+    pub of: (String, String),
 }
 
 /// One time that a rule asked the owner.

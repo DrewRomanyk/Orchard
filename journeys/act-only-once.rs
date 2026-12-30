@@ -233,14 +233,14 @@ impl Post {
     }
 
     /// The questions of rules here for this task that nobody answered.
-    async fn asked_by_rules(&self, task: &str) -> Result<Vec<String>> {
+    async fn asked_by_rules(&self, task: &str) -> Result<Vec<(String, Option<i64>)>> {
         let asked = self
             .desk
             .store
             .asked_by_rules("home", &self.ids.artifact)
             .await?;
-        let of_it = asked.into_iter().filter(|(_, of)| of.0 == task);
-        Ok(of_it.map(|(id, _)| id).collect())
+        let of_it = asked.into_iter().filter(|one| one.of.0 == task);
+        Ok(of_it.map(|one| one.question).collect())
     }
 
     /// What waits for the owner here.
@@ -851,7 +851,14 @@ async fn the_yes_to_one_question_does_not_let_the_rules_act() -> Result<()> {
     assert_eq!(post.by_rule(None, 4).await?, asked);
     post.see(&signed(4)).await?;
     assert_eq!(post.by_rule(None, 5).await?, rests);
-    // What it waited for is gone from the same draft, so the question goes too.
+    // What it waited for goes and comes back. Whoever saw it gone and says so late ends no question that is wanted again.
+    let late = post.asked_by_rules(task).await?;
+    post.see(&unsigned(4)).await?;
+    post.see(&signed(4)).await?;
+    assert_eq!(post.by_rule(None, 5).await?, asked);
+    assert!(!desk.store.ask_no_more("home", &late, 5).await?);
+    assert!(post.question().await?.is_some());
+    // It is gone from the same draft, so the question goes too.
     post.see(&unsigned(4)).await?;
     let asked = post.asked_by_rules(task).await?;
     assert!(desk.store.ask_no_more("home", &asked, 6).await?);

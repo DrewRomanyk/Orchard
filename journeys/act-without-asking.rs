@@ -807,7 +807,7 @@ fn a_question_that_came_during_a_look_stays() {
 fn nobody_looks_again_for_what_the_owner_said_no_to() {
     let mut hold = None;
     let desk = Desk::open(Outside::new(), |place| {
-        let (host, held) = Orchard::start_and_hold_at(place, "looked for a rule");
+        let (host, held) = Orchard::start_and_hold_at(place, "rules looked at");
         hold = Some(held);
         host
     });
@@ -821,10 +821,19 @@ fn nobody_looks_again_for_what_the_owner_said_no_to() {
     host.tap(&no, &json!({}));
     let other = host.add_task(&desk.project, "Old menu");
     link(host, &desk.outside, "new-menu", &other);
-    hold.on();
-    look(host, &artifact);
-    std::thread::sleep(std::time::Duration::from_secs(1));
-    assert!(hold.is_wanted(), "somebody looked for the rule");
+    let looks = || {
+        let asked = desk.outside.asked();
+        asked.iter().filter(|one| *one == "look").count()
+    };
+    let before = looks();
+    // Each time until a round came to its end. The first one can be from before the other task was there.
+    for _ in 0..3 {
+        hold.on();
+        look(host, &artifact);
+        hold.until_there();
+        hold.go_on();
+    }
+    assert_eq!(looks() - before, 3, "only the owner looked");
     assert_eq!(desk.acts(), 0);
     desk.host.stop();
 }
