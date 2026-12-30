@@ -1,6 +1,6 @@
 // Guards tap, rights: a button that starts an agent waits until the owner could read who goes on
 import { holds, sendAtOnce } from "./atOnce.ts";
-import { expect, NOTHING_SENT, rested, test, withoutAccounts } from "./orchard.ts";
+import { expect, holdRequest, NOTHING_SENT, rested, tapRow, test, withoutAccounts } from "./orchard.ts";
 
 test.use({ serviceWorkers: "block" });
 
@@ -115,4 +115,91 @@ test("Answer waits when the tool first says the account is at its limit", async 
   expect(orchard.sent()).toEqual([]);
   await button.press("Enter");
   await expect.poll(orchard.sent).toMatchObject([{ body: { responseId: "keep-2b", continues: { accountId: account.id } } }]);
+});
+
+// After a change of the owner's own, useShown waits for the new facts. They can arrive together with news from another window.
+for (const what of ["a pause before an answer", "a pause before asking the Lead", "another price for the Lead", "the Lead finishing work"]) {
+  test(`While the page loads again, Enter waits for the owner to read about ${what}`, async ({ page, orchard }) => {
+    const { mock } = orchard;
+    const answer = what === "a pause before an answer", price = what === "another price for the Lead", finishes = what === "the Lead finishing work";
+    const task = answer ? "t-aside" : "t-council";
+    const project = mock.project(mock.task(task).projectId);
+    const lead = project.lead!;
+    const account = mock.world.accounts.find(({ id }) => id === lead.accountId)!;
+    if (price) account.byUse = { mark: "m", number: 1 };
+    // The stand-in has no model name. Only whether the tap starts it changes.
+    if (finishes) Object.assign(lead, { accountId: "acc-demo", status: "working" });
+    await orchard.open("tasks/t-guide");
+    await page.getByRole("button", { name: "More about this task" }).click();
+    const late = holdRequest(mock, "GET", price ? "/api/accounts" : "/api/projects");
+    await tapRow(page.getByRole("menuitemradio", { name: "Urgent" }));
+    await late.asked;
+    await expect.poll(orchard.sent).toMatchObject([{ path: "/api/tasks/t-guide/priority" }]);
+    await page.goto(`${orchard.url}#/tasks/${task}`);
+    await page.getByRole("radio", { name: /Something else/ }).check();
+    const words = page.getByLabel("Your answer in your own words");
+    await words.fill(note);
+    if (!answer) await page.getByText("Ask the Lead instead").click();
+    const name = answer ? "Answer and continue" : "Ask the Lead";
+    const button = page.getByRole("button", { name, exact: true });
+    await expect(button).toBeDisabled();
+    await rested(button);
+    await sendAtOnce(page, undefined, { name, button: "Enter" });
+    if (price) account.pays = "Paid by the hour.";
+    else if (finishes) lead.status = "idle";
+    else mock.pause(project.id);
+    late.release();
+    await expect(page.locator("body")).toHaveAttribute("data-pressed", name + " off: false");
+    await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+    await rested(button);
+    await expect(words).toHaveValue(note);
+    if (price) await expect(page.getByText("Paid by the hour.")).toBeVisible();
+    expect(orchard.sent()).toHaveLength(1);
+    await button.press("Enter");
+    const body = answer ? { note, continues: { pause: 1 } } : { working: false, accountId: lead.accountId, ...(!price && !finishes && { pause: 1 }) };
+    await expect.poll(() => orchard.sent().slice(1)).toMatchObject([{ body }]);
+  });
+}
+
+test("Answer waits when the account loads and the owner now has to continue Build themselves", async ({ page, orchard }) => {
+  const late = Promise.withResolvers<void>();
+  orchard.mock.world.accounts.find(({ id }) => id === "acc-codex")!.signedIn = "somebody-2";
+  const name = "Answer";
+  const button = page.getByRole("button", { name, exact: true });
+  await withoutAccounts(page, orchard, "tasks/t-aside", page.getByRole("article"), late.promise);
+  await page.getByRole("radio", { name: /For 30 days/ }).check();
+  await expect(button).toBeEnabled();
+  await rested(button);
+  await sendAtOnce(page, "Then you continue Build yourself", { name, button: "Enter" });
+  late.resolve();
+  await expect(page.locator("body")).toHaveAttribute("data-pressed", name + " off: false");
+  await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+  await rested(button);
+  expect(orchard.sent()).toEqual([]);
+  await button.press("Enter");
+  await expect.poll(orchard.sent).toMatchObject([{ body: { responseId: "keep-2b" } }]);
+  expect(orchard.sent()[0]!.body).not.toHaveProperty("continues");
+});
+
+test("Answer waits when the warning about missing merged code goes away", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase, task] = mock.phase("t-aside-build");
+  const gone = "The merge is missing.";
+  phase.startsWithout = { says: gone, asksFirst: true };
+  await orchard.open("tasks/t-aside");
+  await page.getByRole("radio", { name: /For 30 days/ }).check();
+  await expect(page.getByText(gone)).toBeVisible();
+  const name = "Answer and continue";
+  const button = page.getByRole("button", { name });
+  await rested(button);
+  await sendAtOnce(page, { gone }, { name, button: "Enter" });
+  delete phase.startsWithout;
+  mock.changed([task.id]);
+  await expect(page.locator("body")).toHaveAttribute("data-pressed", name + " off: false");
+  await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+  await rested(button);
+  expect(orchard.sent()).toEqual([]);
+  await button.press("Enter");
+  await expect.poll(orchard.sent).toMatchObject([{ body: { responseId: "keep-2b", continues: { accountId: "acc-codex" } } }]);
+  expect(orchard.sent()[0]!.body.continues).not.toHaveProperty("without");
 });

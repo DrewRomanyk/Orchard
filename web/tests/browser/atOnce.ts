@@ -3,9 +3,9 @@ import type { Mock } from "../../mock/server.ts";
 
 /**
  * Presses Enter in the words, or taps or presses a key on the button, in the very moment in which the page first says `says`, faster than anybody can read that. With
- * `words` it writes them first. A button outside the field is found by its exact `name`.
+ * no `says` it waits for the button to come on. With `words` it writes them first. A button outside the field is found by its exact `name`.
  */
-export const sendAtOnce = (page: Page, says: string, { words, button: by, name }: { name?: string; words?: string; button?: "tap" | "Enter" | " " | "held" | "before" | "longer" | "menu" } = {}) => page.evaluate(({ says, words, by, name }) => {
+export const sendAtOnce = (page: Page, says: string | { gone: string } | undefined, { words, button: by, name }: { name?: string; words?: string; button?: "tap" | "Enter" | " " | "held" | "before" | "longer" | "menu" } = {}) => page.evaluate(({ says, words, by, name }) => {
   const press = (kind: string, on: HTMLElement, key: string) => on.dispatchEvent(new KeyboardEvent(kind, { key, bubbles: true, cancelable: true }));
   if (by === "before") {
     const button = [...document.querySelectorAll<HTMLElement>("[data-slot=words] button")].find((one) => one.textContent === "Send")!;
@@ -20,7 +20,8 @@ export const sendAtOnce = (page: Page, says: string, { words, button: by, name }
     const target = name ? named() : field;
     if (!target) return;
     const where = name ? [target.closest("tr") ?? document.body] : [document.querySelector("main"), target.closest("aside")];
-    if (!where.some((one) => one?.textContent!.includes(says))) return;
+    const seen = (text: string) => where.some((one) => one?.textContent!.includes(text));
+    if (says === undefined ? target.getAttribute("aria-disabled") !== "false" : typeof says === "string" ? !seen(says) : seen(says.gone)) return;
     look.disconnect();
     // Only once the news was drawn, or the button would already say something else when the page looks at it.
     requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -54,7 +55,7 @@ export const sendAtOnce = (page: Page, says: string, { words, button: by, name }
       }, 30);
     }));
   });
-  look.observe(document.body, { subtree: true, childList: true, characterData: true });
+  look.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: says === undefined });
 }, { says, words, by, name });
 
 /** Holds back what the Host answers there, until the test lets it come. */
