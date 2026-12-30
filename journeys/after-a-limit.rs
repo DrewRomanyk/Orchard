@@ -517,7 +517,7 @@ fn a_backup_goes_on_and_ends_with_its_model() {
     assert_eq!(backup()["whyNot"], "Allow it without a limit first.");
     let (status, why) = orchard.refused(AT_LIMIT, &choice(&orchard, "backup", "codex", None));
     assert_eq!(status, 422, "{why}");
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/codex/budget", &budget);
     assert_eq!(backup().get("whyNot"), None);
     let (status, why) = orchard.refused(
@@ -668,7 +668,7 @@ fn a_choice_is_for_what_the_owner_saw() {
     // Taking back what the account may spend ends it for good.
     choose(&orchard, "reset", STAND_IN, None);
     let budget = |now: &str, was: &str| {
-        let set = json!({ "budget": now, "was": was });
+        let set = json!({ "budget": now, "was": was, "later": true });
         orchard.tap("/api/accounts/stand-in/budget", &set)["atLimit"].clone()
     };
     let ended = budget("not_set", "no_limit");
@@ -705,7 +705,7 @@ fn codex_goes_on_at_the_time_that_its_meters_show() {
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
     orchard.tap("/api/accounts/codex/ask", &json!({}));
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/codex/budget", &budget);
     let reset = || {
         let now = account(&orchard, "codex")["atLimit"].clone();
@@ -1260,8 +1260,64 @@ impl<'a> MadeUpCodex<'a> {
 
 fn may_use_codex(orchard: &Orchard) {
     orchard.tap("/api/accounts/codex/ask", &json!({}));
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/codex/budget", &budget);
+}
+
+#[test]
+fn a_limit_waits_for_the_codex_default_before_taking_a_lighter_model() {
+    for default in ["small", "large"] {
+        let place = Place::lasting();
+        let codex = MadeUpCodex::at(&place);
+        codex.uses(100);
+        let offered = |name: &str| json!({ "slug": name, "visibility": "list" });
+        let other = if default == "large" { "small" } else { "large" };
+        let models = json!({ "models": [offered(default), offered(other)] });
+        let limit = json!({"type":"turn.failed","error":{"message":"You have hit your usage limit. Try again at 3:00 PM."}});
+        (codex.says)(&format!(
+            "case $1 in debug) echo '{models}';; exec) echo '{limit}'; touch \"$(dirname \"$0\")/ended\"; exit 1;; {APP_SERVER} *) echo Logged in using ChatGPT;; esac"
+        ));
+        let (orchard, hold) = Orchard::start_and_hold_at(&place, "looking up the default");
+        let project = orchard.add_project_with(&place, &json!([]));
+        may_use_codex(&orchard);
+        let now = account(&orchard, "codex")["atLimit"].clone();
+        let who = orchard.signed_in("codex");
+        let then = json!({ "step": "lighter", "accountId": "codex", "signedIn": who,
+            "theirs": who, "asks": { "model": "small" } });
+        orchard.tap(
+            "/api/accounts/codex/at-limit",
+            &json!({
+                "number": now["number"], "holds": now["holds"], "then": then,
+            }),
+        );
+        let task = new_task(&orchard, &project, "Quiet hours");
+        let (path, mut body) = start(&orchard.task(&task), "Implement");
+        orchard.choose(&mut body, "codex");
+        hold.on();
+        orchard.tap(&path, &body);
+        hold.until_there();
+        let until = Instant::now() + Duration::from_secs(30);
+        while !place.path("tools/ended").exists() {
+            assert!(Instant::now() < until, "the agent did not end");
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(place.number("SELECT count(*) FROM after_limits"), Some(0));
+        hold.go_on();
+        if default == "large" {
+            let done = until_settled(&orchard, &task, 2);
+            assert_eq!(phase(&done, "Implement")["run"]["asks"]["model"], "small");
+        } else {
+            until_settled(&orchard, &task, 1);
+            let asked = after(&orchard, &task);
+            assert_eq!(asked["next"], "asks", "{asked}");
+            assert!(text(&asked["says"]).contains("lighter model"), "{asked}");
+            orchard.stop();
+            two_hours_later(&place);
+            let orchard = Orchard::start(&place);
+            assert_eq!(after(&orchard, &task), asked);
+            stays_with(&orchard, &project, &task, 1);
+        }
+    }
 }
 
 const CODEX_KEEPS: &str = "/api/accounts/codex/keeps";

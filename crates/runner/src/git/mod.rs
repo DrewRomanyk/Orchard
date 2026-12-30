@@ -31,7 +31,7 @@ pub use files::{LeftOut, Misplaced, Named, NotRead, Reason, SAVES_LEAVE, has_roo
 pub(crate) use folder::empty_repository;
 pub use folder::{move_away, park, remove, remove_what_moved};
 pub use fresh::{begin_repository, take_back_repository};
-pub use leftovers::{Half as Leftover, Size, halves, sweep_copy, sweep_locks};
+pub use leftovers::{Half as Leftover, Size, Tally, halves, sweep_copy, sweep_locks};
 pub use newer::{Apart, Joined, WouldJoin};
 pub use owner::{Chosen, Repository};
 pub use publish::{

@@ -85,6 +85,12 @@ pub struct Repository {
     pub commit: Option<Commit>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum View {
+    WithRefs,
+    ObjectsOnly,
+}
+
 impl Repository {
     /// Follows what git would follow. Runs nothing and reads no settings.
     pub fn of(folder: &Path) -> Result<Self> {
@@ -125,7 +131,7 @@ impl Repository {
     ) -> Result<Vec<bool>> {
         let owner = Self::chosen(owner, "refs/heads/orchard-")?;
         fs::create_dir(window)?;
-        Project::through(&owner, window, limit, |window| {
+        Project::through(&owner, window, View::WithRefs, limit, |window| {
             super::reachable_from(window, limit, commits, "--branches")
         })
     }
@@ -537,30 +543,45 @@ impl Project {
         owner: &Repository,
         work: impl Fn(&Path) -> Result<T>,
     ) -> Result<T> {
-        Self::through(owner, &self.scratch("window"), super::NO_LIMIT, work)
+        self.beside_within(owner, View::WithRefs, super::NO_LIMIT, work)
+    }
+
+    pub(super) fn beside_within<T>(
+        &self,
+        owner: &Repository,
+        view: View,
+        init: Duration,
+        work: impl Fn(&Path) -> Result<T>,
+    ) -> Result<T> {
+        Self::through(owner, &self.scratch("window"), view, init, work)
     }
 
     fn through<T>(
         owner: &Repository,
         window: &Path,
+        view: View,
         limit: Duration,
         work: impl Fn(&Path) -> Result<T>,
     ) -> Result<T> {
-        let made = Self::window(owner, window, limit).and_then(|()| work(window));
+        let made = Self::window(owner, window, view, limit).and_then(|()| work(window));
         // Removes the links, never what they lead to.
         let _ = fs::remove_dir_all(window);
         made
     }
 
-    fn window(owner: &Repository, window: &Path, limit: Duration) -> Result<()> {
+    fn window(owner: &Repository, window: &Path, view: View, init: Duration) -> Result<()> {
         Git::at(window)
             .args(["init", "--quiet", "--bare", "--template="])
-            .run_within(limit, b"")?;
-        for part in ["refs", "objects"] {
+            .run_within(init, b"")?;
+        let (folders, files): (&[&str], &[&str]) = match view {
+            View::WithRefs => (&["objects", "refs"], &["shallow", "packed-refs"]),
+            View::ObjectsOnly => (&["objects"], &["shallow"]),
+        };
+        for part in folders {
             fs::remove_dir_all(window.join(part))?;
             symlink(owner.git.join(part), window.join(part))?;
         }
-        for part in ["packed-refs", "shallow"] {
+        for part in files {
             if owner.git.join(part).is_file() {
                 symlink(owner.git.join(part), window.join(part))?;
             }

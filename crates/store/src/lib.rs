@@ -66,8 +66,8 @@ pub use artifact_actions::{
     SentYes, Wanted, WantedAction,
 };
 pub use artifact_links::{
-    About, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, MadeBy, NewLink, NewsWaitView,
-    TaskNews, ToContinue, Waiting, WaitsFor,
+    About, Clock, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, MadeBy, NewLink,
+    NewsWaitView, TaskNews, ToContinue, Waiting, WaitsFor,
 };
 pub use artifact_moments::{KindProposes, MomentView};
 pub use artifacts::{
@@ -115,7 +115,7 @@ pub use plugins::{
     KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun, Steered, TakenBack, Wrote,
     Yes,
 };
-pub use projects::{Agent, LeadSetting, NewProject, Settings};
+pub use projects::{Agent, Allows, LeadSetting, NewProject, Settings};
 pub use proposals::{
     Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, OpenList, ProposalView,
     Proposed, StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
@@ -220,7 +220,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 72; // soft mark
+pub const VERSION: i64 = 73; // pauses during a disk wait
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -516,7 +516,13 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     let mut never_said_where_undone = false;
     // What the owner asks a tool for, what a review says, and which accounts are paid by use. These
     // came without a number of their own.
+    let mut older_waits = false;
     let additions = [
+        (
+            "workers",
+            "paused_since_start",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (paused_since_start IN (0, 1))",
+        ),
         ("runs", "asked_model", "TEXT"),
         ("runs", "asked_effort", "TEXT"),
         ("beforehand", "asked_model", "TEXT"),
@@ -759,6 +765,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             if column == "given" {
                 own_words::given_before(&mut tx, table).await?;
             }
+            older_waits |= column == "paused_since_start";
             never_said_where_undone |= (table, column) == ("workers", "undone_after");
             if (table, column) == ("sendings", "merge") {
                 // The repository told about each merge once, and that stayed.
@@ -837,6 +844,16 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
     identities::fill(&mut tx).await?;
+    if older_waits {
+        // Older Hosts refreshed started_at while waiting. No time proves whether the tap preceded
+        // a pause, so a surviving wait in a project with a pause needs a fresh tap.
+        tx.execute(
+            "UPDATE workers SET paused_since_start=1 WHERE state='active' AND EXISTS (
+                SELECT 1 FROM phases p JOIN pauses x USING(space,project)
+                WHERE p.space=workers.space AND p.id=workers.phase)",
+        )
+        .await?;
+    }
     if never_said_where_undone {
         // Of several times only the last one is known. The oldest data had no phases before the schema.
         tx.execute(

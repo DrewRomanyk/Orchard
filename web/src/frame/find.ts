@@ -37,6 +37,7 @@ const PLACES: [name: string, page: string, words: string][] = [
   ["Workflows", "packs", "settings skills packs bundles"],
   ["Artifact types", "kinds", "settings kinds artifact pull request flag panel program folder"],
   ["Connected tools", "connected-tools", "settings read mcp claude code codex conversation thread disconnect"],
+  ["Storage", "settings/storage", "settings disk space room free full clear clean cache gigabytes"],
   ["All projects", "projects", "settings list repositories"],
 ];
 
@@ -127,6 +128,6 @@ export function find(query: string, { projects = [], tasks = [], initiatives, th
     }), 6),
     ...group("Tasks", best(tasks, (task) => { const at = rankTask(query, words, task, of.get(task.projectId)); return at === undefined ? at : at + done(task); }).map(hit)),
     ...group("Threads", best(threads, (one) => rank(one.begins)).map(({ id, begins }) => ({ to: href(["threads", id]), name: begins })), 6),
-    ...group("Settings", best(PLACES, ([name, , more]) => rank(name, more)).map(([name, page]) => ({ to: href([page]), name }))),
+    ...group("Settings", best(PLACES, ([name, , more]) => rank(name, more)).map(([name, page]) => ({ to: href(page.split("/")), name }))),
   ];
 }

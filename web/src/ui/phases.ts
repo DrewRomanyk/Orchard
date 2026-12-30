@@ -19,7 +19,7 @@ export interface PhaseStep {
 
 export interface TaskPhase {
   key: string;
-  /** What of the page it leads to. The phases of the workflow all lead to what was made. */
+  /** What part of the page its heading leads to. */
   part: "design" | "build" | "rollout";
   word: string;
   steps: PhaseStep[];
@@ -111,12 +111,12 @@ export const phasesInShort = (flow: Workflow): string => {
 
 /**
  * The phases that this task has, each with its steps. The workflow says which of them belong together, and a flat list is one
- * phase without a name. Its brief comes before them, and a flag of the task after them.
+ * phase without a name. A flag follows the work in Rollout, or gets a phase of its own at the end.
  */
 export function phasesOf(task: Task, project: Project | undefined): TaskPhase[] {
   const groups = byPhase(task.phaseDetails);
   const steps = buildSteps(task, project);
-  return [
+  const phases: TaskPhase[] = [
     // Nobody writes a brief to review a change of somebody else.
     ...(task.review ? [] : [{ key: "design", part: "design", word: "Brief", steps: designSteps(task) } as const]),
     ...groups.map((group, i): TaskPhase => {
@@ -127,8 +127,16 @@ export function phasesOf(task: Task, project: Project | undefined): TaskPhase[] 
         steps: steps.filter(({ phase }) => (phase ? group.includes(phase) : i === groups.length - 1)),
       };
     }),
-    ...(hasRollout(task) ? [{ key: "rollout", part: "rollout", word: "Rollout", steps: rolloutSteps(task) } as const] : []),
   ];
+  if (hasRollout(task)) {
+    const rollout = phases.find(({ word }) => word.toLowerCase() === "rollout");
+    const flags = rolloutSteps(task);
+    if (rollout) {
+      rollout.part = "rollout";
+      rollout.steps.push(...flags);
+    } else phases.push({ key: "rollout", part: "rollout", word: "Rollout", steps: flags });
+  }
+  return phases;
 }
 
 function designSteps({ design: { latest, publication, edit } }: Task): PhaseStep[] {
@@ -169,7 +177,7 @@ function scheduled({ rollouts, rolloutPlans }: Task): PhaseStep[] {
   })));
 }
 
-function rolloutSteps(task: Task): PhaseStep[] {
+export function rolloutSteps(task: Task): PhaseStep[] {
   const steps = scheduled(task);
   if (steps.length > 0) return steps;
   const flags = flagsOf(task);

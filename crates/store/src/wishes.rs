@@ -395,6 +395,25 @@ async fn end(
     Ok(())
 }
 
+pub(crate) async fn end_create_rule(
+    tx: &mut SqliteConnection,
+    tap: Tap<'_>,
+    project: &str,
+    now: Option<i64>,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE action_rules SET ended_by=?, ended_at=coalesce(?,CAST(unixepoch('subsec')*1000 AS INTEGER))
+        WHERE space=? AND project=? AND binds IS NOT NULL AND ended_at IS NULL",
+    )
+    .bind(tap.owner)
+    .bind(now)
+    .bind(tap.space)
+    .bind(project)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
 async fn rule(tx: &mut SqliteConnection, space: &str, project: &str) -> Result<Option<CreateRule>> {
     let row = sqlx::query(
         "SELECT * FROM action_rules WHERE space=? AND project=? AND binds IS NOT NULL AND ended_at IS NULL",
@@ -909,17 +928,16 @@ impl Store {
         if for_lead && lead.is_none() {
             return Ok(Refusal::NoLead.into());
         }
-        sqlx::query(
-            "UPDATE action_rules SET ended_by=?, ended_at=? WHERE space=? AND project=?
-            AND binds IS NOT NULL AND ended_at IS NULL",
-        )
-        .bind(tap.owner)
-        .bind(now)
-        .bind(tap.space)
-        .bind(project)
-        .execute(&mut *tx)
-        .await?;
-        if let Some((right, says, kind, digest)) = new.filter(|new| new.0.who != Who::Owner) {
+        let new = new.filter(|new| new.0.who != Who::Owner);
+        if new.is_some()
+            && crate::read::upstream(&mut tx, tap.space, project)
+                .await?
+                .is_none()
+        {
+            return Ok(Refusal::Outdated.into());
+        }
+        end_create_rule(&mut tx, tap, project, Some(now)).await?;
+        if let Some((right, says, kind, digest)) = new {
             let bound = &right.bound;
             let mut input: std::collections::BTreeMap<String, Limit> =
                 [("draft".to_owned(), Limit::Is(Value::YesNo(right.draft)))].into();
