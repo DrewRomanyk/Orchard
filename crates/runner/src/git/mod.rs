@@ -426,6 +426,16 @@ fn swap_reference(
     Err(Error::Moved(at.map(|c| c.0)))
 }
 
+pub(crate) fn is_unique(name: &str) -> bool {
+    let Some((maker, count)) = name.split_once('-') else {
+        return false;
+    };
+    let (Ok(pid), Ok(next)) = (maker.parse::<u32>(), count.parse::<u64>()) else {
+        return false;
+    };
+    pid > 0 && name == format!("{pid}-{next}")
+}
+
 pub(crate) fn unique() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);

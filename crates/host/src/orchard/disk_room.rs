@@ -14,7 +14,7 @@ use orchard_core::{
     RunFor,
     room::{self, Disk, Kept, Lack},
 };
-use orchard_runner::{Chosen, SAVES_LEAVE, Size, halves, move_away, sweep_copy};
+use orchard_runner::{Chosen, SAVES_LEAVE, Size, move_away, sweep_copy};
 use orchard_store::{Begins, Ending, LogKind, ProjectCheck, Reason, Worker};
 use serde::{Deserialize, Serialize};
 use tokio::{
@@ -632,25 +632,6 @@ impl places::Places {
             .chain(named("folders", places::is_read_copy))
             .chain([self.threads()]);
         copies.filter(|copy| is_folder(copy)).collect()
-    }
-
-    /// Whatever a crash left half made or half removed where that can be, see
-    /// [`orchard_runner::halves`]. Of a project's own copy and the Lead's notes only a deletion moves
-    /// something away, and it finds that itself.
-    pub fn halves(&self) -> Vec<orchard_runner::Leftover> {
-        let own = ["work", "scratch", "readable", "checks", "prepared"];
-        let own = own.map(|name| self.root().join(name));
-        let private = [
-            self.runs(),
-            self.plugin_notes(),
-            self.private().join("folders"),
-            self.private().join("conversations"),
-        ];
-        let all = own.iter().chain(&private);
-        let all = all.flat_map(|folder| halves(folder));
-        let trials = halves(&self.private().join("projects")).into_iter();
-        let trials = trials.filter(|half| places::is_trial(&half.of));
-        all.chain(trials).collect()
     }
 }
 

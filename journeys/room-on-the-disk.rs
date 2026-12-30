@@ -1464,7 +1464,11 @@ fn nothing_goes_that_is_in_use() {
     hold.until_there();
     hold.go_on();
     // Of halves only those go that somebody moved away. The others can be in the making.
-    let halves = [".p7-1.12-0.old", ".p7-2.12-3.new"].map(|half| world.data("checks").join(half));
+    let halves = [
+        ".18a5b6c7d8e9f012-345-0.12-0.old",
+        ".18a5b6c7d8e9f012-345-1.12-3.new",
+    ]
+    .map(|half| world.data("checks").join(half));
     for half in &halves {
         fs::create_dir_all(half).unwrap();
     }
@@ -1487,6 +1491,21 @@ fn what_the_owner_puts_into_orchards_own_folders_stays_and_is_named() {
 
     let owners = [
         "work/photos-2026",
+        "work/.photos-2026.12-0.old",
+        "work/.p7-0.12-0.new",
+        "scratch/.p07-1.12-0.old",
+        "readable/.p7-1.012-0.old",
+        "checks/.p7-1.12-0.old",
+        "checks/.18a5b6c7d8e9f012-345-01.12-0.old",
+        "prepared/.p7-1.12-0.old",
+        "prepared/.j1.notes.aside.12-0.old",
+        "prepared/j1.notes.aside",
+        "private/folders/.p7-1.12-0.old",
+        "private/conversations/.photos.12-0.new",
+        "private/plugin-notes/.photos.12-0.new",
+        "private/runs/.photos.12-0.old",
+        "private/tool-logs/p1-0.new",
+        "private/tool-logs/p1-0.log",
         "scratch/photos-2026",
         "scratch/p1-01",
         "scratch/p1-+1",
@@ -1668,16 +1687,24 @@ fn a_new_orchard_finishes_what_a_crash_left_and_follows_no_link() {
         "work",
         "scratch",
         "readable",
-        "checks",
-        "prepared",
         "private/runs",
         "private/plugin-notes",
-        "private/folders",
         "private/conversations",
     ]
     .iter()
     .flat_map(|name| [".p7-1.12-0.old", ".p7-2.12-3.new"].map(|half| world.data(name).join(half)))
     .collect();
+    let copy = format!("{}.git", "a".repeat(64));
+    for (folder, name) in [
+        ("checks", "18a5b6c7d8e9f012-345-0"),
+        ("prepared", "j7"),
+        ("prepared", "j7.123.aside"),
+        ("private/folders", &copy),
+    ] {
+        for end in ["old", "new"] {
+            goes.push(world.data(folder).join(format!(".{name}.12-0.{end}")));
+        }
+    }
     goes.push(world.data("private/projects/trial-0123456789abcdef.git"));
     goes.push(world.data("private/projects/.trial-0123456789abcdef.git.12-0.old"));
     for folder in &goes {

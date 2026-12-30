@@ -43,11 +43,12 @@ const SECRET: [&str; 9] = [
 impl Orchard {
     /// Call it before the run's private folder goes. A log that cannot be kept stops nothing.
     pub(super) async fn keep_tool_log(&self, worker: &Worker) -> Reply<()> {
-        let folder = self.places.tool_logs();
         if self.store.ended_well(worker).await? {
+            let known = self.known_tool_logs(Some(worker)).await;
             let worker = worker.clone();
-            return blocking(move || forget_older(&folder, &worker)).await;
+            return blocking(move || forget_older(&known, &worker)).await;
         }
+        let folder = self.places.tool_logs();
         let name = places::run_name(worker);
         let from = (self.places.runs().join(&name)).join(orchard_runner::TOOL_LOG);
         let to = folder.join(format!("{name}.log"));
@@ -73,16 +74,29 @@ impl Orchard {
     }
 
     /// Only of runs that the store knows. Any other one is the owner's, whatever it is called.
-    pub(super) async fn forget_old_tool_logs(&self) {
+    async fn known_tool_logs(&self, before: Option<&Worker>) -> Vec<Log> {
         let folder = self.places.tool_logs();
         let mut known = Vec::new();
         let logs = blocking(move || logs(&folder)).await;
         for log in logs.ok().flatten().unwrap_or_default() {
-            // What the store cannot say now, it says the next time.
-            if matches!(self.store.standing(&log.worker).await, Ok(Some(_))) {
-                known.push(log);
+            if before.is_some_and(|worker| !log.earlier_than(worker)) {
+                continue;
+            }
+            match self.store.standing(&log.worker).await {
+                Ok(Some(_)) => known.push(log),
+                Ok(None) if before.is_some() => places::say_that_it_stays(&log.file),
+                Ok(None) => {}
+                Err(error) => eprintln!(
+                    "Nobody can tell whose {} is, so it stays: {error}",
+                    log.file.display()
+                ),
             }
         }
+        known
+    }
+
+    pub(super) async fn forget_old_tool_logs(&self) {
+        let known = self.known_tool_logs(None).await;
         let _ = blocking(move || forget_since(known, SystemTime::now())).await;
     }
 
@@ -251,6 +265,12 @@ struct Log {
     worker: Worker,
 }
 
+impl Log {
+    fn earlier_than(&self, worker: &Worker) -> bool {
+        self.worker.phase == worker.phase && self.worker.generation < worker.generation
+    }
+}
+
 /// The logs in there, by exactly the names that they get. Nothing else is ours to remove. `None` if this is no
 /// folder to look into.
 fn logs(folder: &Path) -> Option<Vec<Log>> {
@@ -278,11 +298,9 @@ fn logs(folder: &Path) -> Option<Vec<Log>> {
 }
 
 /// A later worker of the phase ended well, so nobody needs to know why these did not.
-fn forget_older(folder: &Path, worker: &Worker) {
-    for log in logs(folder).unwrap_or_default() {
-        if log.worker.phase == worker.phase && log.worker.generation < worker.generation {
-            forget(&log.file);
-        }
+fn forget_older(known: &[Log], worker: &Worker) {
+    for log in known.iter().filter(|log| log.earlier_than(worker)) {
+        forget(&log.file);
     }
 }
 
@@ -416,7 +434,7 @@ mod tests {
             phase: "p1".into(),
             generation: 3,
         };
-        forget_older(&folder, &worker);
+        forget_older(&logs(&folder).unwrap(), &worker);
         assert_eq!(there(), ["p1-01.log", "p1-1.txt", "p1-4.log", "p11-1.log"]);
         let day = Duration::from_secs(24 * 60 * 60);
         forget_since(

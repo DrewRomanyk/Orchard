@@ -88,9 +88,7 @@ pub(super) fn half_of(name: &str) -> Option<(&str, bool)> {
         _ => return None,
     };
     let (of, number) = rest.rsplit_once('.')?;
-    let (maker, count) = number.split_once('-')?;
-    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|one| one.is_ascii_digit());
-    (!of.is_empty() && is_number(maker) && is_number(count)).then_some((of, removed))
+    (!of.is_empty() && super::is_unique(number)).then_some((of, removed))
 }
 
 pub struct Half {
@@ -236,6 +234,9 @@ mod tests {
             ".p1-1.old",
             ".notes.new",
             ".p1-1.x-3.old",
+            ".p1-1.0-0.old",
+            ".p1-1.12-03.old",
+            ".p1-1.012-3.new",
             "..12-3.old",
             ".p1-1.12-3.older",
         ] {
