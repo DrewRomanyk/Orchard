@@ -438,7 +438,7 @@ sent! {
         open_tasks: i64,
         /// All of its tasks. Deleting the project takes them along.
         tasks: i64,
-        /// Its tasks with work that is in no branch of the owner's repository. Deleting loses that.
+        /// Tasks with work Orchard could not confirm on a local branch. Deleting may lose it.
         only_here: i64,
         /// The pause that began with it. It goes on when the project is back.
         pause: i64,
