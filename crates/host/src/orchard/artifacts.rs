@@ -12,7 +12,9 @@ use std::{
 };
 
 use orchard_core::{
-    artifact::{self, Contained, Contains, Drafted, GAP, GONE, Measured, Of, Type, Value, Values, shown},
+    artifact::{
+        self, Contained, Contains, Drafted, GAP, GONE, Measured, Of, Type, Value, Values, shown,
+    },
     moment::moment_of,
     request::State,
 };
