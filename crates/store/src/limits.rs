@@ -246,12 +246,12 @@ pub(crate) async fn expire(tx: &mut SqliteConnection) -> Result<()> {
     Ok(())
 }
 
-/// Save only the facts that could still affect a start, before deleting any of the evidence.
-pub(crate) async fn keep(tx: &mut SqliteConnection, space: &str, project: &str) -> Result<()> {
+/// Use the IDs that deletion will remove. A log reader belongs to its project only through a rollout.
+pub(crate) async fn keep(tx: &mut SqliteConnection, space: &str, ids: &str) -> Result<()> {
     expire(tx).await?;
     sqlx::query(concat!(
         needed!(),
-        ", own AS (SELECT id FROM phases WHERE space=?1 AND project=?3)
+        ", own AS (SELECT value FROM json_each(?3))
         INSERT INTO plan_limits(space,account,asked_model,models,at,until_at,guessed,lighter)
         SELECT ?1, account, asked_model, models, ended_at, until_at, guessed, 0
         FROM needed WHERE phase IN own
@@ -265,7 +265,7 @@ pub(crate) async fn keep(tx: &mut SqliteConnection, space: &str, project: &str) 
     ))
     .bind(space)
     .bind(SETTLES)
-    .bind(project)
+    .bind(ids)
     .execute(tx)
     .await?;
     Ok(())

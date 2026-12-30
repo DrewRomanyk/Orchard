@@ -519,7 +519,6 @@ pub(crate) async fn ids(tx: &mut SqliteConnection, space: &str) -> Result<BTreeS
 /// Deletes the project and all that belongs to it. The foreign keys say what that is, so a table that
 /// comes later is part of it too. What has no such key follows by hand.
 async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result<()> {
-    crate::limits::keep(tx, space, project).await?;
     sqlx::query("PRAGMA defer_foreign_keys=ON")
         .execute(&mut *tx)
         .await?;
@@ -539,6 +538,7 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
     .bind(project)
     .fetch_one(&mut *tx)
     .await?;
+    crate::limits::keep(tx, space, &ids).await?;
     let lists: String = sqlx::query_scalar(
         "SELECT json_group_array(CAST(number AS TEXT)) FROM proposals WHERE space=? AND project=?",
     )

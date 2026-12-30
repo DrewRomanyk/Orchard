@@ -74,17 +74,20 @@ impl Menu {
 
     /// Ten of a hundred have it, and the time of that step is over.
     async fn reads() -> Result<Self> {
-        let mut menu = Self::with_logs().await?;
-        done(menu.lets_go("codex", true).await?);
-        done(menu.approve(1, 1, 0, true).await?);
-        menu.merge().await?;
-        menu.runs = Contains::Yes;
-        menu.look_at_place().await?;
-        assert_eq!(menu.tick().await?, watching(0, DAY), "nobody had it before");
-        assert_eq!(menu.agents().await?, 0);
-        assert_eq!(menu.later(DAY).await?, Next::Stands(Why::LogsAreRead));
-        assert_eq!(menu.wrote, [10.0]);
-        Ok(menu)
+        Self::with_logs().await?.start_reading().await
+    }
+
+    async fn start_reading(mut self) -> Result<Self> {
+        done(self.lets_go("codex", true).await?);
+        done(self.approve(1, 1, 0, true).await?);
+        self.merge().await?;
+        self.runs = Contains::Yes;
+        self.look_at_place().await?;
+        assert_eq!(self.tick().await?, watching(0, DAY), "nobody had it before");
+        assert_eq!(self.agents().await?, 0);
+        assert_eq!(self.later(DAY).await?, Next::Stands(Why::LogsAreRead));
+        assert_eq!(self.wrote, [10.0]);
+        Ok(self)
     }
 
     fn reader(&self) -> &Worker {
@@ -115,6 +118,14 @@ impl Menu {
         let store = &self.desk.store;
         assert!(store.end_run(self.reader(), ending, detail, None).await?);
         self.is_gone().await
+    }
+
+    async fn delete_after_reading(&mut self) -> Result<()> {
+        done(self.taps(RolloutTap::Off).await?);
+        self.tick().await?;
+        self.is_archived().await?;
+        done(self.deletes().await?);
+        self.desk.restart().await
     }
 
     async fn agents(&self) -> Result<i64> {
@@ -685,6 +696,110 @@ async fn a_log_that_is_not_linked_any_more_holds_the_flag() -> Result<()> {
     let held = Next::Stands(Why::Hold(Hold::LinkEnded));
     assert_eq!(menu.tick().await?, held);
     assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleting_a_reader_keeps_its_limit_and_reset_time() -> Result<()> {
+    for guessed in [false, true] {
+        let mut menu = Menu::reads().await?;
+        let until = if guessed {
+            orchard_store::NO_RESET
+        } else {
+            sqlx::query_scalar("SELECT unixepoch()+3600")
+                .fetch_one(&menu.desk.raw)
+                .await?
+        };
+        let desk = &mut menu.desk;
+        let other = new_project(&desk.store).await?;
+        let own = std::mem::replace(&mut desk.project, other);
+        let task = desk.ready("Waiting").await?;
+        done(desk.by_itself(&task, &[0]).await?);
+        desk.project = own;
+        let store = &menu.desk.store;
+        assert!(
+            store
+                .end_run(menu.reader(), Ending::Failed, "Limit", Some(until))
+                .await?
+        );
+        menu.is_gone().await?;
+        let before = store.accounts("home").await?.remove(0).limit.unwrap();
+        assert_eq!(before.guessed, guessed);
+        if !guessed {
+            assert_eq!(before.until_at, until);
+        }
+        assert!(store.to_start("home").await?.remove(0).limited);
+        menu.delete_after_reading().await?;
+        let store = &menu.desk.store;
+        let after = store.accounts("home").await?.remove(0).limit.unwrap();
+        assert_eq!((after.until_at, after.guessed), (before.until_at, guessed));
+        assert!(store.to_start("home").await?.remove(0).limited);
+        assert_eq!(menu.agents().await?, 0);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleting_a_successful_reader_does_not_revive_another_projects_limit() -> Result<()> {
+    let mut menu = Menu::reads().await?;
+    let desk = &mut menu.desk;
+    let other = new_project(&desk.store).await?;
+    let own = std::mem::replace(&mut desk.project, other);
+    let task = desk.ready("At the limit").await?;
+    let worker = done(desk.start(&task, 0).await?).worker;
+    let until = sqlx::query_scalar("SELECT unixepoch()+3600")
+        .fetch_one(&desk.raw)
+        .await?;
+    assert!(
+        desk.store
+            .end_run(&worker, Ending::Failed, "Limit", Some(until))
+            .await?
+    );
+    assert!(desk.store.confirm_stopped(&worker).await?);
+    // The other project hit the limit before the reader began.
+    sqlx::query("UPDATE runs SET ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute') WHERE limited_until IS NOT NULL")
+        .execute(&desk.raw).await?;
+    let waiting = desk.ready("Waiting").await?;
+    done(desk.by_itself(&waiting, &[0]).await?);
+    desk.project = own;
+    assert!(desk.store.to_start("home").await?.remove(0).limited);
+    assert!(menu.answers(Says::Clear, "Nothing new.").await?);
+    assert!(menu.desk.store.accounts("home").await?[0].limit.is_none());
+    menu.delete_after_reading().await?;
+    assert!(menu.desk.store.accounts("home").await?[0].limit.is_none());
+    assert_eq!(menu.desk.start_approved().await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleting_a_reader_leaves_a_spent_budget_spent() -> Result<()> {
+    let menu = Menu::with_logs().await?;
+    let store = &menu.desk.store;
+    store
+        .know_account(
+            "home",
+            "codex",
+            "Work",
+            AccountKind::Codex,
+            false,
+            Some("paid"),
+        )
+        .await?;
+    let shown = store.accounts("home").await?.remove(0).by_use.unwrap();
+    done(store.set_starts(tap(), "codex", true, &shown).await?);
+    let mut menu = menu.start_reading().await?;
+    assert!(menu.answers(Says::Clear, "Nothing new.").await?);
+    let store = &menu.desk.store;
+    done(
+        store
+            .set_budget(tap(), "codex", Budget::Spent, Budget::NoLimit)
+            .await?,
+    );
+    let before = store.accounts("home").await?.remove(0);
+    assert_eq!(before.budget, Budget::Spent);
+    assert!(before.by_use.is_some());
+    menu.delete_after_reading().await?;
+    assert_eq!(menu.desk.store.accounts("home").await?[0], before);
     Ok(())
 }
 
