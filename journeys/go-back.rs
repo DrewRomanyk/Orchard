@@ -516,7 +516,14 @@ fn going_back_leaves_no_way_that_leads_nowhere() {
     orchard.until(&task, PART, |_| !fail.exists());
     assert!(orchard.stop().success());
     assert!(way.exists(), "its folders still wait");
-    went_back(&place, &[], &format!("{older}\n"));
+    // Nobody can list the runs that wait. The next try goes on from there.
+    let scratch = place.data().join("scratch");
+    fs::set_permissions(&scratch, fs::Permissions::from_mode(0o300)).unwrap();
+    let why = not_back(&place, &[], &format!("{older}\n"));
+    fs::set_permissions(&scratch, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(why.contains("scratch"), "{why}");
+    assert!(way.exists());
+    went_back(&place, &[], "");
     assert!(fs::symlink_metadata(&way).is_err());
 }
 

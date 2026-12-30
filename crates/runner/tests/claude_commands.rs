@@ -231,14 +231,21 @@ struct Session {
 
 impl Session {
     fn new(within: &Path) -> Self {
-        let made = match fs::create_dir(within) {
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => None,
-            made => made.map(|()| Some(within.to_owned())).unwrap(),
+        let mut made = None;
+        // Whoever else made the folder around it can take it away at any moment.
+        let dir = loop {
+            match fs::create_dir(within) {
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                done => made = Some(done.map(|()| within.to_owned()).unwrap()),
+            }
+            let named = tempfile::Builder::new()
+                .prefix("orchard-test-")
+                .tempdir_in(within);
+            match named {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                dir => break dir.unwrap(),
+            }
         };
-        let named = tempfile::Builder::new()
-            .prefix("orchard-test-")
-            .tempdir_in(within);
-        let dir = named.unwrap();
         fs::write(dir.path().join("theirs"), THEIRS).unwrap();
         Self {
             dir: Some(dir),
@@ -265,6 +272,22 @@ fn untouched(folder: &Path) {
     let names: Vec<_> = names.map(|one| one.unwrap().file_name()).collect();
     assert_eq!(names, ["theirs"], "{}", folder.display());
     assert_eq!(fs::read_to_string(folder.join("theirs")).unwrap(), THEIRS);
+}
+
+#[test]
+fn a_made_up_session_takes_away_only_what_it_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let within = dir.path().join("sessions");
+    let all: Vec<_> = (0..4)
+        .map(|_| {
+            let within = within.clone();
+            std::thread::spawn(move || (0..500).for_each(|_| drop(Session::new(&within))))
+        })
+        .collect();
+    all.into_iter().for_each(|one| one.join().unwrap());
+    fs::create_dir_all(&within).unwrap();
+    drop(Session::new(&within));
+    assert!(within.exists(), "it was there before");
 }
 
 #[test]
