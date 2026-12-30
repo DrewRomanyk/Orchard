@@ -39,12 +39,12 @@ for (const [who, { at, field }] of Object.entries(PLACES)) {
 
     await box.fill("Look at the flag first");
     await others(page).click();
-    await expect(menu.getByRole("menuitem", { name: /^Queue/ })).toContainText(/^QueueInstead of Steer.*It gets this when it has finished what it does now\./);
+    await expect(menu.getByRole("menuitem", { name: /^Queue/ })).toContainText(/^QueueInstead of Steer.*It gets this when it has finished\./);
     const [steer, interrupt] = [/^Steer/, /^Interrupt/].map((name) => menu.getByRole("menuitem", { name }));
     await expect(steer!).toContainText("SteerUsual");
     await expect(steer!).toHaveAttribute("aria-disabled", "true");
-    await expect(steer!).toContainText("It reads this at its next step and goes on with its work.Not possible now. The way Orchard runs this tool today, it takes no words while it works.");
-    await expect(interrupt!).toContainText("It stops what it does now and goes on with these words, in the same thread.");
+    await expect(steer!).toContainText("It reads this and works on.Not possible now. The way Orchard runs this tool today, it takes no words while it works.");
+    await expect(interrupt!).toContainText("It stops and goes on with this.");
     await expect(interrupt!).not.toHaveAttribute("aria-disabled", "true");
     await expect(menu.locator("kbd").first()).toBeVisible({ visible: !isPhone });
     await audit(page);
@@ -191,13 +191,16 @@ for (const [who, { at, field }] of Object.entries(PLACES)) {
     const box = page.getByRole("textbox", { name: field });
     await box.fill("Look at the flag first");
     if (who === "the agent of a task") {
-      // Between two runs the field of a task goes away by itself.
+      // Between two runs the field of a task stays, with another button.
       const [phase, task] = orchard.mock.phase(IDS[who]);
       Object.assign(phase.run!, { endedAt: new Date().toISOString(), ending: "stopped" });
       phase.status = "stopped";
       orchard.mock.changed([task.id]);
-    } else await page.goto(`${orchard.url}#/`);
-    await expect(box).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Leave a note" })).toBeVisible();
+    } else {
+      await page.goto(`${orchard.url}#/`);
+      await expect(box).toHaveCount(0);
+    }
     orchard.mock.nextIn(IDS[who as keyof typeof IDS]);
     if (who !== "the agent of a task") await page.goto(`${orchard.url}#/${at}`);
     await expect(box).toHaveValue("Look at the flag first");
@@ -1084,13 +1087,13 @@ test("the page of a task asks for no start while an interrupted agent is about t
   await audit(page);
 });
 
-test("while an interrupted agent ends, nobody asks for words to it or calls the owner's own tap a change", async ({ page, orchard }) => {
+test("while an interrupted agent ends, nobody sends words to it or calls the owner's own tap a change", async ({ page, orchard }) => {
   if (test.info().project.name === "phone") await page.setViewportSize({ width: 390, height: 844 });
   orchard.mock.endsSlowly = true;
   await interrupts(page, orchard, "the agent of a task");
   await interrupt(page);
   await expect(mine(page, "Look at the flag first")).toContainText("Waits in line");
-  await expect(page.getByRole("textbox", { name: PLACES["the agent of a task"].field })).toHaveCount(0);
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
   await expect(page.getByText("Changed while you were here")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Stop", exact: true }).last()).toBeVisible();
   await page.goto(`${orchard.url}#/tasks/t-pays`);
@@ -1254,7 +1257,6 @@ test("words that may have interrupted the worker are not left as a note in anoth
   await expect(leave).toHaveAttribute("aria-disabled", "true");
   await expect(leave).toHaveAccessibleDescription("It is not known whether you interrupted the worker with these words. Send them again from its thread, or change them.");
   await audit(page);
-  // Without a worker its thread has no field any more.
   const [phase, task] = orchard.mock.phase(IDS["the agent of a task"]);
   phase.status = "stopped";
   phase.run!.endedAt = new Date().toISOString();

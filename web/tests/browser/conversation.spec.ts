@@ -256,7 +256,8 @@ test("the field of a task at work sends, says when that is read, and Stop stands
   expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/phases/t-pays-review/notes"]);
   expect(orchard.sent()[0]!.body).toMatchObject({ text: "Look at the flag first", working: true });
   await stop!.click();
-  await expect(bar.getByLabel("Tell the worker something")).toHaveCount(0);
+  await expect(bar.getByRole("button", { name: "Leave a note" })).toBeVisible();
+  await expect(stop!).toHaveCount(0);
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/phases/t-pays-review/stop", body: { generation: 1 } });
 });
 

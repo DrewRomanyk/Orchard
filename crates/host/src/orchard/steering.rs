@@ -125,9 +125,7 @@ impl Live {
     fn is_deaf(&self, worker: &Worker) -> Option<String> {
         let live = lock(&self.0);
         let Some(one) = live.get(&key(worker)) else {
-            return Some(
-                "Orchard does not look after this agent any more. It is about to end.".into(),
-            );
+            return Some("This agent has ended or is about to.".into());
         };
         one.told.ear.is_closed()
     }
