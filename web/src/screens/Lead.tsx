@@ -18,7 +18,7 @@ import { accountsChanged, notReady, terms } from "./facts.ts";
 import { Files } from "./Files.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
-import { PaidBy } from "./Paid.tsx";
+import { hasBill, PaidBy } from "./Paid.tsx";
 import { Through } from "./Plugins.tsx";
 import { ListsWait } from "./Proposal.tsx";
 import { href } from "../ui/route.ts";
@@ -185,7 +185,7 @@ export function Settings({ project, accounts, close, asked, place = "lead" }: { 
           <p className="note">
             {itself ? "When you save this, " : "If you turn this on, "}
             a worker’s question may start the Lead on <Inert text={account.name} /> without asking you, up to 10 times
-            without an action from you. A result that you let it accept may do so too, and counts as well.
+            without an action from you. A result that you let it accept may do so too, and counts as well.{hasBill(account) && <> Who pays: <Inert text={account.pays} /></>}
           </p>
           {itself && account.starts === "ask" && (
             <p className="note">This account asks you first, so the Lead will not start by itself until you <a href={href(["accounts"])}>allow that for the account</a> too.</p>

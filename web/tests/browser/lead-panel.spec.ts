@@ -527,7 +527,7 @@ test("an effort that the owner only went to is not shown as chosen while they ta
   await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
   const open = await picker(page);
   const effort = (name: string) => open.getByRole("radio", { name, exact: true });
-  await expect(open.getByRole("searchbox")).toHaveAccessibleDescription("Model for the whole project");
+  await expect(open.getByRole("searchbox")).toHaveAccessibleDescription("Saves for the whole project");
   await effort("high").focus();
   await page.keyboard.press("ArrowLeft");
   await expect(effort("medium")).toBeChecked();

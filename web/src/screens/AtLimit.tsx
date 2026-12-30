@@ -131,7 +131,7 @@ function Choosing({ now, account, accounts }: { now: LimitChoice; account: Accou
 }
 
 /** Every other tool says it when Orchard asks for it, also one that names nobody by itself. */
-const isSilent = ({ kind, billed }: Account) => kind === "antigravity" && billed === "plan";
+const isSilent = ({ kind, byUse }: Account) => kind === "antigravity" && byUse === undefined;
 
 /** Who goes on after a limit, as the owner chose it. In short, because it stands in a line of its own. */
 export function NextAfterLimit({ phase, task, accounts }: { phase: Phase; task: Task; accounts: Account[] | undefined }) {

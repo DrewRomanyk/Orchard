@@ -1108,11 +1108,11 @@ impl Orchard {
         })
     }
 
-    /// Whether the plugin still says who pays as the owner confirmed it. Before its first answer nothing speaks against that.
+    /// Whether the last thing that the plugin said is that whoever the owner confirmed still pays.
     fn pays_as_confirmed(&self, known: &PluginAccount) -> bool {
         let told = self.plugin_called(&known.plugin).ok();
         let told = told.and_then(|one| Some(one.answer().ok()?.told));
-        told.is_none_or(|told| {
+        told.is_some_and(|told| {
             let mut accounts = told.accounts.iter();
             accounts.any(|one| *one.id == *known.theirs && word(&one.pays) == known.pays)
         })

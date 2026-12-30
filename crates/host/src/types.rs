@@ -246,10 +246,10 @@ words! {
     enum Budget { NotSet, NoLimit, Left, Spent, }
     /// Who pays for a run, as far as the Host knows it now.
     ///
-    /// - `plan`: the owner's own plan at the maker of the tool.
+    /// - `plan`: the owner's own plan at the maker of the tool, as the tool or its plugin said last.
     /// - `by_use`: each run costs money.
     /// - `nobody`: a script, which asks no model.
-    /// - `unknown`: nothing that the Host has says it.
+    /// - `unknown`: nothing says it, such as before the first answer, or of a tool that is signed out.
     enum Billed { Plan, ByUse, Nobody, Unknown, }
     /// The two amounts an owner can choose in the MVP.
     enum BudgetChoice { NotSet, NoLimit, }

@@ -630,6 +630,7 @@ test("a saved model or effort that the tool does not list any more is named, and
   await lead("Codex, gpt-old · high");
   const open = await picker(panel);
   await expect(open).toContainText("gpt-old is not listed now");
+  await expect(open.getByText("Model not listed", { exact: true })).toBeVisible();
   await expect(open.locator("[data-row][aria-current]")).toHaveCount(0);
   await audit(page);
   // The model is back, but without that effort.
@@ -644,6 +645,17 @@ test("a saved model or effort that the tool does not list any more is named, and
   await open.getByRole("radio", { name: "low" }).check();
   await expect(open).not.toContainText("is not listed now");
   await lead("Codex, GPT Old · low");
+});
+
+test("whoever lets a Lead start by itself on an account that is paid by use reads whose bill it is there", async ({ page, orchard }) => {
+  const codex = orchard.mock.world.accounts.find(({ id }) => id === "acc-codex")!;
+  const panel = await changesLead(page, orchard, {});
+  await expect(panel).not.toContainText("Who pays");
+  Object.assign(codex, { starts: "balanced", billed: "by_use", byUse: { mark: "m", number: 1 }, pays: "By use, whoever gets the bill of gateway.example." });
+  await page.reload();
+  await page.getByRole("button", { name: "Change the Lead" }).click();
+  await expect(panel.getByRole("checkbox", { name: /may start the Lead/ })).toBeChecked();
+  await expect(panel).toContainText("Who pays: By use, whoever gets the bill of gateway.example.");
 });
 
 test("a chosen model is named while the tool's list loads and when it is refused", async ({ page, orchard }) => {

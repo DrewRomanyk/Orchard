@@ -139,6 +139,15 @@ fn from_the_design_to_the_last_phase_nobody_taps_to_start() {
         "{}",
         stuck()
     );
+    // Another default for new tasks changes nothing of what the owner approved, neither now nor at its runs.
+    let default = format!("/api/projects/{project}/agent");
+    let (was, other) = (
+        json!({ "accountId": STAND_IN }),
+        json!({ "accountId": STAND_IN, "asks": { "effort": "high" } }),
+    );
+    let approved = orchard.task(id)["startsItself"].clone();
+    orchard.tap(&default, &json!({ "was": was, "agent": other }));
+    assert_eq!(orchard.task(id)["startsItself"], approved);
     let shown = orchard.get(SPENDS);
     let first = &shown["starts"][0];
     assert_eq!(
@@ -156,8 +165,10 @@ fn from_the_design_to_the_last_phase_nobody_taps_to_start() {
     assert_eq!(done["stage"], "on_its_way");
     for phase in done["phaseDetails"].as_array().unwrap() {
         assert_eq!(phase["run"]["generation"], 1, "{phase:#}");
+        assert_eq!(phase["run"].get("asks"), None, "the new default: {phase:#}");
     }
     assert_eq!(done["startsItself"], Value::Null);
+    orchard.tap(&default, &json!({ "was": other, "agent": was }));
     // It asked once which agent works here.
     let agent = |orchard: &Orchard| orchard.get("/api/projects")[0]["agent"].clone();
     assert_eq!(agent(&orchard), json!({ "accountId": STAND_IN }));

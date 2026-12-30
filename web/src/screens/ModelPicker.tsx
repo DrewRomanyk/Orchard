@@ -19,7 +19,7 @@ import { useChange, useHost, useRead, useReads, useStatus } from "../ui/use.ts";
 import { same } from "../ui/shown.ts";
 import { list } from "../ui/words.ts";
 import { AskAgain } from "./AskAgain.tsx";
-import { PaidBy } from "./Paid.tsx";
+import { Bill, hasBill, PaidBy } from "./Paid.tsx";
 import { favoriteRow, effortsFor, isChosen, isModelName, rowsOf, search, shareOf, taken, type Row, type Share } from "./picking.ts";
 import { hasLimits } from "./whatIsLeft.ts";
 
@@ -160,7 +160,9 @@ function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, kee
   );
   const pending = arrived.filter(said.isAsking);
   // Above its button it grows upward. So it only keeps its height where something can still come, or goes with each letter.
-  const [waited] = useState(late || pending.length > 0);
+  // One that is not ready can be asked again here, and then its list comes.
+  const [waited] = useState(late || pending.length > 0 || accounts.some((one) => !one.available && !one.limit && !one.needsRestart));
+  const who = accounts.find((one) => one.id === chosen?.accountId), bill = who && hasBill(who) && <Bill account={who} />;
   const tall = late || text !== "" || (waited && full);
   // Whoever was there stays, with what came of asking its tool again.
   const [there, add] = useState<string[]>([]);
@@ -211,7 +213,7 @@ function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, kee
         )}
         {full && pending.filter((one) => text !== "" || !there.includes(one.id)).map(waits)}
         <Place id="picker" />
-        {!text && children && <div className="mt-1 grid grid-cols-[minmax(0,1fr)] gap-1.5 border-t border-border px-2 py-1.5 text-sm">{children}</div>}
+        {!text && (children || bill) && <div className="mt-1 grid grid-cols-[minmax(0,1fr)] gap-1.5 border-t border-border px-2 py-1.5 text-sm">{bill}{children}</div>}
         {/* Whether there is more below. */}
         <div aria-hidden="true" className="pointer-events-none sticky -bottom-1 -mt-2 h-3 bg-linear-to-t from-popover" />
       </div>
@@ -294,10 +296,9 @@ function Of({ account, why, list, share, asking, children }: { account: Account;
   return (
     <section aria-labelledby={id}>
       <div className="flex items-baseline gap-x-1.5 px-2 pt-1.5 pb-0.5 text-xs text-muted-foreground">
-        <h4 id={id} className="min-w-0 text-xs font-semibold wrap-anywhere"><Inert text={account.name} /></h4>
-        <span className="shrink-0"><PaidBy account={account} /></span>
-        {/* What costs money for each run, or nothing, is said right before. */}
-        {why === undefined && share !== undefined && !SAID.includes(share.is) && <span className="ml-auto shrink-0 tabular-nums"><Left share={share} /></span>}
+        <div className="min-w-0 flex-1 wrap-anywhere"><h4 id={id} className="inline text-xs font-semibold"><Inert text={account.name} /></h4> <span><PaidBy account={account} /></span></div>
+        {/* What costs money for each run, or nothing, is said right before. The number has its place before it comes, or it would push the lines below down. */}
+        {why === undefined && share !== undefined && !SAID.includes(share.is) && <span className="min-w-28 shrink-0 text-right whitespace-nowrap tabular-nums"><Left share={share} /></span>}
       </div>
       {why !== undefined && <p className="px-2 text-sm text-muted-foreground"><Inert text={why} /></p>}
       <div className="px-2"><AskAgain account={account} useful={!account.needsRestart && (Boolean(account.asking) || account.kept !== undefined || (!account.available && !account.limit))} /></div>
@@ -331,7 +332,7 @@ function Line({ row, group, chosen, share, isSaid, twin, favorite, hold, onStar,
       {mark === undefined ? <span className="w-7 shrink-0 touch:w-touch" /> : (
         <Button ref={star} variant="ghost" size="icon" data-star aria-label={`Favorite: ${account.name}, ${says}`} aria-pressed={favorite} disabled={change.busy} focusableWhenDisabled
           // Without a mouse there is no other way to find it.
-          className={cn("size-7 shrink-0", favorite ? "text-primary [&_path]:fill-current" : "text-muted-foreground not-group-hover:not-group-focus-within:pointer-fine:opacity-0")} onClick={() => {
+          className={cn("size-7 shrink-0", favorite ? "text-primary [&_path]:fill-current" : "text-muted-foreground not-group-hover:not-group-focus-within:pointer-fine:not-any-pointer-coarse:opacity-0")} onClick={() => {
           onStar();
           void change.send<Favorite[], SetFavorite>(`${paths.account(account.id)}/favorite`, { model: mark, isFavorite: !favorite }, {
             say: favorite ? `${says} is no favorite any more` : `${says} is a favorite`, shows: paths.read.favorites, at: `favorite ${account.id} ${mark}`,
@@ -392,10 +393,11 @@ function Effort({ chosen, accounts, list, asking, onEffort, saves }: { saves: bo
     onEffort({ accountId: account.id, ...(Object.keys(next).length && { asks: next }) }, true);
   };
   const word = (said: string) => (said === " " ? undefined : said);
-  const says = waits ? `Asking ${account.name} how much effort there is…` : !some ? "No choice of effort"
-    : at !== undefined ? "Press Enter to take it."
-    : gone ? `${inFull(asks.model!, undefined)} is not listed now` : lost ? `${asks.effort!} is not listed now`
-    : sure ? "Effort" : "Effort (unconfirmed)";
+  // Beside the choices there is room for two short lines on a phone. The first is whole for whoever hears it or points at it.
+  const [says, brief = says] = waits ? [`Asking ${account.name} how much effort there is…`] : !some ? ["No choice of effort"]
+    : at !== undefined ? ["Press Enter to take it.", "Enter takes it"]
+    : gone ? [`${inFull(asks.model!, undefined)} is not listed now`, "Model not listed"] : lost ? [`${asks.effort!} is not listed now`, `${asks.effort!} not listed`]
+    : [sure ? "Effort" : "Effort (unconfirmed)"];
   return (
     <section aria-label="Effort" aria-busy={waits || undefined} className="flex min-h-9 items-center gap-2 border-b border-border py-0.5 pr-1 pl-3 text-xs text-muted-foreground touch:min-h-14" onKeyDown={(event) => {
       if (!saves) return;
@@ -406,7 +408,9 @@ function Effort({ chosen, accounts, list, asking, onEffort, saves }: { saves: bo
     }} onPointerDown={() => { byArrow.current = false; move(undefined); }}
       // Else it would stand there as chosen, while a tap on a model goes with the one that is saved.
       onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) move(undefined); }}>
-      <span ref={some ? undefined : none} tabIndex={-1} role={at === undefined ? undefined : "status"} title={says} className="min-w-0 truncate outline-none"><Inert text={says} /></span>
+      <span ref={some ? undefined : none} tabIndex={-1} role={at === undefined ? undefined : "status"} title={says} className="min-w-0 outline-none">
+        {brief === says ? <span className="line-clamp-2"><Inert text={says} /></span> : <><span className="sr-only"><Inert text={says} /></span><span aria-hidden="true" className="line-clamp-2"><Inert text={brief} /></span></>}
+      </span>
       {some && (
         <Segmented aria-label="Effort" className="ml-auto shrink-0 [&_label]:min-h-6.5 [&_label]:px-1.5 [&_label]:text-xs [&_label]:whitespace-nowrap touch:[&_label]:min-h-touch"
           // The first one is no word of a tool, because those have no space.

@@ -595,13 +595,16 @@ fn an_account_of_a_plugin_counts_once_the_owner_confirmed_what_it_is() {
     });
     let account = account_of(&host, &id);
     assert!(text(&account["why"]).contains("does not offer this account now"));
+    assert_eq!(account["billed"], "unknown", "of this one it says nothing");
     fs::write(&file, product).unwrap();
     host.stop();
 
     // Without the plugin the account stays, and with it all is as before.
     fs::rename(place.path("runners"), place.path("elsewhere")).unwrap();
     let host = Orchard::start(&place);
-    assert!(text(&account_of(&host, &id)["why"]).contains("is not attached"));
+    let account = account_of(&host, &id);
+    assert!(text(&account["why"]).contains("is not attached"));
+    assert_eq!(account["billed"], "unknown", "nobody says it any more");
     host.stop();
     fs::rename(place.path("elsewhere"), place.path("runners")).unwrap();
     let host = Orchard::start(&place);
@@ -626,7 +629,9 @@ fn an_account_of_a_plugin_counts_once_the_owner_confirmed_what_it_is() {
     ]);
     assert_eq!(more["changed"], different);
     assert_eq!(more["accounts"], json!([]));
-    assert!(text(&account_of(&host, &id)["why"]).contains("You have not agreed"));
+    let account = account_of(&host, &id);
+    assert!(text(&account["why"]).contains("You have not agreed"));
+    assert_eq!(account["billed"], "unknown", "it is another one by now");
     host.stop();
 }
 

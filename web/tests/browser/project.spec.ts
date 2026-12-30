@@ -888,7 +888,7 @@ test("a message goes to a Lead at work whatever a start would cost, and the line
   mock.leadReplies("prj-orchard", "Done.");
   await expect(page.getByRole("log").getByText("Done.")).toBeVisible();
   await page.getByRole("button", { name: /^Who answers: Codex/ }).click();
-  await expect(page.getByRole("dialog").getByText("Paid by use", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("dialog").getByText("Paid by use, which has changed.")).toBeVisible();
 });
 
 test("the owner says how a result is tried, changes it and takes it away", async ({ page, orchard }) => {
