@@ -237,9 +237,13 @@ const AGAIN = "Save and start the design again";
 
 test("after a lost save the design cannot start again over what another window saved since", async ({ page, orchard }) => {
   const { box, saves } = await losesTap(page, orchard, true);
+  // The owner looks elsewhere meanwhile, so nothing on this page can say that something changed.
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(box).toHaveCount(0);
   saves(FILM);
   saves(OTHER);
   orchard.mock.changed(["t-guide"]);
+  await page.goto(`${orchard.url}#/tasks/t-guide?show=brief`);
   await expect(part(page, "Brief")).toContainText("r3 was saved while you were editing.");
   await dock(page).getByRole("button", { name: "Other ways" }).click();
   await tapRow(page.getByRole("menuitemradio", { name: AGAIN }));
