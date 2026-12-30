@@ -1063,6 +1063,15 @@ fn a_clear_word_is_about_the_time_that_was_read() {
     // Without a number the owner decides, and nothing starts again and again until they do.
     let asks = Next::Asks(Ask::NextStep(50.0));
     assert_eq!(with(&with_logs(false), clear(old)), asks);
+    let numbers = [Some(good())];
+    let mut given = Now {
+        hold: Some(Hold::NeedsPerson),
+        logs: clear(old),
+        ..now(&numbers)
+    };
+    assert_eq!(next(&schedule, &given).1, asks);
+    given.hold = None;
+    assert_eq!(next(&schedule, &given).1, Next::Reads(50.0));
 }
 
 #[test]

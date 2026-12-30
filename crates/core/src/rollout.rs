@@ -851,7 +851,8 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
         }
     }
     let asks_first = given.hold == Some(Hold::NeedsPerson);
-    let up = |at: At, share| match asks_first && !at.next {
+    let needs_tap = asks_first || (at.share > SAME && schedule.watch.is_empty());
+    let up = |at: At, share| match needs_tap && !at.next {
         true => (at, Next::Asks(Ask::NextStep(share))),
         false => (at, Next::Up(share)),
     };
@@ -904,30 +905,26 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
     }
     if let (Some(step), Some(logs)) = (step, &schedule.logs)
         && !at.next
-        && let Some(said) = unread(schedule, logs, given, step.share)
+        && let Some(said) = unread(logs, given, step.share, needs_tap)
     {
         return (at, said);
     }
     match step {
         None => (at, Next::Done),
-        Some(step) if schedule.watch.is_empty() && !at.next => {
-            (at, Next::Asks(Ask::NextStep(step.share)))
-        }
         Some(step) => up(at, step.share),
     }
 }
 
 /// What has to happen before it can go up, as far as the logs say. Only a clear word is none of that.
-fn unread(schedule: &Schedule, logs: &ReadsLogs, given: &Now<'_>, to: f64) -> Option<Next> {
+fn unread(logs: &ReadsLogs, given: &Now<'_>, to: f64, needs_tap: bool) -> Option<Next> {
     let (now, last) = (given.now, given.logs.last);
     match last {
         Some(read) if read.says == Says::Reads => return Some(Next::Stands(Why::LogsAreRead)),
         Some(read) if read.says == Says::Found => return Some(Next::Asks(Ask::LogsFound(to))),
-        // Without a number the owner decides, and hears up to when it was clear.
+        // Waiting for a tap must not spend another read. Only an automatic step needs a fresh one.
         Some(read)
             if read.says == Says::Clear
-                && (schedule.watch.is_empty()
-                    || (0..=LOGS_COUNT).contains(&(now - read.until))) =>
+                && (needs_tap || (0..=LOGS_COUNT).contains(&(now - read.until))) =>
         {
             return None;
         }

@@ -453,7 +453,6 @@ impl AllKinds {
 const UNSURE: &str = "Nobody knows for sure where this is, and at some places you changed this action. So it can be \
                       another one than you would want here.";
 
-/// Each folder in here that says that it is a kind.
 /// The inputs that nobody else says, because the owner fixed them.
 pub(super) fn said_by_owner(action: &Effective) -> Values {
     let fixed = action.fixed.iter();
@@ -462,6 +461,7 @@ pub(super) fn said_by_owner(action: &Effective) -> Values {
         .collect()
 }
 
+/// Each folder in here that says that it is an artifact type.
 fn inside(folder: &Path) -> Vec<PathBuf> {
     let entries = fs::read_dir(folder).into_iter().flatten().flatten();
     let mut all: Vec<_> = entries.map(|entry| entry.path()).collect();

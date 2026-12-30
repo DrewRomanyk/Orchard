@@ -581,7 +581,7 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
                 title(*watch)
             ),
             Why::LogsAreFetched => "Orchard gets the logs of this step for the agent that reads them.".into(),
-            Why::LogsAreRead => "An agent reads the logs of this step. If they are clear, it goes on.".into(),
+            Why::LogsAreRead => "An agent reads the logs of this step.".into(),
             Why::LogsUnknown(_) => format!(
                 "Nobody knows yet what the logs say.{} If that stays so, Orchard asks you.",
                 last_of_logs(one, "The last try")
@@ -1635,6 +1635,13 @@ mod tests {
             assert_eq!(page.next_at, Some(moment(1_000)));
         }
         assert_eq!(page(&at(10.0, Next::Up(100.0))).next_at, None);
+    }
+
+    #[test]
+    fn a_reader_promises_no_step() {
+        let mut one = at(10.0, Next::Stands(Why::LogsAreRead));
+        one.schedule.watch.clear();
+        assert_eq!(page(&one).now, "An agent reads the logs of this step.");
     }
 
     #[test]

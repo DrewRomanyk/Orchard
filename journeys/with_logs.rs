@@ -189,6 +189,43 @@ async fn a_clear_word_counts_for_an_hour() -> Result<()> {
 }
 
 #[tokio::test]
+async fn waiting_for_a_person_to_open_the_flag_starts_no_more_readers() -> Result<()> {
+    let mut menu = Menu::reads().await?;
+    let project = menu.desk.project.clone();
+    let here = NeedsAt::Project(&project);
+    let kept = menu
+        .desk
+        .store
+        .always_needs_person(tap(), here, Action::Flag);
+    let number = done(kept.await?);
+    assert!(menu.answers(Says::Clear, "Nothing new.").await?);
+    let asks = Next::Asks(Ask::NextStep(50.0));
+    assert_eq!(menu.tick().await?, asks);
+    let question = menu.asked().await?;
+    for _ in 0..6 {
+        assert_eq!(menu.later(HOUR + 1).await?, asks);
+        assert_eq!(menu.agents().await?, 1);
+    }
+    assert_eq!(menu.asked().await?, question);
+    let store = &menu.desk.store;
+    let then = store.goes_on_then("home", number).await?.unwrap();
+    let shown = then.shown();
+    assert_eq!(then.flags[0].to, 50.0);
+    done(
+        store
+            .needs_no_person(tap(), here, number, (&shown, &shown))
+            .await?,
+    );
+    assert_eq!(menu.tick().await?, Next::Stands(Why::LogsAreRead));
+    assert_eq!(menu.agents().await?, 2);
+    assert_eq!(menu.wrote, [10.0]);
+    assert!(menu.answers(Says::Clear, "Still clear.").await?);
+    assert_eq!(menu.tick().await?, watching(0, 2 * DAY));
+    assert_eq!(menu.wrote, [10.0, 50.0]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn what_it_found_goes_up_only_with_a_yes() -> Result<()> {
     let mut menu = Menu::reads().await?;
     assert!(menu.answers(Says::Found, "Prices are missing.").await?);
