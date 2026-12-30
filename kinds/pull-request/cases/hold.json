@@ -2709,63 +2709,6 @@
         "action": "comment",
         "input": { "text": "/merge" },
         "operation": "op-7",
-        "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" },
-        "merges": true
-      },
-      "outside": [
-        {
-          "method": "POST",
-          "url": "https://api.github.com/graphql",
-          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
-          "status": 200,
-          "body": {
-            "data": {
-              "node": {
-                "id": "PR_kwDOAAAB2s4AAAAM",
-                "number": 12,
-                "state": "OPEN",
-                "isDraft": false,
-                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
-                "baseRefName": "main",
-                "isInMergeQueue": false,
-                "isMergeQueueEnabled": false,
-                "mergeStateStatus": "CLEAN",
-                "repository": {
-                  "nameWithOwner": "cafe/shop",
-                  "mergeCommitAllowed": false,
-                  "squashMergeAllowed": true,
-                  "rebaseMergeAllowed": true,
-                  "viewerDefaultMergeMethod": "SQUASH"
-                }
-              }
-            }
-          }
-        },
-        {
-          "method": "POST",
-          "url": "https://api.github.com/graphql",
-          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
-          "status": 200,
-          "body": {
-            "data": {
-              "node": {
-                "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
-                "labels": { "totalCount": 1, "nodes": [{ "name": "menu" }] },
-                "labeled": { "nodes": [] }
-              }
-            }
-          }
-        }
-      ],
-      "answers": [{ "refused": "Somebody changed it since you looked. Nothing was merged." }]
-    },
-    {
-      "ask": {
-        "question": "act",
-        "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
-        "action": "comment",
-        "input": { "text": "/merge" },
-        "operation": "op-7",
         "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [

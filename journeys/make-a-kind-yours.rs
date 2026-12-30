@@ -1463,7 +1463,7 @@ fn words_that_order_a_merge_only_with_the_version_are_held_too() {
 /// then the tap is written down already.
 #[test]
 fn a_hold_after_the_tap_stops_a_program_that_asks_nothing() {
-    let (desk, hold) = Desk::and_hold_at("kind asked");
+    let (desk, hold) = Desk::and_hold_at("a merge starts");
     desk.set(&finish_says("/merge"));
     desk.agree();
     desk.write("menu", no_more());
@@ -1473,16 +1473,7 @@ fn a_hold_after_the_tap_stops_a_program_that_asks_nothing() {
     hold.on();
     let ended = std::thread::scope(|scope| {
         let ended = scope.spawn(|| desk.host.tap(&at(&ticket, "/act"), &tap));
-        // Orchard looks before that, so not everything that waits there is the tap.
-        loop {
-            hold.until_there();
-            let now = desk.host.get(&at(&ticket, ""));
-            if now.pointer("/actions/0/state") == Some(&json!("running")) {
-                break;
-            }
-            hold.on();
-            hold.go_on();
-        }
+        hold.until_there();
         desk.host.tap(&at(&ticket, "/hold"), &no_more());
         hold.go_on();
         ended.join().unwrap()
@@ -1497,12 +1488,27 @@ fn a_hold_after_the_tap_stops_a_program_that_asks_nothing() {
     let done = desk.act(&ticket, "finish", json!([]));
     assert_eq!(done["state"], "did", "{done}");
     assert_eq!(desk.comments("menu"), ["/merge"]);
-    // The comment is there for its bot, whatever Orchard says from here on. It is about this version.
-    let now = desk.host.tap(&at(&ticket, "/hold"), &no_more());
-    assert_eq!(now["hold"]["underWay"], true, "{now}");
-    desk.change("menu", json!({"version": 2}));
-    let now = desk.look(&ticket);
-    assert_eq!(now["hold"]["underWay"], false, "{now}");
+    desk.host.stop();
+}
+
+/// A comment is there for its bot, whatever Orchard says from there on. The bot takes the version that the
+/// words name, or whatever is there once it gets to it.
+#[test]
+fn a_bot_that_was_asked_can_still_merge_what_is_on_hold() {
+    let desk = Desk::open(Orchard::start);
+    for (words, later_too) in [("/merge {version}", false), ("/merge", true)] {
+        desk.set(&finish_says(words));
+        desk.agree();
+        let name = format!("menu-{later_too}");
+        desk.write(&name, json!({"version": "v1"}));
+        let ticket = desk.link(&name);
+        assert_eq!(desk.act(&ticket, "finish", json!([]))["state"], "did");
+        let now = desk.host.tap(&at(&ticket, "/hold"), &no_more());
+        assert_eq!(now["hold"]["underWay"], true, "{words}: {now}");
+        desk.change(&name, json!({"version": "v2"}));
+        let now = desk.look(&ticket);
+        assert_eq!(now["hold"]["underWay"], later_too, "{words}: {now}");
+    }
     desk.host.stop();
 }
 

@@ -79,7 +79,7 @@ test("what nobody can tell is no yes, and a merge under way is not stopped by a 
   await menu(page).click();
   await page.getByRole("menuitem", { name: "Hold the merge" }).click();
   await expect(held(page)).toContainText("A hold in Orchard does not stop that. Stop it there.");
-  await expect(page.getByText("It is being merged already, and that goes on.")).toBeAttached();
+  await expect(page.getByText("What goes on already can still merge it.")).toBeAttached();
   await audit(page);
 });
 

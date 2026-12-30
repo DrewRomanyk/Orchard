@@ -152,17 +152,19 @@ impl Change {
         };
         // Without this the store lets nothing out at all.
         let (store, files) = (&change.desk.store, BTreeMap::new());
-        done(
-            store
-                .agree_to_kind(tap(), "letter", "files", &files)
-                .await?,
-        );
+        for kind in ["letter", "card"] {
+            done(store.agree_to_kind(tap(), kind, "files", &files).await?);
+        }
         change.reads(&good("one")).await?;
         change.lets_merge().await?;
         Ok(change)
     }
 
     async fn lets_merge(&self) -> Result<()> {
+        self.lets("letter").await
+    }
+
+    async fn lets(&self, kind: &str) -> Result<()> {
         let choice = Choice {
             who: Who::ByItself,
             conditions: field("signed", Test::Is(Value::YesNo(false))),
@@ -172,7 +174,7 @@ impl Change {
             again: None,
         };
         let new = NewRule {
-            kind: "letter",
+            kind,
             action: MERGE,
             place: RulePlace::Project,
             choice: Some(&choice),
@@ -206,6 +208,28 @@ impl Change {
         (new.kind, new.title, new.link) = ("card", "The card", Some(address.as_str()));
         let ids = outside::link(&self.desk.store, "home", new).await?;
         Ok((ids.link, ids.artifact))
+    }
+
+    /// Another kind knows something at this address, and the owner lets Orchard merge that by itself too.
+    async fn by_another_kind(&self, link: &str) -> Result<String> {
+        self.lets("card").await?;
+        let mut new = outside::letter("card-7", &self.task);
+        (new.kind, new.link) = ("card", Some(link));
+        Ok(outside::link(&self.desk.store, "home", new).await?.artifact)
+    }
+
+    /// Another one of the same kind.
+    async fn letter(&self, theirs: &str, link: &str) -> Result<String> {
+        let mut new = outside::letter(theirs, &self.task);
+        new.link = Some(link);
+        Ok(outside::link(&self.desk.store, "home", new).await?.artifact)
+    }
+
+    async fn at(&self, id: &str, link: &str, look: Look) -> Result<()> {
+        let mut look = look;
+        look.link = Some(link.into());
+        outside::see_as(&self.desk.store, ("home", id), 1, &self.kind, &look).await?;
+        Ok(())
     }
 
     /// What the kind of that one says about the change, which can tell all of it.
@@ -790,6 +814,16 @@ async fn a_hold_stays_when_the_change_gets_another_address() -> Result<()> {
         }
     }
 
+    // Its source names no address any more, and something else still finds it by the last one.
+    let change = Change::open().await?;
+    let set = change.hold().await?;
+    let mut look = good("one");
+    look.link = None;
+    change.reads(&look).await?;
+    let (_, card) = change.card(&change.task).await?;
+    let hold = change.desk.store.hold("home", &card).await?;
+    assert_eq!(hold.map(|one| one.number), Some(set));
+
     // What was held before stays held, wherever Orchard saw that.
     let change = Change::open().await?;
     let (_, card) = change.card(&change.task).await?;
@@ -838,10 +872,134 @@ async fn a_label_goes_along_to_another_address() -> Result<()> {
         change.reads(&at_new("three")).await?;
     }
     assert_eq!(change.by_rule().await?, Allowed::No(NotNow::AskedOwner));
-    // Each of these moves all of them once more, and that opens no hold again that is over.
+    // That each says something else is no news, and it opens no hold again that is over.
     change.card_reads(&card, good("four")).await?;
     change.reads(&at_new("four")).await?;
     goes(change.by_rule().await?);
+    let readings = async || {
+        let sql = "SELECT id, reading, link FROM artifacts ORDER BY id";
+        sqlx::query_as::<_, (String, i64, String)>(sql)
+            .fetch_all(&change.desk.raw)
+            .await
+    };
+    let before = readings().await?;
+    change.card_reads(&card, good("four")).await?;
+    change.reads(&at_new("four")).await?;
+    assert_eq!(readings().await?, before);
+    Ok(())
+}
+
+/// Its repository moved, and a new one with the old name has a pull request with the same number. Whoever is
+/// read first, a hold on one of the two is none on the other, and nobody ends it there.
+#[tokio::test]
+async fn two_of_one_kind_at_one_address_are_two_changes() -> Result<()> {
+    for card_first in [None, Some(true), Some(false)] {
+        let mut change = Change::open().await?;
+        let old = change.id.clone();
+        let card = match card_first {
+            Some(true) => Some(change.card(&change.task).await?.1),
+            _ => None,
+        };
+        let new = change.letter("8", ADDRESS).await?;
+        let card = match card_first {
+            Some(false) => Some(change.card(&change.task).await?.1),
+            _ => card,
+        };
+        change.at(&new, ADDRESS, good("other")).await?;
+        if let Some(card) = &card {
+            change.card_reads(card, good("one")).await?;
+        }
+        let set = change.hold().await?;
+        if let Some(card) = &card {
+            // It knew the first one before, and that one still names the address.
+            let hold = change.desk.store.hold("home", card).await?;
+            assert_eq!(hold.map(|one| one.number), Some(set), "{card_first:?}");
+        }
+        for _ in 0..2 {
+            change.at(&old, MOVED, good("one")).await?;
+            change.at(&new, ADDRESS, good("other")).await?;
+        }
+        let store = &change.desk.store;
+        assert_eq!(store.hold("home", &new).await?, None, "{card_first:?}");
+        let ends = store.end_hold(tap(), &new, set).await?;
+        refused(ends, Refusal::Outdated);
+        change.id = new;
+        goes(change.by_rule().await?);
+        change.id = old;
+        change.rests_as(Merging::Held, "its own hold").await?;
+    }
+    Ok(())
+}
+
+/// A card names one pull request today and another one tomorrow. From then on it says nothing about the first,
+/// and what was on hold until then stays so, for each of them by itself.
+#[tokio::test]
+async fn what_names_another_change_later_leaves_the_first_one() -> Result<()> {
+    for known_before in [true, false] {
+        for at_card in [true, false] {
+            let when = format!("{known_before} {at_card}");
+            let mut change = Change::open().await?;
+            let (_, card) = change.card(&change.task).await?;
+            change.at(&card, ADDRESS, good("one")).await?;
+            let seven = change.id.clone();
+            let there = if at_card { &card } else { &seven };
+            let first = done(change.desk.store.hold_merge(tap(), there).await?);
+            let mut eight = None;
+            if known_before {
+                eight = Some(change.letter("8", OTHER).await?);
+            }
+            change.at(&card, OTHER, good("other")).await?;
+            // Nothing else is there yet, so this can be the same change at another address.
+            let both = change.desk.store.hold("home", &card).await?;
+            assert_eq!(
+                both.is_some_and(|one| one.number == first),
+                at_card || !known_before
+            );
+            let eight = match eight {
+                Some(eight) => eight,
+                None => {
+                    let eight = change.letter("8", OTHER).await?;
+                    change.at(&card, OTHER, good("other")).await?;
+                    eight
+                }
+            };
+            change.at(&eight, OTHER, good("other")).await?;
+            change.at(&seven, ADDRESS, good("one")).await?;
+            let store = &change.desk.store;
+            let of = async |id: &str| Ok::<_, sqlx::Error>(store.hold("home", id).await?.unwrap());
+            let (one, other) = (of(&seven).await?, of(&eight).await?);
+            assert_ne!(one.number, other.number, "{when}");
+            assert_eq!((one.at, one.by), (other.at, other.by), "{when}");
+            assert_eq!(of(&card).await?.number, other.number, "{when}");
+            done(store.end_hold(tap(), &eight, other.number).await?);
+            change.rests_as(Merging::Held, &when).await?;
+
+            // What comes later is only about one of them.
+            change.at(&card, OTHER, held("other")).await?;
+            done(change.ends(one.number).await?);
+            let asked = Allowed::No(NotNow::AskedOwner);
+            assert_eq!(change.by_rule().await?, asked, "{when}");
+            done(change.taps(MERGE).await?);
+            change.id = eight;
+            change
+                .rests_as(Merging::Held, "the label of the card")
+                .await?;
+        }
+    }
+    // Only the card saw this commit while it was on hold.
+    let change = Change::open().await?;
+    let (_, card) = change.card(&change.task).await?;
+    change.at(&card, ADDRESS, held("two")).await?;
+    for _ in 0..2 {
+        change.at(&card, ADDRESS, good("three")).await?;
+        change.reads(&good("three")).await?;
+    }
+    change.reads(&good("four")).await?;
+    change.letter("8", OTHER).await?;
+    change.at(&card, OTHER, good("other")).await?;
+    change.reads(&good("two")).await?;
+    let asked = Allowed::No(NotNow::AskedOwner);
+    assert_eq!(change.by_rule().await?, asked);
     Ok(())
 }
 
@@ -874,11 +1032,7 @@ async fn what_gets_the_old_address_later_is_another_change() -> Result<()> {
 #[tokio::test]
 async fn what_meets_at_one_address_shares_what_was_held() -> Result<()> {
     let mut change = Change::open().await?;
-    let mut new = outside::letter("8", &change.task);
-    new.link = Some(MOVED);
-    let there = outside::link(&change.desk.store, "home", new)
-        .await?
-        .artifact;
+    let there = change.by_another_kind(MOVED).await?;
     let first = std::mem::replace(&mut change.id, there);
     let at_new = |commit: &str| {
         let mut look = good(commit);
@@ -992,10 +1146,7 @@ async fn one_that_is_linked_after_a_hold_knows_of_it() -> Result<()> {
     let mut change = Change::open().await?;
     let number = change.hold().await?;
     done(change.ends(number).await?);
-    let mut new = outside::letter("8", &change.task);
-    new.link = Some(ADDRESS);
-    let ids = outside::link(&change.desk.store, "home", new).await?;
-    change.id = ids.artifact;
+    change.id = change.by_another_kind(ADDRESS).await?;
     // This commit came while it was on hold, and nobody looked since.
     change.reads(&good("two")).await?;
     let asked = Allowed::No(NotNow::AskedOwner);
@@ -1018,10 +1169,7 @@ async fn one_with_other_names_for_the_versions_knows_of_an_old_hold() -> Result<
     for _ in 0..2 {
         change.reads(&good("one")).await?;
     }
-    let mut new = outside::letter("8", &change.task);
-    new.link = Some(ADDRESS);
-    let ids = outside::link(&change.desk.store, "home", new).await?;
-    change.id = ids.artifact;
+    change.id = change.by_another_kind(ADDRESS).await?;
     for _ in 0..3 {
         change.reads(&good("revision-1")).await?;
         assert_eq!(change.by_rule().await?, asked());
@@ -1031,10 +1179,8 @@ async fn one_with_other_names_for_the_versions_knows_of_an_old_hold() -> Result<
 
     // The same if both are there and only meet later.
     let mut change = Change::open().await?;
-    let mut new = outside::letter("8", &change.task);
-    new.link = Some(MOVED);
-    let ids = outside::link(&change.desk.store, "home", new).await?;
-    let first = std::mem::replace(&mut change.id, ids.artifact);
+    let there = change.by_another_kind(MOVED).await?;
+    let first = std::mem::replace(&mut change.id, there);
     let mut there = good("revision-1");
     there.link = Some(MOVED.into());
     change.reads(&there).await?;
@@ -1140,6 +1286,19 @@ async fn what_a_rule_began_does_not_start_if_something_came_in_between() -> Resu
     Ok(())
 }
 
+/// The owner says why it has to wait, and holds it right after. Only merges wait for a hold.
+#[tokio::test]
+async fn a_comment_on_its_way_goes_on_although_somebody_holds_the_merge() -> Result<()> {
+    let change = Change::open().await?;
+    let store = &change.desk.store;
+    let operation = outside::request();
+    let id = done(change.taps_as("remark", &operation).await?);
+    change.hold().await?;
+    let sends = store.send_tapped("home", &id, &operation, &change.kind, 9);
+    assert!(sends.await?);
+    Ok(())
+}
+
 /// The program of the kind saw a label right before it merged, and that is gone again before the next look.
 #[tokio::test]
 async fn a_hold_that_only_the_program_saw_counts_too() -> Result<()> {
@@ -1152,6 +1311,16 @@ async fn a_hold_that_only_the_program_saw_counts_too() -> Result<()> {
     }
     change.reads(&good("two")).await?;
     goes(change.by_rule().await?);
+
+    // Another kind cannot see the label. That holds its merge too until the next look at this one.
+    let mut change = Change::open().await?;
+    let (_, card) = change.card(&change.task).await?;
+    change.card_reads(&card, good("one")).await?;
+    change.desk.store.held_there("home", &card).await?;
+    change.kind = silent();
+    refused(change.taps(MERGE).await?, Refusal::Held);
+    change.card_reads(&card, good("one")).await?;
+    done(change.taps(MERGE).await?);
     Ok(())
 }
 
@@ -1201,7 +1370,8 @@ async fn a_hold_outlives_the_last_project_that_knew_the_change() -> Result<()> {
             // From here on this one says it, so nothing sets the hold again.
             let left = sqlx::query_scalar("SELECT count(*) FROM holds_known");
             let left: i64 = left.fetch_one(&change.desk.raw).await?;
-            assert_eq!(left, 0, "{when}");
+            // Something else can be at the address by now, so the first one would still find its own.
+            assert_eq!(left, i64::from(theirs != "7"), "{when}");
             for _ in 0..2 {
                 change.reads(&at("two")).await?;
             }
@@ -1210,6 +1380,71 @@ async fn a_hold_outlives_the_last_project_that_knew_the_change() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// It was held at one commit, and that is there again once somebody added the change anew.
+#[tokio::test]
+async fn a_held_commit_is_known_after_its_project_is_deleted() -> Result<()> {
+    let mut change = Change::open().await?;
+    let number = change.hold().await?;
+    done(change.ends(number).await?);
+    // The hash of it is not hashed once more if the next project goes too.
+    for _ in 0..2 {
+        let (next, task) = change.elsewhere().await?;
+        let mine = std::mem::replace(&mut change.desk.project, next);
+        change.archives(&mine, true).await?;
+        change.task = task;
+        change.lets_merge().await?;
+        change.id = change.letter("7", ADDRESS).await?;
+        // This one can have come while it was on hold, and the next one not.
+        change.reads(&good("two")).await?;
+        assert!(change.plan().await?.is_none());
+        for commit in ["two", "three"] {
+            change.reads(&good(commit)).await?;
+        }
+        assert!(change.plan().await?.is_some(), "nobody held this one");
+    }
+    let versions = sqlx::query_scalar("SELECT held_versions FROM artifacts WHERE id=?");
+    let versions: String = versions
+        .bind(&change.id)
+        .fetch_one(&change.desk.raw)
+        .await?;
+    assert!(!versions.contains("one"), "{versions}");
+    change.reads(&good("one")).await?;
+    let asked = Allowed::No(NotNow::AskedOwner);
+    assert_eq!(change.by_rule().await?, asked);
+    Ok(())
+}
+
+/// Another kind adds it again, and tells its address only the second time.
+#[tokio::test]
+async fn a_hold_from_a_deleted_project_waits_for_the_address() -> Result<()> {
+    let mut change = Change::open().await?;
+    let (other, task) = change.elsewhere().await?;
+    let mine = std::mem::replace(&mut change.desk.project, other);
+    change.hold().await?;
+    change.archives(&mine, true).await?;
+    change.task = task;
+    change.lets("card").await?;
+    let mut new = outside::letter("card-7", &change.task);
+    (new.kind, new.link) = ("card", None);
+    change.id = outside::link(&change.desk.store, "home", new)
+        .await?
+        .artifact;
+    let mut look = good("one");
+    look.link = None;
+    change.reads(&look).await?;
+    assert_eq!(change.desk.store.hold("home", &change.id).await?, None);
+    change.reads(&good("one")).await?;
+    change.rests_as(Merging::Held, "now it is known").await?;
+
+    // The first one is there again too, and has its own hold, whatever became of that one.
+    let hold = change.desk.store.hold("home", &change.id).await?.unwrap();
+    done(change.ends(hold.number).await?);
+    change.lets_merge().await?;
+    change.id = change.letter("7", MOVED).await?;
+    change.at(&change.id, MOVED, good("one")).await?;
+    change.rests_as(Merging::Held, "by its ID").await
 }
 
 /// Each of these stands at the source, for exactly this commit.
@@ -1418,16 +1653,24 @@ async fn what_a_kind_proposes_waits_as_long_as_the_hold() -> Result<()> {
     change.reads(&good("one")).await?;
     assert_eq!(change.at_home().await?, 1);
 
-    // Orchard did not write down what an older one does. Its name tells, or its words for a bot.
+    // Orchard did not write down what an older one does. Its kind tells with the next look.
     change.hold().await?;
     for (action, input, there) in [
         (MERGE, "{}", 0),
         ("comment", "{\"text\":\"/Merge\"}", 0),
+        ("comment", "{\"text\":\"bors r+\"}", 0),
         ("comment", "{\"text\":\"Thanks\"}", 1),
+        (
+            "comment",
+            "{\"text\":\"See https://example.org/merge-guide\"}",
+            1,
+        ),
     ] {
         let older = "UPDATE artifact_actions SET does=NULL, action=?, input=?";
         let older = sqlx::query(older).bind(action).bind(input);
         older.execute(&change.desk.raw).await?;
+        assert_eq!(change.at_home().await?, 1, "nobody knows yet");
+        change.reads(&good("one")).await?;
         assert_eq!(change.at_home().await?, there, "{action} {input}");
     }
     Ok(())
@@ -1443,6 +1686,8 @@ async fn data_from_before_takes_a_hold() -> Result<()> {
         .store
         .always_needs_person(tap(), space, Action::Merge);
     let kept = done(kept.await?);
+    let (_, card) = change.card(&change.task).await?;
+    let second = change.letter("8", ADDRESS).await?;
     let version: i64 = sqlx::query_scalar("PRAGMA user_version")
         .fetch_one(&change.desk.raw)
         .await?;
@@ -1458,7 +1703,7 @@ async fn data_from_before_takes_a_hold() -> Result<()> {
         CREATE UNIQUE INDEX needs_person_once ON needs_person
             (space, coalesce(project, ''), coalesce(initiative, ''), action) WHERE ended_at IS NULL;
         ALTER TABLE artifacts DROP COLUMN hold; ALTER TABLE artifacts DROP COLUMN held_versions;
-        ALTER TABLE artifacts DROP COLUMN held_until;
+        ALTER TABLE artifacts DROP COLUMN held_until; ALTER TABLE artifacts DROP COLUMN same_as;
         ALTER TABLE needs_person DROP COLUMN artifact;
         ALTER TABLE artifact_actions DROP COLUMN held; DROP TABLE holds_known;";
     let before = format!("{before} PRAGMA user_version = {};", version - 1);
@@ -1467,9 +1712,14 @@ async fn data_from_before_takes_a_hold() -> Result<()> {
     // The setting of the space is in no way of a hold, and the other way round.
     let number = change.hold().await?;
     assert_ne!(number, kept);
+    // What named the same address before is the same change now, but not a second one of its kind.
+    let of = async |id: &str| change.desk.store.hold("home", id).await;
+    assert_eq!(of(&card).await?.map(|one| one.number), Some(number));
+    assert_eq!(of(&second).await?, None);
     let last = "SELECT project FROM changes ORDER BY seq DESC LIMIT 1";
     let last: String = sqlx::query_scalar(last).fetch_one(&change.desk.raw).await?;
     assert_eq!(last, change.id, "its page hears of it");
+    change.card_reads(&card, good("one")).await?;
     done(
         (change.desk.store)
             .needs_no_person(tap(), space, kept, (&[], &[]))

@@ -934,11 +934,11 @@ impl Store {
         now: i64,
     ) -> Result<bool> {
         self.before_request(async |tx| {
-            let row: Option<(String, String, String, String)> = sqlx::query_as(
-                "SELECT a.id,a.kind,x.action,x.input FROM artifact_actions x
+            let row: Option<(String, String, String, String, bool)> = sqlx::query_as(
+                "SELECT a.id,a.kind,x.action,x.input,x.held FROM artifact_actions x
                 JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
                 WHERE x.space=? AND x.id=? AND x.operation=? AND x.state='running'
-                AND x.rule IS NULL AND x.digest=? AND x.version=a.version AND a.gone=0 AND x.held=0",
+                AND x.rule IS NULL AND x.digest=? AND x.version=a.version AND a.gone=0",
             )
             .bind(space)
             .bind(id)
@@ -946,14 +946,16 @@ impl Store {
             .bind(&kind.digest)
             .fetch_optional(&mut *tx)
             .await?;
-            let Some((artifact, name, action, input)) = row else {
+            let Some((artifact, name, action, input, held)) = row else {
                 return Ok(false);
             };
             let says = values(&input)?;
             let what = (&*action, &says);
-            if stops_tap(tx, (space, &artifact), (&name, kind), what)
-                .await?
-                .is_some()
+            // Only a merge waits for a hold, and not the comment that says why it has to.
+            if held && merges((&name, kind), &action, &says)
+                || stops_tap(tx, (space, &artifact), (&name, kind), what)
+                    .await?
+                    .is_some()
             {
                 return Ok(false);
             }
@@ -1517,6 +1519,36 @@ pub(crate) fn what_it_is(
         said: [act.map_or(&none, |act| &act.fixed), says],
     };
     does.all()
+}
+
+/// Questions to the owner from before Orchard wrote down what they do. Only their kind can tell all of it.
+pub(crate) async fn name_older(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    kind: &OfKind,
+) -> Result<()> {
+    let older: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT x.id, a.kind, x.action, x.input FROM artifact_actions x
+        JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
+        WHERE x.space=? AND x.artifact=? AND x.state='asks' AND x.does IS NULL AND x.digest=?",
+    )
+    .bind(space)
+    .bind(artifact)
+    .bind(&kind.digest)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (id, name, action, input) in older {
+        let does = what_it_is((&name, kind), &action, &values(&input)?);
+        let does: Vec<_> = does.into_iter().map(Action::name).collect();
+        sqlx::query("UPDATE artifact_actions SET does=? WHERE space=? AND id=?")
+            .bind(json(&does))
+            .bind(space)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    Ok(())
 }
 
 async fn needs(

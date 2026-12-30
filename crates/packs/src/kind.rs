@@ -801,9 +801,10 @@ impl Kind {
         let merge = file.merge.map(|one| merge(one, &fields)).transpose()?;
         if let Some(yes) = merge.as_ref().and_then(|one| one.yes.as_ref()) {
             let action = actions.iter().find(|one| one.name == yes.action);
-            ensure(action.is_some_and(|one| merges(&file.name, one)), || {
-                "merge.yes.action names no action that merges".into()
-            })?;
+            ensure(
+                action.is_some_and(|one| merges(&file.name, one, &Values::new())),
+                || "merge.yes.action names no action that merges".into(),
+            )?;
         }
         // The owner can turn any of them into one that merges, such as a comment for a bot.
         let asks = |one: &KindAction| asks_before.contains(&one.name);

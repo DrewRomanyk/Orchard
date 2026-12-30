@@ -6,6 +6,7 @@ use std::sync::Arc;
 use orchard_core::{
     artifact::Values,
     merging::{HeldThere, held_there},
+    needs_person::orders_any_merge,
     request::State,
 };
 use orchard_store::{
@@ -83,12 +84,13 @@ fn said_by(other: &Elsewhere) -> String {
     }
 }
 
-/// Whether what Orchard sent at this version can still merge it. A comment is there for its bot once it is
-/// written, and nobody hears when the bot is done with it.
+/// Whether what Orchard sent can still merge what is there now. A comment is there for its bot once it is
+/// written, and nobody hears when the bot is done with it. If the words name no version, that is any later one
+/// too.
 fn is_on_its_way(one: &ActionView, version: &str) -> bool {
     match one.state {
         ActionState::Running => true,
-        ActionState::Did => one.version == version,
+        ActionState::Did => one.version == version || orders_any_merge(&one.input, &one.version),
         ActionState::Asked => one.request.as_ref().is_none_or(|asked| {
             asked
                 .state
@@ -188,7 +190,7 @@ impl Orchard {
             },
             unknown: held_there(merge, &now) == HeldThere::Unknown
                 || other.as_ref().is_some_and(|one| !one.view.held),
-            under_way: asked || merge.is_some_and(|merge| merge.is_under_way(&now)),
+            under_way: asked && !is_merged || merge.is_some_and(|merge| merge.is_under_way(&now)),
             own: shown,
         };
         let why = stops((own.as_ref(), other.as_ref()), known, there);

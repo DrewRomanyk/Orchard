@@ -563,8 +563,8 @@ sent! {
     struct MergeHold {
         /// Nobody can tell now whether somebody holds it where it is. Nothing merges then.
         unknown: bool,
-        /// It is being merged: its source does that by itself now, or Orchard asked for it. No hold in
-        /// Orchard stops that any more.
+        /// It can still be merged: its source does that by itself now, or Orchard asked for it, also at an
+        /// earlier version. No hold in Orchard stops that any more.
         under_way: bool,
         ;
         /// The owner set it in Orchard.
