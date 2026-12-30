@@ -5257,9 +5257,9 @@ export type Task = {
 export type TaskArtifact = {
   linkId: string,
   artifact: ArtifactSummary,
-  /** What the owner has to look at, oldest first. After the last phase that is all news. */
+  /** Updates that need the owner, oldest first. */
   held: Array<ArtifactNews>,
-  /** What the next agent gets. */
+  /** Other pending updates, including observations during a rollout. */
   waiting: Array<ArtifactNews>,
   /** After ten batches in a row that went by themselves, the owner is asked again. */
   asksAgain: boolean,

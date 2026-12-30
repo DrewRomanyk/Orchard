@@ -630,9 +630,9 @@ sent! {
     struct TaskArtifact {
         link_id: Id,
         artifact: ArtifactSummary,
-        /// What the owner has to look at, oldest first. After the last phase that is all news.
+        /// Updates that need the owner, oldest first.
         held: Vec<ArtifactNews>,
-        /// What the next agent gets.
+        /// Other pending updates, including observations during a rollout.
         waiting: Vec<ArtifactNews>,
         /// After ten batches in a row that went by themselves, the owner is asked again.
         asks_again: bool,
