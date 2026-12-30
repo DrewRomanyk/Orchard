@@ -602,25 +602,27 @@ fn a_question_starts_no_lead() {
 /// What Claude Code received at one start.
 struct Received {
     flags: Vec<String>,
+    /// Without what is exactly this start's own.
     settings: Value,
-    /// By which it reaches its own scratch folder. On a Mac this is a short link.
+    /// By which it reaches its scratch folder. On a Mac this is a short link.
     temporary: String,
 }
 
 /// Each run gets fresh folders and its own connection to Orchard. Compare the settings and
 /// command line as Claude Code receives them, apart from those names and the conversation ID.
-/// A scratch folder is left out only as a whole value, and only the one of exactly this start.
+/// The folders have to be those of exactly this start, because two starts that both reach too far
+/// look the same.
 fn received(world: &World, task: &str, start: u32) -> Received {
     let launch = fs::read_to_string(world.place().path("tools/launch")).unwrap();
     let mut args = launch.split_terminator('\0');
     let folder = args.next().unwrap();
     let temporary = args.next().unwrap();
-    assert!(!folder.is_empty() && !temporary.is_empty());
     let shown = world.host().task(task);
     let run = format!("{}-{start}", text(&phase(&shown, BUILD)["id"]));
-    let scratch = world.place().data().join("scratch").join(run);
+    let data = world.place().data();
+    let scratch = data.join("scratch").join(&run);
+    assert_eq!(Path::new(folder), data.join("work").join(run));
     assert_eq!(fs::canonicalize(temporary).unwrap(), scratch);
-    let whole = |path: &str| format!("\"{path}\"");
     let mut settings = None;
     let mut flags = Vec::new();
     while let Some(arg) = args.next() {
@@ -632,11 +634,30 @@ fn received(world: &World, task: &str, start: u32) -> Received {
             "--model" => assert_eq!(args.next(), Some("claude-opus-5-6")),
             "--settings" => {
                 let file = fs::read_to_string(args.next().unwrap()).unwrap();
-                let same = file
-                    .replace(folder, "WORK")
-                    .replace(&whole(scratch.to_str().unwrap()), &whole("SCRATCH"))
-                    .replace(&whole(temporary), &whole("TEMPORARY"));
-                settings = Some(serde_json::from_str(&same).unwrap());
+                let mut given: Value = serde_json::from_str(&file).unwrap();
+                let allowed = given["permissions"]["allow"].as_array().unwrap();
+                let edits = allowed.iter().filter(|rule| text(rule).starts_with("Edit"));
+                let own = json!(format!("Edit(/{folder}/**)"));
+                assert_eq!(edits.collect::<Vec<_>>(), [&own]);
+
+                let files = &mut given["sandbox"]["filesystem"];
+                assert_eq!(files["allowWrite"].take(), json!([scratch]));
+                let mut own = vec![json!(folder), json!(scratch)];
+                if Path::new(temporary) != scratch {
+                    own.push(json!(temporary));
+                }
+                let open = files["allowRead"].as_array_mut().unwrap();
+                assert_eq!(open.drain(..own.len()).collect::<Vec<_>>(), own);
+                // Neither what is around the folders and links of all runs nor anything in there.
+                for all in [data.as_path(), Path::new(temporary).parent().unwrap()] {
+                    let reaches = |path: &Path| path.starts_with(all) || all.starts_with(path);
+                    assert!(!open.iter().any(|path| reaches(Path::new(text(path)))));
+                }
+
+                let rest = given.to_string();
+                assert!(!rest.contains("THIS START"));
+                let rest = rest.replace(folder, "THIS START");
+                settings = Some(serde_json::from_str(&rest).unwrap());
             }
             _ => flags.push(arg.to_owned()),
         }
