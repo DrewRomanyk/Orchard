@@ -48,6 +48,7 @@ type Changes = { [K in keyof Start]?: Start[K] | undefined };
 interface Tapped { requestId: string; prompt?: string; body: Omit<BeginWithLead, "requestId">; newest: number }
 
 const startOf = (key: string) => `${key} start`;
+export const useStart = (key: string) => useDraft<Start>(startOf(key));
 const tappedOf = (key: string) => `${key} begun`;
 const sentFrom = (key: string) => `${paths.beginnings} ${key}`;
 
@@ -60,7 +61,7 @@ export function useBegunIn(key: string): string | undefined {
 
 /** The account that the owner chose for a Lead that is not there yet, and up to where a thread went with it if nobody knows the end of that tap. */
 export function useChosenLead(key: string): { accountId: string | undefined; newest: number | undefined } {
-  const [start] = useDraft<Start>(startOf(key));
+  const [start] = useStart(key);
   const [tapped] = useDraft<Tapped>(tappedOf(key));
   return { accountId: tapped?.body.accountId ?? start?.agent?.accountId, newest: tapped?.body.thread?.newest };
 }
@@ -267,7 +268,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
   const at = sentFrom(key);
   const host = useHost();
   const accounts = useAccounts().value;
-  const [start = {}, keep] = useDraft<Start>(startOf(key));
+  const [start = {}, keep] = useStart(key);
   const set = (more: Changes) => {
     const now = Object.fromEntries(Object.entries({ ...host.draft<Start>(startOf(key)), ...more }).filter(([, value]) => value !== undefined));
     keep(Object.keys(now).length ? now : undefined);

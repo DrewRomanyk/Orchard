@@ -7,7 +7,7 @@ import { Button, buttonVariants } from "../components/button.tsx";
 import { LeadSign, leadTitle } from "../frame/Glyph.tsx";
 import { PanelLink, useLeadOpen } from "../frame/SidePanel.tsx";
 import type { LeadIs } from "../frame/state.ts";
-import { useWish, useWritten } from "../talk/Composer.tsx";
+import { beside, useWish, useWritten } from "../talk/Composer.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert, LeadFace } from "../text/Text.tsx";
 import { arriveToWrite } from "../ui/focus.ts";
@@ -17,7 +17,7 @@ import { focusOn, useDemo, useDraft, useHost, useRead } from "../ui/use.ts";
 import { ProjectChoice } from "./Choices.tsx";
 import { aboutPlace, leadPanel, type Thing } from "./about.ts";
 import { AboutDraft, DraftGone, GivenDraft, useLeft } from "./Drafts.tsx";
-import { moveWords, ToTheLead, useBegunIn, WISH, type Where } from "./ToLead.tsx";
+import { moveWords, ToTheLead, useBegunIn, useStart, WISH, type Where } from "./ToLead.tsx";
 
 // A new task is one wish. The Lead of its project makes a list of tasks of it, and none is there before the owner accepts them.
 // See docs/decisions/003-dispatch.md.
@@ -71,22 +71,24 @@ function WithDraft({ number, where, projects }: { number: number; where: Where; 
   const key = withDraft(number);
   const host = useHost();
   const [words, keep] = useDraft<string>(key);
+  const [start, keepStart] = useStart(key);
+  const own = start?.context ? beside(words ?? "", start.context) : words;
   const { open } = useWish(key);
   // Somebody sent it from here, and the page finds out what became of that.
   const sent = useBegunIn(key) !== undefined || open !== undefined;
   // It was here when the owner came, and its page stays with what they write.
-  const stays = draft !== undefined && (!gone || words !== undefined || sent);
+  const stays = draft !== undefined && (!gone || own !== undefined || sent);
   if (stays) return <PromptPage><Ask where={where} projects={projects} draft={{ draft, gone }} /></PromptPage>;
   if (draft?.givenTo !== undefined) return <GivenDraft draft={draft} />;
   if (said.refusal) return (
     <DraftGone>
-      {words !== undefined && (
+      {own !== undefined && (
         <section aria-labelledby="kept" className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
           <h2 id="kept">What you wrote beside it</h2>
-          <blockquote className="border-l-3 border-input pl-3.5 whitespace-pre-wrap wrap-anywhere"><Inert text={words} /></blockquote>
+          <blockquote className="border-l-3 border-input pl-3.5 whitespace-pre-wrap wrap-anywhere"><Inert text={own} /></blockquote>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={() => { moveWords(host, key, NEW_TASK); go(promptAt(where === NEW || !where ? NEW : where.project.id)); }}>Use it for a new task</Button>
-            <Button variant="outline" onClick={() => { keep(undefined); focusOn("title"); }}>Throw it away</Button>
+            <Button variant="outline" onClick={() => { keep(undefined); keepStart(undefined); focusOn("title"); }}>Throw it away</Button>
           </div>
         </section>
       )}

@@ -527,3 +527,28 @@ test("taking a draft away keeps its context when New task already has a model", 
   await page.getByRole("button", { name: "Create and send" }).click();
   await expect.poll(() => sentTo(orchard, "/api/beginnings")).toEqual([expect.objectContaining({ accountId: "acc-codex", text: "Build a clock.\n\nKeep the bell." })]);
 });
+
+for (const use of [false, true]) test(`when only context is left of a tool draft the owner can ${use ? "reuse it" : "discard it"}`, async ({ page, orchard }) => {
+  leave(orchard.mock);
+  await orchard.open("new?draft=1");
+  await page.getByText("More details", { exact: true }).click();
+  const context = page.getByLabel("Context for the Lead");
+  await context.fill("Keep the bell.");
+  orchard.mock.world.drafts = [];
+  orchard.mock.changed();
+  await expect(chip(page)).toContainText("which is not here any more");
+  await expect(context).toHaveValue("Keep the bell.");
+  await expect(page.getByRole("button", { name: "Create and send" })).toBeDisabled();
+  await page.reload();
+  const kept = page.getByRole("region", { name: "What you wrote beside it" });
+  await expect(kept).toContainText("Keep the bell.");
+  await kept.getByRole("button", { name: use ? "Use it for a new task" : "Throw it away" }).click();
+  if (use) {
+    await expect(context).toHaveValue("Keep the bell.");
+    await page.goto(`${orchard.url}#/new?draft=1`);
+  }
+  await page.reload();
+  await expect(page.locator("h1")).toHaveText("This draft is not here any more");
+  await expect(kept).toHaveCount(0);
+  expect(sentTo(orchard, "/api/beginnings")).toEqual([]);
+});
