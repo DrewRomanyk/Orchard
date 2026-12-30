@@ -118,6 +118,7 @@ test("what a worker asks stands there word for word, and a long block of code wh
   await orchard.open(`tasks/${task.id}`);
   await expect(page.getByRole("group", { name: /asks$/ }).getByText(request.situation)).toBeVisible();
   await expect(page.getByRole("group", { name: /asks$/ })).toContainText(`Asks to be allowed: “${request.requestedScope}”`);
+  await expect(page.getByText(/Your reply can’t give the tool more access/)).toBeVisible();
   // Whose words these are stands there for the eye too.
   await expect(page.getByText("The worker asks", { exact: true })).toBeVisible();
 
@@ -128,6 +129,54 @@ test("what a worker asks stands there word for word, and a long block of code wh
   const code = page.getByRole("group", { name: "What the worker says it made" }).locator("pre");
   await expect(code).toContainText("This deletes everything.");
   expect(await code.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+});
+
+test("a request for access offers a reply without suggesting a grant", async ({ page, orchard }) => {
+  const [request] = orchard.mock.request("req-keep");
+  request.kind = "permission";
+  request.requestedScope = "Bash";
+  const grant = "Grant Bash for this phase";
+  for (const words of [request, request.original!]) {
+    words.ask = "May I run Bash commands here?";
+    words.situation = "The tool refused my test command.";
+    words.options[0]!.label = grant;
+    words.options[0]!.consequence = "I can run the tests.";
+    words.recommendation = grant + ". I can then run the tests.";
+  }
+  await orchard.open("tasks/t-aside");
+  const card = page.getByRole("article", { name: request.ask });
+  await expect.soft(card.getByText("Your reply can’t give the tool more access, so anything it blocked will probably stay blocked.")).toBeVisible();
+  await expect.soft(card).not.toContainText(/Suggested|suggests:/);
+  await expect.soft(card).toContainText("The Lead wrote: “Grant Bash for this phase. I can then run the tests.”");
+  await expect.soft(card.getByRole("radio", { name: /Grant Bash/ })).toHaveAccessibleName(/^Reply “Grant Bash for this phase”/);
+  await card.getByRole("radio", { name: /What the worker asked/ }).check();
+  await expect.soft(card).not.toContainText(/Suggested|suggests:/);
+  await card.getByRole("radio", { name: /Something else/ }).check();
+  const note = "Try the test command on its own.";
+  await card.getByLabel("Your answer in your own words").fill(note);
+  await dock(page).getByRole("button", { name: "Send reply and run again" }).click();
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/requests/req-keep/answer", body: { wording: 1, note, continues: { plan: 0 } } });
+  expect(orchard.sent().at(-1)!.body).not.toHaveProperty("responseId");
+});
+
+test("a request for access can be left unanswered when the owner ends the work", async ({ page, orchard }) => {
+  const [request] = orchard.mock.request("req-keep");
+  delete request.original;
+  request.kind = "permission";
+  request.ask = "May I clear the cache?";
+  request.situation = "I have not tried to delete anything yet.";
+  request.requestedScope = "Delete the cache";
+  request.options = [];
+  delete request.leadNote;
+  request.recommendation = "Keep it until the tests pass.";
+  await orchard.open("tasks/t-aside");
+  const card = page.getByRole("article", { name: request.ask });
+  await expect(card.getByText(/anything it blocked will probably stay blocked/)).toBeVisible();
+  await expect(card).toContainText("The worker wrote: “Keep it until the tests pass.”");
+  await expect(card).not.toContainText(/Suggested|suggests:/);
+  await (await more(page, "Drop this task…")).getByRole("button", { name: "Drop this task" }).click();
+  await expect(page.getByRole("heading", { name: "This task is dropped" })).toBeVisible();
+  expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/tasks/t-aside/drop"]);
 });
 
 test("a worker's summary keeps its lines, lists and code, and nothing in it becomes a link", async ({ page, orchard }) => {

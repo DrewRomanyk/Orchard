@@ -700,7 +700,7 @@ async fn a_failure_still_needs_the_owner_once_its_task_is_dropped() -> Result<()
     world.desk.drop(&world.task).await?;
     let news = store.news_for_owner("home").await?;
     assert_eq!(news.len(), 1);
-    assert_eq!(news[0].failed.map(|(many, _)| many), Some(1));
+    assert_eq!(news[0].after_task.map(|(many, _)| many), Some(1));
     Ok(())
 }
 

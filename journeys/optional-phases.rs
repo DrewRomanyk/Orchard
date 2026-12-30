@@ -656,7 +656,7 @@ async fn a_step_that_is_on_again_starts_no_agent_and_loses_no_news() -> Result<(
                 Ok::<_, sqlx::Error>(())
             };
             let kinds = BTreeSet::from(["letter".to_owned()]);
-            let host_looks = async || store.end_waits("home", &kinds, 60_000).await;
+            let host_looks = async || store.end_waits("home", &kinds, &|| 60_000).await;
 
             if comes == "before" {
                 news_comes().await?;
@@ -725,7 +725,7 @@ async fn another_step_that_waits_goes_on_when_one_is_switched_on() -> Result<()>
     };
     outside::see(store, "home", &letter.artifact, 2, &signed).await?;
     let kinds = BTreeSet::from(["letter".to_owned()]);
-    store.end_waits("home", &kinds, 60_000).await?;
+    store.end_waits("home", &kinds, &|| 60_000).await?;
     let ready = store.to_continue("home").await?;
     let ready: Vec<_> = ready.iter().map(|one| &one.phase).collect();
     assert_eq!(ready, [step]);

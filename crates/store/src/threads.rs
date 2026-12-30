@@ -150,14 +150,18 @@ pub struct CameFrom {
 }
 
 impl Store {
-    /// Every folder that a thread ever read, by where its branches are.
+    /// Every folder that a thread ever read, by where its branches are. It is in use as long as anything
+    /// of a run can be there, and while an interrupted one is to go on with what it read.
     pub async fn folders_used(&self, space: &str) -> Result<Vec<FolderUsed>> {
         let found: Vec<(String, String, bool)> = sqlx::query_as(
             "SELECT max(f.folder), f.git, max(EXISTS (SELECT 1 FROM thread_reads a
                 JOIN workers w USING(space,phase,generation)
                 JOIN runs r USING(space,phase,generation)
                 WHERE a.space=f.space AND a.phase=f.phase
-                AND (w.state='active' OR w.stopped=0 OR r.ending IS NULL)))
+                AND (w.state='active' OR w.stopped=0 OR r.ending IS NULL
+                    OR EXISTS (SELECT 1 FROM interrupts i WHERE i.space=a.space
+                        AND i.phase=a.phase AND i.generation=a.generation
+                        AND i.started IS NULL AND i.ended IS NULL))))
             FROM thread_folders f WHERE f.space=? GROUP BY f.git ORDER BY f.git",
         )
         .bind(space)
