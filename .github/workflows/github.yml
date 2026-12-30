@@ -15,6 +15,10 @@ on:
       round:
         required: true
         type: string
+      judge:
+        type: string
+      parent:
+        type: string
     outputs:
       state:
         value: ${{ jobs.result.outputs.state }}
@@ -39,7 +43,8 @@ defaults:
     shell: bash
 env:
   DIVISION: ${{ inputs.division }}
-  BASE: ${{ github.event.merge_group.base_sha }}
+  JUDGE: ${{ inputs.judge || github.event.merge_group.base_sha }}
+  BASE: ${{ inputs.parent || github.event.merge_group.base_sha }}
   SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   # A name of its own for `main`, or it would replace what the owner's computer says of the same commit.
   CONTEXT: ${{ github.event_name != 'pull_request' && 'Linux at GitHub' || 'Linux' }}
@@ -125,7 +130,7 @@ jobs:
           git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main "$SHA"
           if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
             git update-ref refs/remotes/origin/main "$BASE"
-            if [ "$GITHUB_JOB" = result ]; then git checkout --quiet --force --detach "$BASE"; exit 0; fi
+            if [ "$GITHUB_JOB" = result ]; then git checkout --quiet --force --detach "$JUDGE"; exit 0; fi
           fi
           # In a line of its own, so that the job fails if `plan` did not say it.
           if [ "$GITHUB_JOB" != plan ] && [ "$GITHUB_EVENT_NAME" != merge_group ]; then at=$(jq -er . <<< "$AT"); git update-ref refs/remotes/origin/main "$at"; fi
