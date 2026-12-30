@@ -1836,6 +1836,35 @@ async fn once_it_is_allowed_again_only_the_new_right_is_shown() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn allowing_a_flag_again_keeps_the_owners_earlier_decision_to_move_it() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    let first = menu.last_right().await?;
+    done(menu.leaves().await?);
+    done(lets(&menu, (1, 1), &[(&menu.flag, &block(STEPS))]).await?);
+    let second = menu.last_right().await?;
+    menu.went_back().await?;
+    menu.now += HOUR;
+    menu.sees_who_has().await?;
+    done(lets(&menu, (1, 1), &[(&menu.flag, &block(STEPS))]).await?);
+
+    let store = &menu.desk.store;
+    let all = store.rollouts_of("home", &menu.task).await?;
+    let [left, live] = &all[..] else {
+        panic!(
+            "expected the owner's decision and the new right, got {} rows",
+            all.len()
+        )
+    };
+    assert_eq!(left.id, first);
+    assert_eq!(left.ended.as_ref().unwrap().0, RolloutEnd::Left);
+    assert_ne!(live.id, second);
+    assert!(live.ended.is_none());
+    assert!(store.rollouts_left_behind("home").await?.is_empty());
+    assert_eq!(store.rollouts("home").await?.len(), 1);
+    Ok(())
+}
+
 /// Another task got the flag after this page was read, and then the owner took it over. The page still says
 /// what Orchard would do, but the owner did not say it to a flag that is theirs.
 #[tokio::test]

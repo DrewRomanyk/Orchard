@@ -814,12 +814,22 @@ macro_rules! can_be_open {
 }
 const CAN_BE_OPEN: &str = can_be_open!();
 
-/// Whether the right of `r` ended only because an older Orchard ran in between, and nobody gave or answered
-/// anything about its flag since. `copy.rs` ends it like that.
+/// `copy.rs` ends it like this when an older Orchard ran in between.
+macro_rules! ended_by_older {
+    () => {
+        "(r.ended IS 'over' AND r.ended_by IS 'Orchard')"
+    };
+}
+
+/// Nobody gave or answered anything about this flag since.
 macro_rules! left_behind {
     () => {
-        "(r.ended='over' AND r.ended_by='Orchard' AND NOT EXISTS (SELECT 1 FROM rollouts n
+        concat!(
+            "(",
+            ended_by_older!(),
+            " AND NOT EXISTS (SELECT 1 FROM rollouts n
             WHERE n.space=r.space AND n.artifact=r.artifact AND n.rowid>r.rowid))"
+        )
     };
 }
 const LEFT_BEHIND: &str = left_behind!();
@@ -1372,13 +1382,14 @@ impl Store {
         Ok(is_told)
     }
 
-    /// The last one for each flag, if it is of the newest approval that has one, also if it ended, or if it was
-    /// left behind.
+    /// The rights of the newest approval that has any, and flags still left behind. A new right
+    /// replaces the warning about an older Orchard, but keeps the owner's earlier decisions in view.
     pub async fn rollouts_of(&self, space: &str, task: &str) -> Result<Vec<RolloutView>> {
         let which = format!(
             "r.task=?2 AND (r.publication=(SELECT max(publication) FROM rollouts
-            WHERE space=?1 AND task=?2) OR {LEFT_BEHIND}) AND NOT EXISTS (SELECT 1 FROM rollouts n
-            WHERE n.space=r.space AND n.task=r.task AND n.artifact=r.artifact AND n.rowid>r.rowid)"
+            WHERE space=?1 AND task=?2) OR {LEFT_BEHIND}) AND NOT ({} AND EXISTS (SELECT 1 FROM rollouts n
+            WHERE n.space=r.space AND n.task=r.task AND n.artifact=r.artifact AND n.rowid>r.rowid))",
+            ended_by_older!()
         );
         self.rollouts_where(space, &which, Some(task)).await
     }
