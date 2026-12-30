@@ -70,9 +70,7 @@ impl Stage {
     }
 
     fn prepare_run(&self, script: &str, generation: u64) -> (StandIn, Launch) {
-        for name in ["work", "scratch", "private"] {
-            fs::create_dir_all(self.path(name)).unwrap();
-        }
+        let assignment = self.assignment(generation);
         fs::write(self.path("script"), script).unwrap();
         let adapter = StandIn {
             model: None,
@@ -80,10 +78,18 @@ impl Stage {
             args: Vec::new(),
             script: self.path("script"),
         };
+        let launch = adapter.prepare(&assignment).unwrap();
+        (adapter, launch)
+    }
+
+    fn assignment(&self, generation: u64) -> Assignment {
+        for name in ["work", "scratch", "private"] {
+            fs::create_dir_all(self.path(name)).unwrap();
+        }
         let private = self.path("private");
         let run = RunFolder::open(&private, &Name::new("run-1").unwrap()).unwrap();
         let token = run.write_token("a-secret-token").unwrap();
-        let assignment = Assignment {
+        Assignment {
             folder: self.path("work"),
             scratch: self.path("scratch"),
             private,
@@ -109,9 +115,7 @@ impl Stage {
             effort: None,
             path: "/usr/bin:/bin".into(),
             env: Vec::new(),
-        };
-        let launch = adapter.prepare(&assignment).unwrap();
-        (adapter, launch)
+        }
     }
 
     fn start(&self, script: &str) -> (Run, Receiver<Event>) {

@@ -2,9 +2,9 @@
 //! What hides from an agent's guard on a Mac. Each program here writes down its own number and
 //! ends by itself, so a test that fails leaves nothing for long.
 
-use orchard_runner::{Traces, stop_hidden};
+use orchard_runner::{Claude, Traces, remove_short_way, stop_hidden};
 
-use super::*;
+use super::{common::protection, *};
 
 /// Detaches twice, into a session of its own. `also` is Perl for what else it does before it becomes
 /// the program.
@@ -17,6 +17,16 @@ fn hide(name: &str, also: &str, program: &str) -> String {
 }
 
 const APPLES: &str = r#""/bin/sleep", "30""#;
+
+/// What Perl does before it becomes a program of Apple's that has to hide its mark.
+fn hides_its_mark() -> &'static str {
+    if protection::is_off() {
+        "%ENV = ()"
+    } else {
+        ""
+    }
+}
+
 /// The run's own folder for temporary files. `ps` and `lsof` have their own way to write such a letter.
 const SCRATCH: &str = "scratch of André";
 const SAYS: &str = r#"echo '{"kind":"said","text":"ready"}'"#;
@@ -27,6 +37,12 @@ fn other() -> String {
         r#""{}", "-e", "setTimeout(() => {{}}, 30000)""#,
         node().display()
     )
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        let _ = remove_short_way(&self.path("scratch"));
+    }
 }
 
 impl Stage {
@@ -87,7 +103,7 @@ fn what_surely_belongs_to_a_run_ends_with_it_and_the_rest_is_only_named() {
             // Only a group of its own, and no parent.
             "set -m; (sh -c 'echo $$ > group.new; mv group.new group; exec /bin/sleep 30' &); set +m",
             &hide("marked", "chdir \"/\"", &other()),
-            &hide("near", "", APPLES),
+            &hide("near", hides_its_mark(), APPLES),
             &hide("away", "chdir \"/\"; %ENV = ()", APPLES),
             "while [ ! -f group ]; do sleep 0.05; done",
             if finishes { FINISHED } else { SAYS },
@@ -122,13 +138,278 @@ fn what_surely_belongs_to_a_run_ends_with_it_and_the_rest_is_only_named() {
     assert!(is_there, "the owner's own ended");
 }
 
+/// What Claude Code gives its commands, played by the script. The others are not of this run, whatever
+/// their folder looks like.
+#[test]
+fn what_a_command_of_claude_code_left_ends_with_its_run_and_nobody_elses() {
+    // As long as a data folder is, wherever this runs.
+    let name = "too-long-for-claude-code-as-in-the-data-folder-";
+    let dir = tempfile::Builder::new().prefix(name).tempdir().unwrap();
+    let stage = Stage { dir };
+    let (adapter, launch) = stage.prepare("");
+    let scratch = stage.path("scratch").display().to_string();
+    // The short way, as the adapter gives it.
+    let claude = Claude {
+        program: "/usr/bin/true".into(),
+        by_use: None,
+    };
+    let given = claude.prepare(&stage.assignment(1)).unwrap().env;
+    let is_named = |(name, _): &(String, String)| name == "CLAUDE_CODE_TMPDIR";
+    let short = given.into_iter().find(is_named).unwrap().1;
+    assert_ne!(short, scratch);
+    let me = rustix::process::getuid().as_raw();
+    let with = |name: &str, temporary: &str| {
+        // The system has a name like this for its own, and what comes behind is not read.
+        let first = match name {
+            "cut short" => {
+                "delete @ENV{\"TMPDIR\", \"CLAUDE_CODE_TMPDIR\"}; $ENV{main_stack} = 1; "
+            }
+            _ => "",
+        };
+        let env = format!(
+            "chdir \"/\"; {first}$ENV{{TMPDIR}} = \"{temporary}\"; \
+             $ENV{{CLAUDE_CODE_TMPDIR}} = \"{temporary}\""
+        );
+        // An empty argument moves no variable, and one like the mark is none.
+        let more = match name {
+            "short, empty" => r#", ("") x 999"#.into(),
+            "in both" => format!(r#", "TMPDIR={temporary}", """#),
+            "argument" => format!(r#", "TMPDIR={scratch}", """#),
+            _ => String::new(),
+        };
+        hide(name, &env, &(other() + &more))
+    };
+    let its = [
+        ("short", format!("{short}/claude-{me}")),
+        ("long", format!("{scratch}/claude-{me}")),
+        ("short, empty", format!("{short}/claude-{me}")),
+        ("in both", format!("{short}/claude-{me}")),
+    ];
+    let others = [
+        ("next run", format!("{scratch}0/claude-{me}")),
+        ("next way", format!("{short}0/claude-{me}")),
+        ("session", format!("/tmp/claude-{me}")),
+        ("other user", format!("{short}/claude-{}", me + 1)),
+        // For `ps` these look like the run's own, so they are named.
+        ("spaces", format!("{short}/claude-{me}  ")),
+        ("like the next", format!("{scratch} B=2")),
+        ("inside", format!("/tmp TMPDIR={scratch}")),
+        ("argument", format!("/tmp TMPDIR={scratch}")),
+        ("cut short", scratch.clone()),
+    ];
+    for finishes in [false, true] {
+        let mut script: Vec<_> = its.iter().map(|(name, at)| with(name, at)).collect();
+        script.push(SAYS.into());
+        script.push("while [ ! -f go ]; do sleep 0.05; done".into());
+        // More than its log can hold. What Orchard found is in there all the same.
+        let long = "a word ".repeat(550);
+        let flood = format!(r#"yes '{{"kind":"said","text":"{long}"}}' | head -n 1200"#);
+        script.push(flood);
+        script.push(FINISHED.into());
+        let launch = Launch {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), script.join("\n")],
+            ..launch.clone()
+        };
+        let waiting = Waiting::start(&guard(), &stage.path("guard")).unwrap();
+        let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
+        until(&events, "ready");
+        for (name, _) in &its {
+            stage.number(name);
+        }
+        for (name, at) in &others {
+            let begins = Command::new("/bin/sh")
+                .args(["-c", &with(name, at)])
+                .current_dir(stage.path("work"))
+                .status();
+            assert!(begins.unwrap().success());
+            stage.number(name);
+        }
+        match finishes {
+            true => fs::write(stage.path("work/go"), "").unwrap(),
+            false => drop(run.stop(SECOND)),
+        }
+        let (lines, ended) = rest(&events);
+        let live = |all: &[(&str, String)]| -> Vec<bool> {
+            let ids = all.iter().map(|(name, _)| stage.number(name));
+            ids.map(lives).collect()
+        };
+        let (its_live, others_live) = (live(&its), live(&others));
+        let said: Vec<_> = lines.iter().map(|(_, text)| &**text).collect();
+        let is_full = said
+            .iter()
+            .any(|text| text.contains("more than its log can hold"));
+        assert_eq!(is_full, finishes);
+        let named = others.iter().map(|(name, _)| {
+            let one = format!("node ({})", stage.number(name));
+            said.iter().any(|text| text.contains(&one))
+        });
+        let named: Vec<_> = named.collect();
+        for (name, _) in &others {
+            end(stage.number(name));
+        }
+        assert_eq!(its_live, [false; 4], "{finishes}");
+        assert_eq!(
+            named,
+            [[false; 4].as_slice(), &[true; 5]].concat(),
+            "{:?}",
+            said.last()
+        );
+        assert_eq!(others_live, [true; 9], "{finishes}");
+        assert!(ended.stopped.confirmed, "{:?}", ended.stopped);
+        for (name, _) in its.iter().chain(&others) {
+            fs::remove_file(stage.path("work").join(name)).unwrap();
+        }
+    }
+}
+
+/// `ps` shows its folder like the run's, and the system does not. Once `flip` is there it becomes a
+/// program of Apple's, and then nothing shows it any more.
+const CHANGES: &str = r#"const { existsSync } = require("node:fs");
+setInterval(() => existsSync("flip") && process.execve("/bin/sleep", ["sleep", "30"], {}), 5);
+setTimeout(() => process.exit(), 30000);"#;
+
+impl Stage {
+    /// Runs this text in Node, not in the run's folder.
+    fn plays(&self, name: &str, env: &str, text: &str) -> String {
+        let at = self.path("dir of its own");
+        fs::create_dir_all(&at).unwrap();
+        fs::write(at.join(name), text).unwrap();
+        let also = format!("chdir \"{}\"; {env}", at.display());
+        hide(name, &also, &format!(r#""{}", "{name}""#, node().display()))
+    }
+
+    fn changes(&self) -> String {
+        let env = format!(
+            "delete $ENV{{TMPDIR}}; $ENV{{main_stack}} = 1; $ENV{{TMPDIR}} = \"{}\"",
+            self.path(SCRATCH).display()
+        );
+        self.plays("changes", &env, CHANGES)
+    }
+}
+
+/// The name of the program that it is now.
+fn is(id: u32, name: &str) -> bool {
+    let output = Command::new("/bin/ps")
+        .args(["-p", &id.to_string(), "-o", "comm="])
+        .output();
+    let said = String::from_utf8(output.unwrap().stdout).unwrap();
+    Path::new(said.trim()).ends_with(name)
+}
+
+/// One look sees two programs. While the first one ends, the other one hides what it showed.
+#[test]
+fn what_an_earlier_look_saw_is_still_named() {
+    let stage = Stage::new();
+    let ends_late = r#"process.on("SIGTERM", () => {
+        require("node:fs").writeFileSync("flip", "");
+        setTimeout(() => process.exit(), 700);
+    });
+    setTimeout(() => {}, 30000);"#;
+    let script = [
+        &stage.changes(),
+        &stage.plays("marked", "", ends_late),
+        SAYS,
+        "sleep 60",
+    ];
+    let (adapter, launch) = stage.marked(&script.join("\n"));
+    let waiting = Waiting::start(&guard(), &stage.path("guard")).unwrap();
+    let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
+    until(&events, "ready");
+    let ids = ["marked", "changes"].map(|name| stage.number(name));
+    wait_for("both are what they become", || {
+        ids.iter().all(|id| is(*id, "node"))
+    });
+    run.stop(SECOND);
+    let (lines, ended) = rest(&events);
+    let (alive, changed) = (ids.map(lives), is(ids[1], "sleep"));
+    end(ids[1]);
+    assert_eq!((alive, changed), ([false, true], true));
+    assert!(ended.stopped.confirmed, "{:?}", ended.stopped);
+    let named = format!("from this run: sleep ({}). They began", ids[1]);
+    assert!(
+        lines.iter().any(|(_, text)| text.contains(&named)),
+        "{lines:?}"
+    );
+}
+
+/// New ones come faster than Orchard can end them. So the run does not count as ended, and the next try
+/// no longer sees what the first one saw.
+#[test]
+fn what_may_be_left_is_named_also_if_something_still_runs() {
+    let stage = Stage::new();
+    let env = |scratch: &str| format!(r#"{{ ...process.env, TMPDIR: "{scratch}" }}"#);
+    let starts = format!(
+        r#"const {{ existsSync }} = require("node:fs");
+        setInterval(() => {{
+            if (existsSync("enough")) process.exit();
+            require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {{}}, 30000)"],
+                {{ cwd: "/", detached: true, stdio: "ignore", env: {} }});
+        }}, 60);
+        setTimeout(() => process.exit(), 20000);"#,
+        env(stage.path(SCRATCH).to_str().unwrap())
+    );
+    let script = [
+        &stage.changes(),
+        &stage.plays("starts", "delete $ENV{TMPDIR}", &starts),
+        SAYS,
+        "sleep 60",
+    ];
+    let (adapter, launch) = stage.marked(&script.join("\n"));
+    let waiting = Waiting::start(&guard(), &stage.path("guard")).unwrap();
+    let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
+    let recorded = run.recorded().clone();
+    until(&events, "ready");
+    let ids = ["starts", "changes"].map(|name| stage.number(name));
+    wait_for("both are what they become", || {
+        ids.iter().all(|id| is(*id, "node"))
+    });
+    run.stop(SECOND);
+    let (lines, ended) = rest(&events);
+    // As the Host tries again.
+    let traces = Traces {
+        folder: stage.path("work"),
+        scratch: Some(stage.path(SCRATCH)),
+    };
+    let mut unsure = vec![];
+    let first = stop_hidden(&recorded, &traces, &mut unsure);
+    let its = stage.path("dir of its own");
+    fs::write(its.join("flip"), "").unwrap();
+    fs::write(its.join("enough"), "").unwrap();
+    wait_for("it changes, and nothing new comes", || {
+        is(ids[1], "sleep") && !lives(ids[0])
+    });
+    // One of an earlier try that has ended meanwhile is not named.
+    unsure.push(Seen {
+        id: ids[0],
+        started: recorded.started.clone(),
+    });
+    let second = stop_hidden(&recorded, &traces, &mut unsure);
+    let is_there = lives(ids[1]);
+    end(ids[1]);
+    assert!(is_there);
+    assert!(!ended.stopped.confirmed, "{:?}", ended.stopped);
+    let its_name = |name: &str| format!("from this run: {name} ({}). They began", ids[1]);
+    assert!(
+        lines
+            .iter()
+            .any(|(_, text)| text.contains(&its_name("node"))),
+        "{lines:?}"
+    );
+    assert!(!first.0.unwrap().confirmed);
+    assert!(first.1.unwrap().contains(&its_name("node")));
+    assert!(second.0.unwrap().confirmed);
+    let near = second.1.unwrap();
+    assert!(near.contains(&its_name("sleep")), "{near}");
+}
+
 /// The guard ends what is in its session. The rest is for the next Host.
 #[test]
 fn a_host_that_started_again_finds_what_hides_too() {
     let stage = Stage::new();
     let script = [
         &hide("marked", "chdir \"/\"", &other()),
-        &hide("near", "", APPLES),
+        &hide("near", hides_its_mark(), APPLES),
         "sleep 60",
     ];
     let (_, launch) = stage.marked(&script.join("\n"));
@@ -146,7 +427,8 @@ fn a_host_that_started_again_finds_what_hides_too() {
         folder: stage.path("link"),
         scratch: Some(stage.path(SCRATCH)),
     };
-    let (stopped, said) = stop_hidden(&host.recorded, &traces).unwrap();
+    let (stopped, said) = stop_hidden(&host.recorded, &traces, &mut vec![]);
+    let stopped = stopped.unwrap();
     let alive = [marked, near].map(lives);
     end(near);
     assert_eq!(alive, [false, true]);
@@ -214,11 +496,11 @@ fn what_the_owner_started_from_the_folder_for_temporary_files_lives_on() {
 #[test]
 fn what_is_left_in_the_session_of_a_dead_guard_is_only_named() {
     let stage = Stage::new();
-    let script = [
-        "set -m; (cd /; sh -c 'echo $$ > \"$0\"; exec /bin/sleep 30' \"$OLDPWD/group\" &); set +m",
-        "echo $$ > agent",
-        "exec sleep 60",
-    ];
+    let bare = if protection::is_off() { "env -i" } else { "" };
+    let group = format!(
+        "set -m; (cd /; sh -c 'echo $$ > \"$0\"; exec {bare} /bin/sleep 30' \"$OLDPWD/group\" &); set +m"
+    );
+    let script = [group.as_str(), "echo $$ > agent", "exec sleep 60"];
     let (_, launch) = stage.marked(&script.join("\n"));
     let mut host = Host::start("run", &launch, &stage.path("record"));
     wait_for("both have a number", || {
@@ -242,7 +524,8 @@ fn what_is_left_in_the_session_of_a_dead_guard_is_only_named() {
         folder: stage.path("work"),
         scratch: Some(stage.path(SCRATCH)),
     };
-    let (stopped, said) = stop_hidden(&host.recorded, &traces).unwrap();
+    let (stopped, said) = stop_hidden(&host.recorded, &traces, &mut vec![]);
+    let stopped = stopped.unwrap();
     let is_there = lives(group);
     end(group);
     assert!(is_there, "nobody knew whose it is");

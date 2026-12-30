@@ -1,5 +1,8 @@
+#![cfg_attr(on_a_mac_too, doc = "Only a Mac has processes that hide")]
+
 use std::{
     collections::{HashMap, HashSet},
+    ffi::OsString,
     fs, io,
     mem::replace,
     path::{Path, PathBuf},
@@ -7,9 +10,13 @@ use std::{
 };
 
 use rustix::process::Signal;
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 use super::Traces;
-use crate::group::{Recorded, Seen, Stopped, Table, Tree, listed};
+use crate::{
+    group::{Recorded, Seen, Stopped, Table, Tree, listed},
+    short_way::all_ways,
+};
 
 const GRACE: Duration = Duration::from_secs(2);
 const LIMIT: Duration = Duration::from_secs(10);
@@ -29,53 +36,91 @@ const LETTERS: &str = "en_US.UTF-8";
 type Told = HashMap<u32, String>;
 
 impl Traces {
-    /// After the group has ended. `tree` gets what surely belongs to the run.
+    /// After the group has ended. `tree` gets what surely belongs to the run, and `unsure` what only
+    /// looks like it. That one can show nothing any more at the next look, so whoever tries again gives
+    /// the same list. The line for the log is there however this ends.
     pub(crate) fn stop(
         &self,
         tree: &mut Tree,
         guard: &Recorded,
+        unsure: &mut Vec<Seen>,
         meanwhile: &mut dyn FnMut(),
-    ) -> io::Result<(Stopped, Option<String>)> {
+    ) -> (io::Result<Stopped>, Option<String>) {
+        let mut near = None;
+        let stopped = self.rounds(tree, guard, unsure, &mut near, meanwhile);
+        if near.is_none() && !unsure.is_empty() {
+            if let Ok(table) = Table::read() {
+                *unsure = table.still(std::mem::take(unsure));
+            }
+            let said = working(unsure).ok().flatten().unwrap_or_default();
+            near = self.near(Some(&said), &numbers(unsure));
+        }
+        (stopped, near)
+    }
+
+    fn rounds(
+        &self,
+        tree: &mut Tree,
+        guard: &Recorded,
+        unsure: &mut Vec<Seen>,
+        near: &mut Option<String>,
+        meanwhile: &mut dyn FnMut(),
+    ) -> io::Result<Stopped> {
         for _ in 0..ROUNDS {
             let table = Table::read()?;
             let may = table.may_be_of(guard)?;
-            let ours = self.marked(&may, told)?;
+            let ours = self.marked(&may, told, variables, unsure)?.ours;
             if ours.is_empty() {
-                let mut session = table.session_after(guard);
-                session.retain(|id| may.iter().any(|one| one.id == *id));
+                let mut maybe = table.session_after(guard);
+                maybe.retain(|id| may.iter().any(|one| one.id == *id));
                 let said = working(&may)?;
-                return Ok((Stopped::left(vec![]), self.near(said.as_deref(), &session)));
+                *unsure = Table::read()?.still(std::mem::take(unsure));
+                maybe.extend(numbers(unsure));
+                *near = self.near(said.as_deref(), &maybe);
+                return Ok(Stopped::left(vec![]));
             }
             // This looks again shortly before each signal, and leaves a number alone that began at
             // another time than the program whose environment was read.
             tree.add(ours);
             let stopped = tree.stop(GRACE, meanwhile)?;
             if !stopped.confirmed {
-                return Ok((stopped, None));
+                return Ok(stopped);
             }
         }
-        let nobody_knows = Stopped {
+        Ok(Stopped {
             confirmed: false,
             ..Stopped::left(vec![])
-        };
-        Ok((nobody_knows, None))
+        })
     }
 
-    /// Those with the run's own folder for temporary files in their environment.
+    /// Those with the run's own folder for temporary files in their environment. Only a whole variable
+    /// is sure. `ps` puts only a space between two, and the name of a folder can have one too.
     fn marked(
         &self,
         may: &[Seen],
         told: impl Fn(&[Seen], &[&str]) -> io::Result<Told>,
-    ) -> io::Result<Vec<Seen>> {
-        let Some(scratch) = self.scratch.as_deref().and_then(Path::to_str) else {
-            return Ok(vec![]);
+        variables: impl Fn(u32) -> io::Result<Vec<OsString>>,
+        unsure: &mut Vec<Seen>,
+    ) -> io::Result<Found> {
+        let Some(scratch) = self.scratch.as_deref() else {
+            return Ok(Found::default());
         };
-        Ok(search(may, |line| has(line, &MARKS, scratch), told)?.ours)
+        let ways = all_ways(scratch)?;
+        let ways: Vec<_> = ways.iter().filter_map(|way| way.to_str()).collect();
+        let may_be = |line: &str| ways.iter().any(|way| has(line, &MARKS, way));
+        let is_mark = |entry: &OsString| {
+            let mut all = MARKS
+                .iter()
+                .flat_map(|mark| ways.iter().map(move |way| (mark, way)));
+            all.any(|(mark, way)| *entry == *format!("{}{way}", mark.trim_start()))
+        };
+        let is_sure = |id: u32| Ok(variables(id)?.iter().any(is_mark));
+        search(may, may_be, is_sure, told, unsure)
     }
 
-    /// What the log says about those that only may be the run's: they work in its folders, or are in
-    /// this `session`. `said` is the list of `lsof`, if there is one.
-    fn near(&self, said: Option<&str>, session: &[u32]) -> Option<String> {
+    /// What the log says about those that only may be the run's: they work in its folders, or
+    /// something else speaks for these numbers. `said` is the list of `lsof`, if there is one.
+    fn near(&self, said: Option<&str>, maybe: &[u32]) -> Option<String> {
         let folders = [Some(&self.folder), self.scratch.as_ref()];
         // The system tells where a folder really is, without the links that lead to it.
         let folders: Vec<PathBuf> = folders
@@ -84,9 +129,9 @@ impl Traces {
             .map(|folder| fs::canonicalize(folder).unwrap_or_else(|_| folder.clone()))
             .collect();
         let mut near = working_in(said.unwrap_or_default(), |id, place| {
-            session.contains(&id) || folders.iter().any(|folder| place.starts_with(folder))
+            maybe.contains(&id) || folders.iter().any(|folder| place.starts_with(folder))
         });
-        for id in session {
+        for id in maybe {
             if !near.iter().any(|(one, _)| one == id) {
                 near.push((*id, "a program".into()));
             }
@@ -98,9 +143,9 @@ impl Traces {
                 .map(|(id, name)| format!("{name} ({id})"))
                 .collect();
             lines.push(format!(
-                "These programs may be left from this run: {}. They began after it started, and \
-                 work in its folder or belong to its session. They can be yours, so Orchard did not \
-                 end them.",
+                "These programs may be left from this run: {}. They began when it did or later, and \
+                 work in its folder, belong to its session or seem to have its folder for temporary \
+                 files. They can be yours, so Orchard did not end them.",
                 near.join(", ")
             ));
         }
@@ -151,7 +196,7 @@ pub(crate) fn stop_with(
             return works_in(&lost, folder);
         }
         quiet = false;
-        let found = search(&new, is_ours, told)?;
+        let found = search(&new, is_ours, |_| Ok(true), told, &mut vec![])?;
         hiding.extend(found.hiding);
         unread = found.unread;
         new.retain(|one| !unread.contains(one));
@@ -182,6 +227,7 @@ fn works_in(may: &[Seen], folder: &Path) -> io::Result<()> {
     }
 }
 
+#[derive(Default)]
 struct Found {
     /// With what `is_ours` looks for in their environment.
     ours: Vec<Seen>,
@@ -191,13 +237,16 @@ struct Found {
     unread: Vec<Seen>,
 }
 
-/// An error if none is ours, but one was left out.
+/// `is_sure` gets the number of each that `is_ours` found. Those that it denies join `unsure`, also beside
+/// an error. An error if none is ours, but one was left out.
 fn search(
     may: &[Seen],
     is_ours: impl Fn(&str) -> bool,
+    is_sure: impl Fn(u32) -> io::Result<bool>,
     told: impl Fn(&[Seen], &[&str]) -> io::Result<Told>,
+    unsure: &mut Vec<Seen>,
 ) -> io::Result<Found> {
-    let (mut ask, mut ours, mut hiding) = (may.to_vec(), vec![], vec![]);
+    let (mut ask, mut found) = (may.to_vec(), Found::default());
     for left in (0..TRIES).rev() {
         if ask.is_empty() {
             break;
@@ -215,16 +264,28 @@ fn search(
                 if is_only_a_name(line) && left > 0 {
                     left_out.push(one);
                 } else if more.is_none_or(|more| more.trim().is_empty()) {
-                    hiding.push(one);
+                    found.hiding.push(one);
                 }
                 continue;
             }
             // What somebody only wrote behind a command is no variable. If the command changed
             // between the two looks, nobody can tell which it is.
             match command.and_then(|command| line.strip_prefix(command.as_str())) {
-                Some(variables) if is_ours(variables) => ours.push(one),
+                Some(variables) if is_ours(variables) => match is_sure(one.id)? {
+                    true => found.ours.push(one),
+                    // One that just becomes another shows nothing for a moment. If it shows nothing
+                    // later either, what it showed here still counts.
+                    false => {
+                        if !unsure.contains(&one) {
+                            unsure.push(one.clone());
+                        }
+                        if left > 0 {
+                            left_out.push(one);
+                        }
+                    }
+                },
                 // Without a title of its own, its variables stand where its command does.
-                Some(_) => hiding.push(one),
+                Some(_) => found.hiding.push(one),
                 None => left_out.push(one),
             }
         }
@@ -233,13 +294,11 @@ fn search(
             false => Table::read()?.still(left_out),
         };
     }
-    match ours.is_empty() && !ask.is_empty() {
+    found.unread = ask;
+    unsure.retain(|one| !found.ours.contains(one));
+    match found.ours.is_empty() && !found.unread.is_empty() {
         true => Err(io::Error::other("ps left out a program that runs")),
-        false => Ok(Found {
-            ours,
-            hiding,
-            unread: ask,
-        }),
+        false => Ok(found),
     }
 }
 
@@ -269,6 +328,10 @@ fn working(may: &[Seen]) -> io::Result<Option<String>> {
     }
 }
 
+fn numbers(of: &[Seen]) -> Vec<u32> {
+    of.iter().map(|one| one.id).collect()
+}
+
 fn ids(of: &[Seen]) -> String {
     let ids: Vec<_> = of.iter().map(|one| one.id.to_string()).collect();
     ids.join(",")
@@ -293,6 +356,21 @@ fn told(of: &[Seen], more: &[&str]) -> io::Result<Told> {
     Ok(lines.collect())
 }
 
+/// Each whole variable of one program, as the system keeps them. Empty if it shows none, or if the program
+/// has ended.
+///
+/// Known limit: `sysinfo` stops at a variable with the name of one that the system itself adds behind
+/// them, such as `main_stack`. And it takes the first variable for an argument if the program's own name
+/// is empty, as `ps` does.
+fn variables(id: u32) -> io::Result<Vec<OsString>> {
+    let id = Pid::from_u32(id);
+    let mut system = System::new().map_err(io::Error::other)?;
+    let what = ProcessRefreshKind::nothing().with_environ(UpdateKind::Always);
+    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[id]), true, what);
+    let one = system.process(id);
+    Ok(one.map(|one| one.environ().to_vec()).unwrap_or_default())
+}
+
 /// What `ps` writes while one program becomes another. Some never show more, so in the end that is
 /// all there is to know about them.
 fn is_only_a_name(line: &str) -> bool {
@@ -300,10 +378,10 @@ fn is_only_a_name(line: &str) -> bool {
     line.starts_with('(') && line.ends_with(')')
 }
 
-/// Whether one of these variables is exactly this folder.
+/// Whether one of these variables may be exactly this folder.
 ///
-/// Known limit: `ps` puts only a space between two variables. So another one whose value itself has
-/// a space and then such a mark looks the same.
+/// Known limit: `ps` puts only a space between two variables. So a value that goes on with a space looks
+/// the same, and so does another variable whose value has a space and then such a mark.
 fn has(variables: &str, marks: &[&str], folder: &str) -> bool {
     let ends = |rest: &str| rest.is_empty() || rest.starts_with(' ');
     marks.iter().any(|mark| {
@@ -344,6 +422,15 @@ mod tests {
         }
     }
 
+    fn sure(_: u32) -> io::Result<bool> {
+        Ok(true)
+    }
+
+    /// With the mark of `SCRATCH`.
+    fn marked(_: u32) -> io::Result<Vec<OsString>> {
+        Ok(vec!["TMPDIR=/data/scratch/p1-1".into()])
+    }
+
     /// This process, as `ps` lists it.
     fn own() -> Seen {
         let id = std::process::id();
@@ -358,6 +445,8 @@ mod tests {
             " TMPDIR=/data/scratch/p1-1",
             " CLAUDE_CODE_TMPDIR=/data/scratch/p1-1",
             " TMPDIR=/tmp CLAUDE_CODE_TMPDIR=/data/scratch/p1-1",
+            // The next one is named `A B`.
+            " TMPDIR=/data/scratch/p1-1 A B=2",
         ] {
             assert!(has(ours, &MARKS, SCRATCH), "{ours}");
         }
@@ -375,6 +464,116 @@ mod tests {
         }
     }
 
+    /// Claude Code gives its commands a folder of its own in there, by the short way.
+    #[test]
+    fn only_the_run_itself_has_one_of_its_ways() {
+        use crate::short_way::{me, remove_short_way, to};
+
+        let (own, me) = (own(), me());
+        let dir = tempfile::Builder::new()
+            .prefix("too-long-for-claude-code-as-in-the-data-folder-")
+            .tempdir()
+            .unwrap();
+        let scratch = |name: &str| {
+            let path = dir.path().canonicalize().unwrap().join(name);
+            fs::create_dir(&path).unwrap();
+            path
+        };
+        let (mine, next) = (scratch("p1-1"), scratch("p1-10"));
+        let [short, others] = [&mine, &next].map(|scratch| to(scratch).unwrap());
+        assert!(short != mine && others != next);
+        let traces = Traces {
+            folder: "/data/work/p1-1".into(),
+            scratch: Some(mine.clone()),
+        };
+        let is_ours = |value: &str| {
+            MARKS.map(|mark| {
+                let more = format!("sh A=1{mark}{value} B=2");
+                let look = |_: &[Seen], with: &[&str]| {
+                    let said = if with.is_empty() { "sh" } else { &more };
+                    Ok(Told::from([(own.id, said.to_owned())]))
+                };
+                let kept = |_| {
+                    Ok(["A=1", &*format!("{}{value}", &mark[1..]), "B=2"]
+                        .map(OsString::from)
+                        .to_vec())
+                };
+                let found = traces.marked(std::slice::from_ref(&own), look, kept, &mut vec![]);
+                !found.unwrap().ours.is_empty()
+            })
+        };
+        let [long, short, next, others] =
+            [&mine, &short, &next, &others].map(|path| path.to_str().unwrap().to_owned());
+        for ours in [&long, &short] {
+            assert_eq!(is_ours(ours), [true; 2], "{ours}");
+            let below = format!("{ours}/claude-{me}");
+            assert_eq!(is_ours(&below), [true; 2], "{below}");
+        }
+        for other in [
+            // A run whose name begins the same, and one with another short way.
+            next.clone(),
+            format!("{next}/claude-{me}"),
+            others.clone(),
+            format!("{others}/claude-{me}"),
+            format!("{short}0/claude-{me}"),
+            // A session of the owner's.
+            format!("/tmp/claude-{me}"),
+            format!("/private/tmp/claude-{me}"),
+            // Another user, and what else is in there.
+            format!("{long}/claude-{}", me + 1),
+            format!("{long}/claude-{me}0"),
+            format!("{long}/claude-"),
+            format!("{long}/claude-{me}/more"),
+            format!("{long}/claude-{me} of mine"),
+            format!("{short}/claude-{}", me + 1),
+            format!("{short}/claude-{me} of mine"),
+            format!("{short}/more"),
+            // A name can go on like the next variable.
+            format!("{long} "),
+            format!("{long}  "),
+            format!("{long} B=2"),
+            format!("{short}/claude-{me} "),
+            format!("{short}/claude-{me} B=2"),
+        ] {
+            assert_eq!(is_ours(&other), [false; 2], "{other}");
+        }
+
+        // Another run can have the same name for its way.
+        fs::remove_file(&short).unwrap();
+        std::os::unix::fs::symlink(&next, &short).unwrap();
+        assert_eq!(is_ours(&short), [false; 2]);
+        assert_eq!(is_ours(&format!("{short}/claude-{me}")), [false; 2]);
+        assert_eq!(is_ours(&format!("{long}/claude-{me}")), [true; 2]);
+        fs::remove_file(&short).unwrap();
+        assert_eq!(is_ours(&short), [false; 2], "it leads nowhere");
+        remove_short_way(Path::new(&next)).unwrap();
+    }
+
+    /// `ps` writes most of these the same way.
+    #[test]
+    fn only_a_whole_variable_is_sure() {
+        let own = own();
+        let found = |variables: &[&str]| {
+            let look = |_: &[Seen], with: &[&str]| {
+                let mark = "sh A=1 TMPDIR=/data/scratch/p1-1 B=2";
+                let said = if with.is_empty() { "sh" } else { mark };
+                Ok(Told::from([(own.id, said.to_owned())]))
+            };
+            let all = |_| Ok(variables.iter().map(OsString::from).collect());
+            let mut unsure = vec![];
+            let found = traces().marked(std::slice::from_ref(&own), look, all, &mut unsure);
+            let ours = found.unwrap().ours;
+            assert_eq!(ours.len() + unsure.len(), 1, "it is not forgotten");
+            !ours.is_empty()
+        };
+        assert!(found(&["A=1", "TMPDIR=/data/scratch/p1-1", "B=2"]));
+        assert!(!found(&["A=1", "TMPDIR=/data/scratch/p1-1 B=2"]));
+        assert!(!found(&["A=1 TMPDIR=/data/scratch/p1-1", "B=2"]));
+        // The list ended too early, or the system shows none.
+        assert!(!found(&["A=1"]));
+        assert!(!found(&[]));
+    }
+
     #[test]
     fn what_ps_leaves_out_is_not_taken_for_nothing() {
         let own = own();
@@ -385,7 +584,8 @@ mod tests {
                 let line = (!said.is_empty()).then(|| (id, said.to_owned()));
                 Ok(line.into_iter().collect())
             };
-            traces().marked(std::slice::from_ref(&own), look)
+            let found = traces().marked(std::slice::from_ref(&own), look, marked, &mut vec![]);
+            found.map(|found| found.ours)
         };
         let mark = "sh TMPDIR=/data/scratch/p1-1";
         assert_eq!(with("sh", mark).unwrap(), std::slice::from_ref(&own));
@@ -406,10 +606,25 @@ mod tests {
         let nothing = |_: &[Seen], _: &[&str]| Ok(Told::new());
         assert_eq!(
             traces()
-                .marked(std::slice::from_ref(&ended), nothing)
-                .unwrap(),
+                .marked(std::slice::from_ref(&ended), nothing, marked, &mut vec![])
+                .unwrap()
+                .ours,
             []
         );
+        // What only looks like the run's is not forgotten if nobody can tell about another one.
+        let shown = |_: &[Seen], more: &[&str]| {
+            let said = if more.is_empty() { "sh" } else { mark };
+            Ok(Told::from([(ended.id + 1, said.to_owned())]))
+        };
+        let looks_like_it = Seen {
+            id: ended.id + 1,
+            ..ended.clone()
+        };
+        let mut unsure = vec![];
+        let both = [looks_like_it.clone(), own.clone()];
+        let found = traces().marked(&both, shown, |_| Ok(vec![]), &mut unsure);
+        assert!(found.is_err());
+        assert_eq!(unsure, [looks_like_it]);
         // What was found is ended first. The next look then says that one is missing.
         let one = |_: &[Seen], more: &[&str]| {
             let said = if more.is_empty() { "sh" } else { mark };
@@ -420,7 +635,14 @@ mod tests {
             ..ended.clone()
         };
         let is_ours = |line: &str| has(line, &MARKS, SCRATCH);
-        let first = search(&[found.clone(), own.clone()], is_ours, one).unwrap();
+        let first = search(
+            &[found.clone(), own.clone()],
+            is_ours,
+            sure,
+            one,
+            &mut vec![],
+        )
+        .unwrap();
         assert_eq!((first.ours, first.unread), (vec![found], vec![own]));
     }
 
@@ -432,7 +654,14 @@ mod tests {
                 let line = if with.is_empty() { "agent   " } else { more };
                 Ok(Told::from([(own.id, line.to_owned())]))
             };
-            let found = search(std::slice::from_ref(&own), |_| false, look).unwrap();
+            let found = search(
+                std::slice::from_ref(&own),
+                |_| false,
+                sure,
+                look,
+                &mut vec![],
+            )
+            .unwrap();
             assert_eq!(!found.hiding.is_empty(), hides, "{more:?}");
         }
         // With an empty title, `ps` writes the variables as if they were the command.
@@ -440,7 +669,9 @@ mod tests {
         let found = search(
             std::slice::from_ref(&own),
             |line| line.contains(" A=1"),
+            sure,
             line,
+            &mut vec![],
         )
         .unwrap();
         assert!(found.ours.is_empty() && found.hiding.len() == 1);
@@ -461,11 +692,58 @@ mod tests {
                 looks.set(looks.get() + 1);
                 Ok(Told::from([(own.id, said.to_owned())]))
             };
-            traces().marked(std::slice::from_ref(&own), look).unwrap()
+            traces()
+                .marked(std::slice::from_ref(&own), look, marked, &mut vec![])
+                .unwrap()
+                .ours
         };
         assert_eq!(shown_at(1), std::slice::from_ref(&own));
         assert_eq!(shown_at(TRIES - 1), std::slice::from_ref(&own));
         assert_eq!(shown_at(TRIES), []);
+        // The same if `ps` still saw it whole, and the list of the system is empty then.
+        let listed_at = |try_: usize| {
+            looks.set(0);
+            let look = |_: &[Seen], more: &[&str]| {
+                let mark = "node TMPDIR=/data/scratch/p1-1";
+                let said = if more.is_empty() { "node" } else { mark };
+                Ok(Told::from([(own.id, said.to_owned())]))
+            };
+            let listed = |id| {
+                looks.set(looks.get() + 1);
+                if looks.get() > try_ {
+                    marked(id)
+                } else {
+                    Ok(vec![])
+                }
+            };
+            let mut unsure = vec![];
+            let found = traces().marked(std::slice::from_ref(&own), look, listed, &mut unsure);
+            (found.unwrap().ours.len(), unsure.len())
+        };
+        assert_eq!(listed_at(1), (1, 0));
+        assert_eq!(listed_at(TRIES - 1), (1, 0));
+        assert_eq!(listed_at(TRIES), (0, 1));
+        // It became one that shows nothing of its own at all.
+        looks.set(0);
+        let look = |_: &[Seen], _: &[&str]| {
+            looks.set(looks.get() + 1);
+            let shown = looks.get() == 2;
+            let said = if shown {
+                "node TMPDIR=/data/scratch/p1-1"
+            } else {
+                "node"
+            };
+            Ok(Told::from([(own.id, said.to_owned())]))
+        };
+        let mut unsure = vec![];
+        let found = traces().marked(
+            std::slice::from_ref(&own),
+            look,
+            |_| Ok(vec![]),
+            &mut unsure,
+        );
+        assert!(found.is_ok());
+        assert_eq!(unsure, std::slice::from_ref(&own));
     }
 
     #[test]
@@ -475,7 +753,22 @@ mod tests {
             started: "some time".into(),
         };
         let mut tree = Tree::with(&guard, &[]);
-        assert!(traces().stop(&mut tree, &guard, &mut || {}).is_err());
+        // What an earlier try saw is named all the same, if it still runs.
+        let ended = Seen {
+            started: "Thu Jan  1 00:00:00 2026".into(),
+            ..own()
+        };
+        let mut unsure = vec![ended, own()];
+        let (stopped, near) = traces().stop(&mut tree, &guard, &mut unsure, &mut || {});
+        assert!(stopped.is_err());
+        let near = near.unwrap();
+        assert_eq!(
+            near.matches(&format!("({})", own().id)).count(),
+            1,
+            "{near}"
+        );
+        assert!(!near.contains("could not look"), "{near}");
+        assert_eq!(unsure, [own()]);
     }
 
     #[test]
