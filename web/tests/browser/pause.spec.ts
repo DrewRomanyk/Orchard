@@ -429,6 +429,16 @@ test("an agent whose news came meanwhile stands beside the tap that lets it go o
   expect(mock.task("t-logs").phaseDetails[0]!.run!.generation).toBe(2);
 });
 
+test("an agent that was approved and whose news came is counted once", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  approved(orchard, "t-logs");
+  heard(orchard, "t-logs");
+  mock.pause("prj-orchard");
+  await orchard.open("projects/prj-orchard");
+  await expect(card(page).getByRole("listitem")).toHaveCount(2);
+  await expect(card(page).getByRole("button", { name: "Resume and start 1 agent", exact: true })).toBeVisible();
+});
+
 test("a tap is not said to start nothing before the Host answered whether an agent goes on", async ({ page, orchard }) => {
   const { mock } = orchard;
   heard(orchard, "t-logs");

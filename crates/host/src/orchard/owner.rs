@@ -14,7 +14,7 @@ use orchard_core::{
 };
 use orchard_runner::{Becomes, Commit, is_a_model};
 use orchard_store::{
-    self as store, Accept, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
+    self as store, Accept, Allows, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
     LeadSetting, LeadShown, NewPhase, Order, OwnWords, PauseShown, Plan, ProjectView, Ranks,
     Receiver, Refusal as No, RolloutsOf, Running, Says, SeenArchiving, Settings, Shown,
     StartsByItself, StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView, Undoes, Word,
@@ -37,7 +37,7 @@ use super::{
         same_repository,
     },
     reviews, runner,
-    runs::Why,
+    runs::{Why, now},
     show::{self, Around, Copied},
 };
 use crate::{
@@ -1115,13 +1115,20 @@ impl OwnerDesk for Orchard {
             let why = self.why_not_right_then(&one, &account).await?;
             starts.push((one, why));
         }
-        for one in (self.store.continues_when_allowed(SPACE, &account.id)).await? {
+        let continues = (self.store).continues_when_allowed(SPACE, &account.id, &now);
+        let continues = continues.await?;
+        let later = continues.is_some();
+        for one in continues.unwrap_or_default() {
             let why = self.why_no_agent(&account, &one.asks, true).await?;
             goes_on.push((one, false, why));
         }
         let tasks = self.store.task_lines(SPACE, None).await?;
         let (starts, goes_on) = show::then(starts, goes_on, &tasks);
-        Ok(Allowing { starts, goes_on })
+        Ok(Allowing {
+            starts,
+            goes_on,
+            later,
+        })
     }
 
     async fn archiving(&self, project: &str) -> Reply<Archiving> {
@@ -2830,7 +2837,16 @@ impl OwnerDesk for Orchard {
         let starts = set.starts.unwrap_or_default().into_iter();
         let starts: Vec<_> = starts.map(|one| (one.phase_id, one.approval)).collect();
         let done = match budget {
-            Spending::NoLimit => self.store.allow(tap, account, was, &starts).await?,
+            Spending::NoLimit => {
+                let goes_on = set.goes_on.unwrap_or_default().into_iter();
+                let goes_on: Vec<_> = goes_on.map(|one| (one.phase_id, one.generation)).collect();
+                let allows = Allows {
+                    starts: &starts,
+                    goes_on: &goes_on,
+                    later: set.later.unwrap_or(false),
+                };
+                self.store.allow(tap, account, was, allows, &now).await?
+            }
             _ => self.store.set_budget(tap, account, budget, was).await?,
         };
         if matches!(done, Tapped::Refused(No::Outdated))

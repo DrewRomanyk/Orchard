@@ -1676,7 +1676,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "open" | "unchecked" => json!({ "taskId": "t99", "state": "[]" }),
         "opens" => json!({ "id": "i99", "version": 1 }),
         "closes" => json!({ "id": "q99", "version": 1 }),
-        "stops" | "phases" => json!({ "phaseId": "p99", "generation": 1 }),
+        "stops" | "phases" | "goesOn" => json!({ "phaseId": "p99", "generation": 1 }),
         "starts" => json!({ "phaseId": "p99", "approval": 1 }),
         "flags" => json!({ "taskId": "t99", "flag": "new-export" }),
         "pullRequests" => json!({ "taskId": "t99", "number": 1 }),
@@ -1721,8 +1721,9 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         return other.chain([before]).collect();
     }
     let Some(right) = right else {
-        // The page names what would start as a list, and leaves it out if that is nothing.
-        return vec![if field == "starts" { json!([one]) } else { one }];
+        // The page names what would start or go on as a list, and leaves it out if that is nothing.
+        let is_list = ["starts", "goesOn"].contains(&field);
+        return vec![if is_list { json!([one]) } else { one }];
     };
     match right {
         // One more than there is holds nothing back.
@@ -3207,7 +3208,7 @@ finish
     orchard.tap(&path, &json!({ "agent": agent }));
     let was = json!({ "was": agent });
     taps.tap("POST /api/projects/:id/agent", &path, &was);
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     let path = "/api/accounts/stand-in/budget";
     taps.tap("POST /api/accounts/:id/budget", path, &budget);
     let path = "/api/accounts/stand-in/at-limit";

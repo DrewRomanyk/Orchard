@@ -66,8 +66,8 @@ pub use artifact_actions::{
     SentYes, Wanted, WantedAction,
 };
 pub use artifact_links::{
-    About, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, MadeBy, NewLink, NewsWaitView,
-    TaskNews, ToContinue, Waiting, WaitsFor,
+    About, Clock, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, MadeBy, NewLink,
+    NewsWaitView, TaskNews, ToContinue, Waiting, WaitsFor,
 };
 pub use artifact_moments::{KindProposes, MomentView};
 pub use artifacts::{
@@ -115,7 +115,7 @@ pub use plugins::{
     KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun, Steered, TakenBack, Wrote,
     Yes,
 };
-pub use projects::{Agent, LeadSetting, NewProject, Settings};
+pub use projects::{Agent, Allows, LeadSetting, NewProject, Settings};
 pub use proposals::{
     Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, OpenList, ProposalView,
     Proposed, StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,

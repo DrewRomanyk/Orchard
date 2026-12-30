@@ -64,7 +64,11 @@ fn allow(shown: &Value) -> Value {
     let starts = shown["starts"].as_array().unwrap().iter();
     let starts =
         starts.map(|one| json!({ "phaseId": one["phaseId"], "approval": one["approval"] }));
-    json!({ "budget": "no_limit", "was": "not_set", "starts": starts.collect::<Vec<_>>() })
+    let goes_on = shown["goesOn"].as_array().unwrap().iter();
+    let goes_on = goes_on
+        .map(|one| json!({ "phaseId": one["phaseId"], "generation": one["generation"] }))
+        .collect::<Vec<_>>();
+    json!({ "budget": "no_limit", "was": "not_set", "starts": starts.collect::<Vec<_>>(), "goesOn": goes_on, "later": shown["later"] })
 }
 
 /// The same tap from a page that shows this pause.
@@ -410,7 +414,7 @@ fn what_a_list_lets_start_ends_with_the_budget_of_its_account() {
     let holds = || orchard.task(held)["startsItself"]["holds"].clone();
     assert_eq!(holds(), true);
     let budget = |now: &str, was: &str| {
-        let set = json!({ "budget": now, "was": was });
+        let set = json!({ "budget": now, "was": was, "later": true });
         orchard.tap("/api/accounts/stand-in/budget", &set);
     };
     budget("not_set", "no_limit");
@@ -432,7 +436,8 @@ fn allowing_an_account_starts_what_the_page_named_and_nothing_else() {
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
     let empty = orchard.get(SPENDS);
-    assert_eq!(empty, json!({ "starts": [], "goesOn": [] }));
+    let nothing = |later: bool| json!({ "starts": [], "goesOn": [], "later": later });
+    assert_eq!(empty, nothing(true));
     let approved = || {
         let (path, body) = approve_and_start(&orchard, &new_task(&orchard, &project));
         text(&orchard.tap(&path, &body)["id"]).to_owned()
@@ -469,7 +474,7 @@ fn allowing_an_account_starts_what_the_page_named_and_nothing_else() {
     }
     assert_eq!(
         orchard.get(SPENDS),
-        empty,
+        nothing(false),
         "nothing waits for this any more"
     );
     // Its answer was lost. The same tap again only shows what it did.
@@ -721,7 +726,7 @@ fn allowing_an_account_does_not_name_an_answer_that_waits_for_a_limit() {
         stuck.is_some_and(|why| why.contains("limit"))
     });
     let shown = orchard.get(SPENDS);
-    assert_eq!(shown, json!({ "starts": [], "goesOn": [] }));
+    assert_eq!(shown, json!({ "starts": [], "goesOn": [], "later": true }));
     orchard.tap(SPENDS, &allow(&shown));
     stays_with(&orchard, &project, &task, 1);
     limited("NULL");
@@ -761,7 +766,7 @@ fn what_the_owner_takes_back_from_an_account_ends_an_answer_that_waits() {
     assert!(text(&goes_on()["stuck"]).contains("limit"));
 
     let budget = |now: &str, was: &str| {
-        let set = json!({ "budget": now, "was": was });
+        let set = json!({ "budget": now, "was": was, "later": true });
         orchard.tap("/api/accounts/stand-in/budget", &set);
     };
     budget("not_set", "no_limit");
