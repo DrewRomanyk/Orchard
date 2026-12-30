@@ -865,7 +865,7 @@ test("a group divides the whole check within its reservation, including when it 
   assert.deepEqual(build, ["build"]);
   assert.equal(behind.length + alone.length, LINUX);
   assert.equal(GROUPS, 2);
-  assert.deepEqual(GROUP, { rust: 12, host: 5, pages: 9 });
+  assert.deepEqual(GROUP, { rust: 12, host: 5, pages: 10 });
   assert.equal(LINUX + MACS + SINGLES + TRIES * EACH, PLACES);
   assert(behind.length <= 20 && alone.length <= 20);
   for (const [kind, count] of Object.entries(GROUP)) assert.equal([...behind, ...alone].filter(one => readPart(one).kind === kind).length, count);

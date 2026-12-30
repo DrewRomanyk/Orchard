@@ -93,7 +93,7 @@ test("a try begins only if every check that runs can still have all that it may 
   for (const prefix of ["Group on Linux / ", "Group on Linux again / "]) {
     const build = job(prefix + "Build");
     assert.equal(wants([job("Review")]), 30);
-    assert.equal(wants([build, job(prefix + "pages:1/9")]), 30);
+    assert.equal(wants([build, job(prefix + "pages:1/10")]), 30);
     assert.equal(wants([job(prefix + "Build", "completed"), job(prefix + "rust:1/12")]), 1);
     assert.equal(freePlace([group(1), group(2)], [[build], [build]]).by, "checks");
   }
