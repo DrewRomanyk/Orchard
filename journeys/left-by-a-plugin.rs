@@ -291,7 +291,7 @@ fn what_a_plugin_wrote_down_about_its_run_is_there_after_going_back() {
     is_there();
 
     // From before the step, this data still has the run at work, so its owner has to say that they looked.
-    let (is_back, why) = went_back(&place, &["--runs-may-go-on"]);
+    let (is_back, why) = went_back(&place, &["73", "--runs-may-go-on"]);
     assert!(is_back, "{why}");
     is_there();
     let version = place.rows("SELECT CAST(user_version AS TEXT) FROM pragma_user_version");
