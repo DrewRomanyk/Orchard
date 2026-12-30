@@ -2327,6 +2327,11 @@ impl OwnerDesk for Orchard {
 
     async fn accept_brief(&self, owner: &str, task: &str, accept: AcceptBrief) -> Reply<Task> {
         let tap = tap(owner, &accept.request_id);
+        if let Some(text) = &accept.text {
+            needs_words("The brief", text)?;
+            let now = self.task_view(task).await?.brief.unwrap_or_default();
+            fits("The brief", text, most_for(&now))?;
+        }
         let starts = accept.starts_itself.as_ref();
         let asks = asks::asked(starts.and_then(|starts| starts.asks.as_ref()));
         if let Some(starts) = starts {
@@ -2337,6 +2342,7 @@ impl OwnerDesk for Orchard {
         let phases = starts.map_or_else(Vec::new, |starts| workers(&starts.phases));
         let shown = store::AcceptBrief {
             revision: accept.revision,
+            text: accept.text.as_deref(),
             newest: accept.newest,
             accepted: accept.accepted,
             plan: accept.plan,

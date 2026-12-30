@@ -516,9 +516,9 @@ test("where an agent designs, the page says which yes is the owner’s, and what
   const phases = page.getByRole("list", { name: "Phases of Design and build" });
   await expect(phases.getByRole("list", { name: "Steps of Design" }).getByRole("listitem")).toHaveText([/Reads only\s*Then you approve the design$/]);
   await expect(phases.getByRole("list", { name: "Steps of Build" }).getByRole("listitem")).toHaveText([/Then it waits for you$/]);
-  await phases.getByRole("link", { name: /^Accept the brief/ }).click();
-  const brief = shown(page, "Accept the brief");
-  await expect(brief).toContainText("Nothing is built before you approve its design.");
+  await phases.getByRole("link", { name: /^Send the brief/ }).click();
+  const brief = shown(page, "Send the brief");
+  await expect(brief).toContainText("Nothing is built before you approve the design.");
   await expect(brief.getByRole("heading", { name: "What you want" })).toBeVisible();
   await expect(brief).not.toContainText("Cases to try");
   await phases.getByRole("link", { name: "Design", exact: true }).click();

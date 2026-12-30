@@ -49,9 +49,9 @@ export function newerIn({ design, designing }: Texts): TextAt | undefined {
   return !design.publication && accepted && accepted.revision !== designing.brief.number ? "brief" : undefined;
 }
 
-/** The brief that a design was written for. The Host says only whether that is the one that is accepted now. */
+/** The brief that a design was written for. The Host says only whether that is the one that has the owner's yes now. */
 export const madeFrom = (task: Pick<Task, "designing">, revision: number): string =>
-  (task.designing?.versions.find((one) => one.revision === revision)?.forBrief ? nameOf(task, task.designing.accepted!.revision) : "an earlier brief than the one that you accepted");
+  (task.designing?.versions.find((one) => one.revision === revision)?.forBrief ? nameOf(task, task.designing.accepted!.revision) : "an earlier brief than the one that you sent");
 
 /** What a step of the phase Design said about one version. */
 export interface DesignReviewed { of: DesignVersion; phase: Phase; result: NonNullable<Phase["result"]> }

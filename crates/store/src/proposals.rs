@@ -211,6 +211,8 @@ pub enum Unfit {
     EmptyFlag,
     /// Its design cannot be approved with the list, because designing still waits for this task.
     DesignWaits(On),
+    /// Its brief would need a second tap of the owner, and nothing is in the way of the first one.
+    BeginsWithList,
     Wait(orchard_core::wait::Refused<On>),
     /// The tap does not approve its design, or the list names no phase for its start.
     CannotStart,
@@ -458,6 +460,17 @@ impl Store {
         };
         if let Err(misfit) = fits(&mut tx, lead, &project, list, workflows).await? {
             return Ok(Proposed::Misfit(misfit));
+        }
+        // Only here: a list from before this rule can still be accepted as the owner read it.
+        let reached = reached_of(&mut tx, space, list, None).await?;
+        let needless = list.tasks.iter().find(|line| {
+            let is_free = line.draft.is_none() && reached[&line.key].iter().all(|reached| *reached);
+            line.is_brief && !line.accept && is_free
+        });
+        if let Some(line) = needless {
+            let line = line.key.clone();
+            let why = Unfit::BeginsWithList;
+            return Ok(Proposed::Misfit(Misfit { line, why }));
         }
         let named: BTreeSet<_> = list.tasks.iter().map(|line| &line.workflow).collect();
         let named = workflows.iter().filter(|(name, _)| named.contains(name));

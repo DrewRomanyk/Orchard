@@ -46,7 +46,7 @@ export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", str
   stopped: "Stopped",
   unseen: "Worker not seen",
   continue: "Ready to continue",
-  accept_brief: "Brief to accept",
+  accept_brief: "Brief to send",
   // It can be the brief of a task where no agent designs.
   approve_design: "Ready to approve",
   start: "Ready to start",

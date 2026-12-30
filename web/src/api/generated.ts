@@ -29,11 +29,13 @@ export type About = {
 /** What the owner had before them when they wrote to a Lead. */
 export type AboutKind = "task" | "question" | "result" | "artifact";
 
-/** The owner's yes to a brief. It lets agents design, and approves nothing. */
+/** The owner lets agents design from a brief. It approves nothing. */
 export type AcceptBrief = {
   requestId: string,
   /** `Designing.brief.number` on screen. */
   revision: number,
+  /** What the owner wrote in its place. It is saved with this tap, and the agents get it. */
+  text?: string,
   /** The newest revision on screen. */
   newest: number,
   /** `Designing.accepted.number` on screen, or 0. */

@@ -493,7 +493,7 @@ test("in a list of the Lead each task has its own switches, and nothing that is 
   await expect(draft.getByRole("checkbox")).toHaveCount(0);
   // The Lead named the phases that start here, and another one that the owner switches on is not among them.
   await expect(format).toContainText(/Only Build and Review start by themselves, with.*Codex/);
-  await kept.getByText("Details", { exact: true }).click();
+  await kept.getByText(/^[^:]+: Build \(/).click();
   await expect(kept).toContainText("Switch it on may change files");
   await box(kept, "Rollout").click();
   await expect(kept).not.toContainText("Switch it on");

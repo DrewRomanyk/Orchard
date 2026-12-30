@@ -37,7 +37,7 @@ export function yesFor(task: Task, phase: Pick<Phase, "designs">): Approved | un
 
 export function designChanged(was: Approved | undefined, now: Approved | undefined): string {
   const { design, accepted } = now ?? was ?? {};
-  const [what, done] = [design === undefined ? "the brief" : "the design", accepted ? "accepted" : "approved"];
+  const [what, done] = [design === undefined ? "the brief" : "the design", accepted ? "sent" : "approved"];
   const name = (one: Approved) => one.design ?? `r${one.revision}`;
   if (!was || !now) return accepted ? `your yes to ${what}` : `the approval of ${what}`;
   return was.revision === now.revision ? `${what}, ${done} again at ${name(now)}` : `${what}, ${done} at ${name(was)} and now at ${name(now)}`;
@@ -104,7 +104,7 @@ export function whyFinal(request: HelpRequest, phase: Phase, task: Task): string
   const older = phase.yes !== request.publication;
   // The work rests on the approved design by now, and no agent designs any more.
   if (phase.designs && task.design.publication) return "You approved a design since, so this can no longer be corrected here.";
-  const newer = phase.designs ? "you accepted another brief since" : `the ${task.designing ? "design" : "brief"} has a newer approval`;
+  const newer = phase.designs ? "you sent another brief since" : `the ${task.designing ? "design" : "brief"} has a newer approval`;
   if (phase.status !== "done") return older ? `${newer[0]!.toUpperCase()}${newer.slice(1)}, so this can no longer be corrected here. Leave the worker a note instead.` : undefined;
   return older ? `${phase.name} is accepted and ${newer}, so this can no longer be corrected here. To change it, reopen ${phase.name} and say what should change.`
     : `${phase.name} is accepted, so this answer is final for now. To correct it, reopen ${phase.name} first.`;

@@ -9,6 +9,8 @@ const line = (page: Page, name: string) => page.getByRole("region", { name, exac
 const decide = (page: Page) => page.getByRole("region", { name: "Your decision" });
 /** What is one tap away, in a task or beside the tap. */
 const details = async (of: Locator) => { await of.getByText("Details", { exact: true }).click(); };
+/** The line with all phases and steps, which opens. */
+const way = (of: Locator) => of.locator("summary").filter({ hasText: /^[^:]+: / });
 const accept = (page: Page) => decide(page).getByRole("button", { name: "Accept and start when ready" });
 /** Its name where the owner wants to be asked before each start. */
 const acceptAll = (page: Page) => decide(page).getByRole("button", { name: "Accept all 3", exact: true });
@@ -55,7 +57,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(button).not.toContainText("Starts with");
     for (const one of [format, kept, button]) for (const words of ["Pack", "may change files", "Ships behind", "Why:"]) await expect(one).not.toContainText(words);
     await expect(button).not.toContainText("where the button goes on a phone");
-    await expect(button).toContainText("Nothing of it starts. Its brief stays a draft, and you approve that later.");
+    await expect(button).toContainText("Nothing of it starts. Its brief stays a draft, and you approve it later.");
     await button.getByText("All about it", { exact: true }).click();
     await expect(button).toContainText("The draft of its brief");
     await expect(button).toContainText("where the button goes on a phone");
@@ -75,7 +77,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     for (const one of [format, kept, button]) await details(one);
     await expect(format).toContainText("Build and reviewWaits forNo other task");
     await expect(format).toContainText("Packengineering");
-    await expect(format).toContainText("Build may change filesReview reads only, changes no files");
+    await way(format).click();
+    await expect(format.getByRole("list", { name: "Phases" })).toHaveText(/^BuildBuild may change files, with .*Codex.*Review reads only, changes no files, with .*Codex.*$/);
     await expect(format).not.toContainText("not Orchard’s own");
     await expect(kept.getByRole("link", { name: "Nothing is lost when a worker stops" })).toHaveAttribute("href", "#/initiatives/i-handoff");
     await expect(button).toContainText("Why: “It calls the code that writes the file.”");
@@ -551,16 +554,24 @@ test("a long design is shown as a whole before it can be approved, and names sta
 test("the yes to several briefs names each task and lets an agent only design", async ({ page, orchard }) => {
   const { mock } = orchard;
   usual(orchard);
-  const [format, kept, button] = mock.proposes().tasks;
-  const phases = [{ ...format!.workflow.phases[0]!, name: "Draft the design", readOnly: true, designs: true as const }, ...format!.workflow.phases];
-  const briefs = [format!, kept!, button!].map((one) => ({ ...one, isBrief: true, workflow: { ...one.workflow, phases }, ...(one.approves && { starts: { phases: ["Draft the design"] } }) }));
+  const [first, kept, button] = mock.proposes().tasks;
+  const phases = [{ ...first!.workflow.phases[0]!, name: "Draft the design", readOnly: true, designs: true as const }, ...first!.workflow.phases];
+  const briefs = [first!, kept!, button!].map((one) => ({ ...one, isBrief: true, workflow: { ...one.workflow, phases }, ...(one.approves && { starts: { phases: ["Draft the design"] } }) }));
   mock.proposes({ tasks: briefs });
   await orchard.open(AT);
-  await expect(decide(page)).toContainText("You accept the briefs of “Write a month as CSV” and “Name the kept edits in the export”. Agents then only design. You approve each design before anything is built.");
+  await expect(decide(page)).toContainText("Agents only design “Write a month as CSV” and “Name the kept edits in the export”. You approve each design before anything is built.");
   await expect(decide(page)).not.toContainText("You approve the brief");
   await expect(decide(page).getByRole("group", { name: "Starts with Codex" })).toContainText("2 of 3 start by themselves with Codex, which chooses the model, on your ChatGPT plan");
-  await expect(line(page, "Export button")).toContainText("Nothing of it starts. Its brief stays a draft, and you accept that later.");
+  await expect(line(page, "Export button")).toContainText("Nothing of it starts. Its brief stays a draft, and you send it later.");
   await expect(line(page, "Write a month as CSV")).not.toContainText("Only Draft the design");
+  // Every step and its model stand there before the yes, and what each may do is one tap away.
+  const format = line(page, "Write a month as CSV");
+  await expect(way(format)).toHaveText(/^Build and review: Build \(Draft the design, Build, Review\) · .*Codex chooses the model/);
+  await way(format).click();
+  await expect(format.getByRole("list", { name: "Phases" }).getByRole("listitem").filter({ hasText: /^(Draft|Build may|Review)/ })).toHaveText([/^Draft the design reads only, changes no files, with .*Codex/, /^Build may change files, with .*Codex/, /^Review reads only, changes no files, with .*Codex/]);
+  await expect(format).toContainText("You approve the design before anything is built. The agent and the model stand there again, and you can change them.");
+  await takes(format, "Claude");
+  await expect(way(format), "another agent is another choice").toHaveText(/Claude chooses the model/);
   await details(decide(page));
   await expect(decide(page).getByRole("listitem").filter({ hasText: "right after" })).toHaveText(["Write a month as CSV", "Name the kept edits in the export"].map((name) => `“${name}”: Draft the design starts right after your tap. Building starts only after you approve the design.`));
   await expect(decide(page)).toContainText("Nothing. They read the repository and write only a design.");

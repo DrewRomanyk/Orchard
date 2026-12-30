@@ -48,7 +48,7 @@ It is off for every task until the owner switches it on in the approval of the d
 ] }
 ```
 
-It starts once the owner accepted the brief, and the next phase once they approved the design. [Decision 022](../../docs/decisions/022-design-phase.md) has the rules. Each of its steps only reads. None is optional or has `accept`, because only the owner's yes to a design ends the phase. Its first step writes the design, so a review can come after it, and that one reviews the design. For later phases it counts as no review of a change. A phase that is not optional has to follow, with a step that is not optional either, because a design alone is no finished work.
+It starts once the brief has the owner's yes, and the next phase once they approved the design. [Decision 022](../../docs/decisions/022-design-phase.md) has the rules. Each of its steps only reads. None is optional or has `accept`, because only the owner's yes to a design ends the phase. Its first step writes the design, so a review can come after it, and that one reviews the design. For later phases it counts as no review of a change. A phase that is not optional has to follow, with a step that is not optional either, because a design alone is no finished work.
 
 What the names of a step's fields do not say:
 

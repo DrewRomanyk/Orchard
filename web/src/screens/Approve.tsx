@@ -141,7 +141,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   return (
     <section aria-label={`Approve ${name}`} id="approve" tabIndex={-1} className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-3">
       {task.optional && <Switches word={word} of={task.optional} steps={steps} switched={switched} approved={publication !== undefined} disabled={change.busy || before !== undefined} set={setSwitched} />}
-      {newerIn(task) === "brief" && <p className="note">This builds {name}, which was made from {madeFrom(task, revision)}. Brief {nameOf(task, designing!.brief.number)} is not part of it, and you can no longer accept it after this.</p>}
+      {newerIn(task) === "brief" && <p className="note">This builds {name}, which was made from {madeFrom(task, revision)}. Brief {nameOf(task, designing!.brief.number)} is not part of it, and you can no longer send it after this.</p>}
       {older && newerIn(task) !== "brief" && <p className="note">This builds {name}, which was made from {madeFrom(task, revision)}. Brief {nameOf(task, designing!.brief.number)} is not part of it.</p>}
       {closes.length > 0 && (
         <>

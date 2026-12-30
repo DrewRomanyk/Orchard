@@ -55,7 +55,7 @@
               },
               "text": { "type": "string", "pattern": "\\S", "maxLength": 20000, "description": "What is wanted and why, along `briefTemplate`. Leave out how to build it, unless the owner said that." },
               "accept": {
-                "description": "True: the owner's tap lets an agent design from this text. False: it is a draft. Nothing is built from it either way.",
+                "description": "True: the owner's yes to the list lets an agent design from this text. False only for a `draft`, or if the task still waits for another one: it then stays a draft that starts nothing. Nothing is built from it either way.",
                 "type": "boolean"
               }
             }

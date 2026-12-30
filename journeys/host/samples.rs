@@ -2035,7 +2035,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "AcceptBrief",
-            json!({"requestId": "1", "revision": 1, "newest": 2, "accepted": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
+            json!({"requestId": "1", "revision": 1, "text": "# d", "newest": 2, "accepted": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "undoes": ["p"],
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
             "asks": asks(), "startsFrom": "main", "tries": 0}}),

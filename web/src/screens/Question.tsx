@@ -38,7 +38,7 @@ export const decides = (r: HelpRequest, phase: Phase, task: Task, correcting: bo
 export const decidesAny = (request: HelpRequest, phase: Phase, task: Task, correcting: readonly string[]): boolean =>
   askedWith(request, task).some((one) => decides(one, phase, task, correcting.includes(one.id)));
 
-const anEarlier = ({ designs }: Phase) => (designs ? ", and you accepted another one since" : ", an earlier approval");
+const anEarlier = ({ designs }: Phase) => (designs ? ", and you sent another one since" : ", an earlier approval");
 
 /** Leads to exactly the text that something is about. */
 const TextLink = ({ view, revision }: { view: TaskView; revision: number }) => (
@@ -174,7 +174,7 @@ export function Question({ request: r, nth, phase, view, focus = false, begun, c
       )}
 
       {r.state === "open" && dropped && <p className="note">Nobody had answered this before the task was dropped.</p>}
-      {open && !current && <p className="note">{textWith(view.task, r.revision).word === "design" ? "The design was approved" : phase.designs ? "The brief was accepted" : "The brief was approved"} again after this was asked, so it cannot be answered any more.</p>}
+      {open && !current && <p className="note">{textWith(view.task, r.revision).word === "design" ? "The design was approved" : phase.designs ? "The brief was sent" : "The brief was approved"} again after this was asked, so it cannot be answered any more.</p>}
       {open && r.with === "lead" && <WithLead request={r} nth={nth} done={done} />}
       {r.state === "closed" && <p className="note"><b>Closed without an answer.</b> <Inert text={r.closedBecause ?? ""} /></p>}
       {r.answer && <Answered request={r} name={nameOf(view.task, r.revision)} />}

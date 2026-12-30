@@ -3459,11 +3459,13 @@ received! {
         accepted: Option<i64>,
     }
 
-    /// The owner's yes to a brief. It lets agents design, and approves nothing.
+    /// The owner lets agents design from a brief. It approves nothing.
     struct AcceptBrief {
         request_id: RequestId,
         /// `Designing.brief.number` on screen.
         revision: i64,
+        /// What the owner wrote in its place. It is saved with this tap, and the agents get it.
+        text: Option<String>,
         /// The newest revision on screen.
         newest: i64,
         /// `Designing.accepted.number` on screen, or 0.

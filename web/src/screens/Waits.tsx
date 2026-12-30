@@ -86,7 +86,7 @@ export function TaskWaits({ task, phase, accounts }: { task: Task; phase: Phase;
     <>
       <section aria-labelledby="waits" className="grid grid-cols-[minmax(0,1fr)] gap-2">
         <h2 id="waits" tabIndex={-1} className="text-title font-semibold">{others ? itself ? "Starts by itself after this" : "Waits for this" : GROUPS.waiting}</h2>
-        {others ? <WaitList task={task} /> : <p>{phase.blockedBy ? <Inert text={phase.blockedBy} /> : task.design.publication ? "Something before it is not finished." : phase.designs ? "It starts once you accepted the brief." : `It starts once you approved the ${task.designing ? "design" : "brief"}.`}</p>}
+        {others ? <WaitList task={task} /> : <p>{phase.blockedBy ? <Inert text={phase.blockedBy} /> : task.design.publication ? "Something before it is not finished." : phase.designs ? "It starts once you sent the brief." : `It starts once you approved the ${task.designing ? "design" : "brief"}.`}</p>}
         {task.startsItself && !task.startsItself.holds && <p className="text-muted-foreground"><Inert text={task.startsItself.says} /></p>}
       </section>
       {itself && <StartsItself task={task} accounts={accounts} />}

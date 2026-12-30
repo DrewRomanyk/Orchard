@@ -1,7 +1,7 @@
 import { useContext, useEffect, useId, useMemo, useState } from "react";
 import { LONGEST_DESIGN } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
-import type { NewRevision, Phase, Task } from "../api/types.ts";
+import type { AcceptBrief as Sending, NewRevision, Phase, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { Decide } from "../frame/Bar.tsx";
@@ -15,7 +15,7 @@ import { same, useNothingShown, useShown } from "../ui/shown.ts";
 import { designPanel } from "../ui/tabs.ts";
 import { useChange, useHost, useRead, useSent, useTapped, VoiceContext } from "../ui/use.ts";
 import { accountName, count, isRunning, list, ONLY_YOU, tooLong } from "../ui/words.ts";
-import { AcceptBrief } from "./AcceptBrief.tsx";
+import { AcceptBrief, sendsBrief } from "./AcceptBrief.tsx";
 import { Approve, useSwitched } from "./Approve.tsx";
 import { Others } from "./Asked.tsx";
 import { WithChips } from "./Chip.tsx";
@@ -56,7 +56,7 @@ function NoDesign({ view, bar }: Shows) {
   const { task } = view;
   const [draft, setDraft] = useTextDraft(task, "design");
   const write = useWriting(task, "design");
-  if (draft && bar) return <Editor task={task} at="design" draft={draft} setDraft={setDraft} saved={() => view.design({ at: "design" })} />;
+  if (draft && bar) return <Editor view={view} at="design" draft={draft} setDraft={setDraft} saved={() => view.design({ at: "design" })} />;
   return (
     <div className="grid justify-items-start gap-3 font-sans text-base">
       <Place id="design" />
@@ -73,7 +73,7 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
   const latest = newest!;
   // Only one that the owner approves says what an approval changes.
   const edit = part === "design" ? design.edit : undefined;
-  const done = part === "brief" ? "accepted" : "approved";
+  const done = part === "brief" ? "sent" : "approved";
   const of = part === "design" && designing ? "Version" : "Revision";
   const named = (n: number) => nameOf(task, n);
   const dropped = task.stage === "dropped";
@@ -118,7 +118,7 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
   useEffect(() => { if (isOver) setSwitched(undefined); }, [isOver]);
 
   if (draft && revision === undefined && bar) {
-    return <Editor task={task} at={part} draft={draft} setDraft={setDraft} saved={read} />;
+    return <Editor view={view} at={part} draft={draft} setDraft={setDraft} saved={read} />;
   }
 
   const canSwitch = isLatest && !draft && optional !== undefined && canChooseAgain(task);
@@ -139,8 +139,8 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
       {(revisions.length > 1 || approved || !isLatest || version) && (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-sm text-muted-foreground">
           <p>
-            {approved ? <b className="font-semibold text-done">{part === "brief" ? "Accepted" : "Approved"} {named(shown)}</b>
-              : <b className="font-semibold">{named(shown)}, {isLatest ? over ? "never accepted" : `not ${done} yet` : yes && shown < yes.revision ? "an older revision" : "not the newest"}</b>}
+            {approved ? <b className="font-semibold text-done">{part === "brief" ? "Sent" : "Approved"} {named(shown)}</b>
+              : <b className="font-semibold">{named(shown)}, {isLatest ? over ? "never sent" : `not ${done} yet` : yes && shown < yes.revision ? "an older revision" : "not the newest"}</b>}
             {approved ? <> by you, <When at={yes.at} /></> : version?.wrote ? (
               <>, written by <Inert text={accountName(view.accounts, version.by)} />, <When at={version.at} /></>
             ) : written && (
@@ -162,7 +162,7 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
       )}
       <Place id={part} />
       {version && <ReviewLine task={task} revision={shown} />}
-      {version && !version.forBrief && !approved && <p className="note">It was written for an earlier brief than the one that you accepted.</p>}
+      {version && !version.forBrief && !approved && <p className="note">It was written for an earlier brief than the one that you sent.</p>}
       {!isLatest && (
         <p className="note" role="status">
           {named(latest.number)} is the newest {part === "design" && designing ? "version" : "revision"}{latest.number > opened ? " and was saved after you opened this" : ""}.{" "}
@@ -264,9 +264,10 @@ const LINE = "grid grid-cols-[minmax(0,1fr)] px-3 py-0.75 no-underline sm:grid-c
 
 type Saving = Omit<NewRevision, "requestId">;
 
-function Editor({ task, at, draft, setDraft, saved }: {
-  task: Task; at: TextAt; draft: TextDraft; setDraft: (draft: TextDraft | undefined) => void; saved: (revision: number) => void;
+function Editor({ view, at, draft, setDraft, saved }: {
+  view: TaskView; at: TextAt; draft: TextDraft; setDraft: (draft: TextDraft | undefined) => void; saved: (revision: number) => void;
 }) {
+  const { task } = view;
   const host = useHost();
   const key = textKey(task, at);
   const change = useChange(at, true);
@@ -305,7 +306,20 @@ function Editor({ task, at, draft, setDraft, saved }: {
     keepsSwitched(draft.after, latest.number);
     setDraft({ ...draft, after: latest.number });
   });
-  const behind = latest.number > draft.after && !again && !arrived;
+  // The same for a tap that also sent it. It can show here before its answer comes, or without one.
+  const sending = sendsBrief(task);
+  const lost = useSent<Sending>(sending), sentNow = useTapped<Sending>(sending);
+  const isThat = (one: Omit<Sending, "requestId"> | undefined) => one?.text !== undefined && latest.number === one.newest + 1 && latest.text === one.text;
+  const begun = at === "brief" && isThat(lost);
+  useEffect(() => {
+    if (!begun) return;
+    host.forget(sending);
+    troubles.drop(sending);
+    if (draft.text !== latest.text) return setDraft({ ...draft, after: latest.number });
+    setDraft(undefined);
+    view.open();
+  });
+  const behind = latest.number > draft.after && !again && !arrived && !(at === "brief" && isThat(sentNow));
   const before = useRead(behind && draft.after > 0 ? paths.read.revision(task.id, draft.after) : undefined);
   const start = !behind ? latest.text : draft.after === 0 ? designing?.template : before.value?.text;
   // It stays the owner's text, but Orchard would keep it as a design for the other brief.
@@ -320,7 +334,7 @@ function Editor({ task, at, draft, setDraft, saved }: {
   const save = (body: Saving) => {
     // The Host answers a repeat with the task as it is by then, which can have a newer revision, or a yes to this one.
     const [from, number] = [startOf(body), body.after + 1];
-    const [done, is] = [at === "brief" ? "accepted" : "approved", `Saved as a new ${isDesign ? "version" : "revision"}`];
+    const [done, is] = [at === "brief" ? "sent" : "approved", `Saved as a new ${isDesign ? "version" : "revision"}`];
     return void change.send<Task, NewRevision>(path, body, {
       say: (now) => (textAt(now, at).yes?.revision === number ? `${is}, and ${done} since.` : `${is}. It is not ${done} yet.`),
       shows: paths.read.task(task.id), sent: key, focus: at,
@@ -334,6 +348,14 @@ function Editor({ task, at, draft, setDraft, saved }: {
     });
   };
   const words = isDesign ? "Save as a new version" : "Save as a new revision";
+  const why = same ? draft.after === 0 ? "Nothing is written yet." : "Nothing changed yet." : behind ? "First look at the newer revision above." : another ? "First look at the brief that you sent since." : long;
+  const leave = (
+    <Button variant="outline" onClick={() => (untouched || leaving ? setDraft(undefined) : setLeaving(true))}>
+      {leaving && !untouched ? "Yes, throw my edit away" : untouched ? "Stop editing" : "Discard my edit"}
+    </Button>
+  );
+  const button = again ? <Act key="save" look="go" change={change} shown={nothing} onAct={() => save(again)}>{words}</Act>
+    : <Act key="save" look="go" change={change} shown={shown} off={why} onAct={(was) => save({ text: draft.text, after: was.all, ...(isDesign && { isDesign: true, ...(draft.accepted !== undefined && { accepted: draft.accepted }) }) })}>{words}</Act>;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4 font-sans text-base">
       <h3 className="text-title font-semibold">{draft.after === 0 ? "Your own design" : <>Editing {named(draft.after)}</>}</h3>
@@ -347,23 +369,20 @@ function Editor({ task, at, draft, setDraft, saved }: {
       )}
       {another && !again && (
         <div className="note" role="status">
-          <p>You accepted brief {named(accepted.revision)} after you began this design. Once you save it, it counts as a design for that one. <PanelLink panel={designPanel(task, "brief", accepted.revision)} className="link">Read brief {named(accepted.revision)}</PanelLink></p>
+          <p>You sent brief {named(accepted.revision)} after you began this design. Once you save it, it counts as a design for that one. <PanelLink panel={designPanel(task, "brief", accepted.revision)} className="link">Read brief {named(accepted.revision)}</PanelLink></p>
           <button type="button" className="link" onClick={() => setDraft({ ...draft, accepted: accepted.number })}>My text fits brief {named(accepted.revision)}</button>
         </div>
       )}
       <Field label={word === "design" ? "Design" : "Brief"} hint={`Plain text with # headings and - lists. Links and pictures stay as text.${at === "brief" && designing ? "" : ` ${ONLY_YOU}`}`}>
         {(ids) => <textarea {...ids} className="design-text" rows={26} value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />}
       </Field>
-      <Decide next={<YesFollows task={task} to={at} />}>
-        <Button variant="outline" onClick={() => (untouched || leaving ? setDraft(undefined) : setLeaving(true))}>
-          {leaving && !untouched ? "Yes, throw my edit away" : untouched ? "Stop editing" : "Discard my edit"}
-        </Button>
-        {again ? <Act key="save" look="go" change={change} shown={nothing} onAct={() => save(again)}>{words}</Act>
-          : <Act key="save" look="go" change={change} shown={shown} off={same ? draft.after === 0 ? "Nothing is written yet." : "Nothing changed yet." : behind ? "First look at the newer revision above." : another ? "First look at the brief that you accepted since." : long}
-            onAct={(was) => save({ text: draft.text, after: was.all, ...(isDesign && { isDesign: true, ...(draft.accepted !== undefined && { accepted: draft.accepted }) }) })}>{words}</Act>}
-      </Decide>
-      <p className="text-sm text-muted-foreground">Saving does not {at === "brief" ? "accept" : "approve"} it. {at === "brief" ? yes ? "The design goes on with the brief that you accepted." : "No agent designs before you accept it."
-        : yes ? "Work continues on the approved revision." : word === "design" ? "Nothing is built before you approve it." : "No work can start before you approve a revision."}</p>
+      {at === "brief" && yes ? <AcceptBrief view={view} off={why || false} edit={{ key, text: draft.text, leave, only: button }} /> : (
+        <>
+          <Decide next={<YesFollows task={task} to={at} />}>{leave}{button}</Decide>
+          <p className="text-sm text-muted-foreground">{at === "brief" ? "Saving starts nothing. No agent designs before you send it." : <>Saving does not approve it. {yes ? "Work continues on the approved revision."
+            : word === "design" ? "Nothing is built before you approve it." : "No work can start before you approve a revision."}</>}</p>
+        </>
+      )}
     </div>
   );
 }

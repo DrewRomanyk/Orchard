@@ -266,7 +266,7 @@ fn asked(item: &InboxItem, by_lead: bool) -> Option<(&'static str, Option<Words>
             None,
         ),
         InboxKind::AcceptBrief => (
-            "Read and accept the brief, so that an agent can design it.",
+            "Read the brief and send it, so that an agent can design it.",
             None,
         ),
         InboxKind::ApproveDesign if item.is_design == Some(true) => (

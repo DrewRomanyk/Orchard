@@ -14,6 +14,7 @@ import { useWritten } from "../talk/Composer.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Act, Facts, Missing, More, Quote, Summary, Title, WaitPage, When } from "../ui/parts.tsx";
 import { closest, compare, condense } from "../ui/lines.ts";
+import type { StepAhead } from "../ui/phases.ts";
 import { chosenOf, isOn, type Switched } from "../ui/optional.ts";
 import { href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
@@ -36,6 +37,7 @@ import { CommandLine } from "./ProjectSettings.tsx";
 import { ownPriority } from "./quick.ts";
 import { askingAbout, type Chosen, chosenIn, leftOut } from "./suggested.ts";
 import { HowOften, MOST as MOST_TRIES } from "./Tries.tsx";
+import { WholeWay, type Doer } from "./WholeWay.tsx";
 import { eachShown, needOf } from "./WorkView.tsx";
 
 /** Where one of the Lead's lists stands. Each message of the owner has its own. */
@@ -155,6 +157,11 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
   const change = useChange();
   const shows = (line: ProposalLine) => folds[at(line.key)] ?? (open && line.approves && !without.has(line.key));
   const fold = (line: ProposalLine, yes: boolean) => setFolds((was) => ({ ...was, [at(line.key)]: yes }));
+  const whoDoes = (line: ProposalLine, starter: Starter, takes: Takes | undefined): Doer | undefined => {
+    const account = accounts?.find(({ id }) => id === (open ? later ? undefined : starter?.accountId : line.starts?.accountId));
+    // Of a decided list only the account is kept. Each task says which model its agents have.
+    return account && { account, asks: open ? takes?.asks : undefined, ...(!open && { any: true }) };
+  };
   const toggle = (line: ProposalLine) => {
     const next = left.includes(line.key) ? left.filter((one) => one !== line.key) : [...left, line.key];
     setMine({ ...mine, left: next });
@@ -178,7 +185,7 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
       <ol className="grid list-none grid-cols-[minmax(0,1fr)] gap-4">
         {lines.map((line, i) => (
           <Task key={line.key} line={line} list={list} project={project} initiative={initiatives?.find((one) => one.id === line.initiativeId)} shows={shows(line)} fold={(yes) => fold(line, yes)}
-            left={without.get(line.key)} toggle={() => toggle(line)} off={change.busy} draft={<FromDrafts line={line} list={list} reworded={reworded} />}
+            agent={whoDoes(line, starters[i], takes[i])} left={without.get(line.key)} toggle={() => toggle(line)} off={change.busy} draft={<FromDrafts line={line} list={list} reworded={reworded} />}
             starts={<>
               {open && line.approves && line.optional && <Switches word="brief" of={line.optional} steps={list.tasks[i]!.workflow.phases} switched={switchedAt(line.key)} approved={false} disabled={change.busy} set={(next) => setMine({ ...mine, switched: { ...switched, [line.key]: next } })} />}
               {list.state === "accepted" && line.starts?.accountId !== undefined && <p>You let <Inert text={both(line.starts.phases)} /> start by {line.starts.phases.length === 1 ? "itself" : "themselves"} with <Inert text={accountName(accounts, line.starts.accountId)} />.</p>}
@@ -191,6 +198,11 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
       {open && <Decide list={list} draft={draft} chosen={({ key }) => optionalOf(list.tasks.find((line) => line.key === key)!, switchedAt(key))} project={project} accounts={accounts} usual={usual} known={known} kept={kept} all={all} wants={wants} begins={begins} later={later} setLater={(yes) => setLate(yes ? list.number : undefined)} unread={kept.find(cut)} change={change} />}
     </>
   );
+}
+
+/** Its steps with what the yes says of each. One to a brief leaves what is optional to the design. */
+function stepsOf({ approves, isBrief = false, optional, workflow }: ProposalLine, { state }: Proposal): StepAhead[] {
+  return workflow.phases.map((phase) => ({ ...phase, off: !phase.optional ? undefined : !approves || isBrief ? "optional" : state === "accepted" && !isOn(optional ?? [], phase) ? "left out" : undefined }));
 }
 
 /** Whom the Lead suggests for a line. It names only the account, so that one is asked for what the project asks it for. */
@@ -240,8 +252,10 @@ function Picture({ list, project, without, look }: { list: Proposal; project: Pr
   );
 }
 
-function Task({ line, list, project, initiative, shows, fold, left, toggle, off, draft, starts, children }: {
+function Task({ line, list, project, initiative, shows, fold, agent, left, toggle, off, draft, starts, children }: {
   line: ProposalLine; list: Proposal; project: Project; initiative: InitiativeSummary | undefined; shows: boolean; fold: (yes: boolean) => void;
+  /** Absent where nobody is chosen, or the owner is asked first. */
+  agent: Doer | undefined;
   /** Why the owner's tap leaves it out, or undefined if it does not. */
   left: { because?: string } | undefined;
   toggle: () => void; off: boolean; draft: ReactNode; starts: ReactNode; children: ReactNode;
@@ -267,6 +281,7 @@ function Task({ line, list, project, initiative, shows, fold, left, toggle, off,
         {gone ? <p id={whyOf(list, line)} tabIndex={-1}>{because === undefined ? "Left out. No task is made of it." : <>Left out too, because it waits for “<Inert text={because} />”.</>}</p> : (
           <>
             {workflow.packFrom !== "orchard" && <p>Its workflow <Inert text={workflow.name} /> comes from the pack <Inert text={workflow.pack} />, which is not Orchard’s own.</p>}
+            <WholeWay workflow={workflow.name} steps={stepsOf(line, list)} agent={agent} />
             {open.length > 0 && <Waits of={open} />}
             {undecided && after.length > 0 && <p><Titles of={after} /> {after.length === 1 ? "waits" : "wait"} for this one.</p>}
             {draft}
@@ -292,11 +307,6 @@ function Task({ line, list, project, initiative, shows, fold, left, toggle, off,
               <More title="Details">{() => (
                 <Facts rows={[
                   ["Pack", <Inert text={workflow.pack} />],
-                  ["Phases", (
-                    <ul className="grid list-none gap-0.5">
-                      {workflow.phases.map((phase) => <li key={phase.name}><Inert text={phase.name} />{phase.readOnly ? " reads only, changes no files" : " may change files"}{phase.optional && (!line.approves || gone ? ". Off until you switch it on" : list.state === "accepted" && !isOn(line.optional ?? [], phase) && ". Left out")}</li>)}
-                    </ul>
-                  )],
                   ...(initiativeId === undefined ? [] : [["Goes into", <a className="text-primary" href={href(["initiatives", initiativeId])}>{initiative ? <Inert text={initiative.name} /> : "An initiative"}</a>] as [string, ReactNode]]),
                   ...(flag === undefined ? [] : [["Ships behind", <>the flag <code><Inert text={flag} /></code></>] as [string, ReactNode]]),
                   ...(cameFrom ? [["From the thread", <FromThread from={cameFrom} />] as [string, ReactNode]] : []),
@@ -399,7 +409,7 @@ function Starting({ line, accounts, usual, starter, sure, later, why, disabled, 
   const { starts } = line;
   const box = useRef<HTMLDivElement>(null);
   useHandsOver(box, "title");
-  if (!starts) return <p className="text-muted-foreground">Nothing of it starts. Its brief stays a draft, and you {line.isBrief ? "accept" : "approve"} that later.</p>;
+  if (!starts) return <p className="text-muted-foreground">Nothing of it starts. Its brief stays a draft, and you {line.isBrief ? "send" : "approve"} it later.</p>;
   if (later) return <p className="text-muted-foreground">It asks you before each start.</p>;
   const account = accounts?.find((a) => a.id === starter?.accountId);
   const lead = suggested(line, usual);
@@ -545,7 +555,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
         );
       })}
       {begins.length > 0 && <HowOften tries={tries} set={setTries} runs={begins.reduce((all, { phases }) => all + phases.length + tries, 0)} change={[...new Set(changers)]} each={begins.length > 1} />}
-      {briefs.length > 0 && <p>You accept the {briefs.length === 1 ? "brief" : "briefs"} of <Titles of={briefs} />. Agents then only design. You approve each design before anything is built.</p>}
+      {briefs.length > 0 && <p>Agents only design <Titles of={briefs} />. You approve each design before anything is built.</p>}
       <p>
         {approved.length > 0 && <>You approve the {approved.length === 1 ? "brief" : "briefs"} of <Titles of={approved} />.</>}
         {drafts.length > 0 && <> <Titles of={drafts} /> {drafts.length === 1 ? "stays a draft" : "stay drafts"} for later.</>}

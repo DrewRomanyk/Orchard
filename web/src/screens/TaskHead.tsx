@@ -67,7 +67,7 @@ export function Head({ task, accounts, beside = false }: { task: Task; accounts:
 
 /** What comes by itself after each step that is no phase. */
 const THEN: Record<Exclude<At, object>, string> = {
-  brief: "you accept a brief", design: "you approve a design", ok: "you decide", "pull-request": "it goes out as a pull request", reviewers: "it is checked and reviewed there", merged: "it is merged",
+  brief: "you send a brief", design: "you approve a design", ok: "you decide", "pull-request": "it goes out as a pull request", reviewers: "it is checked and reviewed there", merged: "it is merged",
 };
 
 const thenOf = (at: Exclude<At, object>, task: Task) => (at === "design" && !task.designing ? "you approve a brief" : THEN[at]);

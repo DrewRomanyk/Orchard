@@ -1,7 +1,7 @@
 // Guards tap: what the owner reads before their yes to a design is about that design, and every way to what its agent needs leads there
 import type { Page } from "@playwright/test";
 import type { DesignVersion, HelpRequest, Phase, Run, Task } from "../../src/api/types.ts";
-import { audit, dock, expect, part, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, part, tapRow, test, type Orchard } from "./orchard.ts";
 
 const AT = "2026-12-28T09:00:00Z";
 const run: Run = { generation: 1, accountId: "acc-codex", startedAt: AT, ownLogins: false, publication: 1, revision: 1, endedAt: AT, ending: "finished" };
@@ -113,7 +113,7 @@ test("a design from before the brief that was accepted since can still be decide
   await part(page, "Design").locator("summary").first().click();
   await part(page, "Design").getByRole("button", { name: "Decide about v1" }).click();
   await expect(approve(page, "v1")).toBeVisible();
-  await expect(approve(page, "v1"), "beside the yes, because the text can be long").toContainText("This builds v1, which was made from an earlier brief than the one that you accepted. Brief r3 is not part of it.");
+  await expect(approve(page, "v1"), "beside the yes, because the text can be long").toContainText("This builds v1, which was made from an earlier brief than the one that you sent. Brief r3 is not part of it.");
 });
 
 test("an edit of a brief is still there to copy after its design was approved in another window", async ({ page, orchard }) => {
@@ -131,4 +131,54 @@ test("an edit of a brief is still there to copy after its design was approved in
   await part(page, "Brief").getByRole("button", { name: "Throw my edit away" }).click();
   await expect(mine).toHaveCount(0);
   await expect(part(page, "Brief")).toContainText("Someone new gets there alone.");
+});
+
+test("the agent and the model of the design stand there again at the yes to it, and nothing of Build starts before", async ({ page, orchard }) => {
+  const asks = { model: "gpt-large", effort: "high" };
+  const task = designed(orchard, [BRIEF, V1], [2], { draft: { run: { ...run, asks } } });
+  await orchard.open("tasks/t-guide");
+  await expect(approve(page, "v1").getByRole("button", { name: /^Agent and model: .*(large · high)/i })).toBeVisible();
+  expect(task.startsItself).toBeUndefined();
+  expect(orchard.sent()).toEqual([]);
+  await dock(page).getByRole("button", { name: "Approve the design and start Build" }).click();
+  await expect.poll(() => orchard.sent().map(({ path }) => path)).toEqual(["/api/tasks/t-guide/approve"]);
+  expect(orchard.sent()[0]!.body).toMatchObject({ startsItself: { accountId: "acc-codex", asks, phases: [{ phaseId: "t-guide-build" }] } });
+});
+
+test("a brief that waits shows the whole choice before the tap, in a few words", async ({ page, orchard }) => {
+  const task = designed(orchard, [BRIEF], [], { draft: { status: "ready", yes: 0, run: undefined, result: undefined } as unknown as Partial<Phase> });
+  delete task.designing!.accepted;
+  orchard.mock.project(task.projectId).agent = { accountId: "acc-codex", asks: { model: "gpt-large" } };
+  orchard.mock.changed([task.id]);
+  await orchard.open("tasks/t-guide");
+  const send = page.getByRole("region", { name: "Send brief r1" });
+  await expect(send.locator("summary").first()).toHaveText(/^.+: Design \(Draft the design\), then Build · .*large/i);
+  await expect(send).not.toContainText(/plan|pays|by itself|accept/i);
+  await expect(dock(page).getByRole("button", { name: "Send", exact: true })).toBeVisible();
+  await audit(page);
+  await send.locator("summary").first().click();
+  await expect(send.getByRole("list", { name: "Phases" })).toHaveText(/Draft the design reads only, changes no files, with .*large.*Build may change files, with .*large/i);
+  await expect(send).toContainText("You approve the design before anything is built.");
+  await audit(page);
+});
+
+test("another brief is saved alone only if the owner says so, and then the page names nobody that it stops", async ({ page, orchard }) => {
+  const working = { status: "working", run: { ...run, endedAt: undefined, ending: undefined }, result: undefined } as unknown as Partial<Phase>;
+  designed(orchard, [BRIEF], [], { draft: working });
+  await orchard.open("tasks/t-guide?show=brief");
+  await part(page, "Brief").getByRole("button", { name: "Edit the brief" }).click();
+  const again = dock(page).getByRole("button", { name: "Save and start the design again" });
+  await expect(again).toHaveAccessibleDescription("Nothing changed yet.");
+  await page.getByRole("textbox", { name: "Brief" }).fill("# Guide\n\nWith a film.\n");
+  await expect(again).toHaveAccessibleDescription("");
+  const region = page.getByRole("region", { name: "Start the design again" });
+  await expect(region).toContainText("This stops work that is running now:");
+  await expect(region.getByRole("listitem").filter({ hasText: "Draft the design on Codex" })).toBeVisible();
+  await audit(page);
+  await dock(page).getByRole("button", { name: "Other ways" }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "Save only" }));
+  await expect(region).not.toContainText("stops work");
+  await expect(region).toContainText("Saving alone starts nothing. The design goes on with the brief that you sent.");
+  await dock(page).getByRole("button", { name: "Save as a new revision" }).click();
+  await expect.poll(() => orchard.sent().map(({ path }) => path)).toEqual(["/api/tasks/t-guide/design"]);
 });

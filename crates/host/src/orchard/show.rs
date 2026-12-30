@@ -973,7 +973,7 @@ fn phase(
         status: status(line.status),
         blocked_by: match line.status {
             Status::Blocked(why) => Some(match why {
-                Blocker::NotApproved if full.designs => "The brief is not accepted yet.".into(),
+                Blocker::NotApproved if full.designs => "The brief is not sent yet.".into(),
                 Blocker::NotApproved if view.summary.designing.is_some() => {
                     "The design is not approved yet.".into()
                 }
@@ -2748,12 +2748,12 @@ fn about_design(task: &store::TaskSummary, now: &store::Designing) -> Vec<InboxI
             section: Section::NeedsYou,
             kind: InboxKind::AcceptBrief,
             detail: match accepted {
-                None => format!(
-                    "Brief r{brief} is ready to read. No agent designs before you accept it."
-                ),
+                None => {
+                    format!("Brief r{brief} is ready to read. No agent designs before you send it.")
+                }
                 Some(old) => {
                     format!(
-                        "Brief r{brief} is not accepted. The design follows r{}.",
+                        "Brief r{brief} is not sent. The design follows r{}.",
                         old.revision
                     )
                 }
@@ -3289,7 +3289,7 @@ fn phase_item(
         Status::Ready => {
             let ready = match (&task.designing, phase.designs) {
                 (Some(now), true) => {
-                    format!("Brief r{} is accepted.", now.accepted.as_ref()?.revision)
+                    format!("Brief r{} is sent.", now.accepted.as_ref()?.revision)
                 }
                 (Some(_), false) => "The design is approved.".into(),
                 (None, _) => {

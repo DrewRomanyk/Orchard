@@ -128,14 +128,14 @@ test("a newer brief waits only until a design is approved", () => {
   assert.equal(newerIn(written), undefined);
   assert.equal(newerIn(newer({ design: { publication: yes(1, 2) } })), undefined);
   const over = newer({ design: { publication: yes(1, 2) } });
-  assert.match(says(over), /^Brief r1 past/, "nobody accepted r3, so it is not what is built");
+  assert.match(says(over), /^Brief r1 past/, "nobody sent r3, so it is not what is built");
   assert.match(says(newer()), /^Brief r3 now/);
   assert.equal(newerIn({ ...approved, design: { ...approved.design, edit: {} } } as unknown as Task), "design");
 });
 
-test("the brief that a design was made from is named only if that is the accepted one", () => {
+test("the brief that a design was made from is named only if that is the one that has the yes", () => {
   const twice = task([1, 3, 4], [version(2, { forBrief: false }), version(5)], [draft("done", { run, yes: 2 }), build()], { accepted: yes(2, 3) });
-  assert.equal(madeFrom(twice, 2), "an earlier brief than the one that you accepted");
+  assert.equal(madeFrom(twice, 2), "an earlier brief than the one that you sent");
   assert.equal(madeFrom(twice, 5), "r3");
 });
 

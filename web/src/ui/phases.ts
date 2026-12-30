@@ -55,7 +55,7 @@ export function lastOfAgent(task: Task, { sameAgent }: Phase): LastRun | undefin
 }
 
 /** Steps that follow each other with one name are one phase. A flat list is one phase without a name. */
-function byPhase<Step extends { partOf?: string }>(steps: Step[]): Step[][] {
+export function byPhase<Step extends { partOf?: string }>(steps: Step[]): Step[][] {
   const groups: Step[][] = [];
   for (const step of steps) {
     const last = groups.at(-1);
@@ -109,6 +109,16 @@ export const phasesInShort = (flow: Workflow): string => {
   const named = (name: string, off: Optional | undefined) => (off ? `optional ${name}` : name);
   return phasesOfFlow(flow).map(({ word, off, steps }) => `${named(word, off)} (${steps.map((one) => named(one.step.name, one.off)).join(", ")})`).join(", then ");
 };
+
+/** A step as a line of a list or a task has it. `off` says why it does not come by itself. */
+export type StepAhead = Pick<Phase, "name" | "readOnly" | "partOf"> & { review?: boolean; designs?: boolean; off?: "optional" | "left out" | undefined };
+
+/** Every step that a task goes through, in one line, so that nobody says yes to a name alone. */
+export const wayInShort = (workflow: string, steps: StepAhead[]): string => `${workflow}: ${byPhase(steps).map((group) => {
+  const word = group[0]!.partOf ?? UNNAMED;
+  const names = group.map(({ name, off }) => (off ? `${off} ${name}` : name)).join(", ");
+  return names === word ? word : `${word} (${names})`;
+}).join(", then ")}`;
 
 /**
  * The phases that this task has, each with its steps. The workflow says which of them belong together, and a flat list is one

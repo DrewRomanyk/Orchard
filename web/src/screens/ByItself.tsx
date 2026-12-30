@@ -120,6 +120,16 @@ export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfin
 
 export const canStart = (task: Task) => task.stage !== "dropped" && unstarted(task).length > 0;
 
+/** What keeps these phases from starting at once, or what they start without. */
+export const HeldBack = ({ task, held, chosen }: { task: Task; held: boolean; chosen: Chosen }) => (
+  <>
+      {held && <p className="note">Nothing starts before the project goes on.</p>}
+      {without(task).filter(({ id }) => chosen.phaseIds.includes(id)).map(({ id, says, asksFirst }) => (
+        <p key={id} className="note"><Inert text={says} />{asksFirst && " So it asks you first."}</p>
+      ))}
+  </>
+);
+
 /** Who starts these phases by themselves, and what else the owner has to know before the tap. */
 export function Starting({ task, accounts, held, goesOn = false, all = task.phaseDetails, of: { chosen, agent, setTries } }: {
   task: Task; accounts: Account[] | undefined; held: boolean; of: ReturnType<typeof useStarting>;
@@ -152,10 +162,7 @@ export function Starting({ task, accounts, held, goesOn = false, all = task.phas
         );
       })}
       {chosen.phaseIds.length > 0 && <HowOften tries={chosen.tries} set={setTries} runs={chosen.phaseIds.length + chosen.tries} change={change && chosen.phaseIds.includes(change.id) ? [change.name] : []} />}
-      {held && <p className="note">Nothing starts before the project goes on.</p>}
-      {without(task).filter(({ id }) => chosen.phaseIds.includes(id)).map(({ id, says, asksFirst }) => (
-        <p key={id} className="note"><Inert text={says} />{asksFirst && " So it asks you first."}</p>
-      ))}
+      <HeldBack {...{ task, held, chosen }} />
     </>
   );
 }
@@ -176,7 +183,7 @@ export function StartsItself({ task, accounts }: { task: Task; accounts: Account
           // Only the stand-in has no model.
           ...(now.asks || accounts?.some((one) => one.id === now.accountId && one.kind !== "stand_in")
             ? [["Model", <><InWords asks={now.asks ?? {}} name={accountName(accounts, now.accountId)} />{now.asks?.model === undefined && goesOn && ". An agent that goes on keeps its model."}</>] as [string, ReactNode]] : []),
-          [task.phaseDetails.some(({ id, designs }) => designs && now.phaseIds.includes(id)) ? "Accepted" : "Approved", <>by you, <When at={now.at} /></>],
+          [task.phaseDetails.some(({ id, designs }) => designs && now.phaseIds.includes(id)) ? "Sent" : "Approved", <>by you, <When at={now.at} /></>],
         ]} />
       )}</More>
     </section>

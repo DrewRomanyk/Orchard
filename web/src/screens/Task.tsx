@@ -216,16 +216,16 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   );
 }
 
-/** The texts that the task has. A design comes from the accepted brief on, also before anybody wrote one. */
+/** The texts that the task has. A design comes from the brief that the owner sent on, also before anybody wrote one. */
 const textsOf = ({ designing }: Task): TextAt[] => (!designing ? ["design"] : designing.accepted || designing.design ? ["brief", "design"] : ["brief"]);
 
 /** How a text stands, in the line that opens it. */
 function saysOf(task: Task, at: TextAt) {
   const { newest, yes } = textAt(task, at);
-  const done = at === "brief" ? "accepted" : "approved";
+  const done = at === "brief" ? "sent" : "approved";
   if (!newest) return "Nobody wrote it yet";
   const built = task.design.publication;
-  if (at === "brief" && built && yes && yes.revision !== newest.number) return `You never accepted ${nameOf(task, newest.number)}. ${nameOf(task, built.revision)} was made from ${madeFrom(task, built.revision)}`;
+  if (at === "brief" && built && yes && yes.revision !== newest.number) return `You never sent ${nameOf(task, newest.number)}. ${nameOf(task, built.revision)} was made from ${madeFrom(task, built.revision)}`;
   const [last, has] = [newest.number, yes?.revision].map((n) => n !== undefined && nameOf(task, n));
   return !yes ? `${last}, not ${done} yet` : yes.revision !== newest.number ? `${last} waits for your yes, ${has} counts` : <>{has}, {done} by you <When at={yes.at} /></>;
 }

@@ -2127,6 +2127,7 @@ fn tap_a_design(left: &mut Vec<taps::Tap>) {
     let id = text(&task["id"]);
     let (path, mut brief) = accepting(&task);
     brief["startsItself"] = starts_itself(&orchard, &task, DESIGNS);
+    brief["text"] = "Nothing rings at night.".into();
     taps.tap("POST /api/tasks/:id/accept-brief", &path, &brief);
     let works = orchard.until_status(id, DESIGNS, "working");
     assert_eq!(works["designing"]["accepted"]["number"], 1);
@@ -2136,9 +2137,13 @@ fn tap_a_design(left: &mut Vec<taps::Tap>) {
     orchard.tap(&stop, &json!({ "generation": 1 }));
     orchard.until_status(id, DESIGNS, "stopped");
     let path = format!("/api/tasks/{id}/design");
-    let own = json!({ "text": "Two switches.", "after": 1, "isDesign": true, "accepted": 1 });
+    let own = json!({ "text": "Two switches.", "after": 2, "isDesign": true, "accepted": 1 });
     let task = taps.tap("POST /api/tasks/:id/design", &path, &own);
-    assert_eq!(task["designing"]["design"]["number"], 2);
+    assert_eq!(
+        task["designing"]["brief"]["number"], 2,
+        "saved with the tap, once"
+    );
+    assert_eq!(task["designing"]["design"]["number"], 3);
     *left = taps.left;
     orchard.stop();
 }
