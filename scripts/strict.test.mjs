@@ -34,6 +34,16 @@ test("the files that hold the rules make a change strict, by what they decide", 
   ]) assert.equal(of(file), is, file);
 });
 
+test("mise settings under .config require a rights review", () => {
+  for (const file of [".config/mise.local.toml", ".config/mise.ci.toml", ".config/mise.lock", ".config/mise/tasks/check"]) assert.equal(of(file), "rights", file);
+  for (const file of [".config/other.toml", "docs/.config/mise.toml"]) assert.equal(of(file), "", file);
+});
+
+test("the root .miserc.toml requires a rights review", () => {
+  assert.equal(of(".miserc.toml"), "rights");
+  assert.equal(of("docs/.miserc.toml"), "");
+});
+
 test("whatever of the page holds a stranger's page or a tap back is strict", () => {
   const files = execFileSync("git", ["ls-files", "web/src/*.ts", "web/src/*.tsx"], { cwd: root, encoding: "utf8" }).split("\n").filter(file => file && existsSync(join(root, file)) && of(file) === "");
   assert(files.length > 50);
