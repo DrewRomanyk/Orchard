@@ -324,6 +324,8 @@ function Editor({ view, at, draft, setDraft, saved }: {
     if (begun === undefined) return;
     host.forget(sending);
     troubles.drop(sending);
+    // The owner chose meanwhile to go on from a newer one.
+    if (draft.after !== lost!.revision) return;
     if (draft.text !== yesText) return setDraft({ ...draft, after: begun });
     setDraft(undefined);
     view.open();

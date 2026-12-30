@@ -275,3 +275,20 @@ for (const typesOn of [true, false]) test(`a lost yes is recognized under a newe
   await expect(part(page, "Brief")).toContainText("r3 was saved while you were editing.");
   await expect(box).toHaveValue(`${FILM}And a song.\n`);
 });
+
+for (const typesOn of [true, false]) test(`a lost yes that is recognized late leaves the edit after r3 alone, ${typesOn ? "with more words" : "with the same words"}`, async ({ page, orchard }) => {
+  const { box, saves } = await losesTap(page, orchard, false);
+  const kept = typesOn ? `${FILM}And a song.\n` : FILM;
+  await box.fill(kept);
+  let comes = () => {};
+  const late = new Promise<void>((resolve) => { comes = resolve; });
+  await page.route("**/api/tasks/t-guide/design/2", async (route) => { await late; await route.continue(); });
+  saves(FILM, true);
+  saves(OTHER);
+  orchard.mock.changed(["t-guide"]);
+  await page.getByRole("button", { name: "I included what I need. Save mine after r3" }).click();
+  comes();
+  await expect(page.getByText("it is not known whether this happened")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Editing r3" })).toBeVisible();
+  await expect(box).toHaveValue(kept);
+});
