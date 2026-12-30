@@ -2,7 +2,7 @@
 //
 //   node scripts/merge.mjs status            how main stands, and each open pull request: what it conflicts with, how its check ended, what makes it strict
 //   node scripts/merge.mjs status <number>   only that one. Whoever wrote a review sees there if its second line asks for more than the files do
-//   node scripts/merge.mjs queue <number>    asks for auto-merge only after the queue and its required check are both active
+//   node scripts/merge.mjs queue <number> [--repairs "<how>"]    asks for auto-merge only after the queue and its required check are both active
 //   node scripts/merge.mjs merge <number>    merges it if its quick check is green on exactly its last commit, a review says that nothing is open,
 //                                            and it does not conflict. If main was red for more than an hour, only with --repairs "<how this repairs it>"
 //   node scripts/merge.mjs mac <number>      on a Mac: runs the Mac's part of its last commit and writes that down there. `mac main` does it for main,
@@ -190,7 +190,7 @@ function isProven({ creator, target_url }, commit) {
   if (run.path === ".github/workflows/queue.yml" && run.event === "merge_group" && run.head_sha === commit) {
     const jobs = told(`actions/runs/${id}/jobs?per_page=100`).jobs ?? [];
     return run.status === "completed" && git("rev-list", "--first-parent", ORIGINS).split("\n").includes(commit) && jobs.some(one => one.name === GATE && one.conclusion === "success")
-      && jobs.some(one => /^Mac( again)? \/ Result$/.test(one.name) && one.conclusion === "success");
+      && jobs.some(one => /^Group on Mac( again)? \/ Result$/.test(one.name) && one.conclusion === "success");
   }
   return run.path === FLOW && run.event === "workflow_dispatch" && run.head_branch === TRUNK && run.display_title === nameOfRun(commit) && run.conclusion === "success"
     && told(`actions/runs/${id}/jobs?per_page=100`).jobs?.some(one => one.name === JOINS && one.conclusion === "success") === true && git("rev-list", "--first-parent", ORIGINS).split("\n").includes(run.head_sha);
@@ -263,11 +263,14 @@ function commitFromHere(number) {
   const { state, user, head, base } = told(`pulls/${number}`), here = base?.repo?.id, by = user?.login;
   if (state !== "open") refuse(`#${number} is ${state ? "not open" : "not known: GitHub does not say what it is"}.`);
   if (!Number.isInteger(here) || head?.repo?.id !== here) refuse(`#${number} comes from ${head?.repo?.full_name ?? "a repository that GitHub does not name"}, so its code neither runs nor merges here. Somebody who may write here can read it and bring it on a branch of their own.`);
-  if (!by || !["admin", "write"].includes(told(`collaborators/${encodeURIComponent(by)}/permission`).permission)) refuse(`#${number} was opened by ${by ?? "somebody whom GitHub does not name"}, and GitHub does not say that they may write here, so its code neither runs nor merges here.`);
+  if (!mayWrite(by)) refuse(`#${number} was opened by ${by ?? "somebody whom GitHub does not name"}, and GitHub does not say that they may write here, so its code neither runs nor merges here.`);
   if (!/^[0-9a-f]{40}$/.test(head.sha ?? "")) refuse(`GitHub does not say which commit #${number} is at.`);
   return head.sha;
 }
 const and = some => some.length < 2 ? some.join("") : `${some.slice(0, -1).join(", ")} and ${some.at(-1)}`;
+
+const mayWrite = login => login && ["admin", "write"].includes(told(`collaborators/${encodeURIComponent(login)}/permission`).permission);
+const repairOf = (head, reds) => `Answer: ${head} repairs ${TRUNK} at ${reds.map(red => red.at).sort().join(", ")}. `;
 
 /** The same rules before a queue build and immediately before the decision. Only the old path consumes a quick check. */
 function reviewed(number, how, queued) {
@@ -315,7 +318,11 @@ function reviewed(number, how, queued) {
     if (mac.canMiss) refuse(`Somebody took commits out of #${number}, or GitHub does not answer whether they did, so the Mac's part may be red at one that nobody sees here. If trying again does not help, a pass at ${short(head)} does. ${howToPlay(number)}`);
   }
   const reds = redTrunk(), isRed = reds.length > 0, isLate = isRed && reds[0].minutes > PATIENCE;
-  if (isLate && !how) refuse(`${sayRed(reds)}. After ${PATIENCE} only a repair merges. If this is one: merge ${number} --repairs "<how>"`);
+  if (queued && isRed && !how) {
+    const prefix = repairOf(head, reds);
+    how = saidAt(pull).find(one => one.body.startsWith(prefix) && one.body.slice(prefix.length).trim() && mayWrite(one.author?.login))?.body;
+  }
+  if (isLate && !how) refuse(`${sayRed(reds)}. After ${PATIENCE} only a repair merges. If this is one: ${queued ? "queue" : "merge"} ${number} --repairs "<how>"`);
   const without = how && reds.find(red => !isBefore(red.at, head));
   if (without) refuse(`#${number} does not contain ${short(without.at)}, where ${TRUNK} became red, so its check says nothing about that. Take in ${TRUNK}.`);
 
@@ -324,7 +331,7 @@ function reviewed(number, how, queued) {
 
 function merge(number, flag, how) {
   if (!/^\d+$/.test(number ?? "") || flag !== undefined && !(flag === "--repairs" && how?.trim())) refuse(`Name the number of a pull request, and after it at most --repairs "<how this repairs ${TRUNK}>".`);
-  if (rulesOf().some(one => one.type === "merge_queue")) refuse(`Use queue ${number} while the merge queue is active.`);
+  if (rulesOf().some(one => one.type === "merge_queue")) refuse(`Use queue ${number}${how ? ' --repairs "<how>"' : ""} while the merge queue is active.`);
   const { look, head, areas, check, mac, review, reds, isRed } = reviewed(number, how, false);
   const since = git("rev-list", "--count", "--no-merges", `${head}..${ORIGINS}`);
   console.log(`${check.description}\nReview by ${review.by} at ${short(review.commit)}${areas.length > 0 ? `, strict for ${and(areas)}` : ""}.${mac.state === "success" && mac.at !== head ? ` The Mac's part passed at ${short(mac.at)}, and only ${TRUNK} came after that.` : ""}${since === "0" ? "" : ` ${TRUNK} got ${since} commits meanwhile, which nobody tested together with this.`}${mac.state ? `\nThe Mac's part: ${mac.description}` : ""}${isRed ? `\n${sayRed(reds)}` : ""}`);
@@ -340,11 +347,12 @@ function queueOf() {
   return JSON.parse(gh("api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", `query=${QUEUE}`)).data.repository.mergeQueue?.entries;
 }
 const rulesOf = () => JSON.parse(gh("api", `repos/{owner}/{repo}/rules/branches/${TRUNK}`));
-function queue(number, ...more) {
-  if (!/^[1-9]\d*$/.test(number ?? "") || more.length) refuse("Name one pull request to queue.");
+function queue(number, flag, how, ...more) {
+  if (!/^[1-9]\d*$/.test(number ?? "") || more.length || flag !== undefined && !(flag === "--repairs" && how?.trim())) refuse('Name one pull request to queue, optionally with --repairs "<how>".');
   const rules = rulesOf();
   if (!rules.some(one => one.type === "merge_queue") || !rules.some(one => one.type === "required_status_checks" && one.parameters.required_status_checks.some(check => check.context === GATE && check.integration_id === 15368))) refuse(`${TRUNK} needs both the merge queue and the required ${GATE} check before auto-merge.`);
-  const { head } = reviewed(number, undefined, true);
+  const { head, reds } = reviewed(number, how, true);
+  if (how && reds.length) gh("pr", "comment", number, "--body", repairOf(head, reds) + how.trim());
   if (JSON.parse(gh("pr", "view", number, "--json", "labels")).labels?.some(one => one.name === "check")) gh("pr", "edit", number, "--remove-label", "check");
   gh("pr", "edit", number, "--add-label", "check");
   gh("pr", "merge", number, "--auto", "--match-head-commit", head);
@@ -384,6 +392,7 @@ function recordChance(commit, failures) {
 function gate(when) {
   const { pull_request: pull, merge_group: group } = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
   if (pull && when === "admit") {
+    if (!rulesOf().some(one => one.type === "merge_queue")) return;
     const { head } = reviewed(String(pull.number), undefined, true);
     if (head !== pull.head.sha) refuse("The pull request moved.");
     return;
@@ -536,7 +545,7 @@ function chance(given) {
 
 const [what, ...given] = process.argv.slice(2), command = new Map(Object.entries({ status, merge, mac, chance, queue, gate })).get(what);
 try {
-  if (!command) refuse(`Usage: node scripts/merge.mjs status [<number>] | queue <number> | merge <number> [--repairs "<how>"] | mac <number, ${TRUNK} or commit of ${TRUNK}> [--at-github] | chance <commit or ${TRUNK}>`);
+  if (!command) refuse(`Usage: node scripts/merge.mjs status [<number>] | queue <number> [--repairs "<how>"] | merge <number> [--repairs "<how>"] | mac <number, ${TRUNK} or commit of ${TRUNK}> [--at-github] | chance <commit or ${TRUNK}>`);
   await command(...given);
 } catch (error) {
   console.error([what === "gate" ? `Refused: ${harmless(error.message)}` : error.message, error.code === "ETIMEDOUT" && "It took longer than a minute."].filter(Boolean).join("\n"));

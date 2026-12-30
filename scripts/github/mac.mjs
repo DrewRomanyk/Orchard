@@ -134,10 +134,20 @@ async function write(at = commit) {
   }
   return false;
 }
-async function say() {
-  const files = (existsSync(TOLD) ? readdirSync(TOLD) : []).flatMap(name => whole(path(TOLD, name)).map(has => ({ name, has }))), those = begin => files.filter(({ name }) => name.startsWith(begin)).map(one => one.has);
+function reports(folder) {
+  const files = (existsSync(folder) ? readdirSync(folder) : []).flatMap(name => whole(path(folder, name)).map(has => ({ name, has }))), those = begin => files.filter(({ name }) => name.startsWith(begin)).map(one => one.has);
   const plans = those("plan-"), soFar = those("so-far-"), told = files.map(one => one.has).filter(one => ![...plans, ...soFar].includes(one)), began = Math.min(...plans.map(one => one.began));
-  const { state, says, bad, untried, log } = result({ plan: plans[0], told, soFar, commit, seconds: plans.length > 0 ? (Date.now() - began) / 1000 : 0 });
+  return { plan: plans[0], told, soFar, commit, seconds: plans.length > 0 ? (Date.now() - began) / 1000 : 0 };
+}
+async function say() {
+  const current = reports(TOLD), previous = path(temporary, "previous");
+  let answer = result(current);
+  if (process.env.GITHUB_EVENT_NAME === "merge_group" && existsSync(previous)) {
+    const first = reports(previous);
+    const earlier = result({ ...first, plan: first.plan ?? current.plan });
+    if (earlier.state === "failure") answer = { ...earlier, log: `First attempt: ${earlier.says}\nSecond attempt: ${answer.says}\n${earlier.log}` };
+  }
+  const { state, says, bad, untried, log } = answer;
   // First of all, because the next step of the workflow writes it if this one ends before it could.
   writeFileSync(VERDICT, JSON.stringify({ context: "Mac", state, description: says, target_url: `${process.env.GITHUB_SERVER_URL}/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}` }));
   const text = [says, ...(untried.length > 0 ? ["Not tried there. If the change touches what one of these is about, play it on an owner's Mac:", ...untried.map(one => `  ${one}`)] : []), `Commit ${commit}`].join("\n");

@@ -961,7 +961,7 @@ async function tryOne(test, one, limit) {
       "--only", `${test.file} ${test.name}`, ...one.command.slice(one.command.indexOf("--"))];
   const from = performance.now(), { code, isLate, highest, said } = await again(one, command, report, limit);
   if (stopped) return;
-  const passed = passedAgain(one, test, report);
+  const passed = passedAgain(one, test, report, times);
   // Whoever did not run, or ran beside something that failed, did not pass.
   const isGood = code === 0 && !isLate && passed === times && !(flags.row && /Not tried: /i.test(said));
   test.tries = { of: times, passed: isGood ? times : Math.min(passed, times - 1),
@@ -972,7 +972,7 @@ async function tryOne(test, one, limit) {
 }
 
 /** How many of the tries passed, by their own report. One that did not run is none of them. */
-function passedAgain(one, test, file) {
+function passedAgain(one, test, file, times = 1) {
   let said;
   try {
     said = JSON.parse(readFileSync(file, "utf8"));
@@ -981,7 +981,8 @@ function passedAgain(one, test, file) {
   }
   if (!one.isPlaywright) {
     const its = said.files[test.file];
-    return its && said.isWhole && !said.isCut && !its.wrong ? its.ran : 0;
+    if (!its || !said.isWhole || said.isCut || its.ran > times) return 0;
+    return Math.max(0, its.ran - its.wrong);
   }
   if (said.errors.length > 0) return 0;
   const look = (suite, above) => [

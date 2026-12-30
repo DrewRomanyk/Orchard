@@ -169,7 +169,7 @@ export const LIMIT = 20;
 const isOf = name => run => run.path === `.github/workflows/${name}.yml` && run.status !== "completed";
 /** How many computers a check may still want. Which parts come after its build shows only once they are there. One without a build lists it as skipped. */
 export function wants(all) {
-  const jobs = all.filter(one => one.conclusion !== "skipped"), parts = jobs.filter(one => !["Plan", "Build", "Result"].includes(one.name)), build = jobs.find(one => one.name === "Build");
+  const jobs = all.filter(one => one.conclusion !== "skipped"), parts = jobs.filter(one => !["Check request", "Plan", "Build", "Result"].includes(one.name)), build = jobs.find(one => one.name === "Build");
   const isKnown = parts.some(one => /^(rust|host)/.test(one.name)) || !build && parts.length > 0;
   return isKnown ? jobs.filter(one => one.status !== "completed").length : OF_A_CHECK;
 }

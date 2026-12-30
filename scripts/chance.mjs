@@ -16,7 +16,7 @@ export const MOST_TRIED = 10;
 export const LIMITS = { one: 600, all: 1200 };
 
 /**
- * The only tests whose failure may count as chance. EVERY OTHER ONE IS A SAFETY TEST, also a new one that nobody has
+ * In a joint check outside the queue, the only tests whose failure may count as chance. EVERY OTHER ONE IS A SAFETY TEST, also a new one that nobody has
  * looked at: the closed room, the closed frame, gateways, rights, starting, saved data and going back.
  *
  * In each of these files every test is about how the page looks, where its focus is or how one finds something. None is

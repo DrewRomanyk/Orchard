@@ -1182,6 +1182,8 @@ const passed = (commit, failures = []) => ({
 
 test("queue admission and both reads of the group enforce the review, origin and current head before a run", () => {
   const head = pull(DATA, { check: "" }), group = groupOf(head), admission = { number: 1, head: { sha: head } };
+  assert.equal(gate("admit", admission).status, 0, "labels have no effect before activation");
+  change(now => now.rules = [queueRule, requiredGate]);
   assert.match(gate("admit", admission).said, /no strict review/);
   assert.match(gate("before", group).said, /no strict review/);
   review(head, { kind: "Strict review" });
@@ -1262,14 +1264,15 @@ test("queue records the first twenty passes for the keeper and stops at an open 
   assert.match(gate("after", group, passed(commit, [one])).said, /failed again. See #100/);
 });
 
+const queueRule = { type: "merge_queue" }, requiredGate = { type: "required_status_checks", parameters: { required_status_checks: [{ context: "Orchard queue", integration_id: 15368 }] } };
 test("queue refuses auto-merge before both rules and pins it to a reviewed head", () => {
-  const head = pull(), queue = { type: "merge_queue" }, gate = { type: "required_status_checks", parameters: { required_status_checks: [{ context: "Orchard queue", integration_id: 15368 }] } };
-  for (const rules of [[], [queue], [gate]]) {
+  const head = pull();
+  for (const rules of [[], [queueRule], [requiredGate]]) {
     change(now => now.rules = rules);
     refuses(/before auto-merge/, "queue", "1");
   }
   assert.equal(hub().auto, undefined);
-  change(now => now.rules = [queue, gate]);
+  change(now => now.rules = [queueRule, requiredGate]);
   works("queue", "1");
   assert.deepEqual(hub().auto, ["pr", "merge", "1", "--auto", "--match-head-commit", head]);
   refuses(/Use queue 1/);
@@ -1289,7 +1292,7 @@ test("queue evidence on the commit that landed proves the Mac's part only with b
   git("push", "--quiet", "origin", `${commit}:refs/heads/trunk`);
   edit(one => one.state = "MERGED");
   const proof = { id: 8, status: "completed", path: ".github/workflows/queue.yml", event: "merge_group", head_sha: commit,
-    jobs: ["Mac again / Result", "Orchard queue"].map(name => ({ name, conclusion: "success" })) };
+    jobs: ["Group on Mac again / Result", "Orchard queue"].map(name => ({ name, conclusion: "success" })) };
   const newest = () => /passed everything, also the Mac's part: (\w+)/.exec(works("status"))?.[1];
   for (const bad of [{ head_sha: head }, { event: "pull_request" }, { status: "in_progress" }, { jobs: proof.jobs.slice(1) }, { jobs: proof.jobs.slice(0, 1) }]) {
     change(now => now.runs = [{ ...proof, ...bad }]);
@@ -1297,4 +1300,29 @@ test("queue evidence on the commit that landed proves the Mac's part only with b
   }
   change(now => now.runs = [proof]);
   assert.equal(newest(), commit);
+});
+
+test("queue repairs require a writer's explanation for this exact reviewed head and every red commit", () => {
+  change(now => now.rules = [queueRule, requiredGate]);
+  const before = git("rev-parse", "origin/trunk"), red = trunk({ "bad.txt": "bad\n" });
+  says(red, "failure", "Red, and real: Web", { minutes: 90, context: "Linux at GitHub" });
+  pull(undefined, { onto: before });
+  refuses(/Use queue 1 --repairs/, "merge", "1", "--repairs", "Fix");
+  refuses(/queue 1 --repairs/, "queue", "1");
+  refuses(/does not contain/, "queue", "1", "--repairs", "Fix");
+  const head = pull(undefined, { onto: red }), group = groupOf(head), admission = { number: 1, head: { sha: head } };
+  for (const args of [["--repairs", " "], ["--force", "Fix"], ["--repairs", "Fix", "more"]]) refuses(/Name one/, "queue", "1", ...args);
+  assert.equal(hub().auto, undefined);
+  works("queue", "1", "--repairs", "Restore the missing page.");
+  const [body] = hub().said;
+  assert.equal(body, `Answer: ${head} repairs trunk at ${red}. Restore the missing page.`);
+  const comment = { authorAssociation: "COLLABORATOR", author: { login: "somebody" }, body, createdAt: ago(1) };
+  const check = () => [gate("admit", admission), gate("before", group), gate("after", group, passed(group.head_sha))];
+  edit(one => one.comments.push(comment));
+  for (const bad of [{ author: { login: "stranger" } }, { body: body.replace(head, before) }, { body: body.replace(red, before) }, { body: body.replace("Restore the missing page.", "") }]) {
+    edit(one => one.comments[one.comments.length - 1] = { ...comment, ...bad });
+    for (const result of check()) assert.match(result.said, /queue 1 --repairs/);
+  }
+  edit(one => one.comments[one.comments.length - 1] = comment);
+  for (const result of check()) assert.equal(result.status, 0, result.said);
 });

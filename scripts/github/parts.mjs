@@ -243,8 +243,19 @@ async function join() {
   const read = name => JSON.parse(readFileSync(path(TOLD, name), "utf8")), names = existsSync(TOLD) ? readdirSync(TOLD).filter(one => one.endsWith(".json") && one !== "plan.json") : [];
   const its = existsSync(PLAN) ? read("plan.json") : undefined, { runs } = chosen();
   const group = event().merge_group, parts = names.map(read);
-  const answer = !its ? { state: "error", title: "No result: nobody planned this check. If only some jobs were started again, start all of them", text: "" }
+  let answer = !its ? { state: "error", title: "No result: nobody planned this check. If only some jobs were started again, start all of them", text: "" }
     : (group ? queueResult : result)({ plan: its, told: parts, commit, base: group?.base_sha, seconds: (Date.now() - its.began) / 1000, what: runs });
+  // A lost result job can hide a failure that its parts already reported. Never use an earlier pass to fill a gap.
+  const previous = path(temporary, "previous");
+  if (group && existsSync(previous)) {
+    const parts = readdirSync(previous).filter(name => name.endsWith(".json") && name !== "plan.json").map(name => JSON.parse(readFileSync(path(previous, name), "utf8")));
+    const red = parts.find(one => one.commit === commit && one.steps.some(step => step.is === "FAIL"));
+    if (red) {
+      const failure = red.failures?.find(one => one.is !== "held") ?? red.failures?.[0];
+      const name = failure ? keyOf(failure) : red.unnamed?.[0]?.tests[0] ?? red.steps.find(step => step.is === "FAIL").name;
+      answer = { state: "failure", title: `First attempt failed: ${name}. Second attempt: ${answer.title}`, text: answer.text };
+    }
+  }
   const { state, title, text } = answer;
   await quietly(() => console.log(cut(`${title}.\nCommit ${commit}.\n\n${text}`, 60_000)));
   // For names.mjs, which compares them with those of the owner's computer.

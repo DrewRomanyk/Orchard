@@ -259,11 +259,11 @@ const ifOf = job => /^ {4}if: (.+)$/m.exec(jobs[job])?.[1];
 
 test("one place switches all of it off while the repository is private", () => {
   assert.equal(flow.match(/repository\.private/g).length, 1);
-  assert.equal(ifOf("plan"), "${{ !github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.id == github.event.repository.id) }}");
-  for (const name of Object.keys(jobs).filter(one => one !== "plan")) {
-    assert.match(jobs[name], /^ {4}needs: (plan|\[plan, .+\])$/m, name);
+  assert.equal(ifOf("announce"), "${{ !github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.id == github.event.repository.id) }}");
+  for (const name of Object.keys(jobs).filter(one => one !== "announce")) {
+    assert.match(jobs[name], /^ {4}needs: (announce|plan|\[(announce|plan), .+\])$/m, name);
     // GitHub skips a job behind one that was skipped, unless its condition asks for more. `outputs` of a skipped job are empty.
-    if (/always|cancelled|failure|success/.test(ifOf(name))) assert.match(ifOf(name), /^always\(\) && needs\.plan\.outputs\.kind == 'check'( && [^|]+)?$/, name);
+    if (/always|cancelled|failure|success/.test(ifOf(name))) assert.match(ifOf(name), /^always\(\) && needs\.announce\.outputs\.kind == 'check'( && [^|]+)?$/, name);
   }
 });
 
@@ -275,11 +275,11 @@ test("the result waits for every job in which something runs", () => {
 
 test("exactly one of the two workflows checks a pull request, and a push gets both once the repository is public", () => {
   const own = readFileSync(new URL("../../.github/workflows/check.yml", import.meta.url), "utf8");
-  const holds = (text, github) => new Function("github", "needs", "always", `return ${text.replace(/^\$\{\{ (.+) \}\}$/, "$1")}`)(github, { plan: { outputs: planned(github) } }, () => true);
+  const holds = (text, github) => new Function("github", "needs", "always", `return ${text.replace(/^\$\{\{ (.+) \}\}$/, "$1")}`)(github, { announce: { outputs: planned(github) } }, () => true);
   const kindOfEvent = /^ {2}KIND: \$\{\{ (.+) \}\}$/m.exec(flow)[1].replaceAll("github.event.pull_request.labels.*.name", "[]").replaceAll(/(?<=[a-z_])\.(?=[a-z])/g, "?.").replace("contains(", "((all, one) => all.includes(one))(");
-  /** What `plan` says to the others. Nothing, if GitHub skips it. */
+  /** What `announce` says to the others. Nothing, if GitHub skips it. */
   const planned = github => holdsPlan(github) ? { kind: new Function("github", `return ${kindOfEvent}`)(github) } : {};
-  const holdsPlan = github => new Function("github", `return ${ifOf("plan").replace(/^\$\{\{ (.+) \}\}$/, "$1")}`)(github);
+  const holdsPlan = github => new Function("github", `return ${ifOf("announce").replace(/^\$\{\{ (.+) \}\}$/, "$1")}`)(github);
   assert.equal(holdsPlan({ event_name: "pull_request", event: { repository: { id: 1 }, pull_request: { head: { repo: { id: 2 } } } } }), false);
   for (const isPrivate of [true, false]) {
     for (const event_name of ["push", "pull_request"]) {
@@ -300,8 +300,11 @@ test("exactly one of the two workflows checks a pull request, and a push gets bo
 test("a job in which tests run can write nothing and has no token beside them", () => {
   assert.match(flow, /^permissions:\n {2}contents: read\n(?=\S)/m);
   const writes = Object.keys(jobs).filter(name => /: write/.test(jobs[name]) || /permissions: \*/.test(jobs[name]));
-  assert.deepEqual(writes, ["plan", "result", "chance"]);
-  assert.deepEqual([jobs.plan, jobs.result, jobs.chance].map(one => one.match(/\w+: write/g)), [["statuses: write"], ["statuses: write"], ["checks: write"]]);
+  assert.deepEqual(writes, ["announce", "result", "chance"]);
+  assert.deepEqual([jobs.announce, jobs.result, jobs.chance].map(one => one.match(/\w+: write/g)), [["statuses: write"], ["statuses: write"], ["checks: write"]]);
+  assert.doesNotMatch(jobs.announce, /checkout|ready\.sh|mise |\buses:|\*fetch/);
+  assert.match(jobs.plan, /permissions:\n      contents: read\n\s+actions: read\n    outputs:/);
+  assert.match(ifOf("plan"), /^needs\.announce\.outputs\.kind == 'check'$/);
   assert.match(ifOf("chance"), / && needs\.result\.outputs\.chance == 'yes'$/, "which join says of trunk alone");
   for (const name of Object.keys(jobs)) {
     for (const step of stepsOf(name)) {
@@ -333,7 +336,7 @@ test("the only actions are GitHub's own, each by its full commit, and nothing is
 });
 
 /** Runs one command of parts.mjs as a job does, with a played `gh`, and says what that was asked. */
-function asJob(command, { event, told = [], its = plan, here = new URL(".", import.meta.url), programs = {} }) {
+function asJob(command, { event, told = [], previous, its = plan, here = new URL(".", import.meta.url), programs = {} }) {
   const folder = mkdtempSync(path(tmpdir(), "parts-")), at = name => path(folder, name), read = name => existsSync(at(name)) ? readFileSync(at(name), "utf8") : "";
   try {
     mkdirSync(at("told"));
@@ -341,6 +344,10 @@ function asJob(command, { event, told = [], its = plan, here = new URL(".", impo
     for (const [name, text] of Object.entries(programs)) writeFileSync(at(name), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
     writeFileSync(at("event.json"), JSON.stringify(event));
     if (command === "join" && its) writeFileSync(at("told/plan.json"), JSON.stringify({ ...its, began: Date.now() }));
+    if (previous) {
+      mkdirSync(at("previous"));
+      previous.forEach((one, number) => writeFileSync(at(`previous/${number}.json`), JSON.stringify(one)));
+    }
     told.forEach((one, number) => writeFileSync(at(`told/${number}.json`), JSON.stringify(one)));
     const { status, stdout, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL("parts.mjs", here)), command], { encoding: "utf8", env: { PATH: `${folder}:/usr/bin:/bin`, HOME: folder, SHA,
       RUNNER_TEMP: folder, GITHUB_REPOSITORY: "a/b", GITHUB_EVENT_PATH: at("event.json"), GITHUB_OUTPUT: at("output"), GITHUB_STEP_SUMMARY: at("summary"), GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1" } });
@@ -365,7 +372,7 @@ test("a run that is started again counts nothing that an earlier attempt of it s
     assert.equal(kept(attempt).filter(isRead).length, 4, "all that its own parts say");
     assert.deepEqual(others.flatMap(kept).filter(one => isRead(one) || one === said(built, attempt)), []);
   }
-  assert.equal(all.length, 8);
+  assert.equal(all.length, 9);
   assert.equal(stepsOf("chance").filter(step => names(step).includes(wanted)).length, 1);
   // Then the plan of the first attempt is not there either, and the check has no result.
   assert.match(asJob("join", { event: pullOf(OWN), told: good(), its: null }).said, /^No result: nobody planned this check\. If only some jobs were started again, start all of them\.$/m);
@@ -503,7 +510,7 @@ test("every part compares with the trunk that the plan saw", () => {
     assert.deepEqual([its.status === 0 ? 0 : 1, its.stdout], [status, asked], `${job} with ${at}: ${its.stderr}`);
   }
   assert.match(readFileSync(new URL("parts.mjs", import.meta.url), "utf8"), /Object\.entries\(\{ \.\.\.partsOf\(said\), trunk \}\)/);
-  for (const name of Object.keys(jobs)) assert.equal(stepsOf(name).filter(step => step === anchored.fetch).length, 1 - (name === "plan"), name);
+  for (const name of Object.keys(jobs)) assert.equal(stepsOf(name).filter(step => step === anchored.fetch).length, Number(!["announce", "plan"].includes(name)), name);
 });
 
 test("only the part of Orchard as a service gets a systemd of its own, behind the build", () => {
@@ -623,7 +630,7 @@ test("a Mac of GitHub gets its own mise and nothing of Linux, and any other comp
 test("only a job that builds no Rust begins without it", () => {
   // Cargo answers check.mjs in the plan. Without the version of mise.toml, the one that came with the computer would answer.
   const words = Object.keys(jobs).map(name => [name, stepsOf(name).map(step => /run: exec scripts\/github\/ready\.sh(.*)$/m.exec(step)?.[1].trim()).filter(its => its !== undefined).join()]);
-  assert.deepEqual(Object.fromEntries(words), { plan: "", build: 'room "${PART:-}"', behind: 'room "${PART:-}"', alone: 'room "${PART:-}"', result: "web", chance: "web" });
+  assert.deepEqual(Object.fromEntries(words), { announce: "", plan: "", build: 'room "${PART:-}"', behind: 'room "${PART:-}"', alone: 'room "${PART:-}"', result: "web", chance: "web" });
 });
 
 test("a job whose tools are not all there does not begin, whichever of them is missing", () => {
@@ -730,27 +737,36 @@ test("the queue accepts only a whole group with every guard reported and twenty 
   assert.deepEqual(JSON.parse(Buffer.from(/failures=(.+)/.exec(joined.output)[1], "base64").toString()), [one]);
   assert.deepEqual(joined.asked, [""], "only the required check can mark the joined commit green");
   assert.match(asJob("join", { event: group, told: all().slice(1) }).output, /^state=error/);
+  const retry = asJob("join", { event: group, told: all(), previous: red({ ...one, is: "real" }).slice(1) });
+  assert.match(retry.output, /^state=failure/);
+  assert.match(retry.summary, /First attempt failed: .*a_guard.*Second attempt: Passed/);
+  assert.match(asJob("join", { event: group, told: all().slice(1), previous: all() }).output, /^state=error/);
+  assert.match(asJob("join", { event: group, told: all(), previous: all().slice(1) }).output, /^state=success/);
 });
 
 test("the queue gates both systems, retries only broken runs and always decides from main", () => {
   const queue = readFileSync(new URL("../../.github/workflows/queue.yml", import.meta.url), "utf8");
   assert.match(queue, /^  merge_group:\n    branches: \[main\]\n    types: \[checks_requested\]/m);
-  assert.match(queue, /if: always\(\)\n    needs: \[review, linux, retry, mac, second\]\n    name: Orchard queue/);
-  assert.match(queue, /needs: review\n    name: Linux/);
+  assert.match(queue, /if: always\(\) && needs.switch.outputs.active != 'false'\n    needs: \[switch, review, linux, retry, mac, second\]/);
+  assert.match(queue, /needs.switch.result == 'success' && needs.switch.outputs.active == 'true'/);
+  assert.match(queue, /needs: review\n    name: Group on Linux/);
   assert.match(queue, /needs: review\n    if: needs.review.outputs.mac == 'yes'/);
   for (const job of ["linux", "mac"]) assert(queue.includes(`needs.${job}.outputs.state == 'error'`));
   assert.match(queue, /git checkout --quiet --detach refs\/remotes\/origin\/main/);
   assert.match(queue, /github.event.pull_request.head.repo.id == github.event.repository.id/);
   assert.doesNotMatch(queue, /issues: write|contents: write|actions: write|pull_request_target|secrets\.|run: .*\$\{\{/);
   assert.match(anchored.fetch, /if \[ "\$GITHUB_JOB" = result \]; then git checkout --quiet --force --detach "\$BASE"; exit 0;/);
+  assert.doesNotMatch(anchored.fetch.split('if [ "$GITHUB_JOB" = result ]')[0], /checkout|mise |ready\.sh/);
+  assert.match(jobs.result, /steps:\n      - \*fetch\n      - &node/);
+  assert.match(ifOf("chance"), /github\.event_name == 'push'/);
   assert.match(flow, /BASE: \$\{\{ github.event.merge_group.base_sha \}\}/);
   assert.match(flow, /git update-ref refs\/remotes\/origin\/main "\$BASE"/);
-  assert.match(flow, /echo KIND=nothing >> "\$GITHUB_ENV"/);
+  assert.match(jobs.announce, /echo kind=nothing >> "\$GITHUB_OUTPUT"/);
   for (const file of [flow, readFileSync(new URL("../../.github/workflows/check.yml", import.meta.url), "utf8")]) assert.match(file, /rules\/branches\/main.*merge_queue/);
 });
 
 test("the queue stops the automatic checks only after the switch and with evidence on the pushed commit", () => {
-  const step = /name: Say what happens[^]*?run: \|\n((?: {10}.*\n|\n)+)/.exec(jobs.plan)[1];
+  const step = /name: Say what happens[^]*?run: \|\n((?: {10}.*\n|\n)+)/.exec(jobs.announce)[1];
   const ask = (event, active, passed) => {
     const gh = `gh() {
       case "$2" in
@@ -770,4 +786,33 @@ test("the queue stops the automatic checks only after the switch and with eviden
   assert.deepEqual(ask("push", "true", "true"), ["kind=nothing", ""]);
   assert.deepEqual(ask("push", "true", "false"), ["kind=check", "pending"]);
   assert.deepEqual(ask("merge_group", "true", "true"), ["kind=check", ""]);
+});
+
+test("the queue reserves status names and only its decision can be the required check", () => {
+  const read = file => readFileSync(new URL(`../../.github/workflows/${file}.yml`, import.meta.url), "utf8");
+  const queue = read("queue"), used = [...queue.matchAll(/^    uses: \.\/.github\/workflows\/(\w+)\.yml$/gm)].map(match => match[1]);
+  assert.deepEqual([...new Set(used)], ["github", "mac"]);
+  const names = [];
+  for (const file of ["queue", ...new Set(used)]) {
+    for (const job of read(file).split("\njobs:\n")[1].split(/^(?=  [\w-]+:$)/m)) {
+      const key = /^  ([\w-]+):/m.exec(job)[1], name = /^    name: (.+)$/m.exec(job)?.[1] ?? key;
+      if (file === "queue" && key === "decision") {
+        const expression = name.slice(3, -2), condition = /^    if: (.+)$/m.exec(job)[1];
+        for (const active of ["true", "false", ""]) {
+          const evaluate = word => new Function("needs", "always", `return ${word}`)({ switch: { outputs: { active } } }, () => true);
+          assert.equal(evaluate(condition), active !== "false");
+          assert.equal(evaluate(expression), active === "false" ? "Queue inactive" : "Orchard queue");
+        }
+      } else if (name.startsWith("${{")) {
+        assert(["${{ matrix.share }}", "${{ matrix.part }}"].includes(name), name);
+      } else names.push(name);
+    }
+  }
+  assert(names.includes("Group on Linux") && names.includes("Group on Mac"));
+  for (const name of names) assert(!["Linux", AT_GITHUB, "Mac", "Orchard queue"].some(reserved => reserved.toLowerCase() === name.replaceAll(/['"]/g, "").toLowerCase()), name);
+  for (const [file, prefix] of [["github", "told"], ["mac", "mac"]]) {
+    const result = read(file).split("\n  result:\n")[1].split("\n  chance:\n")[0];
+    assert(result.includes("pattern: " + prefix + "-first-${{ github.run_attempt }}-*"));
+    assert.match(result, /if: github.event_name == 'merge_group' && inputs.round == 'second'[^]*path: \$\{\{ runner.temp \}\}\/previous/);
+  }
 });

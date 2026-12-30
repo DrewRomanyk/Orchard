@@ -198,10 +198,14 @@ test("each attempt only reads what it wrote itself, and no job of a change stand
 /** What Node loads before mac.mjs, to change something of a module for it. */
 const changed = (module, how) => ({ NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(`import it from "node:${module}"; import { syncBuiltinESMExports } from "node:module"; ${how}; syncBuiltinESMExports();`)}` });
 /** Runs mac.mjs with a folder of its own, a `gh` that writes down what it is asked and handed, and a check.mjs of the commit that does `check`. Nobody waits between two tries. */
-function runs(args, { told = [], its = plan, check = "", gh = "", env = changed("timers/promises", 'it.setTimeout = async s => console.log(`waits ${s / 1000}`)'), half, begun = [] } = {}) {
+function runs(args, { told = [], previous, its = plan, check = "", gh = "", env = changed("timers/promises", 'it.setTimeout = async s => console.log(`waits ${s / 1000}`)'), half, begun = [] } = {}) {
   const root = mkdtempSync(join(tmpdir(), "mac-")), at = name => join(root, name), read = name => existsSync(at(name)) ? readFileSync(at(name), "utf8") : "";
   try {
     for (const name of ["told", "bin", "scripts"]) mkdirSync(at(name));
+    if (previous) {
+      mkdirSync(at("previous"));
+      for (const one of previous) writeFileSync(at(`previous/${one.part.replaceAll(/\W/g, "-")}.json`), JSON.stringify(one));
+    }
     if (its) writeFileSync(at("told/plan-others.json"), JSON.stringify(its));
     for (const one of told) writeFileSync(at(`told/${one.part.replaceAll(/\W/g, "-")}.json`), JSON.stringify(one));
     for (const one of begun) writeFileSync(at(`told/so-far-${one.part.replaceAll(/\W/g, "-")}.json`), JSON.stringify(one));
@@ -247,6 +251,9 @@ test("the last job writes one status to exactly this commit, with its own addres
   const group = runs(["say"], { told: red, env, gh: `case "$2" in */git/commits/*) echo '{"parents":[{"sha":"${base}"},{"sha":"${branch}"}]}' ;; esac` });
   assert.deepEqual(group.asked.filter(one => one.includes("/statuses/")), [`repos/a/b/statuses/${SHA}`, `repos/a/b/statuses/${branch}`]);
   assert.deepEqual([group.status, group.output], [1, `said=yes\nstate=failure\ncommit=${SHA}\n`]);
+  const retry = runs(["say"], { told: good(), previous: red, env, gh: `case "$2" in */git/commits/*) echo '{"parents":[{"sha":"${base}"},{"sha":"${branch}"}]}' ;; esac` });
+  assert.equal(retry.state, "failure");
+  assert.match(retry.stdout, /First attempt: Failed: a_guard[^]*Second attempt: Passed/);
   const yes = runs(["say"], { told: good(), env });
   assert.deepEqual([yes.asked.length, yes.output], [8, `said=yes\nstate=success\ncommit=${SHA}\n`]);
   // merge.mjs believes no run that did not end well.

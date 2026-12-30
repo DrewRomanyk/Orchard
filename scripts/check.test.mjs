@@ -1073,6 +1073,8 @@ test("the parts of all of trunk run together exactly what one computer runs, and
         const [failure] = JSON.parse(readFileSync(tell, "utf8")).failures;
         assert.deepEqual([failure.is, failure.tries.passed, failure.tries.of], [times === 20 ? "held" : "real", times, 20]);
       }
+      runWith(more, [[" --limit ", 1, rustReport([[HELD, ["it_breaks"], 20]])], rust(1, ["it_breaks"])], "--row", "--part", "rust:1/2", "--tell", tell);
+      assert.equal(JSON.parse(readFileSync(tell, "utf8")).failures[0].tries.passed, 19);
       runWith(more, [[" --limit ", 0, rustReport([[HELD, [], 20]]), "Not tried: Claude Code is not installed."], rust(1, ["it_breaks"])], "--row", "--part", "rust:1/2", "--tell", tell);
       assert.equal(JSON.parse(readFileSync(tell, "utf8")).failures[0].is, "real", "twenty exits cannot replace a missing client");
       const replay = runWith(more, [[" --grep ", 0, pageReport(Array(20).fill([MAY, "a", "expected"]))], ["test:browser", 1, pageReport([...names.map(name => [`web/tests/browser/${name}.spec.ts`, "good", "expected"]), [MAY, "a", "unexpected"]])]], "--row", "--part", "pages:1/2", "--tell", tell);
