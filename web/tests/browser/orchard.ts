@@ -34,6 +34,21 @@ export const test = base.extend<{ orchard: Orchard }>({
   },
 });
 
+/** Holds a request at the mock until the test releases it. WebKit can go past a Playwright route. */
+export function holdRequest(mock: Mock, method: "GET" | "POST", path: string) {
+  const arrived = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<void>();
+  const handle = mock.handle.bind(mock);
+  mock.handle = async (req, res) => {
+    if (req.method === method && req.url === path) {
+      arrived.resolve();
+      await answer.promise;
+    }
+    return handle(req, res);
+  };
+  return { asked: arrived.promise, release: answer.resolve };
+}
+
 /** The page with every component, under the same policy. Opens it before the test. */
 export const testComponents = base.extend<{ url: string }>({
   url: [async ({ page, reuseContext }, use) => {
@@ -125,17 +140,43 @@ async function busyScript(page: Page): Promise<string> {
 }
 
 /** The test can end in cleanup, so write what we know even if none of these calls ever returns. */
-function slowTap(page: Page, at: string, { file, line, project, repeatEachIndex }: TestInfo): void {
+function slowInput(page: Page, at: string, { file, line, project, repeatEachIndex }: TestInfo): void {
   const where = `${basename(file)}:${line} [${project.name}] repeat ${repeatEachIndex}`;
   console.warn(`${where} still waiting after 5 s at ${at}`);
   const late = new Promise<string>((done) => setTimeout(() => done("no reply"), 1500));
   const ask = (answer: Promise<string>) => Promise.race([answer.catch(() => "failed"), late]);
   void Promise.all([
-    ask(page.evaluate(() => document.visibilityState)),
+    ask(page.evaluate(() => {
+      const el = document.activeElement;
+      const focus = el instanceof HTMLIFrameElement ? "frame" : el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement ? "field" : "elsewhere";
+      return `${document.visibilityState}, focus: ${focus}, frames: ${document.querySelectorAll("iframe").length}`;
+    })),
     ask(page.evaluate(() => new Promise<string>((done) => requestAnimationFrame(() => done("drawn"))))),
     ask(chromeTime(page)),
     ask(busyScript(page)),
   ]).then(([state, frame, chrome, script]) => console.warn(`${where} page: ${state}, frame: ${frame}, Chrome: ${chrome}, JS: ${script}`));
+}
+
+/** The log is public. Name only the operation, never the key or the text. */
+function watchKey<Owner, Args extends unknown[]>(name: string, send: (this: Owner, ...args: Args) => Promise<void>, page: (owner: Owner) => Page) {
+  return async function (this: Owner, ...args: Args) {
+    const info = test.info();
+    const watch = setTimeout(() => slowInput(page(this), name, info), 5000);
+    try {
+      await send.apply(this, args);
+    } finally {
+      clearTimeout(watch);
+    }
+  };
+}
+
+const watched = new WeakSet<Page>();
+function watchKeyboard(page: Page) {
+  if (watched.has(page)) return;
+  watched.add(page);
+  const { keyboard } = page;
+  for (const kind of ["type", "press", "down", "up", "insertText"] as const)
+    keyboard[kind] = watchKey("keyboard." + kind, keyboard[kind], () => page);
 }
 
 /**
@@ -143,16 +184,20 @@ function slowTap(page: Page, at: string, { file, line, project, repeatEachIndex 
  * was sent taps again once the button stands still, and so does a click here. `page.mouse` does not.
  */
 export function tapsLikeAPerson(page: Page): void {
+  watchKeyboard(page);
+  page.context().on("page", watchKeyboard);
   const its = Object.getPrototypeOf(page.locator("html")) as Locator & { again?: true };
   if (its.again) return;
   its.again = true;
+  for (const kind of ["press", "pressSequentially"] as const)
+    its[kind] = watchKey("locator." + kind, its[kind], (locator: Locator) => locator.page());
   for (const kind of ["click", "dblclick"] as const) {
     const tap = its[kind];
     its[kind] = async function (this: Locator, options) {
       const told = () => this.page().getByText(/ had just (moved|changed).*, so nothing was sent\.$/).count();
       let at = "count before " + kind;
       const info = test.info();
-      const watch = setTimeout(() => slowTap(this.page(), at, info), 5000);
+      const watch = setTimeout(() => slowInput(this.page(), at, info), 5000);
       try {
         const before = await told();
         at = kind;
