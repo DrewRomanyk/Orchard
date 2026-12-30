@@ -13,7 +13,7 @@ import { join as path } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { hasRoom, MACS, macsVerdict, whyBroke } from "../macs-part.mjs";
+import { hasRoom, MACS, macsVerdict, UNPROTECTED, whyBroke, WITHOUT } from "../macs-part.mjs";
 import { failedByThemselves, failedSoFar, whyFailed } from "../what-ran.mjs";
 import { cut, forCheck, gaps, joined, quietly } from "./parts.mjs";
 
@@ -24,21 +24,7 @@ export const SHARES = ["rust:1/3", "rust:2/3", "rust:3/3", OTHERS];
 export const partsOf = (share, { steps }) => share === OTHERS ? [...new Set(steps.map(one => one.kind))].filter(kind => !["build", "rust"].includes(kind)) : ["build", share];
 /** What stands behind each result, so that nobody takes it for one of the owner's Mac. */
 export const WHERE = ", on GitHub's Macs";
-/**
- * Tests that pass without one thing that they ask on an owner's Mac: whether macOS hides its own programs, whose protection is off here. The
- * rest of them counts. Any other test that could not try something, or one of these for another reason, leaves no result, or a pass would
- * say more than what was played. So a new one first needs somebody who decides that, and stands here then.
- */
-export const UNPROTECTED = ["killed-host what_hides_from_a_dead_host_is_found_by_the_next_one", "process hidden::what_surely_belongs_to_a_run_ends_with_it_and_the_rest_is_only_named",
-  "process hidden::a_host_that_started_again_finds_what_hides_too", "process hidden::what_is_left_in_the_session_of_a_dead_guard_is_only_named", "run-through-a-plugin an_agent_that_hides_from_the_guard_is_not_taken_for_ended"];
-export const WITHOUT = "Not tried: whether macOS hides its own programs, because its protection is off";
 const ALLOWED = new Set(UNPROTECTED.map(one => `Rust: ${MACS}, ${one.split(" ")[1]}. ${WITHOUT}`));
-const HIDES = { process: "crates/runner/tests/process/hidden.rs" }, PROTECTION = "crates/runner/tests/common/protection.rs";
-/** What of that list the tests in Rust no longer have. check-repo.mjs asks for it, because that runs for every change. */
-export const wrongUntried = read => [...UNPROTECTED.filter((one) => {
-  const [program, name] = one.split(" ");
-  return !new RegExp(`#\\[(tokio::)?test[^]{0,200}?\\bfn ${name.split("::").at(-1)}\\(`).test(read(HIDES[program] ?? `journeys/${program}.rs`));
-}), ...read(PROTECTION).includes(`println!("${WITHOUT}");`) ? [] : [WITHOUT]];
 /** The first that could not be tried and has no place in that list. The log has the reason that it gave. */
 const notAllowed = (told, untried) => untried.find(one => !UNPROTECTED.includes(one)) ?? told.flatMap(one => one.leftOut).find(line => line.includes("Not tried: ") && !ALLOWED.has(line))?.split(". Not tried: ")[0]
   ?? told.flatMap(one => one.steps).find(one => /\bNOT TRIED\b/.test(one.said))?.name;

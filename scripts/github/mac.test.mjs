@@ -8,8 +8,9 @@ import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { isDivided, kindOf, readPart, share } from "../divide.mjs";
+import { UNPROTECTED, WITHOUT, wrongUntried } from "../macs-part.mjs";
 import { TRUNK } from "../trunk.mjs";
-import { partsOf, result, SHARES, UNPROTECTED, WITHOUT, wrongUntried } from "./mac.mjs";
+import { partsOf, result, SHARES } from "./mac.mjs";
 
 const SHA = "a".repeat(40), OLD = "b".repeat(40), SCRIPT = fileURLToPath(new URL("mac.mjs", import.meta.url));
 const NAMES = ["Repository", "Format", "Rust: build the Mac's part", "Rust: the Mac's part", "Rust: lint", "Script: what a Mac does otherwise", "Browser: test:panel --grep @mac"], RUST = NAMES[3];

@@ -31,7 +31,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHANCE, overdue, putDown, readIssues } from "./chance-issues.mjs";
-import { hasRoom, MACS, macsVerdict } from "./macs-part.mjs";
+import { hasRoom, MACS, macsVerdict, wrongUntried } from "./macs-part.mjs";
 import { AREAS, changesOf, saidStrict, strictLines, toGuard, whyStrict } from "./strict.mjs";
 import { ORIGINS, TRUNK } from "./trunk.mjs";
 import { coveredBy, HIDDEN, lastLinux, ONLY_BY_CHANCE, PASSED_THE_WHOLE, QUICK, WHOLES, whyFailed } from "./what-ran.mjs";
@@ -364,8 +364,9 @@ function commitOfTrunk(commit) {
 /** Lets GitHub's Macs play it. They only get the ID of the commit, and mac.yml writes the result there. Whoever starts it needs no Mac and waits for nothing. */
 function atGitHub(commit) {
   fetch(commit);
-  // The tests that hold there although macOS protects nothing came in together with this file. Without them five fail there each time, and that red would stay.
-  if (!git("ls-tree", "--name-only", commit, FLOW)) refuse(`${short(commit)} is older than ${FLOW}, and five of its tests would fail on GitHub's Macs whatever it changes. Its branch has to take in ${TRUNK} first, or it plays on an owner's Mac: the same command there without --at-github.`);
+  // Else five tests fail there each time, whatever the commit changes, and that red would stay.
+  const wrong = wrongUntried(file => git("ls-tree", "--name-only", commit, file) && git("show", `${commit}:${file}`));
+  if (wrong.length > 0) refuse(`GitHub's Macs hide no program, and ${short(commit)} does not have the tests that say so there: "${wrong[0]}" is missing. If its branch is older than they are, it takes in ${TRUNK} first. Else it plays on an owner's Mac: the same command there without --at-github.`);
   const FLOWS = "repos/{owner}/{repo}/actions/workflows/mac.yml", open = JSON.parse(gh("api", `${FLOWS}/runs?event=workflow_dispatch&per_page=100`)).workflow_runs.find(one => one.status !== "completed" && one.display_title === nameOfRun(commit));
   if (open) refuse(`GitHub's Macs already play ${short(commit)}: ${open.html_url}`);
   const { workflow_run_id: id, html_url: url } = JSON.parse(gh("api", `${FLOWS}/dispatches`, "--method", "POST", "-f", `ref=${TRUNK}`, "-F", "return_run_details=true", "-f", `inputs[commit]=${commit}`));

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { PROTECTION, sourceOf, UNPROTECTED, WITHOUT } from "./macs-part.mjs";
 import { ALSO_ON_A_MAC } from "./on-a-mac.mjs";
 
 let root, repo, home;
@@ -1031,12 +1032,14 @@ test("only a Mac runs that part", { skip: process.platform === "darwin" && "This
 });
 
 /** From a computer that is no Mac, unless this is one. */
+/** The tests in Rust that GitHub's Macs need, as far as somebody looks for them. */
+const ITS_TESTS = { ...Object.fromEntries([...Map.groupBy(UNPROTECTED, sourceOf)].map(([file, its]) => [file, its.map(one => `#[test]\nfn ${one.split(/ |::/).at(-1)}() {}\n`).join("\n")])), [PROTECTION]: `println!("${WITHOUT}");\n` };
 function atGitHub(...args) {
   const { status, stdout, stderr } = spawnSync(process.execPath, ["scripts/merge.mjs", "mac", ...args, "--at-github"], { cwd: repo, env: env(), encoding: "utf8" });
   return { code: status, out: stdout, error: stderr };
 }
 test("GitHub's Macs are asked for exactly the last commit, once, and only for what may run here, also on a Mac", () => {
-  trunk({ ".github/workflows/mac.yml": "name: Mac\n" });
+  trunk(ITS_TESTS);
   const head = pull(), titles = () => hub().runs.map(one => one.display_title), clean = hub();
   assert.match(atGitHub("1").out, new RegExp(`^GitHub's Macs play ${head.slice(0, 7)}: https://example\\.test/actions/runs/100\\n.*node scripts/wait\\.mjs run 100$`, "m"));
   assert.deepEqual([titles(), ofMac(head)], [[`The Mac's part of ${head}`], ["pending The Mac's part runs on GitHub's Macs, or waits for one"]]);
@@ -1062,13 +1065,19 @@ test("GitHub's Macs are asked for exactly the last commit, once, and only for wh
   assert.deepEqual([titles(), ofMac(head)], [[], []], "nobody was asked");
 });
 
-test("a commit from before GitHub's Macs could play it starts none and gets no red, until it has trunk, also on a Mac", () => {
-  const before = git("rev-parse", "origin/trunk"), old = pull(), now = trunk({ ".github/workflows/mac.yml": "name: Mac\n" }), said = /^\w{7} is older than \.github\/workflows\/mac\.yml, and five of its tests would fail .* take in trunk first, or it plays on an owner's Mac: /m;
-  for (const what of ["1", before]) assert.match(atGitHub(what).error, said);
-  assert.deepEqual([hub().runs, ofMac(old), ofMac(before)], [[], [], []], "nobody was asked");
-  const joined = merged(old, now);
-  assert.match(atGitHub("1").out, new RegExp(`^GitHub's Macs play ${joined.slice(0, 7)}: `, "m"));
-  assert(readFileSync(join(repo, ".git/FETCH_HEAD"), "utf8").includes(joined), "whoever starts it can lack the commit");
+test("a commit without the tests that hold on GitHub's Macs starts none there and gets no red, until it has them, also on a Mac", () => {
+  // The old tests have the same names, and say nothing of what they leave out.
+  const { [PROTECTION]: says, ...names } = ITS_TESTS, before = trunk(names), old = pull(), now = trunk({ [PROTECTION]: says });
+  const said = missing => new RegExp(`^GitHub's Macs hide no program, and \\w{7} does not have the tests that say so there: "${missing}" is missing\\. .* takes in trunk first\\. Else it plays on an owner's Mac: `, "m");
+  for (const what of ["1", before]) assert.match(atGitHub(what).error, said(WITHOUT));
+  const renamed = pull({ "journeys/killed-host.rs": "#[test]\nfn another() {}\n" });
+  assert.match(atGitHub("1").error, said(UNPROTECTED[0]));
+  assert.deepEqual([hub().runs, ...[old, before, renamed].map(ofMac)], [[], [], [], []], "nobody was asked");
+  // Whoever starts it never had the commit.
+  const joined = merged(old, now), there = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.test", ...args], { cwd: join(root, "origin"), encoding: "utf8" }).trim(), next = there("commit-tree", `${joined}^{tree}`, "-p", joined, "-m", "Next");
+  there("update-ref", "refs/heads/part", next);
+  edit(one => one.headRefOid = next);
+  assert.match(atGitHub("1").out, new RegExp(`^GitHub's Macs play ${next.slice(0, 7)}: `, "m"));
 });
 
 test("a yes of GitHub's Macs counts only if mac.yml of trunk said it of this very commit, and a red one whoever said it, also on a Mac", () => {

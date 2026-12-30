@@ -46,3 +46,20 @@ export function macsVerdict(said, { code, cut, isFull = false, where = "" }) {
   if (bad.length === 0 && (failed === 0 || why)) return { state: "error", says: `${short(`No result: ${why ?? `it ended with ${code}, and no step says why`}`, LETTERS - where.length)}${where}`, bad, more: why ? "" : last(said) };
   return { state: "failure", says: `${bad.length > 0 ? sayFailed(bad, LETTERS - where.length) : `Failed: ${failed} of its tests, and no step says which`}${where}`, bad };
 }
+
+/**
+ * Tests that pass without one thing that they ask on an owner's Mac: whether macOS hides its own programs, whose protection is off on GitHub's. The
+ * rest of them counts. Any other test that could not try something, or one of these for another reason, leaves no result, or a pass would
+ * say more than what was played. So a new one first needs somebody who decides that, and stands here then.
+ */
+export const UNPROTECTED = ["killed-host what_hides_from_a_dead_host_is_found_by_the_next_one", "process hidden::what_surely_belongs_to_a_run_ends_with_it_and_the_rest_is_only_named",
+  "process hidden::a_host_that_started_again_finds_what_hides_too", "process hidden::what_is_left_in_the_session_of_a_dead_guard_is_only_named", "run-through-a-plugin an_agent_that_hides_from_the_guard_is_not_taken_for_ended"];
+export const WITHOUT = "Not tried: whether macOS hides its own programs, because its protection is off";
+export const PROTECTION = "crates/runner/tests/common/protection.rs";
+/** Where one of them stands. */
+export const sourceOf = one => one.startsWith("process ") ? "crates/runner/tests/process/hidden.rs" : `journeys/${one.split(" ")[0]}.rs`;
+/** What of that list the tests in Rust do not have. check-repo.mjs asks for it, because that runs for every change, and merge.mjs before a commit plays there. */
+export const wrongUntried = read => [...UNPROTECTED.filter((one) => {
+  const name = one.split(" ")[1];
+  return !new RegExp(`#\\[(tokio::)?test[^]{0,200}?\\bfn ${name.split("::").at(-1)}\\(`).test(read(sourceOf(one)));
+}), ...read(PROTECTION).includes(`println!("${WITHOUT}");`) ? [] : [WITHOUT]];
