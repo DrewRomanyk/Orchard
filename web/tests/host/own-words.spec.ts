@@ -185,6 +185,8 @@ for (const passes of [false, true]) test(`a worker that has its result right aft
   await asks.click();
   await expect(page.getByRole("textbox", { name: "What should change?" })).toHaveValue("And say which bells ring");
   const back = dock(page).getByRole("button", { name: "Ask for changes", exact: true });
+  // It is refused as well if the check only begins while the tap is on its way.
+  await expect(page.getByRole("link", { name: "Checks Unit tests still running" })).toBeVisible();
   if (passes) {
     // The Host sends nothing back whose checks are not the ones that the owner saw. The words stay for the next tap.
     await page.route("**/api/phases/*/result", async (route) => {
