@@ -517,7 +517,7 @@ impl Store {
         now: i64,
     ) -> Result<Vec<String>> {
         let mut tx = self.write().await?;
-        let ended = end_over(&mut tx, space, Some(usable), now).await?;
+        let ended = end_over(&mut tx, space, Over::Any(usable), now).await?;
         tx.commit().await?;
         Ok(ended)
     }
@@ -603,11 +603,11 @@ impl Store {
         &self,
         space: &str,
         account: &str,
-        now: i64,
+        now: Clock<'_>,
     ) -> Result<Option<Vec<ToContinue>>> {
         // As that tap finds it. A question changes nothing, so none of this stays.
         let mut tx = self.write().await?;
-        end_over(&mut tx, space, None, now).await?;
+        end_over(&mut tx, space, Over::CameOn(account), now()).await?;
         held_by_budget(&mut tx, space, account).await
     }
 
@@ -653,29 +653,59 @@ impl Store {
     }
 }
 
-/// Ends each wait that is over, see [`Store::end_waits`]. Without `usable` only those whose news came.
+/// What says how late it is, in milliseconds. It is asked only once nobody else can write, because news from after
+/// that moment would look as if the clock had been set back.
+pub type Clock<'a> = &'a (dyn Fn() -> i64 + Sync);
+
+/// Which waits may end.
+#[derive(Clone, Copy)]
+pub(crate) enum Over<'a> {
+    /// Each one that is over. These are the kinds whose programs may run now.
+    Any(&'a BTreeSet<String>),
+    /// Only those of agents on this account whose news came.
+    CameOn(&'a str),
+}
+
+/// Ends the waits that are over, see [`Store::end_waits`].
 pub(crate) async fn end_over(
     tx: &mut SqliteConnection,
     space: &str,
-    usable: Option<&BTreeSet<String>>,
+    which: Over<'_>,
     now: i64,
 ) -> Result<Vec<String>> {
+    let account = match which {
+        Over::Any(_) => None,
+        Over::CameOn(account) => Some(account),
+    };
+    let here: Vec<String> = sqlx::query_scalar(
+        "SELECT w.phase FROM news_waits w JOIN runs r USING(space,phase,generation)
+        WHERE space=?1 AND w.ended IS NULL AND (?2 IS NULL OR r.account=?2)",
+    )
+    .bind(space)
+    .bind(account)
+    .fetch_all(&mut *tx)
+    .await?;
     // The clock was set back, and the wait does not get longer by that.
     sqlx::query(
         "UPDATE news_waits SET until=until-(since-?1), since=?1
-        WHERE space=?2 AND ended IS NULL AND since>?1",
+        WHERE space=?2 AND ended IS NULL AND since>?1
+        AND phase IN (SELECT value FROM json_each(?3))",
     )
     .bind(now)
     .bind(space)
+    .bind(json(&here))
     .execute(&mut *tx)
     .await?;
     let mut ended = Vec::new();
     for wait in waits(tx, space, None, true).await? {
-        let over = match (wait.ends_at, usable) {
+        if !here.contains(&wait.phase) {
+            continue;
+        }
+        let over = match (wait.ends_at, which) {
             (Some(at), _) if has_ended(at, now) => Some(None),
             // The news that came counts, whatever happened since.
-            (Some(_), _) | (None, None) => None,
-            (None, Some(usable)) => (why_over(tx, space, &wait, usable, now).await?).map(Some),
+            (Some(_), _) | (None, Over::CameOn(_)) => None,
+            (None, Over::Any(usable)) => (why_over(tx, space, &wait, usable, now).await?).map(Some),
         };
         let Some(why) = over else { continue };
         sqlx::query(

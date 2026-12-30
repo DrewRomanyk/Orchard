@@ -458,14 +458,13 @@ async fn allowing_an_account_names_nothing_of_an_archived_project() -> Result<()
         starts,
         goes_on: &[],
         later: true,
-        now: 60_000,
     };
-    let old = (desk.store).allow(tap(), "codex", Budget::NotSet, allows(&both));
+    let old = (desk.store).allow(tap(), "codex", Budget::NotSet, allows(&both), &|| 1);
     assert_eq!(old.await?, Tapped::Refused(Refusal::Outdated));
     done(
         (desk
             .store
-            .allow(tap(), "codex", Budget::NotSet, allows(&left)))
+            .allow(tap(), "codex", Budget::NotSet, allows(&left), &|| 1))
         .await?,
     );
     Ok(())

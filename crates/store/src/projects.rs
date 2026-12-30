@@ -7,7 +7,8 @@ use serde::Serialize;
 use sqlx::{Result, Row as _, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
-    Store, Worker, artifact_links,
+    Store, Worker,
+    artifact_links::{self, Clock, Over},
     beforehand::{Because, end_because, held_by_budget},
     board::tick,
     checks::{ProjectCheck, expect_checks, keep_accepted},
@@ -124,8 +125,6 @@ pub struct Allows<'a> {
     pub goes_on: &'a [(String, i64)],
     /// It said that agents there go on by themselves from then on, once their news has come.
     pub later: bool,
-    /// What time it is, because a wait can be over that no look of the Host has ended yet.
-    pub now: i64,
 }
 
 impl Store {
@@ -171,8 +170,9 @@ impl Store {
         account: &str,
         was: Budget,
         allows: Allows<'_>,
+        now: Clock<'_>,
     ) -> Result<Tapped<()>> {
-        self.decide_budget(tap, account, Budget::NoLimit, was, Some(allows))
+        self.decide_budget(tap, account, Budget::NoLimit, was, Some((allows, now)))
             .await
     }
 
@@ -182,9 +182,9 @@ impl Store {
         account: &str,
         budget: Budget,
         was: Budget,
-        said: Option<Allows<'_>>,
+        said: Option<(Allows<'_>, Clock<'_>)>,
     ) -> Result<Tapped<()>> {
-        let allows = said.unwrap_or_default();
+        let allows = said.map(|(allows, _)| allows).unwrap_or_default();
         let may_start = matches!(budget, Budget::NoLimit | Budget::Left);
         let (budget, was) = (name_of(&BUDGETS, budget), name_of(&BUDGETS, was));
         let shown: BTreeSet<_> = allows.starts.iter().map(|(id, n)| (&**id, *n)).collect();
@@ -211,8 +211,10 @@ impl Store {
             Some(_) => {}
         }
         if may_start {
-            if said.is_some() {
-                artifact_links::end_over(&mut tx, tap.space, None, allows.now).await?;
+            if let Some((_, now)) = said {
+                // Its wait can be over although no look of the Host has ended it yet.
+                let here = Over::CameOn(account);
+                artifact_links::end_over(&mut tx, tap.space, here, now()).await?;
             }
             let now = held_by_budget(&mut tx, tap.space, account).await?;
             let now: BTreeSet<_> = now.iter().map(|one| (&*one.phase, one.approval)).collect();

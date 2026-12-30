@@ -1115,7 +1115,7 @@ impl OwnerDesk for Orchard {
             let why = self.why_not_right_then(&one, &account).await?;
             starts.push((one, why));
         }
-        let continues = (self.store).continues_when_allowed(SPACE, &account.id, now());
+        let continues = (self.store).continues_when_allowed(SPACE, &account.id, &now);
         let continues = continues.await?;
         let later = continues.is_some();
         for one in continues.unwrap_or_default() {
@@ -2796,9 +2796,8 @@ impl OwnerDesk for Orchard {
                     starts: &starts,
                     goes_on: &goes_on,
                     later: set.later.unwrap_or(false),
-                    now: now(),
                 };
-                self.store.allow(tap, account, was, allows).await?
+                self.store.allow(tap, account, was, allows, &now).await?
             }
             _ => self.store.set_budget(tap, account, budget, was).await?,
         };
