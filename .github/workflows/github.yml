@@ -105,7 +105,7 @@ jobs:
         if: env.KIND == 'check'
         env:
           OTHERS_WAIT: ${{ steps.others.outputs.wait }}
-          # Only for how many jobs ask at once, see scripts/places.mjs.
+          # For how many jobs ask at once and into how many parts this goes, and for nothing else, see scripts/places.mjs.
           PLACES: ${{ vars.PLACES }}
         run: exec mise exec -- node scripts/github/parts.mjs plan
       - name: Keep the plan
