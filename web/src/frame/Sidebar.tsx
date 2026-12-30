@@ -367,13 +367,16 @@ function Initiatives({ all, work, states, here, folds }: { all: InitiativeSummar
         const done = tasks.filter(({ stage }) => stage === "done").length;
         return (
           <li key={id} className="pt-1">
-            <a data-initiative={id} href={href(["initiatives", id])} aria-current={here.initiative === id ? "page" : undefined} className={cn(ROW, "font-semibold")}>
-              <span className="grid min-w-0 flex-1 leading-tight">
-                <OneLine text={name} />
-                {!asks && tasks.length > 0 && <span className="truncate text-xs font-normal text-muted-foreground">{done} of {count(tasks.length, "task")} done</span>}
-              </span>
-              {asks && <><span className="sr-only">, ready to complete</span><Glyph state="complete" /></>}
-            </a>
+            <div className="flex">
+              <a data-initiative={id} {...menuOf(`initiative.${id}`)} href={href(["initiatives", id])} aria-current={here.initiative === id ? "page" : undefined} className={cn(ROW, BESIDE_MORE, "font-semibold")}>
+                <span className="grid min-w-0 flex-1 leading-tight">
+                  <OneLine text={name} />
+                  {!asks && tasks.length > 0 && <span className="truncate text-xs font-normal text-muted-foreground">{done} of {count(tasks.length, "task")} done</span>}
+                </span>
+                {asks && <><span className="sr-only">, ready to complete</span><Glyph state="complete" /></>}
+              </a>
+              <MoreAbout about={`initiative.${id}`} name={name} className={MORE} />
+            </div>
             <Tasks of={id} name={name} tasks={tasks} states={states} here={here.task} folds={folds} />
           </li>
         );

@@ -6,7 +6,7 @@ import { ChevronDown, ChevronRight } from "../components/icons.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
 import { useLines, type Waiting } from "../frame/lines.ts";
-import { PanelLink } from "../frame/SidePanel.tsx";
+import { RowLink, TaskLink } from "./RowLink.tsx";
 import { WORK, type Work } from "../frame/Sidebar.tsx";
 import { beforeTry, groupColor, groupOf, GROUPS, inWords, live, mergedColor, needing, phaseDot, unseenIn, type Group, type State } from "../frame/state.ts";
 import { Agent } from "../talk/Agent.tsx";
@@ -232,7 +232,7 @@ function Row({ one, tasks, artifacts, project }: { one: Shown; tasks: TaskSummar
     <li title={stepsOf(one).label} className={ROW}>
       <span className="flex h-5 items-center text-muted-foreground"><Bars level={level} /><span className="sr-only">{priorityWord[level]}</span></span>
       <div className="min-w-0">
-        <TaskName of={task} /> <a href={href(["tasks", task.id])} data-task={task.id} className={cn(COVERS, group === "done" && "font-medium")}><Inert text={task.title} /></a>
+        <TaskName of={task} /> <TaskLink task={task} className={cn(COVERS, group === "done" && "font-medium")} />
         {project && <ProjectLine of={project} className="text-sm text-muted-foreground" />}
       </div>
       <p className={cn(WHAT, group === "needs" && "text-foreground")}><What one={one} tasks={tasks} artifacts={artifacts} /></p>
@@ -252,7 +252,7 @@ function Other({ one, tasks, project }: { one: Waiting; tasks: TaskSummary[]; pr
     <li className={ROW}>
       <span className="flex h-5 items-center text-muted-foreground"><Bars level={priority} /><span className="sr-only">{priorityWord[priority]}</span></span>
       <div className="min-w-0">
-        {panel === null ? <a href={one.to} className={COVERS}>{title}</a> : <PanelLink panel={panel} className={COVERS}>{title}</PanelLink>}
+        <RowLink of={one.initiative ?? one.thread} href={one.to} panel={panel} className={COVERS}>{title}</RowLink>
         {project && <ProjectLine of={project} className="text-sm text-muted-foreground" />}
       </div>
       <p className={cn(WHAT, "text-foreground")}>{about ? <>{kind}: {about}</> : kind}</p>
@@ -341,7 +341,7 @@ function Board({ groups, names, tasks, artifacts }: { groups: Map<Group, Shown[]
                 const { level } = one.task.priority;
                 return (
                   <li key={one.task.id} title={stepsOf(one).label} className="relative grid gap-1 rounded-md border border-border bg-background px-2.75 py-2.5 text-sm hover:border-input">
-                    <a href={href(["tasks", one.task.id])} data-task={one.task.id} className={COVERS}><Inert text={one.task.title} /></a>
+                    <div><TaskLink task={one.task} className={COVERS} /></div>
                     {names?.has(one.task.projectId) ? <ProjectLine of={names.get(one.task.projectId)!} className="text-xs text-muted-foreground" />
                       : <p className="line-clamp-2 text-xs wrap-anywhere text-muted-foreground empty:hidden"><What one={one} tasks={tasks} artifacts={artifacts} /></p>}
                     <span className="flex items-center justify-between text-muted-foreground"><TaskName of={one.task} /><Dots one={one} className="ml-auto pr-2" /><Bars level={level} /><span className="sr-only">{priorityWord[level]}</span></span>

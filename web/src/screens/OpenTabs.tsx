@@ -59,10 +59,12 @@ export function useOpenTabs({ path }: Place, link: string | undefined, known: (a
   return {
     all, at,
     show: (key) => { const one = all.find((tab) => tab.key === key); if (one && key !== at) toTab(one.link); },
-    close: (key) => {
-      if (key !== at) return keep(open.filter((one) => keyOf(one) !== key));
-      leavesWithStep([link, ...open.filter((one) => keyOf(one) === key)]);
-      const next = all.find((tab) => tab.key === neighbour(keys, key));
+    close: (key, others = false) => {
+      if (!keys.includes(key)) return;
+      const removes = (one: string) => (keyOf(one) === key) !== others;
+      if (!removes(link)) return keep(open.filter((one) => !removes(one)));
+      leavesWithStep([link, ...open.filter(removes)]);
+      const next = all.find((tab) => tab.key === (others ? key : neighbour(keys, key)));
       return next ? closeInto(next.link) : closePanel();
     },
   };

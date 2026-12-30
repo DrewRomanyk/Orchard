@@ -14,6 +14,7 @@ import { writesElsewhere } from "../ui/focus.ts";
 import { toSettings } from "../ui/groups.ts";
 import { Place, Summary, Title, Wait } from "../ui/parts.tsx";
 import { Setting } from "../ui/setting.tsx";
+import { menuOf, MoreAbout } from "../ui/more.tsx";
 import { ProjectLine, ProjectName } from "../ui/project.tsx";
 import { href, NEW, promptAt } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
@@ -239,14 +240,15 @@ function Projects() {
         {(all) => all.length === 0 ? <p className="text-sm text-muted-foreground">No projects yet.</p> : (
           <ul className="list-none divide-y divide-border overflow-hidden rounded-lg border border-border bg-background">
             {all.map((one) => { const { id, paused, upstream, repo } = one; return (
-              <li key={id}>
-                <a href={toSettings(id)} className="flex min-h-touch items-center justify-between gap-4 px-4 py-3 text-foreground no-underline hover:bg-hover">
+              <li key={id} className="flex">
+                <a {...menuOf(`project.${id}`)} href={toSettings(id)} className="flex min-h-touch min-w-0 flex-1 items-center justify-between gap-4 px-4 py-3 text-foreground no-underline hover:bg-hover">
                   <span className="min-w-0 wrap-anywhere">
                     <span className="block font-semibold"><ProjectName of={one} />{paused && <span className="font-normal text-muted-foreground"> · Paused</span>}</span>
                     <span className="block text-xs text-muted-foreground"><Inert text={upstream?.repository ?? repo} /></span>
                   </span>
                   <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
                 </a>
+                <MoreAbout about={`project.${id}`} name={one.name} className="w-touch shrink-0" />
               </li>
             ); })}
           </ul>
