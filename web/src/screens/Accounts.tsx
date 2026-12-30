@@ -49,6 +49,7 @@ function AllowIt({ account }: { account: Account }) {
       {(allowing) => (
         <div className="grid gap-2">
           <ThatStarts {...allowing} />
+          {allowing.later && <p>From then on, agents on this account that wait for something go on by themselves when it comes.</p>}
           <Budget account={account} budget="no_limit" allowing={allowing}>Allow without a limit{atOnce(allowing) > 0 && ` and start ${count(atOnce(allowing), "agent")}`}</Budget>
         </div>
       )}
@@ -56,22 +57,24 @@ function AllowIt({ account }: { account: Account }) {
   );
 }
 
-const NOTHING: Allowing = { starts: [], goesOn: [] };
+const NOTHING: Allowing = { starts: [], goesOn: [], later: false };
 
 function Budget({ account, budget, allowing = NOTHING, children }: { account: Account; budget: SetBudget["budget"]; allowing?: Allowing; children: ReactNode }) {
   const change = useChange();
   // Whether it is ready now says nothing about what it may spend, and the owner may just have asked for that.
   const { ready: _, ...rests } = terms(account);
-  const shown = useShown({ ...rests, now: allowing.starts, goesOn: allowing.goesOn }, {
+  const shown = useShown({ ...rests, now: allowing.starts, goesOn: allowing.goesOn, later: allowing.later }, {
     now: newStarts.starts, goesOn: newStarts.goesOn,
     id: "the account", name: "the name", pays: "who pays",
     reach: "what it can reach", budget: "the budget",
+    later: (_, now) => (now ? "what goes on later" : undefined),
     // None of these says anything about what it may spend. Only the owner changes how it starts.
     starts: () => undefined, risk: () => undefined, signedIn: () => undefined, runsAs: () => undefined, plugin: () => undefined,
   });
   return (
     <Act change={change} shown={shown} onAct={(was) => void change.send<Account, SetBudget>(paths.account(was.id) + "/budget", {
       budget, was: was.budget, ...(was.now.length > 0 && { starts: was.now.map(({ phaseId, approval }) => ({ phaseId, approval })) }),
+      ...(was.goesOn.length > 0 && { goesOn: was.goesOn.map(({ phaseId }) => phaseId) }),
     }, {
       say: budget === "no_limit" ? "No limit chosen" : "Automatic starts turned off", focus: `account-${was.id}`,
     })}>{children}</Act>

@@ -101,6 +101,43 @@ test("the tap that allows an account names the approved work that it starts, and
   });
 });
 
+test("the tap that allows an account names the agents that go on, and says what happens to those that still wait", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const later = "agents on this account that wait for something go on by themselves when it comes";
+  const row = (name: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, exact: true }) });
+  await orchard.open("accounts");
+  await expect(row("Antigravity")).toContainText(later);
+  // Nothing goes on by itself on this one, whatever its budget is.
+  await expect(row("Claude Code").getByRole("button", { name: "Allow without a limit" })).toBeVisible();
+  await expect(row("Claude Code")).not.toContainText(later);
+
+  // Also not on one that is paid by use, although it may start by itself.
+  const google = mock.world.accounts.find(({ id }) => id === "acc-google")!;
+  google.byUse = { mark: "a", number: 1 };
+  mock.changed();
+  await expect(row("Antigravity")).not.toContainText(later);
+  delete google.byUse;
+  mock.changed();
+  await expect(row("Antigravity")).toContainText(later);
+
+  const task = mock.world.tasks.find(({ phaseDetails }) => phaseDetails.some(({ run }) => run))!;
+  const phase = task.phaseDetails.find(({ run }) => run)!;
+  const at = ago(600);
+  phase.run!.accountId = "acc-google";
+  delete phase.run!.asks;
+  Object.assign(phase, {
+    status: "continue", waitsFor: { on: [{ artifactId: "art-41", title: "#41", events: ["merged"] }], since: at, until: at, ended: "What it waited for has happened: “It was merged” at “#41”." },
+  });
+  mock.changed([task.id]);
+  await expect(row("Antigravity")).toContainText("What this agent waited for has happened, so it goes on then:");
+  await row("Antigravity").getByRole("button", { name: "I read what changed" }).click();
+  await audit(page);
+  await row("Antigravity").getByRole("button", { name: /^Allow without a limit/ }).click();
+  await expect(row("Antigravity")).toContainText("No limit, chosen by you");
+  expect(orchard.sent()).toHaveLength(1);
+  expect(orchard.sent()[0]).toMatchObject({ path: "/api/accounts/acc-google/budget", body: { budget: "no_limit", was: "not_set", goesOn: [phase.id] } });
+});
+
 test("an account shows which models its tool offers, and nobody asks before that is opened", async ({ page, orchard }) => {
   await orchard.open("accounts");
   const row = (name: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, exact: true }) });

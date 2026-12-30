@@ -935,7 +935,11 @@ pub fn allowing() -> Allowing {
     let Pausing {
         starts, goes_on, ..
     } = pausing();
-    Allowing { starts, goes_on }
+    Allowing {
+        starts,
+        goes_on,
+        later: true,
+    }
 }
 
 pub fn archiving() -> Archiving {
@@ -1922,7 +1926,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "SetBudget",
             json!({"requestId": "1", "budget": "no_limit", "was": "left",
-            "starts": [{"phaseId": "p", "approval": 4}]}),
+            "starts": [{"phaseId": "p", "approval": 4}], "goesOn": ["p2"]}),
         ),
         (
             "SetAtLimit",

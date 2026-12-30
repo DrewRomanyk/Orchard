@@ -384,6 +384,8 @@ export type Allowing = {
    * itself on this account.
    */
   goesOn: Array<GoesOnThen>,
+  /** Whether an agent there whose news comes only after that tap goes on by itself too. */
+  later: boolean,
 };
 
 /** Goes to who is shown. Refused if someone else would get the owner's words now. */
@@ -4714,6 +4716,8 @@ export type SetBudget = {
   was: Budget,
   /** `Allowing.starts` on screen. Absent, nothing may start with it. */
   starts?: Array<SeenStart>,
+  /** `phaseId` of each of `Allowing.goesOn` on screen. Absent, nothing may go on with it. */
+  goesOn?: Array<string>,
 };
 
 export type SetFavorite = {
