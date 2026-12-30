@@ -262,3 +262,24 @@ test("removing a project rule never ticks the draft choice on an open approval",
   await expect.poll(() => orchard.mock.task("t-guide").design.publication?.number).toBe(1);
   expect(body(orchard)).not.toHaveProperty("drafts");
 });
+
+test("lifting a person setting never ticks the draft choice on an open approval", async ({ page, orchard }) => {
+  places(orchard);
+  const path = "/api/tasks/t-guide/may-draft";
+  const kept = { action: "push", level: "space", says: "Pushing a commit always needs a person." };
+  let held = true;
+  await page.route(`**${path}`, async (route) => {
+    if (held) await route.fulfill({ json: { kept } });
+    else await route.continue();
+  });
+  await orchard.open("tasks/t-guide?show=design");
+  await expect(page.getByText(kept.says)).toBeVisible();
+  await expect(tick(page)).toHaveCount(0);
+  held = false;
+  await reads(page, path, () => orchard.mock.dropStreams());
+  await expect(tick(page)).toBeVisible();
+  await expect(tick(page)).not.toBeChecked();
+  await approves(page);
+  await expect.poll(() => orchard.mock.task("t-guide").design.publication?.number).toBe(1);
+  expect(body(orchard)).not.toHaveProperty("drafts");
+});
