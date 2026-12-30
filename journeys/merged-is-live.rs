@@ -105,6 +105,17 @@ fn a_place_says_whether_the_merge_of_a_task_is_there() {
     runs("v2", &[&merged]);
     assert_eq!(contains(&look()), of_task("yes"));
     // The task is finished, so this waits beside it and asks nobody for anything.
+    let on_home = |host: &Orchard| {
+        let inbox = host.get("/api/inbox");
+        inbox["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|one| one["taskId"] == task && one["kind"] == "news")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert!(on_home(&orchard).is_empty());
     let done = orchard.task(&task);
     assert_eq!(news(&done, "waiting"), ["change.arrived"], "{done:#}");
     assert_eq!(news(&orchard.task(&task), "held"), [""; 0]);
@@ -120,6 +131,51 @@ fn a_place_says_whether_the_merge_of_a_task_is_there() {
     assert_eq!(contains(&back), of_task("no"));
     assert_eq!(news(&orchard.task(&task), "held"), ["change.left"]);
     assert_eq!(news(&orchard.task(&other), "held"), [""; 0]);
+    let first = on_home(&orchard);
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0]["section"], "needs_you");
+    assert_eq!(first[0]["detail"], "One piece of news waits for you.");
+    runs("v3", &[&merged]);
+    assert_eq!(contains(&look()), of_task("yes"));
+    runs("v1", &[]);
+    assert_eq!(contains(&look()), of_task("no"));
+    orchard.stop();
+
+    // Stand in for a failed request arriving after the rollback on the same link.
+    desk.place.sql(
+        "UPDATE artifact_news SET event='request.failed', says='The request failed.', at=at+1000
+        WHERE seq=(SELECT max(seq) FROM artifact_news WHERE event='change.left')",
+    );
+    let orchard = Orchard::start_as(&desk.place, Some(seldom));
+    let done = orchard.task(&task);
+    assert_eq!(news(&done, "held"), ["change.left", "request.failed"]);
+    let link = done["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|one| one["artifact"]["kindId"] == PLACE)
+        .unwrap();
+    let mixed = on_home(&orchard);
+    assert_eq!(mixed.len(), 1);
+    assert_eq!(mixed[0]["detail"], "2 pieces of news wait for you.");
+    assert_eq!(mixed[0]["at"], link["held"][0]["at"]);
+    assert_eq!(mixed[0]["at"], first[0]["at"]);
+    let path = format!("/api/links/{}/news", text(&link["linkId"]));
+    orchard.tap(
+        &path,
+        &json!({"news": [link["held"][1]["id"]], "send": false}),
+    );
+    assert_eq!(on_home(&orchard), first);
+    let pause = format!("/api/projects/{project}/pause");
+    orchard.tap(&pause, &json!({"newest": orchard.get(&pause)["newest"]}));
+    assert_eq!(on_home(&orchard)[0]["section"], "paused");
+    assert_eq!(news(&orchard.task(&task), "held"), ["change.left"]);
+    orchard.tap(
+        &path,
+        &json!({"news": [link["held"][0]["id"]], "send": false}),
+    );
+    assert!(news(&orchard.task(&task), "held").is_empty());
+    assert!(on_home(&orchard).is_empty());
     orchard.stop();
 }
 
