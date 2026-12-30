@@ -573,21 +573,25 @@ pub(crate) async fn at_work<'e>(
 }
 
 /// Ends those of `waits`, each phase with its generation, that are still at work here. They wait for
-/// room on the disk, and nothing of them was made.
+/// room on the disk, and nothing of them was made. If a displayed waiter began, the caller must
+/// roll back the tap. One that has ended since is no longer among the active generations.
 pub(crate) async fn end_waiting(
     tx: &mut SqliteConnection,
     space: &str,
     of: Of<'_>,
     waits: &[(String, i64)],
-) -> Result<Vec<Worker>> {
+    shown: &[(String, i64)],
+) -> Result<Option<Vec<Worker>>> {
     let mut ended = vec![];
     for one in at_work(&mut *tx, space, of).await? {
-        let mut waits = waits.iter();
-        if waits.any(|(phase, generation)| (phase, *generation) == (&one.phase, one.generation)) {
-            ended.extend(cut_off(tx, space, Of::Phase(&one.phase)).await?);
+        let key = (one.phase, one.generation);
+        if waits.contains(&key) {
+            ended.extend(cut_off(tx, space, Of::Phase(&key.0)).await?);
+        } else if shown.contains(&key) {
+            return Ok(None);
         }
     }
-    Ok(ended)
+    Ok(Some(ended))
 }
 
 impl Store {
