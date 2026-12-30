@@ -3,7 +3,6 @@
 //! whole, and each tool call names its session. In place of the model stands
 //! a server of this test, so nobody signs in and nothing is paid. Without Codex there is nothing to
 //! ask, and the test says so.
-#![cfg_attr(on_a_mac_too, doc = "Codex may be missing on the other computer")]
 
 #[path = "common/model.rs"]
 mod model;
@@ -23,6 +22,7 @@ use serde_json::{Value, json};
 /// Codex treats a model that it knows in another way than one that only a gateway knows.
 const MODELS: [&str; 2] = ["gpt-6-luna", "main.models.opus"];
 
+#[cfg_attr(on_a_mac_too, doc = "Codex has another sandbox there")]
 #[test]
 fn a_long_brief_reaches_the_model_whole() {
     if on_path("codex").is_none() {
@@ -53,6 +53,7 @@ fn a_long_brief_reaches_the_model_whole() {
 
 /// The Host tells the sessions in a closed room apart by this. Omnigent starts Codex with helpers,
 /// and each of them has an `orchard mcp` of its own.
+#[cfg_attr(on_a_mac_too, doc = "Codex has another sandbox there")]
 #[test]
 fn the_agent_and_its_helper_name_one_session() {
     if on_path("codex").is_none() {
