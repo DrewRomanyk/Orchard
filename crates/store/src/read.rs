@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use orchard_core::{
     AccountKind, Budget, Disposition, RoutePolicy, RunFor,
+    delivery::NOTE,
     document::{Edit, compare},
     handoff::{Asker, Blocked, Fenced, may_replace},
     lead::{LastRun, Skip},
@@ -14,6 +15,7 @@ use orchard_core::{
     review::Word,
     same_agent::Agent as NextAgent,
 };
+use serde::Deserialize;
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
@@ -29,7 +31,7 @@ use crate::{
     left_out::{LeftOut, Rest, left_out, rest},
     limits::{AfterLimitView, LimitChoiceView, choices, view, views},
     optional::{self, OffStep, OptionalView},
-    own_words::{Fate, note_fate, place},
+    own_words::{DECIDED, Fate, note_fate, place},
     pauses::{self, For, PauseView},
     plugins::steered,
     projects::{Agent, budget_named, kind_named},
@@ -511,8 +513,8 @@ pub struct PhaseView {
     /// The project's checks on that save.
     pub checks: Vec<CheckView>,
     pub evidence: Vec<EvidenceView>,
-    /// Why the phase needs another worker although it had a result, if the owner said so.
-    pub returned: Option<Returned>,
+    /// Why the owner returned the last result, with the delivery of that decision under this approval.
+    pub returned: Option<(Returned, i64)>,
     /// What the current or next worker has not handled. What somebody said comes before the
     /// results of checks, each oldest first.
     pub waiting: Vec<MessageView>,
@@ -615,8 +617,8 @@ pub struct MessageView {
     pub id: i64,
     /// One of the kinds in `orchard_core::delivery`.
     pub kind: String,
-    /// The question it answers, the check's name, or the ID of a question for the Lead. Empty for
-    /// the others.
+    /// The question it answers, the check's name, the ID of a question for the Lead, or the
+    /// result a decision note returns (formerly just "decided").
     pub about: String,
     pub text: String,
     /// What the chosen option means. Empty for anything but an answer with one.
@@ -625,8 +627,7 @@ pub struct MessageView {
     pub commit: String,
     /// The end of what that run printed, as long as no later run on that commit replaced it.
     pub output: String,
-    /// A note from before the current approval, or before earlier work was reopened, that a worker
-    /// already marked as handled.
+    /// A note from before the current approval, or handled before earlier work was reopened.
     pub outdated: bool,
     pub author: String,
     pub at: String,
@@ -759,17 +760,18 @@ pub(crate) async fn limits(
     space: &str,
     more: i64,
 ) -> Result<HashMap<String, AtLimit>> {
-    let rows: Vec<(String, String, String, i64, bool)> = sqlx::query_as(
+    let rows: Vec<(String, String, String, i64, bool)> = sqlx::query_as(concat!(
         "WITH named AS (SELECT *, limited_until<=?2 OR datetime(limited_until,'unixepoch') IS NULL
             AS guessed FROM runs WHERE space=?1 AND limited_until IS NOT NULL),
         hits AS (SELECT account, detail, ended_at, guessed,
             iif(guessed, unixepoch(ended_at)+3600, limited_until) AS until FROM named h
             WHERE NOT EXISTS (SELECT 1 FROM runs n WHERE n.space=?1 AND n.account=h.account
                 AND n.started_at>h.ended_at AND n.ending IN ('asked','finished')
-                -- A lighter model that works says nothing about the one that reached the limit.
-                AND NOT EXISTS (SELECT 1 FROM after_limits a JOIN limit_choices c ON c.number=a.choice
-                    WHERE a.space=n.space AND a.phase=n.phase AND a.next=n.generation
-                    AND c.step='lighter')))
+                -- A lighter model that works says nothing about another one that reached the limit. A run
+                -- without a named model can have used it on the side, so it counts as another one.
+                AND NOT (h.asked_model IS NOT n.asked_model AND ",
+        crate::limits::on_lighter!(),
+        ")))
         SELECT account, detail, strftime('%Y-%m-%dT%H:%M:%SZ',until,'unixepoch'), until, guessed
         FROM hits h WHERE unixepoch()-?3<until
         -- A guess says nothing if a tool named the time of a limit that held at that moment. Otherwise it
@@ -777,8 +779,8 @@ pub(crate) async fn limits(
         AND NOT (guessed AND EXISTS (SELECT 1 FROM hits k WHERE k.account=h.account AND NOT k.guessed
             AND k.until>unixepoch(h.ended_at)))
         -- The last row counts: what a tool said before a guess, and of those the one that takes longest.
-        ORDER BY guessed DESC, until, ended_at",
-    )
+        ORDER BY guessed DESC, until, ended_at"
+    ))
     .bind(space)
     .bind(NO_RESET)
     .bind(more)
@@ -1617,6 +1619,30 @@ impl Store {
             .map(|row| Ok((row.try_get("name")?, MessageView::from(row)?)))
             .collect()
     }
+
+    /// By the ID of each phase, what its agents heard from the owner and what still counts under the present
+    /// approval, oldest first.
+    pub async fn told_there(
+        &self,
+        space: &str,
+        task: &str,
+    ) -> Result<BTreeMap<String, Vec<ToldThere>>> {
+        let mut tx = self.0.begin().await?;
+        by_phase(&mut tx, TOLD_THERE, (space, task), |row| {
+            Ok(ToldThere {
+                publication: row.try_get("publication")?,
+                said: MessageView::from(row)?,
+            })
+        })
+        .await
+    }
+}
+
+/// What the owner said to the agents of a step, and the approval that it is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToldThere {
+    pub publication: i64,
+    pub said: MessageView,
 }
 
 impl TaskLine {
@@ -2133,11 +2159,19 @@ const EVIDENCE: &str = "SELECT e.*, s.files, f.files IS s.files AND EXISTS (
     JOIN workers w ON w.space=s.space AND w.phase=s.phase AND w.generation=s.generation
     WHERE e.space=?1 AND f.task=?2 ORDER BY e.id";
 
+macro_rules! earlier_approval {
+    () => {
+        "e.revision<>(SELECT coalesce(max(b.number),0)
+        FROM publications b WHERE b.space=p.space AND b.task=p.task)"
+    };
+}
+
 /// A check's result says nothing once the same check ended again for this phase. What a check
 /// printed is left out if another command ran under its name since.
 const WAITING: &str = concat!("SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e.at, ", note_fate!(), ",
     coalesce(o.consequence,'') AS consequence, coalesce(k.output,'') AS output,
-    iif(e.kind='check_changed',e.revision,'') AS ran_on, 0 AS outdated
+    iif(e.kind='check_changed',e.revision,'') AS ran_on,
+    e.kind='note' AND ", earlier_approval!(), " AS outdated
     FROM deliveries d JOIN events e ON e.space=d.space AND e.seq=d.seq
     LEFT JOIN answers a ON a.space=d.space AND a.request=e.artifact AND a.kind=e.kind
     LEFT JOIN responses o ON o.space=a.space AND o.id=a.response
@@ -2167,12 +2201,14 @@ const JOINED: &str = "SELECT j.*,
 macro_rules! said {
     () => {
         concat!(
-            "SELECT d.phase, p.name, d.id, e.kind, e.key, e.value, e.author, e.at, ",
+            "SELECT d.phase, p.name, d.id, e.kind, e.key, e.value, e.author, e.at,
+    coalesce(q.publication,cast(e.revision AS INTEGER)) AS publication, ",
             note_fate!(),
             ",
     coalesce(o.consequence,'') AS consequence, '' AS output, '' AS ran_on,
-    e.kind='note' AND (d.generation<=p.redo_after OR e.revision<>(SELECT max(b.number)
-        FROM publications b WHERE b.space=p.space AND b.task=p.task)) AS outdated
+    e.kind='note' AND (d.generation<=p.redo_after OR ",
+            earlier_approval!(),
+            ") AS outdated
     FROM deliveries d JOIN events e ON e.space=d.space AND e.seq=d.seq
     JOIN phases p ON p.space=d.space AND p.id=d.phase
     LEFT JOIN requests q ON q.space=d.space AND q.id=e.artifact
@@ -2212,6 +2248,16 @@ const TOLD_BEFORE: &str = concat!(
     "AND (d.state='done' OR d.state='leased' AND d.phase<>?2)
     AND p.shares_agent=1 AND p.id IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
     ORDER BY ",
+    place!(),
+    ") WHERE outdated=0"
+);
+
+/// By step, what the owner said there, for whoever works on a later one: it can have changed what is right, and
+/// the design does not say so. What the Lead said decides nothing and is left out, or it would steer a review.
+const TOLD_THERE: &str = concat!(
+    "SELECT * FROM (",
+    said!(),
+    "AND p.task=?2 AND e.kind<>'interpretation' AND d.state IN ('done','leased') ORDER BY ",
     place!(),
     ") WHERE outdated=0"
 );
@@ -2259,10 +2305,17 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
         r.aside_files IS NOT NULL AS edits_kept,
         EXISTS (SELECT 1 FROM unsettled u WHERE u.space=f.space AND u.task=f.task
             AND u.phase<>f.phase) AS other_runs,
-        (SELECT iif(n.decision='accepted' AND n.superseded=0,NULL,n.decision) FROM results n
-            WHERE n.space=f.space AND n.phase=f.phase AND n.generation>p.redo_after
-            ORDER BY n.generation DESC LIMIT 1) AS returned
+        n.id AS last_result, n.note AS decision_note, n.publication AS decided_under,
+        iif(n.decision='accepted' AND n.superseded=0,NULL,n.decision) AS returned,
+        CASE WHEN n.decision='accepted' AND n.superseded AND NOT EXISTS (
+            SELECT 1 FROM events e WHERE e.space=f.space AND e.artifact=f.phase
+            AND e.connection IS NULL AND e.kind='note' AND e.key=n.id)
+        THEN (SELECT c.what FROM commands c WHERE c.space=f.space AND c.about=n.id
+            AND c.what LIKE '[[\"reopen\",%' LIMIT 1) END AS old_reopen
         FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
+        LEFT JOIN results n ON n.rowid=(SELECT last.rowid FROM results last
+            WHERE last.space=f.space AND last.phase=f.phase AND last.generation>p.redo_after
+            ORDER BY last.generation DESC LIMIT 1)
         LEFT JOIN saves s ON s.space=f.space AND s.phase=f.phase AND s.number=f.save
         LEFT JOIN workers w ON w.space=f.space AND w.phase=f.phase AND w.generation=f.generation
         LEFT JOIN runs r ON r.space=f.space AND r.phase=f.phase AND r.generation=f.generation
@@ -2302,6 +2355,9 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             can_follow.push((id.clone(), row.try_get("publication")?));
         }
         let other_runs = may_start && row.try_get("other_runs")?;
+        let waiting = waiting.remove(&id).unwrap_or_default();
+        let taken_up = taken_up.remove(&id).unwrap_or_default();
+        let returned = returned_note(row, waiting.iter().chain(&taken_up))?;
         Ok(PhaseView {
             purpose: row.try_get("purpose")?,
             proof: row.try_get("proof")?,
@@ -2328,13 +2384,9 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             },
             checks: checks.remove(&id).unwrap_or_default(),
             evidence: evidence.remove(&id).unwrap_or_default(),
-            returned: match row.try_get("returned")? {
-                Some("sent_back") => Some(Returned::SentBack),
-                Some(_) => Some(Returned::Reopened),
-                None => None,
-            },
-            waiting: waiting.remove(&id).unwrap_or_default(),
-            taken_up: taken_up.remove(&id).unwrap_or_default(),
+            returned,
+            waiting,
+            taken_up,
             went_ahead: facts.went_ahead,
             joined: joined.remove(&id).and_then(|mut all| all.pop()),
             id,
@@ -2347,6 +2399,58 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
         phase.expect("it is one of them").same_agent = same_agent;
     }
     Ok(phases)
+}
+
+/// A new reopening can be under a later approval than the result. Only its own note counts.
+/// Before notes named the result, the upgrade to data 58 marked every pending note and no handled
+/// one. Check those words against the recorded decision instead of trusting that marker.
+fn returned_note<'a>(
+    row: &SqliteRow,
+    notes: impl Iterator<Item = &'a MessageView>,
+) -> Result<Option<(Returned, i64)>> {
+    let decision = match row.try_get("returned")? {
+        Some("sent_back") => Returned::SentBack,
+        Some("accepted") => Returned::Reopened,
+        _ => return Ok(None),
+    };
+    let result: &str = row.try_get("last_result")?;
+    let publication: i64 = row.try_get("publication")?;
+    let current = notes.filter(|m| m.kind == NOTE && !m.outdated);
+    let mut earlier = vec![];
+    for note in current {
+        if note.about == result {
+            return Ok(Some((decision, note.id)));
+        }
+        if note.about.is_empty() || note.about == DECIDED {
+            earlier.push(note);
+        }
+    }
+    let reason = match decision {
+        Returned::SentBack if row.try_get::<i64, _>("decided_under")? == publication => {
+            row.try_get::<String, _>("decision_note")?
+        }
+        Returned::Reopened => {
+            let what = row.try_get::<Option<&str>, _>("old_reopen")?;
+            let Some(note) = what.and_then(|s| reopened_with(s, result, publication)) else {
+                return Ok(None);
+            };
+            note
+        }
+        _ => return Ok(None),
+    };
+    let mut matches = earlier.into_iter().filter(|m| m.text == reason);
+    Ok(match (matches.next(), matches.next()) {
+        (Some(note), None) => Some((decision, note.id)),
+        _ => None,
+    })
+}
+
+// The receipt can have a second JSON value for work the owner went on without.
+fn reopened_with(what: &str, result: &str, publication: i64) -> Option<String> {
+    let mut receipt = serde_json::Deserializer::from_str(what);
+    let ((action, id, under), _, note): ((String, String, i64), serde::de::IgnoredAny, String) =
+        Deserialize::deserialize(&mut receipt).ok()?;
+    (action == "reopen" && id == result && under == publication).then_some(note)
 }
 
 fn fenced(row: &SqliteRow) -> Result<Fenced> {

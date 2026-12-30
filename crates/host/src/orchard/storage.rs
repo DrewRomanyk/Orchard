@@ -499,8 +499,8 @@ mod tests {
         assert_eq!(sizes(&places, || false).map(|_| ()), None);
 
         // And none of the other half goes on when Orchard closes.
-        write("prepared/p2/orchard/bun.lock", 1);
-        write("prepared/p2/bun/file", 1);
+        write("prepared/j2/orchard/bun.lock", 1);
+        write("prepared/j2/bun/file", 1);
         assert_eq!(downloads::clearable(&places, || true).len(), 1);
         assert!(downloads::clearable(&places, || false).is_empty());
 
@@ -554,12 +554,13 @@ mod tests {
         };
         let prepared = places.root().join("prepared");
         let elsewhere = root.join("elsewhere");
+        fill(&prepared.join("j1"));
         fill(&prepared.join("p1"));
-        fill(&prepared.join(".p2.12-0.old"));
-        fill(&prepared.join("p4.12.aside"));
-        fill(&elsewhere.join("p3"));
-        symlink(elsewhere.join("p3"), prepared.join("p3")).unwrap();
-        assert_eq!(offered(), ["p1"]);
+        fill(&prepared.join(".j2.12-0.old"));
+        fill(&prepared.join("j4.12.aside"));
+        fill(&elsewhere.join("j3"));
+        symlink(elsewhere.join("j3"), prepared.join("j3")).unwrap();
+        assert_eq!(offered(), ["j1"]);
 
         fs::remove_dir_all(&prepared).unwrap();
         symlink(&elsewhere, &prepared).unwrap();
@@ -571,12 +572,12 @@ mod tests {
     fn what_is_still_there_under_any_name_does_not_count_as_cleared() {
         let dir = tempfile::tempdir().unwrap();
         let places = Places::open(&dir.path().canonicalize().unwrap()).unwrap();
-        let (own, copy) = (places.prepared("p1"), places.read_copy("abc"));
+        let (own, copy) = (places.prepared("j1"), places.read_copy("abc"));
         let beside = |of: &Path, name: &str| of.with_file_name(name);
         for (of, name, is_later) in [
-            (&own, "p1", false),
-            (&own, "p1.5.aside", false),
-            (&own, ".p1.5.aside.12-0.old", true),
+            (&own, "j1", false),
+            (&own, "j1.5.aside", false),
+            (&own, ".j1.5.aside.12-0.old", true),
             (&copy, "abc.git", false),
             (&copy, ".abc.git.12-0.old", true),
         ] {
@@ -596,7 +597,7 @@ mod tests {
         fs::remove_file(&own).unwrap();
 
         // Two of the same: both have to go.
-        let both = [".p1.5.aside.12-0.old", ".p1.6.aside.12-1.old"].map(|name| beside(&own, name));
+        let both = [".j1.5.aside.12-0.old", ".j1.6.aside.12-1.old"].map(|name| beside(&own, name));
         both.iter().for_each(|one| fs::create_dir(one).unwrap());
         let Went::Later(mut left) = became(&places, &own) else {
             panic!("they are still there");
@@ -623,8 +624,8 @@ mod tests {
         }
 
         // Of another one, and only the note that these were cleared.
-        fs::create_dir_all(beside(&own, "p2.5.aside")).unwrap();
-        fs::create_dir_all(beside(&own, ".p2.5.aside.12-0.old")).unwrap();
+        fs::create_dir_all(beside(&own, "j2.5.aside")).unwrap();
+        fs::create_dir_all(beside(&own, ".j2.5.aside.12-0.old")).unwrap();
         fs::create_dir_all(own.join("orchard")).unwrap();
         fs::write(own.join("orchard/cleared"), "").unwrap();
         assert!(became(&places, &own) == Went::Yes);

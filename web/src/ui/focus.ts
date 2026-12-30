@@ -110,32 +110,24 @@ export function arrive(el: HTMLElement | null | undefined, options: FocusOptions
  */
 export function useGoesOnTyping(field: RefObject<HTMLTextAreaElement | null>, place: Place): void {
   useLayoutEffect(() => {
-    const now = field.current!, was = lastWrote();
-    // In a window that gets narrow it goes in one step and comes in the next. That is before the title of its new place asks.
-    if (was?.goesOn && was.id === now.id && document.activeElement === document.body) {
-      arrive(now);
-      if (document.activeElement === now) was.goesOn(now);
-    }
+    const now = field.current!;
     return () => {
       if (document.activeElement !== now) return;
       const { id, selectionStart, selectionEnd, selectionDirection } = now;
-      const goesOn = (next: HTMLTextAreaElement) => next.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
-      const its = wrote = { id, place, goesOn } as NonNullable<typeof wrote>;
-      // One that comes back later, as when a worker begins again, finds an owner who does something else by then.
-      void drawn().then(() => delete its.goesOn);
+      wrote = { id, place };
       // The new one is there once all of this is drawn. A key is a task of its own, so none comes before that.
       queueMicrotask(() => {
         const next = document.getElementById(id);
         if (!(next instanceof HTMLTextAreaElement) || location.hash !== place.hash) return;
         next.focus();
-        goesOn(next);
+        next.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
       });
     };
   }, [field, place]);
 }
 
 /** The field that went away under the owner's hands, and where it stood. After any step it counts no more, also not after one that leads back. */
-let wrote: { id: string; place: Place; goesOn?: (now: HTMLTextAreaElement) => void } | undefined;
+let wrote: { id: string; place: Place } | undefined;
 const lastWrote = () => (wrote?.place === here() ? wrote : undefined);
 
 /**

@@ -16,9 +16,9 @@ use crate::{
     commands::{Refusal, Tap},
     conversations::goes_on_after,
     leads::{Which, allow_time, hand_up, next_run},
+    limits::is_at_limit,
     pauses::{For, PauseShown},
     projects::{dispatch, kind_named},
-    read::limits,
     runs::stop_by_owner,
     values::{PhaseFacts, from_json},
     workers::{
@@ -379,7 +379,7 @@ async fn begin(
         return Ok(Err(Over::SignedIn));
     }
     // It can have found the limit with its last words.
-    if limits(&mut *tx, space, 0).await?.contains_key(&one.account) {
+    if is_at_limit(tx, old).await? {
         return Ok(Err(Over::Limit));
     }
     let start = match &one.is_for {
@@ -510,7 +510,7 @@ pub(crate) async fn give(
         Some(Disposition::Inbox) => return Ok(Err(Refusal::Handoff(Blocked::Paused))),
         Some(Disposition::Block) | None => return Ok(Err(Refusal::Handoff(Blocked::Denied))),
     }
-    if limits(&mut *tx, space, 0).await?.contains_key(&account) {
+    if is_at_limit(tx, worker).await? {
         return Ok(Err(Refusal::AtLimit));
     }
     let people = (signed_in.as_deref(), now.signed_in);
