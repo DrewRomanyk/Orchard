@@ -2380,6 +2380,14 @@ impl OwnerDesk for Orchard {
             return Err(outdated("The pack of this workflow has changed."));
         }
         let workflow = &kept.workflow;
+        // A direct import erases the draft when it makes the task. A Lead’s list keeps it.
+        if workflow.id == brief::SMALL_CHANGE
+            && let Some(number) = new.draft
+            && let Some((draft, None)) = self.store.draft(SPACE, number).await?
+            && draft.design.trim() == new.design.trim()
+        {
+            return Err(Refusal::new(Problem::Blocked, brief::IMPORTED));
+        }
         let phases: Vec<_> = (workflow.steps.iter()).map(new_phase).collect();
         let parts = optional::parts(workflow);
         let task = store::NewTask {

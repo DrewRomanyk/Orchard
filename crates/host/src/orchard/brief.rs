@@ -168,13 +168,12 @@ pub(super) fn origin(tool: &str) -> String {
 }
 
 pub const SMALL_CHANGE: &str = "engineering/small-change";
+pub const IMPORTED: &str = "Write your own plan before approving a connected tool’s draft.";
 
 /// The same plan goes to Build whether approved on the list or on the task.
 pub fn check_plan(template: &str, text: &str, imported: bool) -> Result<(), String> {
     if imported {
-        return Err(
-            "A connected tool’s draft needs a plan of your own before you can approve it.".into(),
-        );
+        return Err(IMPORTED.into());
     }
     let missing = orchard_core::document::missing_plan_parts(template, text);
     if missing.is_empty() {

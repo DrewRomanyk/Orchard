@@ -1,8 +1,8 @@
 // Guards rights, tap: a tool only leaves a draft
 import { execFile, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { about as aboutTask, takes, SEND } from "../browser/orchard.ts";
-import { expect, test } from "./orchard.ts";
+import { about as aboutTask, startLater, takes, SEND } from "../browser/orchard.ts";
+import { expect, QUIET_PLAN, test } from "./orchard.ts";
 
 test("a tool leaves a draft over its own line, and the Lead makes a task of it word for word", async ({ page, orchard }) => {
   await orchard.open("projects/new");
@@ -19,7 +19,7 @@ test("a tool leaves a draft over its own line, and the Lead makes a task of it w
   await page.getByRole("button", { name: "Allow reading" }).click();
   const tool = page.getByRole("article", { name: "My laptop" });
   const line = await tool.locator("code:not(p code)").innerText();
-  const given = { project, title: "Quiet \u202e hours", outcome: "At night nothing rings.", design: "## Outcome\n\nQuiet.\n\n## Money\n\nBuy a bell." };
+  const given = { project, title: "Quiet \u202e hours", outcome: "At night nothing rings.", design: `${QUIET_PLAN}\n## Money\n\nBuy a bell.` };
   expect(await asked(line, given)).toContain("it may not leave drafts");
   await tool.getByText("Allow task drafts", { exact: true }).click();
   await tool.getByRole("button", { name: "Allow My laptop to leave drafts" }).click();
@@ -49,6 +49,9 @@ test("a tool leaves a draft over its own line, and the Lead makes a task of it w
   await page.getByRole("button", { name: /^Accept/ }).click();
   await page.getByRole("main").getByRole("link", { name: "Quiet hours" }).first().click();
   await expect(page.locator("h1")).toHaveText("Quiet hours");
+  await (await startLater(page)).click();
+  await expect(page.getByText("Write your own plan before approving a connected tool’s draft.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Approve r1" })).toBeVisible();
   await expect(await aboutTask(page)).toContainText("First written byMy laptop, a connected tool");
   await page.goto(`${orchard.url}#/needs-you`);
   await expect(page.locator("main [data-slot=many]")).toBeVisible();

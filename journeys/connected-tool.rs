@@ -1021,11 +1021,15 @@ fn only_the_owner_makes_a_task_of_a_draft() {
         assert!(!read.contains(word), "{word}: {read}");
     }
 
-    let task = json!({
+    let mut task = json!({
         "title": "Sirens", "outcome": "They ring.", "workflow": SMALL_CHANGE,
         "fingerprint": orchard.fingerprint(SMALL_CHANGE), "design": DESIGN, "draft": 1,
     });
     let tasks = format!("/api/projects/{project}/tasks");
+    let (_, why) = orchard.refused(&tasks, &task);
+    assert!(why.contains("draft"), "{why}");
+    assert_eq!(numbers(&orchard), [1]);
+    task["design"] = format!("{DESIGN}\nSirens only.").into();
     let made = orchard.tap(&tasks, &task);
     assert_eq!(made["draftedBy"], "Claude Code");
     assert_eq!(orchard.task(&asks).get("draftedBy"), None);
@@ -1041,12 +1045,7 @@ fn only_the_owner_makes_a_task_of_a_draft() {
     assert_eq!(new["title"], json!({ "by": "tool", "text": "Sirens" }));
 
     let id = text(&made["id"]);
-    let approve = format!("/api/tasks/{id}/approve");
-    let (_, why) = orchard.refused(&approve, &approval(&made));
-    assert!(why.contains("draft"), "{why}");
-    let edit = json!({ "text": format!("{DESIGN}\nSirens only."), "after": 1 });
-    let changed = orchard.tap(&format!("/api/tasks/{id}/design"), &edit);
-    orchard.tap(&approve, &approval(&changed));
+    orchard.tap(&format!("/api/tasks/{id}/approve"), &approval(&made));
     orchard.start_phase(id, BUILD);
     let began = Instant::now();
     loop {
