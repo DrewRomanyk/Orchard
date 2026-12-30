@@ -226,3 +226,17 @@ test("Home accepts no task that the owner has left out on the page of the list",
   await expect(row.getByRole("button", { name: "Accept all 3" })).toBeVisible();
   expect(sent(orchard)).toEqual([]);
 });
+
+test("a proposal cannot change the words of a pending send", async ({ page, orchard }) => {
+  test.skip(phone(), "The proposal and the Lead are beside each other on a wide page.");
+  await open(orchard);
+  const shortcut = (title: string) => line(page, title).getByRole("link", { name: "Ask the Lead to change it" });
+  await shortcut(BUTTON).click();
+  const field = page.getByRole("textbox", { name: "Write to the Lead" });
+  await field.fill("Put it in the menu.");
+  await page.route("**/lead/messages", (route) => route.request().method() === "POST" ? route.abort() : route.continue());
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+  if (await shortcut(KEPT).isVisible()) await shortcut(KEPT).click();
+  await expect(field).toHaveValue("Put it in the menu.");
+});

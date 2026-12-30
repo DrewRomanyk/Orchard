@@ -676,3 +676,35 @@ test("what the Lead does now stays in sight above the field, however much one wr
   await field(page).fill("One\nmore\nline\nand\nanother\none");
   await expect.poll(free).toBeGreaterThanOrEqual(0);
 });
+
+test("the first question cannot replace an unsent paragraph", async ({ page, orchard }) => {
+  orchard.mock.world.tasks = orchard.mock.world.tasks.filter((one) => one.projectId !== "prj-pack");
+  await orchard.open("projects/prj-pack");
+  const first = page.getByRole("textbox", { name: "Describe it" });
+  const suggestion = page.getByRole("button", { name: "ask the Lead what it would do first" });
+  await expect(suggestion).toBeVisible();
+  await first.fill("Keep the current menu while we test the new one.");
+  if (await suggestion.isVisible() && await suggestion.isEnabled()) await suggestion.click();
+  await expect(first).toHaveValue("Keep the current menu while we test the new one.");
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("the first question cannot change the words of a pending send", async ({ page, orchard }) => {
+  orchard.mock.world.tasks = orchard.mock.world.tasks.filter((one) => one.projectId !== "prj-pack");
+  await orchard.open("projects/prj-pack");
+  const first = page.getByRole("textbox", { name: "Describe it" });
+  const suggestion = page.getByRole("button", { name: "ask the Lead what it would do first" });
+  await suggestion.click();
+  await expect(first).toHaveValue("What would you do first in this project?");
+  await first.fill("Start with the tests.");
+  await page.route("**/lead/messages", (route) => route.request().method() === "POST" ? route.abort() : route.continue());
+  await send(page).click();
+  await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+  if (await suggestion.isVisible() && await suggestion.isEnabled()) await suggestion.click();
+  const visible = await first.inputValue();
+  await page.unroute("**/lead/messages");
+  await send(page).click();
+  await expect(page).toHaveURL(/panel=lead\.prj-pack/);
+  expect(last(orchard).body["text"]).toBe(visible);
+  expect(visible).toBe("Start with the tests.");
+});

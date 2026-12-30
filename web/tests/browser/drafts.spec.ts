@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import type { Draft } from "../../src/api/types.ts";
 import { connected, drafted } from "../../mock/story.ts";
 import type { Mock } from "../../mock/server.ts";
-import { audit, expect, pickProject, projectChoice, takes, tapRow, test, type Orchard } from "./orchard.ts";
+import { audit, expect, pickProject, projectChoice, reads, takes, tapRow, test, type Orchard } from "./orchard.ts";
 
 // What a connected tool wrote goes to a Lead as something attached, once the owner sends it.
 
@@ -506,4 +506,48 @@ test("that a tool may leave drafts is a tap of its own, and taking it back says 
   await tool.getByRole("button", { name: "Disconnect Claude Code" }).click();
   await expect(page.getByText("No tools connected.")).toBeVisible();
   await expect(page.getByRole("region", { name: /drafts for you/ })).toHaveCount(0);
+});
+
+test("a passage inside another word survives taking the draft out", async ({ page, orchard }) => {
+  leave(orchard.mock, { projectId: "prj-pack" });
+  await orchard.open("projects/prj-pack/new");
+  await wish(page).fill("Do not restart the service");
+  await page.goto(`${orchard.url}#/projects/prj-pack/new?draft=1`);
+  await expect(chip(page)).toBeVisible();
+  await wish(page).fill("start the service");
+  await page.getByRole("button", { name: "Do not send the draft" }).click();
+  await expect(chip(page)).toHaveCount(0);
+  await expect(wish(page)).toHaveValue("Do not restart the service\n\nstart the service");
+  expect(sentTo(orchard, PACK)).toEqual([]);
+});
+
+test("queueing the same draft does not settle an interrupt with instructions", async ({ page, browser, orchard }) => {
+  leave(orchard.mock, { projectId: "prj-orchard" });
+  const path = "/api/projects/prj-orchard/lead/messages";
+  const route = "projects/prj-orchard/new?draft=1";
+  await orchard.open(route);
+  await wish(page).fill("Stop and check the date.");
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  await page.route(`**${path}`, (route) => route.request().method() === "POST" ? route.abort() : route.continue());
+  await send(page).click();
+  const unknown = page.getByText("It is not known whether this arrived.");
+  await expect(unknown).toBeVisible();
+  orchard.mock.loseNews = true;
+  const other = await browser.newPage();
+  try {
+    await other.goto(`${orchard.url}#code=${orchard.mock.code}`);
+    await expect(other.locator("#main")).toBeVisible();
+    await other.goto(`${orchard.url}#/${route}`);
+    await other.getByRole("radio", { name: "Queue" }).check();
+    await send(other).click();
+    await expect(other).toHaveURL(/panel=lead\.prj-orchard/);
+  } finally {
+    await other.close();
+  }
+  expect(sentTo(orchard, path)).toMatchObject([{ draft: 1 }]);
+  expect(sentTo(orchard, path)[0]).not.toHaveProperty("interrupt");
+  orchard.mock.loseNews = false;
+  await reads(page, path, () => orchard.mock.changed([], ["prj-orchard"]));
+  await expect(unknown).toBeVisible();
+  await expect(wish(page)).toHaveValue("Stop and check the date.");
 });
