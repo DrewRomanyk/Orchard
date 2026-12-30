@@ -248,3 +248,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: exec mise exec -- node scripts/github/parts.mjs chance
+  # Also only for `main`, and the only job here that may start something: repeat.yml, which GitHub takes from `main` as well.
+  repeat:
+    needs: [plan, result]
+    if: always() && needs.plan.outputs.kind == 'check' && github.event_name == 'push' && needs.result.outputs.chance == 'yes'
+    name: Repeat what guards something
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - *fetch
+      - *node
+      - *told
+      - name: Start each repeat at rest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: exec mise exec -- node scripts/github/parts.mjs repeat

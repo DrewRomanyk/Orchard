@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PARTS, isDivided, kindOf, readPart, secondsOfStep, share } from "../divide.mjs";
 import { TRUNK } from "../trunk.mjs";
-import { AT_GITHUB, coveredBy, hasRepeated, WHOLES } from "../what-ran.mjs";
+import { AT_GITHUB, AT_OWNERS, coveredBy, hasRepeated } from "../what-ran.mjs";
 import { forCheck, gaps, PAGE, partsOf, result } from "./parts.mjs";
 
 const SHA = "a".repeat(40), OLD = "b".repeat(40);
@@ -268,8 +268,8 @@ test("one place switches all of it off while the repository is private", () => {
 });
 
 test("the result waits for every job in which something runs", () => {
-  // This one only hands on what the result found.
-  const parts = Object.keys(jobs).filter(name => !["result", "chance"].includes(name));
+  // These only hand on what the result found.
+  const parts = Object.keys(jobs).filter(name => !["result", "chance", "repeat"].includes(name));
   assert.deepEqual(/^ {4}needs: \[(.+)\]$/m.exec(jobs.result)[1].split(", ").sort(), parts.sort());
 });
 
@@ -299,9 +299,9 @@ test("exactly one of the two workflows checks a pull request, and a push gets bo
 test("a job in which tests run can write nothing and has no token beside them", () => {
   assert.match(flow, /^permissions:\n {2}contents: read\n(?=\S)/m);
   const writes = Object.keys(jobs).filter(name => /: write/.test(jobs[name]) || /permissions: \*/.test(jobs[name]));
-  assert.deepEqual(writes, ["plan", "result", "chance"]);
-  assert.deepEqual([jobs.plan, jobs.result, jobs.chance].map(one => one.match(/\w+: write/g)), [["statuses: write"], ["statuses: write"], ["checks: write"]]);
-  assert.match(ifOf("chance"), / && needs\.result\.outputs\.chance == 'yes'$/, "which join says of trunk alone");
+  assert.deepEqual(writes, ["plan", "result", "chance", "repeat"]);
+  assert.deepEqual(writes.map(name => jobs[name].match(/\w+: write/g)), [["statuses: write"], ["statuses: write"], ["checks: write"], ["actions: write"]]);
+  for (const name of ["chance", "repeat"]) assert.match(ifOf(name), / && needs\.result\.outputs\.chance == 'yes'$/, "which join says of trunk alone");
   for (const name of Object.keys(jobs)) {
     for (const step of stepsOf(name)) {
       const run = /^ {8}run: (.*)$/m.exec(step)?.[1] ?? "", hasToken = /github\.token/.test(step);
@@ -364,8 +364,8 @@ test("a run that is started again counts nothing that an earlier attempt of it s
     assert.equal(kept(attempt).filter(isRead).length, 4, "all that its own parts say");
     assert.deepEqual(others.flatMap(kept).filter(one => isRead(one) || one === said(built, attempt)), []);
   }
-  assert.equal(all.length, 8);
-  assert.equal(stepsOf("chance").filter(step => names(step).includes(wanted)).length, 1);
+  assert.equal(all.length, 9);
+  for (const name of ["chance", "repeat"]) assert.equal(stepsOf(name).filter(step => names(step).includes(wanted)).length, 1);
   // Then the plan of the first attempt is not there either, and the check has no result.
   assert.match(asJob("join", { event: pullOf(OWN), told: good(), its: null }).said, /^No result: nobody planned this check\. If only some jobs were started again, start all of them\.$/m);
 });
@@ -389,7 +389,7 @@ test("all of trunk gets a status of its own name, so that it never replaces what
   // For names.mjs. The check of a pull request compares nothing.
   assert.match(passed.said, /^Test: \w+ {2}Web/m);
   assert.doesNotMatch(asJob("join", { event: pullOf(OWN), told: good() }).said, /^Test: /m);
-  assert.deepEqual([WHOLES, new Set(WHOLES).size], [["Linux", AT_GITHUB], 2]);
+  assert.deepEqual([AT_OWNERS, AT_GITHUB], ["Linux", "Linux at GitHub"]);
   const [, name] = /^ {2}CONTEXT: \$\{\{ (.+) \}\}$/m.exec(flow);
   assert.deepEqual(["push", "pull_request"].map(event_name => new Function("github", `return ${name}`)({ event_name })), [AT_GITHUB, "Linux"]);
   assert.equal(flow.match(/context=/g).length, flow.match(/-f context="\$CONTEXT" /g).length);
@@ -402,7 +402,28 @@ test("all of trunk gets a status of its own name, so that it never replaces what
   for (const line of [`repos/a/b/check-runs`, "name=Failed by chance", `head_sha=${SHA}`, "conclusion=neutral"]) assert(left.asked.includes(line), left.said);
   assert.deepEqual(JSON.parse(/<!-- again (.+) -->/.exec(left.asked.join("\n"))[1]), [{ ...one, by: AT_GITHUB }], "what is real gets no such issue, and its status says who found it");
   assert.deepEqual(asJob("chance", { event: PUSH, told: good() }).asked, [""]);
-  assert.match(ifOf("chance"), / && github\.event_name == 'push' && /, "not only a script of the checked branch keeps it from a pull request");
+  for (const name of ["chance", "repeat"]) assert.match(ifOf(name), / && github\.event_name == 'push' && /, "not only a script of the checked branch keeps it from a pull request");
+});
+
+test("all of trunk has each guarding test that failed by chance repeated at rest, at once and by itself", () => {
+  const KEYS = [["journeys/act-only-once.rs", "it_works"], ["web/tests/browser/settings.spec.ts", "a › b"], ["scripts/merge.test.mjs", "it merges"], ["journeys/gone.rs", "it_is_gone"]];
+  const told = (is = "held", more = {}) => good().map((one, at) => at !== 1 ? one : { ...one, failures: [...KEYS, KEYS[0]].map(([file, name], nth) => failed(name, { file, name, is, project: nth === 4 ? "desktop" : "phone" })), ...more });
+  const answer = said => ({ gh: `printf '%s\\n' "$@" "== the end" >> "$HOME/asked"\n${said}` }), starts = one => one.asked.join("\n").split("== the end").filter(one => one.includes("dispatches")).map(one => /inputs\[test\]=(.+)/.exec(one)[1]);
+  const its = asJob("repeat", { event: PUSH, told: told(), programs: answer(`echo '{"html_url":"https://x/runs/9"}'`) }), asked = its.asked.join("\n");
+  assert.equal(its.status, 0, its.said);
+  // A page test that guards nothing closes nothing, one of a script no script repeats, and one whose file nobody can read may guard something.
+  assert.deepEqual(starts(its), ["journeys/act-only-once.rs › it_works", "journeys/gone.rs › it_is_gone"], its.said);
+  assert.match(asked, new RegExp(`^api\n--method\nPOST\nrepos/\\{owner\\}/\\{repo\\}/actions/workflows/repeat\\.yml/dispatches\n-f\nref=${TRUNK}\n[^]*?-f\ninputs\\[commit\\]=${SHA}\n`, "m"));
+  assert.match(its.said, /^No script repeats this one, .*"scripts\/merge\.test\.mjs › it merges"$/m);
+  // One that cannot begin keeps none of the others from it, and the job says so.
+  const broken = asJob("repeat", { event: PUSH, told: told(), programs: answer(`case "$*" in *it_works*) echo no >&2; exit 1 ;; esac; echo '{"html_url":"https://x/runs/9"}'`) });
+  assert.deepEqual([broken.status, starts(broken).length], [1, 2], broken.said);
+  assert.match(broken.said, /^Nobody could start the repeat of "journeys\/act-only-once\.rs › it_works": "no"$/m);
+  // What failed again is closed until it is repaired, and a part of another commit says nothing of this one.
+  for (const none of [told("real"), told("held", { commit: OLD }), good()]) assert.deepEqual(starts(asJob("repeat", { event: PUSH, told: none, programs: answer("") })), []);
+  const step = stepsOf("repeat").find(one => /parts\.mjs repeat/.test(one));
+  assert.match(step, /^ {8}run: exec mise exec -- node scripts\/github\/parts\.mjs repeat$/m);
+  assert(!Object.keys(jobs).some(name => name !== "repeat" && /parts\.mjs repeat/.test(jobs[name])));
 });
 
 test("all of trunk waits only while a check of a pull request finds no computer, and takes no more than its share", () => {
@@ -410,10 +431,12 @@ test("all of trunk waits only while a check of a pull request finds no computer,
     const its = asJob("wait", { event: PUSH, programs: { gh } });
     assert.deepEqual([its.status, pattern.test(its.said)], [0, true], its.said);
   };
-  begins(`case "$*" in *workflows*) echo 1; echo 2 ;; esac`, /^No pull request waits/m);
+  begins(`case "$*" in *workflows*) echo 1 one; echo 2 two ;; esac`, /^No pull request waits/m);
+  // Checks of upkeep come after it.
+  begins(`case "$*" in *workflows*) echo 1 one; echo 2 two ;; *pulls*) echo one; echo two ;; *jobs*) echo 9 ;; esac`, /^No pull request waits/m);
   begins("exit 1", /^GitHub does not say who waits/m);
   // It would wait here, so somebody ends it.
-  const { said } = asJob("wait", { event: PUSH, programs: { gh: `case "$*" in *workflows*) echo 1; echo 2 ;; *runs/2/*) kill $PPID; echo 9 ;; esac` } });
+  const { said } = asJob("wait", { event: PUSH, programs: { gh: `case "$*" in *workflows*) echo 1 one; echo 2 two ;; *pulls*) echo one ;; *runs/2/*) kill $PPID; echo 9 ;; esac` } });
   assert.doesNotMatch(said, /begins/);
   assert.match(flow, /^ {8}if: github\.event_name == 'push'\n(?: {8}.*\n| {10}.*\n)*? {8}run: exec mise exec -- node scripts\/github\/parts\.mjs wait$/m);
   const at = event_name => ["behind", "alone"].map(job => new Function("github", `return ${/^ {6}max-parallel: \$\{\{ (.+) \}\}$/m.exec(jobs[job])[1]}`)({ event_name })).reduce((all, one) => all + one);

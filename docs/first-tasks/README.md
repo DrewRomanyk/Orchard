@@ -199,25 +199,25 @@ A whole check runs each test that failed again, in at least five copies at once,
 
 ### A guarding test that failed
 
-A test guards something if [its file says so](../../scripts/guards.mjs). If one fails in a whole run of `main`, this decides whether anything but a repair merges. `node scripts/merge.mjs status` names the test and what has to be done, and `merge` says it too.
+A test guards something if [its file says so](../../scripts/guards.mjs). If one fails in GitHub's whole run of `main`, this decides whether anything but a repair merges. `node scripts/merge.mjs status` names the test and what has to be done, and `merge` says it too.
 
 | What happened | Merging |
 |---|---|
-| It failed once and passed on the other computer at the same commit | **Stays open. Repeat it at once,** 20 times at rest, at GitHub: `status` prints the line that starts this. One failure there closes, and no later pass takes that back. |
-| The other computer has no result for this commit yet | Closed until it has one. Get that first: `status` prints how. Otherwise it passed nowhere else, and the row below holds. A run that a newer commit pushed aside has to be started again. That of `Linux` plays on a computer of the owner, so only the keeper of `main` starts it. |
-| It failed in a repeat, or passed nowhere else | Closed until a change names the cause, and then a whole run is green with that change in it and this test passes there, also if the test fails anew meanwhile |
+| It failed once, and only by chance | **Closed until it passed 20 times at rest.** The run starts that by itself some seconds after its end, and it takes up to about 40 minutes. All 20 pass: merging opens again. If nothing started, `status` prints the line that does. |
+| It failed in a repeat | Closed until a change names the cause, and then a whole run is green with that change in it and this test passes there, also if the test fails anew meanwhile. No later pass at rest takes that back. |
 | It failed a second time, at another commit of `main` or when somebody started the whole run of the same one again, whether by chance, for real or in a repeat | Closed until a change names the cause. If one of the failures was more than chance, also a whole green run with that change in it |
-| The whole run says `Red, and real` | Closed until a whole run at a later commit is green, and this very test passed in it, on the same screen. Either of both computers can give it, because both run Linux. `Red by chance only` is not green. Another try at the same commit ends nothing, because it only shows that the test passes now and then. It is enough only where no test failed for real: a build broke, a part was missing, or more than three tests failed by chance. As long as nothing ended it and the test itself has not passed there again, it is one failure, however many commits saw it. If it really fails once more after that, it failed a second time |
-| Nobody can read which test it was, or how a repeat ended | Closed, also if the test failed nowhere else. A cause and a green run open it as above. Right after a red run the names are only some seconds late. If a run named nothing of what failed, only a green one of the same computer ends it, because the other may never play that test. If they never come, the keeper of `main` decides with the lead, and until 100 newer commits are in, each merge needs `--repairs`. |
+| The whole run says `Red, and real` | Closed until a whole run at a later commit is green, and this very test passed in it, on the same screen. `Red by chance only` is not green. Another try at the same commit ends nothing, because it only shows that the test passes now and then. It is enough only where no test failed for real: a build broke, a part was missing, or more than three tests failed by chance. As long as nothing ended it and the test itself has not passed there again, it is one failure, however many commits saw it. If it really fails once more after that, it failed a second time |
+| Nobody can read which test it was, or how a repeat ended | Closed, also if the test failed nowhere else. A cause and a green run open it as above. Right after a red run the names are only some seconds late. If they never come, the keeper of `main` decides with the lead, and until 100 newer commits are in, each merge needs `--repairs`. |
 
 - **A change names the cause** with a line in its text: ``Cause of `<file> › <test>`: <what it was>``. It needs a strict review that has such a line too, with why that is proven. Mostly the change is also the repair. "Nobody found it" is no cause. A reviewer who does not find it proven leaves that line out. It explains only what failed before it, and no failure of its own. What somebody edits after the merge does not count, and neither does an edited review, so write a new one.
 - **A green run says it by the line of the test in its log.** "Not tried" or skipped is no pass, and neither is a log that nobody can read. After a repair by a named cause each screen that played the test before has to pass in one green run. If the test has another name or is gone since, only a change that names the cause opens.
 - **Do not stop a run that repeats, and do not start it again.** If nobody can say what it found, that closes as well. If GitHub itself lost the computer, the keeper of `main` decides with the lead.
-- If the run says that a round of the whole file takes too long, start it once more with `--alone`.
-- It repeats only tests of Rust and of the page, and only at GitHub. What stands in `web/tests/panel` or does not play at GitHub closes, and the keeper of `main` decides with the lead.
-- **The Mac's part is not in this yet.** If a guarding test fails there, `status` says that `main` is red on a Mac, and `merge` does not stop. The keeper then lets nothing merge but its repair, also if the test passed on another computer.
+- It repeats the whole file, and only the test if one round takes more than 90 seconds. Nobody chooses that.
+- **What the owner's computer finds closes nothing,** and is no first failure either. It gets its issue and its repair.
+- It repeats only tests of Rust and of the page, and only at GitHub. What stands in `web/tests/panel` stays closed, and the keeper of `main` decides with the lead. A change that names the cause opens it too, once a whole run is green with it.
+- **The Mac's part is not in this yet.** If a guarding test fails there, `status` says that `main` is red on a Mac, and `merge` does not stop. The keeper then lets nothing merge but its repair.
 - The test gets its issue all the same, with `node scripts/merge.mjs chance <commit>`. `status` says if it has none yet. The rule looks at the last 100 commits of `main`, and of older failures only the issue knows.
-- A demo and the owner's own Orchard still need one commit on which everything passed.
+- A demo and the owner's own Orchard still need one commit on which everything passed: at GitHub, on the owner's computer and on a Mac. `status` names the newest.
 
 ### The lane
 
@@ -284,7 +284,8 @@ Do not start a check to hand off, and do not wait for one in a shell. Push, then
 |---|---|
 | A push to a pull request into `main` | [The quick check](#the-quick-check), on a computer with the label `orchard-quick`. A newer push stops the older one. |
 | A push to a draft | Nothing, and the status `Linux` stays open. The job `Not checked, because it is a draft` has a green mark all the same, so go by the status. `merge.mjs` refuses a head that nobody checked. With the label `check` it is treated like one that is finished: `gh pr edit <number> --add-label check`. Marking it as ready starts nothing, so set the label then too if nobody checked it yet. |
-| A merge into `main` | `check.mjs --browser`, on the one computer with the label `orchard-whole`. Of those that wait, only the newest runs. `scripts/github/runner.sh whole <computer>` gives the label to another one. Beside it [GitHub's own computers](../decisions/005-join.md#githubs-own-computers-check-pull-requests) run the same, once the repository is public, and write the status `Linux at GitHub`. |
+| A merge into `main` | `check.mjs --browser`, on [GitHub's own computers](../decisions/005-join.md#githubs-own-computers-check-pull-requests), with the status `Linux at GitHub`. One goes on to its end, and of those that wait only the newest runs. **It alone closes and opens merging.** |
+| The same merge | The same run on the owner's one computer with the label `orchard-whole`, with the status `Linux`. Of those that wait, only the newest runs. `scripts/github/runner.sh whole <computer>` gives the label to another one. **It only tells.** |
 
 | The status `Linux` | Which means |
 |---|---|
@@ -299,7 +300,7 @@ Do not start a check to hand off, and do not wait for one in a shell. Push, then
   - To run one part by hand, for example the second of five with the tests in Rust: `mise exec -- node scripts/check.mjs --quick --browser --part rust:2/5 --tell <file>`. It counts as no check.
   - A pull request from a fork gets its result only in the log, and no status, so it cannot be merged. Read it, push it to a branch here and open a pull request from that.
   - A new step of `check.mjs` needs a place in [`divide.mjs`](../../scripts/divide.mjs), or every divided check stops.
-- **`main` is red if one of its two whole runs is,** and only a later pass of the same one ends that. `merge.mjs status` names which it is. "On GitHub's computers" means the run "GitHub's computers" of that commit: its job `Result` has the failed tests, and the job of the part has their whole output.
+- **`main` is red if GitHub's whole run is,** and only a later pass of that run ends it. Look at the run "GitHub's computers" of that commit: its job `Result` has the failed tests, and the job of the part has their whole output. `merge.mjs status` also says how the last whole run on the owner's computer ended, which closes nothing.
 - **Whether both played the same:** `mise exec -- node scripts/github/names.mjs <commit>` writes the tests of each run with how they ended into a file, and says what stands in only one of them. The sums in the status can match although the tests differ. `light` always differs, because GitHub's computers have too few processors. The tests of Orchard as a service are only there, and it says so without counting them.
 - To check again, take the label `check` off and put it on again, or start the run again at GitHub, with all of its jobs. Only the failed ones give no result on GitHub's own computers.
 - **Nothing starts if the branch conflicts with `main`,** or goes into a branch that `check.yml` does not name. That is GitHub's rule for the first. For a pull request that goes into `main` only later, set the label.

@@ -1,9 +1,9 @@
-# Repeats a guarding test that failed once on `main` 20 times on a computer of GitHub that does nothing else. scripts/repeat-at-rest.mjs
-# starts it, and scripts/failed-once.mjs reads from the run itself, by this file, the title and the names of the steps, whether
-# merging stays open. ANYBODY WHO CHANGES ONE OF THESE CHANGES WHAT MAY MERGE. docs/decisions/005-join.md has the reasons.
+# Repeats a guarding test that failed once on `main` 20 times on a computer of GitHub that does nothing else. The whole run that
+# saw it fail starts it, and scripts/failed-once.mjs reads from the run itself, by this file, the title and the names of the steps, whether
+# merging opens again. ANYBODY WHO CHANGES ONE OF THESE CHANGES WHAT MAY MERGE. docs/decisions/005-join.md has the reasons.
 name: Repeat
-run-name: "Repeat at ${{ inputs.commit }}, ${{ inputs.how }}: ${{ inputs.test }}"
-# GitHub lets only somebody start this who may write to the repository.
+run-name: "Repeat at ${{ inputs.commit }}: ${{ inputs.test }}"
+# GitHub lets only somebody start this who may write to the repository, or the last job of github.yml.
 on:
   workflow_dispatch:
     inputs:
@@ -15,11 +15,6 @@ on:
         description: The test, as merge.mjs names it
         required: true
         type: string
-      how:
-        description: Its whole file, or the test alone if a round of the file takes too long
-        required: true
-        type: choice
-        options: ["whole file", "test alone"]
 permissions:
   contents: read
 # This runs for main, so without this line the code of a commit could write what a later run of main reads.
@@ -37,7 +32,6 @@ jobs:
     env:
       COMMIT: ${{ inputs.commit }}
       TEST: ${{ inputs.test }}
-      HOW: ${{ inputs.how }}
       # As in github.yml, so that a test meets the same here as in a check.
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"

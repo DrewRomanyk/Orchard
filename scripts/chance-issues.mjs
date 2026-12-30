@@ -4,7 +4,7 @@
 // The end of an issue says which test it is about, at which commits that failed and until when it has to be repaired. The
 // rest is for people, who may change it.
 import { keyOf } from "./chance.mjs";
-import { HIDDEN, hidden } from "./what-ran.mjs";
+import { AT_OWNERS, HIDDEN, hidden } from "./what-ran.mjs";
 
 /** The check in which a job of GitHub leaves what failed by chance. */
 export const CHANCE = "Failed by chance";
@@ -55,13 +55,16 @@ const until = about => `**Until ${about.until.slice(0, 16).replace("T", " ")} UT
 export function putDown(gh, issues, failures, now = new Date()) {
   const kept = [];
   for (const [key, its] of Map.groupBy(failures, keyOf)) {
-    const there = issues.find(one => one.about.key === key), fresh = its.filter(one => !there?.about.commits.includes(one.commit));
+    const there = issues.find(one => one.about.key === key), known = there?.about.commits ?? [], isTold = one => one.by === AT_OWNERS;
+    const fresh = its.filter(one => !known.includes(one.commit) || !isTold(one) && there.about.toldOnly?.includes(one.commit));
     if (there && fresh.length === 0) {
       kept.push({ key, number: there.number, url: there.url });
       continue;
     }
+    // Where only the owner's computer saw it, which closes nothing, see failed-once.mjs.
+    const toldOnly = [...new Set([...there?.about.toldOnly ?? [], ...fresh.map(one => one.commit).filter(at => !known.includes(at))])].filter(at => !its.some(one => one.commit === at && !isTold(one)));
     const about = {
-      key, commits: [...new Set([...there?.about.commits ?? [], ...fresh.map(one => one.commit)])],
+      key, commits: [...new Set([...known, ...fresh.map(one => one.commit)])], ...(toldOnly.length > 0 && { toldOnly }),
       // How many of these are from before the last repair.
       repaired: there?.isOpen ? there.about.repaired ?? 0 : there?.about.commits.length ?? 0,
       // A later failure gives nobody more time. One that comes back after its repair begins anew.

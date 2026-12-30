@@ -8,7 +8,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { testsOf } from "./logs.mjs";
-import { AT_GITHUB, lastLinux, ONLY_AT_GITHUB, onlyIn, WHOLES } from "../what-ran.mjs";
+import { AT_GITHUB, AT_OWNERS, lastLinux, ONLY_AT_GITHUB, onlyIn } from "../what-ran.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url)), folder = join(root, "target/names"), [commit, ...more] = process.argv.slice(2);
 if (!/^[0-9a-f]{40}$/.test(commit ?? "") || more.length > 0) {
@@ -18,7 +18,7 @@ if (!/^[0-9a-f]{40}$/.test(commit ?? "") || more.length > 0) {
 const gh = words => execFileSync("gh", words, { cwd: root, encoding: "utf8", maxBuffer: 2 ** 28, timeout: 120_000, stdio: ["ignore", "pipe", "pipe"] });
 const ask = what => gh(["api", `repos/{owner}/{repo}/${what}`]);
 const statuses = JSON.parse(ask(`commits/${commit}/statuses?per_page=100`));
-const runs = WHOLES.map((context) => {
+const runs = [AT_OWNERS, AT_GITHUB].map((context) => {
   const its = lastLinux(statuses, context);
   if (!/\/actions\/runs\/\d+$/.test(its?.target_url ?? "")) throw new Error(`"${context}" has no result at this commit.`);
   const tests = testsOf((...words) => gh(words), its, commit);

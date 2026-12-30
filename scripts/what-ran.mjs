@@ -21,10 +21,10 @@ export const coveredBy = ({ state, description }) => state !== "success" ? [] : 
 export const hasRepeated = (status) => status?.state === "success" && /^Passed (the quick check|only what the changes need)(, all of [a-z, ]+)?:/.test(status.description);
 /** Of `main` only the whole says that it is good. A branch whose head is a commit of it can pass there with less. */
 export const PASSED_THE_WHOLE = "Passed the whole";
-/** The status of a whole run of `main` on GitHub's computers. It has a name of its own, so that it never replaces what the owner's computer said of the same commit. */
+/** The status of a whole run of `main` on GitHub's computers. IT ALONE CLOSES AND OPENS MERGING. */
 export const AT_GITHUB = "Linux at GitHub";
-/** Both that run the whole of `main`. */
-export const WHOLES = ["Linux", AT_GITHUB];
+/** That of the owner's computer, which plays the whole of `main` too. It only tells what it found. At a pull request the same name is its quick check. */
+export const AT_OWNERS = "Linux";
 /** The step of the tests that only a computer of GitHub plays, because they change the computer of whoever runs them. */
 export const ONLY_AT_GITHUB = "Rust: Orchard as a service";
 /** The last result among the statuses of a commit, the newest first. Whoever checks it once more takes none away before that has one too. */

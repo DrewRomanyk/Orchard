@@ -173,6 +173,21 @@ test("a test gets one issue for good, with each failure once and two days to rep
   assert(issues[1].title.length <= 256);
 });
 
+test("an issue says which commits only the owner's computer saw, until GitHub sees the same there", () => {
+  const { issues, gh } = hub(), [ONE, TWO, THREE] = ["1", "2", "3"].map(one => one.repeat(40)), put = (...some) => putDown(gh, readIssues(gh), some.map(([commit, by]) => failure({ commit, by })), at(0));
+  const says = () => (({ commits, toldOnly }) => [commits, toldOnly])(readIssues(gh)[0].about);
+  put([ONE, "Linux"]);
+  assert.deepEqual([issues.length, says()], [1, [[ONE], [ONE]]], "it gets its issue as always");
+  put([TWO, "Linux at GitHub"]);
+  assert.deepEqual(says(), [[ONE, TWO], [ONE]]);
+  put([TWO, "Linux"]);
+  assert.deepEqual([says(), issues[0].comments.length], [[[ONE, TWO], [ONE]], 1], "what GitHub saw stays that, and one failure is put down once");
+  put([ONE, "Linux at GitHub"]);
+  assert.deepEqual([says(), issues[0].comments.length], [[[ONE, TWO], undefined], 2]);
+  put([THREE, "Linux"], [THREE, "Linux at GitHub"]);
+  assert.deepEqual(says(), [[ONE, TWO, THREE], undefined], "both at once");
+});
+
 test("an open issue of an earlier commit stops the next failure, and one that nobody can read stops all", () => {
   const { issues, gh } = hub();
   putDown(gh, [], [failure()], at(0));

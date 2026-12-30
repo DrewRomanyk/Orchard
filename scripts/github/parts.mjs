@@ -7,6 +7,7 @@
 //   node scripts/github/parts.mjs join          the result of all, written to the commit as the status `Linux`, or `Linux at GitHub` for all of `main`
 //   node scripts/github/parts.mjs wait          before all of `main` begins: waits while a check of a pull request finds no computer
 //   node scripts/github/parts.mjs chance        leaves what failed by chance for merge.mjs, as checks.mjs does
+//   node scripts/github/parts.mjs repeat        starts the repeats at rest of the guarding tests among these, see failed-once.mjs
 //
 // Only `join` may say that a check passed. It goes by the plan: a part that is missing, was cut or ran another commit is no
 // pass, and neither is a test that no part ran. docs/decisions/005-join.md says why.
@@ -17,11 +18,13 @@ import { setTimeout as pause } from "node:timers/promises";
 import { join as path } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHANCE } from "../chance-issues.mjs";
-import { verdict } from "../chance.mjs";
+import { keyOf, verdict } from "../chance.mjs";
 import { isDivided, kindOf, readPart, sayPart } from "../divide.mjs";
+import { canRepeat, isGuarding } from "../failed-once.mjs";
 import { outside } from "../lane.mjs";
+import { askFor } from "../repeat-at-rest.mjs";
 import { AREAS, guardsOfAreas } from "../strict.mjs";
-import { ORIGINS } from "../trunk.mjs";
+import { ORIGINS, TRUNK } from "../trunk.mjs";
 import { AT_GITHUB, hidden, ONLY_BY_CHANCE, saysNoTest, TEST, testsIn } from "../what-ran.mjs";
 import { choose, judge } from "./checks.mjs";
 
@@ -240,13 +243,34 @@ function chance() {
     "-f", `output[title]=${again.length} failed and then passed each time`, "-f", `output[summary]=node scripts/merge.mjs chance ${commit}`, "-f", `output[text]=What it reads:\n\n${hidden(again.map(one => ({ ...one, by: AT_GITHUB })), "again")}`], { stdio: "inherit", timeout: 60_000 });
 }
 
+/** By itself, because merging is closed until each of them passed at rest. In a job of its own too, because it may start a workflow. */
+function repeat() {
+  const read = file => existsSync(path(root, file)) ? readFileSync(path(root, file), "utf8") : undefined;
+  const all = byChance(readdirSync(TOLD).filter(one => one !== "plan.json").map(name => JSON.parse(readFileSync(path(TOLD, name), "utf8")))).filter(one => isGuarding(one, read(one.file)));
+  for (const key of new Set(all.map(keyOf))) {
+    if (!canRepeat(key)) {
+      console.log(`No script repeats this one, so the keeper of ${TRUNK} decides with the lead: ${JSON.stringify(key)}`);
+      continue;
+    }
+    try {
+      console.log(`${JSON.stringify(key)}: ${askFor(commit, key)}`);
+    } catch (error) {
+      // The others still get theirs. merge.mjs stays closed for this one and says how to start it by hand.
+      console.log(`Nobody could start the repeat of ${JSON.stringify(key)}: ${JSON.stringify(error.stderr?.trim() || error.message)}`);
+      process.exitCode = 1;
+    }
+  }
+}
+
 /** Minutes that all of `main` lets pull requests go first. After that it begins anyway, or with many of them it never would. */
 const POLITE = 10;
-/** How many checks of pull requests have a job that found no computer yet. One that still waits for another job is not in GitHub's list. */
+/** How many checks of pull requests have a job that found no computer yet. One that still waits for another job is not in GitHub's list. Those with the label "upkeep" come after `main`. */
 const waiting = () => {
-  const ask = (what, jq) => execFileSync("gh", ["api", `repos/${repository}/actions/${what}`, "--jq", jq], { encoding: "utf8", timeout: 60_000 }).split("\n").filter(Boolean);
-  return ask("workflows/github.yml/runs?event=pull_request&per_page=50", '.workflow_runs[] | select(.status != "completed") | .id')
-    .filter(id => ask(`runs/${id}/jobs?per_page=100`, '.jobs[] | select(.status == "queued") | .id').length > 0).length;
+  const ask = (what, jq, ...more) => execFileSync("gh", ["api", `repos/${repository}/${what}`, "--jq", jq, ...more], { encoding: "utf8", timeout: 60_000 }).split("\n").filter(Boolean);
+  const open = ask("actions/workflows/github.yml/runs?event=pull_request&per_page=50", '.workflow_runs[] | select(.status != "completed") | "\\(.id) \\(.head_branch)"').map(line => line.split(" "));
+  if (open.length === 0) return 0;
+  const upkeep = new Set(ask("pulls?state=open&per_page=100", '.[] | select(any(.labels[]; .name == "upkeep")) | .head.ref', "--paginate"));
+  return open.filter(([id, branch]) => !upkeep.has(branch) && ask(`actions/runs/${id}/jobs?per_page=100`, '.jobs[] | select(.status == "queued") | .id').length > 0).length;
 };
 /** GitHub gives places in the order of asking. So whoever can wait has to do that before it asks. */
 async function wait() {
@@ -264,7 +288,7 @@ async function wait() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [name, ...more] = process.argv.slice(2), what = { plan, run, pack, unpack, join, wait, chance }[name];
-  if (!what || more.length !== (name === "run" ? 1 : 0)) throw new Error("Usage: node scripts/github/parts.mjs plan | run <part> | pack | unpack | join | wait | chance");
+  const [name, ...more] = process.argv.slice(2), what = { plan, run, pack, unpack, join, wait, chance, repeat }[name];
+  if (!what || more.length !== (name === "run" ? 1 : 0)) throw new Error("Usage: node scripts/github/parts.mjs plan | run <part> | pack | unpack | join | wait | chance | repeat");
   await what(...more);
 }

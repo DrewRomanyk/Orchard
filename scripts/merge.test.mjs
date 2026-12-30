@@ -493,7 +493,7 @@ test("the Mac's part counts after trunk was merged in without a conflict, and af
 
 test("after an hour of a red trunk only a repair merges, and one that contains the fault", () => {
   const begin = git("rev-parse", "origin/trunk");
-  says(begin, "success", "Passed the whole: 5 tests", { minutes: 300 });
+  says(begin, "success", "Passed the whole: 5 tests", { ...HUB, minutes: 300 });
   const bad = trunk({ "bad.txt": "bad\n" });
   // Its logs say that nothing failed which could guard something.
   whole(bad, "failure", "Red, and real: Web", ["FAIL  Format"], { minutes: 90 });
@@ -516,7 +516,7 @@ test("after an hour of a red trunk only a repair merges, and one that contains t
 
 test("a trunk that is red for less than an hour, only by chance or no longer stops nobody", () => {
   const at = trunk({ "bad.txt": "bad\n", "web/tests/browser/quiet.spec.ts": "// Guards nothing\ntest(\"a\", () => {});\n" });
-  change(now => now.checks.push({ sha: at, output: { text: '\n\n<!-- again [{"file":"web/tests/browser/quiet.spec.ts","name":"a","step":"Browser: test:browser","project":"phone","is":"held","by":"Linux"}] -->' } }));
+  change(now => now.checks.push({ sha: at, output: { text: '\n\n<!-- again [{"file":"web/tests/browser/quiet.spec.ts","name":"a","step":"Browser: test:browser","project":"phone","is":"held","by":"Linux at GitHub"}] -->' } }));
   for (const [first, second] of [[["failure", "Red, and real: Web", 50]], [["failure", "Red by chance only: 1 test passed in all tries", 500]], [["failure", "Red, and real: Web", 500], ["success", "Passed the whole: 5 tests", 5]]]) {
     change(now => now.statuses = []);
     // What failed guards nothing.
@@ -526,28 +526,29 @@ test("a trunk that is red for less than an hour, only by chance or no longer sto
   }
   // Less than the whole ends no fault.
   change(now => now.statuses = []);
-  says(at, "failure", "Red, and real: Web", { minutes: 90 });
-  says(at, "success", GREEN, { minutes: 5 });
+  says(at, "failure", "Red, and real: Web", { ...HUB, minutes: 90 });
+  says(at, "success", GREEN, { ...HUB, minutes: 5 });
   pull();
   refuses(/^trunk is red for/);
 });
 
+/** The status of GitHub's whole run of trunk, and that of the owner's computer, which only tells. */
+const HUB = { context: "Linux at GitHub" }, OWN = { context: "Linux" };
 /** What a whole run of trunk leaves: its status, and the log of its job with a line for each test. */
-function whole(at, state, words, tests, { context = "Linux", minutes = 5 } = {}) {
+function whole(at, state, words, tests, { context = HUB.context, minutes = 5 } = {}) {
   const id = 500 + Object.keys(hub().jobs).length;
   says(at, state, words, { context, minutes });
   change((now) => {
     now.statuses[0].target_url = `https://example.test/actions/runs/${id}`;
-    now.jobs[id] = [{ id, name: context === "Linux" ? "Check" : "Result", head_sha: at }];
+    now.jobs[id] = [{ id, name: context === OWN.context ? "Check" : "Result", head_sha: at }];
     now.logs[id] = tests.map(line => `2026-12-29T00:00:00Z Test: ${line}`).join("\n");
   });
 }
-const HUB = { context: "Linux at GitHub" }, KEY = "journeys/one-tap.rs › it_counts_once", TESTS = ["passed  Rust: the tests  one-tap it_counts_once", "passed  Web  a page"];
-/** A guarding test that failed once at this commit on the owner's computer and passed on GitHub's. */
-function failsOnce(at, more = {}) {
-  whole(at, "failure", "Red by chance only: 1 test passed in all tries", ["failed  Rust: the tests  one-tap it_counts_once"], { minutes: 4 });
-  whole(at, "success", "Passed the whole: 5 tests", TESTS, HUB);
-  const one = { commit: at, file: "journeys/one-tap.rs", name: "it_counts_once", step: "Rust: the tests", is: "held", by: "Linux", said: "---- one-tap it_counts_once stdout ----\nit broke" };
+const KEY = "journeys/one-tap.rs › it_counts_once", TESTS = ["passed  Rust: the tests  one-tap it_counts_once", "passed  Web  a page"];
+/** A guarding test that failed once at this commit in a whole run and passed in its tries. */
+function failsOnce(at, { by = HUB.context, ...more } = {}) {
+  whole(at, "failure", "Red by chance only: 1 test passed in all tries", ["failed  Rust: the tests  one-tap it_counts_once"], { context: by, minutes: 4 });
+  const one = { commit: at, file: "journeys/one-tap.rs", name: "it_counts_once", step: "Rust: the tests", is: "held", by, said: "---- one-tap it_counts_once stdout ----\nit broke" };
   change(now => now.checks.push({ sha: at, output: { text: `What it reads:\n\n<!-- again ${JSON.stringify([one])} -->` }, ...more }));
 }
 /** A run of repeat.yml. */
@@ -555,37 +556,35 @@ function repeats(at, is = "success", more = {}) {
   change((now) => {
     const number = now.runs.length + 1, id = 900 + number;
     now.runs.unshift({ id, run_number: number, run_attempt: 1, status: "completed", conclusion: is, event: "workflow_dispatch", path: ".github/workflows/repeat.yml", head_branch: "trunk", head_sha: git("rev-parse", "origin/trunk"),
-      display_title: `Repeat at ${at}, whole file: ${KEY}`, created_at: ago(1), html_url: `https://example.test/actions/runs/${id}`, ...more });
+      display_title: `Repeat at ${at}: ${KEY}`, created_at: ago(1), html_url: `https://example.test/actions/runs/${id}`, ...more });
     now.jobs[id] = [{ id, name: "Repeat", steps: ["Measure", "Play", "What came out"].map(name => ({ name, conclusion: name === "Measure" ? "success" : is })) }];
   });
 }
 const journey = "// Guards tap: a tap counts once\n#[test]\nfn it_counts_once() {}\n";
 
-test("a guarding test that failed once leaves trunk open and has to be repeated, and one that fails at rest closes it", () => {
+test("a guarding test that failed once closes trunk until it passed 20 times at rest, and one that fails there keeps it closed", () => {
   const at = trunk({ "journeys/one-tap.rs": journey });
   failsOnce(at);
   pull();
-  const TODO = new RegExp(`^To do, although trunk stays open: this test guards something and failed once at ${at.slice(0, 7)}, and passed on the other computer: ${KEY}\\. Nobody has repeated it at rest yet, and it has to be done at once\\. This plays it 20 times, a number that nobody can change, and one failure among them closes trunk: node scripts/repeat-at-rest\\.mjs ${at} "${KEY}"$`, "m");
-  const merges = (pattern) => {
-    assert.match(works("merge", "1"), pattern);
-    edit(one => one.state = "OPEN");
-  };
-  merges(TODO);
-  assert.match(run("status").out, TODO);
-  assert.match(run("status").out, /^trunk is not red\.$/m);
+  const CLOSED = new RegExp(`^trunk is closed, because this test guards something and failed at ${at.slice(0, 7)}: ${KEY}\\. It has to pass 20 times at rest first\\. The whole run starts that by itself, some seconds after it ended\\. If no repeat of it runs then, this starts one: node scripts/repeat-at-rest\\.mjs ${at} "${KEY}"`);
+  const closes = () => refuses(new RegExp(`${CLOSED.source}\\. Until that is over only a repair merges\\. If this is one: merge 1 --repairs "<how>"$`));
+  closes();
+  assert.match(run("status").out, new RegExp(`${CLOSED.source}\nOnly a repair merges now\\.$`, "m"));
   // A tag can be called like the branch, and somebody may start the workflow as it is on any other branch.
   for (const more of [{ head_sha: hub().pulls[0].headRefOid }, { head_branch: "part" }, { event: "push" }, { path: ".github/workflows/other.yml" }]) {
     repeats(at, "success", more);
-    merges(TODO);
+    closes();
   }
+  const before = hub();
+  repeats(at, null, { status: "in_progress" });
+  refuses(/^trunk is closed, .*It is being repeated now: https:\/\/example\.test\/actions\/runs\/905\. Until that is over/);
+  write(join(root, "hub.json"), JSON.stringify(before));
+  // A whole run that is green afterwards is no repeat at rest.
+  whole(trunk({ "next.txt": "next\n" }), "success", "Passed the whole: 5 tests", TESTS, { minutes: 2 });
+  closes();
   repeats(at);
-  // Whoever writes a status can let it name the run of another commit.
-  const its = hub().jobs;
-  change(now => Object.values(now.jobs).flat().filter(one => one.name === "Result").forEach(one => one.head_sha = "0".repeat(40)));
-  refuses(/^trunk is closed, .*Nobody can read which tests "Linux at GitHub" played there/);
-  change(now => now.jobs = its);
-  assert.doesNotMatch(works("merge", "1"), /To do/);
-  assert.doesNotMatch(run("status").out, /To do/);
+  works("merge", "1");
+  assert.match(run("status").out, /^trunk is not red\.$/m);
   edit(one => one.state = "OPEN");
   repeats(at, "failure");
   repeats(at);
@@ -611,16 +610,16 @@ test("only what GitHub's own check left counts, only of what guards something, a
   const { logs } = hub();
   change(now => now.logs = Object.fromEntries(Object.keys(now.logs).map(id => [id, ""])));
   // A repair can merge even then.
-  assert.match(run("merge", "1").error, new RegExp(`^trunk is closed, because nobody can read which test failed once at ${at.slice(0, 7)}\\. "Linux" is red by chance, and nobody can read yet which tests that were\\. If that`));
+  assert.match(run("merge", "1").error, new RegExp(`^trunk is closed, because nobody can read which test failed once at ${at.slice(0, 7)}\\. "Linux at GitHub" is red by chance, and nobody can read yet which tests that were\\. If that`));
   assert.match(run("status").out, /^trunk is closed, because nobody can read [^]*^#1 Part$/m);
   works("merge", "1", "--repairs", "One tap is one tap");
   edit(one => one.state = "OPEN");
   change((now) => {
     delete now.checks[0].app;
-    now.checks[0].output.text = now.checks[0].output.text.replace('"by":"Linux"', '"by":"Linux at GitHub"');
+    now.checks[0].output.text = now.checks[0].output.text.replace('"by":"Linux at GitHub"', '"by":"Linux"');
   });
-  assert.match(run("merge", "1").error, /nobody can read which test failed once/, "that is what the other computer found");
-  change(now => now.checks[0].output.text = now.checks[0].output.text.replace("Linux at GitHub", "Linux"));
+  assert.match(run("merge", "1").error, /nobody can read which test failed once/, "that is what the owner's computer found");
+  change(now => now.checks[0].output.text = now.checks[0].output.text.replace('"by":"Linux"', '"by":"Linux at GitHub"'));
   refuses(TOLD);
   const more = /^trunk is closed, because nobody can read .* GitHub has more records/;
   for (const [how, why] of [[now => now.hasMoreChecks = true, more], [now => now.hasMoreRuns = true, more], [now => now.checks[0].output.text = "Something else", /^trunk is closed, because nobody can read .* The check "Failed by chance" does not say which test failed$/m]]) {
@@ -629,12 +628,12 @@ test("only what GitHub's own check left counts, only of what guards something, a
     assert.match(run("merge", "1").error, why);
     write(join(root, "hub.json"), JSON.stringify(before));
   }
-  // The other computer can leave a record of its own at the same commit.
+  // A later try can leave a record of its own at the same commit.
   const alone = hub();
   change(now => Object.assign(now, { logs, runs: [] }));
   for (const nth of [0, 1]) {
     change(now => now.checks.splice(nth, 0, { sha: at, output: { text: '\n\n<!-- again [{"file":"journeys/other.rs","name":"it_waits","step":"Rust: the tests","is":"held","by":"Linux at GitHub"}] -->' } }));
-    refuses(/^trunk is closed, because this test guards something .*: journeys\/other\.rs › it_waits\. /);
+    refuses(/^trunk is closed, because this test guards something .*: journeys\/other\.rs › it_waits\. /m);
     change(now => now.checks.splice(nth, 1));
   }
   write(join(root, "hub.json"), JSON.stringify(alone));
@@ -644,7 +643,7 @@ test("only what GitHub's own check left counts, only of what guards something, a
     for (const one of now.statuses.filter(one => one.sha === at)) one.sha = quiet;
     now.runs = [];
   });
-  assert.doesNotMatch(works("merge", "1"), /To do/);
+  assert.doesNotMatch(works("merge", "1"), /is closed/);
 });
 
 test("what failed before the rule came to trunk was decided by hand and closes nothing", () => {
@@ -658,14 +657,15 @@ test("what failed before the rule came to trunk was decided by hand and closes n
   edit(one => one.state = "OPEN");
   failsOnce(from);
   change(now => now.issues.push({ number: 9, state: "open", labels: [], html_url: "x", body: `x\n\n<!-- chance ${JSON.stringify({ key: KEY, commits: [before], until: "2099-01-01T00:00:00Z" })} -->` }));
-  assert.match(works("merge", "1"), new RegExp(`^To do, .* failed once at ${from.slice(0, 7)}, .*Nobody has repeated`, "m"));
+  const CLOSED = new RegExp(`^trunk is closed, .* failed at ${from.slice(0, 7)}: .*It has to pass 20 times at rest first`);
+  refuses(CLOSED);
   // Whoever takes the file away and brings it again forgets nothing by that.
   git("checkout", "--quiet", "--detach", "origin/trunk");
   git("rm", "--quiet", "scripts/failed-once.mjs");
   git("commit", "--quiet", "-m", "Away");
   trunk({ "scripts/failed-once.mjs": rule }, "HEAD");
   pull();
-  assert.match(works("merge", "1"), new RegExp(`^To do, .* failed once at ${from.slice(0, 7)}, `, "m"));
+  refuses(CLOSED);
 });
 
 test("after a second failure only a merged change opens trunk that names the cause in its text and in its strict review", () => {
@@ -693,7 +693,7 @@ test("after a second failure only a merged change opens trunk that names the cau
   }
   seven();
   works("merge", "1");
-  // A cause ends what was before it. If it also was more than chance, a whole run has to be green with it, on either computer.
+  // A cause ends what was before it. If it also was more than chance, a whole run has to be green with it.
   const GREEN_NOW = /^trunk is closed, .* failed at \w{7}: .*Its cause is known, and now a whole run has to be green with that change in it, and this test has to pass there\./, before = hub();
   edit(one => one.state = "OPEN");
   repeats(quiet, "failure");
@@ -710,7 +710,7 @@ test("after a second failure only a merged change opens trunk that names the cau
   whole(oid, "failure", "Red, and real: Format", ["FAIL  Format", ...TESTS], { minutes: 1 });
   assert.match(run("merge", "1").error, /now a whole run has to be green with that change in it/);
   assert(!isMerged());
-  whole(oid, "success", "Passed the whole: 5 tests", TESTS, { ...HUB, minutes: 1 });
+  whole(oid, "success", "Passed the whole: 5 tests", TESTS, { minutes: 1 });
   works("merge", "1");
 });
 
@@ -723,7 +723,7 @@ test("a failure counts wherever trunk saw it: for real, at rest at another commi
   const clean = hub(), again = () => write(join(root, "hub.json"), JSON.stringify(clean));
   works("merge", "1");
   // The log names the program and not its file.
-  for (const [tests, says] of [[BAD, TWICE], [["failed  Browser: test:browser  [phone] › tests/browser/quiet.spec.ts:2:1 › a"], undefined], [[], /^trunk is closed, because nobody can read which test failed once at \w{7}\. "Linux" is red there/]]) {
+  for (const [tests, says] of [[BAD, TWICE], [["failed  Browser: test:browser  [phone] › tests/browser/quiet.spec.ts:2:1 › a"], undefined], [[], /^trunk is closed, because nobody can read which test failed once at \w{7}\. "Linux at GitHub" is red there/]]) {
     again();
     whole(first, "failure", "Red, and real: Something", tests, { minutes: 50 });
     whole(green, "success", "Passed the whole: 5 tests", TESTS, { minutes: 40 });
@@ -742,18 +742,6 @@ test("a failure counts wherever trunk saw it: for real, at rest at another commi
   });
   whole(green, "success", "Passed the whole: 5 tests", TESTS, { minutes: 20 });
   refuses(TWICE);
-  // The same for the computer where it passed, whichever of its tries failed.
-  for (const [first_, last_] of [["failed", "passed"], ["passed", "failed"]]) {
-    again();
-    change((now) => {
-      const its = now.statuses.find(one => one.sha === second && one.context === "Linux at GitHub"), id = its.target_url.split("/").at(-1), RED = { state: "failure", description: "Red, and real: Rust: the tests" };
-      now.statuses.push({ ...its, ...first_ === "failed" && RED, created_at: ago(30) });
-      if (last_ === "failed") Object.assign(its, RED);
-      now.jobs[id] = [{ ...now.jobs[id][0], id: 1, started_at: ago(35), completed_at: ago(29) }, { ...now.jobs[id][0], started_at: ago(6), completed_at: ago(4) }];
-      Object.assign(now.logs, Object.fromEntries([[1, first_], [id, last_]].map(([job, is]) => [job, `2026-12-29T00:00:00Z Test: ${is}  Rust: the tests  one-tap it_counts_once`])));
-    });
-    assert.match(run("merge", "1").error, /^trunk is closed, .*It has not passed on another computer/m, `first ${first_}, then ${last_}`);
-  }
   again();
   change(now => now.isSilent = ["repeat.yml/runs"]);
   refuses(/^trunk is closed, because GitHub does not say how the repeats at rest ended/);
@@ -761,8 +749,8 @@ test("a failure counts wherever trunk saw it: for real, at rest at another commi
   // Beside what failed for real another one can fail by chance, and that is no second failure.
   again();
   change((now) => {
-    now.statuses.find(one => one.sha === second && one.context === "Linux").description = "Red, and real: Browser: test:browser";
-    now.logs[now.statuses.find(one => one.sha === second && one.context === "Linux").target_url.split("/").at(-1)] += "\n2026-12-29T00:00:00Z Test: failed  Browser: test:browser  [phone] › tests/browser/quiet.spec.ts:2:1 › a";
+    now.statuses.find(one => one.sha === second && one.context === HUB.context).description = "Red, and real: Browser: test:browser";
+    now.logs[now.statuses.find(one => one.sha === second && one.context === HUB.context).target_url.split("/").at(-1)] += "\n2026-12-29T00:00:00Z Test: failed  Browser: test:browser  [phone] › tests/browser/quiet.spec.ts:2:1 › a";
   });
   whole(trunk({ "d.txt": "d\n" }), "success", "Passed the whole: 5 tests", TESTS, { minutes: 1 });
   works("merge", "1");
@@ -792,22 +780,23 @@ test("a failure counts wherever trunk saw it: for real, at rest at another commi
   assert.doesNotMatch(run("status").out, /No issue remembers/);
 });
 
-test("one break counts once, and it is over once the test passed on the same computer", () => {
+test("one break counts once, and it is over once the test passed", () => {
   const files = { "journeys/one-tap.rs": journey, "web/tests/browser/loud.spec.ts": "// Guards tap: a tap\ntest(\"a\", () => {});\n", "web/tests/browser/quiet.spec.ts": "// Guards nothing\ntest(\"a\", () => {});\n" };
   const [a, b, c, end] = [files, { "b.txt": "b\n" }, { "c.txt": "c\n" }, { "d.txt": "d\n" }].map(some => trunk(some));
   pull();
   const clean = hub(), of = is => [`${is}  Rust: the tests  one-tap it_counts_once`], RED = of("failed"), GOOD = of("passed"), page = (name, screen = "phone") => `failed  Browser: test:browser  [${screen}] › tests/browser/${name}.spec.ts:2:1 › a`;
   const TWICE = /^trunk is closed, .*It failed at 2 commits/m, NAMELESS = /^trunk is closed, .*nobody can read which tests that were, and one of them may have failed at another commit too/m;
-  /** Each result, the oldest first: where, whether that run is red, and its lines. All ends with a green one, which names each test like a real one. */
+  /** Each result, the oldest first: where, whether that run is red, and its lines. All ends with a green one, which names each test like a real one. Each that was red got its repeat at rest. */
   const course = (says_, results, how = () => {}) => {
     write(join(root, "hub.json"), JSON.stringify(clean));
     const all = [...new Set([...GOOD, ...results.flatMap(([, , tests]) => tests ?? []).filter(line => line.startsWith("failed  ")).map(line => line.replace("failed", "passed"))])];
-    for (const [nth, [at, isRed, tests, who = {}]] of [...results, [end, false, all], [end, false, all, HUB]].entries()) {
-      whole(at, isRed ? "failure" : "success", isRed === "by chance" ? "Red by chance only: 1 test passed in all tries" : isRed ? "Red, and real: Something" : "Passed the whole: 5 tests", tests, { ...who, minutes: 90 - 10 * nth });
-      if (isRed === "by chance") change(now => now.checks.push({ sha: at, output: { text: '\n\n<!-- again [{"file":"web/tests/browser/quiet.spec.ts","name":"a","step":"Browser: test:browser","project":"phone","is":"held","by":"Linux"}] -->' } }));
+    for (const [nth, [at, isRed, tests]] of [...results, [end, false, all]].entries()) {
+      whole(at, isRed ? "failure" : "success", isRed === "by chance" ? "Red by chance only: 1 test passed in all tries" : isRed ? "Red, and real: Something" : "Passed the whole: 5 tests", tests, { minutes: 90 - 10 * nth });
+      if (isRed === "by chance") change(now => now.checks.push({ sha: at, output: { text: '\n\n<!-- again [{"file":"web/tests/browser/quiet.spec.ts","name":"a","step":"Browser: test:browser","project":"phone","is":"held","by":"Linux at GitHub"}] -->' } }));
     }
+    for (const at of new Set(results.filter(([, isRed]) => isRed).map(([at]) => at))) repeats(at);
     change((now) => {
-      now.tries = Object.fromEntries([a, b, c, end].map(at => [at, now.statuses.filter(one => one.sha === at && one.context === "Linux").length]));
+      now.tries = Object.fromEntries([a, b, c, end].map(at => [at, now.statuses.filter(one => one.sha === at && one.context === HUB.context).length]));
       how(now);
     });
     const { error } = run("merge", "1");
@@ -816,7 +805,6 @@ test("one break counts once, and it is over once the test passed on the same com
   };
   course(undefined, [[a, true, RED], [b, true, RED]]);
   course(new RegExp(`${KEY}\\. It failed at 2 commits`), [[a, true, RED], [b, false, GOOD], [c, true, RED]]);
-  course(TWICE, [[a, true, RED], [b, false, GOOD, HUB], [c, true, RED]]);
   // At the same commit the time decides.
   course(TWICE, [[a, true, RED], [a, false, GOOD], [b, true, RED]]);
   course(undefined, [[a, true, RED], [b, true, RED], [b, false, GOOD]]);
@@ -828,20 +816,22 @@ test("one break counts once, and it is over once the test passed on the same com
   course(undefined, [[a, true, RED], [a, true, RED]]);
   course(/^trunk is closed, .*It failed 2 times at this commit/m, [[a, true, RED], [a, false, GOOD], [a, true, RED]]);
   // Whoever starts a run again that was red by chance sees the second failure, also if only one of both left its record, or none.
-  const AGAIN = `\n\n<!-- again ${JSON.stringify([{ file: "journeys/one-tap.rs", name: "it_counts_once", step: "Rust: the tests", is: "held", by: "Linux", said: "---- one-tap it_counts_once stdout ----\nit broke" }])} -->`, again = now => now.checks = [{ sha: a, output: { text: AGAIN } }];
-  course(undefined, [[a, "by chance", RED], [a, false, GOOD, HUB]], again);
-  for (const how of [again, now => now.checks = []]) course(/^trunk is closed, .*It failed 2 times at this commit/m, [[a, "by chance", RED], [a, "by chance", RED], [a, false, GOOD, HUB]], how);
-  course(undefined, [[a, "by chance", RED], [a, "by chance", [page("quiet")]], [a, false, GOOD, HUB]], again);
+  const AGAIN = `\n\n<!-- again ${JSON.stringify([{ file: "journeys/one-tap.rs", name: "it_counts_once", step: "Rust: the tests", is: "held", by: HUB.context, said: "---- one-tap it_counts_once stdout ----\nit broke" }])} -->`, again = now => now.checks = [{ sha: a, output: { text: AGAIN } }];
+  course(undefined, [[a, "by chance", RED], [a, false, GOOD]], again);
+  for (const how of [again, now => now.checks = []]) course(/^trunk is closed, .*It failed 2 times at this commit/m, [[a, "by chance", RED], [a, "by chance", RED], [a, false, GOOD]], how);
+  course(undefined, [[a, "by chance", RED], [a, "by chance", [page("quiet")]], [a, false, GOOD]], again);
   // Which of them left it nobody knows, so each log is read.
-  course(/^trunk is closed, .*it_counts_once\. It has not passed on another computer/m, [[a, "by chance", [page("quiet")]], [a, "by chance", RED], [a, false, of("skipped"), HUB]], now => now.checks.splice(1));
+  course(/^trunk is closed, .*it_counts_once\. It has to pass 20 times at rest first/m, [[a, "by chance", [page("quiet")]], [a, "by chance", RED]], (now) => {
+    now.checks.splice(1);
+    now.runs = [];
+  });
   course(/^trunk is closed, .*nobody can read yet which tests that were/m, [[a, "by chance", [page("quiet")]], [a, "by chance", []]], now => now.checks.splice(1));
   // Both failed for real by something else, and what else failed in them nobody can read.
-  for (const lines of [[], ["FAIL  Rust: the tests"]]) course(/^trunk is closed, .*It failed 2 times at this commit/m, [[a, true, lines], [a, true, lines], [a, false, GOOD, HUB]], again);
-  course(undefined, [[a, true, []], [a, false, GOOD, HUB]], again);
+  for (const lines of [[], ["FAIL  Rust: the tests"]]) course(/^trunk is closed, .*It failed 2 times at this commit/m, [[a, true, lines], [a, true, lines], [a, false, GOOD]], again);
+  course(undefined, [[a, true, []], [a, false, GOOD]], again);
   // A try speaks for itself, and another one fills no gap of it.
-  const two = now => (now.checks.splice(1), now.statuses.filter(one => one.sha === a && one.context === "Linux").at(-1).description = "Red by chance only: 2 tests passed in all tries");
-  for (const lines of [[page("quiet")], [page("quiet"), "1 of 2 named  Browser: test:browser"]]) course(/^trunk is closed, .*nobody can read yet which tests that were/m, [[a, "by chance", RED], [a, "by chance", lines], [a, false, GOOD, HUB]], lines.length === 1 ? two : now => now.checks.splice(1));
-  course(/^trunk is closed, .*It has not passed on another computer/m, [[a, "by chance", RED], [a, "by chance", RED, HUB]], again);
+  const two = now => (now.checks.splice(1), now.statuses.filter(one => one.sha === a && one.context === HUB.context).at(-1).description = "Red by chance only: 2 tests passed in all tries");
+  for (const lines of [[page("quiet")], [page("quiet"), "1 of 2 named  Browser: test:browser"]]) course(/^trunk is closed, .*nobody can read yet which tests that were/m, [[a, "by chance", RED], [a, "by chance", lines], [a, false, GOOD]], lines.length === 1 ? two : now => now.checks.splice(1));
   // A run that is red because of something else can say that this test passed, and one by chance ends a red as it does in merge.mjs.
   course(TWICE, [[a, true, RED], [b, true, ["FAIL  Format", ...GOOD]], [c, true, RED]]);
   course(undefined, [[a, true, RED], [b, true, ["FAIL  Format"]], [c, true, RED]]);
@@ -857,15 +847,15 @@ test("one break counts once, and it is over once the test passed on the same com
   course(NAMELESS, [[a, true, RED], [b, true, [...PART, ...GOOD]], [c, true, PART]]);
   course(undefined, [[a, true, RED], [b, true, PART], [c, true, PART]]);
   course(undefined, [[a, true, [...PART, ...GOOD]], [b, false, GOOD], [c, true, RED]]);
-  course(undefined, [[a, true, [...PART, ...GOOD]], [b, false, GOOD], [c, "by chance", RED], [c, false, GOOD, HUB]], recordAt(c));
-  course(NAMELESS, [[a, true, PART], [b, false, GOOD], [c, "by chance", RED], [c, false, GOOD, HUB]], recordAt(c));
-  course(undefined, [[a, "by chance", RED], [a, true, [...PART, ...GOOD]], [a, false, GOOD, HUB]], recordAt(a));
-  course(NAMELESS, [[a, true, [...PART, ...GOOD]], [a, true, PART, HUB], [b, false, GOOD], [b, false, GOOD, HUB], [c, true, RED]]);
-  // A break that lasts closes nothing by itself, whatever else passed in it, and on both computers.
-  const ALL = [...PART, "passed  Web  x", ...GOOD], BOTH = [[a, true, ALL], [a, true, ALL, HUB], [b, true, ALL], [b, true, ALL, HUB]];
+  course(undefined, [[a, true, [...PART, ...GOOD]], [b, false, GOOD], [c, "by chance", RED], [c, false, GOOD]], recordAt(c));
+  course(NAMELESS, [[a, true, PART], [b, false, GOOD], [c, "by chance", RED], [c, false, GOOD]], recordAt(c));
+  course(undefined, [[a, "by chance", RED], [a, true, [...PART, ...GOOD]], [a, false, GOOD]], recordAt(a));
+  course(NAMELESS, [[a, true, [...PART, ...GOOD]], [a, true, PART], [b, false, GOOD], [b, false, GOOD], [c, true, RED]]);
+  // A break that lasts closes nothing by itself, whatever else passed in it, and in each try.
+  const ALL = [...PART, "passed  Web  x", ...GOOD], BOTH = [[a, true, ALL], [a, true, ALL], [b, true, ALL], [b, true, ALL]];
   course(undefined, [[a, true, ALL], [b, true, ALL], [c, true, ALL]]);
   course(undefined, BOTH);
-  course(NAMELESS, [...BOTH, [c, false, GOOD], [c, true, ALL, HUB]]);
+  course(NAMELESS, [...BOTH, [c, false, GOOD], [c, true, ALL]]);
   // Two such runs hide the same test only in a step that can hide one in both. If that step passed in between, it is another break.
   const LAST = "FAIL  Rust: the tests", FORMAT = "FAIL  Format", KIND = "Kind: deployment", x = "passed  Contracts  x";
   course(NAMELESS, [[a, true, PART], [b, true, ALL], [c, true, PART]]);
@@ -900,7 +890,7 @@ test("one break counts once, and it is over once the test passed on the same com
   // One with a name passed there too if its step did without all names, and cannot have failed where its step lacks none.
   course(TWICE, [[a, true, RED], [b, true, [FORMAT, "1 of 2 named  Rust: the tests"]], [c, true, RED]]);
   for (const lines of [["1 of 2 named  Contracts"], [...of("skipped"), "passed  Rust: the tests  one-tap it_is_older"]]) course(undefined, [[a, true, RED], [b, true, [FORMAT, ...lines]], [c, true, RED]]);
-  course(undefined, [[a, true, [...PART, "passed  Rust: the tests  one-tap it_is_older"]], [b, false, GOOD], [c, "by chance", RED], [c, false, GOOD, HUB]], recordAt(c));
+  course(undefined, [[a, true, [...PART, "passed  Rust: the tests  one-tap it_is_older"]], [b, false, GOOD], [c, "by chance", RED], [c, false, GOOD]], recordAt(c));
   // What such a run names as failed counts by itself.
   course(undefined, [[a, true, [...PART, ...RED]], [b, true, [...PART, ...RED]]]);
   const on = (is, screen) => page("loud", screen).replace("failed", is);
@@ -909,7 +899,7 @@ test("one break counts once, and it is over once the test passed on the same com
   course(undefined, [[a, true, ["FAIL  Rust: build the tests"]], [b, false, GOOD], [c, true, RED]]);
   course(undefined, [[a, true, [page("quiet")]], [b, false, GOOD], [c, true, [page("quiet")]]]);
   // On the other screen the same test failed by chance.
-  course(/^trunk is closed, .*It has not passed on another computer/m, [[c, true, [page("loud"), page("loud", "desktop")]], [c, false, [page("loud", "desktop").replace("failed", "passed")], HUB]], now => now.checks.push({ sha: c, output: { text: '\n\n<!-- again [{"file":"web/tests/browser/loud.spec.ts","name":"a","step":"Browser: test:browser","project":"desktop","is":"held","by":"Linux"}] -->' } }));
+  course(/^trunk is closed, .*It also failed for real there/m, [[c, true, [page("loud"), page("loud", "desktop")]], [c, false, [page("loud", "desktop").replace("failed", "passed")]]], now => now.checks.push({ sha: c, output: { text: '\n\n<!-- again [{"file":"web/tests/browser/loud.spec.ts","name":"a","step":"Browser: test:browser","project":"desktop","is":"held","by":"Linux at GitHub"}] -->' } }));
   // Two programs with one name: nobody knows whose mark counts.
   git("checkout", "--quiet", "--detach", "origin/trunk");
   const twins = [{ "crates/x/tests/twin.rs": "// Guards nothing\n", "journeys/twin.rs": journey }, { "e.txt": "e\n" }, { "f.txt": "f\n" }, { "g.txt": "g\n" }].map(some => trunk(some));
@@ -931,7 +921,7 @@ test("a guarding test that really failed closes trunk at once, and anything else
   assert.deepEqual([closes([page("quiet")]), closes(["FAIL  Format"])], [undefined, undefined]);
   for (const tests of [[page("loud")], ["failed  Rust: the tests  one-tap it_counts_once"], []]) assert.match(closes(tests), /Until that is over only a repair merges/);
   assert.match(closes([page("quiet")], 90), /After 60 only a repair merges/);
-  // A pass of the same computer at a later commit ends it, if its log says so of this very test.
+  // A pass at a later commit ends it, if its log says so of this very test.
   assert.match(closes([page("loud")]), /Until/);
   const good = trunk({ "good.txt": "good\n" });
   whole(good, "success", "Passed the whole: 5 tests", TESTS, { minutes: 4 });
@@ -940,59 +930,50 @@ test("a guarding test that really failed closes trunk at once, and anything else
   works("merge", "1");
 });
 
-test("two run the whole of trunk, and neither covers what the other found", () => {
-  const begin = git("rev-parse", "origin/trunk"), bad = trunk({ "bad.txt": "bad\n" }), later = trunk({ "more.txt": "more\n" });
-  const GOOD = ["success", "Passed the whole: 5 tests"], BAD = ["failure", "Red, and real: Web"], CUT = ["error", "No result: rust:1/5 is missing"];
+test("only GitHub's whole run closes and opens trunk, and what the owner's computer found is told and closes nothing", () => {
+  const begin = git("rev-parse", "origin/trunk"), bad = trunk({ "bad.txt": "bad\n", "journeys/one-tap.rs": journey }), later = trunk({ "more.txt": "more\n" });
+  const GOOD = ["success", "Passed the whole: 5 tests"], BAD = ["failure", "Red, and real: Web"], CUT = ["error", "No result: rust:1/5 is missing"], BROKE = ["failed  Rust: the tests  one-tap it_counts_once"];
   pull(undefined, { onto: later });
   const its = hub().statuses;
   /** What was said, the oldest first: where, by whom and what. */
   const ends = (...all) => {
     change(now => Object.assign(now, { statuses: its, pulls: now.pulls.map(one => ({ ...one, state: "OPEN" })) }));
-    for (const [at, who, [state, text], minutes] of all) says(at, state, text, { ...who, minutes });
+    for (const [at, who, [state, text], minutes, tests = ["FAIL  Format"]] of all) whole(at, state, text, tests, { ...who, minutes });
     const { error } = run("merge", "1");
-    return /^trunk is red for/.test(error) ? "red" : error ? error : "good";
+    return /^trunk is (red for|closed)/.exec(error)?.[1] ?? (error || "good");
   };
-  for (const [one, other] of [[HUB, {}], [{}, HUB]]) {
-    assert.equal(ends([bad, one, BAD, 90], [bad, other, GOOD, 80]), "red", "a pass beside it, at the same commit and later");
-    assert.equal(ends([bad, other, GOOD, 95], [bad, one, BAD, 90]), "red", "a pass beside it, and earlier");
-    assert.equal(ends([bad, one, BAD, 90], [later, other, GOOD, 80]), "red", "a pass of the other at a later commit");
-    assert.equal(ends([bad, other, GOOD, 95], [later, one, BAD, 90]), "red", "a pass of the other at an earlier commit");
-    assert.equal(ends([bad, one, BAD, 90], [bad, one, CUT, 80], [later, one, CUT, 70], [later, one, ["pending", "It runs"], 1]), "red", "a run that was cut, and one that still runs");
-    assert.equal(ends([bad, one, BAD, 90], [later, one, ["success", GREEN], 80]), "red", "less than the whole");
-    assert.equal(ends([bad, one, BAD, 90], [later, one, GOOD, 80]), "good", "its own later pass");
-    assert.equal(ends([bad, one, CUT, 90], [bad, other, GOOD, 80]), "good", "a run that was cut found nothing");
+  // What the owner's computer says changes no answer, wherever it stands.
+  for (const [name, is, ...results] of [["red for an hour", "red for", [bad, HUB, BAD, 90]], ["red for some minutes", "good", [bad, HUB, BAD, 5]], ["a guarding test", "closed", [bad, HUB, BAD, 5, BROKE]], ["green", "good", [bad, HUB, GOOD, 90, TESTS]],
+    ["its own later pass", "good", [bad, HUB, BAD, 90], [later, HUB, GOOD, 80, TESTS]], ["a run that was cut and one that still runs", "red for", [bad, HUB, BAD, 90], [bad, HUB, CUT, 80], [later, HUB, CUT, 70], [later, HUB, ["pending", "It runs"], 60]],
+    ["less than the whole", "red for", [bad, HUB, BAD, 90], [later, HUB, ["success", GREEN], 80]], ["nothing at all", "good"]]) {
+    for (const own of [[], ...[begin, bad, later].flatMap(at => [[at, OWN, GOOD, 55, TESTS], [at, OWN, BAD, 65, BROKE], [at, OWN, BAD, 65, []], [at, OWN, ["failure", "Red by chance only: 1 test passed in all tries"], 65, BROKE]]).map(one => [one])]) {
+      const said = ends(...results, ...own);
+      assert.equal(said === "red for" && is === "closed" ? "closed" : said, is, `${name}, ${JSON.stringify(own)}`);
+    }
   }
-  // A repair needs both faults in it, and the one that is red for longer decides about the hour.
-  for (const [one, other] of [[HUB, {}], [{}, HUB]]) assert.equal(ends([bad, one, BAD, 90], [later, other, BAD, 5]), "red");
-  assert.match(run("status").out, new RegExp(`^trunk is red for \\d+ minutes, since ${bad.slice(0, 7)}: Red, and real: Web\ntrunk is red for \\d+ minutes, since ${later.slice(0, 7)}, on GitHub's computers: Red, and real: Web\n`));
-  pull(undefined, { onto: bad });
-  refuses(new RegExp(`^#1 does not contain ${later.slice(0, 7)}, where trunk became red`), "merge", "1", "--repairs", "It takes it back");
+  // It is told all the same, with what is to do.
+  ends([begin, OWN, GOOD, 90, TESTS], [bad, HUB, GOOD, 60, TESTS]);
+  assert.match(run("status").out, new RegExp(`^trunk is not red\\.\nThe owner's computer last played the whole at ${begin.slice(0, 7)}: Passed the whole: 5 tests\n(?!That)`));
+  ends([bad, HUB, GOOD, 60, TESTS], [bad, OWN, BAD, 55, BROKE]);
+  assert.match(run("status").out, new RegExp(`^trunk is not red\\.\nThe owner's computer last played the whole at ${bad.slice(0, 7)}: Red, and real: Web\nThat closes nothing\\. What failed gets its issue and its repair as always\\.\n`));
+  ends([bad, HUB, GOOD, 60, TESTS]);
+  assert.match(run("status").out, /^The owner's computer has played the whole at none of the last 50 commits\.$/m);
+  change(now => now.statuses = its);
+  failsOnce(bad, { by: OWN.context });
+  works("merge", "1");
+  assert.match(run("status").out, new RegExp(`^No issue remembers yet what failed by chance at ${bad.slice(0, 7)}: it_counts_once\\.`, "m"), "its issue comes as for any other");
 
-  const newest = () => /passed everything, also the Mac's part: (\w+)/.exec(run("status").out)?.[1];
-  const all = (...some) => {
+  // A demo needs all three at one commit.
+  const newest = (...some) => {
     change(now => now.statuses = []);
-    says(begin, "success", "Passed the Mac's part: 5 tests", { context: "Mac" });
-    for (const [who, [state, text]] of some) says(begin, state, text, who);
-    return newest();
-  };
-  assert.deepEqual([all([HUB, GOOD]), all([{}, GOOD], [HUB, CUT])], [begin, begin], "one of both is enough");
-  /** The same over three commits, each with the Mac's part. What was said stands as in `ends`. */
-  const over = (...some) => {
-    change(now => now.statuses = []);
-    for (const at of [begin, bad, later]) says(at, "success", "Passed the Mac's part: 5 tests", { context: "Mac" });
     for (const [at, who, [state, text]] of some) says(at, state, text, who);
-    return newest();
+    return /passed everything, at GitHub, on the owner's computer and on a Mac: (\w+)/.exec(run("status").out)?.[1];
   };
-  for (const [one, other] of [[HUB, {}], [{}, HUB]]) {
-    const before = [begin, one, GOOD];
-    assert.equal(over(before, [bad, one, BAD], [later, other, GOOD]), begin, "the other is still red since an earlier commit");
-    assert.equal(over(before, [bad, one, BAD], [later, one, CUT], [later, other, GOOD]), begin, "also if its last run was cut");
-    assert.equal(over(before, [bad, one, BAD], [later, one, ["success", GREEN]], [later, other, GOOD]), begin, "also after less than the whole");
-    assert.equal(over(before, [bad, one, BAD], [later, one, GOOD]), later, "its own later pass");
-    assert.equal(over([begin, one, BAD], [bad, one, GOOD], [later, other, GOOD]), later, "a red that ended before");
-    assert.equal(over(before, [bad, one, ["failure", "Red by chance only: 1 test passed in all tries"]], [later, other, GOOD]), later, "only by chance, and earlier");
-  }
-  assert.deepEqual([all(), all([HUB, CUT]), all([HUB, GOOD], [{}, BAD]), all([{}, GOOD], [HUB, BAD]), all([{}, GOOD], [HUB, ["failure", "Red by chance only: 1 test passed in all tries"]])], Array(5).fill(undefined));
+  const MAC = { context: "Mac" }, OF_A_MAC = ["success", "Passed the Mac's part: 5 tests"], all = at => [[at, HUB, GOOD], [at, OWN, GOOD], [at, MAC, OF_A_MAC]], CHANCE = ["failure", "Red by chance only: 1 test passed in all tries"];
+  assert.equal(newest(...all(begin)), begin);
+  assert.equal(newest(...all(begin), ...all(later)), later);
+  for (const nth of [0, 1, 2]) for (const is of [undefined, BAD, CUT, CHANCE, ["success", GREEN]]) assert.equal(newest(...all(begin), ...all(later).flatMap((one, at) => at !== nth ? [one] : is ? [[one[0], one[1], is]] : [])), begin, `${nth} ${is}`);
+  assert.equal(newest([begin, HUB, GOOD], [bad, OWN, GOOD], [later, MAC, OF_A_MAC]), undefined, "each at another commit");
 });
 
 test("it judges only by the scripts of trunk, and says so if GitHub did not merge", () => {
@@ -1007,19 +988,21 @@ test("it judges only by the scripts of trunk, and says so if GitHub did not merg
 test("status says how trunk stands and what is in the way of each pull request", () => {
   const good = git("rev-parse", "origin/trunk");
   pull({ ...DATA, "shared.txt": "mine\n" });
-  assert.match(works("status"), /^Nobody knows whether trunk is red.*\ntrunk is not red\.\nNone of the last 50 commits of trunk has passed everything/);
-  says(good, "success", "Passed the whole: 5 tests", { minutes: 300 });
-  assert.match(works("status"), /^None of the last 50/m, "without the Mac's part");
+  assert.match(works("status"), /^Nobody knows whether trunk is red.*\ntrunk is not red\.\nThe owner's computer has played the whole at none of .*\nNone of the last 50 commits of trunk has passed everything/);
+  for (const who of [HUB, OWN]) {
+    says(good, "success", "Passed the whole: 5 tests", { ...who, minutes: 300 });
+    assert.match(works("status"), /^None of the last 50/m, "without the others");
+  }
   says(good, "success", "Passed the Mac's part: 5 tests", { context: "Mac" });
   whole(trunk({ "shared.txt": "theirs\n" }), "failure", "Red, and real: Format", ["FAIL  Format"], { minutes: 7 });
   const out = works("status");
-  assert.match(out, new RegExp(`^trunk is red for [67] minutes, .*\\nThe newest commit of trunk that passed everything, also the Mac's part: ${good}\\n`));
+  assert.match(out, new RegExp(`^trunk is red for [67] minutes, .*\\nThe owner's computer .*\\nThe newest commit of trunk that passed everything, at GitHub, on the owner's computer and on a Mac: ${good}\\n`));
   assert.match(out, /^#1 Part\n {2}\w{7}: Passed the quick check: .*\n {2}strict: data\n {2}conflicts with trunk in shared\.txt$/m);
 });
 
 test("status begins with a red Mac's part of trunk until a later commit has passed it", () => {
   const first = git("rev-parse", "origin/trunk"), ofMac = (at, state, words) => says(at, state, words, { context: "Mac" });
-  says(first, "success", "Passed the whole: 5 tests");
+  for (const who of [HUB, OWN]) says(first, "success", "Passed the whole: 5 tests", who);
   ofMac(first, "failure", "Failed: process a_guard and 2 more");
   ofMac(first, "success", "Passed the Mac's part: 5 tests");
   const red = new RegExp(`^trunk IS RED ON A MAC since ${first.slice(0, 7)} or before: Failed: process a_guard and 2 more\\nThat stops no merge by itself\\. If one of these tests guards something, let nothing merge but its repair\\.\\n\\n`);
