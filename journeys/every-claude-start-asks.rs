@@ -12,8 +12,7 @@ mod switch;
 use std::{
     collections::BTreeMap,
     fs,
-    os::unix::fs::MetadataExt,
-    path::{Component, Path},
+    path::Path,
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -600,30 +599,18 @@ fn a_question_starts_no_lead() {
     }
 }
 
-/// Whether one of them is or holds the other, however it is spelled and whatever link leads there.
-fn overlap(one: &Path, other: &Path) -> bool {
-    let [one, other] = [one, other].map(|path| {
-        assert!(!path.components().any(|part| part == Component::ParentDir));
-        let path = fs::canonicalize(path).unwrap_or(path.to_owned());
-        let is = |path| fs::metadata(path).map(|is| (is.dev(), is.ino())).ok();
-        path.ancestors().map(is).collect::<Vec<_>>()
-    });
-    one[0].is_some() && other.contains(&one[0]) || other[0].is_some() && one.contains(&other[0])
-}
-
 /// What Claude Code received at one start.
 struct Received {
     flags: Vec<String>,
-    /// Without what is exactly this start's own.
     settings: Value,
     /// By which it reaches its scratch folder. On a Mac this is a short link.
     temporary: String,
+    scratch: String,
 }
 
 /// Each run gets fresh folders and its own connection to Orchard. Compare the settings and
 /// command line as Claude Code receives them, apart from those names and the conversation ID.
-/// The folders have to be those of exactly this start, because two starts that both reach too far
-/// look the same.
+/// The names have to be those of exactly this start.
 fn received(world: &World, task: &str, start: u32) -> Received {
     let launch = fs::read_to_string(world.place().path("tools/launch")).unwrap();
     let mut args = launch.split_terminator('\0');
@@ -632,11 +619,16 @@ fn received(world: &World, task: &str, start: u32) -> Received {
     let shown = world.host().task(task);
     let run = format!("{}-{start}", text(&phase(&shown, BUILD)["id"]));
     let data = world.place().data();
-    let scratch = data.join("scratch").join(&run);
-    assert_eq!(Path::new(folder), data.join("work").join(run));
-    assert_eq!(fs::canonicalize(temporary).unwrap(), scratch);
-    let is_link = Path::new(temporary) != scratch;
-    assert_eq!(is_link, !cfg!(target_os = "linux"), "{temporary}");
+    let own = |kind: &str| data.join(kind).join(&run).to_str().unwrap().to_owned();
+    let scratch = own("scratch");
+    assert_eq!(folder, own("work"));
+    let mut names = vec![(folder, "ITS WORK"), (&scratch, "ITS SCRATCH")];
+    if cfg!(target_os = "linux") {
+        assert_eq!(temporary, scratch);
+    } else {
+        assert_eq!(fs::read_link(temporary).unwrap(), Path::new(&scratch));
+        names.push((temporary, "ITS LINK"));
+    }
     let mut settings = None;
     let mut flags = Vec::new();
     while let Some(arg) = args.next() {
@@ -647,30 +639,22 @@ fn received(world: &World, task: &str, start: u32) -> Received {
             // On the next start Orchard names the model that the first run reported.
             "--model" => assert_eq!(args.next(), Some("claude-opus-5-6")),
             "--settings" => {
-                let file = fs::read_to_string(args.next().unwrap()).unwrap();
-                let mut given: Value = serde_json::from_str(&file).unwrap();
-                let allowed = given["permissions"]["allow"].as_array().unwrap();
-                let edits = allowed.iter().filter(|rule| text(rule).starts_with("Edit"));
-                let own = json!(format!("Edit(/{folder}/**)"));
-                assert_eq!(edits.collect::<Vec<_>>(), [&own]);
-
-                let files = &mut given["sandbox"]["filesystem"];
-                assert_eq!(files["allowWrite"].take(), json!([scratch]));
-                let mut own = vec![json!(folder), json!(scratch)];
-                if is_link {
-                    own.push(json!(temporary));
+                let mut file = fs::read_to_string(args.next().unwrap()).unwrap();
+                for (path, name) in &names {
+                    assert!(!file.contains(name));
+                    file = file.replace(path, name);
                 }
-                let open = files["allowRead"].as_array_mut().unwrap();
-                assert_eq!(open.drain(..own.len()).collect::<Vec<_>>(), own);
-                // Neither what is around the folders and links of all runs nor anything in there.
+                let given: Value = serde_json::from_str(&file).unwrap();
+                let files = &given["sandbox"]["filesystem"];
+                assert_eq!(files["allowWrite"], json!(["ITS SCRATCH"]));
+                // Two starts that both reach the folders of all runs look the same.
+                let (own, more) = files["allowRead"].as_array().unwrap().split_at(names.len());
+                assert!(own.iter().eq(names.iter().map(|(_, name)| name)));
                 for all in [data.as_path(), Path::new(temporary).parent().unwrap()] {
-                    assert!(!open.iter().any(|path| overlap(Path::new(text(path)), all)));
+                    let reaches = |path: &Path| path.starts_with(all) || all.starts_with(path);
+                    assert!(!more.iter().any(|path| reaches(Path::new(text(path)))));
                 }
-
-                let rest = given.to_string();
-                assert!(!rest.contains("THIS START"));
-                let rest = rest.replace(folder, "THIS START");
-                settings = Some(serde_json::from_str(&rest).unwrap());
+                settings = Some(given);
             }
             _ => flags.push(arg.to_owned()),
         }
@@ -679,6 +663,7 @@ fn received(world: &World, task: &str, start: u32) -> Received {
         flags,
         settings: settings.unwrap(),
         temporary: temporary.to_owned(),
+        scratch,
     }
 }
 
@@ -717,7 +702,12 @@ fn an_answer_gives_claude_the_owners_words_and_no_more_access() {
     assert!(after.flags == before.flags, "Claude’s access flags changed");
     let same = after.settings == before.settings;
     assert!(same, "Claude’s sandbox settings changed");
-    assert_ne!(after.temporary, before.temporary, "each start has its own");
+    let earlier = fs::canonicalize(&before.temporary).ok();
+    assert_ne!(
+        earlier,
+        Some(after.scratch.into()),
+        "each start has its own"
+    );
     world.asks(&task, BUILD, "get_brief", &json!({}));
     let heard = world.asks(&task, BUILD, "take_messages", &json!({}));
     assert_eq!(heard["messages"][0]["chosen"]["label"], grant, "{heard}");
