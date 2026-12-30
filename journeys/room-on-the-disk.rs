@@ -602,6 +602,44 @@ fn what_was_approved_waits_for_room_and_starts_once() {
 
 /// A thread has half an hour. The wait is no part of it.
 #[test]
+fn a_message_can_end_an_overdue_wait_before_the_regular_pass() {
+    let mut world = World::new(LITTLE);
+    world.stop();
+    let (at, hold) = Hold::at(&world.place, "waits for room");
+    world.start(&[
+        ("ORCHARD_LIMITS", "look around=120000|look for room=100"),
+        ("ORCHARD_HOLD_AT", &at),
+    ]);
+    let host = world.host();
+    hold.on();
+    let begin = json!({ "text": "Why?", "accountId": STAND_IN, "signedIn": STAND_IN });
+    let thread = host.tap("/api/threads", &begin);
+    let path = format!("/api/threads/{}", text(&thread["id"]));
+    hold.until_there();
+    world.place.sql("UPDATE run_deadlines SET at=unixepoch()-1");
+    let mut again = begin;
+    again["generation"] = 1.into();
+    again["working"] = true.into();
+    again["newest"] = host.get(&path)["newest"].clone();
+    let (status, _) = host.refused(&format!("{path}/messages"), &again);
+    assert_eq!(status, 409);
+    assert_eq!(
+        world
+            .place
+            .number("SELECT count(*) FROM workers WHERE state='fenced'"),
+        Some(1)
+    );
+    hold.go_on();
+    until("the thread ends", || host.get(&path)["status"] == "stopped");
+    let ended = host.get(&path);
+    assert!(
+        text(&ended["run"]["detail"]).contains("its time was up"),
+        "{ended}"
+    );
+    assert!(world.made().is_empty());
+}
+
+#[test]
 fn a_thread_waits_without_losing_its_time() {
     let world = World::new(LITTLE);
     let host = world.host();

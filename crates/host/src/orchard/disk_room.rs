@@ -210,6 +210,9 @@ impl Orchard {
                     } else {
                         None
                     };
+                    if told.borrow().is_some() {
+                        continue;
+                    }
                     let begins = if turn.is_some() {
                         self.check_wait(worker).await
                     } else {
@@ -230,7 +233,9 @@ impl Orchard {
                         }
                         Some(Begins::Paused) => return Door::Shut(Why::Paused),
                         Some(Begins::No) => {
-                            return Door::Shut(told.borrow().unwrap_or(Why::Owner));
+                            drop(taken);
+                            drop(turn);
+                            return self.wait_ended(told).await;
                         }
                         None => {
                             drop(taken);
@@ -267,10 +272,16 @@ impl Orchard {
             // After it is known that this one waits, so that no pause in between misses it.
             if anew.is_none_or(|at| at.elapsed() >= ANEW) {
                 // A stop records the fence and then tells this run why, in one owner turn.
-                let _turn = self.owner_turn.lock().await;
+                let turn = self.owner_turn.lock().await;
+                if told.borrow().is_some() {
+                    continue;
+                }
                 match self.check_wait(worker).await {
                     Some(Begins::Paused) => return Door::Shut(Why::Paused),
-                    Some(Begins::No) => return Door::Shut(told.borrow().unwrap_or(Why::Owner)),
+                    Some(Begins::No) => {
+                        drop(turn);
+                        return self.wait_ended(told).await;
+                    }
                     Some(Begins::Now) => anew = Some(Instant::now()),
                     None => anew = None,
                 }
@@ -280,6 +291,15 @@ impl Orchard {
                 _ = told.changed() => {}
             }
         }
+    }
+
+    /// A message to an overdue Lead or thread can fence it before the regular pass tells it why.
+    /// Run that pass without holding room or the owner turn. A fence alone says nothing about who stopped it.
+    async fn wait_ended(&self, told: &watch::Receiver<Option<Why>>) -> Door {
+        if told.borrow().is_none() {
+            self.stop_overdue_leads().await;
+        }
+        Door::Shut(told.borrow().unwrap_or(Why::Fenced))
     }
 
     /// A failed comparison keeps the wait, even if there is room already.
