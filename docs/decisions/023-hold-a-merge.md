@@ -6,23 +6,32 @@
 
 - **The owner, in Orchard:** a row for that one change in the table of [what always needs a person](021-needs-a-person.md). It is a question of its own and no fourth level there, because it stops more: also the owner's own tap. A setting asks for a person, a hold says "not now" to everybody.
 - **Anybody who may set a label where it is.** The kind says in each reading whether somebody does. For a pull request that is a label with one of the owner's words in it: `hold`, `on hold`, `do not merge`, `don't merge` and `dnm` to begin with, and others for each repository if they like.
-- **A hold is about the change, not about its commit.** A later commit is on hold too. If two kinds know the same link, a hold at one of them counts for both. For the other one that is what the last look said, and if that one did not say anything yet or cannot be read now, it is unknown. An entry whose link ended, or whose project is archived, says nothing any more, because nobody looks at it. The owner's own hold stays all the same, also when the project goes in which it was set.
+- **A hold is about the change, not about its commit.** A later commit is on hold too. If two kinds know the same link, a hold at one of them counts for both. For the other one that is what the last look said, and if that one did not say anything yet or cannot be read now, it is unknown.
+  - An entry says nothing any more if its link ended, its task was dropped, its project is archived, or its source says that it is gone. Nobody looks at it then, so its last word would hold the change for ever. Every other one is looked at as long as the change is, also if its own task is finished.
+  - The owner's own hold stays all the same, also when the project goes in which it was set.
+  - **Two entries are the same change once they name the same address, and they stay together from then on.** So a hold stays where it was if the change gets another address, such as after its repository moved, although one of the entries hears of that later than the other, or never.
+  - **Two entries of one kind are never the same change,** because their kind gave them two IDs. A new repository can have the old name of one that moved, and its pull request with the same number is another one.
+  - If an entry begins to name an address where another change is, it goes over to that one. It leaves the first one only if nothing else there still names that address. Whatever was on hold then stays so on both sides, each with a hold of its own. One tap too many takes it away, and one hold too few would merge something.
 
 **Unknown is no "no".** If GitHub does not answer, or shows only a part of the labels, nothing merges, whoever wants it.
 
 ## When it is asked
 
 1. In the transaction that writes a merge down, by a rule, by an agent with the right to it, or by the owner's tap. A look right before that says what is there now.
-2. Once more in the store when the program has everything ready. A kind that can tell about merges has to ask for that in every action, or Orchard does not take it.
-3. The program reads the labels and the newest commit itself as the last thing before it merges, or before it writes the comment that has a bot merge. That comes after the yes of the store, which can take a minute while the database is busy.
+2. Once more in the store when the program has everything ready. A kind that can tell about merges has to ask for that in every action, or Orchard does not take it. For the program of another kind, which asks nothing, Orchard does it as the last thing before it starts it.
+3. The program reads the labels and the newest commit itself as the last thing before it merges, or before it writes the comment that has a bot merge. That comes after the yes of the store, which can take a minute while the database is busy. If it finds a hold, it says so with an answer of its own, also if the commit is another one by then. What was there counts as held, and for whatever else knows the change it is on hold until the next look.
 
-What counts as a merge is what [021](021-needs-a-person.md#what-counts-as-a-merge-and-as-a-flag) counts as one, so a comment with `/merge` is on hold too. A schedule for a flag asks none of this, so none of its steps may count as a merge.
+What counts as a merge is what [021](021-needs-a-person.md#what-counts-as-a-merge-and-as-a-flag) counts as one, so a comment with `/merge` is on hold too. The version in the owner's own words is filled in before that. A schedule for a flag asks none of this, so none of its steps may count as a merge, also not the one that turns the flag off.
 
-**Two gaps stay open.** A label that somebody sets in the moment between the last question and the merge comes too late: GitHub compares the commit, and knows no such condition for a label. For a comment that a bot waits for it compares the commit neither, so a push in that moment is missed there too. And once a merge waits in GitHub's own line, or GitHub merges by itself, Orchard has no part in it. The page says so beside the hold.
+**Two gaps stay open.** A label that somebody sets in the moment between the last question and the merge comes too late: GitHub compares the commit, and knows no such condition for a label. For a comment that a bot waits for it compares the commit neither, so a push in that moment is missed there too. The bot does its part whenever it gets to it, and if the words name no commit, that can be a later one. And once a merge waits in GitHub's own line, or GitHub merges by itself, Orchard has no part in it. The page says so beside the hold.
 
 ## The end of a hold merges nothing
 
-Every version that was there while it was on hold is remembered, also one that came unseen during that time. So a look that was on its way when the hold ended is not enough: the first one that begins after the end is the last whose version counts as held. A rule asks the owner for each of those instead of acting. From the next version on it acts again. While something is on hold, nobody is asked about its merge, so Home stays quiet.
+Every version that was there while it was on hold is remembered, also one that came unseen during that time. So a look that was on its way when the hold ended is not enough: the first one that begins after the end is the last whose version counts as held. The same holds for an entry that is linked only after the hold ended, however long ago that was, because it can call the same version by another name: what its first look finds counts too. A rule asks the owner for each of those instead of acting. From the next version on it acts again. While something is on hold, nobody is asked about its merge, so Home stays quiet.
+
+**A tap from before a hold does not outlive it.** If its program has not asked for the last time yet, it does not merge, also if the hold is over by then. If the program asks nothing itself, Orchard asks right before it starts it, after everything else that can take a while. Other taps go on, such as a comment that says why this has to wait.
+
+**A hold also outlives the last project that knew the change.** Orchard keeps hashes of its address, of its ID and of the versions that were held, and who held it and when. Nothing else stays. Whoever adds the change again finds the owner's hold as it was, and what was held only once waits for a tap.
 
 A hold is set at once, also from an old page, because it only takes away. Its end names it by its number, so an old page ends no newer one.
 

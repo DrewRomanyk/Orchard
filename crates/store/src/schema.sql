@@ -647,7 +647,8 @@ SELECT e.space, e.seq FROM events e WHERE trim(e.author, ' ' || char(9, 10, 13))
 -- there. `hold` is what the last reading said about a hold on its merge at its source, or NULL if none said
 -- something since Orchard asks for it. `held_versions` are all that were held there or in Orchard, so
 -- nothing merges them by itself. `held_until` is there if a version can have come while it was held, and
--- the first look with a higher number than that is the last one to add its version. `drafted_again` is
+-- the first look with a higher number than that is the last one to add its version. `same_as` is one name for
+-- all that are the same change, of which each kind has at most one, and it is empty if nothing else is. `drafted_again` is
 -- the highest number that its kind ever said for how often it was made a draft again. All times are Unix
 -- milliseconds.
 CREATE TABLE IF NOT EXISTS artifacts (
@@ -686,6 +687,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
     hold TEXT CHECK (hold IN ('none', 'no', 'yes', 'unknown')),
     held_versions TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(held_versions)),
     held_until INTEGER,
+    same_as TEXT,
     drafted_again INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (space, id),
     UNIQUE (space, kind, theirs),
@@ -834,6 +836,8 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     -- Which of the actions that the owner can keep for a person this one that waits for them is. Empty if
     -- nobody knows.
     does TEXT CHECK (json_valid(does)),
+    -- Somebody put its merge on hold while it ran, so it does not go on, also if that is over by now.
+    held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)),
     PRIMARY KEY (space, id),
     CHECK (state IN ('asks', 'declined', 'outdated') OR (operation IS NOT NULL AND decided_by IS NOT NULL)),
     FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
@@ -979,6 +983,19 @@ CREATE TABLE IF NOT EXISTS drafts_known (
     PRIMARY KEY (space, mark)
 ) STRICT;
 
+-- Changes that were on hold when their project was deleted, with the same `mark`. `by` is who holds it in
+-- Orchard, on the clock of `at`, and it is empty if that was over or stood at its source. `versions` are hashes
+-- of those that were held, and `of_address` says that the mark is that of an address and not of an ID.
+CREATE TABLE IF NOT EXISTS holds_known (
+    space TEXT NOT NULL,
+    mark TEXT NOT NULL,
+    by TEXT,
+    at INTEGER NOT NULL,
+    versions TEXT NOT NULL CHECK (json_valid(versions)),
+    of_address INTEGER NOT NULL CHECK (of_address IN (0, 1)),
+    PRIMARY KEY (space, mark)
+) STRICT;
+
 -- The same version later is not the one that the owner saw, because something else was there meanwhile.
 CREATE TRIGGER IF NOT EXISTS draft_yes_of_other_version AFTER UPDATE OF version ON artifacts
 WHEN new.version <> old.version BEGIN
@@ -1065,13 +1082,16 @@ AND NOT (x.state = 'asks' AND EXISTS (SELECT 1 FROM artifact_actions w, json_eac
     AND EXISTS (SELECT 1 FROM artifacts a WHERE a.space = x.space AND a.id = x.artifact AND (a.hold IS 'yes'
         OR EXISTS (SELECT 1 FROM needs_person n JOIN artifacts o ON o.space = n.space AND o.id = n.artifact
             WHERE n.space = a.space AND n.ended_at IS NULL
-            AND (o.id = a.id OR lower(o.link) = lower(a.link)))
+            AND (o.id = a.id OR o.same_as = a.same_as))
         -- The same as `STILL_READ` in `holds.rs`.
         OR EXISTS (SELECT 1 FROM artifacts o JOIN artifact_links l ON l.space = o.space AND l.artifact = o.id
             JOIN tasks t ON t.space = l.space AND t.id = l.task
-            WHERE o.space = a.space AND lower(o.link) = lower(a.link) AND o.hold = 'yes' AND l.ended IS NULL
+            WHERE o.space = a.space AND o.same_as = a.same_as AND o.hold = 'yes' AND o.gone = 0
+            AND l.ended IS NULL
             AND NOT EXISTS (SELECT 1 FROM archived_projects p
-                WHERE p.space = t.space AND p.project = t.project)))))
+                WHERE p.space = t.space AND p.project = t.project)
+            AND NOT EXISTS (SELECT 1 FROM drops d
+                WHERE d.space = t.space AND d.task = t.id AND d.taken_up IS NULL)))))
 UNION ALL
 SELECT r.space, r.action, r.artifact FROM action_requests r
 JOIN artifacts a ON a.space = r.space AND a.id = r.artifact
@@ -3410,9 +3430,9 @@ UNION SELECT t.space, t.task, b.id FROM linked_or_sent t
 -- linked what it sent, the address says it, because somebody else can have linked that.
 CREATE VIEW IF NOT EXISTS changes_of_artifacts AS
 SELECT s.space, s.task, s.line, b.id AS artifact FROM sendings s
-JOIN artifacts b ON b.space = s.space AND (b.id = s.artifact OR lower(b.link) = coalesce(
-    (SELECT lower(a.link) FROM artifacts a WHERE a.space = s.space AND a.id = s.artifact),
-    lower('https://' || s.host || '/' || s.repository || '/pull/' || coalesce(s.number, s.onto))));
+JOIN artifacts a ON a.space = s.space AND (a.id = s.artifact OR s.artifact IS NULL AND lower(a.link) =
+    lower('https://' || s.host || '/' || s.repository || '/pull/' || coalesce(s.number, s.onto)))
+JOIN artifacts b ON b.space = a.space AND (b.id = a.id OR b.same_as = a.same_as);
 
 -- The owner opened the work again, so their yes was to something else than what comes now. The pull
 -- request of another change of this task is still what they saw. Another task that has it says nothing

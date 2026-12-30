@@ -106,14 +106,18 @@ const WORDS: [&str; 2] = ["answer", "comment"];
 
 impl Does<'_> {
     /// All that it is, and one of them is enough to keep it for a person. Nothing if it only turns a flag
-    /// off. **What nobody can be sure about is more of them, never less.** A comment can make a bot merge,
+    /// off, and only the merge if turning it off merges too. **What nobody can be sure about is more of them, never less.** A comment can make a bot merge,
     /// and that both writes and merges.
     pub fn all(self) -> Vec<Action> {
-        if self.turns_off() {
-            return vec![];
-        }
         let is_words = |name: &str| self.kind == PULL_REQUEST && WORDS.contains(&name);
         let writes = is_words(self.runs) || is_words(self.name);
+        if self.turns_off() {
+            return self
+                .merges(writes)
+                .then_some(Action::Merge)
+                .into_iter()
+                .collect();
+        }
         let is_flag = self.share.is_some() || self.kind == FLAG;
         let is_known = is_words(self.runs) || self.kind == PULL_REQUEST && merge(self.runs);
         [
@@ -158,6 +162,21 @@ impl Does<'_> {
             || proven
             || said.any(|one| matches!(one, Value::Text(text) if tells_a_bot_to_merge(text)))
     }
+}
+
+/// Whether a bot is told here to merge, and not that it should be this version. Then it takes whatever is
+/// there once it gets to it.
+pub fn orders_any_merge(said: &Values, version: &str) -> bool {
+    let names = |text: &str| {
+        let ends = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+        !version.is_empty()
+            && text.match_indices(version).any(|(at, _)| {
+                ends(text[..at].chars().next_back())
+                    && ends(text[at + version.len()..].chars().next())
+            })
+    };
+    said.values()
+        .any(|one| matches!(one, Value::Text(text) if tells_a_bot_to_merge(text) && !names(text)))
 }
 
 fn merge(text: &str) -> bool {
@@ -305,6 +324,17 @@ mod tests {
             share: None,
             said: [none, none],
         }
+    }
+
+    #[test]
+    fn a_bot_that_is_not_told_which_version_merges_any() {
+        let said = |text: &str| Values::from([("text".to_owned(), Value::Text(text.into()))]);
+        let any = |text: &str| orders_any_merge(&said(text), "a1b2");
+        assert!(any("/merge"));
+        assert!(any("/merge a1b2c3"), "that is another one");
+        assert!(!any("/merge a1b2") && !any("/merge (a1b2)."));
+        assert!(!any("Thanks"));
+        assert!(orders_any_merge(&said("/merge"), ""));
     }
 
     #[test]
@@ -491,6 +521,17 @@ mod tests {
             assert_eq!(is("switch", [&none, &off]), []);
             assert_eq!(is("switch", [&off, &none]), []);
         }
+        let told = state("/merge");
+        let share = ByShare {
+            off_input: told.clone(),
+            ..share
+        };
+        let merges = Does {
+            share: Some(&share),
+            said: [&none, &told],
+            ..does("mine/flags", "switch", "switch", &none)
+        };
+        assert_eq!(merges.all(), [Action::Merge]);
     }
 
     #[test]
