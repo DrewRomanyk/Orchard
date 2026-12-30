@@ -438,6 +438,14 @@ fn swap_reference(
     Err(Error::Moved(at.map(|c| c.0)))
 }
 
+/// The process that gave this name, in the exact spelling of [`unique`].
+pub(crate) fn maker_of(name: &str) -> Option<u32> {
+    let (maker, count) = name.split_once('-')?;
+    let pid = maker.parse::<u32>().ok()?;
+    let next = count.parse::<u64>().ok()?;
+    (pid > 0 && name == format!("{pid}-{next}")).then_some(pid)
+}
+
 pub(crate) fn unique() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);

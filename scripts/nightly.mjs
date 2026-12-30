@@ -1,7 +1,7 @@
 // Run from a dedicated clone by the user timer. No runner, status or merge gate is involved.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, openSync, closeSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { judge } from "./github/checks.mjs";
@@ -40,9 +40,11 @@ async function night() {
     git("worktree", "add", "--quiet", "--detach", tree, commit);
     if (!allowed()) return;
     const fd = openSync(log, "w", 0o600);
+    // Without Chrome the page tests otherwise look inside the fresh checkout, outside Playwright's install cache.
+    const env = { ...process.env, PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH || join(homedir(), ".cache/ms-playwright") };
     const job = spawn(process.execPath, ["scripts/lane.mjs", "--branch", "nightly", "--commit", commit, "--", "bash", "-ec",
       "mise trust --quiet && mise exec -- pnpm --dir web install --frozen-lockfile && mise exec -- pnpm --dir web exec playwright install chromium && exec mise exec -- node scripts/check.mjs --browser --verbose"],
-      { cwd: tree, stdio: ["ignore", fd, fd] });
+      { cwd: tree, env, stdio: ["ignore", fd, fd] });
     closeSync(fd);
     let stopped = false;
     const stop = () => { stopped = true; job.kill("SIGTERM"); };

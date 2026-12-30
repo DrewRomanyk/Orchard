@@ -1870,10 +1870,18 @@ export type HandleNews = {
 export type Hears = {
   /** One sentence: why this run cannot be told while it works. Absent if it can. */
   whyNot?: string,
-  /** When it was told last. Whatever of the owner's was written before that and waits is on its way. */
+  /**
+   * When it was told last, as far as nobody refused that. Whatever of the owner's was written before
+   * that and waits is on its way.
+   */
   toldAt?: string,
-  /** One sentence: why that did not reach it. Then the words wait as with Queue. */
+  /**
+   * One sentence: why the newest try did not reach it. What the owner wrote after `toldAt` and before
+   * `notToldAt` waits as with Queue.
+   */
   notTold?: string,
+  /** When that try was. */
+  notToldAt?: string,
 };
 
 export type HelpKind = "clarification" | "decision" | "permission" | "dependency" | "environment" | "failure";

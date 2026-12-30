@@ -1855,7 +1855,23 @@ impl Orchard {
             let last = laid_out(&copy, &standing)?;
             // What was built there can be what filled the disk. If this does not work, saving says why.
             let _ = copy.drop_ignored(&folder, &last);
-            match copy.set_aside(&folder, &last, &phase, run) {
+            let save = || {
+                // Room can return between Git's failed write and its exit.
+                let crowded = orchard.is_crowded();
+                match copy.set_aside(&folder, &last, &phase, run) {
+                    Err(orchard_runner::Error::Failed(why)) if crowded || orchard.is_crowded() => {
+                        Err(orchard_runner::Error::NoRoom(why))
+                    }
+                    result => result,
+                }
+            };
+            let mut saved = save();
+            // Both looks can miss a full disk. Give an unexplained failure one more try.
+            if matches!(saved, Err(orchard_runner::Error::Failed(_))) {
+                std::thread::sleep(Duration::from_millis(200));
+                saved = save();
+            }
+            match saved {
                 Ok(aside) => {
                     let kept = aside.kept.map(|kept| {
                         let changes = copy.changes(&last, &kept.commit)?;
@@ -1873,13 +1889,7 @@ impl Orchard {
                 }
                 // The folder can be read, so it is no loss, only later. This frees the room of all that
                 // was built in there, which the folder would keep for good if it was moved.
-                // Not every program says that this was why. A rule that said no says so again however
-                // much room there is.
-                Err(error)
-                    if matches!(error, orchard_runner::Error::NoRoom(_))
-                        || matches!(error, orchard_runner::Error::Failed(_))
-                            && orchard.is_crowded() =>
-                {
+                Err(orchard_runner::Error::NoRoom(_)) => {
                     // The same words each time, so that the log has them once.
                     let why = "The disk of this computer is nearly full. What it left unsaved stays \
                                in its folder until there is room, and Orchard tries again every \
@@ -2385,12 +2395,11 @@ fn what_may_be_left_is_said_when_it_changes_and_ever_more_rarely() {
     assert!((140..160).contains(&lines.count()));
 }
 
-#[tokio::test]
-async fn a_refused_call_still_reached_orchard() {
-    use crate::desk::WorkerDesk;
-    let dir = tempfile::tempdir().unwrap();
-    let host = Orchard::open(super::Options {
-        data: dir.path().into(),
+/// An Orchard with nothing in it.
+#[cfg(test)]
+pub(super) async fn orchard_in(data: &std::path::Path) -> Orchard {
+    Orchard::open(super::Options {
+        data: data.into(),
         program: PathBuf::new(),
         packs: vec![],
         bundles: vec![],
@@ -2404,7 +2413,14 @@ async fn a_refused_call_still_reached_orchard() {
         demo: None,
     })
     .await
-    .unwrap();
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_refused_call_still_reached_orchard() {
+    use crate::desk::WorkerDesk;
+    let dir = tempfile::tempdir().unwrap();
+    let host = orchard_in(dir.path()).await;
     let setup = older_store::Host::open(&host.places.database())
         .await
         .unwrap();

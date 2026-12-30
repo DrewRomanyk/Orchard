@@ -10,7 +10,7 @@ export const CANNOT: Cannot = {
 export const CANNOT_GO_ON: Cannot = { ...CANNOT, interrupt: "Orchard cannot let this tool go on in the same thread yet. You can stop the agent and then write." };
 
 /** Why nobody can steer this agent, as in `steering.rs`. */
-export const isDeaf = ({ steer }: Cannot, run: Run | undefined): string | undefined => steer ?? (run?.hears ? run.hears.whyNot : "Orchard does not look after this agent any more. It is about to end.");
+export const isDeaf = ({ steer }: Cannot, run: Run | undefined): string | undefined => steer ?? (run?.hears ? run.hears.whyNot : "This agent has ended or is about to.");
 /** Orchard told it that words wait. */
 export const isTold = (run: Run): void => { run.hears = { toldAt: new Date().toISOString() }; };
 

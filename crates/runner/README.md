@@ -43,7 +43,7 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 
 The `orchard` program has a subcommand for each helper process: `limited`, `guard`, `leash`, `room` and `stand-in`. The [scripts](scripts) for the stand-in cover finish, ask, crash and hang.
 
-**A run that hears** (`Launch::talks`) has a named pipe as its input. The Host opens it before `go` and the guard gives only the reading end to the tool, so if the Host dies, the input ends, and the guard ends the run as always. The Host closes it once the turn is over and nothing is left to say. Then the tool ends by itself.
+**A run that hears** (`Launch::talks`) has a named pipe as its input. The Host opens it before `go`. The guard reads it and passes everything on in a pipe without a name, because Claude Code 2.1.354 on a Mac never notices the end of one with a name and would stay after its result. If the Host dies, the input ends, and the guard ends the run as always. The Host closes it once the turn is over and nothing is left to say. Then the tool ends by itself.
 
 ## The runner contract
 
@@ -62,19 +62,19 @@ This permits no run. Each one on somebody's plan still needs their yes for it, a
 
 ## What each tool's sandbox stops
 
-Checked on 2026-12-21 on macOS 27.2 with Codex 0.179.0, Antigravity 1.6.1 and Claude Code 2.1.354. **Tested** means that we ran it, **read** that only the documentation says so. No Claude Code model ran for this.
+Checked on 2026-12-21 on macOS 27.2 with Codex 0.179.0, Antigravity 1.6.1 and Claude Code 2.1.354. **Tested** means that we ran it, **read** that only the documentation says so. Claude Code was tested on a Mac on 2026-12-29, [with Haiku](https://github.com/Zulbi-Labs/Orchard/issues/228#issuecomment-8203722234), and for `/tmp`, AppleScript and the hooks in `.git` with a scripted model.
 
 | | Codex | Antigravity | Claude Code |
 |---|---|---|---|
-| Commands: write outside the folder, read the home folder, logins or Orchard's token, use the network | Tested: stopped | Tested: stopped | Read: stopped |
-| Commands: write into Orchard's private folder | Tested: stopped, also on Ubuntu 24.04 | Tested: stopped, also there | Read: stopped |
-| Commands: `/tmp` | Tested: stopped | Tested: **open** | Read: reading is stopped |
-| Commands: control other apps by AppleScript | Tested: stopped | **Not known** | Read: stopped |
-| Commands: write to the folder's own `.git` | Tested: stopped | Not tested | Read: partly stopped |
-| File tools outside the folder | Read: stopped | Tested: refused, and the run ends | Read: refused |
-| Approval prompts that hang | Tested: none | Tested: refused instead | Read: refused instead |
+| Commands: write outside the folder, read the home folder, logins or Orchard's token, use the network | Tested: stopped | Tested: stopped | Tested: stopped |
+| Commands: write into Orchard's private folder | Tested: stopped, also on Ubuntu 24.04 | Tested: stopped, also there | Tested: stopped |
+| Commands: `/tmp` | Tested: stopped | Tested: **open** | Tested: stopped |
+| Commands: control other apps by AppleScript | Tested: stopped | **Not known** | Tested: stopped |
+| Commands: write to the folder's own `.git` | Tested: stopped | Not tested | Tested: **open**, except its hooks and settings |
+| File tools outside the folder | Read: stopped | Tested: refused, and the run ends | Tested: refused |
+| Approval prompts that hang | Tested: none | Tested: refused instead | Tested: refused instead |
 | Only Orchard's MCP server | Tested | Tested, if the owner has none | Read |
-| Subagents and web search off | Read | Web search tested, subagents read | Read |
+| Subagents and web search off | Read | Web search tested, subagents read | Tested: the agent had neither |
 
 **What stays reachable anyway**
 
@@ -101,7 +101,7 @@ A whole answer can still fill the memory of a model: Codex dropped one of 1.5 MB
 
 ### Going on with a conversation
 
-[Decision 003](../../docs/decisions/003-dispatch.md#the-same-agent-goes-on) says when the same agent goes on. Here is what each tool can do. The real programs of 2026-12-26 were tried against scripted models on this computer, without a sign-in. **No real model has gone on with a conversation yet.**
+[Decision 003](../../docs/decisions/003-dispatch.md#the-same-agent-goes-on) says when the same agent goes on. Here is what each tool can do. The real programs of 2026-12-26 were tried against scripted models on this computer, without a sign-in. With a real model only Claude Code has gone on, on 2026-12-29: Haiku changed two files by their exact text, which it had read only in an earlier run. It did not trust a number that it had only kept in mind, and called it forgotten.
 
 | | Codex 0.179.0 | Claude Code 2.1.354 |
 |---|---|---|
@@ -155,6 +155,7 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 
 - It reads no `CLAUDE.md` by itself, because it would do so outside its sandbox and follow links there. The system prompt asks it to read the project's instructions with its file tool.
 - **On Linux everything is closed to its commands that Orchard does not open by name.** A list of closed folders was not enough: WSL mounts the disk a second time below `/mnt/wslg/distro`. This was tried with Anthropic's [sandbox package](https://github.com/anthropics/sandbox-runtime) on 2026-12-23, not with Claude Code itself. That it passes our lists on unchanged, and that its file tools refuse the second mount, was only read. [`tests/second_mount.rs`](tests/second_mount.rs) builds the same mounts.
+- **Two ways to run it,** as with Codex. `Adapter::talks` leaves its input open for the owner's words. It is off until a run with a real model has shown that it fetches them ([why](../../docs/decisions/008-runner-contract.md#what-claude-code-needs-for-it)), and `words_to_claude` runs the real program with a model of the test.
 - `--bare` cannot use a plan's sign-in, and `--safe-mode` probably turns Orchard's tools off, so the adapter uses `--restricted`.
 - It opens parts of `~/.claude` to its commands again, such as skills. On Linux `/tmp/claude` can be read too. Nothing private belongs in either.
 - On Linux its commands see the time in UTC, and an empty `/tmp`.
