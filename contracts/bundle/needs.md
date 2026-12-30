@@ -74,7 +74,7 @@ Write **must**, **nice** or **no** for each row. If you need it, say what would 
 | 19 | start work by itself when something happens outside | No, on purpose. A person starts it. The one exception: an agent that waited for exactly this news can go on, if you allow that for its account, and never on a Claude plan. | | |
 | 20 | set a rule for the whole team, such as "never this account" | No | | |
 | | **Where it runs** | | | |
-| 21 | run agents in our own service, or with accounts or a gateway of our own | Works today: a runner | | |
+| 21 | run agents in our own service, or with accounts or a gateway of our own | No. Orchard starts agents only by itself, with the tools that it knows. | | |
 | 22 | run everything on Linux | Its tests pass there. Nobody has worked with it there yet. | | |
 | 23 | use one bundle in a whole team | Works today. Each person attaches their own copy. | | |
 | 24 | know before an update whether our bundle still fits | Works today: a command says yes, or no with the reason | | |

@@ -22,7 +22,7 @@ export const WORDS = ["room", "leaves", "rights", "tap", "data"];
 /** The area of strict.mjs that a word belongs to. */
 export const AREA_OF = { room: "start", leaves: "rights", rights: "rights", tap: "rights", data: "data" };
 
-const FILES = /^(journeys\/.+\.rs|crates\/[^/]+\/tests\/.+\.rs|web\/tests\/(browser|host|panel)\/.*\.spec\.ts|web\/tests\/unit\/.*\.test\.tsx?|scripts\/.*\.test\.mjs|kinds\/[^/]+\/check\.(mjs|py)|(scripts|runners\/[^/]+\/trial)\/.*\.(py|mjs))$/;
+const FILES = /^(journeys\/.+\.rs|crates\/[^/]+\/tests\/.+\.rs|web\/tests\/(browser|host|panel)\/.*\.spec\.ts|web\/tests\/unit\/.*\.test\.tsx?|scripts\/.*\.test\.mjs|kinds\/[^/]+\/check\.(mjs|py)|scripts\/.*\.(py|mjs))$/;
 /** Tests of a kind have no line that begins each of them, so the whole file is one. */
 const WHOLE = /^kinds\//;
 /** Tests inside of the code, of which strict.mjs says by their file what they decide, and those of the projects that the demo shows. */

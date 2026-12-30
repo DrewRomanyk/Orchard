@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode, useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { Account, Agent, AskFirst, ByItself, Id, Phase, Project, StartByItself, Task, Whose, WithoutMerge } from "../api/types.ts";
+import type { Account, Agent, AskFirst, ByItself, Id, Phase, Project, StartByItself, Task, WithoutMerge } from "../api/types.ts";
 import { Tick } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, When } from "../ui/parts.tsx";
@@ -14,7 +14,7 @@ import { Stuck } from "./Limit.tsx";
 import { AgentLine, IfNew, NextAgent, useAgent } from "./AgentLine.tsx";
 import { InWords, sentAsks, type Takes, takesChanged } from "./Asks.tsx";
 import { Plan } from "./Begin.tsx";
-import { accountsChanged, agentChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, tooOpen, type Terms } from "./facts.ts";
+import { accountsChanged, agentChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, type Terms } from "./facts.ts";
 import { Unread } from "./OlderChecks.tsx";
 import type { TaskView } from "./Task.tsx";
 import { HowOften, MOST } from "./Tries.tsx";
@@ -93,16 +93,16 @@ export function starting(was: ReturnType<typeof startingFacts>, chosen: Chosen):
 }
 
 /** Why nothing can start by itself on an account now. What it may spend counts only once something would start. */
-export const whyNotItself = (account: Account, whose?: Whose): string | undefined =>
-  tooOpen(account, whose) ?? notReady(account)
+export const whyNotItself = (account: Account): string | undefined =>
+  notReady(account)
     // Either the Host can tell people apart, or its sentence says that it cannot. If neither is there, the tool only did not answer that.
     ?? (account.signedIn === undefined && account.runsAs === undefined ? "This tool does not say who is signed in at the moment. So nothing can start by itself on it, only with a tap on Start." : undefined);
 
 /** Why nothing can start by itself with this choice. */
-export function whyNotStarting(task: Task, project: Project | undefined, chosen: Chosen, accounts: Account[] | undefined): string | undefined {
+export function whyNotStarting(project: Project | undefined, chosen: Chosen, accounts: Account[] | undefined): string | undefined {
   const account = accounts?.find((a) => a.id === chosen.accountId);
   return !project ? NO_BRANCHES : chosen.phaseIds.length === 0 ? "Choose a phase first."
-    : !account ? "Choose an agent first." : whyNotItself(account, task.review?.whose);
+    : !account ? "Choose an agent first." : whyNotItself(account);
 }
 
 /** The owner's choice of who starts, over what usually does. `phaseIds` are all that can. Without a new design, the agent of the `first` of them can go on. */
@@ -112,7 +112,7 @@ export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfin
   const [tries, setTries] = useState(MOST);
   const phaseIds = phases.flatMap(({ id }) => (not.includes(id) ? [] : [id]));
   const begins = first && task.phaseDetails.find(({ id }) => id === phaseIds[0]);
-  const known = useUsual(view, (a) => whyNotItself(a, task.review?.whose), first);
+  const known = useUsual(view, whyNotItself, first);
   const agent = useAgent(`itself ${task.id}`, known, project, view.accounts, begins && lastOfAgent(task, begins));
   const chosen: Chosen = { accountId: agent.accountId, phaseIds, tries };
   return { phases, chosen, agent, ...known, not, leaveOut, setTries };
@@ -140,7 +140,7 @@ export function Starting({ task, accounts, held, goesOn = false, all = task.phas
   };
   return (
     <>
-      <AgentLine does={whatItDoes(task, all.filter(({ id }) => chosen.phaseIds.includes(id)))} alone accounts={accounts} of={agent} phase={first} whyNot={(a) => whyNotItself(a, task.review?.whose)} />
+      <AgentLine does={whatItDoes(task, all.filter(({ id }) => chosen.phaseIds.includes(id)))} alone accounts={accounts} of={agent} phase={first} whyNot={whyNotItself} />
       {account && agent.takes && steps.slice(1).map((step) => {
         const last = goesOn ? lastOfAgent(task, step) : undefined;
         if (asks?.model !== undefined) return last && !isSameAgent(last, account.id, asks) && <p key={step.id} className="note">With this choice a new agent takes over <Inert text={step.name} /> from the saved work.</p>;
@@ -217,7 +217,7 @@ export function Arrange({ view }: { view: Pick<TaskView, "task" | "project" | "p
       <Starting task={task} accounts={accounts} held={isHeld(task, project)} goesOn of={itself} />
       <Plan task={task} as="h2" />
       {projectUnread && <Unread />}
-      <Act look="go" change={change} shown={shown} off={whyNotStarting(task, project, chosen, accounts)} onAct={(was) => {
+      <Act look="go" change={change} shown={shown} off={whyNotStarting(project, chosen, accounts)} onAct={(was) => {
         const starts = starting(was, chosen);
         if (!starts || !was.design) return;
         void change.send<Task, StartByItself>(paths.task(task.id) + "/start-by-itself", { ...starts, ...(keeps && { keep: true }), publication: was.design.number, newest: was.newest, plan: was.plan }, {

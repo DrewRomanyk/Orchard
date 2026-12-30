@@ -13,13 +13,14 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     path::Path,
+    process::Stdio,
     sync::{Arc, Mutex},
     thread,
 };
 
 use program::{
-    Orchard, Place, approval, keep_account as keep, new_id, phase, resume, seen_phases, start,
-    text, write_program,
+    Orchard, Place, approval, keep_account as keep, made_up, new_id, phase, resume, seen_phases,
+    start, text, write_program,
 };
 use serde_json::{Value, json};
 
@@ -818,25 +819,174 @@ fn wait_for(is_there: impl Fn() -> bool) {
     panic!("it never came")
 }
 
-#[cfg_attr(on_a_mac_too, doc = "The command for a token is ended in another way")]
-#[test]
-fn a_host_that_closes_leaves_no_command_for_a_token_behind() {
-    let (place, gateway) = (Place::lasting(), Gateway::open());
-    install(&place);
+/// While a command for a token works, with its guard.
+fn asks_for_a_token(place: &Place, start_host: impl FnOnce() -> Orchard) -> (Orchard, Guard) {
+    let gateway = Gateway::open();
+    install(place);
     let began = place.path("began");
-    let script = format!("echo > '{}'; sleep 40; echo $(true)", began.display());
-    keep(&place, "claude", &gateway.address, &script);
-    let host = Orchard::start(&place);
+    // Only the guard and the shell name the folder of this test, so the third one says who it is.
+    let script = format!(
+        "sleep 90 & echo $! > '{0}.new'; mv '{0}.new' '{0}'; wait; echo $(true)",
+        began.display()
+    );
+    keep(place, "claude", &gateway.address, &script);
+    let host = start_host();
     let account = ready(&host);
-    let project = host.add_project(&place);
+    let project = host.add_project(place);
     let task = host.add_task(&project, "Quiet hours");
     let (path, mut body) = start(&host.task(&task), "Implement");
     host.choose(&mut body, text(&account["id"]));
     host.tap(&path, &body);
     wait_for(|| began.exists());
+    let all = place.processes(&[host.id()]);
+    let mut guards = all.iter().filter(|line| line.contains(" guard-own "));
+    let guard = guards.find(|line| line.contains("sleep 90"));
+    let guard = guard.unwrap_or_else(|| panic!("no guard: {all:?}"));
+    let guard = Guard {
+        id: guard.split(' ').next().unwrap().into(),
+        sleeps: fs::read_to_string(began).unwrap().trim().into(),
+        is_held: false,
+    };
+    (host, guard)
+}
+
+struct Guard {
+    id: String,
+    /// What its command has started.
+    sleeps: String,
+    is_held: bool,
+}
+
+impl Guard {
+    /// Whether anything of its command still runs.
+    fn has_left(&self, place: &Place) -> bool {
+        let ps = std::process::Command::new("/bin/ps")
+            .args(["-p", &self.sleeps, "-o", "stat=,command="])
+            .output();
+        let sleeps = String::from_utf8(ps.unwrap().stdout).unwrap();
+        let sleeps = sleeps.contains("sleep 90") && !sleeps.trim_start().starts_with('Z');
+        sleeps || place.processes(&[]).join("\n").contains("sleep 90")
+    }
+
+    /// Others can be slow at the same moment.
+    fn is_named(&self, said: &str) -> bool {
+        let (_, after) = said.split_once(" (process").unwrap_or_default();
+        let (named, _) = after.split_once(')').unwrap_or_default();
+        named
+            .split(|one: char| !one.is_ascii_digit())
+            .any(|id| id == self.id)
+    }
+
+    fn signal(&mut self, signal: &str) {
+        assert!(self.told(signal));
+        self.is_held = signal == "-STOP";
+    }
+
+    fn told(&self, signal: &str) -> bool {
+        let mut kill = std::process::Command::new("/bin/kill");
+        let sent = kill.args([signal, &self.id]).stderr(Stdio::null()).status();
+        sent.unwrap().success()
+    }
+}
+
+/// A test that fails would leave it held for ever, and its command with it.
+impl Drop for Guard {
+    fn drop(&mut self) {
+        if self.is_held {
+            self.told("-CONT");
+        }
+    }
+}
+
+/// On a busy computer a guard can take longer than everything else at the end (372).
+#[cfg_attr(on_a_mac_too, doc = "The command for a token is ended in another way")]
+#[test]
+fn a_host_that_closes_leaves_no_command_for_a_token_behind() {
+    let place = Place::lasting();
+    let (mut host, mut guard) = asks_for_a_token(&place, || Orchard::start(&place));
+    guard.signal("-STOP");
+    let closes = std::time::Instant::now();
+    host.signal("-INT");
+    thread::sleep(std::time::Duration::from_secs(2));
+    assert!(!host.has_ended(), "it is gone before its command");
+    guard.signal("-CONT");
+    host.ended();
+    let took = closes.elapsed();
+    let left = place.processes(&[]);
+    assert!(left.is_empty(), "{left:?}");
+    assert!(!guard.has_left(&place));
+    assert!(took.as_secs() < 8, "{took:?}");
+}
+
+#[test]
+fn a_failed_check_does_not_mean_a_command_is_left() {
+    let place = Place::lasting();
+    let (program, says) = place.program_that_writes_down_what_it_says();
+    let file = place.path("fail");
+    let fail = format!("check last programs={}", file.display());
+    let host = Orchard::start_with(&program, &place, &[("ORCHARD_FAIL_AT", &fail)]);
+    fs::write(file, "").unwrap();
+    host.stop();
+    let says = fs::read_to_string(says).unwrap();
+    assert!(
+        says.contains("could not check whether they ended"),
+        "{says}"
+    );
+    assert!(says.contains("could not take the lock"), "{says}");
+    assert!(!says.contains("has not ended yet"), "{says}");
+}
+
+/// Until then the old command could still act beside the new Host.
+#[cfg_attr(on_a_mac_too, doc = "What is left is found and named in another way")]
+#[test]
+fn no_host_starts_while_a_guard_of_the_last_one_is_left_and_both_say_so() {
+    let place = Place::lasting();
+    let (program, says) = place.program_that_writes_down_what_it_says();
+    let limits = ("ORCHARD_LIMITS", "last programs=1000|old programs=4000");
+    let (host, mut guard) =
+        asks_for_a_token(&place, || Orchard::start_with(&program, &place, &[limits]));
+    guard.signal("-STOP");
+    host.stop();
+    let says = fs::read_to_string(says).unwrap();
+    let left = says.find("Something that Orchard started has not ended yet (process");
+    assert!(left.is_some_and(|at| guard.is_named(&says[at..])), "{says}");
+
+    let says = Orchard::refuses(&place, &[limits]);
+    let waits = says.find("What an earlier Orchard started has not ended yet (process");
+    let refuses = says.find("What an earlier Orchard started has still not ended (process");
+    let (waits, refuses) = waits.zip(refuses).expect(&says);
+    assert!(waits < refuses, "{says}");
+    let named = [waits, refuses].map(|at| guard.is_named(&says[at..]));
+    assert_eq!(named, [true; 2], "{says}");
+    assert!(says.contains("so only you can"), "{says}");
+    assert!(guard.has_left(&place), "so this proves nothing");
+
+    guard.signal("-CONT");
+    let host = Orchard::start(&place);
+    assert!(
+        !guard.has_left(&place),
+        "the old command goes on beside the new Host"
+    );
+    host.stop();
+}
+
+/// Nobody sets a sign for this one, as for the token.
+#[cfg_attr(on_a_mac_too, doc = "A question to a tool is ended in another way")]
+#[test]
+fn a_host_that_closes_ends_a_question_to_a_tool_too() {
+    let place = Place::lasting();
+    let says = made_up(&place, "codex");
+    says("sleep 90");
+    let host = Orchard::start(&place);
+    wait_for(|| {
+        place
+            .processes(&[])
+            .join("\n")
+            .contains("codex login status")
+    });
     let closes = std::time::Instant::now();
     host.stop();
-    assert!(closes.elapsed().as_secs() < 8);
+    assert!(closes.elapsed().as_secs() < 6);
     let left = place.processes(&[]);
     assert!(left.is_empty(), "{left:?}");
 }

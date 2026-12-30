@@ -11,8 +11,6 @@ use crate::group::{Recorded, Seen, Stopped};
 
 #[cfg(not(target_os = "linux"))]
 mod mac;
-#[cfg(not(target_os = "linux"))]
-pub(crate) use mac::stop_with;
 
 #[derive(Debug, Clone)]
 pub struct Traces {

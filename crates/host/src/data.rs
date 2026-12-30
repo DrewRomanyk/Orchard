@@ -9,9 +9,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use orchard_runner::guard::own;
+
 use crate::{
     Door, HostKey,
     link::{self, Links},
+    orchard::fault,
 };
 pub(crate) use private::{open_file, open_lock, replace};
 
@@ -19,11 +22,26 @@ pub(crate) use private::{open_file, open_lock, replace};
 /// holds the lock too. That is not another Orchard.
 const LEFT_BEHIND: Duration = Duration::from_secs(5);
 
+/// How long this Host waits at its end for what it started. Usually that takes no time at all. Together
+/// with all that comes before it, it has to be over within `TimeoutStopSec` of `docs/orchard.service`.
+const LAST_PROGRAMS: Duration = Duration::from_secs(10);
+
+/// How long the next Host waits for the same. Nobody looks at a service that starts, and one that
+/// fails this slowly is started again as often as it takes.
+const OLD_PROGRAMS: Duration = Duration::from_secs(60);
+
+/// When it says that it waits.
+const SOON: Duration = Duration::from_secs(2);
+
 /// The data folder, held by this process alone for as long as this value lives.
 #[derive(Debug)]
 pub struct DataFolder {
     path: PathBuf,
-    _lock: File,
+    lock: File,
+    /// Each guard of the Host's own short commands shares it until all of its command has ended.
+    programs: File,
+    /// What this Host wrote into it.
+    word: String,
 }
 
 impl DataFolder {
@@ -63,8 +81,83 @@ impl DataFolder {
         let programs = path.join("programs.lock");
         let old = private::open_lock(&programs)?;
         private::check(&programs, &old.metadata()?)?;
-        old.lock()?;
-        Ok(Self { path, _lock: lock })
+        private::has_one_name(&programs, &old.metadata()?)?;
+        let limit = fault::limit("old programs", OLD_PROGRAMS);
+        let ended = have_ended(&old, limit, || {
+            let who = who(&old);
+            eprintln!(
+                "What an earlier Orchard started has not ended yet ({who}). Waiting for it for up to \
+                 {} seconds.",
+                limit.as_secs()
+            );
+        })?;
+        if !ended {
+            let who = who(&old);
+            let end = match &*who {
+                UNKNOWN => {
+                    "Wait a few minutes and start again. If that does not help, restart your \
+                     computer, which ends it, and"
+                }
+                _ => {
+                    "Look at what that process runs. End that first and then the process, if need be \
+                     with kill -9, and"
+                }
+            };
+            return Err(refused(format!(
+                "What an earlier Orchard started has still not ended ({who}). Orchard uses {} only \
+                 after that, because both could change the same files. Orchard never ends what it \
+                 did not start itself, so only you can. {end} start again.",
+                path.display()
+            )));
+        }
+        let word = own::begin(&old)?;
+        old.unlock()?;
+        Ok(Self {
+            path,
+            lock,
+            programs: old,
+            word,
+        })
+    }
+
+    /// Ends every short command of this Host that still runs, with all that it started, and lets none
+    /// begin any more. Returns what has not ended in time, or says which step failed.
+    pub fn end_programs(&self) -> Result<Option<String>, String> {
+        own::close(&self.programs, &self.word).map_err(|error| {
+            format!(
+                "Orchard could not tell what it started to end ({error}). It ends by itself once Orchard \
+                 is gone, and the next start waits for it."
+            )
+        })?;
+        let limit = fault::limit("last programs", LAST_PROGRAMS);
+        let ended = if fault::fails("check last programs") {
+            Err(io::Error::other("could not take the lock"))
+        } else {
+            have_ended(&self.programs, limit, || {})
+        };
+        let ended = ended.map_err(|error| {
+            format!("Orchard asked its commands to end but could not check whether they ended ({error}).")
+        })?;
+        if !ended {
+            return Ok(Some(who(&self.programs)));
+        }
+        // What still comes, such as the end of a demo, may try to start one. That is refused and must not
+        // wait for us.
+        self.programs.unlock().map_err(|error| {
+            format!("Orchard could not release the lock of its commands ({error}).")
+        })?;
+        Ok(None)
+    }
+
+    /// Keep the Host lock until the system ends every remaining thread. Drop the programs file now
+    /// so that even a failed unlock cannot leave a demo waiting for itself during cleanup.
+    pub fn keep_until_exit(self) {
+        std::mem::forget(self.lock);
+    }
+
+    /// Before anything that Orchard starts by itself. Only once in a process.
+    pub fn guards_programs(&self) -> io::Result<()> {
+        own::in_folder(&self.path.join("programs.lock"), &self.word)
     }
 
     /// The folder itself, for what a command changes there while a Host may run.
@@ -123,6 +216,40 @@ impl DataFolder {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+}
+
+/// Whether every guard let go of this lock in time. Then this process has it alone.
+fn have_ended(programs: &File, limit: Duration, still_waits: impl FnOnce()) -> io::Result<bool> {
+    let began = Instant::now();
+    let mut still_waits = Some(still_waits);
+    loop {
+        match programs.try_lock() {
+            Ok(()) => return Ok(true),
+            Err(fs::TryLockError::Error(error)) => return Err(error),
+            Err(fs::TryLockError::WouldBlock) => {}
+        }
+        if began.elapsed() >= limit {
+            return Ok(false);
+        }
+        if began.elapsed() >= SOON
+            && let Some(say) = still_waits.take()
+        {
+            say();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+const UNKNOWN: &str = "nobody can tell which process it is";
+
+fn who(programs: &File) -> String {
+    let ids = own::left(programs).unwrap_or_default();
+    let ids: Vec<_> = ids.iter().map(ToString::to_string).collect();
+    match &*ids {
+        [] => UNKNOWN.into(),
+        [one] => format!("process {one}"),
+        more => format!("processes {}", more.join(", ")),
     }
 }
 
@@ -273,7 +400,8 @@ mod private {
 
     pub fn open_lock(path: &Path) -> io::Result<File> {
         let mut options = OpenOptions::new();
-        options.write(true).create(true).truncate(false).mode(0o600);
+        options.read(true).write(true).create(true);
+        options.truncate(false).mode(0o600);
         plainly(&mut options).open(path)
     }
 
@@ -299,6 +427,19 @@ mod private {
             )));
         }
         Ok(())
+    }
+
+    /// Orchard writes into it, so it must not be the file of somebody else too.
+    pub fn has_one_name(path: &Path, about: &Metadata) -> io::Result<()> {
+        if about.is_file() && about.nlink() == 1 {
+            return Ok(());
+        }
+        Err(super::refused(format!(
+            "{} is a file with another name too, or no file at all. Orchard writes into it, and that \
+             would change the other one. Move it away once nothing of Orchard runs any more, and start \
+             again.",
+            path.display()
+        )))
     }
 }
 
@@ -334,6 +475,10 @@ mod private {
     }
 
     pub fn check(_: &Path, _: &Metadata) -> io::Result<()> {
+        make_folder(Path::new(""))
+    }
+
+    pub fn has_one_name(_: &Path, _: &Metadata) -> io::Result<()> {
         make_folder(Path::new(""))
     }
 }
@@ -378,6 +523,31 @@ mod tests {
         assert!(hold_left_behind(folder.path()).is_none());
         drop(held);
         DataFolder::open(&data).unwrap();
+    }
+
+    /// A copy made of links has the same files as the folder that it was made from.
+    #[test]
+    fn a_lock_that_is_another_file_too_is_left_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        drop(DataFolder::open(&data).unwrap());
+        let (lock, other) = (data.join("programs.lock"), dir.path().join("other"));
+        fs::write(&other, "Words").unwrap();
+        mode(&other, 0o600);
+        fs::remove_file(&lock).unwrap();
+        fs::hard_link(&other, &lock).unwrap();
+        let why = DataFolder::open(&data).unwrap_err().to_string();
+        assert!(why.contains("another name too"), "{why}");
+        assert_eq!(fs::read_to_string(other).unwrap(), "Words");
+    }
+
+    /// Otherwise it looks like an end after which nothing is left.
+    #[test]
+    fn a_folder_says_if_it_could_not_tell_its_programs_to_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut data = DataFolder::open(&dir.path().join("data")).unwrap();
+        data.programs = File::open(data.path().join("programs.lock")).unwrap();
+        assert!(data.end_programs().is_err());
     }
 
     #[test]

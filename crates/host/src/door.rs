@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     sync::{Mutex, MutexGuard, OnceLock, PoisonError},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use tokio::sync::watch;
@@ -24,8 +24,40 @@ pub struct Door {
     /// How many wrong codes there were. They never cost the owner a code: a code has 128 random
     /// bits, so guessing gets nowhere, but any program here could send wrong ones.
     wrong: watch::Sender<u64>,
-    /// By the hash of the session's token.
-    sessions: Mutex<HashMap<String, Session>>,
+    sessions: Mutex<Sessions>,
+}
+
+/// Each by the hash of its token.
+#[derive(Default)]
+struct Sessions {
+    alive: HashMap<String, Session>,
+    /// The last ones that the owner signed out of, until they would have run out. The answer to
+    /// signing out can get lost, and only this tells a page that comes back what to do with the
+    /// owner's words.
+    left: HashMap<String, Session>,
+    /// The `began` of the newest one.
+    newest: i64,
+}
+
+impl Sessions {
+    /// Goes on by this computer's clock, so that it also orders those from before a restart, unless the
+    /// clock was set back between the two.
+    fn begin(&mut self) -> i64 {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = now.map_or(0, |now| now.as_millis() as i64);
+        self.newest = now.max(self.newest + 1);
+        self.newest
+    }
+}
+
+/// Makes room for one more, if need be in place of the oldest.
+fn make_room(sessions: &mut HashMap<String, Session>) {
+    sessions.retain(|_, session| !session.until.passed());
+    if sessions.len() >= MOST_SESSIONS {
+        let oldest = sessions.iter().min_by_key(|(_, s)| s.since);
+        let oldest = oldest.map(|(token, _)| token.clone());
+        oldest.and_then(|token| sessions.remove(&token));
+    }
 }
 
 struct Code {
@@ -36,6 +68,9 @@ struct Code {
 struct Session {
     /// The hash of the second half, which only the page has.
     page_key: String,
+    /// In Unix milliseconds, and higher than for every one that this Host began before it.
+    began: i64,
+    /// When it began, or when the owner signed out of it.
     since: Instant,
     until: Deadline,
     /// Dropped with the session, which tells the event streams.
@@ -46,6 +81,8 @@ struct Session {
 #[derive(Clone, Debug)]
 pub struct Visitor {
     pub owner: String,
+    /// Higher than for every session that this Host began before this one.
+    pub began: i64,
     token: String,
     until: Deadline,
     alive: watch::Receiver<()>,
@@ -112,23 +149,18 @@ impl Door {
             ));
         }
         let (token, page_key) = (random::<32>(), random::<32>());
-        let now = Instant::now();
+        let mut sessions = lock(&self.sessions);
         let session = Session {
             page_key: hash(&page_key),
-            since: now,
+            began: sessions.begin(),
+            since: Instant::now(),
             until: Deadline::after(self.session_life),
             alive: watch::Sender::new(()),
         };
-        let mut sessions = lock(&self.sessions);
-        sessions.retain(|_, session| !session.until.passed());
-        if sessions.len() >= MOST_SESSIONS {
-            let oldest = sessions.iter().min_by_key(|(_, s)| s.since);
-            let oldest = oldest.map(|(token, _)| token.clone());
-            oldest.and_then(|token| sessions.remove(&token));
-        }
+        make_room(&mut sessions.alive);
         let token_hash = hash(&token);
         let visitor = self.visitor(&token_hash, &session);
-        sessions.insert(token_hash, session);
+        sessions.alive.insert(token_hash, session);
         Ok(Began {
             token,
             page_key,
@@ -159,7 +191,7 @@ impl Door {
 
     /// Only for both halves of one session.
     pub fn session(&self, token: &str, page_key: &str) -> Option<Visitor> {
-        let mut sessions = lock(&self.sessions);
+        let sessions = &mut lock(&self.sessions).alive;
         let token = hash(token);
         if sessions.get(&token)?.until.passed() {
             sessions.remove(&token);
@@ -171,6 +203,7 @@ impl Door {
     fn visitor(&self, token: &str, session: &Session) -> Visitor {
         Visitor {
             owner: self.owner.clone(),
+            began: session.began,
             token: token.into(),
             until: session.until,
             alive: session.alive.subscribe(),
@@ -178,11 +211,55 @@ impl Door {
     }
 
     pub fn sign_out(&self, visitor: &Visitor) {
-        lock(&self.sessions).remove(&visitor.token);
+        let mut sessions = lock(&self.sessions);
+        let Some(session) = sessions.alive.remove(&visitor.token) else {
+            return;
+        };
+        make_room(&mut sessions.left);
+        // A new sender, because dropping the old one is what ends the event streams.
+        let session = Session {
+            since: Instant::now(),
+            alive: watch::Sender::new(()),
+            ..session
+        };
+        sessions.left.insert(visitor.token.clone(), session);
+    }
+
+    /// When this session began, if the owner signed out of it. Also only for both halves of it.
+    pub fn left(&self, token: &str, page_key: &str) -> Option<i64> {
+        let sessions = lock(&self.sessions);
+        let session = sessions.left.get(&hash(token))?;
+        (!session.until.passed() && hash(page_key) == session.page_key).then_some(session.began)
     }
 }
 
 /// Nothing here can panic halfway through a change, so a poisoned lock still guards good data.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_session_begins_after_the_one_before_whatever_the_clock_says() {
+        let clock = || {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as i64
+        };
+        let (door, before) = (Door::new(String::new(), &Limits::default()), clock());
+        let began: Vec<_> = (0..500)
+            .map(|_| door.sign_in(&door.new_code()).unwrap().visitor.began)
+            .collect();
+        assert!(before <= began[0] && began[0] <= clock());
+        assert!(began.is_sorted_by(|one, next| one < next));
+        // As if the clock had been set back since.
+        let ahead = clock() + 3_600_000;
+        lock(&door.sessions).newest = ahead;
+        let next = door.sign_in(&door.new_code()).unwrap().visitor.began;
+        assert_eq!(next, ahead + 1);
+    }
 }

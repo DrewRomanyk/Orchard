@@ -43,7 +43,7 @@ pub const STAND_IN: &str = "stand-in";
 const PATIENCE: Duration = Duration::from_secs(30);
 
 /// Limits of the Host that no test here is about. One that is starts it with [`REAL_LIMITS`].
-pub const LIMITS: &str = "look around=1000|ask a plugin again=1000|last words=6000|last calls=1000|\
+pub const LIMITS: &str = "look around=1000|last words=6000|last calls=1000|\
     stop again=1000|look for what is left=1000|look again at github=100";
 /// A large disk with much room, however full the one of this computer is, in millions of bytes.
 const DISK: &str = "500000 1000000";
@@ -516,43 +516,40 @@ pub fn claude_that_waits(place: &Place) -> PathBuf {
     given
 }
 
-/// The contract's fake as the owner would attach it, with a sign-in of its own.
-pub fn attach_the_fake(place: &Place) {
-    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/runner/fake");
-    let folder = place.path("runners/fake");
-    fs::create_dir_all(&folder).unwrap();
-    fs::create_dir_all(place.path("product")).unwrap();
-    for script in ["runner.py", "product.py"] {
-        fs::copy(fake.join(script), folder.join(script)).unwrap();
-    }
-    let product = place.path("product");
-    let starts = format!(
-        "import runpy, sys\nsys.argv.append({product:?})\n\
-         runpy.run_path('runner.py', run_name='__main__')\n"
-    );
-    fs::write(folder.join("fake.py"), starts).unwrap();
-    let sign_in = "import os, pathlib\n\
-        (pathlib.Path(os.environ['ORCHARD_PLUGIN_DATA']) / 'sign-in').write_text('s3cret')\n";
-    fs::write(folder.join("sign-in.py"), sign_in).unwrap();
-    let manifest = fs::read_to_string(fake.join("runner.json")).unwrap();
-    let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
-    manifest["signIn"] = json!(["python3", "./sign-in.py"]);
-    manifest["command"] = json!(["python3", "-B", "./fake.py"]);
-    fs::write(folder.join("runner.json"), manifest.to_string()).unwrap();
+/// `of-t3`, of a plugin whose name says nothing about its product. No Host may be there.
+pub fn has_an_account_of_a_plugin(place: &Place) {
+    let add = r#"INSERT INTO plugins (space, id, folder, name, agreed, agreed_at)
+            VALUES ('home', 'mine-1', '/gone/mine', 'mine', '{}', '2026-12-20T09:00:00.000Z');
+        INSERT INTO accounts (space, id, name, kind) VALUES ('home', 'of-t3', 'Codex there', 'codex');
+        INSERT INTO plugin_accounts (space, account, plugin, theirs, pays, reach, shown, confirmed_at)
+            VALUES ('home', 'of-t3', 'mine-1', 'x', '', '', '{"name": "Codex", "product": "T3 Code"}',
+                '2026-12-20T09:00:00.000Z')"#;
+    place.in_database(async |database| {
+        sqlx::raw_sql(add).execute(database).await.unwrap();
+    });
 }
 
-/// The one plugin, once it is like this.
-pub fn plugin_when(host: &Orchard, what: &str, is: impl Fn(&Value) -> bool) -> Value {
-    let began = Instant::now();
-    loop {
-        let plugins = host.get("/api/plugins");
-        let plugin = &plugins["attached"][0];
-        if is(plugin) {
-            return plugin.clone();
-        }
-        assert!(began.elapsed().as_secs() < 30, "never {what}: {plugins:#}");
-        sleep(Duration::from_millis(100));
-    }
+/// What the Orchard of then kept with a run on `of-t3`: the hash of when the owner confirmed that account, a
+/// space, and what they read.
+const WORKED_FOR: &str = "c1984a899dc1cb38dc57a4df0358deb794cecacca1e41c2a443e3f95ab0fcd4f";
+
+/// Turns every run at work into one whose agent that plugin started, as the last Orchard that had plugins left
+/// it. No Host may be there.
+pub fn give_to_a_plugin(place: &Place) {
+    has_an_account_of_a_plugin(place);
+    let give = format!(
+        "INSERT INTO plugin_runs (space, phase, generation, plugin, run, go_at)
+            SELECT space, phase, generation, 'mine-1', phase || '-' || generation, started_at
+            FROM runs JOIN workers USING (space, phase, generation) WHERE state = 'active';
+        UPDATE runs SET process_group = NULL, process_started = NULL, account = 'of-t3',
+                signed_in = '{WORKED_FOR}'
+            WHERE EXISTS (SELECT 1 FROM plugin_runs p WHERE p.phase = runs.phase
+                AND p.generation = runs.generation);
+        PRAGMA user_version = 75"
+    );
+    place.in_database(async |database| {
+        sqlx::raw_sql(&give).execute(database).await.unwrap();
+    });
 }
 
 pub fn new_id() -> String {
@@ -584,6 +581,24 @@ impl Orchard {
         let program = own(env!("CARGO_BIN_EXE_orchard"));
         let mut command = Self::command(&program, place, variables);
         wait_for_death(&mut command.stdout(Stdio::null()).spawn().unwrap());
+    }
+
+    /// What it says when it does not start.
+    pub fn refuses(place: &Place, variables: &[(&str, &str)]) -> String {
+        let program = own(env!("CARGO_BIN_EXE_orchard"));
+        let mut command = Self::command(&program, place, variables);
+        let mut started = command.stderr(Stdio::piped()).spawn().unwrap();
+        let deadline = Instant::now() + PATIENCE;
+        while started.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                let _ = started.kill();
+                panic!("it goes on: {:?}", started.wait_with_output().unwrap());
+            }
+            sleep(Duration::from_millis(20));
+        }
+        let ended = started.wait_with_output().unwrap();
+        assert_eq!(ended.status.code(), Some(1), "{ended:?}");
+        String::from_utf8(ended.stderr).unwrap()
     }
 
     /// What a tool said about itself is old at once.
@@ -639,17 +654,6 @@ impl Orchard {
         bundles.sort();
         for bundle in &bundles {
             own.extend(["--bundle".as_ref(), bundle.as_os_str()]);
-        }
-        // And plugins, which start agents.
-        let runners = fs::read_dir(place.path("runners")).into_iter().flatten();
-        let runners: Vec<_> = runners.map(|entry| entry.unwrap().path()).collect();
-        for runner in &runners {
-            own.extend(["--runner".as_ref(), runner.as_os_str()]);
-        }
-        // The proxy for their closed rooms, by its address.
-        let proxy = fs::read_to_string(place.path("room-proxy")).ok();
-        if let Some(proxy) = &proxy {
-            own.extend(["--room-proxy".as_ref(), OsStr::new(proxy)]);
         }
         // Programs that take the place of real ones.
         let tools = place.path("tools");
@@ -1057,8 +1061,17 @@ impl Orchard {
         self.stop_with("-INT")
     }
 
-    pub fn stop_with(mut self, signal: &str) -> ExitStatus {
+    pub fn stop_with(self, signal: &str) -> ExitStatus {
         self.signal(signal);
+        self.ended()
+    }
+
+    pub fn has_ended(&mut self) -> bool {
+        self.program.try_wait().unwrap().is_some()
+    }
+
+    /// Once somebody has asked it to stop.
+    pub fn ended(mut self) -> ExitStatus {
         self.program.wait().unwrap()
     }
 

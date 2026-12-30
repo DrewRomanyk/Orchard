@@ -12,7 +12,7 @@ import { MAY_BE_CHANCE } from "./chance.mjs";
 import { AREA_OF, guardsIn, hasTests, whatGuards, WORDS, wrongGuards } from "./guards.mjs";
 import { AREAS } from "./strict.mjs";
 
-const root = fileURLToPath(new URL("../", import.meta.url)), rust = "journeys/a.rs", page = "web/tests/browser/a.spec.ts", python = "runners/t3-code/trial/a.py";
+const root = fileURLToPath(new URL("../", import.meta.url)), rust = "journeys/a.rs", page = "web/tests/browser/a.spec.ts", python = "scripts/trial/a.py";
 const mark = "Guards"; // So that no line here begins like a mark.
 const TESTS = { [rust]: "#[test]\nfn a_tap() {}\n", [page]: 'test("a tap", async () => {});\n', [python]: "class A:\n    def test_a_tap(self):\n        pass\n" };
 
@@ -60,7 +60,7 @@ test("a mark that nobody would heed is refused", () => {
   const folder = mkdtempSync(join(tmpdir(), "guards-"));
   try {
     const files = { [rust]: `// ${mark} rigths: x\n${TESTS[rust]}`, [page]: TESTS[page], "journeys/helper.rs": "fn a() {}\n", "crates/core/src/a.rs": `// ${mark} data: x\n${TESTS[rust]}`, "crates/core/src/b.rs": TESTS[rust], "web/tests/unit/a.test.ts": `// ${mark} nothing\n${TESTS[page]}`,
-      "crates/runner/tests/room/way.rs": TESTS[rust], "web/tests/unit/b.test.ts": "for (const one of all) test(`a ${one}`, () => {});\n", "extensions/a/tests/a.rs": TESTS[rust], "web/src/a.test.ts": TESTS[page], "runners/a/b.py": TESTS[python],
+      "crates/runner/tests/room/way.rs": TESTS[rust], "web/tests/unit/b.test.ts": "for (const one of all) test(`a ${one}`, () => {});\n", "extensions/a/tests/a.rs": TESTS[rust], "web/src/a.test.ts": TESTS[page], "extensions/a/b.py": TESTS[python],
       "kinds/a/check.mjs": "assert(a);\n", "kinds/b/check.py": `# ${mark} data: x\nassert a\n`, "kinds/a/main.mjs": "a();\n", "web/src/b.test.js": TESTS[page], "crates/host/demo/a/tests/a.test.js": TESTS[page], "web/src/c.test.mts": TESTS[page] };
     for (const [file, text] of Object.entries(files)) {
       mkdirSync(dirname(join(folder, file)), { recursive: true });
@@ -69,7 +69,7 @@ test("a mark that nobody would heed is refused", () => {
     const wrong = wrongGuards(folder, Object.keys(files));
     assert.equal(wrong.length, 12, wrong.join("\n"));
     for (const why of [/^journeys\/a\.rs, line 1 is no mark/, /^journeys\/a\.rs does not say what it guards/, /^web\/tests\/browser\/a\.spec\.ts does not say what it guards\. At its top: \/\/ /, /^crates\/core\/src\/a\.rs has a mark that nobody reads there/,
-      /^crates\/runner\/tests\/room\/way\.rs does not say/, /^web\/tests\/unit\/b\.test\.ts does not say/, /^extensions\/a\/tests\/a\.rs has tests, and scripts\/guards\.mjs does not know its place/, /^web\/src\/a\.test\.ts has tests, and/, /^runners\/a\/b\.py has tests, and/, /^kinds\/a\/check\.mjs does not say/, /^web\/src\/b\.test\.js has tests, and/, /^web\/src\/c\.test\.mts has tests, and/]) assert(wrong.some(one => why.test(one)), `${why}`);
+      /^crates\/runner\/tests\/room\/way\.rs does not say/, /^web\/tests\/unit\/b\.test\.ts does not say/, /^extensions\/a\/tests\/a\.rs has tests, and scripts\/guards\.mjs does not know its place/, /^web\/src\/a\.test\.ts has tests, and/, /^extensions\/a\/b\.py has tests, and/, /^kinds\/a\/check\.mjs does not say/, /^web\/src\/b\.test\.js has tests, and/, /^web\/src\/c\.test\.mts has tests, and/]) assert(wrong.some(one => why.test(one)), `${why}`);
   } finally {
     rmSync(folder, { recursive: true });
   }

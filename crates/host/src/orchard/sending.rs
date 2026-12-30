@@ -2271,13 +2271,15 @@ impl Orchard {
         Ok(all)
     }
 
-    /// The tools whose work this is, in words of Orchard and not of a plugin.
+    /// The tools whose work this is. The name of an account of a plugin has the plugin's own words.
     async fn who_worked(&self, made: &[Vec<Worked>]) -> Reply<String> {
         let names = self.account_names().await?;
-        let plugins = self.store.plugin_accounts(SPACE).await?;
+        let accounts = self.store.accounts(SPACE).await?;
         let mut who = Vec::new();
         for Worked { account, .. } in made.iter().flatten() {
-            let own = !plugins.iter().any(|one| one.account == *account);
+            let own = !accounts
+                .iter()
+                .any(|one| one.id == *account && one.plugin.is_some());
             let name = names.get(account).filter(|_| own);
             let name = name.map_or("an agent", String::as_str);
             if !who.contains(&name) {

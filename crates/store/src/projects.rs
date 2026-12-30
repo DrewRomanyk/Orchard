@@ -1,8 +1,6 @@
 use std::collections::BTreeSet;
 
-use orchard_core::{
-    AccountKind, Budget, Disposition, ExecutionRoute, Pace, RoutePolicy, Trigger, lead::Skip,
-};
+use orchard_core::{AccountKind, Budget, Disposition, Pace, RoutePolicy, Trigger, lead::Skip};
 use serde::Serialize;
 use sqlx::{Result, Row as _, SqliteConnection, sqlite::SqliteRow};
 
@@ -904,10 +902,9 @@ pub(crate) async fn stored_policy(
     space: &str,
     account: &str,
 ) -> Result<Option<RoutePolicy>> {
-    // `holds` is not there for an account that Orchard starts itself.
-    let stored: Option<(String, String, bool, bool, Option<bool>)> = sqlx::query_as(
+    let stored: Option<(String, String, bool, bool, bool)> = sqlx::query_as(
         "SELECT kind,budget,balanced,by_use IS NOT NULL,
-            (SELECT holds FROM plugin_accounts p WHERE p.space=a.space AND p.account=a.id)
+            EXISTS (SELECT 1 FROM plugin_accounts p WHERE p.space=a.space AND p.account=a.id)
         FROM accounts a WHERE space=? AND id=?",
     )
     .bind(space)
@@ -915,17 +912,17 @@ pub(crate) async fn stored_policy(
     .fetch_optional(tx)
     .await?;
     Ok(
-        stored.map(|(kind, budget, balanced, by_use, holds)| RoutePolicy {
+        stored.map(|(kind, budget, balanced, by_use, by_plugin)| RoutePolicy {
             route: match kind_named(&kind) {
-                _ if holds.is_some() => ExecutionRoute::Plugin,
                 kind if by_use => kind.route_by_use(),
                 kind => kind.route(),
             },
             source_allowed: true,
             provider_allowed: true,
             data_allowed: true,
-            // The owner can have taken their yes to it back.
-            grant_active: holds != Some(false),
+            // Orchard starts agents only by itself. So nothing starts on an account of a plugin,
+            // whatever the owner said about it then.
+            grant_active: !by_plugin,
             budget: budget_named(&budget),
             balanced,
         }),
@@ -934,7 +931,7 @@ pub(crate) async fn stored_policy(
 
 /// Dispatch policy's answer, from the Host's policy and the stored account together. Read in the
 /// transaction that starts the work, so a budget that just ran out counts, and so does a
-/// pause, or a yes that was just taken back.
+/// pause.
 /// `None` means there is no such account.
 pub(crate) async fn dispatch(
     tx: &mut SqliteConnection,

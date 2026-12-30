@@ -169,9 +169,13 @@ fn has(folder: &Path, name: &str) -> bool {
 }
 
 fn until(what: &str, is: impl Fn() -> bool) {
+    until_with(what, is, String::new);
+}
+
+fn until_with(what: &str, is: impl Fn() -> bool, details: impl Fn() -> String) {
     let began = Instant::now();
     while !is() {
-        assert!(began.elapsed().as_secs() < 30, "never: {what}");
+        assert!(began.elapsed().as_secs() < 30, "never: {what}{}", details());
         sleep(Duration::from_millis(40));
     }
 }
@@ -947,16 +951,21 @@ fn edits_that_find_no_room_are_kept_a_little_later() {
     ] {
         let world = World::new(PLENTY);
         let full = world.place.path("full");
+        let hold = world.place.path("hold");
         world.place.before_git(&format!(
-            "if [ -e '{}' ]; then for one in \"$@\"; do case $one in read-tree|add|hash-object|\
-             write-tree|commit-tree) echo \"fatal: {says}\" >&2; exit 128;; esac; done; fi",
-            full.display()
+            "if [ -e '{full}' ]; then for one in \"$@\"; do case $one in read-tree|add|hash-object|\
+             write-tree|commit-tree) echo \"fatal: {says}\" >&2
+             if [ -e '{hold}' ]; then : > '{hold}.here'; while [ -e '{hold}' ]; do sleep 0.05; done; fi
+             exit 128;; esac; done; fi",
+            full = full.display(),
+            hold = hold.display(),
         ));
         let host = world.host();
         let leaves = "write only-here.txt Valuable.\nfinish\n";
         let script = format!("call get_brief {{}}\n{}{leaves}", world.until_go());
         world.place.script("implement", &script);
-        let task = host.add_task(&world.project(), "Quiet hours");
+        let project = world.project();
+        let task = host.add_task(&project, "Quiet hours");
         host.start_phase(&task, BUILD);
         until("it works", || !all(&world.data("private/runs")).is_empty());
         host.until(&task, BUILD, |phase| !host.log_text(phase).is_empty());
@@ -964,22 +973,94 @@ fn edits_that_find_no_room_are_kept_a_little_later() {
         world.free(free);
         world.go();
         let one = || phase(&host.task(&task), BUILD).clone();
-        until("the log says so", || {
+        let details = || {
+            let log = host.log_text(&one());
+            let mut lines = log.lines().rev().take(8).collect::<Vec<_>>();
+            lines.reverse();
+            format!(" after {says}\n{}", lines.join("\n"))
+        };
+        let wait = |what: &str, is: &dyn Fn() -> bool| until_with(what, is, details);
+        wait("the log says so", &|| {
             host.log_text(&one()).contains("nearly full")
         });
         sleep(Duration::from_secs(2));
         let log = host.log_text(&one());
-        assert_eq!(log.matches("nearly full").count(), 1, "{log}");
+        assert_eq!(log.matches("nearly full").count(), 1, "{}", details());
         let work = all(&world.data("work"));
         assert!(work[0].join("only-here.txt").is_file(), "{says}");
         assert!(all(&world.data("kept")).is_empty(), "{says}");
 
+        // Git has already failed on a retry, but the Host hears about it only after room returns.
+        fs::write(&hold, "").unwrap();
+        wait("Git fails again", &|| hold.with_extension("here").exists());
         fs::remove_file(&full).unwrap();
         world.free(PLENTY);
-        until("they are kept", || one()["run"]["setAside"]["files"] == 1);
-        until("the folder goes", || world.made().is_empty());
+        fs::remove_file(hold).unwrap();
+        wait("they are kept", &|| {
+            let phase = one();
+            assert!(phase["run"]["kept"].is_null(), "folder moved{}", details());
+            phase["run"]["setAside"]["files"] == 1
+        });
+        wait("the folder goes", &|| world.made().is_empty());
         assert!(all(&world.data("kept")).is_empty(), "{says}");
+        let copy = world.data(&format!("private/projects/{project}.git"));
+        let file = format!("refs/orchard/aside/{}/1:only-here.txt", text(&one()["id"]));
+        assert_eq!(git(&copy, &["show", &file]), "Valuable.", "{says}");
+        assert_eq!(
+            host.log_text(&one()).matches("nearly full").count(),
+            1,
+            "{}",
+            details()
+        );
     }
+}
+
+#[test]
+fn an_unexplained_failure_to_keep_edits_gets_one_retry_with_room() {
+    let world = World::new(PLENTY);
+    let [go, disk, tries] = ["go", "disk", "tries"].map(|name| world.place.path(name));
+    world.place.before_git(&format!(
+        "if [ -e '{go}' ] && [ \"$1\" = commit-tree ]; then
+             echo x >> '{tries}'
+             free={PLENTY}
+             if [ \"$(wc -l < '{tries}')\" -eq 2 ]; then free={NOTHING}; fi
+             echo \"$free 500000\" > '{disk}.new'; /bin/mv '{disk}.new' '{disk}'
+             echo 'fatal: it went wrong' >&2; exit 128
+         fi",
+        go = go.display(),
+        disk = disk.display(),
+        tries = tries.display(),
+    ));
+    let host = world.host();
+    let script = format!(
+        "call get_brief {{}}\n{}write only-here.txt Valuable.\nfinish\n",
+        world.until_go()
+    );
+    world.place.script("implement", &script);
+    let task = host.add_task(&world.project(), "Quiet hours");
+    host.start_phase(&task, BUILD);
+    host.until(&task, BUILD, |phase| !host.log_text(phase).is_empty());
+    world.go();
+    let log = || host.log_text(phase(&host.task(&task), BUILD));
+    until("the owner hears why the folder stays", || {
+        log().contains("fatal: it went wrong")
+    });
+    // The first retry fills the disk. Room returns during the next attempt.
+    // Only two failures in a row with room throughout hand the folder to the owner.
+    assert_eq!(
+        fs::read_to_string(tries).unwrap().lines().count(),
+        5,
+        "{}",
+        log()
+    );
+    assert_eq!(log().matches("nearly full").count(), 1);
+    let kept = all(&world.data("kept")).remove(0);
+    assert_eq!(
+        fs::read_to_string(kept.join("only-here.txt"))
+            .unwrap()
+            .trim(),
+        "Valuable."
+    );
 }
 
 /// What the agent built took the last room. Nobody has to clear anything: that goes, and then its edits
@@ -1238,7 +1319,8 @@ fn nothing_goes_that_could_be_the_only_copy() {
         world.data("private/before/55/orchard.db"),
         world.data("private/before/55/projects/p1.git/HEAD"),
         world.data("private/notes/p1.git/notes.md"),
-        world.data("private/plugins/fake/sign-in"),
+        world.data("private/plugins/t3-code/sign-in"),
+        world.data("private/plugin-notes/p99-1/notes.json"),
         world.data("private/evidence").join("a".repeat(64)),
         world.data("kept/p99-1/only-here.txt"),
         world.data("kept/.p99-2.12-0.old/only-here.txt"),
@@ -2105,7 +2187,6 @@ fn what_the_owner_puts_into_orchards_own_folders_stays_and_is_named() {
         "readable/papers-2025",
         "readable/p9999-1",
         "private/runs/tax-2023",
-        "private/plugin-notes/tax-2023",
         "checks/by-hand",
         // All of these are numbers with a dash too, like the name of a check.
         "checks/2024-05-01",
@@ -2125,7 +2206,6 @@ fn what_the_owner_puts_into_orchards_own_folders_stays_and_is_named() {
         format!("scratch/{run}"),
         format!("readable/{run}"),
         format!("private/runs/{run}"),
-        format!("private/plugin-notes/{run}"),
         "scratch/.p7-1.12-0.old".into(),
         "checks/18a5b6c7d8e9f012-345-0".into(),
         "private/projects/trial-0123456789abcdef.git".into(),
