@@ -26,7 +26,7 @@ const basisOf = event => ["next", "main"].includes(event.pull_request?.base?.ref
 /** What runs for a push of `main` and for a pull request, which gets the quick check. A name of a branch is only ever one argument of a program, and of the text only the known words of strict.mjs go into one. */
 export function choose(event) {
   const branch = event.pull_request?.head.ref ?? TRUNK, base = basisOf(event);
-  if (!event.pull_request) return { branch, runs: "the whole", flags: ["--browser"], leaves: true };
+  if (!event.pull_request) return { branch, runs: "the whole", flags: ["--browser", ...(event.merge_group ? ["--row"] : [])], leaves: true };
   const strict = saidStrict(event.pull_request.body);
   return { branch, runs: QUICK, flags: ["--quick", base, "--browser", ...(strict.length > 0 ? ["--strict", strict.join(",")] : [])] };
 }
