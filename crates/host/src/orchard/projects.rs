@@ -28,9 +28,7 @@ use super::{
     owner::{outdated, refused},
     places, runner, sentence, show,
 };
-use crate::types::{
-    CheckCommand, CheckState, Preview, PreviewState, Problem, ProjectIdentity, Refusal, Trial,
-};
+use crate::types::{CheckCommand, CheckState, Problem, ProjectIdentity, Refusal, Trial};
 
 /// How long the newest commit of a base branch is believed for showing it. Before work starts it
 /// is always read again.
@@ -283,8 +281,7 @@ impl Orchard {
         // Checks that wait for room use nothing, and deleting a project can make that room.
         let checks = self.checks.is_busy(project) && self.checks_wait(project).is_none();
         let tried = |trial: &Trial| trial.state == CheckState::Running;
-        let shown = |one: &Preview| one.project_id == project && one.state != PreviewState::Ended;
-        checks || self.trials_of(project).iter().any(tried) || self.all_previews().iter().any(shown)
+        checks || self.trials_of(project).iter().any(tried) || self.preview_uses(project)
     }
 
     fn looking_at(&self, project: &str) -> Arc<RwLock<()>> {

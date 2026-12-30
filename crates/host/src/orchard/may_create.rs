@@ -405,17 +405,21 @@ impl Orchard {
     pub(super) async fn wishes_for_owner(&self) -> Reply<Vec<WishView>> {
         let mut all = self.store.wishes_that_ask(SPACE).await?;
         if all.is_empty() {
-            return Ok(all);
+            return Ok(Vec::new());
         }
         let due = self.store.to_create(SPACE).await?;
-        all.retain(|wish| !due.iter().any(|one| one.task == wish.task));
+        all.retain(|(_, wish)| !due.iter().any(|one| one.task == wish.task));
+        fault::point("wishes read");
+        let active = self.store.projects(SPACE).await?;
         let mut fresh = Vec::new();
         let mut projects = BTreeMap::new();
-        for wish in all {
-            let project = self.task_view(&wish.task).await?.summary.project;
+        for (project, wish) in all {
             if !projects.contains_key(&project) {
-                let view = self.project_view(&project).await?;
-                let how = self.how_now(&view).await.ok().map(|(how, _)| how);
+                // It can have been archived or deleted since the wishes were read.
+                let Some(view) = active.iter().find(|one| one.id == project) else {
+                    continue;
+                };
+                let how = self.how_now(view).await.ok().map(|(how, _)| how);
                 projects.insert(project.clone(), how);
             }
             if projects[&project].as_ref() == Some(&wish.how) {

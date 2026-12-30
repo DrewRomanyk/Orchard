@@ -732,12 +732,15 @@ impl Store {
         wish(&mut *self.0.begin().await?, space, task).await
     }
 
-    /// Those that the owner has to decide on, the oldest first. A right that covers one comes first, as
-    /// long as nothing speaks against it.
-    pub async fn wishes_that_ask(&self, space: &str) -> Result<Vec<WishView>> {
+    /// The active project and wish for each decision, oldest first. Archiving leaves the wish open.
+    pub async fn wishes_that_ask(&self, space: &str) -> Result<Vec<(String, WishView)>> {
         let mut tx = self.0.begin().await?;
         let rows = sqlx::query(
-            "SELECT * FROM create_wishes WHERE space=? AND state='open' ORDER BY rowid",
+            "SELECT w.*, t.project FROM create_wishes w
+             JOIN tasks t ON t.space=w.space AND t.id=w.task
+             WHERE w.space=? AND w.state='open' AND NOT EXISTS (
+                 SELECT 1 FROM archived_projects a WHERE a.space=t.space AND a.project=t.project
+             ) ORDER BY w.rowid",
         )
         .bind(space)
         .fetch_all(&mut *tx)
@@ -746,7 +749,7 @@ impl Store {
         for row in &rows {
             let one = view(&mut tx, space, row).await?;
             if one.state == WishState::Asks {
-                all.push(one);
+                all.push((row.try_get("project")?, one));
             }
         }
         Ok(all)
