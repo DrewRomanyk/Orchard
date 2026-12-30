@@ -262,6 +262,12 @@ struct Progress {
     words: Vec<OwnerWords>,
 }
 
+impl Progress {
+    fn takes(&self) -> bool {
+        self.listens && self.stop.is_none() && self.ended.is_none()
+    }
+}
+
 impl Run {
     pub fn recorded(&self) -> &Recorded {
         &self.recorded
@@ -272,11 +278,16 @@ impl Run {
     /// before that, nobody knows.
     pub fn steer(&self, words: OwnerWords) -> bool {
         let mut state = lock(&self.shared.state);
-        let takes = state.listens && state.stop.is_none() && state.ended.is_none();
+        let takes = state.takes();
         if takes {
             state.words.push(words);
         }
         takes
+    }
+
+    /// Whether [`Run::steer`] would take words now. An agent can go on for a while after it hears nothing more.
+    pub fn takes_words(&self) -> bool {
+        lock(&self.shared.state).takes()
     }
 
     /// Forces it after `grace`. Only a confirmed stop means that nothing of the group is left.
@@ -615,6 +626,9 @@ impl Pipe {
             0 => log.read(self.stream, &line),
             n => {
                 log.lost = true;
+                if self.stream == Stream::Out {
+                    log.reader.missed();
+                }
                 let skipped = format!("A line of {n} bytes was skipped");
                 log.write(LineKind::Problem, &skipped);
             }

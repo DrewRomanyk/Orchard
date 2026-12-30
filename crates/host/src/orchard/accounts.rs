@@ -477,7 +477,13 @@ impl Tools {
                 pays: "Your Claude plan, within its limits. It starts by itself only where \
                        you approved that beforehand."
                     .into(),
-                how: installed("claude", Arc::new(Claude::installed(path))),
+                how: installed(
+                    "claude",
+                    Arc::new(Claude {
+                        hears: fault::steers_claude(),
+                        ..Claude::installed(path)
+                    }),
+                ),
                 by_use: None,
                 named: vec![],
                 asking: Mutex::default(),
@@ -490,8 +496,12 @@ impl Tools {
             let by_use = Some(one.for_runs());
             let (program, adapter): (_, Arc<dyn Adapter>) = match one.program {
                 Program::Claude => {
-                    let Claude { program, .. } = Claude::installed(path);
-                    ("claude", Arc::new(Claude { program, by_use }))
+                    let claude = Claude {
+                        by_use,
+                        hears: fault::steers_claude(),
+                        ..Claude::installed(path)
+                    };
+                    ("claude", Arc::new(claude))
                 }
                 Program::Codex => {
                     let Codex { program, .. } = Codex::installed(path);
@@ -1094,15 +1104,13 @@ impl Tools {
     }
 }
 
-/// What holds for each run on such an account. For Codex each run says it itself, see `Run.hears`. What the
-/// others could do stands in decision 008.
+/// What holds for each run on such an account. Where the tool can hear, each run says it itself, see
+/// `Run.hears`.
 fn cannot(kind: AccountKind, how: Option<&How>) -> Cannot {
-    let steer = match kind {
-        AccountKind::Codex | AccountKind::StandIn => None,
-        AccountKind::Claude => {
-            Some("The way Orchard runs Claude Code today, it takes no words while it works.")
-        }
-        AccountKind::Antigravity => Some("Antigravity takes no words before it has finished."),
+    let steer = match how {
+        Some(How::Installed(adapter)) => adapter.why_deaf(),
+        // What cannot be used now has a reason of its own.
+        Some(How::Script { .. } | How::Missing { .. } | How::Refused(_)) | None => None,
     };
     let goes_on = match how {
         Some(How::Installed(adapter)) => adapter.goes_on(),
@@ -1113,7 +1121,7 @@ fn cannot(kind: AccountKind, how: Option<&How>) -> Cannot {
     let interrupt = "Orchard cannot let this tool go on in the same thread yet. You can stop the \
                      agent and then write.";
     Cannot {
-        steer: steer.map(Into::into),
+        steer: steer.map(sentence),
         interrupt: (!goes_on).then(|| interrupt.into()),
     }
 }

@@ -163,6 +163,7 @@ impl Place {
                 model: MODEL.into(),
                 id: "test".into(),
             }),
+            hears: false,
         };
         let mut launch = claude.prepare(&self.assignment()).unwrap();
         change(&mut launch);
