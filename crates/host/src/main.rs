@@ -320,7 +320,7 @@ fn serve(mut serve: Serve) -> Result<(), Stop> {
         Stop::Usage("There is no home folder, so say where to keep data with --data.".into())
     })?;
     let data = DataFolder::open(place)?;
-    orchard_runner::guard::own::in_folder(&data.path().join("programs.lock"));
+    orchard_runner::guard::own::in_folder(&data.path().join("programs.lock"))?;
     orchard_packs::guard_programs(
         orchard_runner::guard::own::named,
         orchard_runner::guard::own::spawn,

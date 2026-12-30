@@ -709,7 +709,11 @@ fn asks_for_a_token(place: &Place, start_host: impl FnOnce() -> Orchard) -> (Orc
     let gateway = Gateway::open();
     install(place);
     let began = place.path("began");
-    let script = format!("echo > '{}'; sleep 90; echo $(true)", began.display());
+    // Only the guard and the shell name the folder of this test, so the third one says who it is.
+    let script = format!(
+        "sleep 90 & echo $! > '{0}.new'; mv '{0}.new' '{0}'; wait; echo $(true)",
+        began.display()
+    );
     keep(place, "claude", &gateway.address, &script);
     let host = start_host();
     let account = ready(&host);
@@ -723,20 +727,46 @@ fn asks_for_a_token(place: &Place, start_host: impl FnOnce() -> Orchard) -> (Orc
     let mut guards = all.iter().filter(|line| line.contains(" guard-own "));
     let guard = guards.find(|line| line.contains("sleep 90"));
     let guard = guard.unwrap_or_else(|| panic!("no guard: {all:?}"));
-    let guard = Guard(guard.split(' ').next().unwrap().into());
+    let guard = Guard {
+        id: guard.split(' ').next().unwrap().into(),
+        sleeps: fs::read_to_string(began).unwrap().trim().into(),
+    };
     (host, guard)
 }
 
-struct Guard(String);
+struct Guard {
+    id: String,
+    /// What its command has started.
+    sleeps: String,
+}
 
 impl Guard {
+    /// Whether anything of its command still runs.
+    fn has_left(&self, place: &Place) -> bool {
+        let ps = std::process::Command::new("/bin/ps")
+            .args(["-p", &self.sleeps, "-o", "stat=,command="])
+            .output();
+        let sleeps = String::from_utf8(ps.unwrap().stdout).unwrap();
+        let sleeps = sleeps.contains("sleep 90") && !sleeps.trim_start().starts_with('Z');
+        sleeps || place.processes(&[]).join("\n").contains("sleep 90")
+    }
+
+    /// Others can be slow at the same moment.
+    fn is_named(&self, said: &str) -> bool {
+        let (_, after) = said.split_once(" (process").unwrap_or_default();
+        let (named, _) = after.split_once(')').unwrap_or_default();
+        named
+            .split(|one: char| !one.is_ascii_digit())
+            .any(|id| id == self.id)
+    }
+
     fn signal(&self, signal: &str) {
         assert!(self.told(signal));
     }
 
     fn told(&self, signal: &str) -> bool {
         let mut kill = std::process::Command::new("/bin/kill");
-        let sent = kill.args([signal, &self.0]).stderr(Stdio::null()).status();
+        let sent = kill.args([signal, &self.id]).stderr(Stdio::null()).status();
         sent.unwrap().success()
     }
 }
@@ -752,19 +782,19 @@ impl Drop for Guard {
 #[test]
 fn a_host_that_closes_leaves_no_command_for_a_token_behind() {
     let place = Place::lasting();
-    let (host, guard) = asks_for_a_token(&place, || Orchard::start(&place));
+    let (mut host, guard) = asks_for_a_token(&place, || Orchard::start(&place));
     guard.signal("-STOP");
     let closes = std::time::Instant::now();
-    thread::scope(|scope| {
-        scope.spawn(|| {
-            thread::sleep(std::time::Duration::from_secs(2));
-            guard.signal("-CONT");
-        });
-        host.stop();
-        let left = place.processes(&[]);
-        assert!(left.is_empty(), "{left:?}");
-    });
-    assert!(closes.elapsed().as_secs() < 8);
+    host.signal("-INT");
+    thread::sleep(std::time::Duration::from_secs(2));
+    assert!(!host.has_ended(), "it is gone before its command");
+    guard.signal("-CONT");
+    host.ended();
+    let took = closes.elapsed();
+    let left = place.processes(&[]);
+    assert!(left.is_empty(), "{left:?}");
+    assert!(!guard.has_left(&place));
+    assert!(took.as_secs() < 8, "{took:?}");
 }
 
 /// Until then the old command could still act beside the new Host.
@@ -778,23 +808,23 @@ fn no_host_starts_while_a_guard_of_the_last_one_is_left_and_both_say_so() {
     guard.signal("-STOP");
     host.stop();
     let says = fs::read_to_string(says).unwrap();
-    let who = format!("(process {})", guard.0);
-    let left = format!("Something that Orchard started has not ended yet {who}.");
-    assert!(says.contains(&left), "{says}");
+    let left = says.find("Something that Orchard started has not ended yet (process");
+    assert!(left.is_some_and(|at| guard.is_named(&says[at..])), "{says}");
 
     let says = Orchard::refuses(&place, &[limits]);
-    let waits = format!("What an earlier Orchard started has not ended yet {who}.");
-    let refuses = format!("What an earlier Orchard started has still not ended {who}.");
-    let said = says.find(&waits).zip(says.find(&refuses));
-    assert!(said.is_some_and(|(first, then)| first < then), "{says}");
+    let waits = says.find("What an earlier Orchard started has not ended yet (process");
+    let refuses = says.find("What an earlier Orchard started has still not ended (process");
+    let (waits, refuses) = waits.zip(refuses).expect(&says);
+    assert!(waits < refuses, "{says}");
+    let named = [waits, refuses].map(|at| guard.is_named(&says[at..]));
+    assert_eq!(named, [true; 2], "{says}");
     assert!(says.contains("so only you can"), "{says}");
-    let command = |place: &Place| place.processes(&[]).join("\n").contains("sleep 90");
-    assert!(command(&place), "nothing was left, so this proves nothing");
+    assert!(guard.has_left(&place), "so this proves nothing");
 
     guard.signal("-CONT");
     let host = Orchard::start(&place);
     assert!(
-        !command(&place),
+        !guard.has_left(&place),
         "the old command goes on beside the new Host"
     );
     host.stop();

@@ -1059,8 +1059,17 @@ impl Orchard {
         self.stop_with("-INT")
     }
 
-    pub fn stop_with(mut self, signal: &str) -> ExitStatus {
+    pub fn stop_with(self, signal: &str) -> ExitStatus {
         self.signal(signal);
+        self.ended()
+    }
+
+    pub fn has_ended(&mut self) -> bool {
+        self.program.try_wait().unwrap().is_some()
+    }
+
+    /// Once somebody has asked it to stop.
+    pub fn ended(mut self) -> ExitStatus {
         self.program.wait().unwrap()
     }
 

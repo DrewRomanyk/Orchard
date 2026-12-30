@@ -1085,17 +1085,24 @@ fn recovery_waits_for_the_last_guard() {
     });
 }
 
-/// A thread of the Host can still want something when it closes. No code may look like an answer.
+/// The first argument of the guards that the Host with this folder starts.
+fn word_of(data: &std::path::Path) -> String {
+    let said = fs::read_to_string(data.join("programs.lock")).unwrap();
+    said.trim_end_matches('.').to_owned()
+}
+
+/// A thread of the Host can still want something when it closes, and a guard can be so slow that the next
+/// Host works by then. No code may look like an answer.
 #[test]
-fn a_guard_starts_nothing_for_a_host_that_closes() {
+fn a_guard_starts_nothing_for_a_host_that_closes_or_is_gone() {
     use orchard_host::data::DataFolder;
     use std::os::unix::process::ExitStatusExt;
     let place = Place::new();
     let data = place.data();
     let ran = place.path("ran");
-    let guarded = || {
+    let guarded = |word: &str| {
         let mut guard = std::process::Command::new(env!("CARGO_BIN_EXE_orchard"))
-            .args(["guard-own", &std::process::id().to_string()])
+            .args(["guard-own", word])
             .arg(data.join("programs.lock"))
             .args(["/bin/sh", "sh", "-c", "echo > \"$0\""])
             .arg(&ran)
@@ -1113,32 +1120,35 @@ fn a_guard_starts_nothing_for_a_host_that_closes() {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     };
+    let refused = |word: &str| {
+        let ended = guarded(word);
+        assert_eq!(ended.signal(), Some(9), "{ended}");
+        assert!(!ran.exists());
+    };
     let folder = DataFolder::open(&data).unwrap();
-    assert!(guarded().success());
+    let first = word_of(&data);
+    assert!(guarded(&first).success());
     fs::remove_file(&ran).unwrap();
     assert_eq!(folder.end_programs(), None);
     // The Host still has the folder, as while it removes the one of a demo.
-    let refused = guarded();
-    assert_eq!(refused.signal(), Some(9), "{refused}");
-    assert!(!ran.exists());
+    refused(&first);
     drop(folder);
-    // The next Host takes that back.
     let _next = DataFolder::open(&data).unwrap();
-    assert!(guarded().success());
+    // Its parent is still there, as the one of a guard can be while that is just ending.
+    refused(&first);
+    assert!(guarded(&word_of(&data)).success());
 }
 
-/// A person has to end it, so they have to hear which one it is, wherever the data is.
+/// A person has to end it, so they have to hear which one it is, and never one of another Orchard.
 #[test]
-fn a_guard_that_is_left_is_named_wherever_the_data_is() {
+fn only_a_guard_of_the_same_data_is_named() {
     use orchard_host::data::DataFolder;
     let place = Place::new();
-    for folder in ["plain", "with  spaces", "Müller"] {
-        let data = place.path(folder).join("data");
-        let folder = DataFolder::open(&data).unwrap();
-        let lock = folder.path().join("programs.lock");
+    let all = ["Müller", "Müller/programs.lock extra"].map(|folder| {
+        let folder = DataFolder::open(&place.path(folder)).unwrap();
         let mut guard = std::process::Command::new(env!("CARGO_BIN_EXE_orchard"))
-            .args(["guard-own", &std::process::id().to_string()])
-            .arg(&lock)
+            .args(["guard-own", &word_of(folder.path())])
+            .arg(folder.path().join("programs.lock"))
             .args(["/bin/sh", "sh", "-c", "echo; read -r line"])
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -1146,10 +1156,17 @@ fn a_guard_that_is_left_is_named_wherever_the_data_is() {
             .unwrap();
         let mut began = [0];
         std::io::Read::read_exact(guard.stdout.as_mut().unwrap(), &mut began).unwrap();
-        let named = orchard_runner::guard::own::with_lock(&lock).unwrap();
+        (folder, guard)
+    });
+    let named = |folder: &DataFolder| {
+        let lock = fs::File::open(folder.path().join("programs.lock")).unwrap();
+        orchard_runner::guard::own::left(&lock).unwrap()
+    };
+    let named = all.each_ref().map(|(folder, _)| named(folder));
+    for ((folder, mut guard), named) in all.into_iter().zip(named) {
         drop(guard.stdin.take());
         guard.wait().unwrap();
-        assert_eq!(named, [guard.id()], "{}", lock.display());
+        assert_eq!(named, [guard.id()], "{}", folder.path().display());
     }
 }
 

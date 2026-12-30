@@ -79,9 +79,10 @@ impl DataFolder {
         let programs = path.join("programs.lock");
         let old = private::open_lock(&programs)?;
         private::check(&programs, &old.metadata()?)?;
+        private::has_one_name(&programs, &old.metadata()?)?;
         let limit = fault::limit("old programs", OLD_PROGRAMS);
         let ended = have_ended(&old, limit, || {
-            let who = who(&programs);
+            let who = who(&old);
             eprintln!("What an earlier Orchard started has not ended yet ({who}). Waiting for it.");
         })?;
         if !ended {
@@ -90,11 +91,11 @@ impl DataFolder {
                  after that, because both could change the same files. Orchard never ends what it \
                  did not start itself, so only you can. Look at what that process runs. End that \
                  first and then the process, if need be with kill -9, and start again.",
-                who(&programs),
+                who(&old),
                 path.display()
             )));
         }
-        own::reopen(&old)?;
+        own::begin(&old)?;
         old.unlock()?;
         Ok(Self {
             path,
@@ -116,7 +117,7 @@ impl DataFolder {
                 let _ = self.programs.unlock();
                 None
             }
-            _ => Some(who(&self.path.join("programs.lock"))),
+            _ => Some(who(&self.programs)),
         }
     }
 
@@ -201,8 +202,8 @@ fn have_ended(programs: &File, limit: Duration, still_waits: impl FnOnce()) -> i
     }
 }
 
-fn who(programs: &Path) -> String {
-    let ids = own::with_lock(programs).unwrap_or_default();
+fn who(programs: &File) -> String {
+    let ids = own::left(programs).unwrap_or_default();
     let ids: Vec<_> = ids.iter().map(ToString::to_string).collect();
     match &*ids {
         [] => "nobody can tell which process it is".into(),
@@ -358,7 +359,8 @@ mod private {
 
     pub fn open_lock(path: &Path) -> io::Result<File> {
         let mut options = OpenOptions::new();
-        options.write(true).create(true).truncate(false).mode(0o600);
+        options.read(true).write(true).create(true);
+        options.truncate(false).mode(0o600);
         plainly(&mut options).open(path)
     }
 
@@ -384,6 +386,19 @@ mod private {
             )));
         }
         Ok(())
+    }
+
+    /// Orchard writes into it, so it must not be the file of somebody else too.
+    pub fn has_one_name(path: &Path, about: &Metadata) -> io::Result<()> {
+        if about.is_file() && about.nlink() == 1 {
+            return Ok(());
+        }
+        Err(super::refused(format!(
+            "{} is a file with another name too, or no file at all. Orchard writes into it, and that \
+             would change the other one. Move it away once nothing of Orchard runs any more, and start \
+             again.",
+            path.display()
+        )))
     }
 }
 
@@ -419,6 +434,10 @@ mod private {
     }
 
     pub fn check(_: &Path, _: &Metadata) -> io::Result<()> {
+        make_folder(Path::new(""))
+    }
+
+    pub fn has_one_name(_: &Path, _: &Metadata) -> io::Result<()> {
         make_folder(Path::new(""))
     }
 }
@@ -463,6 +482,22 @@ mod tests {
         assert!(hold_left_behind(folder.path()).is_none());
         drop(held);
         DataFolder::open(&data).unwrap();
+    }
+
+    /// A copy made of links has the same files as the folder that it was made from.
+    #[test]
+    fn a_lock_that_is_another_file_too_is_left_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        drop(DataFolder::open(&data).unwrap());
+        let (lock, other) = (data.join("programs.lock"), dir.path().join("other"));
+        fs::write(&other, "Words").unwrap();
+        mode(&other, 0o600);
+        fs::remove_file(&lock).unwrap();
+        fs::hard_link(&other, &lock).unwrap();
+        let why = DataFolder::open(&data).unwrap_err().to_string();
+        assert!(why.contains("another name too"), "{why}");
+        assert_eq!(fs::read_to_string(other).unwrap(), "Words");
     }
 
     #[test]
