@@ -2947,7 +2947,12 @@ async fn a_request_to_end_the_draft_that_came_to_nothing_is_no_yes() -> Result<(
 #[tokio::test]
 async fn opening_the_work_again_ends_the_yes_under_every_kind() -> Result<()> {
     // The repository can get another name, and one of them can be read again before the other.
-    for renamed in [None, Some(0), Some(1)] {
+    for (renamed, designs) in [
+        (None, false),
+        (Some(0), false),
+        (Some(1), false),
+        (Some(0), true),
+    ] {
         let (office, task, other) = with_a_rule().await?;
         let mine = office.adds(&task, KIND, "8", EIGHT).await?;
         let twin = office.adds(&other, OTHER_KIND, "eight", EIGHT).await?;
@@ -2961,7 +2966,12 @@ async fn opening_the_work_again_ends_the_yes_under_every_kind() -> Result<()> {
             office.reads_all(id, RENAMED, "theirs", WAS_ONE).await?;
         }
         assert_eq!(office.acts().await?.len(), 2, "{renamed:?}");
-        office.send_back(&first, "one").await?;
+        if designs {
+            let desk = &office.desk;
+            desk.approve_again(&task, (1, 1), &[first], None).await?;
+        } else {
+            office.send_back(&first, "one").await?;
+        }
         let why = format!("the work is open again, {renamed:?} has another address");
         office.nothing_acts(&why).await?;
     }
