@@ -2946,17 +2946,26 @@ async fn a_request_to_end_the_draft_that_came_to_nothing_is_no_yes() -> Result<(
 /// Two kinds know the same pull request, each for a task of its own.
 #[tokio::test]
 async fn opening_the_work_again_ends_the_yes_under_every_kind() -> Result<()> {
-    let (office, task, other) = with_a_rule().await?;
-    let mine = office.adds(&task, KIND, "8", EIGHT).await?;
-    let twin = office.adds(&other, OTHER_KIND, "eight", EIGHT).await?;
-    let first = office.hands_in(&task, "one").await?;
-    for id in [&mine, &twin] {
-        office.reads_all(id, EIGHT, "theirs", WAS_ONE).await?;
-        done(office.says_yes(id, "theirs").await?);
+    // The repository can get another name, and one of them can be read again before the other.
+    for renamed in [None, Some(0), Some(1)] {
+        let (office, task, other) = with_a_rule().await?;
+        let mine = office.adds(&task, KIND, "8", EIGHT).await?;
+        let twin = office.adds(&other, OTHER_KIND, "eight", EIGHT).await?;
+        let first = office.hands_in(&task, "one").await?;
+        for id in [&mine, &twin] {
+            office.reads_all(id, EIGHT, "theirs", WAS_ONE).await?;
+            done(office.says_yes(id, "theirs").await?);
+        }
+        if let Some(one) = renamed {
+            let id = [&mine, &twin][one];
+            office.reads_all(id, RENAMED, "theirs", WAS_ONE).await?;
+        }
+        assert_eq!(office.acts().await?.len(), 2, "{renamed:?}");
+        office.send_back(&first, "one").await?;
+        let why = format!("the work is open again, {renamed:?} has another address");
+        office.nothing_acts(&why).await?;
     }
-    assert_eq!(office.acts().await?.len(), 2);
-    office.send_back(&first, "one").await?;
-    office.nothing_acts("the work is open again").await
+    Ok(())
 }
 
 /// Another kind goes from one pull request to that of another change, and stays with the first one until it is

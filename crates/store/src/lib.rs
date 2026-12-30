@@ -902,7 +902,8 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     let made: Vec<(String, String)> = sqlx::query_as(
         "SELECT name, substr(sql,length('CREATE VIEW ')+1)||';' FROM sqlite_master WHERE type='view'
         AND name IN ('steps_off','step_yeses','phase_facts','task_results','left_out_now',
-            'actions_for_owner','same_changes')",
+            'actions_for_owner','same_changes',
+            'artifacts_of_tasks')",
     )
     .fetch_all(&mut *tx)
     .await?;
