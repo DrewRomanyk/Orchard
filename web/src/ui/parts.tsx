@@ -115,7 +115,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   );
 }
 
-function Sending({ text, late }: { text: string; late: string | undefined }) {
+export function Sending({ text, late }: { text: string; late: string | undefined }) {
   const [long, setLong] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setLong(true), 3000);
