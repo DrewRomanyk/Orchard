@@ -2107,7 +2107,16 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "FreshProject",
-            json!({"name": "Bells", "folder": "/code/bells"}),
+            json!({"name": "Bells", "folder": "/code/bells", "checkout": {"git": "/code/bells/.git", "base": "main", "checks": []}}),
+        ),
+        (
+            "CreateFolder",
+            json!({"requestId": "1", "name": "Bells", "folder": "/code/bells"}),
+        ),
+        (
+            "Checkout",
+            json!({"git": "/r/.git", "base": "main", "checks": [{"name": "test", "command": ["true"]}],
+            "howToTry": {"command": ["serve"], "opens": "/"}}),
         ),
         (
             "NewAim",

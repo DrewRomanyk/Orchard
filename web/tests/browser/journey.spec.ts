@@ -1,6 +1,6 @@
 // Guards tap, rights, leaves, data: the whole way of the owner, a worker's text stays text, and nothing is done twice
 import type { Page } from "@playwright/test";
-import { audit, beside, dock, doing, expect, made, more, needsYou, newTask, picker, standing, startLater, step, takes, test } from "./orchard.ts";
+import { useRepository, audit, beside, dock, doing, expect, made, more, needsYou, newTask, picker, standing, startLater, step, takes, test } from "./orchard.ts";
 
 const wide = () => test.info().project.name === "desktop";
 
@@ -525,6 +525,7 @@ test("the offline message stays in sight on every page of a task", async ({ page
 
 test("a lost answer is not taken for success, and trying again does nothing twice", async ({ page, orchard }) => {
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill("/Users/drew/guide");
   await page.getByLabel("Name", { exact: true }).fill("Guide");
   orchard.mock.loseAnswers = true;

@@ -34,7 +34,6 @@ use super::{
     nothing_here, optional, places, plans,
     projects::{
         check_how_to_try, check_new, checked_identity, is_without_git, real_folder, repository_of,
-        same_repository,
     },
     reviews, runner,
     runs::{Why, now},
@@ -745,7 +744,7 @@ impl Orchard {
     }
 
     /// Two projects on one branch would take each other's work for their own.
-    async fn not_connected_yet(&self, git: &str, base: &str) -> Reply<()> {
+    pub(super) async fn not_connected_yet(&self, git: &str, base: &str) -> Reply<()> {
         let gone = self.store.archived_projects(SPACE).await?;
         if let Some(gone) = gone.iter().find(|p| p.git == git && p.base == base) {
             let why = format!(
@@ -1500,41 +1499,27 @@ impl OwnerDesk for Orchard {
         self.begin_with_lead(owner, new).await
     }
 
+    async fn create_folder(&self, owner: &str, new: CreateFolder) -> Reply<Project> {
+        let id = self.empty_project(owner, new).await?;
+        self.full_project(&id).await
+    }
+
     async fn add_project(&self, owner: &str, new: NewProject) -> Reply<Project> {
         let tap = tap(owner, &new.request_id);
-        check_new(&new.name, &new.checks)?;
-        if let Some(how) = new.how_to_try.clone().map(show::stored_how_to_try) {
-            check_how_to_try(&how)?;
-        }
-        let repo = match real_folder(&new.repo) {
-            // The project is there, wherever its folder went since.
-            Err(_) if self.store.was_made(tap).await? => {
-                Path::new(&new.repo).components().collect()
-            }
-            found => found?,
+        let checkout = Checkout {
+            git: new.git,
+            base: new.base,
+            checks: new.checks,
+            how_to_try: new.how_to_try,
         };
-        self.not_in_a_demo(&repo)?;
-        let (path, base) = (repo.to_string_lossy().into_owned(), new.base.trim());
-        if !self.store.was_made(tap).await? {
-            let found = same_repository(&repo, &new.git).await?;
-            self.not_connected_yet(&new.git, base).await?;
-            // This can take long, so no other tap waits for it.
-            self.try_repository(repo, found.git, base.into()).await?;
-        }
+        let ready = self
+            .prepare_checkout(tap, &new.name, &new.repo, checkout)
+            .await?;
         let _turn = self.owner_turn.lock().await;
         if !self.store.was_made(tap).await? {
-            self.not_connected_yet(&new.git, base).await?;
+            self.confirm_checkout(&new.repo, &ready).await?;
         }
-        let checks = show::stored_checks(new.checks);
-        let how_to_try = new.how_to_try.map(show::stored_how_to_try);
-        let project = store::NewProject {
-            name: new.name.trim(),
-            repo: &path,
-            git: &new.git,
-            base,
-            checks: &checks,
-            how_to_try: how_to_try.as_ref(),
-        };
+        let project = ready.project(&new.name);
         let id = match did(self.store.create_project(tap, project).await?)? {
             Did::Now(id) | Did::Before(id) => id,
         };

@@ -13,7 +13,7 @@ import { Inert, LeadFace } from "../text/Text.tsx";
 import { arriveToWrite } from "../ui/focus.ts";
 import { Missing, Title, Wait, WaitPage } from "../ui/parts.tsx";
 import { go, href, NEW, openPanel, promptAt, usePlace } from "../ui/route.ts";
-import { focusOn, useDraft, useHost, useRead } from "../ui/use.ts";
+import { focusOn, useDemo, useDraft, useHost, useRead } from "../ui/use.ts";
 import { ProjectChoice } from "./Choices.tsx";
 import { aboutPlace, leadPanel, type Thing } from "./about.ts";
 import { AboutDraft, DraftGone, GivenDraft, useLeft } from "./Drafts.tsx";
@@ -45,6 +45,18 @@ export const PromptPage = ({ name = "New task", children }: { name?: string; chi
     {children}
   </div>
 );
+
+export function NewProjectPage() {
+  const written = useWritten(`${NEW_TASK} for a new project`);
+  return (
+    <div className="@container mx-auto grid w-full max-w-(--col-reading) grid-cols-[minmax(0,1fr)] content-start gap-4 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
+      <Title name="New project" className="font-sans text-xl font-bold tracking-tight">New project</Title>
+      {useDemo() ? <p>This is a demo, and it works only in its own projects.</p> : <ToTheLead standalone where={NEW} written={written} label="Context for the Lead (optional)" without="Write what you want first."
+        next={(project) => go(href(["projects", project], { panel: leadPanel(project) }))} />}
+      <a className="flex items-center justify-self-start text-primary touch:min-h-touch" href={promptAt(NEW)}>Say what you want</a>
+    </div>
+  );
+}
 
 /** An address from when the owner could write a task in a form. */
 export function ToPrompt({ projectId }: { projectId: string }) {

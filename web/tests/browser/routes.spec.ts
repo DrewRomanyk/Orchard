@@ -106,7 +106,7 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/inbox", "Home", "Home"],
     ["#projects", "Projects", "Settings"],
     ["#/projects/", "Projects", "Settings"],
-    ["#/projects/new", "Which repository?", undefined],
+    ["#/projects/new", "New project", undefined],
     ["#/projects/prj-orchard/new", "New task", undefined],
     ["#/accounts", "Agents and plans", "Settings"],
     ["#/packs", "Workflows", "Settings"],

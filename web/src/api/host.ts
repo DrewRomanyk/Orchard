@@ -941,7 +941,12 @@ export class Host {
     const whose = { owner, demo: session.demo === true };
     if (this.#whose?.owner !== owner || this.#whose.demo !== whose.demo) this.#forgetDrafts();
     this.#whose = whose;
-    for (const [name, value] of [...this.#words.read(whose), ...this.#answers.read(whose)]) {
+    const kept = new Map([...this.#words.read(whose), ...this.#answers.read(whose)]);
+    // A tab still signed in can miss the sign-out that cleared its drafts. Reloading now would lose its copy.
+    if (this.#status.phase.kind === "signed_in") {
+      for (const name of this.#lasting) if (!same(kept.get(name), this.#drafts.get(name))) this.#lasting.delete(name);
+    }
+    for (const [name, value] of kept) {
       if (this.#drafts.has(name)) continue;
       this.#drafts.set(name, value);
       this.#lasting.add(name);

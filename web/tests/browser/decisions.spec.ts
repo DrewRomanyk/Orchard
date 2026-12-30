@@ -2,7 +2,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
 import { STOPPED } from "../../mock/server.ts";
-import { audit, beside, chosen, dock, doing, expect, holdRequest, more, NOTHING_SENT, picker, presses, reads, rested, sidebar, slowly, standing, startLater, takes, tapRow, tapsBeside, test, UNCLEAR, withoutAccounts } from "./orchard.ts";
+import { useRepository, audit, beside, chosen, dock, doing, expect, holdRequest, more, NOTHING_SENT, picker, presses, reads, rested, sidebar, slowly, standing, startLater, takes, tapRow, tapsBeside, test, UNCLEAR, withoutAccounts } from "./orchard.ts";
 
 // What the owner read is what gets sent. In every case here something changes between reading a
 // decision and finishing the tap.
@@ -1277,6 +1277,7 @@ test("an answer about another commit is not shown", async ({ page, orchard }) =>
 
 test("a creation nobody confirmed is asked again with the same ID, even after leaving", async ({ page, orchard }) => {
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill("/Users/drew/guide");
   await page.getByLabel("Name", { exact: true }).fill("Guide");
   orchard.mock.loseAnswers = true;
@@ -1292,6 +1293,7 @@ test("a creation nobody confirmed is asked again with the same ID, even after le
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Guide");
   expect(orchard.mock.world.projects.filter((p) => p.name === "Guide")).toHaveLength(1);
   await page.goto(`${orchard.url}#/projects/new`);
+  await useRepository(page);
   await expect(page.getByLabel("Repository folder")).toHaveValue("");
 });
 
@@ -1299,6 +1301,7 @@ test("a folder that belongs to another repository needs a second yes, for exactl
   const folder = "/Users/drew/downloads/a-very-long-name-for-a-folder-from-somebody-else";
   orchard.mock.elsewhere.set(folder, "/Users/drew/work/private/.git");
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill("/nowhere");
   await expect(page.getByRole("alert")).toContainText("There is no folder /nowhere.");
   const add = page.getByRole("button", { name: "Add project" });
@@ -1331,6 +1334,7 @@ test("a folder that belongs to another repository needs a second yes, for exactl
 
 test("a creation nobody confirmed can be let go of on purpose", async ({ page, orchard }) => {
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill("/Users/drew/guide");
   await page.getByLabel("Name", { exact: true }).fill("Guide");
   orchard.mock.loseAnswers = true;
@@ -1427,6 +1431,7 @@ test("a link to a revision opens it and keeps the unsaved edit", async ({ page, 
 
 test("signing out reaches every tab, and the next session starts empty", async ({ page, orchard }) => {
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill("Private draft");
   const other = await page.context().newPage();
   await other.goto(`${orchard.url}#/settings`);
@@ -1438,6 +1443,7 @@ test("signing out reaches every tab, and the next session starts empty", async (
   await expect(other.locator("#main")).toBeVisible();
   await expect(page.locator("#main")).toBeVisible();
   await page.goto(`${orchard.url}#/projects/new`);
+  await useRepository(page);
   await expect(page.getByLabel("Repository folder")).toHaveValue("");
   await page.getByLabel("Repository folder").fill("/a");
   await page.getByLabel("Name", { exact: true }).fill("Next");
@@ -1528,6 +1534,7 @@ for (const how of ["the news comes before the key", "the news comes while the ta
 
 test("a new session behind this tab's back drops the old token, keeps the same owner's words and says that the page is old", async ({ page, orchard }) => {
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill("Half a name");
   const key = () => page.evaluate(() => localStorage.getItem("orchard.page-key"));
   const old = await key();
@@ -1619,6 +1626,7 @@ test("a refusal does not follow the owner to another page's field", async ({ pag
   orchard.mock.slow = 400;
   await page.getByRole("button", { name: "Answer and continue" }).click();
   await page.goto(`${orchard.url}#/projects/new`);
+  await useRepository(page);
   await page.getByLabel("Repository folder").focus();
   await expect(page.getByRole("alert")).toContainText("Your answer was not recorded.");
   await expect(page.getByRole("alert")).toContainText("About the page you left:");

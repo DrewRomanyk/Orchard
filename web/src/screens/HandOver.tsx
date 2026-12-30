@@ -133,7 +133,7 @@ function Hand({ thread, talk, projects, initiatives }: { thread: Thread; talk: T
         <>
           {project?.lead && !locked && <Meanwhile key={project.id} project={project} accounts={accounts} />}
           <ToTheLead id={WISH} where={where} label="What do you want from the Lead?" without="Write what you want first." written={wish.to(project?.id ?? "")} take={pick}
-            about={thread.begins} next={(to) => { keep(undefined); go(href(["projects", to], { panel: leadPanel(to) })); }} initiative={initiative && { ...initiative, off: over }}
+            next={(to) => { keep(undefined); go(href(["projects", to], { panel: leadPanel(to) })); }} initiative={initiative && { ...initiative, off: over }}
             {...(talk.length > 0 && { thread: { id: thread.id, newest: talk.at(-1)!.n, says: HANDED } })} />
         </>
       )}

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import type { Host, Loaded, Read } from "../api/host.ts";
+import { same, type Host, type Loaded, type Read } from "../api/host.ts";
 import type { Command, Refusal } from "../api/types.ts";
 import { arrive, closed, placing, title, writesElsewhere } from "./focus.ts";
 import { parse, stepping } from "./route.ts";
@@ -272,7 +272,7 @@ export function useCreation<T, B extends Command>(path: string, draft: string, a
     if (!tap) keep(one);
     host.recall(at, one.body, one.requestId);
     // A repeat still answers the first tap. It must leave anything written since that tap.
-    const sent = written === one.written ? [draft, key] : key;
+    const sent = same(written, one.written) ? [draft, key] : key;
     void change.send<T, B>(path, one.body, {
       ...then, at, sent, again: tap !== undefined,
       refused: (why) => { forget(); then.refused?.(why); },

@@ -1,4 +1,4 @@
-// A short name for a project or an initiative out of the owner's words. It is a guess that they can change, so no model is asked.
+// A short name for an initiative out of the owner's words. It is a guess that they can change, so no model is asked.
 
 /** How somebody begins to ask for something. It says nothing about the thing. */
 const ASKING = /^(?:(?:hi|hey|hello|ok|okay|please|pls|so|well|now|just|then|also|i|we|you|me|us|my|our|it|let's|lets|let|i'd|i'll|i'm|we'd|can|could|would|should|will|shall|want|wants|wanted|need|needs|like|love|am|are|is|be|going|gonna|wanna|think|thinking|about|to|have|get|give|make|making|build|building|create|creating|write|writing|develop|set|up|start|starting|begin|add|do|try|help|with|a|an|the|some|new|project|repo|repository|for|of|that|which|called|named)(?![\p{L}\p{N}'’/-])[\s,:]*)+/iu;
@@ -18,7 +18,6 @@ const CALLED = /(?:^|\s)(?:[Cc]alled|[Nn]amed)\s+["“'‘]?([\p{L}\p{N}][\p{L}\
 const MOST_WORDS = 5;
 const MOST = 40;
 
-export const UNNAMED = "New project";
 /** Words that are all "yes, do it" name nothing. The owner sees it and can change it. */
 export const UNNAMED_INITIATIVE = "New initiative";
 
