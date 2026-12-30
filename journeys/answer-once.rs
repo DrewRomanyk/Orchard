@@ -5,9 +5,13 @@
 
 use std::{
     future::{Future, poll_fn},
-    pin::pin,
-    sync::atomic::{AtomicU64, Ordering},
+    pin::{Pin, pin},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+    },
     task::Poll,
+    time::Duration,
 };
 
 use orchard_core::{
@@ -28,6 +32,9 @@ use orchard_store::{
     Store, TalkShown, Tap, Tapped, TaskView, Undoes, Verdict, Wording, Worker, Wrote, Yes,
 };
 use sqlx::Result;
+use tracing_core::{
+    Callsite, Dispatch, Event, Level, Metadata, Subscriber, dispatcher, span, subscriber::Interest,
+};
 
 const DESIGN: &str = "# Goal\nQuiet hours\n\n# Acceptance\nNo alerts at night\n";
 
@@ -624,6 +631,98 @@ async fn cut_short<T>(pauses: usize, work: impl Future<Output = T>) -> Option<T>
         }
     })
     .await
+}
+
+/// Holds back what a step tells the database, so that a test can stop at the same command each time.
+///
+/// SQLx runs each command on a thread of its own. If that one is quick, the answer is there before
+/// the step waits for it, the step does not pause, and [`cut_short`] cannot cut it there. SQLx enters
+/// the tracing span of whoever sent a command before it runs it, and there it waits for this gate.
+#[derive(Default)]
+struct Gate {
+    open: Mutex<bool>,
+    opened: Condvar,
+    sent: AtomicUsize,
+}
+
+struct Step;
+
+static STEP: Metadata<'static> = tracing_core::metadata! {
+    name: "step",
+    target: "answer-once",
+    level: Level::INFO,
+    fields: &[],
+    callsite: &Step,
+    kind: tracing_core::Kind::SPAN,
+};
+
+impl Callsite for Step {
+    fn set_interest(&self, _: Interest) {}
+
+    fn metadata(&self) -> &Metadata<'_> {
+        &STEP
+    }
+}
+
+impl Subscriber for Gate {
+    fn enabled(&self, what: &Metadata<'_>) -> bool {
+        what.is_span()
+    }
+
+    fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+        span::Id::from_u64(1)
+    }
+
+    /// SQLx asks once for each command that it sends.
+    fn current_span(&self) -> span::Current {
+        self.sent.fetch_add(1, Ordering::SeqCst);
+        span::Current::new(span::Id::from_u64(1), &STEP)
+    }
+
+    fn enter(&self, _: &span::Id) {
+        let open = self.open.lock().unwrap();
+        drop(self.opened.wait_while(open, |open| !*open).unwrap());
+    }
+
+    fn exit(&self, _: &span::Id) {}
+    fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+    fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+    fn event(&self, _: &Event<'_>) {}
+}
+
+impl Gate {
+    fn new() -> (Arc<Self>, Dispatch) {
+        let gate = Arc::new(Self::default());
+        let dispatch = Dispatch::new(gate.clone());
+        (gate, dispatch)
+    }
+
+    fn set(&self, open: bool) {
+        *self.open.lock().unwrap() = open;
+        self.opened.notify_all();
+    }
+
+    /// Let the work go on until it has sent this many commands. The last one waits for the gate.
+    /// `Some` if the work came to its end before.
+    async fn until<T>(
+        &self,
+        dispatch: &Dispatch,
+        commands: usize,
+        mut work: Pin<&mut impl Future<Output = T>>,
+    ) -> Option<T> {
+        self.sent.store(0, Ordering::SeqCst);
+        poll_fn(|cx| {
+            // What the work sends now cannot be answered before it waits for that.
+            self.set(false);
+            let polled = dispatcher::with_default(dispatch, || work.as_mut().poll(cx));
+            if polled.is_pending() && self.sent.load(Ordering::SeqCst) >= commands {
+                return Poll::Ready(None);
+            }
+            self.set(true);
+            polled.map(Some)
+        })
+        .await
+    }
 }
 
 /// The questions that were just asked.
@@ -4629,45 +4728,99 @@ async fn a_note_and_an_acceptance_at_once_never_leave_the_note_unread() -> Resul
     Ok(())
 }
 
+/// Where a start is cut short, around its commit.
+#[derive(Debug, Clone, Copy)]
+enum Cut {
+    /// Everything but the commit was sent.
+    Before,
+    /// The commit was sent, and it runs only after nobody waits for it any more.
+    OnItsWay,
+    /// The commit is done, and nobody got the answer.
+    Unanswered,
+}
+
 #[tokio::test]
 async fn a_restart_finds_a_worker_whose_start_was_cut_short() -> Result<()> {
-    const MOST: u32 = 40;
+    const ROUNDS: usize = 8;
     let team = Team::open().await?;
-    let mut committed = 0;
-    // How often a start pauses after its commit is up to the computer, so go on until one was cut there.
-    for round in 0..MOST {
-        if round >= 8 && committed > 0 {
-            break;
+    let new_phase = async || {
+        let task = team.new_task(&team.project).await?;
+        Ok::<_, sqlx::Error>(team.phases_of(&task).await?.remove(0))
+    };
+    let start = async |phase: &str| {
+        let order = on("codex", 1);
+        team.one.start(tap(), phase, "base", &[], &[], order).await
+    };
+    let repair = async |phase: &str| {
+        let loose = team.two.repair("home").await?.workers;
+        Ok::<_, sqlx::Error>(loose.iter().any(|loose| loose.worker.phase == phase))
+    };
+    // The write that was cut short can still be on its way, so ask each of them first.
+    let first = async |round: usize, phase: &str| match round % 2 {
+        0 => repair(phase).await,
+        _ => Ok(team.two.holder("home", phase).await?.is_some()),
+    };
+    let (gate, dispatch) = Gate::new();
+    let mut met = [0; 3];
+    for round in 0..ROUNDS {
+        // The commit is the last command of a start.
+        let phase = new_phase().await?;
+        let whole = gate.until(&dispatch, usize::MAX, pin!(start(&phase))).await;
+        done(whole.unwrap()?);
+        let commands = gate.sent.load(Ordering::SeqCst);
+        for cut in [Cut::Before, Cut::OnItsWay, Cut::Unanswered] {
+            let phase = new_phase().await?;
+            let sent = match cut {
+                Cut::Before => commands - 1,
+                Cut::OnItsWay | Cut::Unanswered => commands,
+            };
+            {
+                let mut start = pin!(start(&phase));
+                let ended = gate.until(&dispatch, sent, start.as_mut()).await;
+                assert!(ended.is_none(), "{cut:?}: {ended:?}");
+                if let Cut::Unanswered = cut {
+                    gate.set(true);
+                    let committed = async {
+                        let sql = "SELECT count(*) FROM workers WHERE phase=?";
+                        while sqlx::query_scalar::<_, i64>(sql)
+                            .bind(&phase)
+                            .fetch_one(&team.raw)
+                            .await?
+                            == 0
+                        {
+                            tokio::time::sleep(Duration::from_millis(1)).await;
+                        }
+                        Ok::<_, sqlx::Error>(())
+                    };
+                    let committed = tokio::time::timeout(Duration::from_secs(60), committed);
+                    committed.await.expect("a start that sent its commit")?;
+                }
+            }
+            // Whoever asks has to wait for a commit that is on its way, so it goes on only after that.
+            let go_on = async {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                gate.set(true);
+                Ok(())
+            };
+            let (early, ()) = tokio::try_join!(first(round, &phase), go_on)?;
+            let found = repair(&phase).await?;
+            assert_eq!(early, found, "{cut:?}");
+            assert_eq!(found, !matches!(cut, Cut::Before), "{cut:?}");
+            met[cut as usize] += 1;
         }
+        // And wherever else it pauses, which is up to the computer.
         for pauses in 0..60 {
-            let task = team.new_task(&team.project).await?;
-            let phase = team.phases_of(&task).await?.remove(0);
-            let start = team
-                .one
-                .start(tap(), &phase, "base", &[], &[], on("codex", 1));
-            let finished = cut_short(pauses, start).await.is_some();
-            // The write that was cut short can still be on its way, so ask each of them first.
-            let repair = async || {
-                let loose = team.two.repair("home").await?.workers;
-                Ok::<_, sqlx::Error>(loose.iter().any(|loose| loose.worker.phase == phase))
-            };
-            let early = if round % 2 == 0 {
-                repair().await?
-            } else {
-                team.two.holder("home", &phase).await?.is_some()
-            };
-            let found = repair().await?;
+            let phase = new_phase().await?;
+            let finished = cut_short(pauses, start(&phase)).await.is_some();
+            let early = first(round, &phase).await?;
+            let found = repair(&phase).await?;
             assert_eq!(early, found, "cut after {pauses} pauses");
-            committed += u32::from(found && !finished);
             if finished {
                 break;
             }
         }
     }
-    assert!(
-        committed > 0,
-        "no start was cut short after its commit in {MOST} rounds"
-    );
+    assert_eq!(met, [ROUNDS; 3], "each cut in each round");
     Ok(())
 }
 
