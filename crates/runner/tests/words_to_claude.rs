@@ -1,17 +1,30 @@
 // Guards rights, room: words reach a Claude Code at work, nobody says they did without its word, and every run ends
-//! Words on their way into Claude Code. It is played here in the form that its documentation describes, so
-//! nobody signs in, nothing is paid, and nothing here says how the real one behaves.
+//! Words on their way into Claude Code. Most tests play it in the form that its documentation describes.
+//! The others run the real one with a server of the test in place of the model, or say that it is not
+//! there. So nobody signs in and nothing is paid.
 
 mod common;
+#[path = "common/model.rs"]
+mod model;
 
-use std::{env, fs, path::Path, sync::mpsc::Receiver, time::Duration};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        mpsc::{Receiver, channel},
+    },
+    time::Duration,
+};
 
 use common::{own_program::own, written_program::write_program};
+use model::in_place_of_a_model;
 use orchard_runner::{
     Adapter, Assignment, Became, ByUse, Claude, Conversation, Ended, Ending, Event, Failure,
     GuardCommand, McpCommand, Name, OwnerWords, Run, RunFolder, Steered, Talks, TokenCommand,
-    Waiting,
+    Toolbox, Waiting, remove_short_way,
 };
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 const ONE: &str = "0199a1b2-0000-4000-8000-000000000001";
@@ -58,10 +71,31 @@ says("My task: " + words(task))
 /// Without it no Claude Code starts on Linux, where Orchard has to know its program.
 const ITSELF: &str = "\n# cmd-shim-target=/usr/bin/true\n";
 
-struct Stage {
+struct Place {
+    root: PathBuf,
     _dir: TempDir,
+}
+
+impl Place {
+    fn new() -> Self {
+        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        Self {
+            root: dir.path().canonicalize().unwrap(),
+            _dir: dir,
+        }
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let _ = remove_short_way(&self.root.join("scratch"));
+    }
+}
+
+struct Stage {
     run: Run,
     events: Receiver<Event>,
+    place: Place,
 }
 
 fn assignment(root: &Path) -> Assignment {
@@ -106,26 +140,32 @@ fn plays(root: &Path, then: &str, hears: bool) -> Claude {
 
 /// Up to the moment in which it works.
 fn starts(then: &str) -> Stage {
-    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-    let root = dir.path().canonicalize().unwrap();
-    let talks = plays(&root, then, true).talks(&assignment(&root)).unwrap();
-    let (launch, reader) = match talks {
+    let place = Place::new();
+    let assignment = assignment(&place.root);
+    let stage = goes(&plays(&place.root, then, true), &assignment, place);
+    stage.until("My task: Look at the bell");
+    stage
+}
+
+fn goes(claude: &Claude, assignment: &Assignment, place: Place) -> Stage {
+    let (mut launch, reader) = match claude.talks(assignment).unwrap() {
         Talks::Yes(launch, reader) => (launch, reader),
         Talks::No(why) => panic!("{why}"),
     };
+    // Where the owner's settings and sign-ins would be.
+    let home = place.root.join("home");
+    fs::create_dir_all(&home).unwrap();
+    launch.env.retain(|(name, _)| name != "HOME");
+    launch
+        .env
+        .push(("HOME".into(), home.to_str().unwrap().into()));
     let guard = GuardCommand {
         program: own(env!("CARGO_BIN_EXE_orchard-guard")),
         args: Vec::new(),
     };
-    let waiting = Waiting::start(&guard, &root.join("guard")).unwrap();
+    let waiting = Waiting::start(&guard, &place.root.join("guard")).unwrap();
     let (run, events) = waiting.go(&launch, reader).unwrap();
-    let stage = Stage {
-        _dir: dir,
-        run,
-        events,
-    };
-    stage.until("My task: Look at the bell");
-    stage
+    Stage { run, events, place }
 }
 
 impl Stage {
@@ -309,9 +349,9 @@ fn a_stop_ends_it_also_while_words_are_on_their_way() {
 /// Every wall of a run stands in its arguments, its settings and its environment.
 #[test]
 fn it_hears_with_the_same_walls_and_only_once_somebody_tried_it() {
-    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-    let root = dir.path().canonicalize().unwrap();
-    let mut assignment = assignment(&root);
+    let place = Place::new();
+    let root = &place.root;
+    let mut assignment = assignment(root);
     let settings = || fs::read(root.join("private/run-1/claude-settings.json")).unwrap();
     let gateway = ByUse {
         address: "https://gateway.example".into(),
@@ -336,7 +376,7 @@ fn it_hears_with_the_same_walls_and_only_once_somebody_tried_it() {
         });
         let claude = Claude {
             by_use,
-            ..plays(&root, "", true)
+            ..plays(root, "", true)
         };
         let usual = claude.prepare(&assignment).unwrap();
         let walls = settings();
@@ -357,6 +397,149 @@ fn it_hears_with_the_same_walls_and_only_once_somebody_tried_it() {
     let real = Claude::installed("");
     let why = real.why_deaf().unwrap();
     assert!(why.contains("not tried"), "{why}");
-    let deaf = plays(&root, "", real.hears);
+    let deaf = plays(root, "", real.hears);
     assert!(matches!(deaf.talks(&assignment).unwrap(), Talks::No(said) if said == why));
+}
+
+const HAIKU: &str = "claude-haiku-5-5";
+const WORDS: &str = "Look at the flag first";
+const KEPT: &str = "0199a1b2-0000-4000-8000-00000000000a";
+
+fn on_path(name: &str) -> Option<PathBuf> {
+    let path = env::var("PATH").unwrap();
+    let mut found = env::split_paths(&path).map(|dir| dir.join(name));
+    found.find_map(|one| one.canonicalize().ok())
+}
+
+/// The real one, which finds no home of the owner. `next` is what the model says to a request.
+fn real(
+    place: Place,
+    conversation: Option<Conversation>,
+    next: impl Fn(&Value) -> Value + Send + Sync + 'static,
+) -> Option<(Stage, Receiver<Value>)> {
+    let Some(program) = on_path("claude") else {
+        println!("Not tried: Claude Code is not installed.");
+        return None;
+    };
+    if cfg!(target_os = "linux") && program.ends_with("mise") {
+        println!("Not tried: Only a shim of Claude Code is in PATH, which Orchard refuses.");
+        return None;
+    }
+    let (address, asked) = in_place_of_a_model(next);
+    assert!(address.starts_with("http://127.0.0.1:"));
+    let mut assignment = assignment(&place.root);
+    let tools = Toolbox::new(&assignment.path, &env::home_dir().unwrap());
+    let token = assignment.run.write_token("made-up").unwrap();
+    let server = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/orchard-mcp.mjs");
+    let args = [&server, &token, &place.root.join("asked")];
+    assignment.mcp.program = on_path("node").unwrap();
+    assignment.mcp.args = args.map(|one| one.to_str().unwrap().into()).into();
+    assignment.token = Some(TokenCommand {
+        program: "/bin/echo".into(),
+        args: vec!["made-up".into()],
+    });
+    assignment.readable = tools.readable;
+    assignment.files = tools.files;
+    assignment.path = tools.path;
+    assignment.env = tools.env;
+    assignment.model = Some(HAIKU.into());
+    assignment.conversation = conversation;
+    let claude = Claude {
+        program,
+        by_use: Some(ByUse {
+            address,
+            headers: Vec::new(),
+            model: HAIKU.into(),
+            id: "test".into(),
+        }),
+        hears: true,
+    };
+    Some((goes(&claude, &assignment, place), asked))
+}
+
+fn text(said: &str) -> Value {
+    json!({ "type": "text", "text": said })
+}
+
+/// It has one command run, and then says that it is done.
+fn works(body: &Value) -> Value {
+    match body["messages"].to_string().contains("tool_result") {
+        true => text("Done"),
+        false => json!({ "type": "tool_use", "id": "toolu_1", "name": "Bash",
+            "input": { "command": "sleep 3", "description": "Wait" } }),
+    }
+}
+
+#[test]
+fn words_reach_the_real_one_during_a_command_and_in_the_same_turn() {
+    let Some((stage, asked)) = real(Place::new(), None, works) else {
+        return;
+    };
+    stage.until("sleep 3");
+    assert!(stage.steer(ONE, WORDS));
+    let (got, lines, ended) = stage.all();
+    let asked: Vec<Value> = asked.try_iter().collect();
+    assert_eq!(got, [ONE], "{lines:?}");
+    assert_eq!(ended.ending, Ending::Finished, "{lines:?}");
+    assert!(ended.stopped.confirmed);
+    assert_eq!(asked.len(), 2, "One turn: a command, and the last words");
+    assert!(!asked[0].to_string().contains(WORDS));
+    assert!(asked[1].to_string().contains(WORDS));
+}
+
+/// The model has begun its last answer by then, and does not know them.
+#[test]
+fn words_right_before_its_result_get_a_turn_of_their_own_from_the_real_one() {
+    let ((asks, begun), (go, waits)) = (channel(), channel::<()>());
+    let (asks, waits) = (Mutex::new(asks), Mutex::new(waits));
+    let next = move |body: &Value| {
+        if body.to_string().contains(WORDS) {
+            return text("I look at it");
+        }
+        let _ = asks.lock().unwrap().send(());
+        let _ = waits.lock().unwrap().recv_timeout(Duration::from_secs(30));
+        text("Done")
+    };
+    let Some((stage, asked)) = real(Place::new(), None, next) else {
+        return;
+    };
+    begun.recv_timeout(Duration::from_secs(60)).unwrap();
+    assert!(stage.steer(ONE, WORDS));
+    std::thread::sleep(Duration::from_millis(500));
+    go.send(()).unwrap();
+    let (got, lines, ended) = stage.all();
+    assert_eq!(got, [ONE], "{lines:?}");
+    assert_eq!(ended.ending, Ending::Finished, "{lines:?}");
+    assert!(lines.contains(&"I look at it".to_owned()), "{lines:?}");
+    assert_eq!(asked.try_iter().count(), 2);
+}
+
+#[test]
+fn words_reach_the_real_one_also_in_a_conversation_that_goes_on() {
+    let place = Place::new();
+    let kept = |goes_on| Conversation {
+        id: Some(KEPT.into()),
+        goes_on,
+        home: place.root.join("private/known"),
+    };
+    let (begins, goes_on) = (kept(false), kept(true));
+    let Some((stage, _)) = real(place, Some(begins), |_| text("I remember the bells")) else {
+        return;
+    };
+    let (_, lines, ended) = stage.all();
+    assert_eq!(ended.ending, Ending::Finished, "{lines:?}");
+    let (stage, asked) = real(stage.place, Some(goes_on), works).unwrap();
+    stage.until("sleep 3");
+    assert!(stage.steer(ONE, WORDS));
+    let (got, lines, ended) = stage.all();
+    let asked: Vec<Value> = asked.try_iter().collect();
+    assert_eq!(got, [ONE], "{lines:?}");
+    assert_eq!(ended.ending, Ending::Finished, "{lines:?}");
+    assert!(
+        !lines.iter().any(|line| line.contains("bells")),
+        "{lines:?}"
+    );
+    assert!(asked[0].to_string().contains("I remember the bells"));
+    assert_eq!(asked.len(), 2);
+    assert!(asked[1].to_string().contains(WORDS));
 }
