@@ -1603,7 +1603,7 @@ async fn where_a_start_needs_a_person_it_rests_and_is_named() -> Result<()> {
         };
         done(desk.choose(Some(new)).await?);
         let task = desk.ready("One").await?;
-        let worker = desk.starts_as(&task, "drew").await?;
+        let worker = desk.starts_as(&task, BOTH.own.unwrap()).await?;
         desk.hits(&worker, desk.soon().await?).await?;
         let found = desk.store.to_go_on("home").await?;
         let kept = (desk.store).always_needs_person(tap(), NeedsAt::Space, Action::Start);
@@ -1677,7 +1677,7 @@ async fn a_task_that_leaves_what_held_it_does_not_go_on_after_its_limit() -> Res
     let at = NeedsAt::Initiative(&strict);
     done((desk.store.always_needs_person(tap(), at, Action::Start)).await?);
     let task = desk.ready("One").await?;
-    let worker = desk.starts_as(&task, "drew").await?;
+    let worker = desk.starts_as(&task, BOTH.own.unwrap()).await?;
     desk.hits(&worker, desk.soon().await?).await?;
     let to = async |was, to| desk.store.move_task(tap(), &task, was, to).await;
     done(to(None, Some(&*strict)).await?);
@@ -1694,7 +1694,7 @@ async fn a_run_that_did_not_begin_yet_asks_again() -> Result<()> {
     let desk = desk().await?;
     done(desk.choose(Some(lighter())).await?);
     let task = desk.ready("One").await?;
-    let tapped = desk.starts_as(&task, "drew").await?;
+    let tapped = desk.starts_as(&task, BOTH.own.unwrap()).await?;
     let keeps = async || {
         (desk.store)
             .always_needs_person(tap(), NeedsAt::Space, Action::Start)

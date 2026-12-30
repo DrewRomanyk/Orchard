@@ -97,7 +97,8 @@ impl Desk {
     /// The Host starts it although nothing said that it may, as one does that asked a moment ago.
     async fn starts(&self, task: &str, position: usize) -> Result<Option<Refusal>> {
         let phase = self.phases(task).await?.remove(position).0;
-        let start = (self.store).start_approved("home", &phase, "base", order(), Some("drew"));
+        let start =
+            (self.store).start_approved("home", &phase, "base", order(), Some(named("").owner));
         Ok(start.await?.err())
     }
 
@@ -641,7 +642,8 @@ async fn an_answer_goes_on_unless_the_setting_is_newer() -> Result<()> {
             ..Receiver::default()
         };
         // As the Host notes it once the tool runs.
-        sqlx::query("UPDATE runs SET signed_in='drew'")
+        sqlx::query("UPDATE runs SET signed_in=?")
+            .bind(named("").owner)
             .execute(&desk.raw)
             .await?;
         done(store.answer_and_go_on(tap(), &[choice], last, on).await?);
@@ -715,7 +717,7 @@ async fn older_data_goes_on_and_going_back_starts_nothing() -> Result<()> {
     let older = Store::open(&copy).await?;
     assert_eq!(older.to_start("home").await?, []);
     let phase = desk.phases(&task).await?.remove(0).0;
-    let start = older.start_approved("home", &phase, "base", order(), Some("drew"));
+    let start = older.start_approved("home", &phase, "base", order(), Some(named("").owner));
     let ask = Refusal::Handoff(Blocked::AskOwner);
     assert_eq!(start.await?.unwrap_err(), ask);
     Ok(())
