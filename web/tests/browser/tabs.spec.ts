@@ -403,3 +403,14 @@ test("threads of their own are told apart where two are open", async ({ page, or
   await opens(page, orchard, "projects/prj-orchard", "thread.h1");
   await expect(tabs(page)).toHaveText([/^Thread Why do people/, /^Thread Should a finished/]);
 });
+
+test("a shared deployment asks only on the tab of the affected task", async ({ page, orchard }) => {
+  const place = orchard.mock.artifacts.deploys();
+  place.links.push({ ...place.links[0]!, id: "link-index", taskId: "t-index" });
+  place.news[0]!.event = "change.left";
+  orchard.mock.artifacts.settled.add("link-place 2");
+  await orchard.open("tasks/t-index?panel=artifact.t-index.art-place");
+  await expect(seen(page)).toHaveAccessibleName(/production of orchard, needs you/);
+  await opens(page, orchard, PAYS, "artifact.t-pays.art-place");
+  await expect(seen(page)).toHaveAccessibleName(/production of orchard$/);
+});

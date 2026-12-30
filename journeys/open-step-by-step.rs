@@ -2160,7 +2160,15 @@ async fn what_orchard_looks_at_itself_is_no_news_for_the_owner() -> Result<()> {
     let many = async |menu: &Menu| {
         let all = menu.desk.store.news_for_owner("home").await?;
         assert!(all.iter().all(|one| one.artifact == menu.place));
-        Ok::<_, sqlx::Error>(all.iter().map(|one| one.many).sum::<i64>())
+        let count = all.iter().map(|one| one.many).sum::<i64>();
+        let page = menu
+            .desk
+            .store
+            .news_on_page("home", &menu.task, false)
+            .await?;
+        let held = page.iter().flat_map(|one| &one.held);
+        assert_eq!(held.count(), usize::try_from(count).unwrap());
+        Ok::<_, sqlx::Error>(count)
     };
     menu.runs = Contains::No;
     menu.look_at_place().await?;
@@ -2168,6 +2176,16 @@ async fn what_orchard_looks_at_itself_is_no_news_for_the_owner() -> Result<()> {
     menu.runs = Contains::Yes;
     menu.look_at_place().await?;
     assert_eq!(many(&menu).await?, before, "the change is there");
+    // The same arrival can instead be the event that wakes a wait.
+    let wake = "UPDATE link_news SET wakes=? WHERE seq IN
+        (SELECT seq FROM artifact_news WHERE event='change.arrived')";
+    for wakes in [true, false] {
+        sqlx::query(wake)
+            .bind(wakes)
+            .execute(&menu.desk.raw)
+            .await?;
+        assert_eq!(many(&menu).await?, before + i64::from(wakes));
+    }
     menu.runs = Contains::No;
     menu.look_at_place().await?;
     assert_eq!(many(&menu).await?, before + 1, "it was taken back");

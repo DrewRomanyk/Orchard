@@ -12,9 +12,7 @@ use std::{
 };
 
 use orchard_core::{
-    artifact::{
-        Contained, Contains, FAILED, GAP, GONE, LEFT, Measured, Of, Type, Value, Values, shown,
-    },
+    artifact::{Contained, Contains, GAP, GONE, Measured, Of, Type, Value, Values, shown},
     moment::moment_of,
     request::State,
 };
@@ -848,7 +846,8 @@ impl Orchard {
             sent.not_linked = !self.all_kinds().await?.that_know(address).is_empty();
         }
         let id = &task.summary.id;
-        let linked = self.store.news_of_task(SPACE, id).await?;
+        let over = matches!(task.summary.stage, TaskStage::Done | TaskStage::Dropped);
+        let linked = self.store.news_on_page(SPACE, id, over).await?;
         let waits = self.store.news_waits(SPACE, Some(id)).await?;
         if linked.is_empty() && waits.is_empty() {
             return Ok(task);
@@ -865,28 +864,11 @@ impl Orchard {
                 let all = all.iter();
                 all.map(|one| news(known, artifact, one)).collect()
             };
-            // Without a phase that could get it, all of it is for the owner.
-            let nobody = (task.phase_details.iter())
-                .all(|phase| matches!(phase.status, PhaseStatus::Done | PhaseStatus::LeftOut));
-            let (mut held, mut waiting) = (all_of(&one.held), all_of(&one.waiting));
-            if matches!(task.summary.stage, TaskStage::Done | TaskStage::Dropped) {
-                // Only what failed or went back still needs a person. The rest stands with the artifact, and waits
-                // for a phase that is opened again.
-                waiting.append(&mut held);
-                held.extend(waiting.extract_if(.., |news| {
-                    news.action_id.is_none() && [FAILED, LEFT].contains(&&*news.event)
-                }));
-                waiting.sort_by_key(|news| news.id);
-            } else if nobody {
-                // What Orchard did itself asks nobody to look at it.
-                held.extend(waiting.extract_if(.., |news| news.action_id.is_none()));
-                held.sort_by_key(|news| news.id);
-            }
             task.artifacts.push(TaskArtifact {
                 link_id: one.link.id.clone(),
                 artifact: summary(&all, artifact),
-                held,
-                waiting,
+                held: all_of(&one.held),
+                waiting: all_of(&one.waiting),
                 asks_again: one.asks_again,
             });
         }

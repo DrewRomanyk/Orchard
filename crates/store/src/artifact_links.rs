@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
     Budget, Disposition, Pace, RoutePolicy, RunFor, Trigger,
-    artifact::{ARRIVED, How, IN_A_ROW, LEFT, ends_at, has_ended},
+    artifact::{ARRIVED, FAILED, How, IN_A_ROW, LEFT, ends_at, has_ended},
     handoff::{Asker, Blocked},
     phase::Status,
 };
@@ -182,9 +182,8 @@ pub struct ForOwner {
     pub many: i64,
     /// When the first of it came.
     pub since: i64,
-    /// How many of it say that something failed that was asked for, and when the first of them came.
-    /// That needs a person also when the task is over.
-    pub failed: Option<(i64, i64)>,
+    /// Failed requests and rollbacks still need a person after the task ends.
+    pub after_task: Option<(i64, i64)>,
 }
 
 /// News that an agent got with its other messages.
@@ -207,6 +206,25 @@ pub struct ToContinue {
     pub account: String,
     pub asks: Asks,
 }
+
+// A rollout watches its own inputs. Routine readings stay quiet after it ends, too.
+// A wake, a failed request or a rollback still matters. Unanswered and exhausted
+// requests already have their own decision.
+const OWNER_NEWS: &str =
+    "SELECT p.link, p.task, p.artifact, s.seq, s.at, s.event IN (?2,?3) AS after_task
+    FROM link_news n JOIN link_phases p USING(space,link)
+    JOIN artifact_news s ON s.space=n.space AND s.seq=n.seq
+    WHERE n.space=?1 AND s.action IS NULL
+    -- These stand there themselves.
+    AND s.event<>'request.no_answer' AND json_extract(s.request,'$.why') IS NOT 'last_try'
+    AND (n.state='held' OR n.state='waiting' AND (p.phase IS NULL
+        OR EXISTS (SELECT 1 FROM drops d WHERE d.space=p.space AND d.task=p.task
+            AND d.taken_up IS NULL)))
+    AND (n.wakes=1 OR s.event IN (?2,?3) OR NOT EXISTS (SELECT 1 FROM rollouts r
+        WHERE r.space=p.space AND r.task=p.task
+        AND (r.ended_at IS NULL OR s.at<=r.ended_at)
+        AND (r.artifact=p.artifact OR r.place=p.artifact
+            OR p.artifact IN (SELECT value FROM json_each(r.numbers)))))";
 
 impl Store {
     /// The owner links it. If an agent did that before, this confirms it.
@@ -387,9 +405,39 @@ impl Store {
 
     /// All that is linked to a task, with its news.
     pub async fn news_of_task(&self, space: &str, task: &str) -> Result<Vec<TaskNews>> {
+        self.task_news(space, task, None).await
+    }
+
+    /// On the task page, held means the owner has a decision. The delivery state stays intact.
+    pub async fn news_on_page(&self, space: &str, task: &str, over: bool) -> Result<Vec<TaskNews>> {
+        self.task_news(space, task, Some(over)).await
+    }
+
+    async fn task_news(
+        &self,
+        space: &str,
+        task: &str,
+        over: Option<bool>,
+    ) -> Result<Vec<TaskNews>> {
         let mut tx = self.0.begin().await?;
         let links = read_links(&mut tx, space, "l.task=?2", Some(task)).await?;
         let mut all = Vec::new();
+        let mut asks = BTreeSet::new();
+        if let Some(over) = over
+            && !links.is_empty()
+        {
+            let ids = sqlx::query_scalar::<_, i64>(&format!(
+                "SELECT seq FROM ({OWNER_NEWS}) WHERE task=?4 AND (NOT ?5 OR after_task)"
+            ))
+            .bind(space)
+            .bind(FAILED)
+            .bind(LEFT)
+            .bind(task)
+            .bind(over)
+            .fetch_all(&mut *tx)
+            .await?;
+            asks.extend(ids);
+        }
         for (link, batches) in links {
             let mut one = TaskNews {
                 held: vec![],
@@ -408,12 +456,15 @@ impl Store {
             .fetch_all(&mut *tx)
             .await?;
             for row in &rows {
+                let item = news(row)?;
                 let list = match row.try_get("state")? {
-                    "held" => &mut one.held,
-                    "waiting" => &mut one.waiting,
-                    _ => &mut one.given,
+                    "given" => &mut one.given,
+                    state if over.map_or(state == "held", |_| asks.contains(&item.id)) => {
+                        &mut one.held
+                    }
+                    _ => &mut one.waiting,
                 };
-                list.push(news(row)?);
+                list.push(item);
             }
             all.push(one);
         }
@@ -555,33 +606,18 @@ impl Store {
         waits(&mut *self.0.begin().await?, space, task, false).await
     }
 
-    /// Where the owner has something to look at: words of others that nobody sent, and all news of a
-    /// task that is dropped or has no phase left to get it. What a flag rests on while Orchard moves it
-    /// changes for days, such as with each deployment. Orchard looks at that itself, so only what ends a
-    /// wait asks for the owner, also once the flag is through.
+    /// Counts and oldest times for the same events as the task page.
     pub async fn news_for_owner(&self, space: &str) -> Result<Vec<ForOwner>> {
-        let rows = sqlx::query(
-            "SELECT p.task, p.artifact, a.title, count(*) AS many, min(s.at) AS since,
-                count(*) FILTER (WHERE s.event=?2) AS failed,
-                min(s.at) FILTER (WHERE s.event=?2) AS failed_since
-            FROM link_news n JOIN link_phases p USING(space,link)
-            JOIN artifacts a ON a.space=n.space AND a.id=p.artifact
-            JOIN artifact_news s ON s.space=n.space AND s.seq=n.seq
-            WHERE n.space=?1 AND s.action IS NULL
-            -- These stand there themselves.
-            AND s.event<>'request.no_answer' AND json_extract(s.request,'$.why') IS NOT 'last_try'
-            AND (n.state='held' OR n.state='waiting' AND (p.phase IS NULL
-                OR EXISTS (SELECT 1 FROM drops d WHERE d.space=p.space AND d.task=p.task
-                    AND d.taken_up IS NULL)))
-            AND (n.wakes=1 OR s.event=?2 OR NOT EXISTS (SELECT 1 FROM rollouts r
-                WHERE r.space=p.space AND r.task=p.task
-                AND (r.ended_at IS NULL OR s.at<=r.ended_at)
-                AND (r.artifact=p.artifact OR r.place=p.artifact
-                    OR p.artifact IN (SELECT value FROM json_each(r.numbers)))))
-            GROUP BY p.link ORDER BY since DESC",
-        )
+        let rows = sqlx::query(&format!(
+            "SELECT e.task, e.artifact, a.title, count(*) AS many, min(e.at) AS since,
+                count(*) FILTER (WHERE e.after_task) AS remaining,
+                min(e.at) FILTER (WHERE e.after_task) AS remaining_since
+            FROM ({OWNER_NEWS}) e JOIN artifacts a ON a.space=?1 AND a.id=e.artifact
+            GROUP BY e.link ORDER BY since DESC"
+        ))
         .bind(space)
-        .bind(orchard_core::artifact::FAILED)
+        .bind(FAILED)
+        .bind(LEFT)
         .fetch_all(&self.0)
         .await?;
         let read = |row: &SqliteRow| {
@@ -591,8 +627,8 @@ impl Store {
                 title: row.try_get("title")?,
                 many: row.try_get("many")?,
                 since: row.try_get("since")?,
-                failed: (row.try_get::<Option<i64>, _>("failed_since")?)
-                    .map(|since| Ok::<_, sqlx::Error>((row.try_get("failed")?, since)))
+                after_task: (row.try_get::<Option<i64>, _>("remaining_since")?)
+                    .map(|since| Ok::<_, sqlx::Error>((row.try_get("remaining")?, since)))
                     .transpose()?,
             })
         };

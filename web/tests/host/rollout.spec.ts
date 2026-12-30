@@ -65,6 +65,6 @@ test("an expected deployment during a rollout needs no acknowledgement", async (
   await row.getByRole("link", { name: /production of web/ }).click();
   await expect(page.getByRole("region", { name: "Does it contain this change?" })).toContainText("Yes");
   await expect(page.getByRole("button", { name: "Dismiss", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("tab", { selected: true, name: /production of web/ })).not.toHaveAccessibleName(/needs you/);
+  await expect(page.getByRole("tab", { selected: true })).toHaveAccessibleName(/production of web$/);
   await expect(flag).toContainText("10% have it");
 });
