@@ -718,6 +718,8 @@ test("a message to the Lead that waits goes out without more words, and the page
   Object.assign(lead, { status: "stopped", run: { generation: 4, accountId: "acc-claude", ownLogins: true, startedAt: at, endedAt: at, ending: "stopped", detail: "You stopped it.", publication: 0, revision: 0 } });
   mock.world.logs.set("lead prj-pack", [{ n: 1, run: 4, at, kind: "ran", text: "gh pr list" }]);
   mock.leftForLead("prj-pack", "Is the review skill still too long?");
+  // Nothing was said before it, so it stands in the conversation. By the clock it could be later than the log.
+  mock.world.leadTalk.get("prj-pack")![0]!.at = at;
   await orchard.open("projects/prj-pack?panel=lead.prj-pack");
   const talk = page.getByRole("log");
   await expect(talk).toContainText(/It was stopped at .*\. You stopped it\./);
