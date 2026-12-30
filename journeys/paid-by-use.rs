@@ -732,6 +732,7 @@ fn asks_for_a_token(place: &Place, start_host: impl FnOnce() -> Orchard) -> (Orc
     let guard = Guard {
         id: guard.split(' ').next().unwrap().into(),
         sleeps: fs::read_to_string(began).unwrap().trim().into(),
+        is_held: false,
     };
     (host, guard)
 }
@@ -740,6 +741,7 @@ struct Guard {
     id: String,
     /// What its command has started.
     sleeps: String,
+    is_held: bool,
 }
 
 impl Guard {
@@ -762,8 +764,9 @@ impl Guard {
             .any(|id| id == self.id)
     }
 
-    fn signal(&self, signal: &str) {
+    fn signal(&mut self, signal: &str) {
         assert!(self.told(signal));
+        self.is_held = signal == "-STOP";
     }
 
     fn told(&self, signal: &str) -> bool {
@@ -776,7 +779,9 @@ impl Guard {
 /// A test that fails would leave it held for ever, and its command with it.
 impl Drop for Guard {
     fn drop(&mut self) {
-        self.told("-CONT");
+        if self.is_held {
+            self.told("-CONT");
+        }
     }
 }
 
@@ -785,7 +790,7 @@ impl Drop for Guard {
 #[test]
 fn a_host_that_closes_leaves_no_command_for_a_token_behind() {
     let place = Place::lasting();
-    let (mut host, guard) = asks_for_a_token(&place, || Orchard::start(&place));
+    let (mut host, mut guard) = asks_for_a_token(&place, || Orchard::start(&place));
     guard.signal("-STOP");
     let closes = std::time::Instant::now();
     host.signal("-INT");
@@ -807,7 +812,7 @@ fn no_host_starts_while_a_guard_of_the_last_one_is_left_and_both_say_so() {
     let place = Place::lasting();
     let (program, says) = place.program_that_writes_down_what_it_says();
     let limits = ("ORCHARD_LIMITS", "last programs=1000|old programs=4000");
-    let (host, guard) =
+    let (host, mut guard) =
         asks_for_a_token(&place, || Orchard::start_with(&program, &place, &[limits]));
     guard.signal("-STOP");
     host.stop();

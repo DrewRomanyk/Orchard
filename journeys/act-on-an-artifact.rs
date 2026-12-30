@@ -1140,7 +1140,7 @@ fn a_guard_starts_nothing_for_a_host_that_closes_or_is_gone() {
     let folder = DataFolder::open(&data).unwrap();
     let first = word_of(&data);
     done(&first);
-    assert_eq!(folder.end_programs(), None);
+    assert_eq!(folder.end_programs().unwrap(), None);
     // The Host still has the folder, as while it removes the one of a demo.
     refused(&first);
     drop(folder);
@@ -1149,8 +1149,12 @@ fn a_guard_starts_nothing_for_a_host_that_closes_or_is_gone() {
     refused(&first);
     let now = word_of(&data);
     done(&now);
-    // It waits for the lock while the word is still its own, and has it only under the next one.
+    // The word stands, and only its parent is another one.
     let lock = data.join("programs.lock");
+    fs::write(&lock, "1-1.").unwrap();
+    refused("1-1");
+    fs::write(&lock, format!("{now}.")).unwrap();
+    // It waits for the lock while the word is still its own, and has it only under the next one.
     let lock = fs::File::options().read(true).write(true).open(lock);
     let lock = lock.unwrap();
     lock.lock().unwrap();
@@ -1172,10 +1176,7 @@ fn a_start_says_what_helps_if_nobody_can_name_what_is_left() {
     left.lock_shared().unwrap();
     let says = Orchard::refuses(&place, &[("ORCHARD_LIMITS", "old programs=100")]);
     assert!(says.contains("nobody can tell which process"), "{says}");
-    assert!(
-        says.contains("so only you can. Restart your computer"),
-        "{says}"
-    );
+    assert!(says.contains("restart your computer"), "{says}");
 }
 
 /// A person has to end it, so they have to hear which one it is, and never one of another Orchard.
@@ -1198,11 +1199,26 @@ fn only_a_guard_of_the_same_data_is_named() {
         std::io::Read::read_exact(guard.stdout.as_mut().unwrap(), &mut began).unwrap();
         (folder, guard)
     });
+    // As when somebody looks for the guard with its whole line from the list of all processes.
+    let [(folder, guard), _] = &all;
+    let ps = std::process::Command::new("/bin/ps")
+        .args(["-ww", "-o", "command=", "-p", &guard.id().to_string()])
+        .output()
+        .unwrap();
+    let line = String::from_utf8(ps.stdout).unwrap();
+    assert!(line.contains(&word_of(folder.path())), "{line}");
+    let mut looks = std::process::Command::new("/bin/sh")
+        .args(["-c", "read -r line", line.trim()])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
     let named = |folder: &DataFolder| {
         let lock = fs::File::open(folder.path().join("programs.lock")).unwrap();
         orchard_runner::guard::own::left(&lock).unwrap()
     };
     let named = all.each_ref().map(|(folder, _)| named(folder));
+    drop(looks.stdin.take());
+    looks.wait().unwrap();
     for ((folder, mut guard), named) in all.into_iter().zip(named) {
         drop(guard.stdin.take());
         guard.wait().unwrap();

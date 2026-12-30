@@ -7,6 +7,7 @@
 //! end.
 
 use std::{
+    cell::Cell,
     env,
     ffi::OsStr,
     fs::{self, File},
@@ -45,11 +46,10 @@ pub fn install() -> io::Result<()> {
         .map_err(|_| io::Error::other("already serving"))
 }
 
-/// Demo setup runs before the data folder exists. From here on, recovery waits for us. After [`begin`] in
-/// this process.
-pub fn in_folder(lock: &Path) -> io::Result<()> {
-    let word = word_of(&said_in(&File::open(lock)?)?).to_owned();
-    LOCK.set((lock.into(), word))
+/// Demo setup runs before the data folder exists. From here on, recovery waits for us. With the word that
+/// [`begin`] gave.
+pub fn in_folder(lock: &Path, word: &str) -> io::Result<()> {
+    LOCK.set((lock.into(), word.into()))
         .map_err(|_| io::Error::other("only one data folder"))
 }
 
@@ -59,19 +59,20 @@ const OPEN: char = '.';
 /// Lets the guards of this process act, and none of an earlier one: also not a guard that was so slow that
 /// it has the lock only now. Linux lets go of the locks of a process that ends before that process stops
 /// being the parent, so a look at the parent alone would come too early. Only for who has the lock alone.
-pub fn begin(lock: &File) -> io::Result<()> {
+/// Returns the word.
+pub fn begin(lock: &File) -> io::Result<String> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let now = now.unwrap_or_default().as_nanos();
     lock.set_len(0)?;
-    let word = format!("{}-{now}{OPEN}", std::process::id());
-    lock.write_all_at(word.as_bytes(), 0)
+    let word = format!("{}-{now}", std::process::id());
+    lock.write_all_at(format!("{word}{OPEN}").as_bytes(), 0)?;
+    Ok(word)
 }
 
 /// Every guard of this Host ends its command from now on, and a new one starts nothing. Who they are can
-/// still be read. It takes no room on the disk.
-pub fn close(lock: &File) -> io::Result<()> {
-    let said = said_in(lock)?;
-    lock.set_len(word_of(&said).len() as u64)
+/// still be read. It takes no room on the disk. If it fails, they only end once this process is gone.
+pub fn close(lock: &File, word: &str) -> io::Result<()> {
+    lock.set_len(word.len() as u64)
 }
 
 fn said_in(lock: &File) -> io::Result<String> {
@@ -85,10 +86,6 @@ fn said_in(lock: &File) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&said[..read]).into_owned())
 }
 
-fn word_of(said: &str) -> &str {
-    said.trim_end_matches(OPEN)
-}
-
 /// Whether the Host with this word still wants what its guards do.
 fn is_open(lock: &File, word: &str) -> bool {
     said_in(lock).is_ok_and(|said| said.strip_suffix(OPEN) == Some(word))
@@ -99,7 +96,7 @@ fn is_open(lock: &File, word: &str) -> bool {
 /// no word. Nobody can tell which process it is then.
 pub fn left(lock: &File) -> io::Result<Vec<u32>> {
     let said = said_in(lock)?;
-    let word = word_of(&said);
+    let word = said.trim_end_matches(OPEN);
     if word.is_empty() {
         return Ok(vec![]);
     }
@@ -118,20 +115,37 @@ pub fn left(lock: &File) -> io::Result<Vec<u32>> {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        // Without a guard, because none starts anything while the Host closes.
-        let output = crate::group::listed(
-            Command::new("/bin/ps")
-                .args(["-x", "-ww", "-o", "pid=,command="])
-                .env_clear()
-                .env("LC_ALL", "C"),
-            Duration::from_secs(2),
-        )?;
-        let text = String::from_utf8_lossy(&output.stdout);
-        let one = format!(" guard-own {word} ");
-        let lines = text.lines().filter(|line| line.contains(&one));
-        let ids = lines.filter_map(|line| line.split_whitespace().next()?.parse().ok());
-        Ok(ids.collect())
+        // Its own name can have spaces, and another program can have all of these words in one of its own,
+        // such as one that looks for them. So the name has to come right before them.
+        let known = |text: &str| text.contains(&format!(" guard-own {word} "));
+        let commands = asked(&["-x", "-ww", "-o", "pid=,command="])?;
+        let may: Vec<_> = commands.into_iter().filter(|(_, all)| known(all)).collect();
+        if may.is_empty() {
+            return Ok(vec![]);
+        }
+        let ids: Vec<_> = may.iter().map(|(id, _)| id.to_string()).collect();
+        let names = asked(&["-ww", "-o", "pid=,comm=", "-p", &ids.join(",")])?;
+        let is_one = |(id, all): &(u32, String)| {
+            let name = names.iter().find(|(named, _)| named == id);
+            let after = name.and_then(|(_, name)| all.strip_prefix(name.as_str()));
+            after.is_some_and(|words| words.starts_with(&format!(" guard-own {word} ")))
+        };
+        Ok(may.into_iter().filter(is_one).map(|(id, _)| id).collect())
     }
+}
+
+/// Without a guard, because none starts anything while the Host closes.
+#[cfg(not(target_os = "linux"))]
+fn asked(ps: &[&str]) -> io::Result<Vec<(u32, String)>> {
+    let mut command = Command::new("/bin/ps");
+    command.args(ps).env_clear().env("LC_ALL", "C");
+    let output = crate::group::listed(&mut command, Duration::from_secs(2))?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let lines = text.lines().filter_map(|line| {
+        let (id, what) = line.trim_start().split_once(' ')?;
+        Some((id.parse().ok()?, what.to_owned()))
+    });
+    Ok(lines.collect())
 }
 
 pub fn command(program: impl AsRef<OsStr>) -> Command {
@@ -348,12 +362,16 @@ fn run() -> io::Result<u8> {
     #[cfg(target_os = "linux")]
     rustix::process::set_child_subreaper(Some(rustix::process::getpid()))?;
     let closes = || lock.as_ref().is_some_and(|lock| !is_open(lock, &word));
-    let given_up = || parent_id() != parent || force.load(Ordering::Relaxed) || closes();
+    // Once and for all, because one look at the word can fail and the next one work.
+    let is_over = Cell::new(false);
+    let given_up = || {
+        let now = || parent_id() != parent || force.load(Ordering::Relaxed) || closes();
+        is_over.set(is_over.get() || now());
+        is_over.get()
+    };
     if given_up() || stop.load(Ordering::Relaxed) {
-        if closes() {
-            // No code, because that could count as an answer of the command that never ran.
-            signal_hook::low_level::emulate_default_handler(Signal::KILL.as_raw())?;
-        }
+        // No code, because that could count as an answer of the command that never ran.
+        signal_hook::low_level::emulate_default_handler(Signal::KILL.as_raw())?;
         return Ok(1);
     }
     // Without a name for this start of the computer the mark simply holds for longer.

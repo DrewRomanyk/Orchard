@@ -40,6 +40,8 @@ pub struct DataFolder {
     _lock: File,
     /// Each guard of the Host's own short commands shares it until all of its command has ended.
     programs: File,
+    /// What this Host wrote into it.
+    word: String,
 }
 
 impl DataFolder {
@@ -83,12 +85,19 @@ impl DataFolder {
         let limit = fault::limit("old programs", OLD_PROGRAMS);
         let ended = have_ended(&old, limit, || {
             let who = who(&old);
-            eprintln!("What an earlier Orchard started has not ended yet ({who}). Waiting for it.");
+            eprintln!(
+                "What an earlier Orchard started has not ended yet ({who}). Waiting for it for up to \
+                 {} seconds.",
+                limit.as_secs()
+            );
         })?;
         if !ended {
             let who = who(&old);
             let end = match &*who {
-                UNKNOWN => "Restart your computer, which ends it, and",
+                UNKNOWN => {
+                    "Wait a few minutes and start again. If that does not help, restart your \
+                     computer, which ends it, and"
+                }
                 _ => {
                     "Look at what that process runs. End that first and then the process, if need be \
                      with kill -9, and"
@@ -101,30 +110,34 @@ impl DataFolder {
                 path.display()
             )));
         }
-        own::begin(&old)?;
+        let word = own::begin(&old)?;
         old.unlock()?;
         Ok(Self {
             path,
             _lock: lock,
             programs: old,
+            word,
         })
     }
 
     /// Ends every short command of this Host that still runs, with all that it started, and lets none
-    /// begin any more. What has not ended in time, in words. Nothing else of the Host may run now.
-    pub fn end_programs(&self) -> Option<String> {
-        // Without the word they still end as soon as this process has.
-        let _ = own::close(&self.programs);
+    /// begin any more. What has not ended in time, in words. Nothing else of the Host may run now. After
+    /// an error nobody told them, and they end as soon as this process has.
+    pub fn end_programs(&self) -> io::Result<Option<String>> {
+        own::close(&self.programs, &self.word)?;
         let limit = fault::limit("last programs", LAST_PROGRAMS);
-        match have_ended(&self.programs, limit, || {}) {
-            // What still comes, such as the end of a demo, may try to start one. That is refused and
-            // must not wait for us.
-            Ok(true) => {
-                let _ = self.programs.unlock();
-                None
-            }
-            _ => Some(who(&self.programs)),
+        if !have_ended(&self.programs, limit, || {})? {
+            return Ok(Some(who(&self.programs)));
         }
+        // What still comes, such as the end of a demo, may try to start one. That is refused and must not
+        // wait for us.
+        self.programs.unlock()?;
+        Ok(None)
+    }
+
+    /// Before anything that Orchard starts by itself. Only once in a process.
+    pub fn guards_programs(&self) -> io::Result<()> {
+        own::in_folder(&self.path.join("programs.lock"), &self.word)
     }
 
     /// The folder itself, for what a command changes there while a Host may run.
@@ -506,6 +519,15 @@ mod tests {
         let why = DataFolder::open(&data).unwrap_err().to_string();
         assert!(why.contains("another name too"), "{why}");
         assert_eq!(fs::read_to_string(other).unwrap(), "Words");
+    }
+
+    /// Otherwise it looks like an end after which nothing is left.
+    #[test]
+    fn a_folder_says_if_it_could_not_tell_its_programs_to_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut data = DataFolder::open(&dir.path().join("data")).unwrap();
+        data.programs = File::open(data.path().join("programs.lock")).unwrap();
+        assert!(data.end_programs().is_err());
     }
 
     #[test]
