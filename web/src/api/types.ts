@@ -44,6 +44,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/projects/:id/archive          Archiving    What archiving it would be about now
  * POST   /api/projects/:id/archive ArchiveProject → ArchivedProject[]  Deletes nothing. It takes no tap until it is back
  * POST   /api/projects/:id/bring-back BringProjectBack → Project  It comes back paused
+ * GET    /api/storage                      Storage     What takes room on the disk. Measures again if that is older than five minutes, and answers before
+ * POST   /api/storage/clear ClearStorage → Storage  Clears what can be made again, and answers before it is gone
  * GET    /api/archived-projects             ArchivedProject[]  The newest first
  * POST   /api/projects/:id/delete DeleteProject → ArchivedProject[]  For good, and only an archived one of which nothing runs. The repository stays
  * POST   /api/tasks/:id/go-on    InPause → Task  This one goes on while its project stays paused
@@ -72,6 +74,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/initiatives/:id ChangeInitiative → Initiative
  * POST   /api/initiatives/:id/complete Complete → Initiative  Drops the open tasks and stops their workers
  * POST   /api/initiatives/:id/reopen OpenInitiative → Initiative
+ * POST   /api/initiatives/:id/let-rules-act LetRulesAct → Initiative  Rules act again for its tasks that came back
  * POST   /api/initiatives/:id/priority SetPriority → Initiative
  * POST   /api/tasks/:id/priority SetPriority → Task
  * POST   /api/tasks/:id/initiative MoveTask → Task
@@ -79,6 +82,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/tasks/:id/points SayPoint → Task  The owner says by hand that it is merged, for example
  * POST   /api/tasks/:id/drop  DropTask → Task  Stops its workers and keeps its work
  * POST   /api/tasks/:id/take-up TakeUpTask → Task
+ * POST   /api/tasks/:id/let-rules-act LetRulesAct → Task  The same for this one
  * POST   /api/tasks/:id/leave-out LeaveOut → Task  Goes on without its last phases, if those only read
  * POST   /api/tasks/:id/bring-back BringBack → Task
  * POST   /api/tasks/:id/pull-request SendPullRequest → Task  Sends it to GitHub, after the answer

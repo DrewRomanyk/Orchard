@@ -29,7 +29,7 @@ use orchard_store::{
     Reason as Because, SetAside, Standing, Worker,
 };
 use tokio::{
-    sync::{mpsc, watch},
+    sync::{mpsc, oneshot, watch},
     time::{Instant, sleep, sleep_until},
 };
 
@@ -184,6 +184,7 @@ pub const THREAD: &str = concat!(
 pub enum Why {
     /// It asked or finished, so nothing it does counts any more. It may end its turn.
     SaidAll,
+    Fenced,
     Owner,
     /// The same agent goes on after that, see [`super::interrupts`].
     Interrupted,
@@ -206,6 +207,7 @@ impl Why {
         match self {
             // The store has the real ending already.
             Self::SaidAll => "",
+            Self::Fenced => "Stopped before the agent could start.",
             Self::Owner => "You stopped it.",
             Self::Interrupted => "You interrupted it.",
             Self::NewDesign => "Stopped because a new brief was approved.",
@@ -894,6 +896,7 @@ impl Orchard {
         };
         self.settle_or_again(&worker, end, remains).await;
         self.live.remove(&worker);
+        fault::point("run released");
         self.programs.forget(&worker);
         self.changed();
         self.spawn(|orchard| async move { orchard.forget_conversations().await });
@@ -1172,8 +1175,26 @@ impl Orchard {
             return Ok(Started::Stopped);
         };
         fault::point("agent runs");
-        self.note_default(worker, account, kind, (asked, talk.model.clone()));
+        let default = self.note_default(worker, account, kind, (asked, talk.model.clone()));
         let ended = self.watch(worker, kind, run, events, told).await?;
+        // watch captured the choice and time before this wait. A lost lookup leaves the
+        // model unknown, so the store will ask instead of trying it a second time.
+        if let Some(default) = default
+            && matches!(
+                ended.ending,
+                Exit::Failed {
+                    failure: Failure::UsageLimit { .. },
+                    ..
+                }
+            )
+            && self.live.at_the_end(worker).is_some_and(|end| end.lighter)
+            && let Ok(model) = default.await
+            && talk.agent == Agent::New(NotSame::Stuck)
+        {
+            // A failed resume and its replacement share run_models. Only the latter's
+            // lookup can name the default of the new conversation.
+            self.note_conversation_model(worker, &model).await;
+        }
         Ok(Started::Ended(ended, recorded))
     }
 
@@ -1388,13 +1409,7 @@ impl Orchard {
                         eprintln!("The name of a conversation was lost: {error}");
                     }
                 }
-                Event::AsksFor(model) => {
-                    // The page shows it, and a gateway could repeat a token here.
-                    let model = self.tokens.hide(&model);
-                    if let Err(error) = self.store.conversation_asks_for(worker, &model).await {
-                        eprintln!("The model of a conversation was lost: {error}");
-                    }
-                }
+                Event::AsksFor(model) => self.note_conversation_model(worker, &model).await,
                 Event::Heard(heard) => self.live.answer_arrives(worker, &heard.tool, &heard.text),
                 Event::Steered(steered) => {
                     if self.live.heard(worker, steered) {
@@ -1453,19 +1468,31 @@ impl Orchard {
         account: &str,
         kind: Kind,
         (asked, had): (Option<&str>, Option<String>),
-    ) {
+    ) -> Option<oneshot::Receiver<String>> {
         if kind != Kind::Codex || asked.is_some() {
-            return;
+            return None;
         }
         let (worker, account) = (worker.clone(), account.to_owned());
+        let (send, found_model) = oneshot::channel();
         self.spawn(|orchard| async move {
+            fault::point("looking up the default");
             let tools = orchard.clone();
             let found = blocking(move || had.or_else(|| tools.tools.default_model(&account)));
             let found = found.await;
             if let Ok(Some(model)) = found {
-                orchard.keep_model(&worker, model, false).await;
+                orchard.keep_model(&worker, model.clone(), false).await;
+                let _ = send.send(model);
             }
         });
+        Some(found_model)
+    }
+
+    async fn note_conversation_model(&self, worker: &Worker, model: &str) {
+        // The page shows it, and a gateway could repeat a token here.
+        let model = self.tokens.hide(model);
+        if let Err(error) = self.store.conversation_asks_for(worker, &model).await {
+            eprintln!("The model of a conversation was lost: {error}");
+        }
     }
 
     /// Losing it must not change anything else.
@@ -1726,23 +1753,24 @@ impl Orchard {
         };
         self.remember(worker, &seen).await?;
         let near = Arc::new(Mutex::new(None));
-        let found = near.clone();
-        self.until_gone(worker, still_running, move |known| {
+        let (found, unsure) = (near.clone(), Mutex::default());
+        let gone = self.until_gone(worker, still_running, move |known| {
             let record = RunFolder::open(&runs, &name)?.guard_record();
             let stopped = stop_guarded(&process, &record, known, GRACE)?;
             if !stopped.confirmed {
                 return Ok(stopped);
             }
-            let (stopped, near) = stop_hidden(&process, &traces)?;
+            let (stopped, near) = stop_hidden(&process, &traces, &mut lock(&unsure));
             *lock(&found) = near;
-            Ok(stopped)
-        })
-        .await?;
+            Ok(stopped?)
+        });
+        let gone = gone.await;
+        // Also if this Host closes before all has ended. The next one may no longer see them.
         let near = lock(&near).take();
         if let Some(near) = near {
             self.write_down(worker, &[(LogKind::Problem, &near)]).await;
         }
-        Ok(())
+        gone
     }
 
     /// `end` gets what earlier tries saw. `words` say what the owner reads if it did not work, with
@@ -1884,7 +1912,7 @@ impl Orchard {
 
     /// Before a project is deleted: what could not be kept when a run of it ended, such as on a full disk.
     /// A folder that is still there says so too, because a run counts as settled before it is put away.
-    pub(super) async fn keep_what_is_left(&self, project: &str) -> Reply<()> {
+    pub(super) async fn keep_what_is_left(&self, project: &str, ending: &[String]) -> Reply<()> {
         for (worker, known) in self.store.ended_runs(SPACE, project).await? {
             let left = || {
                 let folders = [self.places.kept(&worker), self.places.work(&worker)];
@@ -1892,7 +1920,7 @@ impl Orchard {
                 folders.find(|folder| fs::symlink_metadata(folder).is_ok())
             };
             // One that is still at it does that itself.
-            if self.live.has(&worker) || known && left().is_none() {
+            if ending.contains(&worker.phase) || known && left().is_none() {
                 continue;
             }
             let kept = async {

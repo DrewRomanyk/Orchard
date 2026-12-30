@@ -279,7 +279,7 @@ sent! {
         artifact_id: Id,
     }
 
-    struct KindFinds { says: String, example: String, }
+    struct KindFinds { says: String, example: String, starts: Vec<String>, }
 
     struct KindEntry { name: String, title: String, }
 
@@ -421,6 +421,8 @@ sent! {
     struct ArtifactSummary {
         id: Id,
         kind_id: Id,
+        /// The kind's own ID of it.
+        theirs: Id,
         /// The title of its kind.
         kind: String,
         title: String,
@@ -440,6 +442,8 @@ sent! {
         ;
         icon: String,
         link: String,
+        /// Where it is, as its kind says it.
+        place: String,
         version: String,
         /// The account under which an action appears there. Say it in each question.
         acts_as: String,
@@ -472,14 +476,14 @@ sent! {
         contains: Vec<ChangeThere>,
         /// What the kind's own panel gets besides the rest, as JSON.
         data: String,
+        /// Its tasks that came back and for which a rule would do something now.
+        rules_rest: Vec<RulesRest>,
         ;
         /// Absent if the kind has none, or if its files changed.
         panel: PanelAt,
         /// Since when Orchard compares anew, because the files of its kind changed. What happened right
         /// before is not in the news.
         began_again_at: String,
-        /// Where it is, as its kind says it.
-        place: String,
         /// It was here before. What is different for the owner at `place` lets nobody act until they
         /// confirm it with `ConfirmPlace`.
         place_before: String,
@@ -615,16 +619,22 @@ sent! {
         action: String,
     }
 
-    /// What rules of the owner let happen by itself at an artifact as soon as it is linked to a task.
-    struct WouldAct { by_itself: Vec<ActsThen>, }
+    /// What rules of the owner allow at an artifact as soon as it is linked to a task.
+    struct WouldAct {
+        by_itself: Vec<ActsThen>,
+        /// What the owner's rules let the Lead trigger without asking.
+        lead: Vec<ActsThen>,
+        /// What the owner's rules let a worker trigger without asking.
+        worker: Vec<ActsThen>,
+    }
 
     /// The same, for the page of the task.
     struct TaskArtifact {
         link_id: Id,
         artifact: ArtifactSummary,
-        /// What the owner has to look at, oldest first. After the last phase that is all news.
+        /// Updates that need the owner, oldest first.
         held: Vec<ArtifactNews>,
-        /// What the next agent gets.
+        /// Other pending updates, including observations during a rollout.
         waiting: Vec<ArtifactNews>,
         /// After ten batches in a row that went by themselves, the owner is asked again.
         asks_again: bool,
@@ -897,6 +907,10 @@ received! {
         phase_id: Option<Id>,
         /// `WouldAct.byItself` as on screen. The Host refuses if more can happen by itself now.
         by_itself: Option<Vec<ActsThen>>,
+        /// `WouldAct.lead` as on screen. The Host refuses if the Lead can trigger something else now.
+        lead: Option<Vec<ActsThen>>,
+        /// `WouldAct.worker` as on screen. The Host refuses if a worker can trigger something else now.
+        worker: Option<Vec<ActsThen>>,
     }
 
     /// Also confirms a link that an agent made.

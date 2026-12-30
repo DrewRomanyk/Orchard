@@ -14,14 +14,15 @@ import { createInterface } from "node:readline";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { hasRoom, MACS, macsVerdict, whyBroke } from "../macs-part.mjs";
+import { TRUNK } from "../trunk.mjs";
 import { failedByThemselves, failedSoFar, whyFailed } from "../what-ran.mjs";
 import { cut, forCheck, gaps, joined, quietly } from "./parts.mjs";
 
 const OTHERS = "others";
 /** What each Mac of a change plays. Each builds the tests of Rust itself, because the others would only wait for the one that does it. */
-export const SHARES = ["rust:1/3", "rust:2/3", "rust:3/3", OTHERS];
+export const SHARES = ["rust:1/3", "rust:2/3", "rust:3/3", OTHERS, "lint"];
 /** Which parts of check.mjs these are, in this order. The plan names what there is beside Rust. */
-export const partsOf = (share, { steps }) => share === OTHERS ? [...new Set(steps.map(one => one.kind))].filter(kind => !["build", "rust"].includes(kind)) : ["build", share];
+export const partsOf = (share, { steps }) => share === OTHERS ? [...new Set(steps.map(one => one.kind))].filter(kind => !["build", "rust", "lint"].includes(kind)) : share === "lint" ? ["lint"] : ["build", share];
 /** What stands behind each result, so that nobody takes it for one of the owner's Mac. */
 export const WHERE = ", on GitHub's Macs";
 /**
@@ -134,7 +135,7 @@ async function write(at = commit) {
   }
   return false;
 }
-function reports(folder) {
+export function reports(folder) {
   const files = (existsSync(folder) ? readdirSync(folder) : []).flatMap(name => whole(path(folder, name)).map(has => ({ name, has }))), those = begin => files.filter(({ name }) => name.startsWith(begin)).map(one => one.has);
   const plans = those("plan-"), soFar = those("so-far-"), told = files.map(one => one.has).filter(one => ![...plans, ...soFar].includes(one)), began = Math.min(...plans.map(one => one.began));
   return { plan: plans[0], told, soFar, commit, seconds: plans.length > 0 ? (Date.now() - began) / 1000 : 0 };
@@ -160,11 +161,12 @@ async function say() {
   appendFileSync(process.env.GITHUB_OUTPUT, "said=yes\n");
   if (process.env.GITHUB_EVENT_NAME === "merge_group") {
     appendFileSync(process.env.GITHUB_OUTPUT, `state=${state}\ncommit=${commit}\n`);
-    // A review can change or the group disappear before the decision. A red belongs to the branch even then.
+    // A speculative parent can cause this red and then disappear. Only a join with main can mark the branch.
     if (state === "failure") {
-      const { parents } = JSON.parse(execFileSync("gh", ["api", `repos/${repository}/git/commits/${commit}`], { encoding: "utf8", timeout: 60_000 }));
+      const get = path => JSON.parse(execFileSync("gh", ["api", `repos/${repository}/${path}`], { encoding: "utf8", timeout: 60_000 }));
+      const { parents } = get("git/commits/" + commit);
       if (parents.length !== 2 || parents[0].sha !== process.env.BASE || !/^[0-9a-f]{40}$/.test(parents[1].sha)) throw new Error("No reviewed head in this group.");
-      await write(parents[1].sha);
+      if (process.env.BASE === process.env.JUDGE || get("git/ref/heads/" + TRUNK).object.sha === process.env.BASE) await write(parents[1].sha);
     }
   }
   // merge.mjs also wants that the run itself ended well.

@@ -214,6 +214,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/projects/{id}/rules", rules, id),
         show!("/api/projects/{id}/may-create", may_create, id),
         show!("/api/previews", previews),
+        show!("/api/storage", storage),
         show!("/api/projects/{id}/proposals", proposals, id),
         show!("/api/projects/{id}/pause", pausing, id),
         show!("/api/projects/{id}/archive", archiving, id),
@@ -395,6 +396,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
                 app.desk.stop_preview(&by.owner, stop).await.map(Json)
             },
         ),
+        change(
+            "/api/storage/clear",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(clear)| {
+                app.desk.clear_storage(&by.owner, clear).await.map(Json)
+            },
+        ),
         tap!("/api/projects/{id}/settings", change_project),
         tap!("/api/projects/{id}/identity", set_identity),
         tap!("/api/projects/{id}/upstream", set_upstream),
@@ -465,6 +472,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/initiatives/{id}", change_initiative),
         tap!("/api/initiatives/{id}/complete", complete),
         tap!("/api/initiatives/{id}/reopen", open_initiative),
+        tap!("/api/initiatives/{id}/let-rules-act", let_rules_act_for_all),
         tap!("/api/tasks/{id}/initiative", move_task),
         tap!("/api/projects/{id}/priority", set_project_priority),
         tap!("/api/initiatives/{id}/priority", set_initiative_priority),
@@ -473,6 +481,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/tasks/{id}/points", say_point),
         tap!("/api/tasks/{id}/drop", drop_task),
         tap!("/api/tasks/{id}/take-up", take_up),
+        tap!("/api/tasks/{id}/let-rules-act", let_rules_act),
         tap!("/api/tasks/{id}/leave-out", leave_out),
         tap!("/api/tasks/{id}/bring-back", bring_back),
         tap!("/api/tasks/{id}/pull-request", send_pull_request),

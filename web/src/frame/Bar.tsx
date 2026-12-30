@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
@@ -94,14 +94,16 @@ export function Decide({ about, next, above, children }: { about?: ReactNode; ne
 
 /** Other ways to do what this button does, which is `plain` if it is not the filled one. They change what it says, and only it does something. */
 export function Ways<T extends string>({ of, value, onValue, plain = false, children }: { of: Record<T, string>; value: T; onValue: (value: T) => void; plain?: boolean; children: ReactNode }) {
+  // A proposal can add “As a draft” and move the button while the pointer is on its way to “Only accept”.
+  const [opened, setOpened] = useState<{ at: DOMRect; rows: Record<T, string> }>();
   return (
     <div data-ways="" className="flex min-w-0 items-end gap-px @max-xl:flex-auto [&>.act]:min-w-0 [&>.act]:flex-auto [&>.act>button]:rounded-r-none">
       {children}
-      <DropdownMenu>
+      <DropdownMenu onOpenChange={(open, { trigger }) => setOpened(open && trigger ? { at: trigger.getBoundingClientRect(), rows: of } : undefined)}>
         <DropdownMenuTrigger aria-label="Other ways" className={cn(buttonVariants({ variant: plain ? "outline" : "default", size: "icon" }), "h-auto w-8 self-stretch rounded-l-none [.act:has(>button[aria-disabled=true])+&]:border [.act:has(>button[aria-disabled=true])+&]:border-dashed [.act:has(>button[aria-disabled=true])+&]:border-input [.act:has(>button[aria-disabled=true])+&]:bg-transparent [.act:has(>button[aria-disabled=true])+&]:text-muted-foreground @max-xl:h-11 @max-xl:self-auto")}><ChevronDown /></DropdownMenuTrigger>
-        <DropdownMenuContent align="end" side="top">
+        <DropdownMenuContent align="end" side="top" anchor={opened && { getBoundingClientRect: () => opened.at }}>
           <DropdownMenuRadioGroup value={value} onValueChange={(next) => onValue(next as T)}>
-            {(Object.entries(of) as [T, string][]).map(([name, says]) => <DropdownMenuRadioItem key={name} value={name}>{says}</DropdownMenuRadioItem>)}
+            {(Object.entries(opened?.rows ?? of) as [T, string][]).map(([name, says]) => <DropdownMenuRadioItem key={name} value={name} disabled={of[name] !== says}>{says}</DropdownMenuRadioItem>)}
           </DropdownMenuRadioGroup>
         </DropdownMenuContent>
       </DropdownMenu>

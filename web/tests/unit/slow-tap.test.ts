@@ -72,7 +72,7 @@ test("a stalled keyboard reports once on the right page without repeating or dis
     page() { return other; }
     async press(key: string) { sent.push([key]); }
   }
-  const page = { keyboard: {}, context: () => context, locator: () => new Field() } as unknown as Page;
+  const page = { keyboard: {}, context: () => context, locator: () => new Field(), getByText: () => ({ count: async () => 0 }) } as unknown as Page;
   let probes = 0;
   const other = {
     ...page,

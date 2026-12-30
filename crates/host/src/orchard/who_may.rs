@@ -5,16 +5,16 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use orchard_core::{
     artifact::{
-        Asker, Choice, Condition as OfCore, IN_A_ROW, Limit, Needs, Of, Reach, Standing, Test,
+        Asker, Choice, Condition as OfCore, IN_A_ROW, Limit, Needs, No, Of, Reach, Standing, Test,
         Value, Values, Who, condition_says, needs, says,
     },
     effective::{Again as OfCoreAgain, Place, Where},
-    request::in_the_way,
+    request::{Unmet, in_the_way},
 };
 use orchard_packs::CREATE;
 use orchard_store::{
-    self as store, Allowed, ArtifactView, ByRule, Draft, NewRule, RulePlace, RuleView, ToActFor,
-    ToLook,
+    self as store, Allowed, ArtifactView, AskedByRule, ByRule, Draft, NewRule, RulePlace, RuleView,
+    ToActFor, ToLook,
 };
 use tokio::sync::OwnedMutexGuard;
 
@@ -55,6 +55,17 @@ pub(super) fn read_all(shown: Option<&[ActsThen]>, now: &[ActsThen]) -> Reply<()
         false => Err(outdated(
             "Your rules let something else happen by itself now.",
         )),
+    }
+}
+
+/// The same for rules that let the Lead or a worker trigger an action without asking.
+pub(super) fn read_all_agents(
+    (lead_shown, lead_now): (Option<&[ActsThen]>, &[ActsThen]),
+    (worker_shown, worker_now): (Option<&[ActsThen]>, &[ActsThen]),
+) -> Reply<()> {
+    match has_read(lead_shown, lead_now) && has_read(worker_shown, worker_now) {
+        true => Ok(()),
+        false => Err(outdated("Your rules let an agent do something else now.")),
     }
 }
 
@@ -193,6 +204,8 @@ impl Orchard {
         self.changed();
         if new.who == Some(WhoMay::ByItself) {
             self.look_for_rules(new.kind_id, Some(project)).await;
+        } else {
+            self.asks_anew_soon().await?;
         }
         self.show_rules(project).await
     }
@@ -316,14 +329,15 @@ impl Orchard {
         Ok(in_order(all))
     }
 
-    /// The same for one that a kind found, whether Orchard has it already or not, and the place that this
-    /// is about. `place` is where the kind said that it is, and counts only if Orchard knows none.
-    pub(super) async fn acts_once_linked(
+    /// What the owner's rules allow for one that a kind found (by itself, by the Lead, or by a worker),
+    /// whether Orchard has it already or not, and the place that this is about. `place` is where the kind
+    /// said that it is, and counts only if Orchard knows none.
+    pub(super) async fn rules_once_linked(
         &self,
         known: &Known,
         (theirs, place): (&str, Option<&str>),
         task: &str,
-    ) -> Reply<(Vec<ActsThen>, Option<String>)> {
+    ) -> Reply<(WouldAct, Option<String>)> {
         let mut there = self.store.artifacts(SPACE).await?.into_iter();
         let there = there.find(|one| one.kind == known.kind.name && one.theirs == theirs);
         let counted = there.as_ref().and_then(|one| one.place.counted());
@@ -332,10 +346,32 @@ impl Orchard {
             before: None,
         };
         let id = there.as_ref().map(|one| &*one.id);
-        let then = self
-            .acts_then(known, known.places(&of), store::RulesFor::Task(task, id))
-            .await?;
-        Ok((then, of.place))
+        let at = store::RulesFor::Task(task, id);
+        let (mut by_itself, mut lead, mut worker) = (Vec::new(), Vec::new(), Vec::new());
+        for place in known.places(&of) {
+            let of_kind = known.of_kind_in(place);
+            let here = (self.store).rules_at(SPACE, at, (&known.kind.name, &of_kind));
+            for rule in here.await? {
+                let title = known.action_in(place, &rule.action).map(|one| one.title);
+                let act = ActsThen {
+                    title: title.unwrap_or_default(),
+                    action: rule.action,
+                    shown: rule.digest,
+                };
+                match rule.choice.who {
+                    Who::ByItself => by_itself.push(act),
+                    Who::Lead => lead.push(act),
+                    Who::Worker => worker.push(act),
+                    Who::Owner => {}
+                }
+            }
+        }
+        let would = WouldAct {
+            by_itself: in_order(by_itself),
+            lead: in_order(lead),
+            worker: in_order(worker),
+        };
+        Ok((would, of.place))
     }
 
     /// The same at a place where the artifact is now, once the owner says that this is right. For every
@@ -409,6 +445,15 @@ impl Orchard {
         Ok(())
     }
 
+    /// Something changed at which the next regular look would ask only later: another rule, another yes to a kind or the
+    /// end of a pause.
+    pub(super) async fn asks_anew_soon(&self) -> Reply<()> {
+        for artifact in self.store.artifacts_that_rest(SPACE).await? {
+            self.rules_soon(&artifact);
+        }
+        Ok(())
+    }
+
     /// Something changed at this artifact that can let a rule act.
     pub(super) fn rules_soon(&self, artifact: &str) {
         let artifact = artifact.to_owned();
@@ -422,16 +467,25 @@ impl Orchard {
             if self.is_closing() {
                 return;
             }
-            if let Err(refusal) = self.act_by_rules_at(id).await {
+            if let Err(refusal) = self.act_by_rules_at(id, false).await {
                 eprintln!("A rule could not act: {}", refusal.message);
             }
         }
     }
 
-    async fn act_by_rules_at(&self, id: &str) -> Reply<()> {
+    /// What rules would do here for tasks that came back is with the owner after this. It does nothing else.
+    pub(super) async fn only_ask(&self, id: &str) {
+        if let Err(refusal) = self.act_by_rules_at(id, true).await {
+            eprintln!("A rule could not ask: {}", refusal.message);
+        }
+    }
+
+    async fn act_by_rules_at(&self, id: &str, only_asks: bool) -> Reply<()> {
         if !self.store.acts_by_itself(SPACE).await? {
             return Ok(());
         }
+        // Before everything else, because this knows nothing about a question that comes later.
+        let asked = self.store.asked_by_rules(SPACE, id).await?;
         let Some(there) = self.store.artifact(SPACE, id).await? else {
             return Ok(());
         };
@@ -440,11 +494,16 @@ impl Orchard {
             .named(&there.artifact.kind)
             .filter(|known| known.may_run())
         else {
-            return Ok(());
+            return self.ask_no_more(asked, &[]).await;
         };
         let of_kind = known.of_kind(&there.artifact);
-        let here = self.store.rules_here(SPACE, id, &of_kind, now()).await?;
+        let mut here = self.store.rules_here(SPACE, id, &of_kind, now()).await?;
+        here.retain(|one| !only_asks || one.came_back.is_some());
+        // What still goes on for a task that was always there needs no question for another one.
+        here.sort_by_key(|one| one.came_back.is_some());
+        let mut wanted = vec![];
         for one in here {
+            let of = (one.task.clone(), one.rule.action.clone());
             let choice = &one.rule.choice;
             let act = of_kind.acts.get(&one.rule.action);
             let later = act.and_then(|act| act.later.as_ref());
@@ -461,19 +520,55 @@ impl Orchard {
                 {
                     self.changed();
                 }
+                // A tap still works in a paused project, so the question stays there. And one look that could not
+                // read it says nothing about what the rule waits for.
+                let unknown = there.artifact.why.is_some() && !there.artifact.gone;
+                if one.asked_owner && (unknown || matches!(no, Some(No::Paused))) {
+                    wanted.push(of);
+                }
+                continue;
+            }
+            let has_answer = one.asked_owner && !one.asks_anew;
+            if one.came_back.is_some() {
+                wanted.push(of);
+            }
+            if one.came_back.is_some() || has_answer {
+                // Whoever waits for the next try of a request hears that it takes longer, and why is with the owner.
+                let waits = Unmet::Passes;
+                if one.next_try.is_some()
+                    && (self.store.next_try_waits(SPACE, &one, id, waits, now())).await?
+                {
+                    self.changed();
+                }
+            }
+            if has_answer {
                 continue;
             }
             // Whatever changes it through Orchard comes before this look, or after the action.
             let turn = self.artifacts.turn(id).await;
             let look = self.look_with(&turn, &all, id).await?;
             fault::point("looked for a rule");
-            let wanted = ToActFor {
+            let to_act = ToActFor {
                 artifact: id,
                 action: &one.rule.action,
                 task: &one.task,
                 draft: None,
             };
-            self.act_as_allowed(known, wanted, look, turn).await?;
+            self.act_as_allowed(known, to_act, look, turn).await?;
+            if one.came_back.is_some() {
+                self.changed();
+            }
+        }
+        fault::point("rules looked at");
+        self.ask_no_more(asked, &wanted).await
+    }
+
+    /// Takes back these questions of rules, except for the tasks and actions for which they still want it.
+    async fn ask_no_more(&self, asked: Vec<AskedByRule>, wanted: &[(String, String)]) -> Reply<()> {
+        let over = asked.into_iter().filter(|one| !wanted.contains(&one.of));
+        let over: Vec<_> = over.map(|one| one.question).collect();
+        if !over.is_empty() && self.store.ask_no_more(SPACE, &over, now()).await? {
+            self.changed();
         }
         Ok(())
     }

@@ -6,12 +6,12 @@ import { Button, buttonVariants } from "../components/button.tsx";
 import { Square } from "../components/icons.tsx";
 import { Decide } from "../frame/Bar.tsx";
 import { useRoomForPanel } from "../frame/SidePanel.tsx";
-import { Agent } from "../talk/Agent.tsx";
+import { Agent, useAgentSays } from "../talk/Agent.tsx";
 import { beside, Field, hasLines, ROUND } from "../talk/Composer.tsx";
 import { useIsLate } from "../talk/Own.tsx";
 import { isWaiting } from "../talk/steps.ts";
 import { Tray } from "../talk/Tray.tsx";
-import { againOf, atWorkIn, halfOf, useEnded, useWays, wayOf } from "../talk/Ways.tsx";
+import { againOf, atWorkIn, halfOf, keyOf, useEnded, useWays, wayOf } from "../talk/Ways.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, IS_OFF, OldWords, When } from "../ui/parts.tsx";
 import { isReviewer } from "../ui/phases.ts";
@@ -20,7 +20,7 @@ import { go, href, openPanel, type Params } from "../ui/route.ts";
 import { useChange, useDraft, useHost, withWords, wordsAbout, type Words } from "../ui/use.ts";
 import { accountName, isGoingOn, isRunning, toolWord } from "../ui/words.ts";
 import { Silence } from "./Begin.tsx";
-import { approved, undecided } from "./facts.ts";
+import { approved, terms, undecided, whoGets } from "./facts.ts";
 import { reopenPanel } from "./OnTask.tsx";
 import { reopenKey } from "./Reopen.tsx";
 import { asksKey, backKey } from "./Result.tsx";
@@ -88,6 +88,8 @@ function Tell({ phase, task, account }: { phase: Phase; task: Task; account: Acc
   const tap = useRef<HTMLButtonElement>(null);
   const id = `tell-${phase.id}`;
   const text = words.text.trim();
+  const agent = { of: phase.run ?? {} };
+  const { says } = useAgentSays(account, agent);
   const ways = useWays(id, tap, account, atWorkIn(phase.id, phase.run), words.text);
   // One from before this agent began waits for it like any other note.
   const was = again && (wayOf(again) ?? "queue");
@@ -95,9 +97,9 @@ function Tell({ phase, task, account }: { phase: Phase; task: Task; account: Acc
     <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-1">
       <OldWords words={words} set={set} />
       <Field id={id} label="Tell the worker something" placeholder="Tell the worker something" busy={change.busy} tap={tap} written={{ text: words.text, told: undefined, set: (text = "") => set({ text }) }} ways={was ? ways.again(was) : ways}
-        tools={account && <span title={OTHER} className="min-w-0 px-2"><Agent account={account} of={phase.run ?? {}} /><span className="sr-only">. {OTHER}</span></span>}>
+        tools={account && <span title={OTHER} className="min-w-0 px-2"><Agent account={account} {...agent} /><span className="sr-only">. {OTHER}</span></span>}>
         <Stop phase={phase} task={task} />
-        <Act {...(was ? againOf(was, ways) : halfOf(ways)!)} button={tap} change={change} shown={shown} hush={!words.old} onAct={(was) => {
+        <Act {...(was ? againOf(was, ways) : halfOf(ways)!)} button={tap} who={whoGets(account && terms(account), says, keyOf(ways))} change={change} shown={shown} hush={!words.old} onAct={(was) => {
           const way = again ? "queue" : ways.take();
           if (way) void send(was, { focus: [id, "talk"], way });
         }} off={text ? waits : words.old ? "Use what you wrote again, or throw it away." : "Write your message first."} />

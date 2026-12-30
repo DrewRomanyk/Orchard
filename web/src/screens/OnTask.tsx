@@ -9,7 +9,7 @@ import { artifactPanel } from "../ui/tabs.ts";
 import { DoneContext, useRead } from "../ui/use.ts";
 import { isSent } from "../ui/way.ts";
 import { isRunning } from "../ui/words.ts";
-import { Add } from "./Artifacts.tsx";
+import { LinkArtifact } from "./LinkArtifact.tsx";
 import { StopNow } from "./Begin.tsx";
 import { IntoNew } from "./Belongs.tsx";
 import { Arrange, canStart } from "./ByItself.tsx";
@@ -69,7 +69,7 @@ export function thingsFor(view: View, phase?: { is: Phase | undefined }): Thing[
     [
       ...is(goes, () => ({ key: "waits", name: "Change what it waits for…", title: "What it waits for", draw: () => <ChangeWaits task={task} /> })),
       ...is(stays && project, (project) => ({ key: "initiative", name: "New initiative…", title: "New initiative", draw: () => <IntoNew task={task} project={project} /> })),
-      ...is(stays, () => ({ key: "artifact", name: "Add an artifact…", title: "Add an artifact", leads: true, draw: () => <Add task={task} open={(id) => swapPanel(doPanel(task.id, "artifact"), artifactPanel(task.id, id))} /> })),
+      ...is(stays, () => ({ key: "artifact", name: "Add an artifact…", title: "Add an artifact", leads: true, draw: () => <LinkArtifact task={task} open={(id) => swapPanel(doPanel(task.id, "artifact"), artifactPanel(task.id, id))} /> })),
     ],
     [
       ...is(saysMerged(task), () => ({ key: "merged", name: "Say whether it is merged…", title: task.plan.flag === undefined ? "Is it merged?" : "Is it merged and on?", draw: () => <Merged task={task} bare /> })),

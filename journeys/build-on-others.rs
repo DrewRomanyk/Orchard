@@ -3146,7 +3146,7 @@ fn a_look_at_another_branch_does_not_count_later() {
 fn a_slow_repository_does_not_stop_what_starts_by_itself() {
     let place = Place::new();
     let slow = Slow::new(&place, None, |orchard, bells| {
-        let budget = json!({ "budget": "no_limit", "was": "not_set" });
+        let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
         orchard.tap("/api/accounts/stand-in/budget", &budget);
         let (path, body) = by_itself(orchard, &orchard.task(bells), STAND_IN, &["Implement"]);
         orchard.tap(&path, &body);
@@ -3492,7 +3492,7 @@ fn what_was_approved_starts_only_on_the_sign_in_that_was_approved() {
     let says = made_up_codex(&place);
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/codex/budget", &budget);
     let ask =
         |orchard: &Orchard| orchard.tap("/api/accounts/codex/ask", &json!({}))["account"].clone();
@@ -3576,7 +3576,7 @@ fn a_paused_project_asks_no_tool_in_the_background() {
     // It asks before each start, however short ago the last answer was.
     let orchard = Orchard::start_with_old_answers(&place);
     let project = orchard.add_project_with(&place, &json!([]));
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/codex/budget", &budget);
     let asks = json!({ "model": "six" });
     let lead = json!({ "accountId": "codex", "startsItself": true, "asks": asks });
@@ -3634,7 +3634,7 @@ fn the_list_before_going_on_says_what_cannot_start_and_why() {
     let says = made_up_codex(&place);
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/codex/budget", &budget);
     let ask = || orchard.tap("/api/accounts/codex/ask", &json!({}));
     let task = orchard.add_task(&project, "Alarms");
@@ -3690,7 +3690,7 @@ fn what_was_approved_asks_for_exactly_the_model_that_was_approved() {
     offers(&["six", "five"]);
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/codex/budget", &budget);
     let [alarms, bells, chimes] = ["Alarms", "Bells", "Chimes"].map(|title| {
         let task = orchard.add_task(&project, title);
@@ -3779,7 +3779,7 @@ fn what_a_tap_refuses_does_not_start_by_itself() {
     let project = orchard.add_project_with(&place, &json!([]));
     let task = orchard.add_task(&project, "Alarms");
     let budget = |to: &str, was: &str| {
-        let body = json!({ "budget": to, "was": was });
+        let body = json!({ "budget": to, "was": was, "later": true });
         orchard.tap("/api/accounts/stand-in/budget", &body);
     };
     budget("no_limit", "not_set");
@@ -3838,7 +3838,7 @@ fn what_was_approved_does_not_start_for_somebody_else() {
     is("anna");
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/claude/budget", &budget);
     let shown = orchard.tap("/api/accounts/claude/ask", &json!({}))["account"].clone();
     assert_eq!(shown["available"], true, "{shown}");
@@ -3930,7 +3930,7 @@ fn no_agent_starts_for_whoever_signed_in_after_the_store_looked() {
     is("anna");
     let (orchard, hold) = Orchard::start_and_hold_at(&place, "start recorded");
     let project = orchard.add_project_with(&place, &json!([]));
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/claude/budget", &budget);
     let ask = || orchard.tap("/api/accounts/claude/ask", &json!({}))["account"].clone();
     assert_eq!(ask()["available"], true);
@@ -4040,7 +4040,7 @@ fn many_tasks_read_a_slow_repository_only_a_few_times() {
     place.before_git("");
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/stand-in/budget", &budget);
     let first = orchard.add_task(&project, "First");
     let tasks = ["A", "B", "C", "D", "E", "F"].map(|title| {

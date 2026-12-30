@@ -73,6 +73,22 @@ fn leads_to(way: &Path, scratch: &Path) -> io::Result<bool> {
     Ok(about.is_symlink() && about.uid() == me() && fs::read_link(way)? == scratch)
 }
 
+/// Every path by which a program of this run can have its scratch folder. Claude Code gives its
+/// commands a folder in there, named after the user. The short way counts only while it leads there,
+/// because its name alone does not say whose it is.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn all_ways(scratch: &Path) -> io::Result<Vec<PathBuf>> {
+    let way = way(scratch);
+    let mut ways = vec![scratch.to_owned()];
+    if leads_to(&way, scratch)? {
+        ways.push(way);
+    }
+    let own = format!("claude-{}", me());
+    let below: Vec<_> = ways.iter().map(|way| way.join(&own)).collect();
+    ways.extend(below);
+    Ok(ways)
+}
+
 pub(crate) fn me() -> u32 {
     rustix::process::getuid().as_raw()
 }

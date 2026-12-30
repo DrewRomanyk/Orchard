@@ -15,6 +15,8 @@ import { otherWay, usualWay, type Way } from "./way.ts";
 // one message in another way. Nothing stays switched, so nobody ends a run because of an earlier choice.
 
 export const NAMES: Record<Way, string> = { queue: "Queue", steer: "Steer", interrupt: "Interrupt" };
+/** Whether a button that says this sends words to an agent at work. */
+export const isWay = (says: string | null | undefined): boolean => Object.values(NAMES).some((name) => name === says);
 const DOES: Record<Way, string> = {
   queue: "It gets this when it has finished.",
   steer: "It reads this and works on.",
@@ -59,6 +61,19 @@ export function seenWith(from: string, to: string, alone: boolean): void {
   else seen.delete(to);
 }
 
+/** The run at work, by a name that no other one has. */
+export const atWorkIn = (where: string, run: Run | undefined) => ({ name: `${where} ${run?.generation}`, hears: run?.hears });
+type AtWork = ReturnType<typeof atWorkIn>;
+
+/** What this agent cannot do with the owner's words. What holds for its tool comes first, and then what holds for the run at work, if any is. */
+function cannot(way: Way, account: Account | undefined, atWork: AtWork | undefined): string | undefined {
+  if (way === "queue") return undefined;
+  if (!account) return "Off until it is known what this agent can do.";
+  if (account.cannot[way] !== undefined || way === "interrupt") return account.cannot[way];
+  if (!atWork) return undefined;
+  return atWork.hears ? atWork.hears.whyNot : "Orchard cannot tell this agent anything while it works.";
+}
+
 /**
  * For the keys in the same field once no agent works there. Whoever pressed one meant the agent that was at work as they wrote, so
  * the first press only says that it ended. A tap means what the button says by then. While another one is `coming`, words are for that one.
@@ -76,18 +91,6 @@ export function useEnded(key: string, tap: RefObject<HTMLButtonElement | null>, 
   return { sendUsual: press, sendOther: press, clicks: { onClickCapture: () => say(undefined) }, says: said?.text === text ? "No agent is at work here now, so nothing was sent." : undefined };
 }
 
-/** The run at work, by a name that no other one has. */
-export const atWorkIn = (where: string, run: Run | undefined) => ({ name: `${where} ${run?.generation}`, hears: run?.hears });
-type AtWork = ReturnType<typeof atWorkIn>;
-
-/** What this agent cannot do with the owner's words. What holds for its tool comes first, and then what holds for this run. */
-function cannot(way: Way, account: Account | undefined, { hears }: AtWork): string | undefined {
-  if (way === "queue") return undefined;
-  if (!account) return "Off until it is known what this agent can do.";
-  if (account.cannot[way] !== undefined || way === "interrupt") return account.cannot[way];
-  return hears ? hears.whyNot : "Orchard cannot tell this agent anything while it works.";
-}
-
 /** `key` is that of the words, `atWork` is the run at work, if any is. `text` is what the owner wrote, and `empty` says that there is nothing to send. */
 export function useWays(key: string, tap: RefObject<HTMLButtonElement | null>, account: Account | undefined, atWork: AtWork | undefined, text: string, empty = text.trim() === ""): Ways {
   const run = atWork?.name;
@@ -96,20 +99,18 @@ export function useWays(key: string, tap: RefObject<HTMLButtonElement | null>, a
   // A draft can go out without a word of the owner's.
   const wordless = text.trim() === "";
   useEffect(() => { if (empty || wordless && !seen.has(key)) seen.set(key, run); }, [empty, wordless, key, run]);
-  // Words that were here before the page was loaded: whoever steers, and finds nobody at work, reads "Send" from the first moment
-  // and starts one with it. Whoever interrupts is asked, because their words were to stop somebody.
-  useEffect(() => { if (sends === "steer" && run === undefined && !seen.has(key)) seen.set(key, undefined); }, [key]);
   const once = useRef<Way>(undefined);
   // Whoever does the same twice in a hurry has not read yet why nothing happened.
   const refused = useRef<{ chosen: Way | undefined; at: number }>(undefined);
-  const off = (way: Way) => atWork && cannot(way, account, atWork);
+  const off = (way: Way) => cannot(way, account, atWork);
   const usual = usualWay(sends, (way) => off(way) === undefined);
   const refuse = (says: ReactNode) => { say({ text, says }); refused.current = { chosen: once.current, at: performance.now() }; return undefined; };
   const take = () => {
     const chosen = once.current;
     const last = refused.current;
     if (last !== undefined && last.chosen === chosen && performance.now() - last.at < 500) return undefined;
-    const way = chosen ?? usual;
+    // The button says "Send" then. Only words that were to stop somebody ask first whether they shall start somebody.
+    const way = chosen ?? (run === undefined && usual === "steer" ? "queue" : usual);
     // Only what tells the owner of the run makes it one that they know.
     const tell = (says: ReactNode) => { seen.set(key, run); return refuse(says); };
     if (run === undefined && way !== "queue" && !(seen.has(key) && seen.get(key) === undefined)) return tell(<>No agent is at work here now, so nothing was sent. Send it as a new message if you want to.</>);
@@ -152,6 +153,8 @@ const named = (way: Way) => ({ look: LOOKS[way], children: <>{SIGNS[way]}{NAMES[
 export const halfOf = (ways: Ways) => ways.usual && {
   ...named(ways.usual), means: ways.other, title: `${NAMES[ways.usual]}: ${ENTER}. ${NAMES[ways.other]}: ${WITH_ENTER} or ${WITH_CLICK}`, beside: <Others key={ways.run} ways={ways} />,
 };
+/** What the longer key does while an agent works. The button does not show it, and another usual way changes it. */
+export const keyOf = ({ run, other }: Ways): Way | undefined => (run === undefined ? undefined : other);
 /** The way of a tap that went out, if an agent was at work then. */
 export const wayOf = ({ interrupt, steer, working }: { interrupt?: boolean; steer?: boolean; working: boolean }): Way | undefined => (interrupt ? "interrupt" : steer ? "steer" : working ? "queue" : undefined);
 /** For a tap that goes out again as it was. It is named after what it does, whatever would be usual now, and there is nothing to choose. */

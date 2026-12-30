@@ -286,6 +286,7 @@ impl OwnerDesk for Desk {
         show artifacts() -> Vec<ArtifactSummary> = vec![samples::artifact_summary(ArtifactState::Known)];
         show archived_projects() -> Vec<ArchivedProject> = vec![samples::archived_project()];
         show previews() -> Vec<Preview> = vec![samples::preview(PreviewState::Open)];
+        show storage() -> Storage = samples::storage();
 
         read repository(folder: &str) -> Repository = samples::repository(Some("main"));
         read new_folder(name: &str) -> NewFolder = NewFolder { path: "/home/owner/garden".into() };
@@ -416,6 +417,7 @@ impl OwnerDesk for Desk {
         tap change_initiative(ChangeInitiative) -> Initiative = samples::initiative();
         tap complete(Complete) -> Initiative = samples::initiative();
         tap open_initiative(OpenInitiative) -> Initiative = samples::initiative();
+        tap let_rules_act_for_all(LetRulesAct) -> Initiative = samples::initiative();
         tap move_task(MoveTask) -> Task = samples::full_task();
         tap set_project_priority(SetPriority) -> Project = samples::project(None);
         tap set_initiative_priority(SetPriority) -> Initiative = samples::initiative();
@@ -424,6 +426,7 @@ impl OwnerDesk for Desk {
         tap say_point(SayPoint) -> Task = samples::full_task();
         tap drop_task(DropTask) -> Task = samples::full_task();
         tap take_up(TakeUpTask) -> Task = samples::full_task();
+        tap let_rules_act(LetRulesAct) -> Task = samples::full_task();
         tap leave_out(LeaveOut) -> Task = samples::full_task();
         tap bring_back(BringBack) -> Task = samples::full_task();
         tap send_pull_request(SendPullRequest) -> Task = samples::full_task();
@@ -465,6 +468,13 @@ impl OwnerDesk for Desk {
             start.request_id.as_str()
         ));
         Ok(samples::thread(LeadStatus::Idle))
+    }
+
+    async fn clear_storage(&self, owner: &str, clear: ClearStorage) -> Reply<Storage> {
+        let (tap, all) = (clear.request_id.as_str(), clear.of.iter());
+        let all: Vec<_> = all.map(|one| format!("{:?} {}", one.is, one.id)).collect();
+        self.note(format!("{owner} clear_storage {} {tap}", all.join(" ")));
+        Ok(samples::storage())
     }
 
     async fn stop_preview(&self, owner: &str, stop: StopPreview) -> Reply<Vec<Preview>> {

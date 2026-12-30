@@ -435,6 +435,7 @@ pub fn initiative(view: &store::InitiativeView) -> Initiative {
             unchecked: told(&warning.unchecked),
             waited_for_by: warning.waited_for_by,
         },
+        rules_rest: vec![],
     }
 }
 
@@ -689,6 +690,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         // Only who knows the kinds can tell whether it is out of date.
         wish: None,
         said_no: None,
+        rules_rest: None,
         pull_request: view
             .sending
             .as_ref()
@@ -1829,7 +1831,7 @@ pub fn archiving(now: store::Archiving, tasks: &[store::TaskLine]) -> Archiving 
     }
 }
 
-pub fn archived_project(one: store::ArchivedProject) -> ArchivedProject {
+pub fn archived_project(one: store::ArchivedProject, only_here: i64) -> ArchivedProject {
     ArchivedProject {
         id: one.id,
         name: one.name,
@@ -1839,7 +1841,7 @@ pub fn archived_project(one: store::ArchivedProject) -> ArchivedProject {
         base: one.base,
         open_tasks: one.open_tasks,
         tasks: one.tasks,
-        only_here: one.only_here,
+        only_here,
         pause: one.pause,
         at: moment(one.at),
         by: one.by,
@@ -1896,6 +1898,7 @@ pub fn then(
             task_id: one.task,
             name: name(&one.phase),
             phase_id: one.phase,
+            generation: one.generation,
             account_id: one.account,
             after_limit: after_limit.then_some(true),
             detail,
@@ -2589,10 +2592,10 @@ pub fn may_go_on(task: &store::TaskSummary) -> bool {
 }
 
 /// How much of it waits for the owner, and since when. Once the task is over, nothing is left to
-/// decide about what happens outside, unless something failed that was asked for.
+/// decide about what happens outside, except for failures and rollbacks.
 fn asks_for(news: &store::ForOwner, stage: Stage) -> Option<(i64, i64)> {
     match stage {
-        Stage::Done | Stage::Dropped => news.failed,
+        Stage::Done | Stage::Dropped => news.after_task,
         Stage::Open | Stage::OnItsWay => Some((news.many, news.since)),
     }
 }
@@ -3338,14 +3341,14 @@ mod tests {
     }
 
     #[test]
-    fn news_of_a_task_that_is_over_asks_for_nothing_unless_something_failed() {
-        let news = |failed| store::ForOwner {
+    fn only_failures_and_rollbacks_still_ask_after_the_task_ends() {
+        let news = |after_task| store::ForOwner {
             task: "t".into(),
             artifact: "a".into(),
             title: "A pull request".into(),
             many: 3,
             since: 10,
-            failed,
+            after_task,
         };
         for stage in [Stage::Done, Stage::Dropped] {
             assert_eq!(asks_for(&news(None), stage), None);

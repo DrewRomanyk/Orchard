@@ -2,8 +2,9 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
+import type { Task } from "../../src/api/types.ts";
 import { dock, takes, SEND, sendAs } from "../browser/orchard.ts";
-import { expect, test, toApprove } from "./orchard.ts";
+import { expect, HELD, letGo, test, toApprove } from "./orchard.ts";
 
 const mine = (page: Page, text: string) => page.getByRole("group", { name: "You", exact: true }).filter({ hasText: text });
 const send = async (page: Page, text: string) => {
@@ -48,14 +49,18 @@ test("what waits can have other words or be taken back, a stop starts nothing, a
 
 test("a note is not on its way any more once the worker has it, also while that works on for long", async ({ page, orchard }) => {
   test.setTimeout(180_000);
-  // It looks for messages until there is a note, answers it, and then nothing it does ever ends.
-  await toApprove(page, orchard, ["call get_brief {}\nfrom-here\nwait 1\ncall take_messages {}\nunless note again messages\nsay The first command was pwd.\nhang\n"]);
+  // It looks for messages only once the note is there, answers it, and then nothing it does ever ends.
+  orchard.script("until", 'while [ ! -e "$1" ]; do sleep 0.2; done\n');
+  const at = (name: string) => join(orchard.dir, "scripts", `${name}.txt`);
+  await toApprove(page, orchard, [`call get_brief {}\nrun sh ${at("until")} ${at("written")}\ncall take_messages {}\nif note say The first command was pwd.\nhang\n`]);
   await dock(page).getByRole("button", { name: "Approve and start with Stand-in" }).click();
   await page.getByRole("link", { name: /Thread$/ }).first().click();
   const main = page.getByRole("main");
   await page.getByRole("textbox", { name: "Tell the worker something" }).fill("Which command was the first?");
   await expect(page.getByRole("button", { name: SEND })).toHaveText("Queue");
   await page.getByRole("button", { name: SEND }).click();
+  await expect(mine(page, "Which command")).toContainText("Waits in line");
+  orchard.script("written", "");
   await expect(mine(page, "Which command")).toContainText(/The agent got it at/);
   await expect(page.getByText("The first command was pwd.")).toBeVisible();
   await expect(main.getByText("On its way to the worker")).toHaveCount(0);
@@ -167,12 +172,13 @@ test("a note that waits stands right above the field, below what the worker said
   }
 });
 
-test("a worker that has its result right after an interrupt leaves the owner their words, which send the result back once", async ({ page, orchard }) => {
+for (const passes of [false, true]) test(`a worker that has its result right after an interrupt leaves the owner their words, which send the result back once${passes ? ", also if its check passed while the tap was on its way" : ""}`, async ({ page, orchard, wrong }) => {
   test.setTimeout(180_000);
   const last = 'call take_messages {}\nwrite quiet.txt At night nothing rings.\ncall finish_phase {"summary": "It is quiet", "gaps": [], "handled": "$ids"}\nfinish\n';
   // Only a stand-in whose account is known goes on in its conversation.
   writeFileSync(join(orchard.dir, "scripts", "signed-in"), "kim");
-  await toApprove(page, orchard, ["call get_brief {}\nsay I look around first.\nhang\n", last, "call take_messages {}\nsay I read it.\nhang\n"], "true\n");
+  await toApprove(page, orchard, ["call get_brief {}\nsay I look around first.\nhang\n", last, "call take_messages {}\nsay I read it.\nhang\n"], HELD);
+  const task = new URL(page.url()).hash.split("/")[2]!.split("?")[0]!;
   await dock(page).getByRole("button", { name: "Approve and start with Stand-in" }).click();
   await page.getByRole("link", { name: /Thread$/ }).first().click();
   await expect(page.getByText("I look around first.")).toBeVisible();
@@ -186,9 +192,27 @@ test("a worker that has its result right after an interrupt leaves the owner the
   await expect(field).toHaveValue("And say which bells ring");
   await asks.click();
   await expect(page.getByRole("textbox", { name: "What should change?" })).toHaveValue("And say which bells ring");
-  await dock(page).getByRole("button", { name: "Ask for changes", exact: true }).click();
+  const back = dock(page).getByRole("button", { name: "Ask for changes", exact: true });
+  // It is refused as well if the check only begins while the tap is on its way.
+  await expect(page.getByRole("link", { name: "Checks Unit tests still running" })).toBeVisible();
+  if (passes) {
+    // The Host sends nothing back whose checks are not the ones that the owner saw. The words stay for the next tap.
+    await page.route("**/api/phases/*/result", async (route) => {
+      await letGo(orchard);
+      await expect.poll(async () => (await orchard.ask<Task>(`/api/tasks/${task}`)).phaseDetails.flatMap(({ checks }) => checks.map(({ state }) => state))).toEqual(["pass"]);
+      await route.continue();
+    }, { times: 1 });
+    await back.click();
+    await page.getByRole("link", { name: /Thread$/ }).first().click();
+    await expect(page.getByText("This has changed since the page showed it. Look at it again.")).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole("textbox", { name: "What should change?" })).toHaveValue("And say which bells ring");
+    wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^409 .*\/result$/.test(what)));
+  }
+  await back.click();
   await page.getByRole("link", { name: /Thread$/ }).first().click();
   await expect(page.getByText("I read it.")).toBeVisible({ timeout: 60_000 });
   expect(orchard.sent().filter(({ path }) => path.endsWith("/notes"))).toHaveLength(1);
-  expect(orchard.sent().filter(({ path }) => path.endsWith("/result"))).toHaveLength(1);
+  expect(orchard.sent().filter(({ path }) => path.endsWith("/result"))).toHaveLength(passes ? 2 : 1);
+  await expect(mine(page, "And say which bells ring")).toHaveCount(1);
 });
