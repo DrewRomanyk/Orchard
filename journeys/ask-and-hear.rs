@@ -1240,6 +1240,49 @@ async fn an_older_answer_lets_no_rule_act() -> Result<()> {
     Ok(())
 }
 
+/// A slow copy says for hours that it was closed, as it was before somebody opened it again. That would be a
+/// failed merge.
+#[tokio::test]
+async fn an_older_answer_never_says_how_a_request_went() -> Result<()> {
+    for merges in [true, false] {
+        let mut world = World::by_itself().await?;
+        let merge = world.kind.acts.get_mut(MERGE).unwrap();
+        merge.later.as_mut().unwrap().later.failed = vec![is(field("state"), text("closed"))];
+        let says = |world: &World, state, changed| {
+            world.state.set(state);
+            world.changed.set(Some(changed));
+        };
+        says(&world, "open", 20);
+        let id = world.asks(MERGE).await?.unwrap();
+        says(&world, "closed", 10);
+        for _ in 0..4 {
+            world.wait(61);
+            world.look().await?;
+        }
+        let request = world.request(&id).await?;
+        assert_eq!(
+            (request.state, request.why),
+            (Some(State::NoAnswer), Some(Why::Unknown))
+        );
+        assert_eq!(world.told().await?, [told(NO_ANSWER, Some("unknown"))]);
+        let store = &world.desk.store;
+        let there = async || store.artifact("home", &world.ids.artifact).await;
+        let why = |there: orchard_store::WholeArtifact| there.artifact.why;
+        assert!(why(there().await?.unwrap()).is_some());
+        if merges {
+            says(&world, "merged", 21);
+            world.look().await?;
+            assert_eq!(world.is(&id).await?, State::Happened);
+        } else {
+            // Once the owner said it, nothing hangs on it, and its state is taken.
+            done(store.settle_action(tap(), &id, false, 5).await?);
+            world.look().await?;
+            assert_eq!(why(there().await?.unwrap()), None);
+        }
+    }
+    Ok(())
+}
+
 /// A job ran, and at the deadline nobody could tell what became of it.
 #[tokio::test]
 async fn the_last_known_run_stays_when_the_source_cannot_tell() -> Result<()> {

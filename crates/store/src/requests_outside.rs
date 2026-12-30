@@ -337,6 +337,22 @@ pub(crate) async fn holds(
     .await
 }
 
+/// Whether something was asked for here of which nobody knows yet how it went.
+pub(crate) async fn is_open(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM action_requests WHERE space=? AND artifact=? AND replaced=0
+            AND state IN ('sending','asked','running','no_answer'))",
+    )
+    .bind(space)
+    .bind(artifact)
+    .fetch_one(tx)
+    .await
+}
+
 /// In the step that lets the program of this action start, so that no crash loses which runs were
 /// there before.
 pub(crate) async fn begin(

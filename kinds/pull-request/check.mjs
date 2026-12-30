@@ -135,6 +135,7 @@ const FAULTS = [
   ["test-merge.json", "look.mjs", " && !unsettled", ""],
   ["test-merge.json", "checks.mjs", " || (check.on !== where && meets(check, one))", ""],
   ["merge.json", "act.mjs", "if (unnamed.length) no(", "if (false) no("],
+  ["merge.json", "act.mjs", "if (seen !== version) no(", "if (false) no("],
   ["old-run.json", "checks.mjs", " && newest(run(check), runs.filter(({ event }) => event === run(check).event))", ""],
   ["old-run.json", "checks.mjs", "check.current && ", ""],
   ["old-run.json", "checks.mjs", "EVENTS.includes(run(check).event) && ", ""],

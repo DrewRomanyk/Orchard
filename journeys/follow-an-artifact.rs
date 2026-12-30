@@ -478,6 +478,24 @@ async fn a_source_that_only_answers_older_for_an_hour_begins_anew_without_news()
     Ok(())
 }
 
+/// Both hours begin anew then, or the wait would hold up the state for longer than one.
+#[tokio::test]
+async fn a_clock_set_back_makes_the_hour_of_older_answers_no_longer() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (worker, ids) = desk.working("write").await?;
+    desk.see(&ids, 2, &wrong(2, Some(20), 0)).await?;
+    desk.wait(&worker, (&ids, 2), &["wrong"], 3).await?;
+    let old = wrong(1, Some(5), 5);
+    desk.see(&ids, 12 * HOUR, &old).await?;
+    desk.see(&ids, 10 * HOUR, &old).await?;
+    assert!(desk.end(11 * HOUR - 1).await?.is_empty());
+    assert_eq!(desk.end(11 * HOUR).await?, ["write"]);
+    assert_eq!(desk.see(&ids, 11 * HOUR, &old).await?, 0);
+    let there = desk.artifact("home", &ids.artifact).await?.unwrap();
+    assert_eq!(there.artifact.version, "draft-1");
+    Ok(())
+}
+
 /// The hour is one of older answers. Nobody could reach the source before, or it said that the letter
 /// is gone, and other faults can come in between.
 #[tokio::test]
@@ -535,14 +553,14 @@ async fn other_files_of_a_type_know_no_time_of_before() -> Result<()> {
 }
 
 #[tokio::test]
-async fn data_from_72_learns_the_time_with_its_next_reading() -> Result<()> {
+async fn data_from_73_learns_the_time_with_its_next_reading() -> Result<()> {
     let desk = Desk::open().await?;
     let (_, ids) = desk.working("write").await?;
     desk.see(&ids, 2, &wrong(2, Some(20), 0)).await?;
     let path = desk.dir.path().join("orchard.db");
     let raw = sqlx::SqlitePool::connect(&format!("sqlite://{}", path.display())).await?;
     let old = "ALTER TABLE artifacts DROP COLUMN source_at;
-        ALTER TABLE artifacts DROP COLUMN older_since; PRAGMA user_version = 72";
+        ALTER TABLE artifacts DROP COLUMN older_since; PRAGMA user_version = 73";
     sqlx::raw_sql(old).execute(&raw).await?;
     let host = Host::open(&path).await?;
     for (now, draft, at, why) in [(4, 2, 5, None), (5, 1, 4, Some(OLDER))] {

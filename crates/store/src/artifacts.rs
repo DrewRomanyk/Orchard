@@ -389,10 +389,12 @@ impl Store {
             }
             _ => false,
         };
-        // A wait on it ends first, or it would go on without the news that nobody gets.
+        // A wait on it ends first, or it would go on without the news that nobody gets. And an old state
+        // never says how something went that was asked for here.
         let refused = older
             && (!before.only_older_for_long(now)?
-                || artifact_links::is_waited_for(&mut tx, space, id).await?);
+                || artifact_links::is_waited_for(&mut tx, space, id).await?
+                || requests_outside::is_open(&mut tx, space, id).await?);
         let seen = match refused {
             true => Seen::Unknown(OLDER, None),
             false => seen,
@@ -407,7 +409,7 @@ impl Store {
                 // One that is gone stays gone until somebody can read it again.
                 sqlx::query(
                     "UPDATE artifacts SET why=iif(gone=1,why,?1),
-                    why_since=coalesce(why_since,?2), not_before=?3,
+                    why_since=min(coalesce(why_since,?2),?2), not_before=?3,
                     older_since=iif(?6,min(coalesce(older_since,?2),?2),older_since)
                     WHERE space=?4 AND id=?5",
                 )
@@ -509,7 +511,7 @@ struct Before {
     why_since: Option<i64>,
 }
 
-const OLDER: &str =
+pub const OLDER: &str =
     "Its source answered with a state that may be from before, so the last one stays.";
 
 impl Before {

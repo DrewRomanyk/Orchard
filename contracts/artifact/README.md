@@ -94,7 +94,7 @@ A look answers with **everything that is so now**. It keeps no notes and reports
 ```
 
 - **`version`** names the state that an action and an approval are about, such as the head commit. If it changes, a waiting question of an action is out of date. Take it from this artifact and from what it refers to, and not from its neighbours. If two switches in a file share a version, each change of one refuses the owner's tap on the other. While your program writes, it still has to protect the whole file. A version that is shared all the same misleads nobody: a question is out of date too early, and [no rule](#who-may-trigger-it) acts because of it.
-- **`changedAt`** is when the source itself last changed the artifact, such as `updatedAt` of a pull request. Give it in each answer or in none, and never fill it with the time of your look. It has to go up with each change of `version`, also with one that brings an earlier version back. With it Orchard knows [an old answer](#an-old-answer).
+- **`changedAt`** is when the source itself last changed the artifact, such as `updatedAt` of a pull request. Give it in each answer or in none, and never fill it with the time of your look. It has to go up with each change of `version`, also with one that brings an earlier version back. Orchard compares it to the millisecond. With it Orchard knows [an old answer](#an-old-answer).
 - **`entries` are the newest ones, 200 at most.** If there are older ones, say `"more": true`. So a busy artifact never gets too large to read. If none of them is one that Orchard knows, some may be missing in between, and the page and the agent read that.
 - **Entries have no gap.** Nothing that is newer than the oldest one may be missing. If you have to leave some out, leave out the oldest.
 - **If the source has no reliable order,** such as remarks that people write anywhere in a file, nobody can say which ones are the oldest. Then leave out none: with more than 200, say `unknown` and why. `more` would hide a new one.
@@ -120,7 +120,7 @@ A source with several copies of its data can answer with an older state after a 
 | The same time and the same version | It is the state now. **Nobody notices an older state here,** such as checks that passed before they were started again, if the source does not move its time with them. |
 | Never given | Each answer is the state now, and an old one is news like any other. It can end a wait. |
 
-**A refusal lasts an hour at most if nothing better comes.** Then the clock of the source went back or it lost its time, and Orchard takes the state as a first reading, which wakes nobody. A wait on it ends before that with “could not be read for an hour”.
+**A refusal lasts an hour at most if nothing better comes.** Then the clock of the source went back or it lost its time, and Orchard takes the state as a first reading, which wakes nobody. A wait on it ends before that with “could not be read for an hour”. As long as something was [asked for here](#an-action-whose-outcome-comes-later) and nobody knows how it went, the last state stays for longer, because an old one never says that. The owner can say it instead.
 
 **So give `changedAt` if a field is `perVersion` and the source has it.**
 
