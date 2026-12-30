@@ -136,6 +136,30 @@ test("Only accept stays under the pointer when the draft option arrives", async 
   await expect(draft).toBeVisible();
 });
 
+test("a menu opened before a pull request appeared cannot choose how to open one", async ({ page, orchard }) => {
+  lastResult(orchard);
+  const task = orchard.mock.task("t-late");
+  await orchard.open("tasks/t-late?phase=t-late-build");
+  const ways = dock(page).getByRole("button", { name: "Other ways" });
+  await expect(accept(page)).toBeEnabled();
+  await ways.click();
+  const draft = page.getByRole("menuitemradio", { name: "As a draft" });
+  await expect(draft).toBeEnabled();
+  task.pullRequest = {
+    shown: { id: "s-1", tries: 1 }, letBe: false, state: "opened", stands: "open", resultId: "res-older", host: "github.com", repository: "tide/timer", base: "next", branch: "orchard/t-late", commit: "8fb29250",
+    title: task.title, sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false, notLinked: false, number: 7, address: "https://github.com/tide/timer/pull/7",
+  };
+  orchard.mock.changed([task.id], [task.projectId]);
+  await expect(accept(page)).toHaveText("Accept and send it to #7");
+  await expect(draft).toBeDisabled();
+  await expect(page.getByRole("menuitemradio", { name: "Accept and open the pull request" })).toBeDisabled();
+  await tapRow(page.getByRole("menuitemradio", { name: "Only accept" }));
+  await expect(accept(page)).toHaveText("Accept");
+  await ways.click();
+  await expect(page.getByRole("menuitemradio", { name: "Accept and send it to #7" })).toBeEnabled();
+  await expect(draft).toHaveCount(0);
+});
+
 test("the last accepted result of a project without GitHub leads to where its repository is named", async ({ page, orchard }) => {
   passing(orchard);
   const { mock } = orchard;
