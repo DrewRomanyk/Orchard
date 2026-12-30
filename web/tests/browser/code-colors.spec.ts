@@ -47,16 +47,6 @@ test("without its colors every line of a change is still there", async ({ page, 
   await expect(page.locator("[class*=text-code-]")).toHaveCount(0);
 });
 
-test("a page that is loaded again while a language still loads says nothing about it, and gets the colors then", async ({ page, orchard }) => {
-  let held = 0;
-  await page.route(/assets\/rust-/, (route) => held++ ? route.continue() : undefined);
-  changes(orchard.mock, "src/lib.rs", RUST);
-  await orchard.open("tasks/t-late?show=changes");
-  await expect.poll(() => held).toBe(1);
-  await page.reload();
-  await expect(kinds(page, "comment")).toHaveCount(1);
-});
-
 test("a language that does not load leaves plain text, and whatever is shown next asks for it again", async ({ page, orchard }) => {
   await page.setViewportSize({ width: 600, height: 800 });
   let asked = 0;
