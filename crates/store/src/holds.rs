@@ -648,7 +648,8 @@ async fn in_orchard(
             -- As long as nobody can tell which, a no of each of them counts and a yes of none.
             unclear AS (SELECT 1 WHERE (SELECT count(DISTINCT line) FROM sent)>1),
             -- Somebody put the commit of another change onto this pull request. A yes to that one is none here.
-            known AS (SELECT c.line FROM changes_of_artifacts c WHERE c.space=?1 AND c.artifact=?2),
+            known AS (SELECT line FROM changes_of_artifacts WHERE space=?1 AND artifact=?2
+                UNION ALL SELECT line FROM linked_changes WHERE space=?1 AND artifact=?2),
             foreign_one AS (SELECT 1 WHERE EXISTS (SELECT 1 FROM known)
                 AND NOT EXISTS (SELECT 1 FROM sent WHERE line IN (SELECT line FROM known))),
             states AS (SELECT c.state FROM sent s JOIN phases p ON p.space=?1 AND p.line=s.line

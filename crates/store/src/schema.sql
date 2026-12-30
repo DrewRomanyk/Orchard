@@ -1897,10 +1897,20 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.line, p.position,
 FROM phases p
 WHERE NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = p.space AND x.phase = p.id);
 
+-- Of which changes a pull request is that Orchard did not open: those of the steps that the owner has it at, also
+-- under another kind or for another task. This is apart from `changes_of_artifacts`, because SQLite would
+-- read a `UNION` of both as a whole for each row outside of it.
+CREATE VIEW IF NOT EXISTS linked_changes AS
+SELECT b.space, p.task, p.line, b.id AS artifact FROM artifacts b
+JOIN artifact_links k ON k.space = b.space AND k.ended IS NULL AND k.confirmed = 1 AND (k.artifact = b.id
+    OR k.artifact IN (SELECT m.other FROM same_changes m WHERE m.space = b.space AND m.artifact = b.id))
+JOIN phases p ON p.space = k.space AND p.id = k.phase AND p.line IS NOT NULL
+WHERE NOT EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = b.space AND c.artifact = b.id);
+
 -- Which phase gets the news of a link: its own as long as that is not over, and otherwise the first
 -- one of its change that is not. That is the one that it is the pull request of, also if somebody linked it
--- to a step of another one, or else the one of the phase. NULL after the last one, and then the owner gets
--- it, because the agent of another change is about something else.
+-- to a step of another one, or else the one of the phase, or of another link to the same. NULL after the last
+-- one, and then the owner gets it, because the agent of another change is about something else.
 CREATE VIEW IF NOT EXISTS link_phases AS
 SELECT l.space, l.id AS link, l.task, l.artifact, coalesce(
     (SELECT f.phase FROM phase_facts f WHERE f.space = l.space AND f.phase = l.phase
@@ -1914,7 +1924,11 @@ SELECT l.space, l.id AS link, l.task, l.artifact, coalesce(
             WHERE c.space = l.space AND c.task = l.task AND c.artifact = l.artifact),
         f.line IN (SELECT c.line FROM changes_of_artifacts c
             WHERE c.space = l.space AND c.task = l.task AND c.artifact = l.artifact),
-        coalesce(f.line = (SELECT p.line FROM phases p WHERE p.space = l.space AND p.id = l.phase), 1))
+        coalesce(f.line = (SELECT p.line FROM phases p WHERE p.space = l.space AND p.id = l.phase),
+            f.line IS NULL OR f.line IN (SELECT k.line FROM linked_changes k
+                WHERE k.space = l.space AND k.task = l.task AND k.artifact = l.artifact)
+            OR NOT EXISTS (SELECT 1 FROM linked_changes k
+                WHERE k.space = l.space AND k.task = l.task AND k.artifact = l.artifact)))
         ORDER BY f.position LIMIT 1)) AS phase
 FROM artifact_links l WHERE l.ended IS NULL;
 

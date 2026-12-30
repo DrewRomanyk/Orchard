@@ -1689,31 +1689,23 @@ async fn is_over(
         .stops_request(tx, space)
         .await?
         .is_some()
-        || is_of_what_is_out(tx, space, (task, artifact)).await?
+        || is_of_what_is_out(tx, space, artifact).await?
     {
         return Ok(true);
     }
     Ok(who != Who::ByItself && is_accepted(tx, space, task).await?)
 }
 
-/// Whether nobody works any more on whatever this is the pull request of. If Orchard did not open it, the step
-/// that it was linked to says that. Without one nobody can tell, and then it is of the whole task.
-async fn is_of_what_is_out(
-    tx: &mut SqliteConnection,
-    space: &str,
-    (task, artifact): (&str, &str),
-) -> Result<bool> {
+/// Whether nobody works any more on whatever this is the pull request of. If Orchard did not open it, the steps
+/// where the owner has it say that. Without one nobody can tell, and then it is of the whole task.
+async fn is_of_what_is_out(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<bool> {
     sqlx::query_scalar(
-        "WITH sent AS (SELECT c.line FROM changes_of_artifacts c WHERE c.space=?1 AND c.artifact=?2),
-        its AS (SELECT line FROM sent
-            UNION SELECT p.line FROM artifact_links k JOIN phases p ON p.space=k.space AND p.id=k.phase
-                WHERE k.space=?1 AND k.artifact=?2 AND k.task=?3 AND k.ended IS NULL
-                AND NOT EXISTS (SELECT 1 FROM sent))
+        "WITH its AS (SELECT line FROM changes_of_artifacts WHERE space=?1 AND artifact=?2
+            UNION ALL SELECT line FROM linked_changes WHERE space=?1 AND artifact=?2)
         SELECT count(*)>0 AND count(*)=count(l.out_by) FROM its JOIN lines l ON l.space=?1 AND l.id=its.line",
     )
     .bind(space)
     .bind(artifact)
-    .bind(task)
     .fetch_one(tx)
     .await
 }

@@ -237,10 +237,13 @@ impl Store {
     /// whoever works on this step. One that designs is of no change, so all of them are for it.
     pub async fn of_other_changes(&self, space: &str, phase: &str) -> Result<BTreeSet<String>> {
         let all: Vec<String> = sqlx::query_scalar(
-            "SELECT DISTINCT c.artifact FROM phases p
-            JOIN changes_of_artifacts c ON c.space=p.space AND c.task=p.task AND c.line<>p.line
-            WHERE p.space=?1 AND p.id=?2 AND NOT EXISTS (SELECT 1 FROM changes_of_artifacts o
-                WHERE o.space=c.space AND o.artifact=c.artifact AND o.line=p.line)",
+            "WITH own AS (SELECT task, line FROM phases WHERE space=?1 AND id=?2 AND line IS NOT NULL),
+            known AS MATERIALIZED (SELECT line, artifact FROM changes_of_artifacts
+                    WHERE space=?1 AND task=(SELECT task FROM own)
+                UNION ALL SELECT line, artifact FROM linked_changes
+                    WHERE space=?1 AND task=(SELECT task FROM own))
+            SELECT DISTINCT artifact FROM known WHERE line<>(SELECT line FROM own)
+                AND artifact NOT IN (SELECT artifact FROM known WHERE line=(SELECT line FROM own))",
         )
         .bind(space)
         .bind(phase)

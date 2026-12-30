@@ -1159,7 +1159,7 @@ async fn an_approval_is_for_what_becomes_of_each_change_as_it_was_shown() -> Res
     sqlx::query("UPDATE sendings SET state='opened', request_there='yes', number=8, stood='open'")
         .execute(&desk.raw)
         .await?;
-    let old = why(approve(&desk, &task, &seen, None).await?);
+    let old = why(approve(&desk, &task, &halfway, None).await?);
     assert_eq!(old, Some(Refusal::Outdated), "its pull request stays open");
     let seen = writes(&desk, &task, &design(&THREE[..2])).await?;
     assert_eq!(seen.stay, [(format!("{task}-3"), Some(8))]);

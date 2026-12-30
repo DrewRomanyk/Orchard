@@ -422,7 +422,7 @@ fn goes(allowed: Allowed) -> String {
 /// What still had to look at it is no less than before.
 #[tokio::test]
 async fn a_rule_leaves_the_pull_request_of_a_change_that_is_out_alone() -> Result<()> {
-    let change = Change::open().await?;
+    let mut change = Change::open().await?;
     change.sent("one").await?;
     change.desk.another_change(&change.task).await?;
     let of = format!("UPDATE sendings SET artifact='{}'", change.id);
@@ -440,6 +440,36 @@ async fn a_rule_leaves_the_pull_request_of_a_change_that_is_out_alone() -> Resul
         UPDATE artifact_links SET phase=(SELECT id FROM phases WHERE position=1)";
     change.sql(by_hand).await?;
     assert_eq!(change.by_rule().await?, over);
+    // Another kind knows it too, and the owner linked that one to the whole task.
+    let card = change.by_another_kind(ADDRESS).await?;
+    change.card_reads(&card, good("one")).await?;
+    let first = std::mem::replace(&mut change.id, card.clone());
+    assert_eq!(change.by_rule().await?, over);
+    let raw = &change.desk.raw;
+    let next: String = sqlx::query_scalar("SELECT id FROM phases WHERE line=?1||'-2' LIMIT 1")
+        .bind(&change.task)
+        .fetch_one(raw)
+        .await?;
+    let not_its = change.desk.store.of_other_changes("home", &next).await?;
+    assert_eq!(not_its, [first.clone(), card.clone()].into());
+    let news: Vec<Option<String>> = sqlx::query_scalar("SELECT phase FROM link_phases")
+        .fetch_all(raw)
+        .await?;
+    assert_eq!(news, [None, None], "the next change hears nothing of it");
+    // The same for another task that has it.
+    let other = change.desk.task("Colors").await?;
+    let moves = format!("UPDATE artifact_links SET task='{other}' WHERE artifact='{card}'");
+    change.sql(&moves).await?;
+    assert_eq!(change.by_rule().await?, over);
+    // An agent can say of anything that it is of its step.
+    change
+        .sql("UPDATE artifact_links SET confirmed=0 WHERE phase IS NOT NULL")
+        .await?;
+    assert_ne!(change.by_rule().await?, over);
+    change
+        .sql("UPDATE artifact_links SET confirmed=1; UPDATE artifact_links SET ended=1 WHERE phase IS NULL")
+        .await?;
+    change.id = first;
     change.sql(&out("NULL")).await?;
     assert!(change.plan().await?.is_some(), "it is back");
     // Nobody knows of which change it is, only that its commit is one that was sent for this one. So the review of
@@ -2142,7 +2172,7 @@ async fn data_from_before_takes_a_hold() -> Result<()> {
         .fetch_one(&change.desk.raw)
         .await?;
     let before = "DROP TRIGGER draft_yes_sent_back; DROP TRIGGER draft_yes_brought_back;
-        DROP VIEW link_phases; DROP VIEW changes_of_artifacts; DROP VIEW actions_for_owner;
+        DROP VIEW link_phases; DROP VIEW linked_changes; DROP VIEW changes_of_artifacts; DROP VIEW actions_for_owner;
         CREATE VIEW actions_for_owner AS SELECT x.space, x.id, x.artifact FROM open_actions x
             WHERE x.state IN ('asks', 'unsure');
         DROP TRIGGER needs_person_insert; DROP TRIGGER needs_person_update;

@@ -161,4 +161,5 @@ WHEN new.taken_back IS NOT NULL AND old.taken_back IS NULL BEGIN
         (SELECT artifact FROM artifacts_of_tasks WHERE space = new.space AND task = new.task);
 END;
 
+DROP VIEW linked_changes;
 DROP VIEW changes_of_artifacts;
