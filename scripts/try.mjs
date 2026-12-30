@@ -164,6 +164,8 @@ export function sayEnd(end, commit) {
 
 // The first is GitHub's number for everybody, the second how many a check had at once at most on 2026-12-28.
 export const PLACES = 20, OF_A_CHECK = 11, MOST = 4;
+/** GitHub gives at most five Macs at once for everybody, and they are among those places. The Mac's part of one change takes four. */
+export const MOST_MACS = 5, OF_A_MACS_PART = 4;
 /** After so many minutes GitHub cuts a try, as try.yml says. */
 export const LIMIT = 20;
 const isOf = name => run => run.path === `.github/workflows/${name}.yml` && run.status !== "completed";
@@ -177,13 +179,15 @@ const placeOf = run => /in place ([1-4])$/.exec(run.display_title)?.[1];
 const isPlaying = job => job.status === "in_progress";
 /** Whether a job of a check waits for a computer, longer than each one does at first. */
 const isShort = (checks, now) => checks.flat().some(job => job.status === "queued" && now - Date.parse(job.created_at) > 20_000);
+/** How many of the places Macs have or get next. More of their jobs wait for a Mac and take no other computer. The last job of each needs seconds. */
+export const ofMacs = runs => Math.min(MOST_MACS, OF_A_MACS_PART * runs.filter(isOf("mac")).length);
 /** Which place a new try may take, or why there is none. `checks` has the jobs of each check that runs, and `ofMain` how many computers a whole run of `main` has. */
 export function freePlace(runs, checks, ofMain = 0, now = Date.now()) {
   if (isShort(checks, now)) return { by: "checks", isFull: true, why: "a job of a check waits for a computer" };
   const tries = runs.filter(isOf("try")), taken = tries.map(placeOf), place = ["1", "2", "3", "4"].find(one => !taken.includes(one));
   if (tries.length >= MOST || !place) return { by: "tries", why: `all ${MOST} places for tries are taken` };
-  const need = checks.reduce((sum, jobs) => sum + wants(jobs), ofMain);
-  return need + tries.length < PLACES ? { place } : { by: "checks", isFull: checks.flat().filter(isPlaying).length + ofMain + tries.length >= PLACES, why: `${checks.length} check${checks.length === 1 ? "" : "s"}${ofMain > 0 ? ` and a whole run of ${TRUNK}` : ""} may want ${need} of GitHub's ${PLACES} computers` };
+  const macs = ofMacs(runs), need = checks.reduce((sum, jobs) => sum + wants(jobs), ofMain + macs);
+  return need + tries.length < PLACES ? { place } : { by: "checks", isFull: checks.flat().filter(isPlaying).length + ofMain + macs + tries.length >= PLACES, why: `${checks.length} check${checks.length === 1 ? "" : "s"}${ofMain > 0 ? ` and a whole run of ${TRUNK}` : ""}${macs > 0 ? ` and ${macs} Macs` : ""} may want ${need} of GitHub's ${PLACES} computers` };
 }
 /** The youngest try, if it has to make room because a job of a check waits. After one that just went, that job needs a moment to take its place. */
 export function makesRoom(runs, checks, ofMain = 0, now = Date.now()) {

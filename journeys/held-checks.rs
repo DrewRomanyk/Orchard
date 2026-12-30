@@ -1,7 +1,6 @@
 // Guards room, rights, data: no check reaches the next one, also after a crash, and one that was stopped is no pass
 //! No check reaches the next one, whatever it leaves behind, and nobody calls it a result when
 //! Orchard cannot say how a check ended. All through the real program.
-#![cfg_attr(on_a_mac_too, doc = "Finds and ends in another way what is left")]
 
 mod program;
 
@@ -152,6 +151,7 @@ fn unique(name: &str) -> String {
     format!("{name}-{}", std::process::id())
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Finds and ends in another way what is left")]
 #[test]
 fn a_check_leaves_nothing_to_the_next_one() {
     let name = unique("poisoner");
@@ -197,6 +197,7 @@ fn a_check_leaves_nothing_to_the_next_one() {
 
 /// The Host and both halves of the leash end by force. On a Mac only the next Host can clean up.
 /// On Linux the kernel ends the check with its leash.
+#[cfg_attr(on_a_mac_too, doc = "Finds and ends in another way what is left")]
 #[test]
 fn a_restarted_host_ends_an_old_check_before_a_new_one_starts() {
     let name = unique("survivor");
@@ -236,6 +237,7 @@ fn a_restarted_host_ends_an_old_check_before_a_new_one_starts() {
 
 /// Something ends the half of the leash that could look. What the check says then counts for
 /// nothing, and the next check is as good as ever.
+#[cfg_attr(on_a_mac_too, doc = "Finds and ends in another way what is left")]
 #[test]
 fn a_check_nobody_could_look_after_has_no_result() {
     let name = unique("hidden");
@@ -325,6 +327,7 @@ fn a_worker_finishes_a_task_that_has_no_checks() {
 }
 
 /// One that hangs does not hold up the others for longer than the owner wants.
+#[cfg_attr(on_a_mac_too, doc = "Finds and ends in another way what is left")]
 #[test]
 fn the_owner_stops_one_check_and_the_others_go_on() {
     let checks = json!([
@@ -518,6 +521,7 @@ fn the_checks_of_a_dropped_task_go_on_once_it_is_taken_up() {
     });
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Finds and ends in another way what is left")]
 #[test]
 fn the_inner_leash_can_still_end_a_detached_check_after_a_crash() {
     let name = unique("detached-check");
