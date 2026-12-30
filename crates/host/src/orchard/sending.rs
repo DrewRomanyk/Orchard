@@ -24,8 +24,8 @@ use orchard_runner::{
 };
 use orchard_store::{
     Arrived, CheckState, CheckView, Decided, FoundSending, GH, IN_LINE, LinkedSending, NewSending,
-    PhaseView, ProjectView, ResultView, RulesFor, SendingState, SendingView, Speaker, Stood, Tap,
-    TaskView, There as Has, UpstreamView, Worked, within,
+    PhaseSummary, PhaseView, ProjectView, ResultView, RulesFor, SendingState, SendingView, Speaker,
+    Stood, Tap, TaskView, There as Has, UpstreamView, Worked, within,
 };
 use tokio::{
     runtime::Handle,
@@ -188,6 +188,16 @@ impl<'a> Of<'a> {
     }
 }
 
+// A designer can start at an older commit than the builder, or never start if the owner wrote
+// the design. A retry must use the same base as the first send.
+fn work_of(view: &TaskView) -> impl Iterator<Item = (&PhaseSummary, &PhaseView)> {
+    view.summary
+        .phases
+        .iter()
+        .zip(&view.phases)
+        .filter(|(summary, phase)| summary.status != Status::LeftOut && !phase.designs)
+}
+
 /// All the work of a task.
 struct Span {
     /// Where it began.
@@ -198,7 +208,9 @@ struct Span {
 impl Span {
     /// Of a draft that went out already. The task can have other work since.
     fn of_draft(view: &TaskView, what: &NewSending) -> Reply<Self> {
-        let first = view.phases.first().and_then(|phase| phase.base.as_ref());
+        let first = work_of(view)
+            .next()
+            .and_then(|(_, phase)| phase.base.as_ref());
         let Some(parent) = first else {
             return Err(blocked(NO_START));
         };
@@ -236,11 +248,7 @@ impl<'a> Finished<'a> {
             ));
         }
         let mut done = Vec::new();
-        for (summary, phase) in view.summary.phases.iter().zip(&view.phases) {
-            // Whoever designed changed nothing, and building can begin at a newer commit than they did.
-            if summary.status == Status::LeftOut || phase.designs {
-                continue;
-            }
+        for (summary, phase) in work_of(view) {
             let result = summary.result.as_ref();
             let accepted = result.filter(|r| r.decision.as_ref().is_some_and(|d| d.accepted));
             let Some(result) = accepted else {

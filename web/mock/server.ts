@@ -3244,6 +3244,7 @@ export class Mock {
       // Everything is looked at before anything is accepted. What fails later takes nothing back.
       const then = b.sends && { ...b.sends, requestId: `${b.requestId}-sends` };
       if (then) this.#sameAs(then, this.#proposed(task, result.id));
+      if (b.decision === "only_accept") delete task.drafts;
       result.decision = { kind: "accepted", by: this.world.owner, at: iso(), checks: checksThen, ...(b.note && { note: b.note }) };
       phase.takenUp = [];
       if (!phase.readOnly) phase.delivery = this.#delivery(phase);

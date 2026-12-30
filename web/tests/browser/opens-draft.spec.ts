@@ -1,6 +1,6 @@
 // Guards rights, tap: what the owner reads before they allow a draft or end one, and that nothing else acts there
 import type { Page } from "@playwright/test";
-import { about, audit, dock, expect, startLater, test, type Orchard } from "./orchard.ts";
+import { about, audit, dock, expect, reads, startLater, tapRow, test, type Orchard } from "./orchard.ts";
 
 const TICK = "Open the work as a draft pull request by itself";
 const places = ({ mock }: Orchard) => { mock.project("prj-orchard").upstream = { host: "github.com", repository: "tide/timer", branch: "next", readAt: "2026-12-21T09:00:00Z" }; };
@@ -228,4 +228,37 @@ test("only the owner ends a draft, and an older choice for that stays in sight u
   await expect(step.getByRole("button", { name: /^(Change this|Let somebody else)/ })).toHaveCount(0);
   await expect(rests).toHaveCount(0);
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/rules", body: { action: "make_ready", artifactId: id, who: "owner" } });
+});
+
+test("Only accept takes back permission for a draft before it leaves", async ({ page, orchard }) => {
+  places(orchard);
+  const task = orchard.mock.task("t-late");
+  task.phaseDetails.splice(1);
+  for (const check of task.phaseDetails[0]!.checks) check.state = "pass";
+  task.drafts = { number: 1, says: said, by: orchard.mock.world.owner, at: "2026-12-21T09:00:00Z" };
+  await orchard.open("tasks/t-late?phase=t-late-build");
+  await dock(page).getByRole("button", { name: "Other ways" }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "Only accept" }));
+  await dock(page).getByRole("button", { name: "Accept", exact: true }).click();
+  await expect.poll(() => task.drafts).toBeUndefined();
+  await expect(dock(page).getByRole("button", { name: "Open pull request" })).toBeVisible();
+});
+
+test("removing a project rule never ticks the draft choice on an open approval", async ({ page, orchard }) => {
+  places(orchard);
+  const path = "/api/tasks/t-guide/may-draft";
+  let afterYes = true;
+  await page.route(`**${path}`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), afterYes } });
+  });
+  await orchard.open("tasks/t-guide?show=design");
+  await expect(tick(page)).toBeVisible();
+  await expect(tick(page)).not.toBeChecked();
+  afterYes = false;
+  await reads(page, path, () => orchard.mock.dropStreams());
+  await expect(tick(page)).not.toBeChecked();
+  await approves(page);
+  await expect.poll(() => orchard.mock.task("t-guide").design.publication?.number).toBe(1);
+  expect(body(orchard)).not.toHaveProperty("drafts");
 });
