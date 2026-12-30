@@ -87,13 +87,12 @@ export function addWords(host: ReturnType<typeof useHost>, to: string, words: st
   host.setDraft(to, hasLines(there, words) ? there : beside(there, words));
 }
 /**
- * What is written there, also by another window since this page was loaded. Words that somebody sends right now are not left
- * to send: if they do not arrive, `giveBack` puts them back beside what stands there then.
+ * What is written there, by another window since this page was loaded or else here. Words that somebody sends right now are
+ * not left to send: if they do not arrive, `giveBack` puts them back beside what stands there then.
  */
 function standsAt(host: ReturnType<typeof useHost>, key: string): string {
-  const there = host.keptDraft<string>(key) ?? "";
-  const goes = host.keptDraft<{ told: { text?: string } }>(`${key} sent`)?.told ?? host.keptDraft<Tapped>(tappedOf(key))?.body;
-  return goes?.text?.trim() === there.trim() ? "" : there;
+  const go = [host.keptDraft<{ told: { text?: string } }>(`${key} sent`)?.told, host.keptDraft<Tapped>(tappedOf(key))?.body].map((one) => one?.text?.trim());
+  return [host.keptDraft<string>(key), host.draft<string>(key)].find((there) => there?.trim() && !go.includes(there.trim())) ?? "";
 }
 
 /**
