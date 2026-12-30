@@ -601,6 +601,11 @@ async fn what_an_agent_asked_for_waits_for_the_owner_after_their_rules_act_again
             desk.drop(&task).await?;
             desk.take_up(&task).await?;
             let wish = office.asks(&office.lead, &task, "It is done.").await?;
+            // Most ask while they work on an earlier step, and what is sent is the result of the last one.
+            let earlier = "UPDATE create_wishes SET (phase, generation)=(SELECT r.phase, r.generation FROM results r
+                JOIN phases p ON p.id=r.phase WHERE p.task=? ORDER BY p.position LIMIT 1 OFFSET 1) WHERE id=?";
+            let earlier = sqlx::query(earlier).bind(&task).bind(&wish.id);
+            assert_eq!(earlier.execute(&desk.raw).await?.rows_affected(), 1);
             let asks = (HOW, CameBack::TakenUp.says());
             let of = office.due(&task).await?.expect("a question");
             let waits = store.wait_for_owner("home", &of, Some(&wish.id), asks, 5);
