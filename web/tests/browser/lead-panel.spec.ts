@@ -509,6 +509,13 @@ test("questions that wait for a Lead that rests come to the owner with another o
   await expect(act).toHaveAttribute("aria-disabled", "true");
   await page.keyboard.press("Escape");
   await expect(asks(page)).toHaveCount(0);
+  // A Lead that starts fresh gets them, so that question names none.
+  await fresh(page).click();
+  await expect(begin(page)).toBeEnabled();
+  await expect(asksFirst(page)).toContainText("the new Lead does not remember it");
+  await expect(asksFirst(page)).not.toContainText("Questions that");
+  await asksFirst(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(asksFirst(page)).toHaveCount(0);
   // Another model keeps them.
   await asksFor(page, "GPT Large");
   await expect(chosen(page)).toHaveAccessibleName("Who answers: Codex, GPT Large");

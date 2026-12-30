@@ -59,13 +59,13 @@ const capital = (words: string): string => words[0]!.toUpperCase() + words.slice
 
 /**
  * What a tap ends of the Lead that is there. `next` is who gets the owner's words that nobody answered, and `stays` that it is on the same
- * account. `by` is that tap, where its button does not stand beside it.
+ * account. `keeps` says that the next Lead still gets the questions that only wait. `by` is that tap, where its button does not stand beside it.
  */
-export function Ends({ lead, next, stays = false, by = "this" }: { lead: Lead; next?: "the new Lead" | "it" | undefined; stays?: boolean; by?: string }) {
+export function Ends({ lead, next, stays = false, keeps = stays, by = "this" }: { lead: Lead; next?: "the new Lead" | "it" | undefined; stays?: boolean; keeps?: boolean; by?: string }) {
   const back = " Questions that it was looking at come to you.";
   if (lead.status === "working") return !stays && <p>The Lead is at work, and {by} stops it now.{back}{next && ` A message of yours without an answer goes to ${next} with your next tap on Send.`}</p>;
   if (isGoingOn(lead.run)) return <p>You interrupted the Lead, and it is about to go on with your words. {capital(by)} keeps it from that.{back}{next && ` Your words go to ${next} with your next tap on Send.`}</p>;
-  return !stays && lead.waiting.length > 0 && <p>Questions that wait for the Lead come to you.</p>;
+  return !keeps && lead.waiting.length > 0 && <p>Questions that wait for the Lead come to you.</p>;
 }
 
 /** What `Ends` says, for a tap that rests on it. */
@@ -89,7 +89,7 @@ export function Fresh({ project, lead, talk }: { project: string; lead: Lead; ta
     <LeadQuestion open={asking} set={ask} title="Start fresh with a new Lead?" act={<Begin {...{ project, lead, talk, off, works }} />}
       trigger={<Button variant="outline" size="sm" className="shrink-0 touch:min-h-touch" focusableWhenDisabled disabled={closes} title={closes ? off : "Begin with a new Lead. It asks first."}><Again />{FRESH}</Button>}>
       <p>It reads the project again. What was said here stays for you to read, but the new Lead does not remember it.</p>
-      <Ends lead={lead} next="the new Lead" />
+      <Ends lead={lead} next="the new Lead" keeps />
     </LeadQuestion>
   );
 }
