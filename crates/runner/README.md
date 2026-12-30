@@ -257,4 +257,4 @@ mise exec -- cargo test -p orchard-runner --test self_check as_the_host -- --ign
 
 `cargo test -p orchard-runner` needs Git and Node, on Linux also bubblewrap, `jq`, `ps` and `python3`, and no network or agent tool. [Samples](tests/samples/README.md) of tool output say whether they were recorded or written from documentation. `tests/real.rs`, `tests/self_check.rs` and one test in `tests/programs.rs` run only by hand. `tests/long_answers.rs` starts the real Codex where it is installed, with a server of its own in place of the model.
 
-Each package has a permissive license: MIT or Apache-2.0, and `unicode-ident`, which only helps to build, also Unicode-3.0. `close_fds`, `rustix` and `signal-hook` do what the standard library cannot do without unsafe code.
+Each package has a permissive license: MIT or Apache-2.0, and `unicode-ident`, which only helps to build, also Unicode-3.0. `close_fds`, `rustix` and `signal-hook` do what the standard library cannot do without unsafe code, and so does `sysinfo`, which only a Mac needs.

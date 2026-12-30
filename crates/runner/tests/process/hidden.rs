@@ -153,17 +153,27 @@ fn what_a_command_of_claude_code_left_ends_with_its_run_and_nobody_elses() {
             "chdir \"/\"; $ENV{{TMPDIR}} = \"{temporary}\"; \
              $ENV{{CLAUDE_CODE_TMPDIR}} = \"{temporary}\""
         );
-        hide(name, &env, &other())
+        // More empty arguments than variables, which `sysinfo` counts wrong.
+        let more = match name {
+            "short, empty" => r#", ("") x 999"#,
+            _ => "",
+        };
+        hide(name, &env, &(other() + more))
     };
     let its = [
         ("short", format!("{short}/claude-{me}")),
         ("long", format!("{scratch}/claude-{me}")),
+        ("short, empty", format!("{short}/claude-{me}")),
     ];
     let others = [
         ("next run", format!("{scratch}0/claude-{me}")),
         ("next way", format!("{short}0/claude-{me}")),
         ("session", format!("/tmp/claude-{me}")),
         ("other user", format!("{short}/claude-{}", me + 1)),
+        // For `ps` these end like the run's own.
+        ("spaces", format!("{short}/claude-{me}  ")),
+        ("like the next", format!("{scratch} B=2")),
+        ("inside", format!("/tmp TMPDIR={scratch}")),
     ];
     for finishes in [false, true] {
         let mut script: Vec<_> = its.iter().map(|(name, at)| with(name, at)).collect();
@@ -202,8 +212,8 @@ fn what_a_command_of_claude_code_left_ends_with_its_run_and_nobody_elses() {
         for (name, _) in &others {
             end(stage.number(name));
         }
-        assert_eq!(its_live, [false; 2], "{finishes}");
-        assert_eq!(others_live, [true; 4], "{finishes}");
+        assert_eq!(its_live, [false; 3], "{finishes}");
+        assert_eq!(others_live, [true; 7], "{finishes}");
         assert!(ended.stopped.confirmed, "{:?}", ended.stopped);
         for (name, _) in its.iter().chain(&others) {
             fs::remove_file(stage.path("work").join(name)).unwrap();

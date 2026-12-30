@@ -361,7 +361,7 @@ fn ready(host: &Orchard) -> Value {
         let work = known.clone().find(|one| one["name"] == "Work").unwrap();
         // A gateway that is not found can still be there in a moment.
         let says = work["why"].as_str().unwrap_or_default();
-        if work.get("asking").is_none() || !says.contains("is still asking") {
+        if !says.contains("is still asking") {
             return work.clone();
         }
         thread::sleep(std::time::Duration::from_millis(50));
