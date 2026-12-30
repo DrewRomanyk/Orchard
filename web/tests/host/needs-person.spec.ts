@@ -91,6 +91,7 @@ test("an initiative has the same switches below its aim", async ({ page, orchard
   await takes(page, /^Stand-in/);
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page).toHaveURL(/#\/initiatives\/[^/?]+\?panel=lead\./);
+  await page.getByRole("button", { name: "Close the panel" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Quiet nights" })).toBeVisible();
   const id = /initiatives\/([^/?]+)/.exec(page.url())![1]!;
   await page.goto(`${orchard.url}#/initiatives/${id}/change`);
