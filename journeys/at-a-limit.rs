@@ -4,6 +4,8 @@
 
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod desk;
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod outside;
 
 use desk::*;
 use orchard_core::{
@@ -1649,4 +1651,124 @@ async fn an_account_from_before_keeps_nothing() -> Result<()> {
     done(desk.store.set_keeps(tap(), "codex", Some(30), None).await?);
     assert_eq!(known(&desk).await?.keeps, Some(30));
     Ok(())
+}
+
+async fn after_news(desk: &Desk, worker: &Worker, order: Order<'_>) -> Result<Handed> {
+    use orchard_store::{Waiting, WaitsFor};
+    use outside::Letter;
+    let store = &desk.store;
+    let letter = outside::followed(store, "home", &worker.phase, &Letter::default()).await?;
+    let on = [WaitsFor {
+        artifact: letter.artifact.clone(),
+        reading: 1,
+        events: vec!["signed".into()],
+    }];
+    let saving = Saving {
+        after: 0,
+        files: "base",
+        note: "",
+        handled: &[],
+    };
+    assert_eq!(
+        store.wait_for(worker, saving, &on, 7, 1).await?,
+        Waiting::Began
+    );
+    assert!(store.confirm_stopped(worker).await?);
+    let signed = Letter {
+        signed: true,
+        ..Letter::default()
+    };
+    assert_eq!(
+        outside::see(store, "home", &letter.artifact, 2, &signed).await?,
+        1
+    );
+    store
+        .end_waits("home", &["letter".into()].into(), &|| 60_000)
+        .await?;
+    Ok(store.continue_awaited(worker, order).await?.unwrap())
+}
+
+async fn after_answer(desk: &Desk, worker: &Worker, order: Order<'_>) -> Result<Handed> {
+    use orchard_store::{Choice, GoesOn, PauseShown};
+    let question = desk.asks(worker).await?;
+    let choice = Choice {
+        request: &question,
+        version: 1,
+        publication: 1,
+        wording: 1,
+        response: None,
+        note: "There.",
+    };
+    let on = GoesOn {
+        account: order.account,
+        asks: order.asks,
+        plan: 0,
+        newest: 1,
+        pause: PauseShown::default(),
+        without: None,
+        starts_from: &desk.starts_from().await?,
+    };
+    let receiver = Receiver {
+        generation: worker.generation,
+        ..Receiver::default()
+    };
+    done(
+        desk.store
+            .answer_and_go_on(tap(), &[choice], receiver, on)
+            .await?,
+    );
+    Ok(desk
+        .store
+        .start_approved("home", &worker.phase, "base", order, Some("drew"))
+        .await?
+        .unwrap())
+}
+
+async fn at_the_backup(news: bool) -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(backup("google"))).await?);
+    done(
+        desk.store
+            .choose_at_limit(
+                tap(),
+                "google",
+                StartsShown::default(),
+                Some(backup("codex")),
+            )
+            .await?,
+    );
+    let task = desk.ready("One").await?;
+    let first = desk.starts_as(&task, "drew").await?;
+    desk.hits(&first, desk.soon().await?).await?;
+    let second = desk.go_on().await?.remove(0).worker;
+    let mut there = Order {
+        account: "google",
+        ..order()
+    };
+    there.policy.route = AccountKind::Antigravity.route();
+    let next = if news {
+        after_news(&desk, &second, there).await?
+    } else {
+        after_answer(&desk, &second, there).await?
+    };
+    desk.store.runs_for(&next.worker, "drew").await?;
+    desk.time_goes_by().await?;
+    desk.hits(&next.worker, desk.soon().await?).await?;
+    assert_eq!(desk.next(&task).await?, rule(Rule::Stepped));
+    assert_eq!(desk.go_on().await?, []);
+    let again = done(desk.start_on(&task, 0, "google", &Asks::NOTHING).await?).worker;
+    desk.store.runs_for(&again, "drew").await?;
+    desk.hits(&again, desk.soon().await?).await?;
+    assert_eq!(desk.next(&task).await?, Some(NOW));
+    Ok(())
+}
+
+#[tokio::test]
+async fn news_does_not_let_it_step_aside_again() -> Result<()> {
+    at_the_backup(true).await
+}
+
+#[tokio::test]
+async fn an_answer_does_not_let_it_step_aside_again() -> Result<()> {
+    at_the_backup(false).await
 }
