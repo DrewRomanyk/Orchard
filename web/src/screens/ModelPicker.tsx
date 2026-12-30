@@ -396,7 +396,7 @@ function Effort({ chosen, accounts, list, asking, onEffort, saves }: { saves: bo
     : gone ? `${inFull(asks.model!, undefined)} is not listed now` : lost ? `${asks.effort!} is not listed now`
     : sure ? "Effort" : "Effort (unconfirmed)";
   return (
-    <section aria-label="Effort" aria-busy={waits || undefined} className="flex min-h-9 items-center gap-2 border-b border-border py-0.5 pr-1 pl-3 text-xs text-muted-foreground touch:min-h-12" onKeyDown={(event) => {
+    <section aria-label="Effort" aria-busy={waits || undefined} className="flex min-h-9 items-center gap-2 border-b border-border py-0.5 pr-1 pl-3 text-xs text-muted-foreground touch:min-h-14" onKeyDown={(event) => {
       if (!saves) return;
       byArrow.current = event.key.startsWith("Arrow");
       if (at === undefined || event.key !== "Enter" && event.key !== " ") return;
