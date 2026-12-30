@@ -324,7 +324,7 @@ impl Menu {
         let kept = store.keep_look("home", id, look, kind, seen, self.now);
         match kept.await? {
             Kept::Kept { .. } => Ok(look),
-            Kept::Late => panic!("nobody else looked"),
+            Kept::Late | Kept::Older => panic!("nobody else looked, and nothing says a time"),
         }
     }
 
@@ -583,6 +583,7 @@ fn look(
         acts_as: None,
         reading: Reading {
             version,
+            source_at: None,
             fields: fields
                 .into_iter()
                 .map(|(name, value)| (name.into(), value))

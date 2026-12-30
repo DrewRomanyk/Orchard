@@ -179,10 +179,20 @@ fn a_pull_request_from_its_link_to_the_merge() {
     let (status, why) = host.refused(&path, &merge(&artifact));
     assert_eq!(status, 422, "{why}");
     assert!(why.contains("only if “Still a draft” is “no”"), "{why}");
-    let artifact = while_github(answers("checks", 0), &|| look(&host, &artifact));
+    // An earlier answer about the same commit says it is ready. The draft and its failed checks stay.
+    let old = while_github(answers("checks", 0), &|| look(&host, &artifact));
+    assert_eq!(old["why"], orchard_store::OLDER);
+    assert_eq!(old["reading"], artifact["reading"]);
+    assert_eq!(*field(&old, "draft"), true);
+    assert_eq!(*field(&old, "checks"), "failed");
+
+    // The next commit is ready, and GitHub checks that very commit when merging.
+    let artifact = while_github(answers("life", 8), &|| look(&host, &artifact));
+    assert_eq!(artifact.get("why"), None);
+    assert_ne!(artifact["version"], old["version"]);
     assert_eq!(*field(&artifact, "draft"), false, "{artifact}");
     let merge = merge(&artifact);
-    let both = [answers("merge", 0), answers("life", 11)].concat();
+    let both = [answers("merge", 0), answers("life", 12)].concat();
     let done = while_github(both, &|| host.tap(&path, &merge));
     assert_eq!(done["state"], "did", "{done}");
     assert_eq!(
@@ -190,6 +200,7 @@ fn a_pull_request_from_its_link_to_the_merge() {
         "It is merged into main, as commit cccccccccc."
     );
     let artifact = host.get(&at(&artifact, ""));
+    assert_eq!(artifact["version"], merge["version"]);
     assert_eq!(*field(&artifact, "state"), "merged");
     host.stop();
 }

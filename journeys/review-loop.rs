@@ -307,23 +307,23 @@ fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
     let agents = || place.number("SELECT count(*) FROM workers WHERE stopped=0");
     until("no agent runs", || agents() == Some(0));
 
-    // 4. A success for the commit before shows up late, and then once more.
-    // TODAY: each of them is news for the task and lets its wait end, although the checks of its repair still
-    // run. Only a later look tells the owner the truth. Issue 236 changes that. Its service then has to say
-    // whatever 236 needs to know an older state, and neither moves the task.
+    // 4. A success for the commit before shows up late, and then once more. Neither moves the task, and the
+    // owner reads why the last state stays.
     let passed = "SELECT version FROM artifact_news WHERE event='checks_passed' ORDER BY seq";
-    let mut told = vec![];
     service.passes(&first["commit"]);
     for _ in 0..2 {
         service.change(|now| now["stale"] = first["commit"].clone());
-        assert_eq!(look(&orchard, change)["version"], first["commit"]);
-        told.push(text(&first["commit"]).to_owned());
-        assert_eq!(place.rows(passed), told, "turn step 4 around");
+        let old = look(&orchard, change);
+        assert_eq!(old["version"], second["commit"]);
+        let why =
+            "Its source answered with a state that may be from before, so the last one stays.";
+        assert_eq!(old["why"], why);
+        assert_eq!(place.rows(passed), [""; 0]);
         let waits = phase(&orchard.task(task), STEP)["waitsFor"].clone();
-        assert!(waits["endsAt"].is_string(), "turn step 4 around: {waits:#}");
+        assert_eq!(waits.get("endsAt"), None, "{waits:#}");
         service.change(|now| now["stale"] = Value::Null);
         let there = look(&orchard, change);
-        assert_eq!(there["version"], second["commit"]);
+        assert_eq!(there.get("why"), None);
         assert_eq!(*field(&there, "checks"), "waiting");
     }
     assert_eq!(agents(), Some(0));
@@ -332,8 +332,7 @@ fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
     // Its own success lets it go on, without a tap.
     service.passes(&second["commit"]);
     look(&orchard, change);
-    told.push(text(&second["commit"]).to_owned());
-    assert_eq!(place.rows(passed), told);
+    assert_eq!(place.rows(passed), [text(&second["commit"])]);
     // It gets quiet first. The test does not wait for that.
     place.sql("UPDATE news_waits SET since=since-60000");
     place.sql("UPDATE artifact_news SET at=at-60000");

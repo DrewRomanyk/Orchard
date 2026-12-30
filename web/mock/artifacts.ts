@@ -178,7 +178,7 @@ function deployment(): Kept {
 
 const PANELS: Record<string, string> = { [PULL]: "../../kinds/pull-request/panel.html", [FLAG]: "../../kinds/flag-file/panel.html" };
 
-const needs = ({ state, request }: T.ArtifactAction): boolean => state === "asks" || state === "unsure" || (state === "asked" && request !== undefined && requestNeedsYou(request));
+const needs = ({ state, request }: T.ArtifactAction): boolean => state === "asks" || state === "unsure" || (request !== undefined && requestNeedsYou(request));
 
 type Refuse = (error: T.Refusal["error"], message: string) => Error;
 

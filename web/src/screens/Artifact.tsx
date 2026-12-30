@@ -633,7 +633,9 @@ const ENDED: Record<Exclude<ArtifactAction["state"], "asks">, string> = {
 
 function Did({ action, of, artifact, kind, open, again }: { action: ArtifactAction; of: KindAction | undefined; artifact: Artifact; kind: Kind | undefined; open: (url: string) => void; again: ((question: Question) => void) | undefined }) {
   const { state, title, says, why } = action;
-  const request = state === "asked" ? action.request : undefined;
+  const failed = state === "refused" || state === "did_not";
+  const request = state === "asked" || failed ? action.request : undefined;
+  const mayTry = request ? request.state === "failed" && !isOpen(action) : failed || state === "outdated";
   const by = state === "did" || state === "asked" || state === "unsure" || state === "running" ? allowedBy(action) : "";
   const input = inputSaid(action.input, of, artifact);
   return (
@@ -641,11 +643,11 @@ function Did({ action, of, artifact, kind, open, again }: { action: ArtifactActi
       <p><b className="font-semibold"><Inert text={title} /></b> {request ? <Inert text={requestSaid(request)} /> : ENDED[state as keyof typeof ENDED]} {by && <span className="text-muted-foreground">{by}</span>}{state === "running" && <span className="text-working"> …</span>}</p>
       {says && <p className={request && "text-sm text-muted-foreground"}><Inert text={says} /></p>}
       {request && <CameOf request={request} kind={kind} version={action.version} open={open} />}
-      {(state === "outdated" || state === "refused") && why && <p className="text-muted-foreground"><Inert text={why} /></p>}
+      {(state === "outdated" || (state === "refused" && !request)) && why && <p className="text-muted-foreground"><Inert text={why} /></p>}
       {action.rule && <p className="text-sm text-muted-foreground">Your rule: <Inert text={action.rule} /></p>}
       {input && state !== "did" && <p className="line-clamp-2 text-sm text-muted-foreground"><Inert text={input} /></p>}
       {/* Often only the version was another one. What the owner wrote for it is not lost. */}
-      {of && again && !action.rule && impossible(of, artifact) === undefined && (state === "refused" || state === "outdated" || state === "did_not" || (request?.state === "failed" && !isOpen(action))) && <button type="button" className="link min-h-6 justify-self-start text-sm touch:min-h-touch" onClick={() => again({ action: of, input: action.input, from: "you", after: action.id })}>Try it again…</button>}
+      {of && again && !action.rule && impossible(of, artifact) === undefined && mayTry && <button type="button" className="link min-h-6 justify-self-start text-sm touch:min-h-touch" onClick={() => again({ action: of, input: action.input, from: "you", after: action.id })}>Try it again…</button>}
     </>
   );
 }
