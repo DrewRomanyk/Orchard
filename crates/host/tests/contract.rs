@@ -1127,6 +1127,8 @@ fn the_host_reads_what_the_client_sends() {
             "SeenSetting" => reads::<SeenSetting>(name, &body, required),
             "SeenTask" => reads::<SeenTask>(name, &body, required),
             "BeginWithLead" => reads::<BeginWithLead>(name, &body, required),
+            "CreateFolder" => reads::<CreateFolder>(name, &body, required),
+            "Checkout" => reads::<Checkout>(name, &body, required),
             "FreshProject" => reads::<FreshProject>(name, &body, required),
             "NewAim" => reads::<NewAim>(name, &body, required),
             "NewInitiative" => reads::<NewInitiative>(name, &body, required),

@@ -37,7 +37,7 @@ test("the owner hands a thread to a Lead, and reads before the tap who gets what
   await expect(panel(page).getByRole("link", { name: "Should a finished task still show its log?" })).toHaveAttribute("href", /^#\/threads\/h1/);
   // With two projects there is nothing to guess.
   await expect(project(page)).toHaveAccessibleName("Project: Choose a project");
-  await expect(hand(page)).toHaveAccessibleDescription(/Write what you want first\./);
+  await expect(hand(page)).toHaveAccessibleDescription(/Choose a project first\./);
   await wish(page).fill("Fold");
   await expect(hand(page)).toHaveAccessibleDescription(/Choose a project first\./);
   await wish(page).fill("");
@@ -46,8 +46,9 @@ test("the owner hands a thread to a Lead, and reads before the tap who gets what
   await expect(panel(page).getByText("Yes, but folded.")).toHaveCount(0);
   await expect(upTo(page)).toHaveText(/^The Lead gets this thread to read, up to [^.]*\. It ran on Codex, and now the company behind Claude Code reads it too, with all that it quotes from your folder\.$/);
   await expect(panel(page).getByText("Claude plan", { exact: true })).toBeVisible();
-  await expect(hand(page)).toHaveAccessibleDescription(/The Lead gets this thread to read, up to .* Write what you want first\.$/);
-  await expect(hand(page)).toHaveAttribute("aria-disabled", "true");
+  const alone = panel(page).getByRole("button", { name: "Send thread" });
+  await expect(alone).toHaveAccessibleDescription(/The Lead gets this thread to read, up to /);
+  await expect(alone).toHaveAttribute("aria-disabled", "false");
   await wish(page).fill("Fold the log.");
   await audit(page);
   await hand(page).click();
@@ -232,12 +233,11 @@ for (const demo of [false, true]) {
     await expect(wish(page)).toBeFocused();
     // An initiative of a project that is not there yet is named below, if at all.
     await expect(initiative(page)).toHaveCount(0);
-    // Until the owner says something it is called after the thread.
-    await expect(panel(page).getByLabel("Name", { exact: true })).toHaveValue("Why do people leave");
+    await expect(panel(page).getByLabel("Name", { exact: true })).toHaveValue("");
     await page.keyboard.type("Make a tour for the first run");
-    await expect(panel(page).getByLabel("Name", { exact: true })).toHaveValue("Tour for the first run");
-    await expect(panel(page).getByText("/Users/drew/code/tour-for-the-first-run", { exact: true })).toBeVisible();
-    await expect(panel(page).getByRole("button", { name: "Use a repository that I have" })).toHaveCount(demo ? 0 : 1);
+    await expect(panel(page).getByLabel("Name", { exact: true })).toHaveValue("");
+    await panel(page).getByText("More details", { exact: true }).click();
+    await expect(panel(page).getByRole("button", { name: "Use a local Git repository" })).toHaveCount(demo ? 0 : 1);
     await panel(page).getByLabel("Name", { exact: true }).fill("First steps");
     await expect(panel(page).getByText("/Users/drew/code/first-steps", { exact: true })).toBeVisible();
     await takes(panel(page), /^Codex/);
@@ -497,4 +497,16 @@ test("a task that came of a thread and the thread name each other", async ({ pag
   await (await about(page)).getByRole("link", { name: "Why do people leave the first run?" }).click();
   await page.getByText(/^Became/).getByRole("link", { name: "Measure the first run" }).click();
   await expect(page.locator("h1")).toHaveText("Measure the first run");
+});
+
+test("a refused handoff without words leaves the field empty", async ({ page, orchard }) => {
+  await orchard.open("threads/h1");
+  await turnIntoTask(page);
+  await pickProject(page, "Engineering pack");
+  await page.route(`**${PACK}`, (route) => route.request().method() === "POST"
+    ? route.fulfill({ status: 409, json: { error: "outdated", message: "Read the thread again." } })
+    : route.continue());
+  await panel(page).getByRole("button", { name: "Send thread" }).click();
+  await expect(page.getByRole("alert")).toContainText("Read the thread again.");
+  await expect(wish(page)).toHaveValue("");
 });

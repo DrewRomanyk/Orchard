@@ -1212,6 +1212,14 @@ export type CheckThen = {
   attempt: number,
 };
 
+/** An existing repository, with the same settings as NewProject. */
+export type Checkout = {
+  git: string,
+  base: string,
+  checks: Array<CheckCommand>,
+  howToTry?: HowToTry,
+};
+
 export type ChoosePerson = {
   requestId: string,
   /** `ArtifactEntry.by_id`. Absent for everybody. */
@@ -1437,6 +1445,13 @@ export type CreateChoice = {
   /** Title and text can be words of an agent that the owner did not read. */
   words: boolean,
   says: string,
+};
+
+/** Make an empty project without choosing or starting a Lead. */
+export type CreateFolder = {
+  requestId: string,
+  name: string,
+  folder: string,
 };
 
 export type Decided = {
@@ -1812,8 +1827,9 @@ export type FoundTask = {
 
 export type FreshProject = {
   name: string,
-  /** The whole path as it was on screen. Refused if anything is there. */
+  /** The whole path on screen. It must be unused unless a checkout is named. */
   folder: string,
+  checkout?: Checkout,
 };
 
 /**
@@ -6234,6 +6250,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   CheckNews: { state: "CheckState" },
   CheckState: ["waiting", "running", "pass", "fail", "cancelled", "skipped", "unknown"],
   CheckThen: { state: "CheckState" },
+  Checkout: { checks: "CheckCommand", howToTry: "HowToTry" },
   ChosenBefore: { asks: "Asks" },
   ChosenOptional: { part: "OptionalPart" },
   ClearStorage: { of: "ClearThis" },
@@ -6273,6 +6290,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   FolderRead: { at: "ReadAt" },
   Folders: { folders: "OneFolder" },
   Found: { found: "FoundArtifact" },
+  FreshProject: { checkout: "Checkout" },
   FromYou: ["everywhere", "place"],
   GoOn: { starts: "SeenStart" },
   HelpKind: ["clarification", "decision", "permission", "dependency", "environment", "failure"],

@@ -4163,7 +4163,23 @@ received! {
 
     struct FreshProject {
         name: String,
-        /// The whole path as it was on screen. Refused if anything is there.
+        /// The whole path on screen. It must be unused unless a checkout is named.
+        folder: String,
+        checkout: Option<Checkout>,
+    }
+
+    /// An existing repository, with the same settings as NewProject.
+    struct Checkout {
+        git: String,
+        base: String,
+        checks: Vec<CheckCommand>,
+        how_to_try: Option<HowToTry>,
+    }
+
+    /// Make an empty project without choosing or starting a Lead.
+    struct CreateFolder {
+        request_id: RequestId,
+        name: String,
         folder: String,
     }
 

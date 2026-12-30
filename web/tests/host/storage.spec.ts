@@ -1,4 +1,5 @@
 // Guards tap, data: one tap clears what a command brings back, and leaves what the owner put there
+import { useRepository } from "../browser/orchard.ts";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "./orchard.ts";
@@ -7,6 +8,7 @@ import { expect, test } from "./orchard.ts";
 
 test("one tap clears the downloads that a command brings back, and leaves those that somebody put there", async ({ page, orchard }) => {
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await page.getByLabel("Name", { exact: true }).fill("Bells");
   await page.getByRole("button", { name: "Add project" }).click();

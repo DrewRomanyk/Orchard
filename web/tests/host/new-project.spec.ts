@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { addProject, takes } from "../browser/orchard.ts";
+import { useRepository, addProject, takes } from "../browser/orchard.ts";
 import { expect, loses, test, type Orchard } from "./orchard.ts";
 
 // A new project against the real Host: one tap makes its folder and starts its Lead, or leaves nothing behind.
@@ -17,6 +17,7 @@ const taps = (orchard: Orchard) => orchard.sent().filter(({ path }) => path === 
 async function begin(page: Page, orchard: Orchard) {
   orchard.script("lead", 'call take_messages {}\ncall reply_to_owner {"answers": 1, "text": "What do you cook?"}\ncall finish {"note": "Asked"}\nfinish\n');
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await page.getByLabel("Name", { exact: true }).fill("Bells");
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
@@ -25,6 +26,7 @@ async function begin(page: Page, orchard: Orchard) {
   await page.goto(`${orchard.url}${new URL(page.url()).hash}/new`);
   await wish(page).fill("Build me a recipe box");
   await addProject(page);
+  await page.getByLabel("Name", { exact: true }).fill("Recipe box");
   await expect(page.locator("#new-project-what")).toContainText(join(orchard.dir, "recipe-box"));
   await takes(page, /^Stand-in/);
 }
@@ -76,4 +78,59 @@ test("a folder that somebody filled meanwhile is left as it is, and the words st
   expect(readdirSync(folder)).toEqual(["soup.txt"]);
   expect(existsSync(`${folder}-2/.git`)).toBe(true);
   wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^(409|422) .*\/api\/beginnings$/.test(what)));
+});
+
+test("create alone needs only a name and a free destination, even after a lost answer", async ({ page, orchard }) => {
+  const folder = join(orchard.dir, "new");
+  await orchard.open("projects/new");
+  const name = page.getByLabel("Name", { exact: true });
+  const add = page.getByRole("button", { name: "Create project", exact: true });
+  await expect(add).toHaveAttribute("aria-disabled", "true");
+  await name.fill("  Bells  ");
+  const more = page.locator("summary").filter({ hasText: "More details" });
+  await more.press("Enter");
+  await page.getByLabel("New folder").fill(folder);
+  await more.press("Enter");
+  await expect(page.locator("#new-project-what")).toHaveText(`New local repository ${folder} · main`);
+  await loses(page, orchard, "/api/new-folder", () => add.click());
+  await expect(page.getByText(/It is not known whether this project was created/)).toBeVisible();
+  await page.reload();
+  await expect(name).toBeDisabled();
+  await add.click();
+  await expect(page.locator("h1")).toHaveText("Bells");
+  const made = orchard.sent().filter(({ path }) => path === "/api/new-folder");
+  expect(made).toHaveLength(2);
+  expect(made[1]).toEqual(made[0]);
+  expect(made[0]!.body).toEqual({ requestId: expect.any(String), name: "Bells", folder });
+  expect(taps(orchard)).toEqual([]);
+  expect(git(folder, "remote")).toBe("");
+  expect(git(folder, "branch", "--show-current")).toBe("main");
+  await page.goto(`${orchard.url}#/projects/new`);
+  await expect(name).toHaveValue("");
+});
+
+test("a local checkout and the task go to the chosen Lead together with the optional context", async ({ page, orchard }) => {
+  orchard.script("lead", 'call take_messages {}\ncall reply_to_owner {"answers": 1, "text": "Ready to plan."}\ncall finish {"note": "Read"}\nfinish\n');
+  writeFileSync(join(orchard.repo, "Cargo.toml"), "[package]\n");
+  await orchard.open("new");
+  await wish(page).fill("Plan the move.");
+  await useRepository(page);
+  await page.getByLabel("Repository folder").fill(orchard.repo);
+  await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
+  await expect(page.getByRole("region", { name: "Checks" })).toContainText("cargo test");
+  const name = page.getByLabel("Name", { exact: true });
+  await expect(name).toHaveValue("");
+  await name.fill("Chimes");
+  await page.getByLabel("Context for the Lead").fill("Keep the settings.");
+  await page.getByText("More details", { exact: true }).click();
+  await expect(page.locator("#new-project-what")).toHaveText(`Local repository ${orchard.repo} · main`);
+  await takes(page, /^Stand-in/);
+  await create(page).click();
+  await expect(page.getByText("Ready to plan.")).toBeVisible();
+  expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/beginnings"]);
+  expect(taps(orchard)[0]!.body).toMatchObject({
+    project: { name: "Chimes", folder: orchard.repo, checkout: { base: "main", git: join(orchard.repo, ".git"), checks: expect.any(Array) } },
+    text: "Plan the move.\n\nKeep the settings.",
+  });
+  expect(git(orchard.repo, "status", "--porcelain")).toBe("?? Cargo.toml");
 });

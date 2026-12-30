@@ -29,6 +29,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  *                                                      Also the checks and the way to try a result that fit to what is there. It runs nothing
  * GET    /api/folders?at=x                 Folders     Those in this folder, to choose one from. Without `at`, where the owner has others
  * GET    /api/new-folder?name=x            NewFolder   A path where nothing is, for a new project with this name. Makes nothing
+ * POST   /api/new-folder         CreateFolder → Project   Empty local repository. Starts nothing
  * POST   /api/beginnings         BeginWithLead → Begun   The first words to a Lead. The same tap makes it the Lead, and the project too if that is new. Starts it
  * GET    /api/projects/:id/tasks           TaskSummary[]
  * GET    /api/evidence/:id                 The bytes of an `EvidenceFile`, but not those of a page. Any text comes as plain text

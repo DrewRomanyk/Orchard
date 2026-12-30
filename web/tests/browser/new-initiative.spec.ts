@@ -124,7 +124,7 @@ test("it can be for a new project, and the words go along when the owner picks a
   await expect(wish(page)).toHaveValue("Cook more at home");
   // What one wants to reach is often a whole sentence.
   await wish(page).fill("Nobody is woken up at night by something that can wait");
-  await expect(page.getByLabel("Name of the project")).toHaveValue(/^Nobody is woken up/);
+  await expect(page.getByLabel("Name of the project")).toHaveValue("");
   await wish(page).fill("Cook more at home");
   await page.getByLabel("Name of the project").fill("Kitchen");
   await expect(page.getByText("Name an initiative, if you like")).toHaveCount(0);

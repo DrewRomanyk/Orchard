@@ -206,6 +206,7 @@ test("Enter right after the page could first say where a new project comes sends
   await addProject(page);
   await takes(page, /^Codex/);
   const come = holds(mock, "/api/new-folder");
+  await page.getByLabel("Name", { exact: true }).fill("Ring by day");
   await wish(page).fill("Ring by day");
   const create = page.getByRole("button", { name: "Create and send" });
   await expect(create).toHaveAccessibleDescription(/Off until a free folder is found\./);

@@ -456,8 +456,8 @@ export class Mock {
       this.#openIn(body.projectId, body.initiative);
     }
     if (fresh && !fresh.folder.startsWith("/")) throw new Refused("invalid", "Enter the full path of the new folder, starting with “/”.");
-    if (fresh && this.#isThere(fresh.folder)) throw new Refused("blocked", `There is already something at ${fresh.folder}. Choose another folder.`);
-    const project = fresh ? this.#newProject({ requestId: "", name: fresh.name, repo: fresh.folder, git: `${fresh.folder}/.git`, base: "main", checks: [] }) : this.project(body.projectId!);
+    if (fresh && !fresh.checkout && this.#isThere(fresh.folder)) throw new Refused("blocked", `There is already something at ${fresh.folder}. Choose another folder.`);
+    const project = fresh ? this.#newProject({ requestId: "", name: fresh.name, repo: fresh.folder, git: `${fresh.folder}/.git`, base: "main", checks: [], ...fresh.checkout }) : this.project(body.projectId!);
     this.#setLead(project, { requestId: "", accountId: account.id, startsItself: false, ...(body.asks && { asks: body.asks }) });
     const initiative = aim ? this.#newInitiative(project.id, { requestId: "", ...aim }).id : body.initiative;
     const last = this.#talk(project.id).at(-1);
@@ -1422,6 +1422,12 @@ export class Mock {
     if (kind === "projects" && part === "may-create") {
       if (!repeat) this.#setMayCreate(id, body);
       return this.#mayCreate(id);
+    }
+    if (kind === "new-folder") {
+      if (repeat) return this.project(repeat);
+      const { folder, name, requestId } = body as T.CreateFolder;
+      if (this.#isThere(folder)) throw new Refused("blocked", `There is already something at ${folder}.`);
+      return this.#newProject({ requestId, name, repo: folder, git: `${folder}/.git`, base: "main", checks: [] });
     }
     if (kind === "beginnings") {
       const [projectId, initiativeId] = (repeat ?? this.#beginWithLead(body)).split(" ");

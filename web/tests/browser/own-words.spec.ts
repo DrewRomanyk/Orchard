@@ -2,7 +2,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { amid } from "./typing.ts";
 import { CANNOT_GO_ON } from "../../mock/fates.ts";
-import { asksFor, audit, expect, more, NOTHING_SENT, type Orchard, presses, rested, SEND, sendAs, sidebar, slowly, takes, test, tray, usually } from "./orchard.ts";
+import { asksFor, audit, expect, more, NOTHING_SENT, type Orchard, presses, rested, SEND, sendAs, sidebar, slowly, takes, test, tray, useRepository, usually } from "./orchard.ts";
 
 // What the owner can do with their words while an agent works: one button in two halves, wherever they write to one.
 
@@ -1513,6 +1513,7 @@ for (const [where, { at, field, news }] of Object.entries({
     const { comes, types } = await amid(page);
     if (field === "Text") orchard.mock.artifacts.fill();
     await orchard.open(at);
+    if (field === "Repository folder") await useRepository(page);
     if (field === "Text") {
       await page.getByText(/^All actions and permissions/).click();
       await page.getByRole("button", { name: "Write a comment…", exact: true }).click();
