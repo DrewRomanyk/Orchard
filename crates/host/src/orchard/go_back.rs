@@ -206,7 +206,11 @@ impl GoBack {
             let (copy, rest) = (going.join("copy"), going.join("rest"));
             if copy.exists() {
                 // A run can wait for its end. Its way would lead nowhere then.
-                for run in fs::read_dir(root.join("scratch")).into_iter().flatten() {
+                let scratch = match at(&root.join("scratch"), |all| fs::read_dir(all)) {
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                    all => Some(all?),
+                };
+                for run in scratch.into_iter().flatten() {
                     at(&run?.path(), orchard_runner::remove_short_way)?;
                 }
                 for name in OF_RUNS {
