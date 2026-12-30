@@ -7,7 +7,7 @@ import { dirname, join, relative } from "node:path";
 import { modulesOf } from "./rust-files.mjs";
 
 /** At least so many times. More where the tests have more processors, because the load comes from the copies. */
-export const TRIES = 5;
+export const TRIES = 5, ROW_TRIES = 20;
 /** More failures by chance than this in one check mean that something bigger is wrong. */
 export const MOST_BY_CHANCE = 3;
 /** With more failures than this none is tried again. That would take long, and they are no chance. */

@@ -163,15 +163,18 @@ test("the Macs of a change play all kinds of steps that there are, and each buil
 const flow = readFileSync(new URL("../../.github/workflows/mac.yml", import.meta.url), "utf8").replaceAll(/^ *#.*\n/gm, ""), [head, play, last] = flow.split(/^ {2}(?=play:|result:)/m);
 test("only main's own workflow says it, begun by hand, and what runs a commit can write nothing", () => {
   assert.match(head, /^on:\n {2}workflow_dispatch:\n {4}inputs:\n {6}commit:\n/m);
-  assert.doesNotMatch(flow, /pull_request|push:|schedule|workflow_call|secrets\.|write-all/);
+  assert.doesNotMatch(flow, /pull_request|push:|schedule|secrets\.|write-all/);
   assert.match(head, /^permissions:\n {2}contents: read\n(?=\S)/m);
+  assert.match(head, /^  workflow_call:\n    inputs:\n      round:/m);
+  assert.match(head, /^  BASE: \$\{\{ github.event.merge_group.base_sha \|\| github.sha \}\}$/m);
+  assert.match(head, /^  COMMIT: \$\{\{ github.event.merge_group.head_sha \|\| inputs.commit \}\}$/m);
   assert.match(head, /^cache-mode: none$/m);
   assert.match(head, /^run-name: The Mac's part of \$\{\{ inputs\.commit \}\}$/m);
-  for (const [job, when] of [[play, "if: "], [last, "if: always() && "]]) assert(job.includes(`\n    ${when}github.ref == 'refs/heads/${TRUNK}'\n`));
+  for (const [job, when] of [[play, "if: "], [last, "if: always() && "]]) assert(job.includes(`\n    ${when}(github.ref == 'refs/heads/${TRUNK}' && github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/${TRUNK}')\n`));
   // Nobody adds a right where something of the commit runs, and the job that has one never has its files.
   assert.doesNotMatch(play, /permissions:|: write/);
   assert.deepEqual([...flow.matchAll(/^ +(\S+): write$/gm)].map(([, one]) => one), ["statuses"]);
-  assert.match(last, /git checkout --quiet --force --detach "\$GITHUB_SHA"\n/);
+  assert.match(last, /git checkout --quiet --force --detach "\$BASE"\n/);
   assert.doesNotMatch(last, /fetch .*\$COMMIT|checkout .*\$COMMIT|continue-on-error/);
   assert.doesNotMatch(play, /continue-on-error/);
   // What stands in the order never becomes a part of a command.
@@ -180,13 +183,13 @@ test("only main's own workflow says it, begun by hand, and what runs a commit ca
   for (const [, action] of flow.matchAll(/^ +uses: (.+)$/gm)) assert.match(action, /^actions\/[\w-]+@[0-9a-f]{40} # v/);
   // The commit's own scripts could say anything, so main's play and join.
   assert.match(play, /run: exec mise exec -- node "\$RUNNER_TEMP\/own\/scripts\/github\/mac\.mjs" play "\$SHARE"\n/);
-  assert.match(play, /git worktree add --quiet --detach "\$RUNNER_TEMP\/own" "\$GITHUB_SHA"\n/);
+  assert.match(play, /git worktree add --quiet --detach "\$RUNNER_TEMP\/own" "\$BASE"\n/);
   assert.deepEqual([.../share: \[(.+)\]/.exec(play)[1].matchAll(/[\w:/]+/g)].map(([one]) => one), SHARES);
 });
 
 test("each attempt only reads what it wrote itself, and no job of a change stands behind five Macs for ever", () => {
-  assert.match(play, /name: told-\$\{\{ github\.run_attempt \}\}-\$\{\{ strategy\.job-index \}\}\n/);
-  assert.match(last, /pattern: told-\$\{\{ github\.run_attempt \}\}-\*\n/);
+  assert.match(play, /name: mac-\$\{\{ inputs\.round \}\}-\$\{\{ github\.run_attempt \}\}-\$\{\{ strategy\.job-index \}\}\n/);
+  assert.match(last, /pattern: mac-\$\{\{ inputs\.round \}\}-\$\{\{ github\.run_attempt \}\}-\*\n/);
   const [job, step] = [...play.matchAll(/timeout-minutes: (\d+)/g)].map(([, one]) => Number(one));
   assert(step < job && job <= 45, "a part that is cut still tells what it knows");
 });

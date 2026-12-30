@@ -224,6 +224,14 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **The tries are weaker than a busy check.** Many tests fail only under load, and the copies are all the load there is. So the report gives the load of both, and says if the tries had it easier.
 - **A job of GitHub may read the issues and not write them.** That right would also let it close and change every issue. So `merge.mjs chance` writes them, with the sign-in of whoever calls it.
 
+## The merge queue
+
+With the queue rule on `main`, GitHub builds and merges one change at a time with a merge commit. A single required check, `Orchard queue`, asks for a review at admission. It asks again on the merge group before spending computers on tests and before accepting their result. Each time it uses the scripts of `main`. The group must have exactly the current base and reviewed head as parents and the tree Git makes of them. GitHub owns the order, rebuilding after a change to the base and removing a conflict or a failed change.
+
+The group runs the whole suite on Linux, including the repeats for changes, beside the Mac's part when required. A broken run gets one more attempt with separate artifacts. A Mac failure stays red. At most three distinct named Linux failures may pass after twenty clean tries each at that commit, even for a guard. An open issue for the same test stops the merge. The keeper alone writes issues from the evidence left at the commit.
+
+The joined commit gets the whole result and its run link. Advancing `main` to that commit needs no second run. A push without that evidence gets its own whole run at GitHub. The owner's computers stay out of both. The quick checks and checks after a merge below apply when the queue rule is off, so enabling and rolling back use the same code.
+
 ## A quick check on a branch
 
 **A branch gets the tests that are likeliest to fail, and `main` gets all of them after the merge.** Drew asked for this on 2026-12-27. Until then a branch ran everything that its change could reach, which took 10 to 41 minutes that day, and the check of the joined changes ran it all again.

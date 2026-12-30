@@ -148,6 +148,7 @@ async function say() {
   // Not thrown, or the end of the log would be lost, and then it is the only place that has this.
   if (!await write()) return process.exitCode = 1;
   appendFileSync(process.env.GITHUB_OUTPUT, "said=yes\n");
+  if (process.env.GITHUB_EVENT_NAME === "merge_group") appendFileSync(process.env.GITHUB_OUTPUT, `state=${state}\ncommit=${commit}\n`);
   // merge.mjs also wants that the run itself ended well.
   if (state !== "success") process.exitCode = 1;
 }

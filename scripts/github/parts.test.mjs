@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { PARTS, isDivided, kindOf, readPart, secondsOfStep, share } from "../divide.mjs";
 import { TRUNK } from "../trunk.mjs";
 import { AT_GITHUB, coveredBy, hasRepeated, WHOLES } from "../what-ran.mjs";
-import { forCheck, gaps, PAGE, partsOf, result } from "./parts.mjs";
+import { forCheck, gaps, PAGE, partsOf, queueResult, result } from "./parts.mjs";
 
 const SHA = "a".repeat(40), OLD = "b".repeat(40);
 const NAMES = ["Web: build the page", "Repository", "Format", "Rust: build the tests", "Rust: the nearest tests and the guards", "Browser: test:browser, the guards", "Browser: test:host",
@@ -259,7 +259,7 @@ const ifOf = job => /^ {4}if: (.+)$/m.exec(jobs[job])?.[1];
 
 test("one place switches all of it off while the repository is private", () => {
   assert.equal(flow.match(/repository\.private/g).length, 1);
-  assert.equal(ifOf("plan"), "${{ !github.event.repository.private }}");
+  assert.equal(ifOf("plan"), "${{ !github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.id == github.event.repository.id) }}");
   for (const name of Object.keys(jobs).filter(one => one !== "plan")) {
     assert.match(jobs[name], /^ {4}needs: (plan|\[plan, .+\])$/m, name);
     // GitHub skips a job behind one that was skipped, unless its condition asks for more. `outputs` of a skipped job are empty.
@@ -280,9 +280,10 @@ test("exactly one of the two workflows checks a pull request, and a push gets bo
   /** What `plan` says to the others. Nothing, if GitHub skips it. */
   const planned = github => holdsPlan(github) ? { kind: new Function("github", `return ${kindOfEvent}`)(github) } : {};
   const holdsPlan = github => new Function("github", `return ${ifOf("plan").replace(/^\$\{\{ (.+) \}\}$/, "$1")}`)(github);
+  assert.equal(holdsPlan({ event_name: "pull_request", event: { repository: { id: 1 }, pull_request: { head: { repo: { id: 2 } } } } }), false);
   for (const isPrivate of [true, false]) {
     for (const event_name of ["push", "pull_request"]) {
-      const github = { event_name, event: { repository: { private: isPrivate }, ...(event_name === "pull_request" && { action: "opened", pull_request: { draft: false } }) } };
+      const github = { event_name, event: { repository: { private: isPrivate, id: 1 }, ...(event_name === "pull_request" && { action: "opened", pull_request: { draft: false, head: { repo: { id: 1 } } } }) } };
       const here = new RegExp(`^ {2}${event_name}:$`, "m").test(flow) && holds(ifOf("result"), github), there = Boolean(holds(/^ {4}if: (.+)$/m.exec(own)[1], github));
       assert.deepEqual([here, there], isPrivate ? [false, true] : [true, event_name === "push"], `${event_name}, private: ${isPrivate}`);
     }
@@ -291,7 +292,7 @@ test("exactly one of the two workflows checks a pull request, and a push gets bo
   assert.match(flow, /^ {2}group: github-\$\{\{ /m);
   // Of trunk one goes on to its end, and only the newest waits. A pull request has a group of its own.
   const [, group] = /^ {2}group: github-\$\{\{ (.+) \}\}$/m.exec(flow), [, cancels] = /^ {2}cancel-in-progress: \$\{\{ (.+) \}\}$/m.exec(flow);
-  const of = (text, github) => new Function("github", `return ${text}`)(github);
+  const of = (text, github) => new Function("github", `return ${text}`)({ ...github, event: { merge_group: {}, ...github.event } });
   for (const [github, name, isCut] of [[{ event_name: "push", ref_name: TRUNK, event: {} }, TRUNK, false], [{ event_name: "pull_request", ref_name: "7/merge", run_id: 1, event: { action: "synchronize", number: 7 } }, 7, true]]) assert.deepEqual([of(group, github), of(cancels, github)], [name, isCut]);
   assert.doesNotMatch(own, /^ {2}group: github-/m);
 });
@@ -315,7 +316,7 @@ test("a stranger reaches none of the owner's computers, no secret and no command
   assert.equal(flow.match(/runs-on:/g).length, Object.keys(jobs).length);
   assert.equal(flow.match(/timeout-minutes:/g).length, Object.keys(jobs).length);
   assert.doesNotMatch(flow, /pull_request_target|workflow_run|issue_comment|workflow_dispatch|secrets|self-hosted|orchard-/);
-  assert.deepEqual([...flow.slice(0, flow.indexOf("\njobs:")).matchAll(/^ {2}(\w+):$/gm)].map(([, name]) => name).filter(name => name !== "run"), ["pull_request", "push"]);
+  assert.deepEqual([...flow.slice(0, flow.indexOf("\njobs:")).matchAll(/^ {2}(\w+):$/gm)].map(([, name]) => name).filter(name => name !== "run"), ["pull_request", "push", "workflow_call"]);
   for (const [, on] of flow.matchAll(/^ {4}branches: \[(.+)\]$/gm)) assert.equal(on, TRUNK);
   // Every `run`, in one line or in a block.
   const commands = [...flow.matchAll(/^( *)(?:- )?run: (?:\|\n((?:\1 {2,}.*\n|\n)+)|(.+)\n)/gm)].map(([, , block, line]) => block ?? line);
@@ -354,9 +355,9 @@ const pullOf = repo => ({ pull_request: { head: { ref: "one", repo }, base: { re
 test("a run that is started again counts nothing that an earlier attempt of it said or built", () => {
   // GitHub keeps what every attempt left, and gives whoever asks for a name the one with the highest number, which need not be the newest.
   const names = step => [...step.matchAll(/^ {10}(?:name|pattern): (.+)$/gm)].map(([, name]) => name), all = Object.keys(jobs).flatMap(job => stepsOf(job).flatMap(names));
-  const said = (name, attempt, job) => name.replace("${{ github.run_attempt }}", attempt).replace("${{ github.job }}", job).replace("${{ strategy.job-index }}", "1");
+  const said = (name, attempt, job) => name.replace("${{ inputs.round }}", "first").replace("${{ github.run_attempt }}", attempt).replace("${{ github.job }}", job).replace("${{ strategy.job-index }}", "1");
   const kept = attempt => ["plan", "build", "behind", "alone"].flatMap(job => stepsOf(job).filter(step => /uses: (&upload actions\/upload|\*upload)/.test(step)).flatMap(names).map(name => said(name, attempt, job)));
-  assert.deepEqual(kept(2), ["told-2-plan", "built-2", "told-2-build-1", "told-2-behind-1", "told-2-alone-1"]);
+  assert.deepEqual(kept(2), ["told-first-2-plan", "built-first-2", "told-first-2-build-1", "told-first-2-behind-1", "told-first-2-alone-1"]);
   const [wanted] = names(stepsOf("result").find(step => step.includes("download-artifact"))), [built] = names(stepsOf("behind").find(step => step.includes("download-artifact")));
   for (const [attempt, others] of [[1, [2, 11, 12]], [2, [1, 12, 21]], [11, [1, 2, 111]]]) {
     assert(kept(attempt).includes(said(built, attempt)));
@@ -415,7 +416,7 @@ test("all of trunk waits only while a check of a pull request finds no computer,
   // It would wait here, so somebody ends it.
   const { said } = asJob("wait", { event: PUSH, programs: { gh: `case "$*" in *workflows*) echo 1; echo 2 ;; *runs/2/*) kill $PPID; echo 9 ;; esac` } });
   assert.doesNotMatch(said, /begins/);
-  assert.match(flow, /^ {8}if: github\.event_name == 'push'\n(?: {8}.*\n| {10}.*\n)*? {8}run: exec mise exec -- node scripts\/github\/parts\.mjs wait$/m);
+  assert.match(flow, /^ {8}if: github\.event_name == 'push' && env\.KIND == 'check'\n(?: {8}.*\n| {10}.*\n)*? {8}run: exec mise exec -- node scripts\/github\/parts\.mjs wait$/m);
   const at = event_name => ["behind", "alone"].map(job => new Function("github", `return ${/^ {6}max-parallel: \$\{\{ (.+) \}\}$/m.exec(jobs[job])[1]}`)({ event_name })).reduce((all, one) => all + one);
   assert.deepEqual([at("push"), at("pull_request")], [8, 40]);
 });
@@ -486,7 +487,7 @@ test("a last job that cannot begin or breaks leaves no status behind that says t
   assert.equal(asJob("join", { event: pullOf(OWN), told: good(), programs: { gh: "exit 1" } }).output, "", "GitHub did not take it");
   const steps = stepsOf("result"), last = steps.at(-1);
   assert.match(steps.at(-2), /parts\.mjs join/);
-  assert.match(last, /if: \(failure\(\) \|\| cancelled\(\)\) && steps\.join\.outputs\.said != 'yes' && env\.IS_FORK == 'false'\n/);
+  assert.match(last, /if: \(failure\(\) \|\| cancelled\(\)\) && steps\.join\.outputs\.said != 'yes' && env\.IS_FORK == 'false' && github\.event_name != 'merge_group'\n/);
   assert.match(last, /-f context="\$CONTEXT" -f state=error /);
   assert(/-f description='(.+)'/.exec(last)[1].length <= 139);
 });
@@ -671,4 +672,60 @@ test("ready.sh changes no computer that stays", () => {
     const { status, stdout } = spawnSync("bash", [fileURLToPath(new URL("ready.sh", import.meta.url)), "room"], { env: { ...env, ...is, PATH: "/usr/bin:/bin" }, encoding: "utf8" });
     assert.deepEqual([status, /^Only a computer that GitHub throws away/.test(stdout)], [1, true]);
   }
+});
+
+test("the queue accepts only a whole group with every guard reported and twenty real passes per failure", () => {
+  const all = () => good().map(one => ({ ...one, what: "the whole", failures: [], unnamed: [] }));
+  const decide = told => queueResult({ plan, told, commit: SHA, base: OLD, seconds: 60 });
+  const red = (...failures) => {
+    const told = all(), rust = told.find(one => one.part === "rust:1/3");
+    rust.steps.find(step => step.name === RUST).is = "FAIL";
+    rust.failures.push(...failures);
+    return told;
+  };
+  const one = failed("a_guard", { tries: { of: 20, passed: 20 } });
+  assert.deepEqual(decide(all()).guarded, ["data", "rights", "start"]);
+  const less = all();
+  stepOf(less, "rust:2/3", RUST).share.untried.push("sandbox a_run_stays_inside");
+  assert.deepEqual(decide(less).guarded, ["data", "rights"]);
+  const maybe = decide(red(one));
+  assert.deepEqual([maybe.state, maybe.failures], ["success", [one]]);
+  for (const how of [{ commit: OLD }, { is: "real" }, { tries: { of: 20, passed: 19 } }, { tries: { of: 6, passed: 6 } }, { tries: { of: 20, passed: 20, isFileWrong: true } }]) {
+    const verdict = decide(red({ ...one, ...how }));
+    assert.equal(verdict.state, "failure");
+    assert.match(verdict.title, /a_guard/);
+  }
+  assert.equal(decide(red(...[1, 2, 3, 4].map(n => ({ ...one, name: `test_${n}` })))).state, "failure");
+  assert.equal(decide(red(one, one)).state, "failure");
+  assert.equal(decide(red(one).slice(1)).state, "failure");
+  assert.equal(decide(all().slice(1)).state, "error");
+  for (const how of [told => delete stepOf(told, "rust:1/3", RUST).share, told => told[1].what = "the quick check", told => told[0].steps[0].is = "not run", told => told[0].unnamed.push({ name: "Format", tests: [] })]) {
+    const bad = red(one);
+    how(bad);
+    assert.notEqual(decide(bad).state, "success");
+  }
+  const group = { merge_group: { base_sha: OLD, head_sha: SHA } };
+  const joined = asJob("join", { event: group, told: red(one) });
+  assert.equal(joined.status, 0, joined.said);
+  assert.match(joined.output, /^state=success\ncommit=a{40}\npassed=\d+\nguarded=data,rights,start\n/);
+  assert.deepEqual(JSON.parse(Buffer.from(/failures=(.+)/.exec(joined.output)[1], "base64").toString()), [one]);
+  assert.deepEqual(joined.asked, [""], "only the required check can mark the joined commit green");
+  assert.match(asJob("join", { event: group, told: all().slice(1) }).output, /^state=error/);
+});
+
+test("the queue gates both systems, retries only broken runs and always decides from main", () => {
+  const queue = readFileSync(new URL("../../.github/workflows/queue.yml", import.meta.url), "utf8");
+  assert.match(queue, /^  merge_group:\n    branches: \[main\]\n    types: \[checks_requested\]/m);
+  assert.match(queue, /if: always\(\)\n    needs: \[review, linux, retry, mac, second\]\n    name: Orchard queue/);
+  assert.match(queue, /needs: review\n    name: Linux/);
+  assert.match(queue, /needs: review\n    if: needs.review.outputs.mac == 'yes'/);
+  for (const job of ["linux", "mac"]) assert(queue.includes(`needs.${job}.outputs.state == 'error'`));
+  assert.match(queue, /git checkout --quiet --detach refs\/remotes\/origin\/main/);
+  assert.match(queue, /github.event.pull_request.head.repo.id == github.event.repository.id/);
+  assert.doesNotMatch(queue, /issues: write|contents: write|actions: write|pull_request_target|secrets\.|run: .*\$\{\{/);
+  assert.match(anchored.fetch, /if \[ "\$GITHUB_JOB" = result \]; then git checkout --quiet --force --detach "\$BASE"; exit 0;/);
+  assert.match(flow, /BASE: \$\{\{ github.event.merge_group.base_sha \}\}/);
+  assert.match(flow, /git update-ref refs\/remotes\/origin\/main "\$BASE"/);
+  assert.match(flow, /echo KIND=nothing >> "\$GITHUB_ENV"/);
+  for (const file of [flow, readFileSync(new URL("../../.github/workflows/check.yml", import.meta.url), "utf8")]) assert.match(file, /rules\/branches\/main.*merge_queue/);
 });
