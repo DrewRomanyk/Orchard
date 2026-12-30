@@ -1787,7 +1787,10 @@ impl OwnerDesk for Orchard {
         if self.uses_its_folders(project) {
             return Err(refused(No::StillRuns));
         }
-        self.keep_what_is_left(project).await?;
+        // A worker can fail to keep its edits and leave the live list between here and the
+        // transaction. Every phase we leave to a worker must still block this deletion.
+        let ending = self.live.phases();
+        self.keep_what_is_left(project, &ending).await?;
         fault::point("deletion checked edits");
         let name = delete.name.trim();
         let archived = self.store.archived_projects(SPACE).await?;
@@ -1795,7 +1798,6 @@ impl OwnerDesk for Orchard {
             Some(one) => self.on_branches(one).await,
             None => BTreeSet::new(),
         };
-        let ending = self.live.phases();
         let deleting = store::Deleting {
             on_branches,
             ending: &ending,
