@@ -13,13 +13,14 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     path::Path,
+    process::Stdio,
     sync::{Arc, Mutex},
     thread,
 };
 
 use program::{
-    Orchard, Place, approval, keep_account as keep, new_id, phase, resume, seen_phases, start,
-    text, write_program,
+    Orchard, Place, approval, keep_account as keep, made_up, new_id, phase, resume, seen_phases,
+    start, text, write_program,
 };
 use serde_json::{Value, json};
 
