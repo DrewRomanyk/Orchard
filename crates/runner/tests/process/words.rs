@@ -1,3 +1,4 @@
+// Guards data, rights: words reach only the program at work, and nobody says that it got what it did not get
 //! The owner's words on their way into a tool that works.
 
 use orchard_runner::{Became, LogLine, OwnerWords, Reader, Steered};

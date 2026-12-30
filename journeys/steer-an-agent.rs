@@ -1,4 +1,4 @@
-// Guards start, tap, data: words to an agent at work reach it once, stop nobody, and are never lost
+// Guards rights, tap, data: words to an agent at work reach it once, stop nobody, and are never lost
 //! The owner writes to an agent and it goes on with its work. Orchard keeps the words, tells the agent that
 //! something waits, and the agent takes it. The real `orchard` program with real processes and a stand-in
 //! for the agent, which hears Orchard while it works. The way in to Codex is in the tests of the runner.

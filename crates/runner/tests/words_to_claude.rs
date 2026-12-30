@@ -1,4 +1,4 @@
-// Guards start, room: words reach a Claude Code at work, nobody says they did without its word, and every run ends
+// Guards rights, room: words reach a Claude Code at work, nobody says they did without its word, and every run ends
 //! Words on their way into Claude Code. It is played here in the form that its documentation describes, so
 //! nobody signs in, nothing is paid, and nothing here says how the real one behaves.
 
@@ -291,6 +291,7 @@ fn a_run_that_works_on_after_its_result_says_that_it_takes_no_more_words() {
     assert!(stage.run.stop(Duration::from_secs(5)).confirmed);
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Its guard ends it in another way")]
 #[test]
 fn a_stop_ends_it_also_while_words_are_on_their_way() {
     let stage = starts("signal.pause()");

@@ -206,19 +206,19 @@ export function Place({ id }: { id: string }) {
 }
 
 /** A creation nobody confirmed. The form stays as it was sent until the Host says what happened. */
-export function Unsure({ at, what, where }: { at: string; what: string; where: string }) {
+export function Unsure({ at, what, where, onForget }: { at: string; what: string; where: string; onForget?: () => void }) {
   const host = useHost();
   return (
     <div className="note">
       <p>It is not known whether this {what} was created. Send it again to find out. It will not be created twice.</p>
-      <button type="button" className="link" onClick={() => host.forget(at)}>Change it and add another one</button>
+      <button type="button" className="link" onClick={() => { host.forget(at); onForget?.(); }}>Change it and add another one</button>
       <p className="quiet">Look in {where} first. If it is already there, you would have two.</p>
     </div>
   );
 }
 
 /**
- * The button of every form that shows `Unsure`, so that its promise holds. `send` gets what `make` says, or what was sent before,
+ * A creation that can be repeated until this session ends. `send` gets what `make` says, or what was sent before,
  * unchanged, until it is known what became of that. Nothing that the form reads meanwhile can withdraw or change it.
  */
 export function Create<T extends object, B extends Command>({ at, shown, off, make, send, ...button }: {
