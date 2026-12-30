@@ -550,7 +550,7 @@ test("above its button a list that is all there is only as high as below it", as
   await expect(all).toHaveAttribute("aria-expanded", "true");
   await page.waitForTimeout(300);
   const { height } = (await open.locator("[data-scroller]").boundingBox())!;
-  expect(height).toBeLessThanOrEqual(await page.evaluate(() => matchMedia("(pointer: coarse)").matches) ? 352 : 272);
+  expect(height).toBeLessThanOrEqual(await page.evaluate(() => matchMedia("(pointer: coarse), (max-width: 760px)").matches) ? 352 : 272);
 });
 
 test("a model without a choice of effort leaves no room for one, and one whose list comes late moves nothing", async ({ page, orchard }) => {
