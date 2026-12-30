@@ -1260,6 +1260,33 @@ async fn the_owner_pauses_turns_off_and_takes_it_over() -> Result<()> {
     Ok(())
 }
 
+/// An initiative is completed only while nobody has its flags. If it is opened again, the schedule of one does not
+/// begin by that alone.
+#[tokio::test]
+async fn a_flag_stands_still_after_its_initiative_was_opened_again() -> Result<()> {
+    let mut menu = Menu::designed(&design(&block(STEPS))).await?;
+    done(menu.approve(1, 1, 0, true).await?);
+    let result = menu.desk.accept_all(&menu.task).await?;
+    menu.merge_of(&result, "c1").await?;
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
+    // Completing drops a task that is not done, and that ends the right for its flag. This one is done, because
+    // the owner said so by hand while nobody has the flag.
+    let said = menu.desk.say(&menu.task, Point::Done, true).await?;
+    done(said.unwrap());
+    let store = &menu.desk.store;
+    let (it, version) = menu.desk.completes(&menu.task).await?;
+    done(store.open_initiative(tap(), &it, version).await?);
+    let paused = Next::Stands(Why::Hold(Hold::Owner));
+    assert_eq!(menu.tick().await?, paused);
+    assert_eq!(menu.later(3 * DAY).await?, paused);
+    assert!(menu.wrote.is_empty());
+    done(menu.goes_on().await?);
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}
+
 /// Two tabs are open, and the older one shows what is over.
 #[tokio::test]
 async fn an_old_page_ends_no_newer_pause_and_leaves_no_open_flag_alone() -> Result<()> {

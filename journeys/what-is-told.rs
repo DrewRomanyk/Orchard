@@ -1838,6 +1838,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "stops" | "phases" | "goesOn" => json!({ "phaseId": "p99", "generation": 1 }),
         "starts" => json!({ "phaseId": "p99", "approval": 1 }),
         "flags" => json!({ "taskId": "t99", "flag": "new-export" }),
+        "tasks" => json!({ "taskId": "t99", "since": 1, "then": [] }),
         "pullRequests" => json!({ "taskId": "t99", "number": 1 }),
         "saves" => json!({ "phaseId": "p99", "number": 1 }),
         "checks" => json!({ "name": "Another", "state": "pass", "attempt": 1 }),
@@ -2001,7 +2002,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
             }
             if let Some(object) = all.first().filter(|first| first.is_object()) {
                 let mut other = object.clone();
-                let number = ["version", "generation", "number", "attempt"];
+                let number = ["version", "generation", "number", "attempt", "since"];
                 match number.iter().find(|name| object.get(name).is_some()) {
                     _ if commands => other["loopback"] = json!(true),
                     Some(name) => other[name] = json!(object[name].as_i64().unwrap() + 1),
@@ -2364,6 +2365,62 @@ fn tap_who_may_open(left: &mut Vec<taps::Tap>) {
         &json!({ "no": no["id"], "rule": no["rule"] }),
     );
     assert_eq!(said["saidNo"], Value::Null);
+    *left = taps.left;
+    orchard.stop();
+}
+
+/// The owner takes a task up again and lets their rules act for it, once at the task and once at its initiative.
+fn tap_what_came_back(left: &mut Vec<taps::Tap>) {
+    let outside = switch::Outside::new();
+    let orchard = Orchard::start(&outside.place);
+    let mut taps = Taps {
+        orchard: &orchard,
+        left: std::mem::take(left),
+        sent: vec![],
+    };
+    let project = orchard.add_project(&outside.place);
+    let task = orchard.add_task(&project, "New menu");
+    let project = format!("/api/projects/{project}");
+    switch::agree(&orchard);
+    let menu = switch::link(&orchard, &outside, "new-menu", &task);
+    let rule = json!({"kindId": "example/switch-file", "action": "set_percent", "who": "by_itself",
+        "conditions": [{"field": "test", "is": "passed"}], "input": [{"name": "percent", "is": 50}],
+        "shown": switch::shown(&orchard)["shown"], "number": 0});
+    orchard.tap(&format!("{project}/rules"), &rule);
+    let new = json!({ "name": "Menus", "goal": "", "reachedWhen": "" });
+    let made = orchard.tap(&format!("{project}/initiatives"), &new);
+    let at = format!("/api/tasks/{task}");
+    let into = json!({ "initiativeId": made["id"] });
+    orchard.tap(&format!("{at}/initiative"), &into);
+    let it = format!("/api/initiatives/{}", text(&made["id"]));
+    // Another share each time: a test counts for what the file says, so the same share again has passed already.
+    for (route, path, percent) in [
+        ("POST /api/tasks/:id/let-rules-act", &at, 10),
+        ("POST /api/initiatives/:id/let-rules-act", &it, 20),
+    ] {
+        outside.change("new-menu", |switch| switch["percent"] = percent.into());
+        let version = switch::look(&orchard, &menu)["version"].clone();
+        let shown = orchard.task(&task);
+        orchard.tap(&format!("{at}/drop"), &dropping(&shown));
+        outside.change("new-menu", |switch| {
+            switch["test"] = json!({"about": version, "says": "passed"});
+        });
+        switch::look(&orchard, &menu);
+        let up = json!({"publication": approval(&shown)["publication"]});
+        orchard.tap(&format!("{at}/take-up"), &up);
+        let rests = switch::until("asked", || {
+            orchard.get(&it)["rulesRest"].as_array()?.first().cloned()
+        });
+        let then = rests["then"].as_array().unwrap().iter();
+        let then: Vec<_> = then.map(|one| &one["id"]).collect();
+        let tasks = json!([{"taskId": rests["taskId"], "since": rests["since"], "then": then}]);
+        let path = format!("{path}/let-rules-act");
+        taps.tap(route, &path, &json!({ "tasks": tasks }));
+        switch::until("acted", || {
+            let there = orchard.get(&switch::at(&menu, ""));
+            (switch::field(&there, "percent") == 50).then_some(())
+        });
+    }
     *left = taps.left;
     orchard.stop();
 }
@@ -3613,6 +3670,7 @@ finish
     tap_who_may_open(&mut taps.left);
     tap_a_flag(&mut taps.left);
     tap_things_outside(&mut taps.left);
+    tap_what_came_back(&mut taps.left);
     tap_a_lost_run(&mut taps.left);
     archive_it_all(&mut taps, &place);
 

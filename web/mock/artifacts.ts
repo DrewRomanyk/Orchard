@@ -82,7 +82,7 @@ const reading = (kindId: string, values: Record<string, string | number | boolea
     return { name, title, type, ...(value !== undefined && { value }), ...(valueTitle !== undefined && { valueTitle }), ...(tone && { tone }) };
   });
 
-type Kept = Omit<T.Artifact, "kindFields" | "rules" | "can" | "panel" | "asks" | "steps" | "unseen"> & {
+type Kept = Omit<T.Artifact, "kindFields" | "rulesRest" | "rules" | "can" | "panel" | "asks" | "steps" | "unseen"> & {
   seen: number;
   /** News up to this one waits for nobody. To see news settles nothing, so this stays. */
   over: number;
@@ -295,6 +295,18 @@ export class Artifacts {
     return { kind, ...unsureAt(kind, text) };
   }
 
+  /** See `rest` of the mock. */
+  resting: T.RulesRest[] = [];
+
+  /** What a rule asked for this task is no question any more. A draft of somebody else still is one. */
+  actAgain(task: string): void {
+    this.resting = this.resting.filter(({ taskId }) => taskId !== task);
+    for (const one of this.all.values()) {
+      one.actions = one.actions.filter(({ by, state, taskId }) => !(by === "rule" && state === "asks" && taskId === task));
+      this.changed(one);
+    }
+  }
+
   shown(id: string): T.Artifact {
     const one = this.get(id);
     const { kind, actions, fields, who } = this.#here(one);
@@ -326,7 +338,7 @@ export class Artifacts {
       return byItself.length ? { ...link, byItself } : link;
     });
     const byItself = this.#thenThere(one);
-    return { ...rest, links, ...(byItself.length && { byItself }), asks, steps, unseen, rules, can: actions, kindFields: fields, fields: rest.fields.map((field) => ({ ...field, title: fields.find((of) => of.name === field.name)?.title ?? field.title })), ...(panel && { panel: { address: address!, version: kind.shown } }) };
+    return { ...rest, links, ...(byItself.length && { byItself }), rulesRest: this.resting.filter(({ taskId }) => links.some((link) => link.taskId === taskId)), asks, steps, unseen, rules, can: actions, kindFields: fields, fields: rest.fields.map((field) => ({ ...field, title: fields.find((of) => of.name === field.name)?.title ?? field.title })), ...(panel && { panel: { address: address!, version: kind.shown } }) };
   }
 
   #panelOf = (kind: string): string | undefined => this.files.get(kind) ?? (PANELS[kind] === undefined ? undefined : file(PANELS[kind]));

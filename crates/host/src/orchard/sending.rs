@@ -38,7 +38,8 @@ use super::{
     fault,
     fits::Sides,
     kinds::{self, AllKinds, Known},
-    lock, may_create,
+    lock,
+    may_create::{self, covers},
     merges::COMPARING,
     newer,
     owner::{Did, did, outdated, tap},
@@ -1693,7 +1694,7 @@ impl Orchard {
             let way = show::Way {
                 has_place: project.is_some_and(|one| one.upstream.is_some()),
                 said_no: noes.contains(&task.id),
-                opens_itself: due.iter().any(|one| one.task == task.id)
+                opens_itself: due.iter().any(|one| covers(one, &task.id))
                     || accepting.contains(&task.id),
                 has_other: (requests.iter())
                     .any(|one| Some(&one.id) != own && show::is_open_for(&task.id, one)),

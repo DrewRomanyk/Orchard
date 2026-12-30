@@ -687,6 +687,474 @@ fn no_word_of_a_program_shows_its_token() {
     assert_eq!(artifact["why"], "The server refused (a token)");
 }
 
+/// The owner puts the task aside and takes it up again. Meanwhile everything that the rule waits for came.
+#[test]
+fn a_rule_asks_once_for_a_task_that_came_back_until_the_owner_lets_it_act() {
+    let desk = Desk::open(Outside::new(), Orchard::start);
+    let artifact = link(&desk.host, &desk.outside, "new-menu", &desk.task);
+    desk.let_act("by_itself", if_passed(50));
+    let path = format!("/api/tasks/{}", desk.task);
+    let shown = desk.host.task(&desk.task);
+    desk.host.tap(&format!("{path}/drop"), &dropping(&shown));
+    desk.passes(&artifact);
+    let up = json!({"publication": approval(&shown)["publication"]});
+    desk.host.tap(&format!("{path}/take-up"), &up);
+
+    let asks = |host: &Orchard| {
+        until("asked", || {
+            let rests = host.task(&desk.task)["rulesRest"].clone();
+            rests.is_object().then_some(rests)
+        })
+    };
+    let rests = asks(&desk.host);
+    let because = "You took this task up again, so your rules ask you first.";
+    assert_eq!(rests["because"], because, "{rests}");
+    let would = &rests["then"][0];
+    assert_eq!(
+        (&would["artifactId"], &would["on"]),
+        (&artifact["id"], &json!("new-menu"))
+    );
+    let page = desk.host.get(&at(&artifact, ""));
+    assert_eq!(page["rulesRest"], json!([rests]));
+    let question = &page["actions"][0];
+    assert_eq!(
+        (&question["state"], &question["by"], &question["id"]),
+        (&json!("asks"), &json!("rule"), &would["id"])
+    );
+    let inbox = desk.host.get("/api/inbox");
+    let needs = inbox["items"].as_array().unwrap().iter();
+    let needs =
+        needs.filter(|one| one["artifactId"] == artifact["id"] && one["section"] == "needs_you");
+    assert_eq!(needs.count(), 1, "{inbox}");
+    // It stays one question, also after more looks and another start of Orchard.
+    look(&desk.host, &artifact);
+    desk.host.stop();
+    let host = Orchard::start(&desk.outside.place);
+    assert_eq!(asks(&host), rests);
+    look(&host, &artifact);
+    let page = host.get(&at(&artifact, ""));
+    assert_eq!(page["actions"].as_array().unwrap().len(), 1, "{page}");
+    let asked = desk.outside.asked();
+    assert!(!asked.iter().any(|one| one == "act"), "nobody tapped");
+    assert_eq!(desk.outside.says("new-menu")["percent"], 10);
+
+    let path = format!("{path}/let-rules-act");
+    let named = |then: Value| json!({"tasks": [{"taskId": &desk.task, "since": rests["since"], "then": then}]});
+    let (status, why) = host.refused(&path, &named(json!([])));
+    assert_eq!(status, 409, "{why}");
+    let task = host.tap(&path, &named(json!([would["id"]])));
+    assert_eq!(task.get("rulesRest"), None);
+    until("acted", || {
+        (desk.outside.says("new-menu")["percent"] == 50).then_some(())
+    });
+    let page = until("ended", || {
+        let page = host.get(&at(&artifact, ""));
+        (page["actions"][0]["state"] == "did").then_some(page)
+    });
+    assert_eq!(page["rulesRest"], json!([]));
+    host.stop();
+}
+
+impl Desk {
+    /// The owner puts this task aside and takes it up again.
+    fn comes_back(&self, task: &str) {
+        let shown = self.host.task(task);
+        let path = format!("/api/tasks/{task}");
+        self.host.tap(&format!("{path}/drop"), &dropping(&shown));
+        let up = json!({"publication": approval(&shown)["publication"]});
+        self.host.tap(&format!("{path}/take-up"), &up);
+    }
+
+    /// What rules would do once they act again, if that is another list than this one.
+    fn would(&self, before: &Value) -> Value {
+        until("asked", || {
+            let rests = self.host.task(&self.task).get("rulesRest").cloned();
+            rests.filter(|rests| rests != before)
+        })
+    }
+}
+
+/// The rule was about to act when its task came back, so it asked instead. Nobody takes that back at once.
+#[test]
+fn a_question_that_came_during_a_look_stays() {
+    let mut hold = None;
+    let desk = Desk::open(Outside::new(), |place| {
+        let (host, held) = Orchard::start_and_hold_at(place, "looked for a rule");
+        hold = Some(held);
+        host
+    });
+    let (hold, host) = (hold.unwrap(), &desk.host);
+    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    desk.let_act("by_itself", if_passed(50));
+    hold.on();
+    desk.passes(&artifact);
+    hold.until_there();
+    desk.comes_back(&desk.task);
+    hold.go_on();
+    desk.would(&Value::Null);
+    // The next look is after everything that this one did.
+    look(host, &artifact);
+    let page = host.get(&at(&artifact, ""));
+    let states = page["actions"].as_array().unwrap().iter();
+    let states: Vec<_> = states.map(|one| &one["state"]).collect();
+    assert_eq!(states, ["asks"], "{page}");
+    assert_eq!(desk.acts(), 0);
+    desk.host.stop();
+}
+
+/// The no is for every task of the project. So nobody asks the source once more for one that never went.
+#[test]
+fn nobody_looks_again_for_what_the_owner_said_no_to() {
+    let mut hold = None;
+    let desk = Desk::open(Outside::new(), |place| {
+        let (host, held) = Orchard::start_and_hold_at(place, "rules looked at");
+        hold = Some(held);
+        host
+    });
+    let (hold, host) = (hold.unwrap(), &desk.host);
+    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    desk.let_act("by_itself", if_passed(50));
+    desk.comes_back(&desk.task);
+    desk.passes(&artifact);
+    let asks = desk.would(&Value::Null);
+    let no = format!("/api/actions/{}/decline", text(&asks["then"][0]["id"]));
+    host.tap(&no, &json!({}));
+    let other = host.add_task(&desk.project, "Old menu");
+    link(host, &desk.outside, "new-menu", &other);
+    let looks = || {
+        let asked = desk.outside.asked();
+        asked.iter().filter(|one| *one == "look").count()
+    };
+    let before = looks();
+    // Each time until a round came to its end. The first one can be from before the other task was there.
+    for _ in 0..3 {
+        hold.on();
+        look(host, &artifact);
+        hold.until_there();
+        hold.go_on();
+    }
+    assert_eq!(looks() - before, 3, "only the owner looked");
+    assert_eq!(desk.acts(), 0);
+    desk.host.stop();
+}
+
+/// The tap for a list as it was on screen.
+fn lets(rests: &Value) -> Value {
+    let then = rests["then"].as_array().unwrap().iter();
+    let then: Vec<_> = then.map(|one| &one["id"]).collect();
+    json!({"tasks": [{"taskId": rests["taskId"], "since": rests["since"], "then": then}]})
+}
+
+/// Another rule asks another question, and one that did not ask yet does so before the tap counts.
+#[test]
+fn to_let_rules_act_counts_only_for_what_they_would_do_now() {
+    let mut hold = None;
+    let outside = Outside::new();
+    outside.switch("old-menu", 10, "running");
+    let desk = Desk::open(outside, |place| {
+        let (host, held) = Orchard::start_and_hold_at(place, "looked for a rule");
+        hold = Some(held);
+        host
+    });
+    let (hold, host) = (hold.unwrap(), &desk.host);
+    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    let older = link(host, &desk.outside, "old-menu", &desk.task);
+    desk.let_act("by_itself", if_passed(50));
+    desk.comes_back(&desk.task);
+    desk.passes(&artifact);
+    let path = format!("/api/tasks/{}/let-rules-act", desk.task);
+    let half = desk.would(&Value::Null);
+    let says = |rests: &Value| text(&rests["then"][0]["changes"]).to_owned();
+    assert!(says(&half).contains("50 %"), "{half}");
+
+    desk.let_act("by_itself", if_passed(100));
+    assert_eq!(host.refused(&path, &lets(&half)).0, 409);
+    let all = desk.would(&half);
+    assert!(says(&all).contains("100 %"), "{all}");
+
+    let version = look(host, &older)["version"].clone();
+    desk.outside.change("old-menu", |switch| {
+        switch["test"] = json!({"about": version, "says": "passed"});
+    });
+    hold.on();
+    look(host, &older);
+    hold.until_there();
+    std::thread::scope(|scope| {
+        let tap = scope.spawn(|| host.refused(&path, &lets(&all)).0);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        hold.go_on();
+        assert_eq!(tap.join().unwrap(), 409);
+    });
+    let both = desk.would(&all);
+    assert_eq!(both["then"].as_array().unwrap().len(), 2, "{both}");
+    assert_eq!(desk.acts(), 0, "nobody tapped");
+    host.tap(&path, &lets(&both));
+    for name in ["new-menu", "old-menu"] {
+        until("acted", || {
+            (desk.outside.says(name)["percent"] == 100).then_some(())
+        });
+    }
+    desk.host.stop();
+}
+
+/// Nobody can read one of them when the owner lets their rules act. It can be passed already, and no list can say that. So it
+/// asks for itself once it can be read.
+#[test]
+fn what_nobody_could_read_at_the_tap_asks_for_itself() {
+    let outside = Outside::new();
+    outside.switch("old-menu", 10, "running");
+    let desk = Desk::open(outside, Orchard::start);
+    let host = &desk.host;
+    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    let older = link(host, &desk.outside, "old-menu", &desk.task);
+    desk.let_act("by_itself", if_passed(50));
+    desk.comes_back(&desk.task);
+    let mut switch = desk.outside.says("old-menu");
+    switch["test"] = json!({"about": look(host, &older)["version"], "says": "passed"});
+    let file = desk.outside.file("old-menu");
+    fs::write(&file, "{").unwrap();
+    assert!(look(host, &older)["why"].is_string());
+    desk.passes(&artifact);
+    let first = desk.would(&Value::Null);
+    assert_eq!(named(&first), ["new-menu"]);
+    let path = format!("/api/tasks/{}/let-rules-act", desk.task);
+    host.tap(&path, &lets(&first));
+    until("acted", || {
+        (desk.outside.says("new-menu")["percent"] == 50).then_some(())
+    });
+
+    fs::write(&file, switch.to_string()).unwrap();
+    look(host, &older);
+    let second = desk.would(&Value::Null);
+    assert_eq!(named(&second), ["old-menu"]);
+    assert_eq!(desk.percents()[1], 10, "nobody tapped for this one");
+    host.tap(&path, &lets(&second));
+    until("acted there", || (desk.percents()[1] == 50).then_some(()));
+    desk.host.stop();
+}
+
+impl Desk {
+    fn pauses(&self) {
+        let path = format!("/api/projects/{}/pause", self.project);
+        let newest = self.host.get(&path)["newest"].clone();
+        self.host.tap(&path, &json!({ "newest": newest }));
+    }
+
+    fn goes_on(&self) {
+        let path = format!("/api/projects/{}", self.project);
+        let pause = self.host.get(&format!("{path}/pause"))["newest"].clone();
+        let on = json!({ "pause": pause, "starts": [] });
+        self.host.tap(&format!("{path}/go-on"), &on);
+    }
+
+    fn percents(&self) -> [Value; 2] {
+        ["new-menu", "old-menu"].map(|name| self.outside.says(name)["percent"].clone())
+    }
+
+    /// The test of the older one passed too.
+    fn older_passes(&self, older: &Value) {
+        let version = look(&self.host, older)["version"].clone();
+        self.outside.change("old-menu", |switch| {
+            switch["test"] = json!({"about": version, "says": "passed"});
+        });
+        look(&self.host, older);
+    }
+}
+
+/// What would happen, each with the title of where.
+fn named(rests: &Value) -> Vec<&str> {
+    let then = rests["then"].as_array().unwrap().iter();
+    then.map(|one| text(&one["on"])).collect()
+}
+
+/// Both tasks have one switch, and one of them has another one too. The owner sees one question for what both would do,
+/// and each task says all that happens once rules act for it. What they said no to happens for neither.
+#[test]
+fn two_tasks_that_came_back_ask_once_and_each_names_all_that_it_would_do() {
+    for says_no in [false, true] {
+        let outside = Outside::new();
+        outside.switch("old-menu", 10, "running");
+        let desk = Desk::open(outside, Orchard::start);
+        let (host, task) = (&desk.host, &desk.task);
+        let other = host.add_task(&desk.project, "Other menu");
+        let both = link(host, &desk.outside, "new-menu", &other);
+        link(host, &desk.outside, "new-menu", task);
+        let older = link(host, &desk.outside, "old-menu", task);
+        desk.let_act("by_itself", if_passed(50));
+        desk.comes_back(&other);
+        desk.comes_back(task);
+        desk.passes(&both);
+        let shared = desk.would(&Value::Null);
+        let theirs = until("asked there", || {
+            host.task(&other).get("rulesRest").cloned()
+        });
+        assert_eq!(shared["then"], theirs["then"], "one question");
+        let page = host.get(&at(&both, ""));
+        assert_eq!(page["rulesRest"].as_array().unwrap().len(), 1, "{page}");
+        assert_eq!(page["actions"].as_array().unwrap().len(), 1, "{page}");
+        let inbox = host.get("/api/inbox");
+        let needs = inbox["items"].as_array().unwrap().iter();
+        let needs = needs.filter(|one| one["artifactId"] == both["id"]);
+        assert_eq!(needs.count(), 1, "{inbox}");
+
+        if says_no {
+            let id = text(&page["actions"][0]["id"]);
+            host.tap(&format!("/api/actions/{id}/decline"), &json!({}));
+            assert_eq!(host.task(task).get("rulesRest"), None);
+            assert_eq!(host.task(&other).get("rulesRest"), None);
+        }
+        desk.older_passes(&older);
+        let rests = until("asked for the older one", || {
+            let rests = host.task(task).get("rulesRest").cloned();
+            rests.filter(|rests| named(rests).contains(&"old-menu"))
+        });
+        let all: &[&str] = match says_no {
+            true => &["old-menu"],
+            false => &["new-menu", "old-menu"],
+        };
+        assert_eq!(named(&rests), all);
+        host.tap(&format!("/api/tasks/{task}/let-rules-act"), &lets(&rests));
+        let after = match says_no {
+            true => [10, 50],
+            false => [50, 50],
+        };
+        until("acted", || {
+            (desk.percents()[1] == 50 && (says_no || desk.percents()[0] == 50)).then_some(())
+        });
+        look(host, &both);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert_eq!(desk.percents(), after);
+        desk.host.stop();
+    }
+}
+
+/// Nothing asks in a pause, so what passes meanwhile is on no list, and no tap can let it happen.
+#[test]
+fn rules_that_rest_wait_for_the_end_of_a_pause() {
+    let outside = Outside::new();
+    outside.switch("old-menu", 10, "running");
+    let desk = Desk::open(outside, Orchard::start);
+    let (host, task) = (&desk.host, &desk.task);
+    let artifact = link(host, &desk.outside, "new-menu", task);
+    let older = link(host, &desk.outside, "old-menu", task);
+    desk.let_act("by_itself", if_passed(50));
+    desk.comes_back(task);
+    desk.passes(&artifact);
+    let before = desk.would(&Value::Null);
+    desk.pauses();
+    desk.older_passes(&older);
+    let path = format!("/api/tasks/{task}/let-rules-act");
+    assert_eq!(host.task(task).get("rulesRest"), None);
+    assert_eq!(host.refused(&path, &lets(&before)).0, 409);
+    let page = host.get(&at(&artifact, ""));
+    assert_eq!(page["actions"][0]["state"], "asks", "a yes to this works");
+    desk.goes_on();
+    assert_eq!(host.refused(&path, &lets(&before)).0, 409, "one is new");
+    let rests = until("asked for both", || {
+        let rests = host.task(task).get("rulesRest").cloned();
+        rests.filter(|rests| named(rests).len() == 2)
+    });
+    assert_eq!(desk.percents(), [10, 10]);
+    host.tap(&path, &lets(&rests));
+    until("acted", || (desk.percents() == [50, 50]).then_some(()));
+    desk.host.stop();
+}
+
+/// Each project has a rule of its own, so each asks for itself.
+#[test]
+fn a_paused_project_keeps_no_question_of_another_one_back() {
+    for says_no in [false, true] {
+        two_projects_ask(says_no);
+    }
+}
+
+fn two_projects_ask(says_no: bool) {
+    let desk = Desk::open(Outside::new(), Orchard::start);
+    let (host, task) = (&desk.host, &desk.task);
+    let artifact = link(host, &desk.outside, "new-menu", task);
+    desk.outside.place.git(&["branch", "second"]);
+    let repo = desk.outside.place.repo();
+    let new = json!({"name": "Second", "repo": repo, "git": repo.join(".git"), "base": "second",
+        "checks": []});
+    let project = text(&host.tap("/api/projects", &new)["id"]).to_owned();
+    let other = host.add_task(&project, "Other menu");
+    link(host, &desk.outside, "new-menu", &other);
+    desk.let_act("by_itself", if_passed(50));
+    let mut rule = desk.rule("by_itself", if_passed(50));
+    rule["number"] = 0.into();
+    host.tap(&format!("/api/projects/{project}/rules"), &rule);
+    desk.pauses();
+    desk.comes_back(task);
+    desk.comes_back(&other);
+    desk.passes(&artifact);
+    until("asked there", || {
+        host.task(&other).get("rulesRest").cloned()
+    });
+    assert_eq!(host.task(task).get("rulesRest"), None);
+
+    // The owner answers for one project only: the other one asks after a no too, and both questions stand at once.
+    let asks = || {
+        let page = host.get(&at(&artifact, ""));
+        let all = page["actions"].as_array().unwrap().iter();
+        let asks = all.filter(|one| one["state"] == "asks");
+        asks.map(|one| text(&one["id"]).to_owned())
+            .collect::<Vec<_>>()
+    };
+    if says_no {
+        let no = format!("/api/actions/{}/decline", asks()[0]);
+        host.tap(&no, &json!({}));
+    }
+    desk.goes_on();
+    let many = if says_no { 1 } else { 2 };
+    until("asked here", || host.task(task).get("rulesRest").cloned());
+    assert_eq!(asks().len(), many);
+    desk.host.stop();
+}
+
+/// Its program never runs again before the next yes, so nothing would happen after a tap.
+#[test]
+fn a_question_of_a_rule_goes_away_with_the_yes_to_its_kind() {
+    let desk = Desk::open(Outside::new(), Orchard::start);
+    let (host, task) = (&desk.host, &desk.task);
+    let artifact = link(host, &desk.outside, "new-menu", task);
+    desk.let_act("by_itself", if_passed(50));
+    desk.comes_back(task);
+    desk.passes(&artifact);
+    let rests = desk.would(&Value::Null);
+    let back = json!({ "at": shown(host)["yesAt"] });
+    host.tap(&format!("{KIND}/take-back"), &back);
+    assert_eq!(host.task(task).get("rulesRest"), None);
+    agree(host);
+    assert_ne!(
+        desk.would(&Value::Null)["then"],
+        rests["then"],
+        "asked anew"
+    );
+    assert_eq!(desk.acts(), 0);
+    desk.host.stop();
+}
+
+/// Nobody has to say no to what no rule wants any more.
+#[test]
+fn a_question_of_a_rule_goes_away_with_the_rule() {
+    let desk = Desk::open(Outside::new(), Orchard::start);
+    let (host, task) = (&desk.host, &desk.task);
+    let artifact = link(host, &desk.outside, "new-menu", task);
+    desk.let_act("by_itself", if_passed(50));
+    let shown = host.task(task);
+    host.tap(&format!("/api/tasks/{task}/drop"), &dropping(&shown));
+    let up = json!({"publication": approval(&shown)["publication"]});
+    let back = host.tap(&format!("/api/tasks/{task}/take-up"), &up);
+    assert_eq!(back.get("rulesRest"), None, "no rule would act yet");
+    desk.passes(&artifact);
+    let rests = || host.task(task).get("rulesRest").cloned();
+    until("asked", rests);
+    host.tap(&desk.at("/end"), &json!({}));
+    assert_eq!(rests(), None);
+    assert_eq!(desk.acts(), 0);
+    desk.host.stop();
+}
+
 #[test]
 fn a_rule_rests_in_a_pause_and_after_changed_files_and_one_tap_ends_all() {
     let desk = Desk::open(Outside::new(), Orchard::start);
