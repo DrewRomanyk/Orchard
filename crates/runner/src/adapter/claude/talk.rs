@@ -19,6 +19,8 @@ pub(super) struct TalkReader {
     says: Vec<u8>,
     /// Went out, and Claude Code named none of them yet.
     open: Vec<String>,
+    /// Went out, and no result named them. One that Claude Code only repeated can still get a turn of its own.
+    unanswered: Vec<String>,
     steered: Vec<Steered>,
     /// From then on nothing more goes in, so that it ends once it is done. That is so after its first result.
     is_closed: Option<&'static str>,
@@ -39,6 +41,7 @@ impl TalkReader {
             reader: ClaudeReader::default(),
             says: Vec::new(),
             open: Vec::new(),
+            unanswered: Vec::new(),
             steered: Vec::new(),
             is_closed: None,
             is_over: false,
@@ -101,7 +104,7 @@ impl TalkReader {
     /// has begun it still finishes. If words are left that begin another turn, that one can have ended in it.
     fn misses(&mut self) {
         self.closes(MISSED);
-        if self.is_over && !self.open.is_empty() {
+        if self.is_over && !self.unanswered.is_empty() {
             self.begins_another_turn();
         }
     }
@@ -148,11 +151,16 @@ impl Reader for TalkReader {
             let named = event["user_message_uuids"].as_array();
             for id in named.into_iter().flatten().filter_map(Value::as_str) {
                 self.got(id);
+                self.unanswered.retain(|one| one != id);
             }
         }
         // The limit comes before the words that tell of it, and by itself it begins nothing.
         if self.is_over && event["type"] == "rate_limit_event" {
-            self.next_limit = Some(line.into());
+            self.reader.may_have_asked = true;
+            // Another limit that is still open says nothing against this one.
+            if event["rate_limit_info"]["status"] == "rejected" {
+                self.next_limit = Some(line.into());
+            }
             return Vec::new();
         }
         self.reader.line(stream, line)
@@ -179,6 +187,7 @@ impl Reader for TalkReader {
             return self.refuse(words.id, "Claude Code would not take this message");
         }
         self.say(&words.text, Some(&words.id));
+        self.unanswered.push(words.id.clone());
         self.open.push(words.id);
     }
 
@@ -415,7 +424,9 @@ mod tests {
         // Its own limit still counts, also if it comes first.
         let mut reader = TalkReader::new("The task");
         hears(&mut reader, &result(&json!({})));
-        for one in [&limit, &said, &over] {
+        let other = json!({ "type": "rate_limit_event",
+            "rate_limit_info": { "status": "allowed" } });
+        for one in [&limit, &other, &said, &over] {
             hears(&mut reader, one);
         }
         let ending = end(&mut reader);
@@ -479,6 +490,15 @@ mod tests {
             };
             let ending = after(&json!({}));
             assert!(matches!(ending, Ending::Failed { .. }), "{ending:?}");
+            // That Claude Code repeated them does not say that this result answers them.
+            let mut reader = TalkReader::new("The task");
+            reader.steer(words(ID));
+            let replay = json!({ "type": "user", "uuid": ID, "isReplay": true });
+            hears(&mut reader, &replay);
+            hears(&mut reader, &result(&json!({})));
+            loses(&mut reader);
+            let ending = end(&mut reader);
+            assert!(matches!(ending, Ending::Failed { .. }), "{ending:?}");
             // The first turn took the words, so there is no other one.
             let took = json!({ "user_message_uuids": [ID] });
             assert_eq!(after(&took), Ending::Finished);
@@ -493,6 +513,17 @@ mod tests {
         hears(
             &mut reader,
             &json!({ "type": "user", "uuid": ID, "isReplay": true }),
+        );
+        assert!(!reader.did_nothing());
+
+        let mut reader = TalkReader::new("The task");
+        let error = json!({ "is_error": true, "subtype": "error_during_execution" });
+        hears(&mut reader, &result(&error));
+        assert!(reader.did_nothing());
+        // A service counts only what somebody asked of it.
+        hears(
+            &mut reader,
+            &json!({ "type": "rate_limit_event", "rate_limit_info": { "status": "allowed" } }),
         );
         assert!(!reader.did_nothing());
     }
