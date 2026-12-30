@@ -202,8 +202,8 @@ function Ends({ project, paused, starts, goesOn }: { project: Project; paused: P
 
 type Waits = Pick<Pausing, "starts" | "goesOn">;
 
-/** How many agents start right with the tap. */
-export const atOnce = ({ starts, goesOn }: Waits) => [...starts, ...goesOn].filter(({ detail }) => detail === undefined).length;
+/** How many agents start right with the tap. One can stand in both lists, approved and with its news. */
+export const atOnce = ({ starts, goesOn }: Waits) => new Set([...starts, ...goesOn].filter(({ detail }) => detail === undefined).map(({ phaseId }) => phaseId)).size;
 
 /** For `useShown`: what stands in the lists of `ThatStarts`. */
 export const newStarts = {

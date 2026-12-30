@@ -3090,7 +3090,7 @@ finish
     orchard.tap(&path, &json!({ "agent": agent }));
     let was = json!({ "was": agent });
     taps.tap("POST /api/projects/:id/agent", &path, &was);
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     let path = "/api/accounts/stand-in/budget";
     taps.tap("POST /api/accounts/:id/budget", path, &budget);
     let path = "/api/accounts/stand-in/at-limit";

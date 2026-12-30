@@ -1776,6 +1776,8 @@ async fn allowing_an_account_names_nothing_of_a_dropped_task() -> Result<()> {
     let allows = |starts| Allows {
         starts,
         goes_on: &[],
+        later: true,
+        now: 60_000,
     };
     let old = store.allow(tap(), "codex", Budget::NotSet, allows(&both));
     let old = old.await?;

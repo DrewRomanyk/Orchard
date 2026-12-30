@@ -68,7 +68,7 @@ fn allow(shown: &Value) -> Value {
     let goes_on = goes_on
         .map(|one| json!({ "phaseId": one["phaseId"], "generation": one["generation"] }))
         .collect::<Vec<_>>();
-    json!({ "budget": "no_limit", "was": "not_set", "starts": starts.collect::<Vec<_>>(), "goesOn": goes_on })
+    json!({ "budget": "no_limit", "was": "not_set", "starts": starts.collect::<Vec<_>>(), "goesOn": goes_on, "later": shown["later"] })
 }
 
 /// The same tap from a page that shows this pause.
@@ -414,7 +414,7 @@ fn what_a_list_lets_start_ends_with_the_budget_of_its_account() {
     let holds = || orchard.task(held)["startsItself"]["holds"].clone();
     assert_eq!(holds(), true);
     let budget = |now: &str, was: &str| {
-        let set = json!({ "budget": now, "was": was });
+        let set = json!({ "budget": now, "was": was, "later": true });
         orchard.tap("/api/accounts/stand-in/budget", &set);
     };
     budget("not_set", "no_limit");
@@ -766,7 +766,7 @@ fn what_the_owner_takes_back_from_an_account_ends_an_answer_that_waits() {
     assert!(text(&goes_on()["stuck"]).contains("limit"));
 
     let budget = |now: &str, was: &str| {
-        let set = json!({ "budget": now, "was": was });
+        let set = json!({ "budget": now, "was": was, "later": true });
         orchard.tap("/api/accounts/stand-in/budget", &set);
     };
     budget("not_set", "no_limit");

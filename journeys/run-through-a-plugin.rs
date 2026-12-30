@@ -549,7 +549,7 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     assert_eq!(shop.host.refused(&path, &ask).0, 409);
     shop.host.choose(&mut ask, &shop.account);
     shop.host.tap(&path, &ask);
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     let account = &shop.account;
     shop.host
         .tap(&format!("/api/accounts/{account}/budget"), &budget);
@@ -587,7 +587,7 @@ fn what_the_page_says_about_a_claude_plan_is_what_happens() {
         "The plugin says: your Claude plan, within its limits. It runs only what you start, \
          approve or answer."
     );
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     let path = format!("/api/accounts/{}/budget", shop.account);
     shop.host.tap(&path, &budget);
     let project = shop.host.add_project(&shop.place);
@@ -1278,7 +1278,7 @@ fn an_end_that_nobody_can_prove_counts_once_the_owner_accepted_that() {
 #[test]
 fn an_approved_next_phase_does_not_start_beside_an_agent_that_nobody_noted() {
     let mut shop = Workshop::like(&json!({ "proves": "yes", "stuck": "fails" }), WORKS);
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     let path = format!("/api/accounts/{}/budget", shop.account);
     shop.host.tap(&path, &budget);
     let task = shop.begin();

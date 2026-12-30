@@ -122,6 +122,10 @@ pub struct Allows<'a> {
     pub starts: &'a [(String, i64)],
     /// What [`Store::continues_when_allowed`] gave, each phase with its [`crate::ToContinue::generation`].
     pub goes_on: &'a [(String, i64)],
+    /// It said that agents there go on by themselves from then on, once their news has come.
+    pub later: bool,
+    /// What time it is, because a wait can be over that no look of the Host has ended yet.
+    pub now: i64,
 }
 
 impl Store {
@@ -156,8 +160,7 @@ impl Store {
         budget: Budget,
         was: Budget,
     ) -> Result<Tapped<()>> {
-        self.decide_budget(tap, account, budget, was, Allows::default())
-            .await
+        self.decide_budget(tap, account, budget, was, None).await
     }
 
     /// The owner allows an account without a limit and names what goes on then. If that is anything else
@@ -169,7 +172,7 @@ impl Store {
         was: Budget,
         allows: Allows<'_>,
     ) -> Result<Tapped<()>> {
-        self.decide_budget(tap, account, Budget::NoLimit, was, allows)
+        self.decide_budget(tap, account, Budget::NoLimit, was, Some(allows))
             .await
     }
 
@@ -179,17 +182,18 @@ impl Store {
         account: &str,
         budget: Budget,
         was: Budget,
-        allows: Allows<'_>,
+        said: Option<Allows<'_>>,
     ) -> Result<Tapped<()>> {
+        let allows = said.unwrap_or_default();
         let may_start = matches!(budget, Budget::NoLimit | Budget::Left);
         let (budget, was) = (name_of(&BUDGETS, budget), name_of(&BUDGETS, was));
         let shown: BTreeSet<_> = allows.starts.iter().map(|(id, n)| (&**id, *n)).collect();
         let named: BTreeSet<_> = allows.goes_on.iter().map(|(id, n)| (&**id, *n)).collect();
         // Without any it says what it always said, so that it can come again after an update.
-        let what = match (shown.is_empty(), named.is_empty()) {
-            (true, true) => json(&("budget", account, budget, was)),
-            (false, true) => json(&("budget", account, budget, was, &shown)),
-            (_, false) => json(&("budget", account, budget, was, &shown, &named)),
+        let what = match (shown.is_empty(), allows.later) {
+            (_, true) => json(&("budget", account, budget, was, &shown, &named)),
+            (true, false) => json(&("budget", account, budget, was)),
+            (false, false) => json(&("budget", account, budget, was, &shown)),
         };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
@@ -207,6 +211,9 @@ impl Store {
             Some(_) => {}
         }
         if may_start {
+            if said.is_some() {
+                artifact_links::end_over(&mut tx, tap.space, None, allows.now).await?;
+            }
             let now = held_by_budget(&mut tx, tap.space, account).await?;
             let now: BTreeSet<_> = now.iter().map(|one| (&*one.phase, one.approval)).collect();
             let goes_on = artifact_links::held_by_budget(&mut tx, tap.space, account).await?;
@@ -216,6 +223,9 @@ impl Store {
                 return Ok(Refusal::Outdated.into());
             }
             if goes_on.is_some() {
+                if said.is_some() && !allows.later {
+                    return Ok(Refusal::Outdated.into());
+                }
                 artifact_links::others_ask(&mut tx, tap.space, account, &named).await?;
             }
         }

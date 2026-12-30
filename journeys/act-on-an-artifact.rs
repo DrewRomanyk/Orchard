@@ -308,7 +308,7 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
     let keeps = "/api/accounts/stand-in/keeps";
     host.tap(keeps, &json!({ "percent": 10 }));
     let spends = "/api/accounts/stand-in/budget";
-    let unread = json!({ "budget": "no_limit", "was": "not_set" });
+    let unread = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     assert_eq!(host.refused(spends, &unread).0, 409);
 
     // In a paused project the page names it as soon as the end of the pause lets it go on.
@@ -324,6 +324,10 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
     read["goesOn"] = json!([{ "phaseId": agent["phaseId"], "generation": 2 }]);
     assert_eq!(host.refused(spends, &read).0, 409);
     read["goesOn"][0]["generation"] = agent["generation"].clone();
+    // A page that did not say what goes on later.
+    let mut silent = read.clone();
+    silent["later"] = false.into();
+    assert_eq!(host.refused(spends, &silent).0, 409);
     host.tap(spends, &read);
     let paused = host.tap(&format!("{project}/pause"), &json!({ "newest": 1 }));
     assert_eq!(then()["goesOn"][0]["name"], "Implement", "{}", then());

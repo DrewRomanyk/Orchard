@@ -1908,7 +1908,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "SetBudget",
             json!({"requestId": "1", "budget": "no_limit", "was": "left",
-            "starts": [{"phaseId": "p", "approval": 4}], "goesOn": [{"phaseId": "p2", "generation": 3}]}),
+            "starts": [{"phaseId": "p", "approval": 4}], "goesOn": [{"phaseId": "p2", "generation": 3}], "later": true}),
         ),
         (
             "SetAtLimit",

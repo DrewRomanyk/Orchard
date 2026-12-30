@@ -457,6 +457,8 @@ async fn allowing_an_account_names_nothing_of_an_archived_project() -> Result<()
     let allows = |starts| Allows {
         starts,
         goes_on: &[],
+        later: true,
+        now: 60_000,
     };
     let old = (desk.store).allow(tap(), "codex", Budget::NotSet, allows(&both));
     assert_eq!(old.await?, Tapped::Refused(Refusal::Outdated));

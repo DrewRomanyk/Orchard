@@ -517,37 +517,7 @@ impl Store {
         now: i64,
     ) -> Result<Vec<String>> {
         let mut tx = self.write().await?;
-        // The clock was set back, and the wait does not get longer by that.
-        sqlx::query(
-            "UPDATE news_waits SET until=until-(since-?1), since=?1
-            WHERE space=?2 AND ended IS NULL AND since>?1",
-        )
-        .bind(now)
-        .bind(space)
-        .execute(&mut *tx)
-        .await?;
-        let mut ended = Vec::new();
-        for wait in waits(&mut tx, space, None, true).await? {
-            let over = match wait.ends_at {
-                Some(at) if has_ended(at, now) => Some(None),
-                // The news that came counts, whatever happened since.
-                Some(_) => None,
-                None => (why_over(&mut tx, space, &wait, usable, now).await?).map(Some),
-            };
-            let Some(why) = over else { continue };
-            sqlx::query(
-                "UPDATE news_waits SET ended=?, by_news=?, why=?
-                WHERE space=? AND phase=? AND ended IS NULL",
-            )
-            .bind(now)
-            .bind(why.is_none())
-            .bind(why)
-            .bind(space)
-            .bind(&wait.phase)
-            .execute(&mut *tx)
-            .await?;
-            ended.push(wait.phase);
-        }
+        let ended = end_over(&mut tx, space, Some(usable), now).await?;
         tx.commit().await?;
         Ok(ended)
     }
@@ -633,8 +603,12 @@ impl Store {
         &self,
         space: &str,
         account: &str,
+        now: i64,
     ) -> Result<Option<Vec<ToContinue>>> {
-        held_by_budget(&mut *self.0.begin().await?, space, account).await
+        // As that tap finds it. A question changes nothing, so none of this stays.
+        let mut tx = self.write().await?;
+        end_over(&mut tx, space, None, now).await?;
+        held_by_budget(&mut tx, space, account).await
     }
 
     /// Continue a phase, because its agent waited for news and that came. The account of the last
@@ -677,6 +651,47 @@ impl Store {
             },
         )
     }
+}
+
+/// Ends each wait that is over, see [`Store::end_waits`]. Without `usable` only those whose news came.
+pub(crate) async fn end_over(
+    tx: &mut SqliteConnection,
+    space: &str,
+    usable: Option<&BTreeSet<String>>,
+    now: i64,
+) -> Result<Vec<String>> {
+    // The clock was set back, and the wait does not get longer by that.
+    sqlx::query(
+        "UPDATE news_waits SET until=until-(since-?1), since=?1
+        WHERE space=?2 AND ended IS NULL AND since>?1",
+    )
+    .bind(now)
+    .bind(space)
+    .execute(&mut *tx)
+    .await?;
+    let mut ended = Vec::new();
+    for wait in waits(tx, space, None, true).await? {
+        let over = match (wait.ends_at, usable) {
+            (Some(at), _) if has_ended(at, now) => Some(None),
+            // The news that came counts, whatever happened since.
+            (Some(_), _) | (None, None) => None,
+            (None, Some(usable)) => (why_over(tx, space, &wait, usable, now).await?).map(Some),
+        };
+        let Some(why) = over else { continue };
+        sqlx::query(
+            "UPDATE news_waits SET ended=?, by_news=?, why=?
+            WHERE space=? AND phase=? AND ended IS NULL",
+        )
+        .bind(now)
+        .bind(why.is_none())
+        .bind(why)
+        .bind(space)
+        .bind(&wait.phase)
+        .execute(&mut *tx)
+        .await?;
+        ended.push(wait.phase);
+    }
+    Ok(ended)
 }
 
 /// The phases that only the budget of this account keeps from going on. `None` if none ever goes on

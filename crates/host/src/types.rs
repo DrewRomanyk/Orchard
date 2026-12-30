@@ -4221,5 +4221,7 @@ received! {
         starts: Option<Vec<SeenStart>>,
         /// `Allowing.goesOn` on screen. Absent, nothing may go on with it.
         goes_on: Option<Vec<SeenWorker>>,
+        /// `Allowing.later` on screen. Refused if it is true by now and was not there.
+        later: Option<bool>,
     }
 }
