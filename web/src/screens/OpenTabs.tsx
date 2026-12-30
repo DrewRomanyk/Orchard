@@ -3,7 +3,7 @@ import * as paths from "../api/paths.ts";
 import type { Account, InboxItem, Phase, Task } from "../api/types.ts";
 import { Bolt, Changed, Check, List, Page, SidePanel, Thing, ToTask } from "../components/icons.tsx";
 import { Glyph, ThreadGlyph } from "../frame/Glyph.tsx";
-import { leadIs } from "../frame/state.ts";
+import { leadIs, threadGroup } from "../frame/state.ts";
 import type { OpenTab, OpenTabs } from "../frame/Tabs.tsx";
 import { useWork, type Work } from "../frame/Sidebar.tsx";
 import { ToolSign } from "../talk/ToolSign.tsx";
@@ -145,8 +145,13 @@ function faceOf(link: string, { taskOf, accounts, work, here }: Around): Face {
     case "thread": {
       const thread = work.threads?.find(({ id }) => id === of.join("."));
       if (!thread) return { name: "Thread", whole: "Thread", icon: toolOf(undefined) };
-      const says = thread.waits ? "needs you" : thread.place === "working" ? "working" : thread.unread ? "new answer" : thread.back ? "back from a snooze" : undefined;
-      return { name: "Thread", more: thread.begins, whole: `Thread: ${thread.begins}`, icon: toolOf(thread.run.accountId), ...(says && { sign: <ThreadGlyph thread={thread} />, says }) };
+      const group = threadGroup(thread, work.inbox?.threads);
+      const says = thread.waits || work.inbox?.threads.includes(thread.id) ? "needs you"
+        : group === "working" ? "working"
+        : group === "waiting" ? "waiting"
+        : thread.unread ? "new answer"
+        : thread.back ? "back from a snooze" : undefined;
+      return { name: "Thread", more: thread.begins, whole: `Thread: ${thread.begins}`, icon: toolOf(thread.run.accountId), ...(says && { sign: <ThreadGlyph thread={thread} needs={work.inbox?.threads} />, says }) };
     }
     default: return { name: "Panel", whole: "Panel", icon: plainIcon(Thing) };
   }

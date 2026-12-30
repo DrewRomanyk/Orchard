@@ -12,10 +12,13 @@ use crate::{
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
     leads::{Which, hand_up, hand_up_held},
-    runs::{AtWork, Of, at_work, cut_off, end_waiting},
+    runs::{AtWork, Of, at_work, cut_off, end_unbegun, end_waiting},
     tasks::project_of,
     values::json,
 };
+
+/// What the owner reads of a run that a pause ended.
+pub const ENDED_BY_PAUSE: &str = "Stopped because you paused its project.";
 
 /// How a project stands with its pauses.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -277,7 +280,8 @@ pub(crate) async fn pace(tx: &mut SqliteConnection, space: &str, start: For<'_>)
 }
 
 /// Ends this worker, of which nothing began yet, if a pause came after the tap that started it. The pause
-/// itself ends only those of which the Host knew by then that they wait. True if it did.
+/// itself ends only those of which the Host knew by then that they wait. True if it did. Its end is
+/// recorded at once, so that nobody ever reads that it stopped without reading why, also after a crash.
 pub(crate) async fn end_if_paused_since(
     tx: &mut SqliteConnection,
     worker: &Worker,
@@ -303,6 +307,7 @@ pub(crate) async fn end_if_paused_since(
     cut_off(tx, &worker.space, Of::Phase(&worker.phase)).await?;
     // The pause left what the owner gave this Lead, because it was at work.
     hand_up_held(tx, &worker.space, &project).await?;
+    end_unbegun(tx, worker, ENDED_BY_PAUSE).await?;
     Ok(true)
 }
 

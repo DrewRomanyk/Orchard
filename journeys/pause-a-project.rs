@@ -16,9 +16,9 @@ use cuts::cut_short;
 use desk::*;
 use orchard_core::{AccountKind, Budget, RoutePolicy, handoff::Blocked, lead::Skip, phase::Status};
 use orchard_store::{
-    Answered, Asks, Begins, ByItself, Choice, Ending, Handed, LeadShown, LeadStarted, Order,
-    PauseShown, PauseView, Refusal, Running, Saving, Shown, StartsByItself, StartsShown, Store,
-    TalkShown, Tap, Tapped, ToStart, Word, Worker,
+    Answered, Asks, Begins, ByItself, Choice, ENDED_BY_PAUSE, Ending, Handed, LeadShown,
+    LeadStarted, Order, PauseShown, PauseView, Refusal, Running, Saving, Shown, StartsByItself,
+    StartsShown, Store, TalkShown, Tap, Tapped, ToStart, Word, Worker,
 };
 use sqlx::Result;
 use tokio::time::sleep;
@@ -404,8 +404,19 @@ async fn what_waits_only_after_the_pause_does_not_begin_in_it() -> Result<()> {
     let end = async |worker: &Worker| -> Result<()> {
         assert_eq!(store.begins_now(worker).await?, Begins::Paused);
         assert!(!store.admit(worker, "token").await?);
+        // Nobody has to say anything more before the owner can read why.
+        let run: (String, String, bool) = sqlx::query_as(
+            "SELECT ending, detail, EXISTS (SELECT 1 FROM log_lines l WHERE l.phase=r.phase
+                AND l.generation=r.generation AND l.text=r.detail)
+            FROM runs r WHERE phase=? AND generation=?",
+        )
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_one(&desk.raw)
+        .await?;
+        assert_eq!(run, ("stopped".into(), ENDED_BY_PAUSE.into(), true));
         assert_eq!(store.begins_now(worker).await?, Begins::No, "it is over");
-        store.end_run(worker, Ending::Stopped, "", None).await?;
+        assert!(!store.end_run(worker, Ending::Stopped, "", None).await?);
         store.confirm_stopped(worker).await?;
         Ok(())
     };

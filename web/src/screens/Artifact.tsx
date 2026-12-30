@@ -7,11 +7,12 @@ import type { ActsThen as WillAct, Artifact, ArtifactAction, ArtifactEntry, Arti
 import { Button, buttonVariants } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
-import { Again, Build, Chart, Deployed, MoreHorizontal, Outside, Page, PullRequest, Switch, Talk, Thing, Ticket } from "../components/icons.tsx";
+import { Again, Build, Chart, Deployed, MoreHorizontal, Page, PullRequest, Switch, Talk, Thing, Ticket } from "../components/icons.tsx";
 import { PanelTitle, useInPlace } from "../frame/SidePanel.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert, Where } from "../text/Text.tsx";
 import { actionColor, outcomeSaid, requestSaid } from "../ui/asked.ts";
+import { openableAddress } from "../ui/chips.ts";
 import { Holds } from "../ui/holds.ts";
 import { allowedBy, alsoOrders, differs, firstFields, howWord, impossible, orderedFields, possible, starts, valueSaid, versionSaid, whatItIs } from "../ui/kinds.ts";
 import { Act, Facts, More, Place, Quote, Summary, Wait, When } from "../ui/parts.tsx";
@@ -24,11 +25,12 @@ import { canAskAbout } from "./about.ts";
 import { AskToAct, Draft, inputSaid, isOpen, keyOf, Unsure, type Question } from "./ActOn.tsx";
 import { TalkAbout } from "./Ask.tsx";
 import { CameOf } from "./CameOf.tsx";
+import { OneOf } from "./Choices.tsx";
 import { inPull } from "./Drop.tsx";
 import { Note, takesNotes } from "./Note.tsx";
 import { addWords } from "./ToLead.tsx";
 import { ContainsIt } from "./Contains.tsx";
-import { OpenLink } from "./OpenLink.tsx";
+import { OpenLink, OpenOutside } from "./OpenLink.tsx";
 import { Panel, type Asks } from "./Panel.tsx";
 import { activeBot, mergeHelps, nextIsWrong, parsePrData, prNextStep, prState, prWrong, flagSummary, saidOfFlag } from "./pullRequestView.ts";
 import { ChecksList, PrBadge, ReviewersList } from "./PullState.tsx";
@@ -72,26 +74,41 @@ export function Trouble({ of: { state, why, whySince, readAt } }: { of: Pick<Art
 export function ArtifactPanel({ of }: { of: string }) {
   const [taskId, id] = readOf(of);
   const task = useRead(paths.read.task(taskId));
-  const one = task.value?.artifacts.find(({ artifact }) => artifact.id === id)?.artifact;
+  const loaded = useRead(paths.read.artifact(id));
+  const listed = useRead(paths.read.artifacts).value?.find((item) => item.id === id);
+  const one = loaded.value ?? task.value?.artifacts.find(({ artifact }) => artifact.id === id)?.artifact ?? listed;
+  const address = openableAddress(one?.link);
+  const [link, open] = useState<string>();
   return (
     <>
-      <PanelTitle name={one?.title ?? "Artifact"}>{one ? <Inert text={whatItIs(one) ?? one.kind} /> : "Artifact"}</PanelTitle>
-      <div className="mx-auto w-full max-w-[calc(var(--col-reading)+2rem)] px-4 pt-4 pb-14"><Wait of={task} what="the task">{(now) => <ArtifactView id={id} task={now} />}</Wait></div>
+      <PanelTitle name={one?.title ?? "Artifact"} end={address !== undefined && <OpenOutside address={address} onOpen={open} />}>
+        {one ? <Inert text={whatItIs(one) ?? one.kind} /> : "Artifact"}
+      </PanelTitle>
+      <div className="mx-auto w-full max-w-[calc(var(--col-reading)+2rem)] px-4 pt-4 pb-14">
+        <Wait of={task} what="the task">{(now) => <ArtifactView id={id} task={now} open={open} opening={link !== undefined} />}</Wait>
+      </div>
+      <OpenLink url={link} close={() => open(undefined)} />
     </>
   );
 }
 
-export function ArtifactView({ id, task }: { id: string; task: Task }) {
+export function ArtifactView({ id, task, open: openOutside, opening = false }: { id: string; task: Task; open?: (url: string) => void; opening?: boolean }) {
+  const [local, setLocal] = useState<string>();
   const all = together({ artifact: useRead(paths.read.artifact(id)), kinds: useRead(paths.read.kinds) });
-  return <Wait of={all} what="the artifact">{({ artifact, kinds }) => <Shown key={artifact.id} artifact={artifact} kind={kinds.attached.find((one) => one.id === artifact.kindId)} task={task} />}</Wait>;
+  const open = openOutside ?? setLocal;
+  return (
+    <>
+      <Wait of={all} what="the artifact">{({ artifact, kinds }) => <Shown key={artifact.id} artifact={artifact} kind={kinds.attached.find((one) => one.id === artifact.kindId)} task={task} open={open} opening={opening || local !== undefined} />}</Wait>
+      {openOutside === undefined && <OpenLink url={local} close={() => setLocal(undefined)} />}
+    </>
+  );
 }
 
-function Shown({ artifact, kind, task }: { artifact: Artifact; kind: Kind | undefined; task: Task }) {
+function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; kind: Kind | undefined; task: Task; open: (url: string) => void; opening: boolean }) {
   const host = useHost();
   const [question, ask] = useState<Question>();
   // Beside it the task has a bar of its own, and one filled button is enough.
   const alone = useInPlace();
-  const [link, open] = useState<string>();
   const [choosing, choose] = useState<KindAction>();
   const [came, setCame] = useState<Came>();
   const [unlinking, setUnlinking] = useState(false);
@@ -107,7 +124,7 @@ function Shown({ artifact, kind, task }: { artifact: Artifact; kind: Kind | unde
   const lead = useRead(paths.read.projects).value?.find((one) => one.id === task.projectId)?.lead;
   const newest = useSeen(artifact);
   const lookAgain = () => void look.send<Artifact, LookAgain>(`${paths.artifact(artifact.id)}/look`, {}, { say: "Orchard looked again", shows: paths.read.artifact(artifact.id) });
-  const busy = question !== undefined || link !== undefined || choosing !== undefined;
+  const busy = question !== undefined || opening || choosing !== undefined;
   const of = (name: string) => can.find((one) => one.name === name);
   const asks: Asks = {
     look: lookAgain,
@@ -201,7 +218,6 @@ function Shown({ artifact, kind, task }: { artifact: Artifact; kind: Kind | unde
             </p>
           </div>
           <span className="flex shrink-0 items-center gap-1">
-            {artifact.link && <Button variant="ghost" size="icon" aria-label="Open outside" title="Open outside" onClick={() => open(artifact.link)}><Outside /></Button>}
             {lead && mine && canAskAbout(task, "artifact") && <TalkAbout project={task.projectId} about={{ kind: "artifact", taskId: task.id, id: artifact.id }} aria-label="Talk to the Lead about it" title="Talk to the Lead about it" className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "text-foreground")}><Talk /></TalkAbout>}
             <Button variant="ghost" size="icon" aria-label="Look again" disabled={look.busy || kind?.agreedAt === undefined} focusableWhenDisabled onClick={lookAgain}><Again className={look.busy ? "animate-spin motion-reduce:animate-none" : ""} /></Button>
             <DropdownMenu>
@@ -372,7 +388,6 @@ function Shown({ artifact, kind, task }: { artifact: Artifact; kind: Kind | unde
 
       {kind && <AskToAct artifact={artifact} kind={kind} question={question && { ...question, action: of(question.action.name) ?? question.action }} close={() => ask(undefined)} tell={(says) => setCame({ key: says + Date.now(), at: "happened", says })} />}
       {kind && <ChooseWhoMay about={choosing && { artifact, kind, action: of(choosing.name) ?? choosing, projectId: task.projectId, taskId: task.id }} close={() => choose(undefined)} />}
-      <OpenLink url={link} close={() => open(undefined)} />
       <OutOfSight came={came} openActivity={() => setActivityOpen(true)} asks={[
         ...unsure.map(({ id }) => ({ key: id, at: `unsure-${id}` })),
         ...drafts.map(({ id }) => ({ key: id, at: `draft-${id}` })),
@@ -516,13 +531,14 @@ function useSeen({ id, unseen, news }: Artifact): number {
 }
 
 export function Entry({ entry: { by, byId, text, place, at, sort, link, edited, ours, olderVersion }, open }: { entry: ArtifactEntry; open?: (url: string) => void }) {
+  const address = openableAddress(link);
   return (
     <div className="grid gap-1 border-l-3 border-input pl-3">
       <p className="flex flex-wrap gap-x-2 text-sm text-muted-foreground">
         <b className="font-semibold text-foreground">{by ? <Inert text={by} /> : "Somebody"}</b>{by && byId && by !== byId && <span>(<Inert text={byId} />)</span>}<Inert text={sort} />{place && <code className="wrap-anywhere"><Inert text={place} /></code>}{at && <When at={at} />}{edited && <span>edited</span>}{ours && <span>through Orchard</span>}{olderVersion && <span>about <code>{versionSaid(olderVersion)}</code>, an older version</span>}
       </p>
       <p className="whitespace-pre-wrap wrap-anywhere"><Inert text={text} /></p>
-      {link && open && <button type="button" className="link min-h-6 justify-self-start text-sm touch:min-h-touch" onClick={() => open(link)}>Open outside<span className="sr-only">: <Inert text={by ?? sort} /></span></button>}
+      {address !== undefined && open && <button type="button" className="link min-h-6 justify-self-start text-sm touch:min-h-touch" onClick={() => open(address)}>Open outside<span className="sr-only">: <Inert text={by ?? sort} /></span></button>}
     </div>
   );
 }
@@ -612,7 +628,7 @@ function Happened({ open, setOpen, artifact, kind, openLink, newest, of, again, 
 }
 
 const ENDED: Record<Exclude<ArtifactAction["state"], "asks">, string> = {
-  running: "is at work", asked: "was asked for", did: "", refused: "was refused", unsure: "may have happened", did_not: "did not happen", declined: "was dismissed", outdated: "was not sent in time",
+  running: "is working", asked: "was asked for", did: "", refused: "was refused", unsure: "may have happened", did_not: "did not happen", declined: "was dismissed", outdated: "was not sent in time",
 };
 
 function Did({ action, of, artifact, kind, open, again }: { action: ArtifactAction; of: KindAction | undefined; artifact: Artifact; kind: Kind | undefined; open: (url: string) => void; again: ((question: Question) => void) | undefined }) {
@@ -690,7 +706,8 @@ function Wants({ link, kind, artifact, task }: { link: ArtifactLink; kind: Kind;
           {kind.events.map(({ name, says }) => (
             <li key={name} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-1.5">
               <span><Inert text={says} /></span>
-              <select aria-label={says} className="w-auto" value={chosen[name]} onChange={(e) => keep({ ...chosen, [name]: e.target.value as How })}>{HOWS.map((how) => <option key={how} value={how}>{howWord[how]}</option>)}</select>
+              <OneOf label={plain(says)} align="end" className="w-auto" value={chosen[name]!} onChange={(how) => keep({ ...chosen, [name]: how })}
+                options={HOWS.map((how) => ({ value: how, name: howWord[how] }))} />
             </li>
           ))}
         </ul>

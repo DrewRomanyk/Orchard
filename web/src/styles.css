@@ -33,7 +33,6 @@ ol { list-style: decimal; }
 :is(ol, ul) ul { list-style: circle; }
 :is(ol, ul) :is(ol, ul) ul { list-style: square; }
 small { font-size: smaller; }
-option { padding: 0 2px 1px; }
 ::placeholder { color: var(--sub); }
 ::before, ::after { box-sizing: content-box; }
 
@@ -49,7 +48,7 @@ b, strong, dt, legend, label { font-weight: 650; }
 legend { padding: 0; margin-bottom: 6px; }
 code, pre { font-family: var(--mono); font-size: .9em; }
 a { color: var(--green); text-underline-offset: 3px; }
-button, input, textarea, select { font: inherit; color: inherit; }
+button, input, textarea { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 /* Places the page moves the focus to for screen readers. Nobody can tab to them or act on them. */
 [tabindex="-1"]:focus { outline: none; }
@@ -105,7 +104,7 @@ time { white-space: nowrap; }
 /* So that the page hears where the press ends, also if a panel was pushed there. src/ui/sections.ts */
 [data-heading-pressed] iframe { pointer-events: none; }
 .hint { font-size: .8125rem; color: var(--sub); }
-input:not([type="radio"], [type="checkbox"]), textarea, select { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--edge); border-radius: var(--radius-md); background: var(--paper); }
+input:not([type="radio"], [type="checkbox"]), textarea { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--edge); border-radius: var(--radius-md); background: var(--paper); }
 textarea { display: block; line-height: 1.5; resize: vertical; }
 .design-text { font-family: var(--mono); font-size: .875rem; }
 input[type="radio"], input[type="checkbox"] { appearance: none; flex: none; width: 18px; height: 18px; margin: 2px 0 0; border: 1.5px solid var(--ink); border-radius: 50%; display: grid; place-content: center; background: var(--paper); }
