@@ -53,7 +53,9 @@ impl Mouth {
 }
 
 /// The end for the tool. The guard passes everything on in a pipe without a name, because Claude Code never
-/// notices the end of one with a name (2.1.354 on a Mac), and would stay after its result. If the Host is gone
+/// notices the end of one with a name (2.1.354 on a Mac), and would stay after its result. We
+/// found no report of that. It can go once the tests in `words_to_claude` with the real one pass without it on a
+/// Mac. If the Host is gone
 /// by now nobody holds the other end, and then this must not wait for it: the guard would stay for good. So the
 /// tool finds the end of its input.
 pub(crate) fn ear(path: &Path) -> io::Result<PipeReader> {

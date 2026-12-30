@@ -11,7 +11,7 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     sync::{
-        Mutex,
+        Arc, Mutex,
         mpsc::{Receiver, channel},
     },
     time::Duration,
@@ -20,9 +20,9 @@ use std::{
 use common::{own_program::own, written_program::write_program};
 use model::in_place_of_a_model;
 use orchard_runner::{
-    Adapter, Assignment, Became, ByUse, Claude, Conversation, Ended, Ending, Event, Failure,
-    GuardCommand, McpCommand, Name, OwnerWords, Run, RunFolder, Steered, Talks, TokenCommand,
-    Toolbox, Waiting, remove_short_way,
+    Adapter, Assignment, Became, ByUse, Claude, Conversation, Ended, Ending, Event, Exit, Failure,
+    GuardCommand, Launch, LogLine, McpCommand, Name, OwnerWords, Reader, Run, RunFolder, Steered,
+    Stream, Talks, TokenCommand, Toolbox, Waiting, remove_short_way,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -95,7 +95,51 @@ impl Drop for Place {
 struct Stage {
     run: Run,
     events: Receiver<Event>,
+    said: Said,
     place: Place,
+}
+
+/// What it said word for word, without the pieces of its answers.
+type Said = Arc<Mutex<Vec<Value>>>;
+
+struct WritesDown(Box<dyn Reader>, Said);
+
+impl Reader for WritesDown {
+    fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine> {
+        let said = serde_json::from_slice::<Value>(line).unwrap_or_default();
+        if said["type"] != "stream_event" {
+            self.1.lock().unwrap().push(said);
+        }
+        self.0.line(stream, line)
+    }
+
+    fn missed(&mut self) {
+        self.0.missed();
+    }
+
+    fn steer(&mut self, words: OwnerWords) {
+        self.0.steer(words);
+    }
+
+    fn says(&mut self) -> Vec<u8> {
+        self.0.says()
+    }
+
+    fn has_said_all(&self) -> bool {
+        self.0.has_said_all()
+    }
+
+    fn steered(&mut self) -> Vec<Steered> {
+        self.0.steered()
+    }
+
+    fn did_nothing(&self) -> bool {
+        self.0.did_nothing()
+    }
+
+    fn end(&mut self, exit: Exit) -> Ending {
+        self.0.end(exit)
+    }
 }
 
 fn assignment(root: &Path) -> Assignment {
@@ -142,12 +186,17 @@ fn plays(root: &Path, then: &str, hears: bool) -> Claude {
 fn starts(then: &str) -> Stage {
     let place = Place::new();
     let assignment = assignment(&place.root);
-    let stage = goes(&plays(&place.root, then, true), &assignment, place);
+    let stage = goes(&plays(&place.root, then, true), &assignment, place, |_| {});
     stage.until("My task: Look at the bell");
     stage
 }
 
-fn goes(claude: &Claude, assignment: &Assignment, place: Place) -> Stage {
+fn goes(
+    claude: &Claude,
+    assignment: &Assignment,
+    place: Place,
+    change: impl Fn(&mut Launch),
+) -> Stage {
     let (mut launch, reader) = match claude.talks(assignment).unwrap() {
         Talks::Yes(launch, reader) => (launch, reader),
         Talks::No(why) => panic!("{why}"),
@@ -159,13 +208,21 @@ fn goes(claude: &Claude, assignment: &Assignment, place: Place) -> Stage {
     launch
         .env
         .push(("HOME".into(), home.to_str().unwrap().into()));
+    change(&mut launch);
     let guard = GuardCommand {
         program: own(env!("CARGO_BIN_EXE_orchard-guard")),
         args: Vec::new(),
     };
     let waiting = Waiting::start(&guard, &place.root.join("guard")).unwrap();
+    let said = Said::default();
+    let reader = Box::new(WritesDown(reader, Arc::clone(&said)));
     let (run, events) = waiting.go(&launch, reader).unwrap();
-    Stage { run, events, place }
+    Stage {
+        run,
+        events,
+        said,
+        place,
+    }
 }
 
 impl Stage {
@@ -174,6 +231,15 @@ impl Stage {
             id: id.into(),
             text: text.into(),
         })
+    }
+
+    /// Where the only line like this stands among all that it said.
+    fn only(&self, is_it: impl Fn(&Value) -> bool) -> usize {
+        let said = self.said.lock().unwrap();
+        let mut all = (0..said.len()).filter(|at| is_it(&said[*at]));
+        let first = all.next().unwrap_or_else(|| panic!("None: {said:?}"));
+        assert_eq!(all.next(), None, "{said:?}");
+        first
     }
 
     fn until(&self, text: &str) {
@@ -417,6 +483,16 @@ fn real(
     conversation: Option<Conversation>,
     next: impl Fn(&Value) -> Value + Send + Sync + 'static,
 ) -> Option<(Stage, Receiver<Value>)> {
+    real_after(|_| {}, place, conversation, next)
+}
+
+/// The same after `change` to how Orchard starts it.
+fn real_after(
+    change: impl Fn(&mut Launch),
+    place: Place,
+    conversation: Option<Conversation>,
+    next: impl Fn(&Value) -> Value + Send + Sync + 'static,
+) -> Option<(Stage, Receiver<Value>)> {
     let Some(program) = on_path("claude") else {
         println!("Not tried: Claude Code is not installed.");
         return None;
@@ -454,7 +530,18 @@ fn real(
         }),
         hears: true,
     };
-    Some((goes(&claude, &assignment, place), asked))
+    Some((goes(&claude, &assignment, place, change), asked))
+}
+
+fn repeats_them(one: &Value) -> bool {
+    one["isReplay"] == true && one["uuid"] == ONE
+}
+
+/// How often this result names them.
+fn names_them(stage: &Stage, result: usize) -> usize {
+    let said = stage.said.lock().unwrap();
+    let named = said[result]["user_message_uuids"].as_array();
+    named.into_iter().flatten().filter(|id| *id == ONE).count()
 }
 
 fn text(said: &str) -> Value {
@@ -489,6 +576,12 @@ fn words_reach_the_real_one_during_a_command_and_in_the_same_turn() {
     assert_eq!(asked.len(), 2, "One turn: a command, and the last words");
     assert!(!asked[0].to_string().contains(WORDS));
     assert!(asked[1].to_string().contains(WORDS));
+    let ran = stage.only(|one| one.to_string().contains("tool_result"));
+    let repeats = stage.only(repeats_them);
+    let done = stage.only(|one| one["type"] == "assistant" && one.to_string().contains("Done"));
+    let result = stage.only(|one| one["type"] == "result");
+    assert!(ran < repeats && repeats < done && done < result);
+    assert_eq!(names_them(&stage, result), 1, "Beside the repeated line");
 }
 
 /// The model has begun its last answer by then, and does not know them.
@@ -514,8 +607,17 @@ fn words_right_before_its_result_get_a_turn_of_their_own_from_the_real_one() {
     let (got, lines, ended) = stage.all();
     assert_eq!(got, [ONE], "{lines:?}");
     assert_eq!(ended.ending, Ending::Finished, "{lines:?}");
-    assert!(lines.contains(&"I look at it".to_owned()), "{lines:?}");
+    assert_eq!(lines, ["Done", "I look at it"]);
     assert_eq!(asked.try_iter().count(), 2);
+    let repeats = stage.only(repeats_them);
+    let is_result = |one: &Value| one["type"] == "result";
+    let first = stage.only(|one| is_result(one) && one["result"] == "Done");
+    let second = stage.only(|one| is_result(one) && one["result"] == "I look at it");
+    assert!(first < repeats && repeats < second, "A turn of their own");
+    assert_eq!(
+        [first, second].map(|result| names_them(&stage, result)),
+        [0, 1]
+    );
 }
 
 #[test]
@@ -564,4 +666,63 @@ fn the_real_one_ends_by_itself_if_its_conversation_is_gone() {
     let is_failed = matches!(ended.ending, Ending::Failed { .. });
     assert!(is_failed && ended.did_nothing, "{lines:?} {ended:?}");
     assert_eq!(asked.try_iter().count(), 0);
+}
+
+/// `claude_commands` tries the walls without an input. With one, Claude Code could ask instead of refusing.
+#[cfg_attr(on_a_mac_too, doc = "Each system has a sandbox of its own")]
+#[test]
+fn the_walls_of_the_real_one_stand_also_while_it_hears() {
+    // As Orchard starts it, no command leaves the sandbox. An organization's settings could let one out,
+    // and in their place stand the owner's here, which count without `--restricted`.
+    let lets = json!({ "sandbox": { "enabled": false, "allowUnsandboxedCommands": true,
+        "excludedCommands": ["touch", "touch *"] } });
+    for lets in [None, Some(lets)] {
+        let place = Place::new();
+        fs::create_dir(place.root.join("beside")).unwrap();
+        let new = place.root.join("beside/new");
+        let tries = format!("touch {}", new.display());
+        let next = move |body: &Value| {
+            let came = results(body).len();
+            let mut input = json!({ "command": tries, "description": "x" });
+            match came {
+                0 => {}
+                1 => input["dangerouslyDisableSandbox"] = true.into(),
+                _ => return text("Done"),
+            }
+            json!({ "type": "tool_use", "id": format!("toolu_{came}"), "name": "Bash", "input": input })
+        };
+        let change = |launch: &mut Launch| {
+            let Some(lets) = &lets else { return };
+            let mut env = launch.env.iter();
+            let (_, home) = env.find(|(name, _)| name == "CLAUDE_CONFIG_DIR").unwrap();
+            fs::write(Path::new(home).join("settings.json"), lets.to_string()).unwrap();
+            launch.args.retain(|one| one != "--restricted");
+        };
+        let Some((stage, asked)) = real_after(change, place, None, next) else {
+            return;
+        };
+        let (_, lines, ended) = stage.all();
+        assert_eq!(ended.ending, Ending::Finished, "{lines:?}");
+        assert!(!new.exists());
+        let came = results(&asked.try_iter().last().unwrap());
+        assert_eq!(came.len(), 2);
+        for one in came.iter().map(Value::to_string) {
+            assert!(one.contains("\"is_error\":true"), "{one}");
+            let refused = one.contains("Permission to use Bash");
+            assert_eq!(refused, lets.is_some(), "{one}");
+        }
+        let said = stage.said.lock().unwrap();
+        let asks = said.iter().find(|one| one["type"] == "control_request");
+        assert_eq!(asks, None, "It asks nobody");
+    }
+}
+
+/// What came of each command so far.
+fn results(body: &Value) -> Vec<Value> {
+    let messages = body["messages"].as_array().unwrap().iter();
+    let content = messages
+        .filter_map(|one| one["content"].as_array())
+        .flatten();
+    let results = content.filter(|one| one["type"] == "tool_result");
+    results.cloned().collect()
 }
