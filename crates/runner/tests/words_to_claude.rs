@@ -470,6 +470,10 @@ fn works(body: &Value) -> Value {
     }
 }
 
+#[cfg_attr(
+    on_a_mac_too,
+    doc = "It never notices the end of a pipe with a name there"
+)]
 #[test]
 fn words_reach_the_real_one_during_a_command_and_in_the_same_turn() {
     let Some((stage, asked)) = real(Place::new(), None, works) else {
@@ -542,4 +546,22 @@ fn words_reach_the_real_one_also_in_a_conversation_that_goes_on() {
     assert!(asked[0].to_string().contains("I remember the bells"));
     assert_eq!(asked.len(), 2);
     assert!(asked[1].to_string().contains(WORDS));
+}
+
+/// Then Orchard begins a new one, so it must not wait for its input.
+#[test]
+fn the_real_one_ends_by_itself_if_its_conversation_is_gone() {
+    let place = Place::new();
+    let gone = Conversation {
+        id: Some(KEPT.into()),
+        goes_on: true,
+        home: place.root.join("private/known"),
+    };
+    let Some((stage, asked)) = real(place, Some(gone), |_| text("Done")) else {
+        return;
+    };
+    let (_, lines, ended) = stage.all();
+    let is_failed = matches!(ended.ending, Ending::Failed { .. });
+    assert!(is_failed && ended.did_nothing, "{lines:?} {ended:?}");
+    assert_eq!(asked.try_iter().count(), 0);
 }

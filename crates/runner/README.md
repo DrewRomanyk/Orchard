@@ -43,7 +43,7 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 
 The `orchard` program has a subcommand for each helper process: `limited`, `guard`, `leash`, `room` and `stand-in`. The [scripts](scripts) for the stand-in cover finish, ask, crash and hang.
 
-**A run that hears** (`Launch::talks`) has a named pipe as its input. The Host opens it before `go` and the guard gives only the reading end to the tool, so if the Host dies, the input ends, and the guard ends the run as always. The Host closes it once the turn is over and nothing is left to say. Then the tool ends by itself.
+**A run that hears** (`Launch::talks`) has a named pipe as its input. The Host opens it before `go`. The guard reads it and passes everything on in a pipe without a name, because Claude Code 2.1.354 on a Mac never notices the end of one with a name and would stay after its result. If the Host dies, the input ends, and the guard ends the run as always. The Host closes it once the turn is over and nothing is left to say. Then the tool ends by itself.
 
 ## The runner contract
 
