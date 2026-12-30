@@ -4,6 +4,8 @@
 
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod desk;
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod outside;
 
 use desk::*;
 use orchard_core::{
@@ -1648,5 +1650,240 @@ async fn an_account_from_before_keeps_nothing() -> Result<()> {
     assert_eq!(known(&desk).await?, before);
     done(desk.store.set_keeps(tap(), "codex", Some(30), None).await?);
     assert_eq!(known(&desk).await?.keeps, Some(30));
+    Ok(())
+}
+
+async fn news_arrives(desk: &Desk, worker: &Worker) -> Result<()> {
+    use orchard_store::{Waiting, WaitsFor};
+    use outside::Letter;
+    let store = &desk.store;
+    let letter = outside::followed(store, "home", &worker.phase, &Letter::default()).await?;
+    let on = [WaitsFor {
+        artifact: letter.artifact.clone(),
+        reading: 1,
+        events: vec!["signed".into()],
+    }];
+    let saving = Saving {
+        after: 0,
+        files: "base",
+        note: "",
+        handled: &[],
+    };
+    assert_eq!(
+        store.wait_for(worker, saving, &on, 7, 1).await?,
+        Waiting::Began
+    );
+    assert!(store.confirm_stopped(worker).await?);
+    let signed = Letter {
+        signed: true,
+        ..Letter::default()
+    };
+    assert_eq!(
+        outside::see(store, "home", &letter.artifact, 2, &signed).await?,
+        1
+    );
+    store
+        .end_waits("home", &["letter".into()].into(), &|| 60_000)
+        .await?;
+    Ok(())
+}
+
+async fn owner_answers(desk: &Desk, worker: &Worker, order: Order<'_>) -> Result<()> {
+    use orchard_store::{Choice, GoesOn, PauseShown};
+    let question = desk.asks(worker).await?;
+    let choice = Choice {
+        request: &question,
+        version: 1,
+        publication: 1,
+        wording: 1,
+        response: None,
+        note: "There.",
+    };
+    let on = GoesOn {
+        account: order.account,
+        asks: order.asks,
+        plan: 0,
+        newest: 1,
+        pause: PauseShown::default(),
+        without: None,
+        starts_from: &desk.starts_from().await?,
+    };
+    let receiver = Receiver {
+        generation: worker.generation,
+        ..Receiver::default()
+    };
+    done(
+        desk.store
+            .answer_and_go_on(tap(), &[choice], receiver, on)
+            .await?,
+    );
+    Ok(())
+}
+
+async fn at_the_backup(news: bool, manual: bool) -> Result<()> {
+    let mut desk = desk().await?;
+    done(desk.choose(Some(backup("google"))).await?);
+    done(
+        desk.store
+            .choose_at_limit(
+                tap(),
+                "google",
+                StartsShown::default(),
+                Some(backup("codex")),
+            )
+            .await?,
+    );
+    let task = desk.ready("One").await?;
+    let first = desk.starts_as(&task, "drew").await?;
+    desk.hits(&first, desk.soon().await?).await?;
+    let second = desk.go_on().await?.remove(0).worker;
+    let mut there = Order {
+        account: "google",
+        ..order()
+    };
+    there.policy.route = AccountKind::Antigravity.route();
+    if news {
+        news_arrives(&desk, &second).await?;
+    } else {
+        owner_answers(&desk, &second, there).await?;
+    }
+    let next = if manual {
+        done(desk.start_on(&task, 0, "google", &Asks::NOTHING).await?)
+    } else if news {
+        desk.store.continue_awaited(&second, there).await?.unwrap()
+    } else {
+        desk.store
+            .start_approved("home", &second.phase, "base", there, Some("drew"))
+            .await?
+            .unwrap()
+    };
+    desk.store.runs_for(&next.worker, "drew").await?;
+    desk.time_goes_by().await?;
+    desk.hits(&next.worker, desk.soon().await?).await?;
+    if manual {
+        assert_eq!(desk.next(&task).await?, Some(NOW));
+        sqlx::raw_sql("ALTER TABLE after_limits DROP COLUMN continued; PRAGMA user_version=75;")
+            .execute(&desk.raw)
+            .await?;
+        desk.restart().await?;
+        assert_eq!(desk.next(&task).await?, Some(NOW));
+        return Ok(());
+    }
+    assert_eq!(desk.next(&task).await?, rule(Rule::Stepped));
+    assert_eq!(desk.go_on().await?, []);
+    // An older Host left the return to the first account ready to start.
+    sqlx::raw_sql(
+        "UPDATE after_limits SET asks=NULL,
+        choice=(SELECT number FROM limit_choices WHERE account='google') WHERE generation=3;
+        ALTER TABLE after_limits DROP COLUMN continued;
+        DROP TABLE plan_limits;
+        PRAGMA user_version=75;",
+    )
+    .execute(&desk.raw)
+    .await?;
+    desk.restart().await?;
+    assert_eq!(desk.next(&task).await?, rule(Rule::Stepped));
+    assert_eq!(desk.go_on().await?, []);
+
+    let again = done(desk.start_on(&task, 0, "google", &Asks::NOTHING).await?).worker;
+    desk.store.runs_for(&again, "drew").await?;
+    desk.hits(&again, desk.soon().await?).await?;
+    assert_eq!(desk.next(&task).await?, Some(NOW));
+    Ok(())
+}
+
+#[tokio::test]
+async fn news_does_not_let_it_step_aside_again() -> Result<()> {
+    at_the_backup(true, false).await
+}
+
+#[tokio::test]
+async fn an_answer_does_not_let_it_step_aside_again() -> Result<()> {
+    at_the_backup(false, false).await
+}
+
+#[tokio::test]
+async fn a_manual_start_before_news_or_an_answer_can_start_work_is_a_new_beginning() -> Result<()> {
+    for news in [true, false] {
+        at_the_backup(news, true).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_approved_start_after_news_is_a_new_beginning() -> Result<()> {
+    use orchard_store::{Approve, ByItself};
+    for account in ["codex", "google"] {
+        let mut desk = desk().await?;
+        done(desk.choose(Some(backup("google"))).await?);
+        done(
+            desk.store
+                .choose_at_limit(
+                    tap(),
+                    "google",
+                    StartsShown::default(),
+                    Some(backup("codex")),
+                )
+                .await?,
+        );
+        let task = desk.ready("One").await?;
+        let first = desk.starts_as(&task, "drew").await?;
+        desk.hits(&first, desk.soon().await?).await?;
+        let second = desk.go_on().await?.remove(0).worker;
+        news_arrives(&desk, &second).await?;
+        desk.time_goes_by().await?;
+        let from = desk.starts_from().await?;
+        let mut start = Order {
+            account,
+            publication: 2,
+            ..order()
+        };
+        if account == "google" {
+            start.policy.route = AccountKind::Antigravity.route();
+        }
+        let starts = ByItself {
+            account,
+            phases: &[(second.phase.clone(), second.generation)],
+            policy: start.policy,
+            signed_in: Some("drew"),
+            before: StartsShown::default(),
+            asks: &Asks::NOTHING,
+            pause: desk.sees(&task).await?,
+            keep: false,
+            starts_from: &from,
+            tries: 0,
+        };
+        let shown = Approve {
+            revision: 1,
+            newest: 1,
+            publication: 1,
+            plan: desk.plan(&task).await?.version,
+            closes: &[],
+            stops: &[],
+            outdates: &[],
+            left_out: None,
+            starts: Some(starts),
+            optional: &[],
+            rollouts: &[],
+        };
+        done(desk.store.approve(tap(), &task, shown).await?);
+        let next = desk
+            .store
+            .start_approved("home", &second.phase, "base", start, Some("drew"))
+            .await?
+            .unwrap();
+        desk.store.runs_for(&next.worker, "drew").await?;
+        desk.hits(&next.worker, desk.soon().await?).await?;
+        assert_eq!(desk.next(&task).await?, Some(NOW));
+        if account == "codex" {
+            sqlx::raw_sql(
+                "ALTER TABLE after_limits DROP COLUMN continued; PRAGMA user_version=75;",
+            )
+            .execute(&desk.raw)
+            .await?;
+            desk.restart().await?;
+            assert_eq!(desk.next(&task).await?, Some(NOW));
+        }
+    }
     Ok(())
 }

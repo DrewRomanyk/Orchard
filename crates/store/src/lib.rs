@@ -220,7 +220,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 76; // no plugins that start agents
+pub const VERSION: i64 = 77; // plan limits after deletion
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -242,6 +242,9 @@ const ARTIFACTS: i64 = 41;
 
 /// The version that brought the right to open something new.
 const CREATING: i64 = 45;
+
+/// The version that follows an agent through news and answers after a plan limit.
+const STEPPED: i64 = 77;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -526,6 +529,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "paused_since_start",
             "INTEGER NOT NULL DEFAULT 0 CHECK (paused_since_start IN (0, 1))",
         ),
+        ("after_limits", "continued", "INTEGER CHECK (continued IS NULL OR (next IS NOT NULL AND continued>next))"),
         ("runs", "asked_model", "TEXT"),
         ("runs", "asked_effort", "TEXT"),
         ("beforehand", "asked_model", "TEXT"),
@@ -852,6 +856,10 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
+    if version < STEPPED {
+        limits::ask_if_stepped(&mut tx).await?;
+    }
+    limits::expire(&mut tx).await?;
     identities::fill(&mut tx).await?;
     if older_waits {
         // Older Hosts refreshed started_at while waiting. No time proves whether the tap preceded

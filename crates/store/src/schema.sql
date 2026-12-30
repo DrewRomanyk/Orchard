@@ -2770,6 +2770,20 @@ CREATE TRIGGER IF NOT EXISTS limit_choices_end AFTER UPDATE OF kind, by_use, bud
             OR (new.balanced = 0 AND old.balanced = 1));
 END;
 
+-- Only what can still matter to the plan when a project is deleted. A hit has its end
+-- and reset, a recovery its start and no reset. Neither names a project or run.
+CREATE TABLE IF NOT EXISTS plan_limits (
+    space TEXT NOT NULL,
+    account TEXT NOT NULL,
+    asked_model TEXT,
+    models TEXT CHECK (models IS NULL OR json_valid(models)),
+    at TEXT NOT NULL,
+    until_at INTEGER,
+    guessed INTEGER NOT NULL CHECK (guessed IN (0, 1)),
+    lighter INTEGER NOT NULL CHECK (lighter IN (0, 1)),
+    FOREIGN KEY (space, account) REFERENCES accounts (space, id)
+) STRICT;
+
 -- A run on a task that ended at the limit of its account while such a choice held. `next` is the
 -- generation that went on because of it, and it is written in the step that makes that worker.
 CREATE TABLE IF NOT EXISTS after_limits (
@@ -2786,6 +2800,8 @@ CREATE TABLE IF NOT EXISTS after_limits (
     -- The owner wants to be asked after all, for this run only.
     asked_by TEXT,
     next INTEGER,
+    -- The latest generation in an unbroken chain of interrupts, news and answers after next.
+    continued INTEGER CHECK (continued IS NULL OR (next IS NOT NULL AND continued > next)),
     PRIMARY KEY (space, phase, generation),
     FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation),
     FOREIGN KEY (choice) REFERENCES limit_choices (number),
