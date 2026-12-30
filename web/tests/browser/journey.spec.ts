@@ -265,6 +265,7 @@ test("start shows the account first, sends one request, and can be stopped", asy
   await expect(open.locator("[data-row]").filter({ hasText: /Antigravity/ }).last()).toHaveAttribute("aria-disabled", "true");
   await open.press("Escape");
   await expect(start).toContainText(/Codex chooses the model/);
+  await expect(page.getByText(/What an agent makes stands here/)).toHaveCount(0);
   await start.getByText("What it gets").click();
   await expect(start).toContainText("Brief r1, approved");
   await expect(start).not.toContainText(/Can reach|Who pays|Access|No network|Each run uses its limits/);

@@ -462,7 +462,7 @@ impl Tools {
                 name: "Antigravity".into(),
                 kind: Plan::Antigravity,
                 reach: ANTIGRAVITY.into(),
-                pays: "Your Google plan, within its limits. Extra credits stay off.".into(),
+                pays: "Extra credits stay off.".into(),
                 how: installed("agy", Arc::new(Antigravity::installed(path))),
                 by_use: None,
                 named: vec![],
@@ -1194,7 +1194,8 @@ impl Known {
 
 impl Tool {
     fn extra_access(&self) -> Option<String> {
-        if matches!(self.how, How::Script { .. }) {
+        // An unfit account keeps its route for identification only. Never show its settings.
+        if self.reach.is_empty() || matches!(self.how, How::Script { .. }) {
             return None;
         }
         if self.kind == Plan::Antigravity {
@@ -1552,7 +1553,7 @@ fn in_a_demo(kind: Plan) -> (&'static str, Says) {
             ],
         ),
         Plan::Antigravity => (
-            "Google AI Pro plan. Extra credits stay off.",
+            "Extra credits stay off.",
             vec![
                 limit(Some("Gemini Models"), "Five hours", 100, 5),
                 limit(Some("Gemini Models"), "Weekly", 83, 120),
@@ -2459,11 +2460,8 @@ mod tests {
         assert!(why.ends_with(NOT_HELD), "{why}");
     }
 
-    #[test]
-    fn an_account_that_is_paid_by_use_has_the_models_that_the_owner_named() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("codex"), "").unwrap();
-        let account = ByUse {
+    fn gateway() -> ByUse {
+        ByUse {
             name: "Work".into(),
             program: Program::Codex,
             address: Some("https://gateway.example/v1".into()),
@@ -2472,7 +2470,36 @@ mod tests {
             command: vec!["/bin/token".into()],
             place: Some(Where::Outside),
             proxy: None,
+        }
+    }
+
+    #[test]
+    fn only_a_usable_proxy_appears_in_the_warning_at_a_start() {
+        let mut account = ByUse {
+            place: None,
+            proxy: Some(Proxy {
+                server: "proxy.example:3128".into(),
+                place: Where::OwnNetwork,
+            }),
+            ..gateway()
         };
+        let tool = Tool::by_use(&account, How::Installed(Arc::new(Told::default())));
+        let warning = tool.extra_access().unwrap();
+        assert!(warning.contains(if OnlyGateway::EXISTS {
+            "proxy.example:3128"
+        } else {
+            "cannot limit connections"
+        }));
+        account.proxy.as_mut().unwrap().server = "invalid:example@proxy.example:3128".into();
+        let refused = Tool::unfit(&account, How::Refused("Invalid proxy".into()));
+        assert_eq!(refused.extra_access(), None);
+    }
+
+    #[test]
+    fn an_account_that_is_paid_by_use_has_the_models_that_the_owner_named() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("codex"), "").unwrap();
+        let account = gateway();
         let path = dir.path().to_str().unwrap();
         let mut tools = Tools::new(
             path,

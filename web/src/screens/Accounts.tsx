@@ -144,14 +144,14 @@ function Row({ account, accounts }: { account: Account; accounts: Account[] }) {
         <>
           <RunsAs account={account} />
           <Facts rows={[
-            ...(hasBill(account) ? [["Billing", <Inert text={account.pays} />] as [string, ReactNode]] : []),
+            ...(hasBill(account) || account.kind === "antigravity" ? [["Billing", <Inert text={account.pays} />] as [string, ReactNode]] : []),
             ...(shows ? [access] : []),
             ["Budget", budgetWord[account.budget]],
             // A tool that is not ready is not asked.
             ...((account.available || account.limit) && hasLimits(account) ? [["What is left", <AllLeft account={account} />]] as [string, ReactNode][] : []),
           ]} />
           {backs.length > 0 && <p>It also goes on by itself with work that reached the limit of <Inert text={list(backs.map(({ name }) => name))} />, as you chose there.</p>}
-          <More title="Access and billing">{() => (
+          <More title={shows ? "Automatic starts" : "Access and automatic starts"}>{() => (
             <Facts rows={[
               ...(shows ? [] : [access]),
               ["Automatic Lead starts", account.starts === "ask" && account.byUse !== undefined

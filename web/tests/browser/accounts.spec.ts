@@ -21,7 +21,7 @@ test("the page says how to pay by use, and an account that is gone only says tha
   await expect(gone).not.toContainText("it runs as");
   await expect(gone.getByRole("button", { name: "Allow without a limit" })).toHaveCount(0);
   await expect(gone).toContainText("Paid by use");
-  await expect(gone.getByText("Access and billing")).toHaveCount(0);
+  await expect(gone.getByText("Access and automatic starts")).toHaveCount(0);
   await audit(page);
 });
 
@@ -34,11 +34,12 @@ test("an account shows its name, access and any charge or uncertainty before con
   const row = (name: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, exact: true }) });
   await expect(row("Codex").getByRole("heading", { name: "Codex", exact: true })).toBeVisible();
   await expect(page.getByRole("main")).not.toContainText(/Who pays|Can reach|Would pay|Agents run with tools|ChatGPT plan/);
+  await expect(row("Antigravity")).toContainText("Extra credits stay off.");
   await expect(row("Work")).toContainText(/^Work\s*Paid by use/);
   // Who gets the bill, and where that account leads, stand in front of the yes to it. Of a plan both are one tap away.
   await expect(row("Work")).toContainText("BillingBy use, whoever gets the bill of https://gateway.example.");
   await expect(row("Codex")).not.toContainText("No network");
-  await row("Codex").getByText("Access and billing", { exact: true }).click();
+  await row("Codex").getByText("Access and automatic starts", { exact: true }).click();
   for (const words of ["AccessOnly the folder", "No network", "Only if the project allows it."]) await expect(row("Codex")).toContainText(words);
   await expect(row("Work")).toContainText("AccessIts own copy of the repository.");
   await expect(row("Codex")).not.toContainText(/Who pays|Can reach|Each run uses its limits/);

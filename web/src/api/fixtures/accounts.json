@@ -31,7 +31,7 @@
     "why": "Signed out. Open Antigravity and sign in.",
     "budget": "not_set",
     "starts": "balanced",
-    "pays": "Your Google plan.",
+    "pays": "Extra credits stay off.",
     "billed": "plan",
     "reach": "Only the folder that Orchard gives it, for a task a copy of the project.",
     "cannot": { "steer": "The way Orchard runs this tool today, it takes no words while it works.", "interrupt": "Orchard cannot do this yet. You can stop the agent and then write." }
