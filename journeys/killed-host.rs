@@ -1581,6 +1581,7 @@ fn a_folder_that_cannot_be_removed_holds_up_no_other_project() {
 }
 
 /// On a Mac Claude Code gets a short way to a run's temporary files, which lies beside Orchard's data.
+#[cfg_attr(on_a_mac_too, doc = "Linux needs no short way")]
 #[test]
 fn a_short_way_to_a_runs_files_goes_with_them() {
     let place = Place::lasting();

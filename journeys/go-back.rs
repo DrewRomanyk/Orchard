@@ -494,6 +494,7 @@ fn is_saved(said: &str, file: &str) {
 
 /// Its folders can wait to be removed. Beside Orchard's data is the short way that Claude Code got to
 /// one of them on a Mac.
+#[cfg_attr(on_a_mac_too, doc = "Linux needs no short way")]
 #[test]
 fn going_back_leaves_no_way_that_leads_nowhere() {
     let place = Place::lasting();
