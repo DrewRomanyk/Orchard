@@ -23,8 +23,6 @@ function standOf(el: HTMLElement): Stand | undefined {
 
 /** Scrolling changes only where it is on the screen. What the browser scrolls to keep the view still changes only the other. */
 const hasMoved = (was: Stand, now: Stand) =>
-  // In the bar at the bottom a button can also stay where it is and do something else from now on.
-  was.says !== now.says ||
   Math.hypot(was.x - now.x, was.y - now.y) > NEAR && Math.hypot(was.left - now.left, was.top - now.top) > NEAR;
 
 /** Whether the owner's own tap or key is being handled. What follows from it at once is no surprise. It ends as soon as news comes, because then nobody can tell the two apart. */
@@ -119,13 +117,47 @@ export function followPresses(host: Pick<Host, "subscribe">): void {
 /** When the last button went without a tap of the owner. Another one can come in its place. */
 let went = -Infinity;
 
+/** Whether the tap that is handled lets go of what was sent. */
+let letsGo = false;
+/**
+ * Call it before a tap of the owner lets go of what was sent. Another field can come with that at once, with another reader and
+ * other words, so its buttons are new although the tap was the owner's own.
+ */
+export const comesNew = () => {
+  letsGo = true;
+  setTimeout(() => (letsGo = false));
+};
+
 /** For whatever holds buttons and goes as one, such as the bar at the bottom. Call it while the page draws that. */
 export const goes = () => { if (!owns) went = performance.now(); };
 
-/** It stands at the button itself, so that nothing is drawn again for it, and the tests can wait as a person does. */
-const rests = (el: HTMLElement) => {
-  el.dataset.moved = "";
-  return setTimeout(() => delete el.dataset.moved, SETTLES);
+/**
+ * Whether this button came a moment ago, or does something else or for somebody else since then. A key asks only this: it is
+ * aimed at no place, but nobody has read yet who gets the words now.
+ */
+export function isNew(button: HTMLElement): boolean {
+  looks.get(button)?.look(); // The key can come before the next frame.
+  return button.dataset.new !== undefined;
+}
+const looks = new WeakMap<HTMLElement, { look: () => void; rest: Rest }>();
+
+/** What this button sends is something else since now, which the owner did not write. So it is new, also right after a tap of theirs. */
+export const renews = (button: HTMLElement): void => {
+  const its = looks.get(button);
+  if (its) rests(button, its.rest, true);
+};
+
+type Rest = Partial<Record<"moved" | "new", ReturnType<typeof setTimeout>>>;
+/**
+ * It stands at the button itself, so that nothing is drawn again for it, and the tests can wait as a person does. One that is
+ * new takes no tap either. Each has its own time, or a new one that moves again and again would never take a key.
+ */
+const rests = (el: HTMLElement, rest: Rest, isNew: boolean) => {
+  for (const what of isNew ? ["moved", "new"] as const : ["moved"] as const) {
+    clearTimeout(rest[what]);
+    el.dataset[what] = "";
+    rest[what] = setTimeout(() => delete el.dataset[what], SETTLES);
+  }
 };
 
 /**
@@ -134,21 +166,38 @@ const rests = (el: HTMLElement) => {
  * the Host. So it looks only when something came: once before that is drawn, and once after. In the bar at the bottom a
  * button stands over the page, so one that comes there covers what the owner may have aimed at. So does Stop, which comes beside Send where the owner writes,
  * and Interrupt now, which comes where Take back stood.
+ * `who` is whom a tap reaches, if the button does not say it itself. Another one makes it new.
  */
-export function useMoved(button: RefObject<HTMLElement | null>): Meant {
+export function useMoved(button: RefObject<HTMLElement | null>, who?: string): Meant {
   const host = useHost();
   const before = useRef<Stand>(undefined);
-  const rest = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const rest = useRef<Rest>({});
+  const reaches = useRef(who);
   const look = useRef(() => {
     const [was, el] = [before.current, button.current];
     before.current = undefined;
     const now = was && el && standOf(el);
-    if (!now || !hasMoved(was, now)) return;
-    clearTimeout(rest.current);
-    rest.current = rests(el);
+    if (!now) return;
+    // In the bar at the bottom a button can also stay where it is and do something else from now on.
+    const isOther = was.says !== now.says;
+    if (!isOther && !hasMoved(was, now)) return;
+    rests(el, rest.current, isOther);
+  });
+  const stands = useRef<HTMLElement>(undefined);
+  useLayoutEffect(() => {
+    // Another one can take its place, such as one without a menu beside it. It is new for as long as the last one was.
+    const [was, el] = [stands.current, button.current];
+    if (!el || el === was) return;
+    stands.current = el;
+    looks.set(el, { look: look.current, rest: rest.current });
+    if (was?.dataset.moved !== undefined) rests(el, rest.current, was.dataset.new !== undefined);
   });
   useLayoutEffect(() => {
-    if (!owns && button.current && (performance.now() - went < SETTLES || button.current.closest("[data-slot=decide], [data-slot=words], [data-slot=tray]"))) rest.current = rests(button.current);
+    if (reaches.current !== who && !owns && button.current) rests(button.current, rest.current, true);
+    reaches.current = who;
+  }, [who, button]);
+  useLayoutEffect(() => {
+    if (button.current && (letsGo || !owns && (performance.now() - went < SETTLES || button.current.closest("[data-slot=decide], [data-slot=words], [data-slot=tray]")))) rests(button.current, rest.current, true);
     return goes;
   }, [button]);
   useEffect(() => {
@@ -168,15 +217,17 @@ export function useMoved(button: RefObject<HTMLElement | null>): Meant {
     look.current(); // The tap can come before the next frame.
     return button.current?.dataset.moved !== undefined;
   };
+  // The focus stays on a button that changed, and most say themselves what they do now. One with `who` does not say whom it reaches.
+  const early = (by: "finger" | "key") => (by === "finger" ? moved() : who !== undefined && button.current !== null && isNew(button.current));
   return {
-    press: (el, by, means) => { if (last) Object.assign(last, { button: el, stand: standOf(el), means, early: by === "finger" && moved() }); },
+    press: (el, by, means) => { if (last) Object.assign(last, { button: el, stand: standOf(el), means, early: early(by) }); },
     isMeant: (el, by, means) => {
-      if (by === "key") return !key?.button || key.button === el && key.means === means && key.stand?.says === el.textContent;
-      if (moved()) return false;
+      if (early(by)) return false;
+      if (by === "key") return !key?.button || !key.early && key.button === el && key.means === means && key.stand?.says === el.textContent;
       // A screen reader can tap without any press. If there was one, it has to be on this button, as it is now.
       if (!began) return true;
       const now = standOf(el);
-      return began.button === el && !began.early && began.means === means && !(began.stand && now && hasMoved(began.stand, now));
+      return began.button === el && !began.early && began.means === means && !(began.stand && now && (began.stand.says !== now.says || hasMoved(began.stand, now)));
     },
   };
 }
@@ -185,7 +236,7 @@ export function useMoved(button: RefObject<HTMLElement | null>): Meant {
 export interface Meant {
   /** Something went down on it. */
   press: (el: HTMLElement, by: "finger" | "key", means: string | undefined) => void;
-  /** Whether the click that is handled now began on it, and it stood there and did the same then. A key has no place, so there only what it did and said counts. */
+  /** Whether the click that is handled now began on it, and it stood there and did the same then. A key has no place, so there only what it did and said counts, and with `who` whether that was new. */
   isMeant: (el: HTMLElement, by: "finger" | "key", means: string | undefined) => boolean;
 }
 

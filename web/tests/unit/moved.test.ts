@@ -10,7 +10,7 @@ import { pageLoader } from "./page.ts";
 /** What the hook gets instead of React, the Host and the browser. */
 const page = {
   /** The Host said something, and the page has not drawn it yet. */
-  news: () => {},
+  news: (_isNews?: boolean) => {},
   /** The page has drawn it. */
   drawn: () => {},
   /** The page itself changed something that it shows, such as a draft. */
@@ -42,6 +42,7 @@ const element = {
 const beside = Object.create(element) as typeof element;
 
 let vite: ViteDevServer;
+let isNew: typeof import("../../src/ui/moved.ts").isNew;
 /** For a button that is no answer by itself. */
 let isOn: () => boolean;
 let meant: ReturnType<typeof import("../../src/ui/moved.ts")["useMoved"]>;
@@ -89,7 +90,8 @@ before(async () => {
     transform: (code, file) => (!file.endsWith("/moved.ts") ? undefined
       : `const { useRef, useEffect, useLayoutEffect, useHost } = globalThis.standIns;\n${code.replace(/^import .* from "(react|\.\/use\.ts)";$/gm, "")}`),
   });
-  const { useMoved, followPresses, beganOn } = (await vite.ssrLoadModule("/src/ui/moved.ts")) as typeof import("../../src/ui/moved.ts");
+  const { useMoved, isNew: asks, followPresses, beganOn } = (await vite.ssrLoadModule("/src/ui/moved.ts")) as typeof import("../../src/ui/moved.ts");
+  isNew = asks;
   followPresses(host);
   isOn = () => beganOn(element as unknown as HTMLElement);
   meant = useMoved({ current: element as unknown as HTMLElement });
@@ -100,6 +102,7 @@ beforeEach(() => {
   Object.assign(button, { y: 100, scrolled: 0, says: "Accept", inBar: false });
   time += 10_000;
   delete button.dataset.moved;
+  delete button.dataset.new;
   // Whatever the owner did in the test before is over.
   for (const pointerId of [1, 2]) fires("pointercancel", { pointerId });
   // And whatever went up has had its click.
@@ -182,6 +185,46 @@ test("a button that comes into the bar over the page takes no tap for a moment, 
   alone();
   assert.equal(isMoved(), true);
   t.mock.timers.tick(500);
+});
+
+test("a new button that then moves again and again takes a key after half a second, and a tap once it stands still", (t) => {
+  still(t);
+  replace();
+  for (let y = 100; y < 500; y += 100) {
+    t.mock.timers.tick(100);
+    page.news();
+    button.y = y + 100;
+    page.drawn();
+  }
+  t.mock.timers.tick(100);
+  assert.equal(isNew(element as unknown as HTMLElement), false);
+  assert.equal(isMoved(), true);
+  t.mock.timers.tick(400);
+  assert.equal(isMoved(), false);
+});
+
+test("a key asks only whether the button is new or does something else, and not whether it moved", (t) => {
+  still(t);
+  const key = () => isNew(element as unknown as HTMLElement);
+  page.news();
+  button.y = 40;
+  assert.equal(key(), false, "it is aimed at no place");
+  assert.equal(isMoved(), true, "a tap is");
+  page.news();
+  button.says = "Queue";
+  assert.equal(key(), true, "also before the next frame");
+  page.news();
+  button.y = 100;
+  assert.equal(key(), true, "that it moves besides makes it no older");
+  t.mock.timers.tick(499);
+  assert.equal(key(), true);
+  t.mock.timers.tick(1);
+  assert.equal(key(), false);
+  button.inBar = true;
+  alone();
+  assert.equal(key(), true, "it came just now");
+  t.mock.timers.tick(500);
+  assert.equal(key(), false);
 });
 
 test("news that comes while the owner types counts like any other", (t) => {

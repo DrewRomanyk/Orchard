@@ -33,7 +33,7 @@ const LOOKS = { go: "default", plain: "outline", first: "outline", stop: "destru
  * few seconds, for something that can take long. `second` is for a button beside another one with the same `shown` and
  * `change`: that one already says what changed and what the Host refused. `hush` keeps the reason for a screen reader, where nobody has to be told, and "all" does so also with what holds for every button.
  */
-export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false, hush = false, className, button: given, beside, means: more }: {
+export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false, hush = false, className, button: given, beside, means: more, who }: {
   children: ReactNode;
   shown: Shown<T>;
   onAct: (was: T) => void;
@@ -51,6 +51,8 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   hush?: boolean | "all";
   className?: string;
   button?: RefObject<HTMLButtonElement | null>;
+  /** Whom a tap reaches, where the button does not say it. See `useMoved`. */
+  who?: string | undefined;
   /** The other half of this button, such as a menu with more ways to do it. It works also while this half is off. */
   beside?: ReactNode;
   /** What a tap can do besides that is not in the facts, such as with a key held. If it changes under a finger, that tap counts for nothing, and so if the key itself goes down or up. */
@@ -61,7 +63,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   const own = useId();
   const mine = useRef<HTMLButtonElement>(null);
   const button = given ?? mine;
-  const { press, isMeant } = useMoved(button);
+  const { press, isMeant } = useMoved(button, who);
   // Whether the owner reads that a tap was not meant for this.
   const [missed, miss] = useState<string>();
   const { facts, changed } = shown;

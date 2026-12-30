@@ -65,6 +65,8 @@ export const testComponents = base.extend<{ url: string }>({
 export const SEND = /^(Send|Queue|Steer|Interrupt)$/;
 /** Sends what is written in another way than the usual one, out of the menu. */
 export async function sendAs(part: Page | Locator, way: "Queue" | "Steer" | "Interrupt"): Promise<void> {
+  // The menu closes with a tap that came too soon, so nobody could try the same one again.
+  await rested(part.getByRole("button", { name: SEND }));
   await part.getByRole("button", { name: "Other ways to send" }).click();
   const page = "mouse" in part ? part : part.page();
   await page.getByRole("menuitem", { name: new RegExp(`^${way}`) }).click();
@@ -191,13 +193,17 @@ function watchKeyboard(page: Page) {
   if (watched.has(page)) return;
   watched.add(page);
   const { keyboard } = page;
+  const { press } = keyboard;
+  // The watch goes around it, because counting what the page says can hang as well.
+  keyboard.press = (key, options) => pressed(page, key, () => press.call(keyboard, key, options));
   for (const kind of ["type", "press", "down", "up", "insertText"] as const)
     keyboard[kind] = watchKey("keyboard." + kind, keyboard[kind], () => page);
 }
 
 /**
  * Playwright taps while a page still settles, faster than anybody can. Whoever reads that nothing
- * was sent taps again once the button stands still, and so does a click here. `page.mouse` does not.
+ * was sent taps again once the button stands still, and so does a click here. `page.mouse` does not. Enter in the owner's
+ * words and a key on a button send by the same rule, so whoever reads that it came too soon presses it again as well.
  */
 export function tapsLikeAPerson(page: Page): void {
   watchKeyboard(page);
@@ -205,6 +211,8 @@ export function tapsLikeAPerson(page: Page): void {
   const its = Object.getPrototypeOf(page.locator("html")) as Locator & { again?: true };
   if (its.again) return;
   its.again = true;
+  const { press } = its;
+  its.press = function (this: Locator, key, options) { return pressed(this.page(), key, () => press.call(this, key, options)); };
   for (const kind of ["press", "pressSequentially"] as const)
     its[kind] = watchKey("locator." + kind, its[kind], (locator: Locator) => locator.page());
   for (const kind of ["click", "dblclick"] as const) {
@@ -230,6 +238,18 @@ export function tapsLikeAPerson(page: Page): void {
         clearTimeout(watch);
       }
     };
+  }
+}
+
+async function pressed(page: Page, key: string, press: () => Promise<void>): Promise<void> {
+  // Another key can close the page or take it elsewhere, so nothing is asked after it.
+  if (!/(Enter|Space| )$/.test(key)) return press();
+  const told = page.getByText(/^The page had just changed here( when you pressed Enter)?, so nothing was sent\.$/);
+  const before = await told.count();
+  await press();
+  while (await told.count() > before) {
+    await expect(page.locator("[data-slot=words], .act").filter({ has: told }).locator("[data-moved]")).toHaveCount(0);
+    await press();
   }
 }
 
