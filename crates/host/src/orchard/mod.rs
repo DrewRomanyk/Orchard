@@ -23,7 +23,7 @@ mod disk_room;
 mod downloads;
 mod drafts;
 mod evidence;
-mod fault;
+pub(crate) mod fault;
 mod first;
 mod fits;
 mod follow;
