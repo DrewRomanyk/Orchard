@@ -190,9 +190,10 @@ function Original({ request, own, open }: { request: HelpRequest; own: Wording; 
 
 /** An option and its consequence are the agent’s words. No answer opens the requested scope. */
 function Suggestion({ request, asked }: { request: HelpRequest; asked: Wording }) {
-  if (request.requestedScope !== undefined || !asked.recommendation) return null;
+  if (!asked.recommendation) return null;
   const lead = request.original !== undefined && asked === request;
-  return <p className="max-w-184 text-muted-foreground"><b>{lead ? "The Lead suggests:" : "The worker suggests:"}</b> <Quote text={asked.recommendation} /></p>;
+  const says = request.requestedScope === undefined ? "suggests" : "wrote";
+  return <p className="max-w-184 text-muted-foreground"><b>{lead ? "The Lead" : "The worker"} {says}:</b> <Quote text={asked.recommendation} /></p>;
 }
 
 function Reading({ request, asked, open }: { request: HelpRequest; asked: Wording; open: boolean }) {
@@ -294,7 +295,7 @@ function Fields({ begun: { request: r, asked, own, words, none, write, answerOwn
           </Choices>
         </fieldset>
       )}
-      {reply && <p className="note">Your reply can’t give the tool more access, so it will probably refuse again.</p>}
+      {reply && <p className="note">Your reply can’t give the tool more access, so anything it blocked will probably stay blocked.</p>}
       {!free && (
         <fieldset>
           <legend className={replaces ? "font-semibold" : "sr-only"}>{replaces ? "Your answer instead" : "Your answer"}<Nth nth={nth} /></legend>

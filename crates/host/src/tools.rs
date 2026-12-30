@@ -697,7 +697,10 @@ mod tests {
             assert!(text.contains("Do not ask for Bash"), "{text}");
         }
         let scope = fields["requestedScope"]["description"].as_str().unwrap();
-        assert!(scope.contains("cannot give the tool more access"), "{scope}");
+        assert!(
+            scope.contains("cannot give the tool more access"),
+            "{scope}"
+        );
     }
 
     #[test]
