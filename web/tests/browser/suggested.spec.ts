@@ -70,8 +70,8 @@ test("a task unfolds in place to its whole brief, from its card and with the key
   await page.keyboard.press("Enter");
   await expect(line(page, BUTTON)).toContainText("The file has the month on screen.");
   await expect(line(page, BUTTON)).toContainText("Why: “It calls the code that writes the file.”");
-  await expect(line(page, BUTTON).locator("summary").first()).toBeFocused();
-  await expect(line(page, BUTTON).locator("summary").first()).toBeInViewport();
+  await expect(brief(page, BUTTON)).toBeFocused();
+  await expect(brief(page, BUTTON)).toBeInViewport();
   await audit(page);
   await page.keyboard.press("Enter");
   await expect(line(page, BUTTON)).not.toContainText("The file has the month on screen.");
