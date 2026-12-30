@@ -4534,6 +4534,18 @@ fn a_copy_keeps_history_that_the_owner_cannot_read_in_full() {
         assert!(can_go().unwrap());
         fs::rename(&object, &away).unwrap();
         assert!(!matches!(can_go(), Ok(true)), "missing {what}");
+        if what == "HEAD^:a.txt" {
+            // A valid blob under the wrong name still passes a check of its type and size.
+            let other = git(&desk.owner, &["rev-parse", "HEAD:.gitignore"]);
+            let other = other.trim();
+            let source = desk
+                .owner
+                .join(".git/objects")
+                .join(&other[..2])
+                .join(&other[2..]);
+            fs::copy(source, &object).unwrap();
+            assert!(!matches!(can_go(), Ok(true)), "damaged contents");
+        }
         fs::rename(away, object).unwrap();
         assert!(can_go().unwrap());
     }

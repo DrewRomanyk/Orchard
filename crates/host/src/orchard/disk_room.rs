@@ -535,15 +535,33 @@ impl Orchard {
         }
         let project = self.open_copy(copy.to_owned(), None).await?;
         let (path, git) = (PathBuf::from(&folder.path), PathBuf::from(&folder.git));
+        let limit = fault::limit("compare copy", Duration::from_secs(60));
         let is_there = blocking(move || {
-            project.is_all_in(Chosen {
-                folder: &path,
-                confirmed: Some(&git),
-            })
+            project.is_all_in_within(
+                Chosen {
+                    folder: &path,
+                    confirmed: Some(&git),
+                },
+                limit,
+            )
         });
         // Also if the owner moved the repository or their disk is not there now.
-        if !matches!(is_there.await?, Ok(true)) {
-            return Ok(Went::No);
+        match is_there.await? {
+            Ok(true) => {}
+            Ok(false) => {
+                eprintln!(
+                    "The thread copy in {} stays because Git could not confirm all its history in the original repository.",
+                    copy.display()
+                );
+                return Ok(Went::No);
+            }
+            Err(why) => {
+                eprintln!(
+                    "The thread copy in {} stays because comparison failed: {why}",
+                    copy.display()
+                );
+                return Ok(Went::No);
+            }
         }
         fault::point("read copy compared");
         // Nobody gets this copy as long as this is held. Whoever waited here could be too late: the

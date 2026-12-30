@@ -2325,8 +2325,38 @@ fn a_thread_copy_keeps_the_last_readable_bytes_of_an_older_file() {
     world.stop();
     assert!(copy.exists(), "the only copy of the file was removed");
     assert_eq!(read(), "Staged");
+    let manual = format!("{LIMITS}|just asked=0");
+    world.start(&[("ORCHARD_LIMITS", &manual)]);
+    let shown = storage(&world);
+    assert_eq!(shown["measured"]["clearable"][0]["is"], "copy");
+    world.host().tap(CLEAR, &all_of(&shown));
+    assert_eq!(storage(&world)["cleared"]["stayed"], 1);
+    world.stop();
+    assert_eq!(read(), "Staged");
+
     fs::rename(away, object).unwrap();
     assert_eq!(world.place.git(&["show", "HEAD^:staged.md"]), "Staged");
     world.start(&[("ORCHARD_LIMITS", &limits)]);
     until("the copy can be made again", || all(&copies).is_empty());
+}
+
+#[test]
+fn a_slow_history_check_keeps_the_copy_and_releases_the_clear_button() {
+    let mut world = World::new(PLENTY);
+    world.place.script("thread", ANSWERS);
+    read_a_folder(&world);
+    world.stop();
+    let marker = world.place.path("checking");
+    world.place.before_git(&format!(
+        "if [ \"$1\" = fsck ]; then : > '{}'; sleep 20; fi",
+        marker.display()
+    ));
+    let limits = format!("{LIMITS}|just asked=0|compare copy=2000");
+    world.start(&[("ORCHARD_LIMITS", &limits)]);
+    let shown = storage(&world);
+    world.host().tap(CLEAR, &all_of(&shown));
+    let cleared = &storage(&world)["cleared"];
+    assert!(marker.exists());
+    assert_eq!(cleared["stayed"], 1);
+    assert_eq!(all(&world.data("private/folders")).len(), 1);
 }

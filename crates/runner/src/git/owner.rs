@@ -521,17 +521,28 @@ impl Project {
         owner: &Repository,
         work: impl Fn(&Path) -> Result<T>,
     ) -> Result<T> {
+        self.beside_within(owner, super::NO_LIMIT, work)
+    }
+
+    pub(super) fn beside_within<T>(
+        &self,
+        owner: &Repository,
+        init: Duration,
+        work: impl Fn(&Path) -> Result<T>,
+    ) -> Result<T> {
         let window = self.scratch("window");
-        let made = self.window(owner, &window).and_then(|()| work(&window));
+        let made = self
+            .window(owner, &window, init)
+            .and_then(|()| work(&window));
         // Removes the links, never what they lead to.
         let _ = fs::remove_dir_all(&window);
         made
     }
 
-    fn window(&self, owner: &Repository, window: &Path) -> Result<()> {
+    fn window(&self, owner: &Repository, window: &Path, init: Duration) -> Result<()> {
         Git::at(window)
             .args(["init", "--quiet", "--bare", "--template="])
-            .run(b"")?;
+            .run_within(init, b"")?;
         for part in ["refs", "objects"] {
             fs::remove_dir_all(window.join(part))?;
             symlink(owner.git.join(part), window.join(part))?;
