@@ -5401,6 +5401,86 @@ async fn a_note_and_a_correction_name_the_result_they_outdate() -> Result<()> {
     Ok(())
 }
 
+/// What the owner said in one step is for whoever judges it in a later one, as long as it counts. A Lead that
+/// steers a review could accept it by itself.
+#[tokio::test]
+async fn a_later_step_is_told_what_still_counts_from_an_earlier_one() -> Result<()> {
+    let team = Team::open().await?;
+    let build = &team.phases[0];
+    let told = async || {
+        let all = team.two.told_there("home", &team.task).await?;
+        let of = |phase| {
+            let all = all.get(phase).into_iter().flatten();
+            let all = all.map(|one| {
+                (
+                    one.publication,
+                    one.said.kind.clone(),
+                    one.said.text.clone(),
+                )
+            });
+            all.collect::<Vec<_>>()
+        };
+        Ok::<_, sqlx::Error>([of(build), of(&team.phases[1])])
+    };
+    let one = |kind: &str, text: &str| vec![(1, kind.to_owned(), text.to_owned())];
+    team.set_lead(&team.project, Some("codex")).await?;
+    let asker = team.start(build).await?;
+    let id = team.ask_as(&asker, 0, &asking("Louder?")).await?;
+    let question = team.question(&id).await?;
+    let lead = team.lead().await?;
+    let yes = choice(&question, Some(0), "");
+    team.one.interpret(&lead, yes, "Scope", OPEN).await?;
+    team.one.finish_lead(&lead, saving(0, "notes")).await?;
+    team.one.confirm_stopped(&asker).await?;
+    let next = team.resume(build).await?.worker;
+    team.handle_all(&next, 1).await?;
+    assert_eq!(told().await?, [vec![], vec![]], "the Lead decides nothing");
+
+    // The owner corrects the Lead.
+    let question = team.question(&id).await?;
+    done(
+        team.one
+            .answer_now(tap(), choice(&question, Some(1), ""), None)
+            .await?,
+    );
+    assert_eq!(told().await?, [vec![], vec![]], "nobody got it yet");
+    team.one.lease(&next, OPEN).await?;
+    assert_eq!(told().await?, [one("decision", "No"), vec![]]);
+    let result = team.finish(&next, 2, "built").await?;
+    done(team.decide(&result, "built", ACCEPT, "").await?);
+    assert_eq!(told().await?, [one("decision", "No"), vec![]]);
+
+    // A later step is told nothing any more of its own work that was undone.
+    let review = &team.phases[1];
+    let at_work = done(
+        team.one
+            .start(
+                tap(),
+                review,
+                "built",
+                std::slice::from_ref(&result),
+                &[],
+                on("codex", 1),
+            )
+            .await?,
+    );
+    done(
+        team.one
+            .note_now(tap(), review, "Read it aloud", 1, None)
+            .await?,
+    );
+    team.finish(&at_work.worker, 0, "built").await?;
+    assert_eq!(told().await?[1], one("note", "Read it aloud"));
+    team.one.confirm_stopped(&at_work.worker).await?;
+    done(team.reopen(&result, "Quieter still").await?);
+    assert_eq!(told().await?, [one("decision", "No"), vec![]]);
+
+    // What the owner approves again takes the place of every answer before.
+    done(team.approve(tap(), &team.task, 1, 1, &[]).await?);
+    assert_eq!(told().await?, [vec![], vec![]]);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_start_names_every_message_the_worker_will_get() -> Result<()> {
     let team = Team::with_checks(&["unit"]).await?;

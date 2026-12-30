@@ -1,7 +1,7 @@
 //! What a worker reads first.
 
 use orchard_core::{AccountKind, RunFor, delivery::NOTE, tries::No};
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 use orchard_packs::{Pack, Skill, Snapshot, Workflow, load_packs};
 use orchard_store::{
@@ -13,7 +13,7 @@ use super::{Orchard, Reply, SPACE, blocking, newer, nothing_here, show};
 use crate::{
     desk::{
         ApprovedDesign, Brief, BriefTask, Checked, Claim, EarlierResult, MadeBy, SkillToRead,
-        ToldBefore,
+        ToldBefore, ToldThere,
     },
     secret::hash,
     types::{Problem, Refusal, Save},
@@ -364,6 +364,7 @@ fn earlier(
     snapshot: &Snapshot,
     accounts: &[AccountView],
     known: Option<&Known>,
+    told_there: &BTreeMap<String, Vec<orchard_store::ToldThere>>,
 ) -> Vec<EarlierResult> {
     let results = told_about(view, position, snapshot).map(|(line, full, result)| {
         let run = full.runs.iter().find(|r| r.generation == result.generation);
@@ -385,6 +386,17 @@ fn earlier(
             name: check.name.clone(),
             state: show::check_state(check.state),
         });
+        // Its own agent heard it in this conversation.
+        let told = told_there.get(&full.id).filter(|_| !is_yours);
+        let told = told.into_iter().flatten().map(|one| {
+            let said = show::message(&one.said);
+            ToldThere {
+                kind: said.kind,
+                subject_revision: subject_revision(one.publication),
+                text: said.text,
+                at: said.at,
+            }
+        });
         EarlierResult {
             phase: line.name.clone(),
             yours: is_yours.then_some(true),
@@ -398,6 +410,7 @@ fn earlier(
             checks: checks
                 .filter(|_| full.save.as_ref().is_some_and(is_saved))
                 .collect(),
+            told: told.collect(),
             left_out,
         }
     });
@@ -580,6 +593,15 @@ impl Orchard {
             Some(_) => vec![],
             None => self.store.told_before(worker).await?,
         };
+        // What stands in `told_before` is not told a second time beside the result of its step.
+        let mut told_there = self.store.told_there(SPACE, task).await?;
+        for told in told_there.values_mut() {
+            told.retain(|one| {
+                told_before
+                    .iter()
+                    .all(|(_, before)| before.id != one.said.id)
+            });
+        }
         let again_here = |one: &MessageView| phase.taken_up.iter().any(|here| here.id == one.id);
         let told_before = (told_before.iter())
             .filter(|(_, one)| !again_here(one))
@@ -621,7 +643,14 @@ impl Orchard {
                 .filter(|joined| !joined.settled)
                 .map(newer::told),
             // Its checks can have ended since.
-            earlier: earlier(&view, position, &snapshot, &accounts, known.as_ref()),
+            earlier: earlier(
+                &view,
+                position,
+                &snapshot,
+                &accounts,
+                known.as_ref(),
+                &told_there,
+            ),
             taken_up: phase.taken_up.iter().map(show::message).collect(),
             told_before: told_before.collect(),
             commands: self.programs.told(worker),

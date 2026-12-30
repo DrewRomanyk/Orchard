@@ -1245,6 +1245,67 @@ hang
     );
 }
 
+/// The design leaves a point open, and the owner settles it while somebody builds. Whoever verifies that has to
+/// know, or names a gap that is none.
+#[test]
+fn a_later_step_hears_what_the_owner_decided_in_an_earlier_one() {
+    let (place, orchard, _, task) = a_task(
+        r#"
+call request_help {"kind": "decision", "goal": "Choose", "situation": "The design leaves it open.", "ask": "What does an empty name do?", "subjectRevision": "publication-1", "blocking": true, "options": [{"label": "Refuse it", "consequence": "The form says why."}, {"label": "Take it", "consequence": "The list shows a dash."}], "recommendation": "Refuse it", "safeDefault": "Wait."}
+finish
+
+== run 2
+call take_messages {}
+call finish_phase {"summary": "Refused", "gaps": [], "handled": "$ids"}
+finish
+
+== run 3
+call take_messages {}
+call finish_phase {"summary": "Refused twice", "gaps": []}
+finish
+"#,
+    );
+    place.script("verify", "hang\n");
+    orchard.start_phase(&task, BUILD);
+    let asks = orchard.until_status(&task, BUILD, "asks");
+    let (path, mut chosen) = answer(&asks, open_question(&asks));
+    chosen["responseId"] = open_question(&asks)["options"][1]["responseId"].clone();
+    chosen["note"] = "Never a space.".into();
+    orchard.tap(&path, &chosen);
+    orchard.until_status(&task, BUILD, "continue");
+    orchard.resume(&task, BUILD);
+    orchard.until_status(&task, BUILD, "result");
+    let done = orchard.until_checked(&task, BUILD);
+    let (path, mut back) = decide(&done, BUILD, "send_back");
+    back["note"] = "The dash is a long one.".into();
+    orchard.tap(&path, &back);
+    orchard.until_status(&task, BUILD, "continue");
+    orchard.resume(&task, BUILD);
+    orchard.until_status(&task, BUILD, "result");
+    orchard.until_checked(&task, BUILD);
+    orchard.accept(&task, BUILD, false);
+
+    let view = orchard.start_phase(&task, "Verify");
+    let run = phase(&view, "Verify");
+    let brief = call(&place, run, "get_brief", &json!({})).unwrap();
+    let heard = brief["earlier"][0]["told"].as_array().unwrap();
+    let says = |n: usize| {
+        let words = ["kind", "subjectRevision", "text"].map(|name| text(&heard[n][name]));
+        assert!(heard[n].get("id").is_none(), "nobody else can handle it");
+        words
+    };
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    let answer = "What does an empty name do?\n\nTake it\n\nNever a space.\n\n\
+        What it means: The list shows a dash.";
+    assert_eq!(says(0), ["decision", "publication-1", answer]);
+    let note = "The dash is a long one.";
+    assert_eq!(says(1), ["note", "publication-1", note]);
+    // It decides nothing for this step, and is no message to its agent.
+    let messages = call(&place, run, "take_messages", &json!({})).unwrap();
+    assert!(!messages.to_string().contains("dash"), "{messages}");
+    assert!(brief.get("takenUp").is_none() && brief.get("toldBefore").is_none());
+}
+
 /// The second reviewer must not read the first review. Whoever resolves the two has to know who
 /// made each and what was found, although a phase that only reads leaves no files.
 #[test]
