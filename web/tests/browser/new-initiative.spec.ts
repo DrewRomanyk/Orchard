@@ -1,6 +1,6 @@
 // Guards tap, data: one tap makes the initiative and gives the words to its Lead, or does nothing, and nothing is made twice
 import type { Locator, Page } from "@playwright/test";
-import { addProject, asBefore, audit, expect, pick, pickProject, projectChoice, reads, takes, test, type Orchard } from "./orchard.ts";
+import { addProject, asBefore, audit, expect, pick, pickProject, projectChoice, reads, sendAs, SEND, takes, test, type Orchard } from "./orchard.ts";
 
 // A new initiative is a prompt too. One tap makes it and gives the owner's words to the Lead, or does nothing.
 
@@ -10,7 +10,7 @@ const TAP = "/api/beginnings";
 const WORDS = "Nobody is woken up at night, because alarms wait for the morning";
 const wish = (page: Page) => page.getByLabel("What do you want to reach?");
 const name = (page: Page) => page.getByLabel("Name of the initiative");
-const send = (page: Page | Locator) => page.getByRole("button", { name: "Send", exact: true });
+const send = (page: Page | Locator) => page.getByRole("button", { name: SEND });
 const taps = (orchard: Orchard) => orchard.sent().map(({ path, body }) => ({ path, body }));
 const made = ({ mock }: Orchard, called: string) => mock.initiatives.filter((one) => one.name === called);
 /** The page of the initiative, with the thread of the Lead beside it, or in front of it on a phone. */
@@ -224,7 +224,7 @@ test("a message in the Lead's thread does not end a lost tap for an initiative",
   const thread = page.getByRole("complementary", { name: "The Lead" });
   await thread.getByRole("textbox", { name: "Write to the Lead" }).fill("Something else");
   await send(thread).click();
-  await expect(thread.getByRole("log").getByText("Something else")).toBeVisible();
+  await expect(thread.getByRole("region", { name: "Not read yet" }).getByText("Something else")).toBeVisible();
   await expect(unknown).toBeVisible();
   await send(prompt).click();
   await expect(page).toHaveURL(new RegExp(`#/initiatives/${own.initiative!.initiativeId}\\?panel=lead\\.`));
@@ -481,8 +481,7 @@ test("the words for a new initiative can interrupt the Lead at work, and the sam
   expect(lead.status).toBe("working");
   await orchard.open("projects/prj-orchard/new-initiative");
   await wish(page).fill("Calm nights");
-  await page.getByRole("radio", { name: "Interrupt" }).check();
-  await send(page).click();
+  await sendAs(page, "Interrupt");
   await there(page, "Calm nights", "Calm nights");
   await expect(page.getByText("You interrupted it. It goes on with your words as soon as its end is confirmed.")).toBeVisible();
   expect(taps(orchard)).toEqual([{ path: TO_LEAD, body: expect.objectContaining({ interrupt: true, text: "Calm nights", newInitiative: { name: "Calm nights", goal: "Calm nights", reachedWhen: "" } }) }]);

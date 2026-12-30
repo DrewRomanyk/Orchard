@@ -3,11 +3,11 @@ import { LONGEST_MESSAGE } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { Agent, BeginWithLead, Begun, LeadMessage, Project, WriteToLead } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { beside, DRAFT_GONE, DraftChip, Composer, giveBack, madeFor, type Begins, Field as Words, isWhatWasSent, Known, Note, notesOf, putAway, ROUND, SEND, sentAt, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
+import { beside, DRAFT_GONE, DraftChip, Composer, giveBack, hasLines, madeFor, type Begins, Field as Words, isWhatWasSent, Known, Note, notesOf, putAway, ROUND, SEND, sentAt, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
 import { useAgentSays } from "../talk/Agent.tsx";
 import { nextAs } from "../talk/models.ts";
 import { isWaiting } from "../talk/steps.ts";
-import { wayOf } from "../talk/Ways.tsx";
+import { seenWith } from "../talk/Ways.tsx";
 import { Inert } from "../text/Text.tsx";
 import { comesNew } from "../ui/moved.ts";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
@@ -77,17 +77,15 @@ export function useChosenLead(key: string): { accountId: string | undefined; new
 /** Adds the owner's words for one thing to those for another, with what they chose there. Nothing that stands there is lost. */
 export function moveWords(host: ReturnType<typeof useHost>, from: string, to: string): void {
   const words = host.draft<string>(from) ?? "";
+  if (words.trim()) seenWith(from, to, !host.draft<string>(to)?.trim());
   addWords(host, to, words);
-  // What happens with words was chosen for them. Without any there is nothing to choose.
-  for (const chosen of words.trim() ? [startOf, wayOf] : [startOf]) {
-    const one = host.draft(chosen(from));
-    if (one && !host.draft(chosen(to))) host.setDraft(chosen(to), one);
-  }
-  for (const one of [from, startOf(from), wayOf(from)]) host.setDraft(one, undefined);
+  const start = host.draft<Start>(startOf(from));
+  if (start && !host.draft<Start>(startOf(to))) host.setDraft(startOf(to), start);
+  for (const one of [from, startOf(from)]) host.setDraft(one, undefined);
 }
 export function addWords(host: ReturnType<typeof useHost>, to: string, words: string): void {
   const there = host.draft<string>(to) ?? "";
-  if (words.trim() && !there.includes(words.trim())) host.setDraft(to, beside(there, words));
+  if (words.trim() && !hasLines(there, words)) host.setDraft(to, beside(there, words));
 }
 
 /**

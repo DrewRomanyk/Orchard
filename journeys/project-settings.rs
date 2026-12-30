@@ -1,7 +1,6 @@
 // Guards room, rights, data: a command that is only tried leaves nothing and runs once
 //! The owner corrects a project after adding it, and tries a command before it becomes a check.
 //! All through the real program, with the sandbox of real checks.
-#![cfg_attr(on_a_mac_too, doc = "Its sandbox is another one, also for ports")]
 
 mod program;
 
@@ -223,6 +222,7 @@ fn a_check_of_a_dropped_task_never_starts_for_another_one() {
     assert_eq!(running()["taskId"], needs.as_str());
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Its sandbox and its leash are others")]
 #[test]
 fn a_command_is_tried_like_a_check_and_leaves_nothing() {
     let settings = Settings::new(&json!([]));
@@ -314,6 +314,7 @@ fn a_check_is_named_until_it_passed_or_failed_once() {
     assert_eq!(unseen(), json!(["Works"]), "it has another command now");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Its sandbox and its leash are others")]
 #[test]
 fn a_trial_runs_once_alone_and_until_the_owner_stops_it() {
     let place = Place::new();
@@ -422,6 +423,7 @@ fn the_owner_gets_the_command_that_prepares_the_downloads() {
 }
 
 /// mise asks whether it may trust a folder, and nobody can answer a check or a worker.
+#[cfg_attr(on_a_mac_too, doc = "Its temporary folders have two names")]
 #[test]
 fn mise_may_use_the_projects_settings_in_a_check_and_the_worker_is_told_how() {
     let place = Place::new();
@@ -504,6 +506,7 @@ fn how_the_owner_tries_a_result_is_kept_beside_the_checks() {
 
 /// The port belongs to this test, so the trial only has to reach it. On Linux none does, and the
 /// result says why.
+#[cfg_attr(on_a_mac_too, doc = "Its sandbox shares the ports of the computer")]
 #[test]
 fn only_a_check_that_may_use_this_computers_network_does() {
     let settings = Settings::new(&json!([]));

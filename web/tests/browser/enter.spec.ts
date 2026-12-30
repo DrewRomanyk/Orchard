@@ -1,14 +1,14 @@
 // Guards tap, rights: Enter sends nothing until the owner could read who gets it
 import type { Page } from "@playwright/test";
 import type { Mock } from "../../mock/server.ts";
-import { addProject, expect, NOTHING_SENT, pickInitiative, picker, rested, takeRow, takes, test, turning } from "./orchard.ts";
+import { addProject, expect, NOTHING_SENT, pickInitiative, picker, rested, SEND, takeRow, takes, test, turning } from "./orchard.ts";
 
 // Enter sends like a tap: only what the owner can have read, and to whom they can have read. Where a finger types it begins a new line.
 test.beforeEach(() => test.skip(test.info().project.name === "phone", "A finger types a new line."));
 
 const PACK = "/api/projects/prj-pack/lead/messages";
 const wish = (page: Page) => page.locator("#wish");
-const send = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
+const send = (page: Page) => page.getByRole("button", { name: SEND });
 const TOO_NEW = "The page had just changed here when you pressed Enter, so nothing was sent.";
 
 test("Enter in the moment in which a project gets its first Lead sends nothing and says so, and the next one sends", async ({ page, orchard }) => {
@@ -73,7 +73,7 @@ test("Enter after another account began to pay sends nothing until the owner has
  * Presses Enter in the words, or taps or presses a key on the button, in the very moment in which the page first says `says`, faster than anybody can read that. With
  * `words` it writes them first.
  */
-const sendAtOnce = (page: Page, says: string, { words, button: by }: { words?: string; button?: "tap" | "Enter" | " " | "held" | "before" } = {}) => page.evaluate(({ says, words, by }) => {
+const sendAtOnce = (page: Page, says: string, { words, button: by }: { words?: string; button?: "tap" | "Enter" | " " | "held" | "before" | "longer" | "menu" } = {}) => page.evaluate(({ says, words, by }) => {
   const press = (kind: string, on: HTMLElement, key: string) => on.dispatchEvent(new KeyboardEvent(kind, { key, bubbles: true, cancelable: true }));
   if (by === "before") {
     const button = [...document.querySelectorAll<HTMLElement>("[data-slot=words] button")].find((one) => one.textContent === "Send")!;
@@ -93,9 +93,14 @@ const sendAtOnce = (page: Page, says: string, { words, button: by }: { words?: s
         field.dispatchEvent(new Event("input", { bubbles: true }));
       }
       setTimeout(() => {
-        const button = [...field.closest("[data-slot=words]")!.querySelectorAll("button")].find((one) => /^(Send|Create and send|Try anyway)$/.test(one.textContent!))!;
+        const button = [...field.closest("[data-slot=words]")!.querySelectorAll("button")].find((one) => /^(Send|Queue|Steer|Interrupt|Create and send|Try anyway)$/.test(one.textContent!))!;
         document.body.dataset.pressed = `Send off: ${button.getAttribute("aria-disabled")}`;
-        if (by === "tap") {
+        if (by === "longer") {
+          const mac = /^(Mac|iP)/.test(navigator.platform);
+          field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
+        } else if (by === "menu") {
+          [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((one) => one.textContent!.startsWith("Queue"))!.click();
+        } else if (by === "tap") {
           // All that belongs to one tap, or the page holds it back because a finger seems to be down still.
           for (const kind of ["pointerdown", "pointerup", "click"]) button.dispatchEvent(new PointerEvent(kind, { bubbles: true, cancelable: true, pointerId: 1, detail: kind === "click" ? 1 : 0 }));
         } else if (by) {
@@ -287,6 +292,25 @@ test("the same tap sends once the owner could read what changed", async ({ page,
   await page.evaluate(() => document.body.append(document.createElement("i")));
   await expect.poll(() => orchard.sent().map(({ path, body }) => [path, body.text])).toEqual([[PACK, "Ring by day"]]);
 });
+
+for (const [what, button, why] of [["the longer key", "longer", TOO_NEW], ["a way out of the menu", "menu", NOTHING_SENT]] as const)
+  test(`${what} right after another model began to answer for a worker sends nothing`, async ({ page, orchard }) => {
+    const { mock } = orchard;
+    answers(mock, "claude-opus-8");
+    await orchard.open("tasks/t-pays?panel=talk.t-pays.t-pays-review");
+    const field = page.locator("[data-slot=words]");
+    await expect(field).toContainText("Opus 8");
+    await field.locator("textarea").fill("Ring by day");
+    if (button === "menu") {
+      await field.getByRole("button", { name: "Other ways to send" }).click();
+      await expect(page.getByRole("menuitem", { name: /^Queue/ })).toBeVisible();
+    }
+    await rested(field.locator(".act button").first());
+    await sendAtOnce(page, "Haiku 9", { button });
+    answers(mock, "claude-haiku-9");
+    mock.changed(["t-pays"]);
+    await heldBack(page, orchard.sent, why);
+  });
 
 const INITIATIVE = "Nothing is lost when a worker stops";
 const renamed = (mock: Mock) => { mock.world.initiatives.find(({ name }) => name === INITIATIVE)!.name = "Ring twice"; mock.changed([], ["prj-orchard"]); };

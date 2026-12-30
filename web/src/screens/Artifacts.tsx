@@ -1,4 +1,4 @@
-import type { MouseEvent } from "react";
+import { useState, type MouseEvent } from "react";
 import { cn } from "cn";
 import * as paths from "../api/paths.ts";
 import type { Artifact, ArtifactSummary, FoundArtifact, Kind, LinkArtifact, Task, TaskArtifact } from "../api/types.ts";
@@ -7,6 +7,7 @@ import { ChevronRight, Plus } from "../components/icons.tsx";
 import { Input } from "../components/input.tsx";
 import { Sign } from "../frame/Glyph.tsx";
 import { Inert } from "../text/Text.tsx";
+import { openableAddress } from "../ui/chips.ts";
 import { firstFields, whatItIs } from "../ui/kinds.ts";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
 import { hasOwnPart } from "../ui/phases.ts";
@@ -15,6 +16,7 @@ import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead } from "../ui/use.ts";
 import { count } from "../ui/words.ts";
 import { actsChanged, ActsThen, FieldValue, KindIcon } from "./Artifact.tsx";
+import { OpenLink, OpenOutside } from "./OpenLink.tsx";
 
 // The things outside that belong to a task: a pull request, a flag, a ticket. Each opens beside the task.
 
@@ -65,28 +67,36 @@ export function tapped(e: MouseEvent<HTMLElement>, id: string, open: (id: string
 
 function Row({ of: { artifact, held }, on, open, to }: { of: TaskArtifact; on: boolean; open: (id: string) => void; to: string }) {
   const { id, icon, state, asks, unseen, fields } = artifact;
+  const [outside, openOutside] = useState<string>();
+  const address = openableAddress(artifact.link);
   const waits = asks + held.length > 0;
   const shown = firstFields(fields);
   return (
-    <li className={cn("relative flex min-h-touch items-center gap-3 px-3.5 py-2.5 hover:bg-hover", on && "bg-accent")}>
-      <KindIcon icon={icon} />
-      <div className="grid min-w-0 flex-1 gap-0.5">
-        <a href={to} onClick={(e) => tapped(e, id, open)} aria-current={on || undefined} className="truncate font-semibold text-foreground no-underline outline-none touch:-my-3 touch:py-3 after:absolute after:inset-0 focus-visible:after:rounded-lg focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid"><Called of={artifact} /></a>
-        <p className="flex min-w-0 flex-wrap items-center gap-x-2.5 text-sm text-muted-foreground">
-          {state === "gone" ? <span>It is gone</span> : state === "new" ? <span>Not read yet</span> : (<>
-            {state === "unknown" && <span>Cannot be read now</span>}
-            {shown.map((field) => (
-              <span key={field.name} className="inline-flex min-w-0 items-center gap-1">
-                <span><Inert text={field.title} />:</span>
-                <span className="min-w-0 text-foreground"><FieldValue field={field} /></span>
-              </span>
-            ))}
-          </>)}
-        </p>
+    <li className={cn("relative flex min-h-touch flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 py-2.5 hover:bg-hover", on && "bg-accent")}>
+      <div className="flex min-w-[min(13rem,100%)] flex-1 items-center gap-3">
+        <KindIcon icon={icon} />
+        <div className="grid min-w-0 flex-1 gap-0.5">
+          <a href={to} onClick={(e) => tapped(e, id, open)} aria-current={on || undefined} className="truncate font-semibold text-foreground no-underline outline-none touch:-my-3 touch:py-3 after:absolute after:inset-0 focus-visible:after:rounded-lg focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid"><Called of={artifact} /></a>
+          <p className="flex min-w-0 flex-wrap items-center gap-x-2.5 text-sm text-muted-foreground">
+            {state === "gone" ? <span>It is gone</span> : state === "new" ? <span>Not read yet</span> : (<>
+              {state === "unknown" && <span>Cannot be read now</span>}
+              {shown.map((field) => (
+                <span key={field.name} className="inline-flex min-w-0 items-center gap-1">
+                  <span><Inert text={field.title} />:</span>
+                  <span className="min-w-0 text-foreground"><FieldValue field={field} /></span>
+                </span>
+              ))}
+            </>)}
+          </p>
+        </div>
       </div>
-      {waits ? <span className="shrink-0 text-sm"><Sign state="action">Needs you</Sign></span>
-        : unseen > 0 && <span className="shrink-0 rounded-full bg-working-soft px-2 py-0.5 text-xs font-semibold text-working">{count(unseen, "update")}</span>}
-      <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+      <span className="ml-auto flex shrink-0 items-center gap-2">
+        {waits ? <span className="shrink-0 text-sm"><Sign state="action">Needs you</Sign></span>
+          : unseen > 0 && <span className="shrink-0 rounded-full bg-working-soft px-2 py-0.5 text-xs font-semibold text-working">{count(unseen, "update")}</span>}
+        {address !== undefined && <OpenOutside address={address} about={artifact.title} onOpen={openOutside} className="relative z-1" />}
+        <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+      </span>
+      <OpenLink url={outside} close={() => openOutside(undefined)} />
     </li>
   );
 }
@@ -160,12 +170,16 @@ function Link({ one, kind, task, pasted, keep, open }: { one: FoundArtifact; kin
   const title = kind?.title ?? one.kindId;
   const role = pasted.role ?? `The ${title.toLowerCase()} of this task`;
   const there = task.artifacts.some(({ artifact }) => artifact.id === one.artifactId);
+  const [outside, openOutside] = useState<string>();
+  const address = openableAddress(one.link);
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3 rounded-lg border border-border bg-background px-3.5 py-3">
       <div className="flex items-center gap-3">
         <KindIcon icon={kind?.icon} />
-        <div className="min-w-0"><p className="truncate font-semibold"><Inert text={one.title} /></p><p className="truncate text-sm text-muted-foreground"><Inert text={title} />, <Inert text={one.link?.replace(/^https:\/\//, "") ?? one.theirs} /></p></div>
+        <div className="min-w-0 flex-1"><p className="truncate font-semibold"><Inert text={one.title} /></p><p className="truncate text-sm text-muted-foreground"><Inert text={title} />, <Inert text={one.link?.replace(/^https:\/\//, "") ?? one.theirs} /></p></div>
+        {address !== undefined && <OpenOutside address={address} about={one.title} onOpen={openOutside} />}
       </div>
+      <OpenLink url={outside} close={() => openOutside(undefined)} />
       {there ? <Button variant="outline" className="justify-self-start" onClick={() => open(one.artifactId!)}>It is on this task. Open it</Button> : (
         <>
           <Field label="What it is here" hint="An agent reads this too.">{(ids) => <Input {...ids} value={role} onChange={(e) => keep({ ...pasted, role: e.target.value })} />}</Field>
