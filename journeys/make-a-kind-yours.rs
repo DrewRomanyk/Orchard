@@ -1437,3 +1437,35 @@ fn a_condition_that_an_update_takes_away_lets_one_action_rest() {
     assert_eq!(desk.act(&ticket, "finish", json!([]))["state"], "did");
     desk.host.stop();
 }
+
+#[test]
+fn both_projects_show_the_inherited_rule_that_can_act_on_the_same_ticket() {
+    let desk = Desk::open(Orchard::start);
+    let other = Place::new();
+    let project = desk.host.add_project(&other);
+    let task = desk.host.add_task(&project, "Another menu");
+    desk.set(&over(by_bot(json!({"may": "by_itself"})), json!({})));
+    desk.write("menu", json!({"ready": true, "agreed": false}));
+    let ticket = desk.link("menu");
+    let second = desk.to_link_to(&task, "menu", true);
+    assert_eq!(titles(&second), ["Finish with the bot"]);
+    assert_eq!(desk.host.tap("/api/artifacts", &second)["id"], ticket["id"]);
+    let pending = desk.look(&ticket);
+    assert!(desk.comments("menu").is_empty());
+
+    desk.change("menu", json!({"agreed": true}));
+    desk.look(&ticket);
+    until("the rule acted", || {
+        (desk.comments("menu") == ["/finish"]).then_some(())
+    });
+    for id in [desk.project, project] {
+        let mut rules = pending["rules"].as_array().unwrap().iter();
+        let shown = rules.find(|one| one["action"] == "finish" && one["projectId"] == id);
+        assert_eq!(
+            shown.map(|one| &one["who"]),
+            Some(&json!("by_itself")),
+            "project {id}: {}",
+            pending["rules"]
+        );
+    }
+}
