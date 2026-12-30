@@ -748,7 +748,7 @@ export class Artifacts {
       if ((body as T.EndHold).number !== one.held?.number) throw this.#refuse("outdated", "This has changed since the page showed it.");
       delete one.held;
     }
-    else if (part === "hold") one.held ??= { number: ++this.#number, by: this.owner, at: at(0) };
+    else if (part === "hold") one.held = one.held?.on === undefined && one.held || { number: ++this.#number, by: this.owner, at: at(0) };
     else if (part === "after-draft") {
       const { version, again, byItself } = body as T.YesAfterDraft;
       if (version !== (one.version ?? "") || again !== this.#again(one) || this.#drafted(one) !== "unapproved") throw this.#refuse("outdated", "It has changed since the page showed it.");

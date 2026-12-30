@@ -1571,5 +1571,14 @@ fn a_label_that_another_kind_sees_says_who_set_it() {
     let tap = yes(&now, "finish", json!([]));
     let (code, why) = desk.host.refused(&at(&ticket, "/act"), &tap);
     assert!(code == 422 && why.contains(BY), "{code} {why}");
+    // The owner holds that one too, and the page here says on which one that is.
+    let hold = desk.host.tap(&at(&board, "/hold"), &json!({}));
+    let own = &hold["hold"]["own"];
+    assert!(own.get("on").is_none(), "{hold}");
+    let now = desk.host.get(&at(&ticket, ""));
+    assert_eq!(now["hold"]["own"]["on"], "menu", "{now}");
+    let (code, why) = desk.host.refused(&at(&ticket, "/act"), &tap);
+    let words = format!("{} put “menu” on hold", own["by"].as_str().unwrap());
+    assert!(code == 422 && why.contains(&words), "{code} {why}");
     desk.host.stop();
 }

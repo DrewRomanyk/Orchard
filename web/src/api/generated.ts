@@ -3285,6 +3285,11 @@ export type OwnHold = {
   number: number,
   by: string,
   at: string,
+  /**
+   * The title of the other artifact on which the owner set it, if that is not this one. It is the same
+   * change, and the hold ends there.
+   */
+  on?: string,
 };
 
 /** How a limit is used, compared with its time, when it was read. It holds up nothing. */

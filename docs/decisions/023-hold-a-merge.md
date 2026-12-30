@@ -8,10 +8,10 @@
 - **Anybody who may set a label where it is.** The kind says in each reading whether somebody does. For a pull request that is a label with one of the owner's words in it: `hold`, `on hold`, `do not merge`, `don't merge` and `dnm` to begin with, and others for each repository if they like.
 - **A hold is about the change, not about its commit.** A later commit is on hold too. If two kinds know the same link, a hold at one of them counts for both. For the other one that is what the last look said, and if that one did not say anything yet or cannot be read now, it is unknown.
   - An entry says nothing any more if its link ended, its task was dropped, its project is archived, or its source says that it is gone. Nobody looks at it then, so its last word would hold the change for ever. Every other one is looked at as long as the change is, also if its own task is finished.
-  - The owner's own hold stays all the same, also when the project goes in which it was set.
-  - **Two entries are the same change once they name the same address, and they stay together from then on.** So a hold stays where it was if the change gets another address, such as after its repository moved, although one of the entries hears of that later than the other, or never.
-  - **Two entries of one kind are never the same change,** because their kind gave them two IDs. A new repository can have the old name of one that moved, and its pull request with the same number is another one.
-  - If an entry begins to name an address where another change is, it goes over to that one. It leaves the first one only if nothing else there still names that address. Whatever was on hold then stays so on both sides, each with a hold of its own. One tap too many takes it away, and one hold too few would merge something.
+  - The owner's own hold stays all the same, also when the project goes in which it was set. It belongs to the entry where they set it. The page of each other one that is the same change says which one that is, and can end it too.
+  - **Two entries are the same change if they ever named the same address, or each of them did with a third one.** That stays so. If the change gets another address, such as after its repository moved, one of its entries can hear of that later than the other, or never, and the hold still counts.
+  - **Nobody can tell which of the two went elsewhere since,** so this holds too much rather than too little. A card that names one pull request today and another one tomorrow holds both, until its own hold or label is gone or nobody needs the card any more. But what holds one of the two pull requests holds nothing at the other one.
+  - **Two entries of one kind are never the same change,** because their kind gave them two IDs. A new repository can have the old name of one that moved, and its pull request with the same number is another one. So a hold on one card is none for the merges of another card, but each of the two holds the pull request that they name.
 
 **Unknown is no "no".** If GitHub does not answer, or shows only a part of the labels, nothing merges, whoever wants it.
 
@@ -31,7 +31,7 @@ Every version that was there while it was on hold is remembered, also one that c
 
 **A tap from before a hold does not outlive it.** If its program has not asked for the last time yet, it does not merge, also if the hold is over by then. If the program asks nothing itself, Orchard asks right before it starts it, after everything else that can take a while. Other taps go on, such as a comment that says why this has to wait.
 
-**A hold also outlives the last project that knew the change.** Orchard keeps hashes of its address, of its ID and of the versions that were held, and who held it and when. Nothing else stays. Whoever adds the change again finds the owner's hold as it was, and what was held only once waits for a tap.
+**A hold also outlives the last project that knew the change.** For each entry Orchard keeps hashes of its addresses, of its ID and kind and of the versions that were held, and who held it and when. Nothing else stays. Whoever adds the change again finds the owner's hold as it was, and what was held only once waits for a tap. If several entries of it come back, theirs is one hold: once it ended at one of them, it does not come back with the next one.
 
 A hold is set at once, also from an old page, because it only takes away. Its end names it by its number, so an old page ends no newer one.
 

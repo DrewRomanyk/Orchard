@@ -39,10 +39,16 @@ fn stops(
 ) -> Option<String> {
     if let Some(own) = own {
         let at = moment(own.at);
-        return Some(format!(
-            "{} put this on hold in Orchard, at {at}. {TAKE_AWAY}",
-            own.by
-        ));
+        return Some(match &own.on {
+            None => format!(
+                "{} put this on hold in Orchard, at {at}. {TAKE_AWAY}",
+                own.by
+            ),
+            Some((_, title)) => format!(
+                "{} put “{title}” on hold in Orchard, at {at}, and that is the same change. {TAKE_AWAY}",
+                own.by
+            ),
+        });
     }
     let now = read(there);
     let merge = known.kind.merge.as_ref();
@@ -147,6 +153,7 @@ impl Orchard {
             number: own.number,
             by: own.by.clone(),
             at: moment(own.at),
+            on: own.on.as_ref().map(|(_, title)| title.clone()),
         });
         let Some(known) = known else {
             let only_own = shown.map(|own| MergeHold {
