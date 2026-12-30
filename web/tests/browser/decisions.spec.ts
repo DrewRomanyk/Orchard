@@ -1535,7 +1535,10 @@ test("a new session behind this tab's back drops the old token, keeps the same o
   const other = await page.context().newPage();
   await other.addInitScript(() => { BroadcastChannel.prototype.postMessage = () => {}; });
   await other.goto(`${orchard.url}#/settings`);
-  await other.getByRole("button", { name: "Sign out" }).click();
+  await expect(other.locator("#main")).toBeVisible();
+  // Orchard starts again, and this tab gets no answer until the owner is signed in again. Had they signed out, their words would go.
+  await page.route("**/api/**", (route) => route.abort());
+  orchard.mock.endSessions();
   await other.getByLabel("One-time code").fill(orchard.mock.code);
   await other.keyboard.press("Enter");
   await expect(other.locator("#main")).toBeVisible();
@@ -1544,8 +1547,8 @@ test("a new session behind this tab's back drops the old token, keeps the same o
   await expect(page.getByText("this page is from before"), "nobody told this tab").toHaveCount(0);
   const sent: (string | undefined)[] = [];
   page.on("request", (request) => { if (request.method() === "POST") sent.push(request.headers()["x-orchard-page-key"]); });
-  orchard.mock.dropStreams();
-  await expect(page.getByText("this page is from before")).toBeVisible();
+  await page.unroute("**/api/**");
+  await expect(page.getByText("this page is from before")).toBeVisible({ timeout: 10_000 });
   await expect(page.getByLabel("Repository folder")).toHaveValue("Half a name");
   await page.getByLabel("Repository folder").fill("/a");
   await page.getByLabel("Name", { exact: true }).fill("Next");
