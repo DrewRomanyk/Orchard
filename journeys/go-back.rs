@@ -1640,3 +1640,48 @@ fn a_question_stays_as_it_was_after_an_upgrade_and_after_going_back() {
     assert_eq!(orchard.task(&task)["requests"], asked);
     orchard.stop();
 }
+
+#[test]
+fn the_last_three_copies_follow_upgrades_even_after_going_back() {
+    let place = Place::new();
+    Orchard::start(&place).stop();
+    // As in make_older, only the data number stands in for each earlier build.
+    let upgrade = |from| {
+        place.rows(&format!("PRAGMA user_version={from}"));
+        Orchard::start(&place).stop();
+        assert_eq!(number(&place), orchard_store::VERSION);
+    };
+    for from in [59, 69, 71] {
+        upgrade(from);
+    }
+    went_back(&place, &["59"], "");
+    assert_eq!(number(&place), 59);
+    let edit =
+        "INSERT INTO accounts(space,id,name,kind) VALUES('home','a1','After rollback','codex')";
+    place.sql(edit);
+    upgrade(59);
+    place.rows("PRAGMA user_version=63");
+    let interrupted = ends(&place, ("ORCHARD_DIE_AT", "upgraded"));
+    assert!(!interrupted.status.success());
+    assert_eq!(number(&place), 63);
+    let all = ["data-59", "data-63", "data-69", "data-71"].map(String::from);
+    assert_eq!(copies(&place), all.into());
+    Orchard::start(&place).stop();
+    let menu = go_back(&place, &[], "\n", "");
+    assert!(menu.status.success());
+    let said = String::from_utf8(menu.stdout).unwrap();
+    let listed: Vec<_> = said
+        .lines()
+        .filter_map(|line| {
+            let (id, _) = line.split_once(" made ")?;
+            id.trim().parse::<i64>().ok()
+        })
+        .collect();
+    assert_eq!(listed, [63, 59, 71]);
+    went_back(&place, &["59"], "");
+    assert_eq!(number(&place), 59);
+    assert_eq!(
+        place.rows("SELECT name FROM accounts WHERE id='a1'"),
+        ["After rollback"]
+    );
+}
