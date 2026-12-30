@@ -3,7 +3,7 @@ import { cn } from "cn";
 import { together } from "../api/host.ts";
 import { NEW_TASK } from "../api/kept.ts";
 import * as paths from "../api/paths.ts";
-import type { ActsThen as WillAct, KeptForPerson, Artifact, ArtifactAction, ArtifactEntry, ArtifactField, ArtifactLink, ArtifactNews, ArtifactSummary, ChangeLink, ChoosePerson, ConfirmPlace, HandleNews, How, Kind, Kinds, KindAction, LookAgain, Phase, SeeNews, Task, TaskArtifact, Tone, Unlink, YesAfterDraft } from "../api/types.ts";
+import type { Artifact, ArtifactAction, ArtifactEntry, ArtifactField, ArtifactLink, ArtifactNews, ArtifactSummary, ChangeLink, ChoosePerson, ConfirmPlace, HandleNews, How, KeptForPerson, Kind, Kinds, KindAction, LookAgain, Phase, SeeNews, Task, TaskArtifact, Tone, Unlink, YesAfterDraft } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
