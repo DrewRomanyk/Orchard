@@ -744,6 +744,8 @@ fn a_group_without_its_guard_is_left_for_a_person() {
     BufReader::new(leader.stdout.take().unwrap())
         .read_line(&mut line)
         .unwrap();
+    // The shell can say so before its child has become the command.
+    wait_for("the command", || alive(&nap(7505)));
     let recorded = Recorded {
         group: leader.id(),
         started: "unknown".into(),
