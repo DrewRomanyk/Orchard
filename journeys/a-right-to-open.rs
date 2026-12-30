@@ -572,6 +572,8 @@ async fn a_later_request_cannot_publish_an_only_accept_result() -> Result<()> {
     let handed = done(desk.start(&task, last).await?);
     desk.store.lease(&handed.worker, order().policy).await?;
     let result = desk.propose(&handed).await?;
+    let request = office.asks(&office.lead, &task, "Open it.").await?;
+    office.declines(&task, &request.id).await?;
     let only = orchard_store::Decide {
         result: &result,
         commit: "base",
@@ -583,6 +585,12 @@ async fn a_later_request_cannot_publish_an_only_accept_result() -> Result<()> {
         note: "",
     };
     done(desk.store.decide(tap(), only).await?);
+    let rule = office.number().await?;
+    done(
+        desk.store
+            .let_rule_count(tap(), &task, (&request.id, rule))
+            .await?,
+    );
     assert_eq!(office.due(&task).await?, None);
     office.allow(Who::ByItself).await?;
     let wish = office.asks(&office.lead, &task, "Please publish.").await?;
@@ -600,7 +608,7 @@ async fn old_acceptances_keep_their_publication_setting() -> Result<()> {
     let mut office = Office::open(Who::ByItself).await?;
     let task = office.accepted("Before the upgrade").await?;
     let before = office.due(&task).await?.unwrap();
-    sqlx::query("ALTER TABLE result_decisions DROP COLUMN only_accept")
+    sqlx::raw_sql("ALTER TABLE result_decisions DROP COLUMN only_accept; PRAGMA user_version=72;")
         .execute(&office.desk.raw)
         .await?;
     office.desk.restart().await?;

@@ -257,7 +257,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const one = useProposal(task, project, { accepting: result.id, on: last, tested: own });
   // After a no to a pull request nothing proposes one, until the owner chooses it again.
   const [chose, choose] = useState<{ about: string; only: boolean }>();
-  const only = chose?.about === result.id ? chose.only : task.saidNo !== undefined;
+  const only = chose?.about === result.id ? chose.only : last && task.saidNo !== undefined;
   const sends = last && !only && !one.refusal;
   // Where that ends, the page is at another step already.
   const change = useChange("task");
@@ -297,7 +297,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
     }, { say, shows: paths.read.task(task.id), sent, done: () => { if (body.decision !== "send_back") forgetTested(); }, next: () => view.open() });
   const accept = (was: Was & Partial<Read>, more: Pick<ResultDecision, "despiteChecks"> = {}) => {
     const goes = sends && isReady(one) && was.sends ? one.body(was as Was & Read) : undefined;
-    const decision = chose?.about === was.result.id && chose.only ? "only_accept" : "accept";
+    const decision = only ? "only_accept" : "accept";
     send(was, { decision, ...more, ...(own && { note: own }), ...(goes && { sends: goes }) },
       goes ? "Accepted, and Orchard is sending it" : task.review ? "Review accepted" : `Accepted commit ${short(was.result.commit)}`, goes ? one.key : `tested ${phase.id}`);
   };
