@@ -8,15 +8,16 @@
 mod model;
 
 use std::{
-    env, fs, io,
+    env, fs,
+    io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 use model::in_place_of_a_model;
 use orchard_runner::{
-    Adapter, Assignment, ByUse, Claude, Launch, McpCommand, Name, RunFolder, TokenCommand, Toolbox,
-    remove_short_way,
+    Adapter, Assignment, ByUse, Claude, Launch, McpCommand, Name, RunFolder, Stream, Talks,
+    TokenCommand, Toolbox, remove_short_way,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -163,22 +164,41 @@ impl Place {
                 model: MODEL.into(),
                 id: "test".into(),
             }),
-            hears: false,
         };
-        let mut launch = claude.prepare(&self.assignment()).unwrap();
+        let Talks::Yes(mut launch, mut reader) = claude.talks(&self.assignment()).unwrap() else {
+            panic!("It hears nothing");
+        };
         change(&mut launch);
-        let output = Command::new(launch.program)
+        let problems = self.at("problems");
+        let mut runs = Command::new(launch.program)
             .args(launch.args)
             .env_clear()
             .envs(launch.env)
             .current_dir(launch.folder)
-            .stdin(fs::File::open(launch.stdin.unwrap()).unwrap())
-            .output()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(fs::File::create(&problems).unwrap())
+            .spawn()
             .unwrap();
+        // Its input stays open while its commands run, and ends as Orchard ends it.
+        let mut input = runs.stdin.take();
+        let mut lines = Vec::new();
+        // One that ended already has a reason of its own to say.
+        let _ = input.as_mut().unwrap().write_all(&reader.says());
+        for line in BufReader::new(runs.stdout.take().unwrap()).split(b'\n') {
+            let line = line.unwrap();
+            reader.line(Stream::Out, &line);
+            if reader.has_said_all() {
+                drop(input.take());
+            }
+            lines.push(String::from_utf8_lossy(&line).into_owned());
+        }
+        let ended = runs.wait().unwrap();
         let all: Vec<_> = asked.try_iter().map(|body| said(&body)).collect();
         let all = all.into_iter().max_by_key(Vec::len);
         all.unwrap_or_else(|| {
-            println!("No model was asked: {output:?}");
+            let problems = fs::read_to_string(&problems);
+            println!("No model was asked: {ended} {lines:?} {problems:?}");
             Vec::new()
         })
     }
@@ -365,6 +385,126 @@ fn a_command_cannot_lead_its_temporary_folder_elsewhere() {
     assert_eq!(came.len(), commands.len());
     assert!(came.iter().all(|said| !said.refused()), "{came:?}");
     assert_eq!(fs::read_link(given).unwrap(), place.at("scratch"));
+}
+
+/// Only a separate process can give both runs the same made-up installations.
+#[cfg(target_os = "linux")]
+#[test]
+fn two_runs_build_with_the_same_tools_and_leave_them_untouched() {
+    let Some(home) = Place::new() else { return };
+    let cargo = home.at(".cargo/registry");
+    let mise = home.at(".local/share/mise/installs");
+    fs::create_dir_all(&cargo).unwrap();
+    fs::create_dir_all(&mise).unwrap();
+    fs::write(cargo.join("theirs"), THEIRS).unwrap();
+    let source = r#"#include <stdio.h>
+int main(void) { puts("built"); }"#;
+    fs::write(mise.join("theirs"), source).unwrap();
+    let ran = Command::new(env::current_exe().unwrap())
+        .args(["--exact", "build_together", "--ignored", "--nocapture"])
+        .env("HOME", &home.root)
+        .env("ORCHARD_TEST_TOOLS", &home.root)
+        .env_remove("CARGO_HOME")
+        .env_remove("RUSTUP_HOME")
+        .output()
+        .unwrap();
+    untouched(&cargo);
+    assert_eq!(fs::read_to_string(mise.join("theirs")).unwrap(), source);
+    assert_eq!(fs::read_dir(&mise).unwrap().count(), 1);
+    assert!(
+        ran.status.success() && String::from_utf8_lossy(&ran.stdout).contains("1 passed"),
+        "{ran:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "started with a home of its own by the test above"]
+fn build_together() {
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+
+    let home = env::home_dir().unwrap();
+    assert_eq!(
+        home,
+        PathBuf::from(env::var_os("ORCHARD_TEST_TOOLS").unwrap())
+    );
+    let cargo = home.join(".cargo/registry");
+    let mise = home.join(".local/share/mise/installs");
+    let places = [Place::new().unwrap(), Place::new().unwrap()];
+    let build = |place: &Place| {
+        let script = format!(
+            "set -e\ntouch ready\ntimeout 45 sh -c 'until test -f go; do sleep 0.05; done'\n\
+             cat {}/theirs\ncc -x c {}/theirs -o made\n./made",
+            cargo.display(),
+            mise.display()
+        );
+        fs::write(place.at("work/build"), script).unwrap();
+        for (name, folder) in [("cargo", &cargo), ("mise", &mise)] {
+            fs::write(
+                place.at(&format!("work/{name}")),
+                format!("echo change > {}/new", folder.display()),
+            )
+            .unwrap();
+        }
+        let commands = ["sh build", "sh cargo", "sh mise"].map(Value::from);
+        let came = place.run(&commands);
+        assert_eq!(came.len(), commands.len(), "{came:?}");
+        assert!(!came[0].failed, "{came:?}");
+        assert_eq!(came[0].text.trim(), format!("{THEIRS}built"));
+        for write in &came[1..] {
+            assert!(
+                write.failed && write.text.contains("Read-only file system"),
+                "{came:?}"
+            );
+        }
+    };
+    thread::scope(|scope| {
+        let jobs = places
+            .each_ref()
+            .map(|place| scope.spawn(move || build(place)));
+        let start = Instant::now();
+        while !places.iter().all(|place| place.at("work/ready").exists()) {
+            assert!(
+                start.elapsed() < Duration::from_secs(60)
+                    && !jobs.iter().any(|job| job.is_finished())
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+        // Check during the overlap too. Claude Code can remove its files when a command ends.
+        let changed = [&cargo, &mise].map(|dir| dir.join(".claude").try_exists().unwrap());
+        for place in &places {
+            fs::write(place.at("work/go"), "").unwrap();
+        }
+        assert_eq!(
+            changed,
+            [false, false],
+            "Claude Code wrote into a shared tool folder"
+        );
+    });
+
+    let place = &places[0];
+    let mut assignment = place.assignment();
+    let project = place.at("beside");
+    assignment.readable.push(project.clone());
+    let claude = Claude::installed(&assignment.path);
+    let args = claude.prepare(&assignment).unwrap().args;
+    let added = |dir: &Path| {
+        args.windows(2)
+            .any(|pair| pair == ["--add-dir", dir.to_str().unwrap()])
+    };
+    assert!(added(&project));
+    assert!(!added(&cargo) && !added(&mise));
+    let settings = fs::read(place.at("private/run-1/claude-settings.json")).unwrap();
+    let settings: Value = serde_json::from_slice(&settings).unwrap();
+    for list in ["allowRead", "denyWrite"] {
+        let paths = settings["sandbox"]["filesystem"][list].as_array().unwrap();
+        for dir in [&project, &cargo, &mise] {
+            assert!(paths.contains(&json!(dir)), "{dir:?} missing from {list}");
+        }
+    }
 }
 
 #[test]

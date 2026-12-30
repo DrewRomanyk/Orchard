@@ -188,13 +188,12 @@ fn assignment(root: &Path) -> Assignment {
     }
 }
 
-fn plays(root: &Path, then: &str, hears: bool) -> Claude {
+fn plays(root: &Path, then: &str) -> Claude {
     let program = root.join("claude");
     write_program(&program, &format!("{BEGINS}{then}{ITSELF}"));
     Claude {
         program,
         by_use: None,
-        hears,
     }
 }
 
@@ -202,7 +201,7 @@ fn plays(root: &Path, then: &str, hears: bool) -> Claude {
 fn starts(then: &str) -> Stage {
     let place = Place::new();
     let assignment = assignment(&place.root);
-    let stage = goes(&plays(&place.root, then, true), &assignment, place, |_| {});
+    let stage = goes(&plays(&place.root, then), &assignment, place, |_| {});
     stage.until("My task: Look at the bell");
     stage
 }
@@ -430,7 +429,7 @@ fn a_stop_ends_it_also_while_words_are_on_their_way() {
 
 /// Every wall of a run stands in its arguments, its settings and its environment.
 #[test]
-fn it_hears_with_the_same_walls_and_only_once_somebody_tried_it() {
+fn it_hears_with_the_same_walls() {
     let place = Place::new();
     let root = &place.root;
     let mut assignment = assignment(root);
@@ -458,7 +457,7 @@ fn it_hears_with_the_same_walls_and_only_once_somebody_tried_it() {
         });
         let claude = Claude {
             by_use,
-            ..plays(root, "", true)
+            ..plays(root, "")
         };
         let usual = claude.prepare(&assignment).unwrap();
         let walls = settings();
@@ -475,12 +474,6 @@ fn it_hears_with_the_same_walls_and_only_once_somebody_tried_it() {
         assert_eq!((&launch.env, &launch.folder), (&usual.env, &usual.folder));
         assert!(launch.talks && !usual.talks);
     }
-
-    let real = Claude::installed("");
-    let why = real.why_deaf().unwrap();
-    assert!(why.contains("not tried"), "{why}");
-    let deaf = plays(root, "", real.hears);
-    assert!(matches!(deaf.talks(&assignment).unwrap(), Talks::No(said) if said == why));
 }
 
 const HAIKU: &str = "claude-haiku-5-5";
@@ -544,7 +537,6 @@ fn real_after(
             model: HAIKU.into(),
             id: "test".into(),
         }),
-        hears: true,
     };
     Some((goes(&claude, &assignment, place, change), asked))
 }

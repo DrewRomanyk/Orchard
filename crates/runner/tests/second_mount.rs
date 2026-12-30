@@ -57,7 +57,6 @@ impl Reading {
         let claude = Claude {
             program: "/usr/bin/true".into(),
             by_use: None,
-            hears: false,
         };
         claude.prepare(&assignment).unwrap();
         let settings = fs::read(root.join("private/run-1/claude-settings.json")).unwrap();
