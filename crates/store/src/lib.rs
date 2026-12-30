@@ -231,7 +231,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 82; // logs before a step
+pub const VERSION: i64 = 83; // logs before a step
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -253,7 +253,7 @@ const ARTIFACTS: i64 = 41;
 
 /// The version whose reviews of a design open again once the design changes. A build that was never
 /// merged had the number before it already, and left them done.
-const DESIGN_REVIEW: i64 = 80;
+const DESIGN_REVIEW: i64 = 81;
 
 /// The version that brought the right to open something new.
 const CREATING: i64 = 45;

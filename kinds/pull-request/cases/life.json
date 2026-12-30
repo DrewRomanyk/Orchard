@@ -815,6 +815,8 @@
                 "body": "Shows the soups first.",
                 "state": "OPEN",
                 "isDraft": true,
+                "readied": { "filteredCount": 0 },
+                "redrafted": { "filteredCount": 0 },
                 "createdAt": "2026-12-01T08:00:00Z",
                 "updatedAt": "2026-12-01T08:02:00Z",
                 "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -916,6 +918,8 @@
             "fields": {
               "state": "open",
               "draft": true,
+              "was_draft": true,
+              "drafts_again": 0,
               "checks": "failed",
               "checks_ended_well": false,
               "not_passed": "build",

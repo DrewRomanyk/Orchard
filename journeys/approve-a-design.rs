@@ -954,6 +954,7 @@ async fn a_newer_brief_is_no_newer_design() -> Result<()> {
         flag: "",
         place: None,
         numbers: &[],
+        logs: None,
         says: "",
         digest: "",
         name: None,
@@ -1384,14 +1385,15 @@ async fn leaves_it_done(work: &Work, review: &str) -> Result<()> {
     Ok(())
 }
 
-const BEFORE: &str = "DROP TABLE finding_answers; PRAGMA user_version = 79";
+const BEFORE: &str = "DROP TABLE finding_answers; PRAGMA user_version = 80";
+const BEFORE_SOURCE_TIME: &str = "DROP TABLE finding_answers; PRAGMA user_version = 79";
 const BEFORE_JOIN: &str = "DROP TABLE finding_answers; PRAGMA user_version = 73";
 /// Of a build that was never merged. It had the table already.
 const DRAFT: &str = "PRAGMA user_version = 74";
 
 #[tokio::test]
 async fn an_older_review_opens_again_if_the_design_changed_meanwhile() -> Result<()> {
-    for number in [BEFORE, BEFORE_JOIN, DRAFT] {
+    for number in [BEFORE, BEFORE_SOURCE_TIME, BEFORE_JOIN, DRAFT] {
         let work = Work::of(&REVIEWED, &[], &[]).await?;
         done(work.accepts(tap(), &[]).await?);
         let designer = done(work.desk.start(&work.task, DESIGN).await?);
@@ -1422,7 +1424,7 @@ async fn an_upgrade_leaves_a_review_of_the_newest_design_and_an_approved_one() -
     let (work, _) = reviewed().await?;
     let review = work.id(REVIEW).await?;
     let raw = &work.desk.raw;
-    for number in [DRAFT, BEFORE_JOIN, BEFORE] {
+    for number in [DRAFT, BEFORE_JOIN, BEFORE_SOURCE_TIME, BEFORE] {
         sqlx::raw_sql(number).execute(raw).await?;
         Store::open(&work.desk.file).await?.close().await;
         assert_eq!(work.status(REVIEW).await?, Status::Done, "{number}");
@@ -1432,7 +1434,7 @@ async fn an_upgrade_leaves_a_review_of_the_newest_design_and_an_approved_one() -
     done(work.approves(tap(), 3).await?);
     // After the approval the step looks the same either way, so this reads what is stored.
     let stands = "SELECT count(*) FROM results WHERE phase=? AND superseded=0";
-    for number in [DRAFT, BEFORE_JOIN, BEFORE] {
+    for number in [DRAFT, BEFORE_JOIN, BEFORE_SOURCE_TIME, BEFORE] {
         sqlx::raw_sql(number).execute(raw).await?;
         Store::open(&work.desk.file).await?.close().await;
         let stands = sqlx::query_scalar(stands).bind(&review);
