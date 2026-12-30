@@ -232,7 +232,9 @@ struct Session {
 impl Session {
     fn new(within: &Path) -> Self {
         let mut made = None;
-        // Whoever else made the folder around it can take it away at any moment.
+        // Whoever else made the folder around it can take it away at any moment, and the system has more
+        // than one error for that.
+        let mut tries = 0..10_000;
         let dir = loop {
             match fs::create_dir(within) {
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
@@ -242,7 +244,7 @@ impl Session {
                 .prefix("orchard-test-")
                 .tempdir_in(within);
             match named {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(_) if tries.next().is_some() => {}
                 dir => break dir.unwrap(),
             }
         };
@@ -281,7 +283,7 @@ fn a_made_up_session_takes_away_only_what_it_made() {
     let all: Vec<_> = (0..4)
         .map(|_| {
             let within = within.clone();
-            std::thread::spawn(move || (0..500).for_each(|_| drop(Session::new(&within))))
+            std::thread::spawn(move || (0..2_000).for_each(|_| drop(Session::new(&within))))
         })
         .collect();
     all.into_iter().for_each(|one| one.join().unwrap());
