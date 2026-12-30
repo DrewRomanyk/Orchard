@@ -163,14 +163,15 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   }, [moved]);
   // An address leads to its part, also from a link on this page. Back has a place of its own.
   const place = JSON.stringify([leads, named?.id, params.get("rev"), params.get("read")]);
-  const first = useRef(true);
+  const last = useRef(place);
   useEffect(() => {
-    const begins = first.current;
-    first.current = false;
+    // One that a panel had hidden comes back at the same place, and its title takes the focus by itself.
+    const isNew = last.current !== place;
+    last.current = place;
     if (cameBack() || moved) return;
     if (leads === "changes" && named) arriveAt(`r-${named.id}`, CHANGES);
     else if (leads) arriveAt(leads);
-    else if (!begins && !params.has("question")) focusOn("title");
+    else if (isNew && !params.has("question")) focusOn("title");
   }, [place]);
 
   const asks = !isText(at) && hasBar(question, task);
