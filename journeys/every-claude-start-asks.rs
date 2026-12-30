@@ -4,7 +4,6 @@
 //! fails here until somebody says which kind it is. Another call inside one of them is not seen. Each way
 //! without a tap is played twice with the same steps: on a stand-in, where it starts, and on a plan with a
 //! played Claude Code, which writes down that it began.
-#![cfg_attr(on_a_mac_too, doc = "What a program leaves is found in another way")]
 
 mod program;
 #[allow(dead_code)] // Each journey uses its own part of it.
@@ -284,7 +283,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"Done"}}'
         world.start();
         // Everything that the owner can allow for an account is allowed.
         for (account, _) in ACCOUNTS {
-            let budget = json!({ "budget": "no_limit", "was": "not_set" });
+            let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
             let path = format!("/api/accounts/{account}/budget");
             world.host().tap(&path, &budget);
         }

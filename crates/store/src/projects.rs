@@ -7,7 +7,8 @@ use serde::Serialize;
 use sqlx::{Result, Row as _, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
-    Store, Worker, artifact_links,
+    Store, Worker,
+    artifact_links::{self, Clock, Over},
     beforehand::{Because, end_because, held_by_budget},
     board::tick,
     checks::{ProjectCheck, expect_checks, keep_accepted},
@@ -120,8 +121,10 @@ pub(crate) async fn starts_from(
 pub struct Allows<'a> {
     /// What [`Store::starts_when_allowed`] gave, each phase with its [`crate::ToStart::approval`].
     pub starts: &'a [(String, i64)],
-    /// The phases that [`Store::continues_when_allowed`] gave.
-    pub goes_on: &'a [String],
+    /// What [`Store::continues_when_allowed`] gave, each phase with its [`crate::ToContinue::generation`].
+    pub goes_on: &'a [(String, i64)],
+    /// It said that agents there go on by themselves from then on, once their news has come.
+    pub later: bool,
 }
 
 impl Store {
@@ -156,8 +159,7 @@ impl Store {
         budget: Budget,
         was: Budget,
     ) -> Result<Tapped<()>> {
-        self.decide_budget(tap, account, budget, was, Allows::default())
-            .await
+        self.decide_budget(tap, account, budget, was, None).await
     }
 
     /// The owner allows an account without a limit and names what goes on then. If that is anything else
@@ -168,8 +170,9 @@ impl Store {
         account: &str,
         was: Budget,
         allows: Allows<'_>,
+        now: Clock<'_>,
     ) -> Result<Tapped<()>> {
-        self.decide_budget(tap, account, Budget::NoLimit, was, allows)
+        self.decide_budget(tap, account, Budget::NoLimit, was, Some((allows, now)))
             .await
     }
 
@@ -179,17 +182,18 @@ impl Store {
         account: &str,
         budget: Budget,
         was: Budget,
-        allows: Allows<'_>,
+        said: Option<(Allows<'_>, Clock<'_>)>,
     ) -> Result<Tapped<()>> {
+        let allows = said.map(|(allows, _)| allows).unwrap_or_default();
         let may_start = matches!(budget, Budget::NoLimit | Budget::Left);
         let (budget, was) = (name_of(&BUDGETS, budget), name_of(&BUDGETS, was));
         let shown: BTreeSet<_> = allows.starts.iter().map(|(id, n)| (&**id, *n)).collect();
-        let named: BTreeSet<_> = allows.goes_on.iter().map(|id| &**id).collect();
+        let named: BTreeSet<_> = allows.goes_on.iter().map(|(id, n)| (&**id, *n)).collect();
         // Without any it says what it always said, so that it can come again after an update.
-        let what = match (shown.is_empty(), named.is_empty()) {
-            (true, true) => json(&("budget", account, budget, was)),
-            (false, true) => json(&("budget", account, budget, was, &shown)),
-            (_, false) => json(&("budget", account, budget, was, &shown, &named)),
+        let what = match (shown.is_empty(), allows.later) {
+            (_, true) => json(&("budget", account, budget, was, &shown, &named)),
+            (true, false) => json(&("budget", account, budget, was)),
+            (false, false) => json(&("budget", account, budget, was, &shown)),
         };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
@@ -207,14 +211,23 @@ impl Store {
             Some(_) => {}
         }
         if may_start {
+            if let Some((_, now)) = said {
+                // Its wait can be over although no look of the Host has ended it yet.
+                let here = Over::CameOn(account);
+                artifact_links::end_over(&mut tx, tap.space, here, now()).await?;
+            }
             let now = held_by_budget(&mut tx, tap.space, account).await?;
             let now: BTreeSet<_> = now.iter().map(|one| (&*one.phase, one.approval)).collect();
             let goes_on = artifact_links::held_by_budget(&mut tx, tap.space, account).await?;
-            let next = goes_on.iter().flatten().map(|one| &*one.phase);
+            let next = goes_on.iter().flatten();
+            let next = next.map(|one| (&*one.phase, one.generation));
             if now != shown || next.collect::<BTreeSet<_>>() != named {
                 return Ok(Refusal::Outdated.into());
             }
             if goes_on.is_some() {
+                if said.is_some() && !allows.later {
+                    return Ok(Refusal::Outdated.into());
+                }
                 artifact_links::others_ask(&mut tx, tap.space, account, &named).await?;
             }
         }

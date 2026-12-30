@@ -1775,6 +1775,8 @@ export type GoesOnThen = {
   title: string,
   phaseId: string,
   name: string,
+  /** The run whose agent goes on. A newer one of the same phase is another agent. */
+  generation: number,
   accountId: string,
   /** True for one that ended at a limit. The others waited for news of something outside. */
   afterLimit?: boolean,
@@ -2105,6 +2107,29 @@ export type InputLimit = {
 export type InputValue = {
   name: string,
   value: string | number | boolean,
+};
+
+/**
+ * The agent at work ends now and goes on with this message of the owner first, which waits already.
+ * Refused if it got the message, if another agent is at work, or if it cannot go on. Then it works on.
+ */
+export type InterruptWith = {
+  requestId: string,
+  /** As in `ChangeWords`. */
+  message: string,
+  /** Its text on screen. */
+  was: string,
+  /** Of the run at work on screen. */
+  generation: number,
+};
+
+/** The same with a note to a phase. */
+export type InterruptWithNote = {
+  requestId: string,
+  message: string,
+  was: string,
+  generation: number,
+  publication: number,
 };
 
 /** The owner's words stand among the others in any case, and the next run gets them. */
@@ -4716,8 +4741,10 @@ export type SetBudget = {
   was: Budget,
   /** `Allowing.starts` on screen. Absent, nothing may start with it. */
   starts?: Array<SeenStart>,
-  /** `phaseId` of each of `Allowing.goesOn` on screen. Absent, nothing may go on with it. */
-  goesOn?: Array<string>,
+  /** `Allowing.goesOn` on screen. Absent, nothing may go on with it. */
+  goesOn?: Array<SeenWorker>,
+  /** `Allowing.later` on screen. Refused if it is true by now and was not there. */
+  later?: boolean,
 };
 
 export type SetFavorite = {
@@ -6203,7 +6230,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SetAccepts: { phases: "AcceptBy", was: "SeenSetting" },
   SetAgent: { agent: "Agent", was: "Agent" },
   SetAtLimit: { then: "ThenAtLimit" },
-  SetBudget: { budget: "BudgetChoice", was: "Budget", starts: "SeenStart" },
+  SetBudget: { budget: "BudgetChoice", was: "Budget", starts: "SeenStart", goesOn: "SeenWorker" },
   SetHowToTry: { howToTry: "HowToTry", was: "HowToTry" },
   SetIdentity: { identity: "ProjectIdentity", was: "ProjectIdentity" },
   SetLead: { was: "LeadShown", asks: "Asks" },

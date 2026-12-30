@@ -28,8 +28,8 @@ use orchard_store::{
     Interrupting, LeadShown, LeadStarted, LetAct, Linked, LinkedSending, Moved, NewPhase,
     NewSending, NewTask, NewWish, NewWords, NewsView, NotNow, OwnWords, PauseShown, Plan, Planned,
     Receiver, Refusal, Replaced, Report, Rest, RestsAt, Saving, Shown, Stops, Store, TakingUp, Tap,
-    Tapped, ToActFor, ToCreate, Told, Undoes, UpstreamView, Verdict, Waiting, WaitsFor, Wanted,
-    WantedAction, WarningView, Wished, Worker, Would,
+    Tapped, ToActFor, ToCreate, Told, Undoes, UpstreamView, Verdict, Waiting, WaitingWords,
+    WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker, Would,
 };
 use sqlx::Result;
 
@@ -1359,7 +1359,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     assert_eq!(waited, Waiting::Began);
     see(3, &signed).await?;
     let kinds = BTreeSet::from(["letter".to_owned()]);
-    assert_eq!(store.end_waits("home", &kinds, 60_000).await?.len(), 1);
+    assert_eq!(store.end_waits("home", &kinds, &|| 60_000).await?.len(), 1);
     assert_eq!(store.to_continue("home").await?.len(), 1);
     let held = store.news_of_task("home", &half).await?.remove(0).held;
     let held = [held[0].id];
@@ -1418,6 +1418,14 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let said = store.change_words(tap(), change).await?;
     check("change_words", said == Tapped::Refused(NO)).await?;
+    let waiting = WaitingWords {
+        of: change.of,
+        message: change.message,
+        was: change.was,
+        generation: 1,
+    };
+    let said = store.interrupt_with_waiting(tap(), waiting, now).await?;
+    check("interrupt_with_waiting", said == Tapped::Refused(NO)).await?;
     let said = desk.decide(store, tap(), &result).await?;
     check("decide", said == Tapped::Refused(NO)).await?;
     let back = Decide {
@@ -1779,11 +1787,12 @@ async fn allowing_an_account_names_nothing_of_a_dropped_task() -> Result<()> {
     let allows = |starts| Allows {
         starts,
         goes_on: &[],
+        later: true,
     };
-    let old = store.allow(tap(), "codex", Budget::NotSet, allows(&both));
+    let old = store.allow(tap(), "codex", Budget::NotSet, allows(&both), &|| 1);
     let old = old.await?;
     assert_eq!(old, Tapped::Refused(Refusal::Outdated));
-    let now = store.allow(tap(), "codex", Budget::NotSet, allows(&left));
+    let now = store.allow(tap(), "codex", Budget::NotSet, allows(&left), &|| 1);
     done(now.await?);
     Ok(())
 }

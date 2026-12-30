@@ -1,7 +1,6 @@
 // Guards rights, tap, data: a kind runs and acts only after a yes, and once
 //! Something outside of Orchard through the real Host: a folder with a kind that a stranger wrote, the
 //! owner's yes to its files, a link to a task, its news, and an action with one tap.
-#![cfg_attr(on_a_mac_too, doc = "What a program leaves is found in another way")]
 
 mod program;
 #[allow(dead_code)] // Each journey uses its own part of it.
@@ -14,6 +13,7 @@ use serde_json::{Value, json};
 use switch::*;
 
 /// From the folder of a stranger to an action that happened.
+#[cfg_attr(on_a_mac_too, doc = "It adds a variable to what a program gets")]
 #[test]
 fn a_kind_runs_only_with_a_yes_and_an_action_happens_once() {
     let outside = Outside::new();
@@ -308,7 +308,7 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
     let keeps = "/api/accounts/stand-in/keeps";
     host.tap(keeps, &json!({ "percent": 10 }));
     let spends = "/api/accounts/stand-in/budget";
-    let unread = json!({ "budget": "no_limit", "was": "not_set" });
+    let unread = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     assert_eq!(host.refused(spends, &unread).0, 409);
 
     // In a paused project the page names it as soon as the end of the pause lets it go on.
@@ -319,7 +319,15 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
     let on = json!({ "pause": paused["paused"]["number"], "starts": [] });
     host.tap(&format!("{project}/go-on"), &on);
     let mut read = unread;
-    read["goesOn"] = json!([allows["goesOn"][0]["phaseId"]]);
+    let agent = &allows["goesOn"][0];
+    // Another agent of the same phase than the one that waits.
+    read["goesOn"] = json!([{ "phaseId": agent["phaseId"], "generation": 2 }]);
+    assert_eq!(host.refused(spends, &read).0, 409);
+    read["goesOn"][0]["generation"] = agent["generation"].clone();
+    // A page that did not say what goes on later.
+    let mut silent = read.clone();
+    silent["later"] = false.into();
+    assert_eq!(host.refused(spends, &silent).0, 409);
     host.tap(spends, &read);
     let paused = host.tap(&format!("{project}/pause"), &json!({ "newest": 1 }));
     assert_eq!(then()["goesOn"][0]["name"], "Implement", "{}", then());
@@ -941,6 +949,7 @@ fn after_a_crash_nobody_says_that_it_happened_without_knowing_it() {
 }
 
 /// A program can take the whole Host down with it, and then it must not get its question for ever.
+#[cfg_attr(on_a_mac_too, doc = "What a program leaves is found in another way")]
 #[test]
 fn a_moment_during_which_orchard_died_is_not_told_at_once_again() {
     let outside = Outside::new();
@@ -1005,6 +1014,7 @@ fn assert_gone(place: &Place, name: &str) {
     assert!(!runs(pid), "{pid} still runs");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "What a program leaves is found in another way")]
 #[test]
 fn a_crash_while_trying_npm_leaves_no_probe() {
     let outside = Outside::new();
@@ -1034,6 +1044,7 @@ fn a_crash_while_trying_npm_leaves_no_probe() {
     host.stop();
 }
 
+#[cfg_attr(on_a_mac_too, doc = "A program gets open files in another way")]
 #[test]
 fn a_file_open_in_the_host_does_not_reach_git() {
     let place = Place::new();
@@ -1076,6 +1087,7 @@ fn an_update_that_takes_the_program_away_does_not_stop_git() {
     host.stop();
 }
 
+#[cfg_attr(on_a_mac_too, doc = "A lock that a guard holds")]
 #[test]
 fn recovery_waits_for_the_last_guard() {
     use orchard_host::data::DataFolder;
@@ -1094,6 +1106,7 @@ fn recovery_waits_for_the_last_guard() {
     });
 }
 
+#[cfg_attr(on_a_mac_too, doc = "What a program leaves is found in another way")]
 #[test]
 fn the_browser_of_a_finished_token_command_can_go_on() {
     let outside = Outside::new();
@@ -1142,6 +1155,7 @@ fn a_missing_program_did_not_start_the_action() {
 }
 
 /// It answers and ends in good order, and nobody needs what it started any more.
+#[cfg_attr(on_a_mac_too, doc = "What a program leaves is found in another way")]
 #[test]
 fn a_kind_that_has_answered_leaves_nothing() {
     let outside = Outside::new();
@@ -1182,6 +1196,7 @@ fn a_kind_that_has_answered_leaves_nothing() {
 }
 
 /// Git tidies up in a session of its own after it has ended. The rest of what it started ends with it.
+#[cfg_attr(on_a_mac_too, doc = "What a program leaves is found in another way")]
 #[test]
 fn what_git_detached_goes_on_after_its_end() {
     let place = Place::new();

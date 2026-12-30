@@ -1,6 +1,5 @@
 //! Room on the owner's disk: whoever starts waits for it here, and what nobody needs any more goes.
 //! The numbers are in [`orchard_core::room`], and decision 020 says why it works like this.
-#![cfg_attr(on_a_mac_too, doc = "A check copies no downloads there")]
 
 use std::{
     collections::{HashMap, HashSet},
@@ -359,18 +358,11 @@ impl Orchard {
         }
     }
 
-    /// What a check needs: its folders, and on Linux the downloads, which are copied there.
+    /// What a check needs: its folders, and the downloads that are copied there.
     pub(super) async fn room_for_check(&self, project: &str) -> Result<Taken, Lack> {
         let own = self.as_a_folder(self.places.project(project)).await;
         let prepared = self.places.prepared(project);
-        let downloads = match cfg!(target_os = "macos") {
-            true => 0,
-            false => {
-                let size = blocking(move || Size::of(&prepared)).await;
-                let size = size.ok().and_then(Result::ok);
-                size.map_or(0, |size| size.bytes)
-            }
-        };
+        let downloads = blocking(move || copied(&prepared)).await.unwrap_or(0);
         self.take_room(own.saturating_add(downloads))
     }
 
@@ -619,7 +611,7 @@ fn with_age(name: &str, limit: room::Limit) -> room::Limit {
 impl places::Places {
     /// Every folder of git that is Orchard's own, by the names that it gives. The owner can have put
     /// others beside them.
-    fn copies(&self) -> Vec<PathBuf> {
+    pub(super) fn copies(&self) -> Vec<PathBuf> {
         let named = |folder: &str, is_own: fn(&str) -> bool| {
             let folder = self.private().join(folder);
             let entries = is_folder(&folder).then(|| fs::read_dir(folder));
@@ -654,9 +646,27 @@ impl places::Places {
     }
 }
 
+/// What of these prepared downloads each check gets as a copy. A Mac copies none.
+fn copied(prepared: &Path) -> u64 {
+    match cfg!(target_os = "macos") {
+        true => 0,
+        false => Size::of(prepared).map_or(0, |size| size.bytes),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg_attr(on_a_mac_too, doc = "A check copies no downloads there")]
+    #[test]
+    fn only_downloads_that_are_copied_need_room() {
+        let prepared = tempfile::tempdir().unwrap();
+        fs::write(prepared.path().join("large"), vec![1; 1 << 20]).unwrap();
+        let bytes = copied(prepared.path());
+        assert_eq!(bytes == 0, cfg!(target_os = "macos"), "{bytes}");
+        assert_eq!(copied(&prepared.path().join("none")), 0);
+    }
 
     /// What one start took must be on the disk or still taken when the next one looks.
     #[test]

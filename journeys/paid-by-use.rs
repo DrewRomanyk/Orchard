@@ -1,7 +1,6 @@
 // Guards room, leaves, rights, tap: a token goes to the gateway that was confirmed and is never written down
 //! Work on an account that is paid by use: the gateway, the token and what is never written down.
 //! The gateway and Claude Code are stand-ins, and everything between them is real.
-#![cfg_attr(on_a_mac_too, doc = "No tool is held to its gateway there")]
 
 #[cfg(target_os = "linux")]
 #[path = "../crates/runner/tests/common/lookups.rs"]
@@ -391,11 +390,13 @@ fn holding(folder: &Path, text: &str) -> Vec<String> {
     found
 }
 
+#[cfg_attr(on_a_mac_too, doc = "No tool is held to its gateway there")]
 #[test]
 fn claude_code_reaches_only_the_gateway_and_its_token_is_written_nowhere() {
     a_run_reaches_only_the_gateway("claude", "/anthropic/v1/messages");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "No tool is held to its gateway there")]
 #[test]
 fn codex_reaches_only_the_gateway_and_its_token_is_written_nowhere() {
     a_run_reaches_only_the_gateway("codex", "/anthropic/responses");
@@ -640,6 +641,7 @@ fn no_part_of_a_long_token_is_shown_or_stored() {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "The command for a token is ended in another way")]
 #[test]
 fn a_run_that_ended_while_its_command_works_gets_no_token() {
     let (place, gateway) = (Place::lasting(), Gateway::open());
@@ -703,6 +705,7 @@ fn wait_for(is_there: impl Fn() -> bool) {
     panic!("it never came")
 }
 
+#[cfg_attr(on_a_mac_too, doc = "The command for a token is ended in another way")]
 #[test]
 fn a_host_that_closes_leaves_no_command_for_a_token_behind() {
     let (place, gateway) = (Place::lasting(), Gateway::open());
@@ -755,7 +758,7 @@ finish
     let project = host.add_project(&place);
     host.tap(
         &format!("{path}/budget"),
-        &json!({ "budget": "no_limit", "was": "not_set" }),
+        &json!({ "budget": "no_limit", "was": "not_set", "later": true }),
     );
     let lead = json!({ "accountId": work["id"], "startsItself": true });
     let shown = host.tap(&format!("/api/projects/{project}/lead"), &lead);
@@ -940,6 +943,7 @@ fn an_account_with_a_proxy_and_a_place_for_its_address_starts_nothing() {
     starts_nothing(both, "It has a proxy and also a place for its address.");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "No tool is held to its gateway there")]
 #[test]
 fn an_account_whose_proxy_cannot_be_used_starts_nothing() {
     if !cfg!(target_os = "linux") {
@@ -1117,7 +1121,7 @@ fn another_proxy_ends_what_was_approved_and_keeps_the_budget() {
     let mut host = Orchard::start(&place);
     let first = ready(&host);
     let account = format!("/api/accounts/{}", text(&first["id"]));
-    let no_limit = json!({ "budget": "no_limit", "was": "not_set" });
+    let no_limit = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     host.tap(&format!("{account}/budget"), &no_limit);
     let project = host.add_project(&place);
     let task = host.add_task(&project, "Quiet hours");
@@ -1162,6 +1166,7 @@ fn another_proxy_ends_what_was_approved_and_keeps_the_budget() {
 }
 
 /// Where Orchard cannot hold a tool to its gateway, the owner reads that before they choose it.
+#[cfg_attr(on_a_mac_too, doc = "No tool is held to its gateway there")]
 #[test]
 fn the_page_says_whether_a_tool_is_held_to_its_gateway() {
     let place = Place::lasting();
@@ -1404,7 +1409,7 @@ fn a_paused_project_gets_no_token_and_promises_nothing_on_a_changed_account() {
     let host = Orchard::start(&place);
     let work = ready(&host);
     let account = format!("/api/accounts/{}", text(&work["id"]));
-    let no_limit = json!({ "budget": "no_limit", "was": "not_set" });
+    let no_limit = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     host.tap(&format!("{account}/budget"), &no_limit);
     let yes = json!({ "starts": "balanced", "byUse": work["byUse"] });
     host.tap(&format!("{account}/starts"), &yes);
@@ -1473,7 +1478,7 @@ fn what_was_approved_beforehand_ends_with_the_account() {
     let work = ready(&host);
     let id = text(&work["id"]);
     let budget = format!("/api/accounts/{id}/budget");
-    let no_limit = json!({ "budget": "no_limit", "was": "not_set" });
+    let no_limit = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     host.tap(&budget, &no_limit);
     let project = host.add_project(&place);
     let task = host.add_task(&project, "Quiet hours");

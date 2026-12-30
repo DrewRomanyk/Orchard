@@ -508,12 +508,12 @@ impl Orchard {
             return Ok(());
         }
         let all = self.all_kinds().await?;
-        let now = now();
         let usable = all.worth_waiting_for();
-        if !self.store.end_waits(SPACE, &usable, now).await?.is_empty() {
+        if !(self.store.end_waits(SPACE, &usable, &now).await?).is_empty() {
             self.changed();
             self.maybe_free.notify_one();
         }
+        let now = now();
         // What was asked for wants a look at its deadline, and right before it is asked for again.
         let next = self.store.next_of_requests(SPACE).await?;
         let next: BTreeMap<_, _> = next.into_iter().filter(|(_, at)| *at <= now).collect();

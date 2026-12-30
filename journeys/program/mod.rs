@@ -9,6 +9,9 @@ pub mod alone;
 mod lasting;
 #[path = "../../crates/runner/tests/common/own_program.rs"]
 mod own_program;
+#[cfg(target_os = "macos")]
+#[path = "../../crates/runner/tests/common/protection.rs"]
+pub mod protection;
 #[path = "../../crates/runner/tests/common/written_program.rs"]
 pub mod written_program;
 
@@ -885,7 +888,7 @@ impl Orchard {
     pub fn allow_spending(&self) {
         self.tap(
             "/api/accounts/stand-in/budget",
-            &json!({ "budget": "no_limit", "was": "not_set" }),
+            &json!({ "budget": "no_limit", "was": "not_set", "later": true }),
         );
     }
 

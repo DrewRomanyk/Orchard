@@ -277,8 +277,19 @@ impl Desk {
     }
 
     pub async fn start(&self, task: &str, position: usize) -> Result<Tapped<Handed>> {
+        self.start_with(task, position, order().publication).await
+    }
+
+    /// The same with a later approval of the design.
+    pub async fn start_with(
+        &self,
+        task: &str,
+        position: usize,
+        publication: i64,
+    ) -> Result<Tapped<Handed>> {
         let phases = self.phases(task).await?;
         let order = Order {
+            publication,
             pause: self.sees(task).await?,
             plan: self.plan(task).await?.version,
             ..order()

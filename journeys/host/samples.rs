@@ -910,6 +910,7 @@ pub fn pausing() -> Pausing {
         title: s("Alarms on the watch"),
         phase_id: s("p-2"),
         name: s("Build"),
+        generation: 3,
         account_id: s("codex"),
         after_limit: detail.map(|_| true),
         detail: detail.map(s),
@@ -1926,7 +1927,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "SetBudget",
             json!({"requestId": "1", "budget": "no_limit", "was": "left",
-            "starts": [{"phaseId": "p", "approval": 4}], "goesOn": ["p2"]}),
+            "starts": [{"phaseId": "p", "approval": 4}], "goesOn": [{"phaseId": "p2", "generation": 3}], "later": true}),
         ),
         (
             "SetAtLimit",
@@ -2246,6 +2247,14 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "ChangeNote",
             json!({"requestId": "1", "message": "m1", "was": "n", "text": "m", "publication": 1}),
+        ),
+        (
+            "InterruptWith",
+            json!({"requestId": "1", "message": "1", "was": "n", "generation": 1}),
+        ),
+        (
+            "InterruptWithNote",
+            json!({"requestId": "1", "message": "m1", "was": "n", "generation": 1, "publication": 1}),
         ),
         (
             "AddBranch",

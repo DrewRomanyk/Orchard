@@ -58,6 +58,7 @@ def is_recorded(what):
 
 
 def describe():
+    time.sleep(product.get("silent", 0))
     if product.get("gone"):
         return {"format": 1, "name": "Workshop", "version": "1", "accounts": []}
     can = dict.fromkeys(("ownTools", "cleanSetup", "ownerSetup", "seesSent", "goesOn"), "yes")
@@ -99,12 +100,13 @@ def go():
     command = [ORCHARD, "stand-in", "--script", PLACE / "scripts" / script,
                "--run", str(len((PLACE / "starts").read_text().split())),
                "--mcp", tools["program"], *tools["args"]]
+    bare = ["/usr/bin/env", "-i"] if product.get("shows") else []
     if product.get("agent") == "hides":
-        command = ["/bin/sleep", "600"]  # macOS shows nobody what its own programs have.
+        command = [*bare, "/bin/sleep", "600"]  # macOS shows nobody what its own programs have.
     if product.get("agent") == "is kept":
         # What started it hides as well, goes on and works elsewhere.
-        keeps = 'cd /; (cd "$0" && exec /bin/sleep 600) & echo $! > "$1"; wait'
-        command = ["/bin/sh", "-c", keeps, place["folder"], PLACE / "kept"]
+        keeps = f'cd /; (cd "$0" && exec {" ".join(bare)} /bin/sleep 600) & echo $! > "$1"; wait'
+        command = [*bare, "/bin/sh", "-c", keeps, place["folder"], PLACE / "kept"]
     if product.get("agent") == "hops":
         # It becomes another process all the time, and each one before has ended.
         command = [sys.executable, "-c", """
@@ -420,10 +422,10 @@ impl Workshop {
         );
         let news = self.asks_about(task).to_string();
         assert!(news.contains(NOBODY_KNOWS), "{news}");
+        // The Host writes this line right after the detail.
+        self.until_said(task, "First look in Workshop and in the list of programs");
         let log = self.log(task);
         assert!(log.contains(NOBODY_KNOWS), "{log}");
-        let first = "First look in Workshop and in the list of programs";
-        assert!(log.contains(first), "{log}");
 
         let (path, mut body) = resume(&view, "Implement");
         self.host.choose(&mut body, &self.account);
@@ -548,7 +550,7 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     assert_eq!(shop.host.refused(&path, &ask).0, 409);
     shop.host.choose(&mut ask, &shop.account);
     shop.host.tap(&path, &ask);
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     let account = &shop.account;
     shop.host
         .tap(&format!("/api/accounts/{account}/budget"), &budget);
@@ -586,7 +588,7 @@ fn what_the_page_says_about_a_claude_plan_is_what_happens() {
         "The plugin says: your Claude plan, within its limits. It runs only what you start, \
          approve or answer."
     );
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     let path = format!("/api/accounts/{}/budget", shop.account);
     shop.host.tap(&path, &budget);
     let project = shop.host.add_project(&shop.place);
@@ -1277,7 +1279,7 @@ fn an_end_that_nobody_can_prove_counts_once_the_owner_accepted_that() {
 #[test]
 fn an_approved_next_phase_does_not_start_beside_an_agent_that_nobody_noted() {
     let mut shop = Workshop::like(&json!({ "proves": "yes", "stuck": "fails" }), WORKS);
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     let path = format!("/api/accounts/{}/budget", shop.account);
     shop.host.tap(&path, &budget);
     let task = shop.begin();
@@ -1964,8 +1966,9 @@ fn an_agent_whose_start_was_not_over_ends_with_the_host() {
 #[cfg(target_os = "macos")]
 #[test]
 fn an_agent_that_hides_from_the_guard_is_not_taken_for_ended() {
+    let shows = protection::is_off();
     for agent in ["hides", "is kept"] {
-        let product = json!({ "proves": "yes", "stuck": "waits", "between": true, "agent": agent });
+        let product = json!({ "proves": "yes", "stuck": "waits", "between": true, "agent": agent, "shows": shows });
         let mut shop = Workshop::like(&product, "hang");
         let task = shop.begin();
         let begun = begun_only(&shop);
@@ -2159,6 +2162,29 @@ fn a_host_that_dies_right_after_a_clear_start_leaves_no_doubt() {
 fn a_host_that_dies_before_it_noted_the_failed_start_does_not_forget_it() {
     let (shop, task, agent) = dies_after_a_failed_start("fails");
     until_the_owner_looked(shop, &task, &agent);
+}
+
+/// The next Host ends the run before it has asked any plugin for its name, and what it writes then stays.
+#[test]
+fn an_agent_in_doubt_is_looked_for_by_the_name_that_the_owner_knows() {
+    let product = |silent: u64| json!({ "proves": "yes", "stuck": "fails", "silent": silent });
+    let in_doubt = |shop: &Workshop| {
+        let agent = begun_only(shop);
+        while shop.host.try_get("/api/inbox").is_some() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if cfg!(target_os = "linux") {
+            // The guard ends the agent there and is sure of it. Here it is not.
+            let mark = shop.place.data().join("private/runs/p3-1/start");
+            let start = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+            fs::write(mark, start.trim()).unwrap();
+        }
+        behaves(&shop.place, &product(5));
+        agent
+    };
+    let (shop, task, _agent) = dies_after_a_start(&product(0), "say Hello.\nhang", in_doubt);
+    shop.until_lost(&task);
+    shop.host.stop();
 }
 
 /// It noted its agent before it failed. So it can find and end it, and nobody has to be asked.

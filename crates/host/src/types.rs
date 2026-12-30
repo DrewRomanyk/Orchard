@@ -486,6 +486,8 @@ sent! {
         title: String,
         phase_id: Id,
         name: String,
+        /// The run whose agent goes on. A newer one of the same phase is another agent.
+        generation: i64,
         account_id: Id,
         ;
         /// True for one that ended at a limit. The others waited for news of something outside.
@@ -3678,6 +3680,27 @@ received! {
         publication: i64,
     }
 
+    /// The agent at work ends now and goes on with this message of the owner first, which waits already.
+    /// Refused if it got the message, if another agent is at work, or if it cannot go on. Then it works on.
+    struct InterruptWith {
+        request_id: RequestId,
+        /// As in `ChangeWords`.
+        message: String,
+        /// Its text on screen.
+        was: String,
+        /// Of the run at work on screen.
+        generation: i64,
+    }
+
+    /// The same with a note to a phase.
+    struct InterruptWithNote {
+        request_id: RequestId,
+        message: Id,
+        was: String,
+        generation: i64,
+        publication: i64,
+    }
+
     struct ResultDecision {
         request_id: RequestId,
         result_id: Id,
@@ -4250,7 +4273,9 @@ received! {
         was: Budget,
         /// `Allowing.starts` on screen. Absent, nothing may start with it.
         starts: Option<Vec<SeenStart>>,
-        /// `phaseId` of each of `Allowing.goesOn` on screen. Absent, nothing may go on with it.
-        goes_on: Option<Vec<Id>>,
+        /// `Allowing.goesOn` on screen. Absent, nothing may go on with it.
+        goes_on: Option<Vec<SeenWorker>>,
+        /// `Allowing.later` on screen. Refused if it is true by now and was not there.
+        later: Option<bool>,
     }
 }

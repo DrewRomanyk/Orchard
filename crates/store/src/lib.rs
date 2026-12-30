@@ -67,8 +67,8 @@ pub use artifact_actions::{
     SentYes, Wanted, WantedAction,
 };
 pub use artifact_links::{
-    About, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, MadeBy, NewLink, NewsWaitView,
-    TaskNews, ToContinue, Waiting, WaitsFor,
+    About, Clock, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, MadeBy, NewLink,
+    NewsWaitView, TaskNews, ToContinue, Waiting, WaitsFor,
 };
 pub use artifact_moments::{KindProposes, MomentView};
 pub use artifacts::{
@@ -111,7 +111,7 @@ pub use limits::{
 };
 pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalView, Part, is_on};
 pub use overrides::OverrideView;
-pub use own_words::{Fate, FateState, NewWords, OwnWords};
+pub use own_words::{Fate, FateState, NewWords, OwnWords, WaitingWords};
 pub use pauses::{ENDED_BY_PAUSE, PauseShown, PauseView, Paused, Running};
 pub use plugins::{
     KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun, Steered, TakenBack, Wrote,

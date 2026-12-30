@@ -103,7 +103,7 @@ test("the tap that allows an account names the approved work that it starts, and
 
 test("the tap that allows an account names the agents that go on, and says what happens to those that still wait", async ({ page, orchard }) => {
   const { mock } = orchard;
-  const later = "agents on this account that wait for something go on by themselves when it comes";
+  const later = "agents on this account that wait for something go on by themselves once it has come";
   const row = (name: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, exact: true }) });
   await orchard.open("accounts");
   await expect(row("Antigravity")).toContainText(later);
@@ -131,11 +131,33 @@ test("the tap that allows an account names the agents that go on, and says what 
   mock.changed([task.id]);
   await expect(row("Antigravity")).toContainText("What this agent waited for has happened, so it goes on then:");
   await row("Antigravity").getByRole("button", { name: "I read what changed" }).click();
+  // A newer agent of the same phase is another one, so the owner looks again.
+  phase.run!.generation += 1;
+  mock.changed([task.id]);
+  await row("Antigravity").getByRole("button", { name: "I read what changed" }).click();
   await audit(page);
   await row("Antigravity").getByRole("button", { name: /^Allow without a limit/ }).click();
   await expect(row("Antigravity")).toContainText("No limit, chosen by you");
   expect(orchard.sent()).toHaveLength(1);
-  expect(orchard.sent()[0]).toMatchObject({ path: "/api/accounts/acc-google/budget", body: { budget: "no_limit", was: "not_set", goesOn: [phase.id] } });
+  expect(orchard.sent()[0]).toMatchObject({ path: "/api/accounts/acc-google/budget", body: { budget: "no_limit", was: "not_set", goesOn: [{ phaseId: phase.id, generation: phase.run!.generation }], later: true } });
+});
+
+test("an agent that a pause holds is not named when its account is allowed, so it asks", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const row = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Antigravity", exact: true }) });
+  const task = mock.task("t-logs"), phase = task.phaseDetails[0]!, at = ago(600);
+  Object.assign(phase, {
+    status: "continue", run: { generation: 1, accountId: "acc-google", ownLogins: false, startedAt: at, endedAt: at, ending: "finished", publication: 1, revision: 1 },
+    waitsFor: { on: [{ artifactId: "art-41", title: "#41", events: ["merged"] }], since: at, until: at, ended: "What it waited for has happened: “It was merged” at “#41”." },
+  });
+  task.requests = [];
+  mock.pause("prj-orchard");
+  await orchard.open("accounts");
+  await row.getByRole("button", { name: "Allow without a limit", exact: true }).click();
+  await expect(row).toContainText("No limit, chosen by you");
+  expect(phase.waitsFor!.ended).toBe("You allowed its account without a limit meanwhile.");
+  await page.goto(`${orchard.url}#/projects/prj-orchard`);
+  await expect(page.getByRole("region", { name: /paused$/i })).toContainText("Nothing starts then.");
 });
 
 test("an account shows which models its tool offers, and nobody asks before that is opened", async ({ page, orchard }) => {

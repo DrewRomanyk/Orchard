@@ -686,3 +686,56 @@ fn a_source_that_hangs_holds_up_no_tap_and_the_owner_hears_the_way_out() {
     fs::remove_file(shop.path("hangs")).unwrap();
     host.stop();
 }
+
+#[test]
+fn a_restored_flag_waits_for_the_owner_after_an_interrupted_increase() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    until_state(&host, &task, "waits");
+    host.stop();
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    let file = shop.path("flags.json");
+    let original = fs::read(&file).unwrap();
+    Orchard::dies(&shop.place, &[OFTEN, ("ORCHARD_DIE_AT", "a kind did it")]);
+    assert_eq!(shop.flag(), (true, 10));
+    fs::write(file, original).unwrap();
+
+    shop.passes(5 * MINUTE, 0.01);
+    let host = shop.host();
+    let now = until_seen(&host, &task, |one| one["state"] == "asks" || shop.flag().0);
+    assert_eq!(shop.flag(), (false, 0), "{:?}", shop.moves());
+    assert_eq!(shop.moves(), ["10.0 unsure"]);
+    assert_eq!(now["state"], "asks");
+    assert!(text(&now["now"]).contains("Nobody knows whether"), "{now}");
+    assert_eq!(waits_for_owner(&host).len(), 1);
+    host.stop();
+}
+
+#[test]
+fn an_interrupted_turn_off_is_retried_if_the_flag_is_on_again() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+    host.stop();
+    let file = shop.path("flags.json");
+    let open = fs::read(&file).unwrap();
+    shop.passes(HOUR, 0.4);
+    Orchard::dies(&shop.place, &[OFTEN, ("ORCHARD_DIE_AT", "a kind did it")]);
+    assert!(!shop.flag().0);
+    fs::write(file, open).unwrap();
+    shop.passes(5 * MINUTE, 0.01);
+    let host = shop.host();
+    until_state(&host, &task, "asks");
+    assert!(!shop.flag().0);
+    assert_eq!(shop.moves(), ["10.0 did", "0.0 unsure", "0.0 did"]);
+    host.stop();
+}
