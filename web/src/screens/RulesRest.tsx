@@ -22,7 +22,7 @@ export function RestingRules({ rests, path, focus, names = rests.length > 1 }: {
   const why = [...new Set(rests.map(({ because }) => because))];
   return (
     <div role="group" aria-label="Rules that ask first" className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2">
-      {names && rests.length === 1 && <h3 className="font-semibold">For “<Inert text={rests[0]!.title} />”</h3>}
+      {names && rests.length === 1 && <p className="font-semibold">For “<Inert text={rests[0]!.title} />”</p>}
       {why.map((one) => <p key={one}><Inert text={one} /></p>)}
       {now.length > 0 && <div className="text-sm"><p>If you let them act again, this happens now:</p><Would all={now} /></div>}
       {later.length > 0 && <div className="text-sm"><p>{now.length > 0 ? "This still waits for your yes:" : "Nothing happens at once. This still waits for your yes:"}</p><Would all={later} /></div>}

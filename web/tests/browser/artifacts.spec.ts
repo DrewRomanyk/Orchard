@@ -131,13 +131,13 @@ test("an artifact says for which other task your rules ask", async ({ page, orch
   await orchard.open(PULL);
   const drafts = page.getByRole("region", { name: "Your rule wants to: Merge" });
   const rests = page.getByRole("region", { name: "Your rules ask first" });
-  await expect(rests.getByRole("heading")).toHaveText(["For “Menu 0”"]);
+  await expect(rests.getByText(/^For “/)).toHaveText(["For “Menu 0”"]);
   const says = (i: number) => `For “${mock.task(others[i]!).title}”: You took this task up again`;
   await expect(drafts).toContainText(says(0));
   // The rule of another project asks for the same thing.
   asks(1);
   await page.reload();
-  await expect(rests.getByRole("heading")).toHaveText(["For “Menu 0”", "For “Menu 1”"]);
+  await expect(rests.getByText(/^For “/)).toHaveText(["For “Menu 0”", "For “Menu 1”"]);
   await expect(drafts).toHaveCount(2);
   await expect(drafts.last()).toContainText(says(1));
   await audit(page);
@@ -193,7 +193,7 @@ test("an initiative says for which one of its tasks your rules ask", async ({ pa
   mock.rest({ taskId, title: "Second", since: 3, because: BECAUSE, then: [{ id: "a", title: "Open the pull request of this work" }] });
   await orchard.open("initiatives/i-handoff");
   const rests = page.getByRole("region", { name: "Your rules ask first" });
-  await expect(rests.getByRole("heading")).toHaveText(["For “Second”"]);
+  await expect(rests.getByText(/^For “/)).toHaveText(["For “Second”"]);
   await expect(rests.getByRole("button", { name: "Let my rules act for this task again" })).toBeVisible();
   await audit(page);
 });
