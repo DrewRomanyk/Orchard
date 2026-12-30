@@ -50,7 +50,7 @@ const TABLE = [
   // The other crates have their own journeys, and the Host has the rest.
   [/^journeys\//, { killed: true, contracts: true, rust: ["orchard-store", "orchard-host"] }],
 
-  [/^scripts\/(check-contracts\.py(\.lock)?|(bundle|runner)_\w+\.py)$/, { contracts: true }],
+  [/^scripts\/(check-contracts\.py(\.lock)?|bundle_rules\.py)$/, { contracts: true }],
   [/^scripts\/(try|wait)(\.test)?\.mjs$/, { join: true }],
   [/^scripts\/tidy(\.test)?\.mjs$/, { tidy: true }],
   [/^scripts\/((merge|lane)(\.test)?\.mjs|(strict|guards|quick|chance|first-wrong|chance-issues|macs-part|what-ran|rust-files)\.mjs|divide\.mjs|weights\.json|light|github\/.+)$|^\.github\//, { join: true }],

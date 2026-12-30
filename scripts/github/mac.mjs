@@ -31,7 +31,7 @@ export const WHERE = ", on GitHub's Macs";
  * say more than what was played. So a new one first needs somebody who decides that, and stands here then.
  */
 export const UNPROTECTED = ["killed-host what_hides_from_a_dead_host_is_found_by_the_next_one", "process hidden::what_surely_belongs_to_a_run_ends_with_it_and_the_rest_is_only_named",
-  "process hidden::a_host_that_started_again_finds_what_hides_too", "process hidden::what_is_left_in_the_session_of_a_dead_guard_is_only_named", "run-through-a-plugin an_agent_that_hides_from_the_guard_is_not_taken_for_ended"];
+  "process hidden::a_host_that_started_again_finds_what_hides_too", "process hidden::what_is_left_in_the_session_of_a_dead_guard_is_only_named"];
 export const WITHOUT = "Not tried: whether macOS hides its own programs, because its protection is off";
 const ALLOWED = new Set(UNPROTECTED.map(one => `Rust: ${MACS}, ${one.split(" ")[1]}. ${WITHOUT}`));
 const HIDES = { process: "crates/runner/tests/process/hidden.rs" }, PROTECTION = "crates/runner/tests/common/protection.rs";

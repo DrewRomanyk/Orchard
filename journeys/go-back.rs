@@ -185,7 +185,7 @@ fn after_an_upgrade_the_older_orchard_goes_on_from_where_it_was() {
         fs::create_dir_all(private(folder).join("photos")).unwrap();
         fs::set_permissions(private(folder), fs::Permissions::from_mode(0o700)).unwrap();
     }
-    // A plugin takes notes that are gone for the end of a run only if this is still the same folder.
+    // The folder stays the same one, because an older Orchard and its plugins may still use it.
     let which = || fs::metadata(private("plugin-notes")).unwrap().ino();
     let notes = which();
 

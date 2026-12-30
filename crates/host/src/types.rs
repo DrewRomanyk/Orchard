@@ -111,7 +111,7 @@ words! {
     }
     /// Whose words a pack is made of. `folder` is one that the owner gave with `--packs`.
     enum PackFrom { Orchard, Bundle, Folder, }
-    enum FolderKind { Bundle, Pack, Runner, Kind, }
+    enum FolderKind { Bundle, Pack, Kind, }
     /// Where a whole task stands. Only `done` and `dropped` are finished.
     ///
     /// - `open`: a phase is neither accepted nor left out.
@@ -134,7 +134,7 @@ words! {
     /// - `open_again`: the owner opened it again and nothing got done since, so it does not ask.
     /// - `completing`: confirmed, and a worker in `running` has not stopped yet.
     enum InitiativeState { Empty, UnderWay, Asks, OpenAgain, Completing, Completed, }
-    enum PartKind { Extension, Kind, Connector, Runner, }
+    enum PartKind { Extension, Kind, Connector, }
     /// `open` waits for the owner. A newer list of the Lead takes its place.
     enum ProposalState { Open, Accepted, Declined, }
     enum LeadStatus { Idle, Working, Stopped, }
@@ -183,8 +183,7 @@ words! {
     enum ReviewWord { Clear, Findings, }
     /// - `yes`: somebody did.
     /// - `unknown`: Orchard cannot tell.
-    /// - `not_yet`: Orchard cannot tell before the run is closed.
-    enum SteeredWord { Yes, Unknown, NotYet, }
+    enum SteeredWord { Yes, Unknown, }
     /// - `blocks`: it must not be taken like this.
     /// - `matters`: it should be repaired.
     /// - `small`: it can stay, also beside the word `clear`.
@@ -203,12 +202,11 @@ words! {
     /// Why no question and no result ever reaches a Lead by itself, until the owner changes that.
     ///
     /// - `plan`: the terms of its Claude plan. Only another account helps.
-    /// - `plugin`: a plugin starts its agent. Only another account helps.
     /// - `spent`: the account's budget is used up.
     /// - `no_budget`: the owner set none for the account.
     /// - `account_asks`: work on the account never starts by itself, as the owner chose.
     /// - `lead_asks`: this Lead never starts by itself, as the owner chose.
-    enum OnlyByTap { Plan, Plugin, Spent, NoBudget, AccountAsks, LeadAsks, }
+    enum OnlyByTap { Plan, Spent, NoBudget, AccountAsks, LeadAsks, }
     /// `artifact` is news of a linked artifact, in the words of its kind and of others.
     enum MessageKind { Decision, Interpretation, Note, Check, Design, Question, Artifact, }
     enum HelpKind { Clarification, Decision, Permission, Dependency, Environment, Failure, }
@@ -239,7 +237,6 @@ words! {
     /// `paused` would need the owner, but its project is paused. So it waits there and asks nobody.
     enum Section { NeedsYou, Working, Waiting, Settled, Paused, }
     /// `pull_request` is one that did not get to the end. It waits for Finish or for another one.
-    /// `unseen` is a worker that Orchard has not seen for five minutes, see `PhaseLine.unseen`.
     /// `to_open` is accepted work whose pull request nobody but the owner opens, or adds to. `detail` says
     /// which of the two.
     /// `to_settle` is accepted work that GitHub calls merged and that Orchard does not find. Only the
@@ -250,7 +247,7 @@ words! {
     /// it. `rollout` is a flag that stands still until the owner answered, see `Task.rollouts`.
     enum InboxKind {
         Question, Result, Stopped, Continue, ApproveDesign, Start, Working, Waiting, LeadAnswered,
-        Done, Branch, PullRequest, Unseen, Action, News, Wish, ToOpen, Rollout, ToSettle,
+        Done, Branch, PullRequest, Action, News, Wish, ToOpen, Rollout, ToSettle,
     }
     /// - `later`: its checks still run. If one fails, the work goes back.
     /// - `again`: it goes back as soon as it can.
@@ -828,20 +825,9 @@ sent! {
         name: String,
         status: PhaseStatus,
         ;
-        /// Present while a worker is at work and Orchard cannot see it.
-        unseen: Unseen,
         /// Why its worker has not begun yet: the disk has too little room. One sentence of Orchard's,
         /// with the numbers. It begins by itself, and Stop ends the wait.
         no_room: String,
-    }
-
-    /// The plugin that runs this worker cannot say how it is. That does not end it, and what it hands
-    /// in counts. After five minutes it needs the owner, and the inbox has it as `unseen`. A plugin
-    /// that cannot be started at all is not meant here, see `Inbox.plugins`.
-    struct Unseen {
-        since: String,
-        /// One sentence of Orchard's. What the plugin says is in the log.
-        why: String,
     }
 
     struct TaskSummary {
@@ -1723,8 +1709,7 @@ sent! {
         word: SteeredWord,
         /// The names of the products that this is about.
         products: Vec<String>,
-        /// The plugins that this is about. One of them can change the name of its product, or Orchard
-        /// cannot ask for it, and that is no news.
+        /// The plugins that this is about.
         plugins: Vec<Id>,
     }
 
@@ -1950,8 +1935,9 @@ sent! {
         /// The initiatives that ask whether they are complete. They need the owner like the items
         /// under `needs_you`, but belong to no task. One in a paused project is not among them.
         asks: Vec<Id>,
-        /// The same for plugins, which `GET /api/plugins` has with `holds_agent`.
-        plugins: i64,
+        /// How many runs wait until the owner looked for an agent that a plugin started.
+        /// `GET /api/left-runs` has them.
+        left_runs: i64,
         /// The kinds of artifacts whose files changed since the owner agreed, while something of them is
         /// linked. `GET /api/kinds` has them.
         kinds: Vec<Id>,
@@ -2271,8 +2257,7 @@ sent! {
         /// Amounts come later. The owner can only choose "not_set" or "no_limit" in the MVP.
         budget: Budget,
         /// "ask" means that only what the owner approved beforehand starts by itself on this account.
-        /// No Lead does. On an account of a plugin nothing does. The owner can change it only if
-        /// `by_use` is there.
+        /// No Lead does. The owner can change it only if `by_use` is there.
         starts: Starts,
         cannot: Cannot,
         ;
@@ -2288,24 +2273,16 @@ sent! {
         at_limit: LimitChoice,
         /// Absent as `at_limit` is.
         keeps: KeepsRest,
-        /// The plugin that starts its agents. `reach` is then to be read before each start, and not
-        /// as a small note. Only what the owner approved or answered starts by itself.
+        /// The plugin that started its agents. Nothing starts on it any more, and only earlier work names
+        /// it. `kind` is then that of the plan that paid, and not the tool that worked.
         plugin: Id,
-        /// Only on an account of a plugin: since when the owner lets Orchard use it. Absent after
-        /// they took that back, and then `why` says so. `TakeBackYes` sends it back.
-        confirmed_at: String,
-        /// Present if a run on it can end without a proof that all of it has ended.
-        risk: Risk,
-        /// The first run on it that waits until the owner looked for its agent.
-        lost: LostRun,
         /// True if asking the tool again cannot help before Orchard was started again. `why` says
         /// what to do.
         needs_restart: bool,
         /// Only on an account that is paid by use. `SetStarts` sends it back.
         by_use: PaidByUse,
-        /// A mark of who is signed in, if the tool says so. It is another one for another person. On an
-        /// account of a plugin it is a mark of what the owner confirmed. The page sends it back with
-        /// every tap that starts something, now or later. It never shows it.
+        /// A mark of who is signed in, if the tool says so. It is another one for another person. The page
+        /// sends it back with every tap that starts something, now or later. It never shows it.
         signed_in: String,
         /// Present if the tool does not say who is signed in. The owner has to read it before
         /// anything starts on it, by a tap or by itself.
@@ -2366,23 +2343,25 @@ sent! {
         interrupt: String,
     }
 
-    /// Without a yes to this, a run like that keeps its place and nothing else starts in its task.
-    struct Risk {
-        says: String,
-        /// Of the newest change, or 0. `AcceptRisk` sends it back.
-        number: i64,
-        ;
-        /// Since when the owner accepts it for this account. They can take it back.
-        accepted_at: String,
-    }
-
-    /// Its start broke off and nobody saw its agent at work, so nobody can confirm that this one has ended.
-    /// `Risk.accepted_at` never covers that. `AcceptLost` ends the wait of this one run.
-    struct LostRun {
+    /// A run whose agent a plugin started, before Orchard started agents only by itself. Nothing else starts
+    /// beside it until the owner looked for that agent. `Looked` says that they did.
+    struct LeftRun {
         phase_id: Id,
         generation: i64,
-        /// Also what to look at first.
+        /// What it was for, and where to look.
         says: String,
+        /// When its agent started.
+        since: String,
+        /// Where it works, if it still does. An absolute path.
+        folder: String,
+        /// The name of the account that it ran on.
+        account: String,
+        ;
+        /// The folder that the plugin was attached from. It can be gone.
+        plugin: String,
+        /// The folder with what the plugin wrote down about this run, if it is still there. It can name the
+        /// conversation. No Orchard deletes it before the project.
+        notes: String,
     }
 
     /// What came of asking a tool now.
@@ -2399,8 +2378,6 @@ sent! {
         models: Vec<OfferedModel>,
         ;
         why: String,
-        /// Who left some out, if that is not all there are. The owner can write another name.
-        cut_by: String,
     }
 
     struct OfferedModel {
@@ -2523,123 +2500,6 @@ sent! {
         name: String,
         version: String,
         description: String,
-    }
-
-    struct Plugins {
-        /// These come first, because something is to be done about them.
-        refused: Vec<Refused>,
-        /// The same for these. They are not attached, and an agent that only they can end may still
-        /// be working. Starting Orchard with `--runner` and the folder brings one back.
-        missing: Vec<MissingPlugin>,
-        attached: Vec<Plugin>,
-    }
-
-    /// A plugin that the owner attached before.
-    struct MissingPlugin {
-        id: Id,
-        name: String,
-        /// Where it was then.
-        folder: String,
-    }
-
-    /// A program that starts agents, which the owner attached when they started Orchard. It runs only
-    /// after the owner saw all of this and agreed. If its version, a file in its folder, the command
-    /// or the environment changes, it stops and they are asked again.
-    struct Plugin {
-        id: Id,
-        name: String,
-        version: String,
-        /// Its own words, like every `about` below.
-        description: String,
-        /// Show this before the owner agrees, and not as a small note.
-        reach: String,
-        /// Absolute real path.
-        folder: String,
-        /// Where it keeps its sign-in. An update leaves this alone.
-        data: String,
-        /// What Orchard runs for each call to it.
-        command: String,
-        /// The names of the owner's variables that it gets. It inherits nothing else.
-        environment: Vec<String>,
-        /// Stands for all of it. `AgreeToPlugin` sends it back.
-        needs: String,
-        /// What is different from what the owner agreed to before, one sentence each.
-        changed: Vec<String>,
-        /// Only it can end an agent that may still be working, and Orchard cannot start it. The
-        /// owner has to agree to it, or to do what `why` says. Show it under "Needs you".
-        holds_agent: bool,
-        accounts: Vec<PluginAccount>,
-        ;
-        /// When the owner agreed to it as it is now.
-        agreed_at: String,
-        /// When the owner agreed to it last, also if it has changed since and does not run. It would
-        /// run again as it was then. `TakeBackYes` sends this back.
-        yes_at: String,
-        /// The whole command that the owner runs in a terminal to sign it in.
-        sign_in: String,
-        /// Why nobody knows its accounts now.
-        why: String,
-        /// Why it cannot run now, also if the owner agrees to it. They have to repair that first.
-        blocked: String,
-    }
-
-    /// An account that a plugin offers now. Nothing uses it before the owner confirms it, and then
-    /// `GET /api/accounts` has it too. It never starts by itself.
-    struct PluginAccount {
-        /// The plugin's own ID. It stands for who is signed in, who pays and where data goes.
-        theirs: Id,
-        name: String,
-        /// What the plugin works through. The version of that is unknown, `Plugin` has its own.
-        product: String,
-        pays: String,
-        /// Show this where the owner confirms and again at the first start, and not as a small note.
-        reach: String,
-        about: String,
-        /// What else to know before confirming it, in Orchard's words.
-        notes: Vec<String>,
-        /// Stands for all of the above but the versions. `ConfirmAccount` sends it back.
-        shown: String,
-        ;
-        /// The version of the tool that is the agent.
-        tool: String,
-        /// Why it cannot be confirmed or used now.
-        why: String,
-        /// Set once it is confirmed: its ID among all accounts.
-        account: Id,
-        confirmed_at: String,
-        /// What is different from what the owner confirmed. They can confirm it again.
-        changed: String,
-        /// If its agent needs one and Orchard could look at it. The owner confirms all of it, and
-        /// `shown` stands for it too.
-        room: ClosedRoom,
-    }
-
-    /// What Orchard puts around an agent that works through a plugin, and all that is in there.
-    struct ClosedRoom {
-        /// What runs in it, with its arguments.
-        command: String,
-        /// What the agent can read beside that. It can change none of it.
-        readable: Vec<RoomPath>,
-        /// Nothing else can be reached but Orchard's tools.
-        servers: Vec<RoomServer>,
-        /// Show each before the owner confirms, and not as a small note.
-        warnings: Vec<String>,
-    }
-
-    /// Absolute and real.
-    struct RoomPath {
-        path: String,
-        ;
-        /// Which sign-in of the owner's is in there, and what that means. Show it beside the path.
-        sign_in: String,
-    }
-
-    struct RoomServer {
-        /// With its port.
-        name: String,
-        /// Whether it is on the internet, in the owner's network or on this computer. If that
-        /// changes, the owner is asked again.
-        place: String,
     }
 
     struct BundlePart { part: PartKind, name: String, description: String, }
@@ -4305,42 +4165,11 @@ received! {
 
     struct ThrowAwayDraft { request_id: RequestId, }
 
-    struct AgreeToPlugin {
+    /// The owner looked for the agent of this run, and it does not work any more.
+    struct Looked {
         request_id: RequestId,
-        /// From the plugin on screen, so it gets nothing that the owner did not see.
-        needs: String,
-    }
-
-    struct ConfirmAccount {
-        request_id: RequestId,
-        theirs: Id,
-        /// From the account on screen, so nothing else is confirmed.
-        shown: String,
-    }
-
-    /// The owner takes back their yes to a plugin with all of its accounts, or to one account. It is
-    /// as new then: they read and confirm everything again before anything starts there.
-    struct TakeBackYes {
-        request_id: RequestId,
-        /// `Plugin.yes_at` or `Account.confirmed_at` on screen, so an old page never ends a newer yes.
-        at: String,
-        /// The workers on screen. All of them end. If another one began since, the tap is outdated.
-        stops: Vec<SeenWorker>,
-    }
-
-    struct AcceptRisk {
-        request_id: RequestId,
-        /// False takes it back. It still counts for the runs that are there now.
-        accept: bool,
-        /// `Risk.number` on screen, so an old screen changes nothing.
-        number: i64,
-    }
-
-    /// The owner looked for the agent of this one run.
-    struct AcceptLost {
-        request_id: RequestId,
-        /// `Account.lost` on screen.
-        run: SeenWorker,
+        /// `LeftRun.generation` on screen.
+        generation: i64,
     }
 
     /// Whether an account that is paid by use may start by itself. A Lead also needs

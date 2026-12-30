@@ -797,7 +797,11 @@ async fn a_list_that_does_not_fit_is_no_proposal() -> Result<()> {
         wanted_by: None,
     };
     let foreign = done(store.create_initiative(tap(), &elsewhere, aim).await?);
-    store.know_plugin("home", "t3-code", "/a").await?;
+    sqlx::query(
+        "INSERT INTO plugins(space,id,folder,name) VALUES ('home','t3-code','/a','t3-code')",
+    )
+    .execute(&desk.raw)
+    .await?;
     (store.save_account("home", "plugged", "Plugged", AccountKind::Codex)).await?;
     sqlx::query(
         "INSERT INTO plugin_accounts(space,account,plugin,theirs,pays,reach,shown)
@@ -857,6 +861,8 @@ async fn a_list_that_does_not_fit_is_no_proposal() -> Result<()> {
             Unfit::DesignWaits(task(&there)),
         ),
         (starts("nobody", "Implement"), Unfit::NoSuchAccount),
+        // Nothing starts any more where a plugin started the agents.
+        (starts("plugged", "Implement"), Unfit::NoSuchAccount),
         (starts("codex", "Paint"), Unfit::NoSuchPhase("Paint".into())),
         (waits(new("format"), merged), Unfit::Wait(Refused::Itself)),
         (
@@ -895,12 +901,6 @@ async fn a_list_that_does_not_fit_is_no_proposal() -> Result<()> {
         Unfit::Wait(Refused::Circle(circle)) if circle.len() == 2
     ));
     assert!(store.open_proposals("home").await?.is_empty());
-
-    // Its agent may also run through a plugin. The owner's yes to the list counts there too.
-    let mut plugged = example();
-    starts("plugged", "Implement")(&mut plugged);
-    let through = (store.propose(&lead, "plugged", None, &plugged, &workflows())).await?;
-    assert!(matches!(through, Proposed::Open(_)));
 
     // A list of nothing does not take the place of a good one.
     let good = desk.sends(&lead, "good", &example()).await?;

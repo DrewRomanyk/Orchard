@@ -15,7 +15,8 @@ export const threads = "/api/threads";
 export const thread = (id: T.Id) => `${threads}/${segment(id)}`;
 export const initiative = (id: T.Id) => `/api/initiatives/${segment(id)}`;
 export const account = (id: T.Id) => `/api/accounts/${segment(id)}`;
-export const plugin = (id: T.Id) => `/api/plugins/${segment(id)}`;
+export const leftRuns = "/api/left-runs";
+export const leftRun = (phase: T.Id) => `${leftRuns}/${segment(phase)}`;
 
 export const clearStorage = "/api/storage/clear";
 
@@ -49,11 +50,9 @@ export const read = {
   /** What an account's tool offers. The Host may ask the tool for it, so read it only where it is shown. */
   models: (id: T.Id) => `${account(id)}/models` as Read<T.Models>,
   left: (id: T.Id) => `${account(id)}/left` as Read<T.WhatIsLeft>,
+  leftRuns: leftRuns as Read<T.LeftRun[]>,
   /** What allowing it without a limit would let start now. */
   allowing: (id: T.Id) => `${account(id)}/budget` as Read<T.Allowing>,
-  plugins: "/api/plugins" as Read<T.Plugins>,
-  /** Who works on an account of a plugin, or on any of its accounts. They end if the owner takes back their yes. */
-  atWork: (of: "plugin" | "account", id: T.Id) => `${of === "plugin" ? plugin(id) : account(id)}/at-work` as Read<T.RunsNow[]>,
   /** The connected tools, oldest first. */
   readers: readers as Read<T.Reader[]>,
   /** What they wrote down for the owner, oldest first. */

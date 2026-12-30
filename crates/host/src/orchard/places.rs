@@ -9,7 +9,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use orchard_runner::{Attempt, Name, contract::StartMark, halves};
+use orchard_runner::{Attempt, Name, halves};
 use orchard_store::Worker;
 
 use crate::{
@@ -36,8 +36,6 @@ impl Places {
     pub fn open(root: &Path) -> io::Result<Self> {
         let places = Self { root: root.into() };
         crate::data::private_folder(&places.private())?;
-        crate::data::private_folder(&places.plugin_notes())?;
-        crate::data::private_folder(&places.private().join("plugins"))?;
         crate::data::private_folder(&places.readers())?;
         crate::data::private_folder(&places.evidence())?;
         Ok(places)
@@ -91,20 +89,6 @@ impl Places {
         self.private().join("runs")
     }
 
-    /// There while an agent of this run can have got away from the call that started it, so that nobody
-    /// has a note about it.
-    pub fn start_mark(&self, worker: &Worker) -> PathBuf {
-        self.mark_of(run_name(worker).as_ref()).file
-    }
-
-    /// `run` is a [`run_name`].
-    pub fn mark_of(&self, run: &OsStr) -> StartMark {
-        StartMark {
-            file: self.runs().join(run).join("start"),
-            folder: self.root.join("work").join(run),
-        }
-    }
-
     /// What a tool keeps of the conversation that began with this run, unless it keeps that beside the
     /// owner's own.
     pub fn conversation(&self, began: &Worker) -> PathBuf {
@@ -116,9 +100,10 @@ impl Places {
         self.private().join("tool-logs")
     }
 
-    /// What a plugin writes down about its run. A plugin can take a missing folder as the sign to
-    /// remove what it made in its product, but only while the folder around it stays the same one.
-    /// So that one is for these notes alone, and is never removed.
+    /// What a plugin wrote down about its run, before Orchard started agents only by itself. An older Orchard
+    /// needs it after `orchard go-back`: a plugin can take a missing folder as the sign to remove what it
+    /// made in its product, but only while the folder around it stays the same one. And it can name the
+    /// agent that the owner has to look for. So none of it goes before its project is deleted.
     pub fn plugin_notes(&self) -> PathBuf {
         self.private().join("plugin-notes")
     }
@@ -131,11 +116,6 @@ impl Places {
     /// One file for each connected tool.
     pub fn readers(&self) -> PathBuf {
         self.private().join("readers")
-    }
-
-    /// The plugin's own folder for good, with its sign-in.
-    pub fn plugin(&self, id: &str) -> PathBuf {
-        self.private().join("plugins").join(id)
     }
 
     /// That this run waits for room on the disk, and nothing of it was made.
@@ -247,6 +227,8 @@ impl Places {
         for folder in self.of_runs() {
             take(folder, runs);
         }
+        // Finish a removal that was already under way, but leave the notes of every run for go-back.
+        take(self.plugin_notes(), runs);
         take(self.private().join("conversations"), runs);
         take(self.checks(), orchard_runner::is_a_try);
         take(self.root().join("prepared"), super::downloads::is_prepared);
@@ -268,11 +250,11 @@ impl Places {
         trials.chain(evidence).chain(halves).collect()
     }
 
-    /// The folders that hold one of each run.
-    fn of_runs(&self) -> [PathBuf; 5] {
+    /// The folders that hold one of each run, until that run is over.
+    fn of_runs(&self) -> [PathBuf; 4] {
         let [work, scratch, readable] =
             ["work", "scratch", "readable"].map(|name| self.root.join(name));
-        [work, scratch, readable, self.runs(), self.plugin_notes()]
+        [work, scratch, readable, self.runs()]
     }
 
     /// Every run that left a folder of any kind, by the name of that folder. Only the store knows
@@ -318,6 +300,7 @@ impl Places {
         let halves: Vec<_> = halves.map(|half| half.place).collect();
         let prepared = self.root.join("prepared");
         let others = [
+            self.plugin_notes(),
             self.private().join("folders"),
             self.private().join("conversations"),
             prepared.clone(),

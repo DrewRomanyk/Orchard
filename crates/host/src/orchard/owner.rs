@@ -451,8 +451,7 @@ impl Orchard {
             kept: self.kept_folders().await?,
             last_signs: self.live.last_signs(),
             hears: self.live.all_hear(),
-            products: self.products(),
-            unseen: self.live.out_of_sight(),
+            products: self.products.clone(),
             no_room: self.live.waiting(),
             checks_wait: project.and_then(|project| self.checks_wait(&project.id)),
             stuck,
@@ -480,40 +479,9 @@ impl Orchard {
     }
 
     fn summaries(&self, tasks: &[store::TaskLine]) -> Vec<TaskSummary> {
-        let (unseen, no_room) = (self.live.out_of_sight(), self.live.waiting());
+        let no_room = self.live.waiting();
         let tasks = tasks.iter().map(show::summary);
-        tasks
-            .map(|task| show::with_sight(task, &unseen, &no_room))
-            .collect()
-    }
-
-    async fn at_work_on(&self, yes: store::Yes<'_>) -> Reply<Vec<RunsNow>> {
-        let running = self.store.running_on(SPACE, yes).await?;
-        let tasks = self.store.task_lines(SPACE, None).await?;
-        let threads = self.store.threads(SPACE).await?;
-        Ok(show::at_work(running, &tasks, &threads))
-    }
-
-    /// No other tap and no start comes between, see `owner_turn`.
-    async fn end_yes(&self, owner: &str, yes: store::Yes<'_>, take: &TakeBackYes) -> Reply<()> {
-        let _turn = self.owner_turn.lock().await;
-        let tap = tap(owner, &take.request_id);
-        let mut now = None;
-        let done = self.take_back_yes(tap, yes, take).await?.map(|done| {
-            now = Some((done.plugin, done.accounts));
-            done.cut_off
-        });
-        // The agents end first, whatever comes of the rest.
-        self.end_cut_off(done, "yes taken back", Why::YesTakenBack)
-            .await?;
-        match now {
-            Some((plugin, accounts)) => self.forget_yes(plugin, accounts),
-            None => self.read_yes(yes).await?,
-        }
-        // A run that waits to be closed hears why its plugin does not run now.
-        self.plugins.look_again();
-        self.everything_changed();
-        Ok(())
+        tasks.map(|task| show::with_room(task, &no_room)).collect()
     }
 
     /// Ends the runs that the store has cut off, because the owner ended what they are for. The same
@@ -661,7 +629,7 @@ impl Orchard {
             None => self.store.decide(tap, decide).await?,
             Some(on) => {
                 if !self.store.was_made(tap).await? {
-                    self.same_person(&on.account_id, &on.signed_in)?;
+                    self.can_go_on(on).await?;
                 }
                 let asks = asks::asked(on.asks.as_ref());
                 (self.store)
@@ -678,6 +646,19 @@ impl Orchard {
         }
         self.changed();
         Ok(())
+    }
+
+    /// Whatever is only in the way for now lets the words wait. On an account of a plugin nothing starts ever
+    /// again, so there it would be for good.
+    async fn can_go_on(&self, on: &Continues) -> Reply<()> {
+        let all = self.store.accounts(SPACE).await?;
+        if all
+            .iter()
+            .any(|one| one.id == on.account_id && one.plugin.is_some())
+        {
+            self.usable(&on.account_id).await?;
+        }
+        self.same_person(&on.account_id, &on.signed_in)
     }
 
     async fn request_view(&self, request: &str) -> Reply<store::RequestView> {
@@ -727,7 +708,7 @@ impl Orchard {
     /// Why this account cannot start anything, before anything else is tried.
     pub(super) async fn usable(&self, account: &str) -> Reply<store::AccountView> {
         let view = self.account(account).await?;
-        match self.why_not_start(account) {
+        match self.tools.why_not_start(account) {
             Some(why) => Err(Refusal::new(Problem::Blocked, why)),
             None => Ok(view),
         }
@@ -736,7 +717,9 @@ impl Orchard {
     pub(super) async fn account_on_page(&self, id: &str) -> Reply<Account> {
         let all = self.store.accounts(SPACE).await?;
         let found = all.iter().find(|account| account.id == id);
-        Ok(self.show_account(found.ok_or_else(|| nothing_here("account"))?, &all))
+        Ok(self
+            .tools
+            .show(found.ok_or_else(|| nothing_here("account"))?, &all))
     }
 
     pub(super) fn order<'a>(
@@ -752,8 +735,8 @@ impl Orchard {
             plan,
             // Only a tap that starts something compares it.
             pause: PauseShown::default(),
-            policy: self.policy(account),
-            reach: self.reach(account),
+            policy: self.tools.policy(account),
+            reach: self.tools.reach(account),
             asks,
         }
     }
@@ -1318,7 +1301,7 @@ impl OwnerDesk for Orchard {
         // The answers of a moment ago will do. New ones reach the page as a change.
         self.ask_tools(Ask::Often);
         let accounts = self.store.accounts(SPACE).await?;
-        let shown = accounts.iter().map(|a| self.show_account(a, &accounts));
+        let shown = accounts.iter().map(|a| self.tools.show(a, &accounts));
         Ok(shown.collect())
     }
 
@@ -1333,9 +1316,6 @@ impl OwnerDesk for Orchard {
 
     async fn models(&self, account: &str) -> Reply<Models> {
         self.account(account).await?;
-        if let Some(known) = self.of_plugin(account) {
-            return self.models_of_plugin(&known).await;
-        }
         let (orchard, account) = (self.clone(), account.to_owned());
         blocking(move || orchard.tools.models(&account)).await
     }
@@ -1349,10 +1329,6 @@ impl OwnerDesk for Orchard {
             read_at: None,
             why: Some(why.into()),
         };
-        if self.of_plugin(account).is_some() {
-            let why = "Its plugin does not tell Orchard what is left.";
-            return Ok(unknown(why));
-        }
         let now = self.store.now().await?;
         let known = match self.tools.left(account, &now) {
             Ok(known) => known,
@@ -1438,6 +1414,10 @@ impl OwnerDesk for Orchard {
         Ok(bundles::shown(alone.refused, bundles))
     }
 
+    async fn left_runs(&self) -> Reply<Vec<LeftRun>> {
+        self.show_left_runs().await
+    }
+
     async fn workflow_uses(&self) -> Reply<Vec<WorkflowUse>> {
         let in_use = self.store.workflows_in_use(SPACE).await?;
         let (own, packs) = self.all_packs().await?;
@@ -1468,12 +1448,6 @@ impl OwnerDesk for Orchard {
             }
         }
         Ok(uses.into_values().map(|(used, _)| used).collect())
-    }
-
-    async fn plugins(&self) -> Reply<Plugins> {
-        // As with the accounts, new answers reach the page as a change.
-        self.spawn(|orchard| async move { orchard.ask_plugins().await });
-        Ok(self.show_plugins())
     }
 
     async fn repository(&self, folder: &str) -> Reply<Repository> {
@@ -2237,7 +2211,7 @@ impl OwnerDesk for Orchard {
                     return Err(Refusal::new(Problem::Blocked, why));
                 }
             }
-            let policy = self.policy(&account);
+            let policy = self.tools.policy(&account);
             chosen.push((one, policy));
         }
         let mut accounts = BTreeMap::new();
@@ -2555,7 +2529,6 @@ impl OwnerDesk for Orchard {
             None
         } else {
             let (view, position) = self.phase_in_task(phase).await?;
-            self.may_go_on(&view, &resume.account_id)?;
             let attempt = self.look_and_ask(&view, &resume.account_id).await?;
             let account = self.account(&resume.account_id).await?;
             self.can_ask(&account, &asks, For::Tap).await?;
@@ -2835,7 +2808,7 @@ impl OwnerDesk for Orchard {
             None => self.store.answer(tap, &choices, receiver).await?,
             Some(on) => {
                 if !self.store.was_made(tap).await? {
-                    self.same_person(&on.account_id, &on.signed_in)?;
+                    self.can_go_on(on).await?;
                 }
                 let asks = asks::asked(on.asks.as_ref());
                 (self.store)
@@ -2983,33 +2956,8 @@ impl OwnerDesk for Orchard {
         self.account_on_page(account).await
     }
 
-    async fn accept_risk(&self, owner: &str, account: &str, risk: AcceptRisk) -> Reply<Account> {
-        let _turn = self.owner_turn.lock().await;
-        let tap = tap(owner, &risk.request_id);
-        let done = (self.store).accept_risk(tap, account, risk.accept, risk.number);
-        did(done.await?)?;
-        self.read_confirmed().await?;
-        self.plugins.look_again();
-        self.everything_changed();
-        self.account_on_page(account).await
-    }
-
-    async fn accept_lost(&self, owner: &str, account: &str, accept: AcceptLost) -> Reply<Account> {
-        let _turn = self.owner_turn.lock().await;
-        let worker = store::Worker {
-            space: SPACE.into(),
-            phase: accept.run.phase_id,
-            generation: accept.run.generation,
-        };
-        let is_lost = self.plugins.is_lost(account, &worker);
-        let tap = tap(owner, &accept.request_id);
-        did(self
-            .store
-            .accept_lost(tap, account, &worker, is_lost)
-            .await?)?;
-        self.plugins.look_again();
-        self.everything_changed();
-        self.account_on_page(account).await
+    async fn looked(&self, owner: &str, phase: &str, looked: Looked) -> Reply<Vec<LeftRun>> {
+        self.looked_for(owner, phase, looked).await
     }
 
     async fn threads(&self) -> Reply<Vec<Thread>> {
@@ -3127,100 +3075,19 @@ impl OwnerDesk for Orchard {
         self.take_back(owner, reader, &take).await
     }
 
-    async fn agree_to_plugin(
-        &self,
-        owner: &str,
-        plugin: &str,
-        agree: AgreeToPlugin,
-    ) -> Reply<Plugin> {
-        let _turn = self.owner_turn.lock().await;
-        let tap = tap(owner, &agree.request_id);
-        self.agree(tap, plugin, &agree.needs).await?;
-        self.everything_changed();
-        // Whoever asks it now may have begun before the yes.
-        self.ask_plugin_again(plugin);
-        Ok(self.show_plugin(self.plugin_called(plugin)?))
-    }
-
-    async fn confirm_account(
-        &self,
-        owner: &str,
-        plugin: &str,
-        confirm: ConfirmAccount,
-    ) -> Reply<Plugin> {
-        let _turn = self.owner_turn.lock().await;
-        let one = self.plugin_called(plugin)?;
-        let tap = tap(owner, &confirm.request_id);
-        // It worked before, and only the answer was lost.
-        let (theirs, shown) = (&confirm.theirs, &confirm.shown);
-        let before = self.store.confirmed_before(tap, plugin, theirs, shown);
-        if let Some(before) = before.await? {
-            did(before)?;
-            self.read_confirmed().await?;
-            return Ok(self.show_plugin(one));
-        }
-        let offered = self.to_confirm(plugin, &confirm)?;
-        did(self.store.confirm_account(tap, offered.of(plugin)).await?)?;
-        self.read_confirmed().await?;
-        self.everything_changed();
-        Ok(self.show_plugin(one))
-    }
-
-    async fn at_work_on_account(&self, account: &str) -> Reply<Vec<RunsNow>> {
-        self.account(account).await?;
-        self.at_work_on(store::Yes::Account(account)).await
-    }
-
-    async fn at_work_on_plugin(&self, plugin: &str) -> Reply<Vec<RunsNow>> {
-        self.plugin_called(plugin)?;
-        self.at_work_on(store::Yes::Plugin(plugin)).await
-    }
-
-    async fn take_back_plugin(
-        &self,
-        owner: &str,
-        plugin: &str,
-        take: TakeBackYes,
-    ) -> Reply<Plugin> {
-        let one = self.plugin_called(plugin)?;
-        self.end_yes(owner, store::Yes::Plugin(plugin), &take)
-            .await?;
-        Ok(self.show_plugin(one))
-    }
-
-    async fn take_back_account(
-        &self,
-        owner: &str,
-        account: &str,
-        take: TakeBackYes,
-    ) -> Reply<Account> {
-        self.end_yes(owner, store::Yes::Account(account), &take)
-            .await?;
-        self.account_on_page(account).await
-    }
-
     async fn ask_tool(&self, _: &str, account: &str, _: AskTool) -> Reply<ToolAnswer> {
         let (view, at) = (self.account(account).await?, self.store.now().await?);
         let called = Instant::now();
-        let answered = match self.of_plugin(account) {
-            Some(known) => {
-                self.forget_models(&known.plugin);
-                self.ask_plugin_in_time(&known.plugin, called).await
-            }
-            None => {
-                self.ask_in_time(account).await;
-                let (orchard, id) = (self.clone(), account.to_owned());
-                blocking(move || orchard.tools.owner_asked(&id)).await?;
-                // What was left is not known any more, and the store cannot tell that.
-                self.everything_changed();
-                self.maybe_free.notify_one();
-                self.tools.answered_since(account, called)
-            }
-        };
+        self.ask_in_time(account).await;
+        let (orchard, id) = (self.clone(), account.to_owned());
+        blocking(move || orchard.tools.owner_asked(&id)).await?;
+        // What was left is not known any more, and the store cannot tell that.
+        self.everything_changed();
+        self.maybe_free.notify_one();
         Ok(ToolAnswer {
-            account: self.show_account(&view, &self.store.accounts(SPACE).await?),
+            account: self.tools.show(&view, &self.store.accounts(SPACE).await?),
             at,
-            answered,
+            answered: self.tools.answered_since(account, called),
         })
     }
 

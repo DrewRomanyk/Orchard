@@ -1,7 +1,7 @@
 // Guards tap, rights: Enter sends nothing until the owner could read who gets it
 import type { Page } from "@playwright/test";
 import type { Mock } from "../../mock/server.ts";
-import { addProject, expect, NOTHING_SENT, pickInitiative, picker, rested, SEND, sendAs, takeRow, takes, test, turning, usually } from "./orchard.ts";
+import { addProject, expect, holdRequest, NOTHING_SENT, pickInitiative, picker, rested, SEND, sendAs, takeRow, takes, test, turning, usually } from "./orchard.ts";
 
 // Enter sends like a tap: only what the owner can have read, and to whom they can have read. Where a finger types it begins a new line.
 test.beforeEach(() => test.skip(test.info().project.name === "phone", "A finger types a new line."));
@@ -521,6 +521,25 @@ test("Enter right after Back brought another project without a Lead sends nothin
   await sendAtOnce(page, "Orchard has no Lead yet");
   await page.evaluate(() => history.back());
   await heldBack(page, orchard.sent);
+});
+
+test("Change it after a lost first message opens the field with Send when Orchard comes back", async ({ page, orchard }) => {
+  withoutLead(orchard.mock);
+  await orchard.open("projects/prj-pack/new");
+  await wish(page).fill("Ring by day");
+  await takes(page, /^Codex/);
+  const reconnect = holdRequest(orchard.mock, "GET", "/api/session");
+  await page.route("**/api/beginnings", (route) => route.abort());
+  await send(page).click();
+  await reconnect.asked;
+  await page.getByRole("button", { name: "Change it" }).click();
+  await expect(wish(page)).toBeDisabled();
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
+  reconnect.release();
+  await expect(wish(page)).toBeFocused();
+  await expect(wish(page)).toHaveValue("Ring by day");
+  await expect(send(page)).toHaveAttribute("aria-disabled", "false");
+  expect(orchard.sent()).toEqual([]);
 });
 
 for (const [what, now] of [["words", "Ring\n\nby day"], ["words and the first Lead", "Ring\n\nby day"], ["another goal", "by day"]] as const) test(`Enter right after “Change it” brought ${what} of another window sends nothing, and typing makes nobody wait`, async ({ page, orchard }) => {

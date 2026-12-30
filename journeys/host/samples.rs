@@ -260,7 +260,7 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
             generation: 1,
         }),
         steered: match decision {
-            None => Some(SteeredWord::NotYet),
+            None => Some(SteeredWord::Unknown),
             Some(ResultVerdict::Accepted) => None,
             Some(ResultVerdict::SentBack) => Some(SteeredWord::Yes),
         }
@@ -475,10 +475,6 @@ pub fn summary() -> TaskSummary {
             id: s("p-1"),
             name: s("Build"),
             status,
-            unseen: (status == PhaseStatus::Working).then(|| Unseen {
-                since: s(AT),
-                why: s("The plugin t3-code cannot see this agent now."),
-            }),
             no_room: (status == PhaseStatus::Working).then(|| {
                 s("The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there \
                    is room.")
@@ -1358,7 +1354,7 @@ pub fn empty_inbox() -> Inbox {
         sorted: Sorted::Blocking,
         lines: vec![],
         asks: vec![],
-        plugins: 0,
+        left_runs: 0,
         kinds: vec![],
         leads: vec![],
         proposals: vec![],
@@ -1447,7 +1443,8 @@ pub fn limit_choice(step: Option<LimitStep>, holds: bool) -> LimitChoice {
 pub fn keeps_rest(can: bool) -> KeepsRest {
     KeepsRest {
         percent: can.then_some(20),
-        locked: (!can).then(|| s("Its plugin does not tell Orchard what is left.")),
+        locked: (!can).then(|| s("Its tool does not tell Orchard what is left. So what you approved beforehand starts \
+                 there however little that is.")),
     }
 }
 
@@ -1475,16 +1472,6 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
             guessed: false,
         }),
         plugin: available.then(|| s("t3-code")),
-        confirmed_at: available.then(|| s(AT)),
-        risk: available.then(|| Risk {
-            says: s(
-                "T3 Code closes the agent's thread, but can't prove that every program it \
-                     started has ended.",
-            ),
-            number: 3,
-            accepted_at: Some(s("2026-07-28T09:12:00Z")),
-        }),
-        lost: available.then(lost_run),
         kept: available.then(kept_answer),
         needs_restart: None,
         by_use: available.then(|| PaidByUse {
@@ -1496,11 +1483,16 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
     }
 }
 
-pub fn lost_run() -> LostRun {
-    LostRun {
+pub fn left_run() -> LeftRun {
+    LeftRun {
         phase_id: s("p1"),
         generation: 2,
-        says: s("Nobody can confirm whether that agent has ended."),
+        says: s("Orchard started the agent of Build of \"Quiet hours\" through T3 Code."),
+        since: s(AT),
+        folder: s("/Users/drew/.orchard/work/p1-2"),
+        account: s("Codex in T3 Code"),
+        plugin: Some(s("/Users/drew/orchard/runners/t3-code")),
+        notes: Some(s("/Users/drew/.orchard/private/plugin-notes/p1-2")),
     }
 }
 
@@ -1508,7 +1500,6 @@ pub fn models() -> Models {
     Models {
         models: vec![model(), only_a_name()],
         why: None,
-        cut_by: None,
     }
 }
 
@@ -1606,22 +1597,6 @@ pub fn bundles() -> Bundles {
     Bundles {
         refused: all(FolderKind::ALL, refused),
         attached: vec![bundle()],
-    }
-}
-
-pub fn plugins() -> Plugins {
-    Plugins {
-        refused: vec![refused(FolderKind::Runner)],
-        missing: vec![missing_plugin()],
-        attached: vec![plugin()],
-    }
-}
-
-pub fn missing_plugin() -> MissingPlugin {
-    MissingPlugin {
-        id: s("workshop"),
-        name: s("workshop"),
-        folder: s("/Users/drew/runners/workshop"),
     }
 }
 
@@ -1728,59 +1703,6 @@ pub fn draft() -> Draft {
             unclear: true,
         },
         design: Some(s("## Outcome\n\nNothing rings at night.")),
-    }
-}
-
-pub fn plugin() -> Plugin {
-    Plugin {
-        id: s("t3-code"),
-        name: s("t3-code"),
-        version: s("0.1.0"),
-        description: s("Starts agents in T3 Code"),
-        folder: s("/Users/drew/orchard/runners/t3-code"),
-        reach: s("This program runs as you."),
-        data: s("/Users/drew/.orchard/private/plugins/t3-code"),
-        command: s("/usr/bin/node /Users/drew/orchard/runners/t3-code/runner.mjs"),
-        environment: vec![s("HOME")],
-        needs: s("n1"),
-        changed: vec![s("Its files are others.")],
-        holds_agent: true,
-        accounts: vec![PluginAccount {
-            theirs: s("codex-abc"),
-            name: s("Codex through t3-code"),
-            product: s("T3 Code"),
-            pays: s("The plugin says: your ChatGPT plan"),
-            reach: s("Everything that you can"),
-            about: s("Data goes to OpenAI."),
-            notes: vec![s("It may go on by itself.")],
-            shown: s("f1"),
-            tool: Some(s("0.50.0")),
-            why: Some(s("T3 Code is signed out.")),
-            account: Some(s("plugin-t3-code")),
-            confirmed_at: Some(s("2026-12-23T09:30:00Z")),
-            changed: Some(s("Who pays has changed.")),
-            room: Some(closed_room()),
-        }],
-        agreed_at: Some(s("2026-12-23T09:00:00Z")),
-        yes_at: Some(s("2026-12-23T09:00:00Z")),
-        sign_in: Some(s("ORCHARD_PLUGIN_DATA=/private node sign-in.mjs")),
-        why: Some(s("It took too long.")),
-        blocked: Some(s("runner.json is missing.")),
-    }
-}
-
-pub fn closed_room() -> ClosedRoom {
-    ClosedRoom {
-        command: s("/opt/agent/host --in-a-room"),
-        readable: vec![RoomPath {
-            path: s("/home/drew/.codex/auth.json"),
-            sign_in: Some(s("Your sign-in to Codex is in here.")),
-        }],
-        servers: vec![RoomServer {
-            name: s("agents.example.com:443"),
-            place: s("This server is in your own network."),
-        }],
-        warnings: vec![s("Whoever runs this server can steer the program.")],
     }
 }
 
@@ -1920,11 +1842,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "HandleNews",
             json!({"requestId": "1", "news": [7], "send": true}),
         ),
-        ("AgreeToPlugin", json!({"requestId": "1", "needs": "n1"})),
-        (
-            "TakeBackYes",
-            json!({"requestId": "1", "at": AT, "stops": [{"phaseId": "p", "generation": 3}]}),
-        ),
+        ("Looked", json!({"requestId": "1", "generation": 2})),
         (
             "StartThread",
             json!({"requestId": "1", "text": "Why is the export slow?", "accountId": "codex", "signedIn": "m1", "asks": asks(),
@@ -1959,18 +1877,6 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         ("OpenedDraft", json!({"requestId": "1"})),
         ("ThrowAwayDraft", json!({"requestId": "1"})),
-        (
-            "ConfirmAccount",
-            json!({"requestId": "1", "theirs": "codex-abc", "shown": "f1"}),
-        ),
-        (
-            "AcceptLost",
-            json!({"requestId": "1", "run": {"phaseId": "p1", "generation": 2}}),
-        ),
-        (
-            "AcceptRisk",
-            json!({"requestId": "1", "accept": false, "number": 3}),
-        ),
         ("AskTool", json!({"requestId": "1"})),
         (
             "SetStarts",

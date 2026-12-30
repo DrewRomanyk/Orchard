@@ -19,10 +19,9 @@ import { count, list, short } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { NotListed, PaidBy } from "./AgentLine.tsx";
 import { type Choosing, sentAsks, type Takes, takesChanged, useChosen, useTakes } from "./Asks.tsx";
-import { accountsChanged, chosenAccount, notReady, pauseChanged, pauseFor, terms, tooOpen, type InThePause, type Terms } from "./facts.ts";
+import { accountsChanged, chosenAccount, notReady, pauseChanged, pauseFor, terms, type InThePause, type Terms } from "./facts.ts";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
-import { Through } from "./Plugins.tsx";
 import { projectPullLink, prState } from "./pullRequestView.ts";
 
 const FOUND = "found";
@@ -163,7 +162,7 @@ function Look({ project, link, looked: { value, refusal }, look, again }: { proj
   const accounts = useAccounts().value;
   const path = paths.project(project.id) + "/reviews";
   const at = reviewAt(path, link);
-  const eligible = value && accounts?.find((a) => tooOpen(a, value.whose) === undefined && notReady(a) === undefined && a.budget !== "spent");
+  const eligible = value && accounts?.find((a) => notReady(a) === undefined && a.budget !== "spent");
   // The first one that fits stands there. It never becomes another one by itself, because the button names it.
   const [first, setFirst] = useState<string>();
   if (first === undefined && eligible) setFirst(eligible.id);
@@ -248,7 +247,7 @@ function Found({ project, link, of, accounts, shown, choosing, skipChecks, askin
   const [without, setWithout] = skipChecks;
   const runs = of.checks.length > 0 && (others ? allowed : !without);
   const account = accounts?.find((a) => a.id === choosing.agent?.accountId);
-  const whyNot = (a: Account) => tooOpen(a, of.whose) ?? notReady(a);
+  const whyNot = notReady;
   const off =
     written && written !== link ? "Press Enter above to load the new link, or clear the field."
     : again ? "Waiting for GitHub…"
@@ -302,11 +301,10 @@ function Found({ project, link, of, accounts, shown, choosing, skipChecks, askin
             ...(of.keptOut.length > 0 ? [["Excluded checks", <><Inert text={list(of.keptOut)} /> (require network)</>] as [string, ReactNode]] : []),
             ...(account ? [
               ["Who pays", <Inert text={account.pays} />] as [string, ReactNode],
-              ...(account.plugin === undefined ? [["Can reach", <Inert text={account.reach} />] as [string, ReactNode]] : []),
+              ["Can reach", <Inert text={account.reach} />] as [string, ReactNode],
             ] : []),
           ]} />
           {account && <RunsAs account={account} />}
-          {account && <Through account={account} who="worker" />}
           <More title="Review brief">{() => <Doc text={of.design} top={4} />}</More>
         </div>
       )}</More>

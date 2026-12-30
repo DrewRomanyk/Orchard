@@ -1,7 +1,7 @@
 import * as paths from "../api/paths.ts";
 import type { Account, InboxItem, Phase, Run, Task } from "../api/types.ts";
 import { Sign } from "../frame/Glyph.tsx";
-import { inWords, isQuiet, statesOf, unseenIn, type State } from "../frame/state.ts";
+import { inWords, isQuiet, statesOf, type State } from "../frame/state.ts";
 import { Agent } from "../talk/Agent.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Title } from "../ui/parts.tsx";
@@ -12,7 +12,6 @@ import { type At, nextIn, wayOf } from "../ui/way.ts";
 import { goesOnWithOlder } from "./facts.ts";
 import { begins, nextOf } from "./Next.tsx";
 import { decides } from "./Question.tsx";
-import { CannotSee } from "./OutOfSight.tsx";
 import type { TaskView } from "./Task.tsx";
 import { useHeldBy } from "./Waits.tsx";
 
@@ -44,7 +43,6 @@ export function Head({ task, accounts, beside = false }: { task: Task; accounts:
   const held = useHeldBy(task);
   const by = namedOnTop(task);
   const account = accounts?.find(({ id }) => id === by?.accountId);
-  const unseen = now ? unseenIn(task, now.state, now.about).unseen.map((phase) => phase.unseen!.since).sort()[0] : undefined;
   return (
     <header className="grid grid-cols-[minmax(0,1fr)] justify-items-start text-base">
       {/* The line keeps its place while the inbox loads, so that nothing jumps. */}
@@ -52,7 +50,7 @@ export function Head({ task, accounts, beside = false }: { task: Task; accounts:
         <TaskName of={task} className="text-sm leading-5" />
         {" "}
         <span data-slot="standing" className="contents">
-          {now && <span className={now.state === "working" ? "text-working" : isQuiet(now.state) && now.state !== "waiting" && now.state !== "dropped" ? "text-done" : ""}><Sign state={now.state}><Inert text={wordOf(task, now.state, now.about)} />{unseen !== undefined && <CannotSee since={unseen} />}</Sign></span>}
+          {now && <span className={now.state === "working" ? "text-working" : isQuiet(now.state) && now.state !== "waiting" && now.state !== "dropped" ? "text-done" : ""}><Sign state={now.state}><Inert text={wordOf(task, now.state, now.about)} /></Sign></span>}
           {held > 0 && <span className="text-muted-foreground">Blocks {count(held, "task")}</span>}
           {/* On its own page the timeline says it. */}
           {beside && by && accounts && <span className="ml-auto text-muted-foreground">{account ? <Agent account={account} of={by} /> : <Inert text={by.accountId} />}</span>}

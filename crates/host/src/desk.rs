@@ -161,16 +161,11 @@ desk! {
         favorites() -> Vec<Favorite>;
         /// Asks its tool, at most once a minute. No request goes to a model.
         what_is_left(account: &str) -> WhatIsLeft;
-        /// Every worker on this account of a plugin, also one that Orchard still prepares. They end
-        /// if the owner takes back their yes.
-        at_work_on_account(account: &str) -> Vec<RunsNow>;
         packs() -> Vec<Pack>;
         skill_text(pack: &str, skill: &str) -> SkillText;
         bundles() -> Bundles;
-        /// Programs that start agents, with the accounts that they offer.
-        plugins() -> Plugins;
-        /// The same for all accounts of a plugin.
-        at_work_on_plugin(plugin: &str) -> Vec<RunsNow>;
+        /// Those whose agent a plugin started, and which wait until the owner looked for it.
+        left_runs() -> Vec<LeftRun>;
         /// The connected tools, which may read now, oldest first.
         readers() -> Vec<Reader>;
         /// Those that belong to no project. The one with the newest message comes first.
@@ -286,17 +281,9 @@ desk! {
         set_at_limit(owner: &str, account: &str, set: SetAtLimit) -> Account;
         /// How much of its limit the owner keeps, so that nothing new starts by itself below it.
         set_keeps(owner: &str, account: &str, set: SetKeeps) -> Account;
-        /// Whether a run on it may give its place away without a proof that all of it has ended.
-        accept_risk(owner: &str, account: &str, risk: AcceptRisk) -> Account;
-        /// The owner looked for the agent of one run, whose end nobody can confirm. The next one may start.
-        accept_lost(owner: &str, account: &str, accept: AcceptLost) -> Account;
-        /// From then on Orchard may run this plugin's program, with what was on screen.
-        agree_to_plugin(owner: &str, plugin: &str, agree: AgreeToPlugin) -> Plugin;
-        /// From then on Orchard can use this account of the plugin, on the owner's tap only.
-        confirm_account(owner: &str, plugin: &str, confirm: ConfirmAccount) -> Plugin;
-        /// From then on nothing starts there. What is at work ends, which can take a while.
-        take_back_plugin(owner: &str, plugin: &str, take: TakeBackYes) -> Plugin;
-        take_back_account(owner: &str, account: &str, take: TakeBackYes) -> Account;
+        /// The owner looked for the agent of one run that a plugin started, and it does not work any more.
+        /// The next one may start.
+        looked(owner: &str, phase: &str, looked: Looked) -> Vec<LeftRun>;
         /// Makes a credential that only reads until [`let_draft`](Self::let_draft), in a file that only the owner can open.
         allow_reader(owner: &str, allow: AllowReader) -> Vec<Reader>;
         take_back_reader(owner: &str, reader: &str, take: TakeBackReader) -> Vec<Reader>;

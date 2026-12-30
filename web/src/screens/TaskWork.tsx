@@ -27,7 +27,7 @@ import { reopenKey } from "./Reopen.tsx";
 import { asksKey, backKey } from "./Result.tsx";
 import { notesOf, notesTo, PhaseLog, ToMade } from "./Shown.tsx";
 import { hasArrived, noteKey, takesNotes, useNote } from "./Note.tsx";
-import { Unseen } from "./OutOfSight.tsx";
+import { NoRoom } from "./NoRoom.tsx";
 import type { TaskView } from "./Task.tsx";
 
 /** Who works on the task now, and what is odd about it. What it does stands in its conversation. */
@@ -39,12 +39,12 @@ export function AtWork({ phase, view: { task, accounts } }: { phase: Phase; view
     <section aria-labelledby={`work-${phase.id}`} className="grid grid-cols-[minmax(0,1fr)] gap-1">
       <div className="flex items-center justify-between gap-3">
         <h2 id={`work-${phase.id}`} tabIndex={-1} className="min-w-0 text-base font-normal">
-          <Inert text={account && !account.plugin ? toolWord[account.kind] : name} /> at work on <Inert text={phase.name} /> since <When at={run.startedAt} />
+          <Inert text={account ? toolWord[account.kind] : name} /> at work on <Inert text={phase.name} /> since <When at={run.startedAt} />
         </h2>
         {/* The conversation has it for every other worker. This page does not offer that of a reviewer. */}
         {isReviewer(task, phase) && <Stop phase={phase} task={task} word />}
       </div>
-      <Unseen phase={phase} task={task} />
+      <NoRoom phase={phase} task={task} />
       {run.lastSign && <Silence of={name} lastSign={run.lastSign} />}
     </section>
   );

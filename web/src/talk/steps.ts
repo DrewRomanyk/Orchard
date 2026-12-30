@@ -2,7 +2,7 @@ import { NOT_ANSWERED, NOT_READ } from "../api/generated.ts";
 import type { AgentEdit, AgentStep, LeadMark, LogLine, Ran, Run } from "../api/types.ts";
 
 // Turns the lines of a log and the messages of a talk into the rows of a conversation. It knows no tool: the Host's
-// runner did that. Only a plugin's lines have no step, so what they are is read from their kind here.
+// runner did that. Only lines that a plugin once wrote have no step, so what they are is read from their kind here.
 
 /** The part of a message that a row needs. */
 export interface Spoken { n: number; id?: string; from: string; by: string; at: string; text: string; state?: string; ran?: Ran }
@@ -27,7 +27,7 @@ export type Row<M extends Spoken> =
 
 const CALL = /^orchard (\w+)(?:: ([\s\S]*))?$/;
 
-/** What a line without a step says all the same. Older logs and plugins have only such lines. */
+/** What a line without a step says all the same. Older logs and those of plugins have only such lines. */
 function stepIn({ kind, text }: LogLine): Omit<AgentStep, "id"> | undefined {
   if (kind === "ran") return { does: "command", state: "done" };
   if (kind === "edited") return { does: "edit", state: "done", edits: text.split(", ").map((path): AgentEdit => ({ path })) };
