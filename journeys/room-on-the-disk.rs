@@ -1841,7 +1841,7 @@ fn cleanup_after_a_success_keeps_logs_of_no_run() {
 
 #[test]
 fn cleanup_after_a_success_checks_each_earlier_run_before_removing_its_logs() {
-    let world = World::new(PLENTY);
+    let mut world = World::new(PLENTY);
     let host = world.host();
     world.place.script("implement", "crash 3\n");
     let task = host.add_task(&world.project(), "Quiet hours");
@@ -1852,6 +1852,15 @@ fn cleanup_after_a_success_checks_each_earlier_run_before_removing_its_logs() {
     host.resume(&task, BUILD);
     host.until_status(&task, BUILD, "stopped");
     until("the second run is cleaned up", || world.made().is_empty());
+    world.place.script("implement", FINISH);
+    host.resume(&task, BUILD);
+    let done = host.until_status(&task, BUILD, "result");
+    assert_eq!(phase(&done, BUILD)["run"]["generation"], 3);
+    until("the third run is cleaned up", || world.made().is_empty());
+    world.stop();
+    // A restart with scratch still there finishes cleanup for this successful run.
+    let scratch = world.data("scratch").join(format!("{id}-3"));
+    fs::create_dir_all(&scratch).unwrap();
     let folder = world.data("private/tool-logs");
     fs::create_dir_all(&folder).unwrap();
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
@@ -1860,22 +1869,11 @@ fn cleanup_after_a_success_checks_each_earlier_run_before_removing_its_logs() {
     for log in logs(1).into_iter().chain(logs(2)) {
         fs::write(log, "Original").unwrap();
     }
-    world
-        .place
-        .script("implement", &format!("{}{FINISH}", world.until_go()));
-    host.resume(&task, BUILD);
     world.place.sql(&format!(
         "UPDATE runs SET asked_effort=CAST(x'ff' AS TEXT) WHERE phase='{id}' AND generation=1"
     ));
-    world.go();
-    // The task page also needs the damaged row.
-    until("the successful run is cleaned up", || {
-        world
-            .place
-            .number("SELECT count(*) FROM results WHERE generation=3")
-            == Some(1)
-            && world.made().is_empty()
-    });
+    let says = world.says_while_it_starts(&[]);
+    assert!(!scratch.exists(), "{says}");
     assert!(logs(2).iter().all(|log| !log.exists()));
     assert_eq!(
         logs(1).map(|log| fs::read_to_string(log).ok()),
