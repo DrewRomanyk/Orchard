@@ -20,9 +20,9 @@ use std::{
 use common::{own_program::own, written_program::write_program};
 use model::in_place_of_a_model;
 use orchard_runner::{
-    Adapter, Assignment, Became, ByUse, Claude, Conversation, Ended, Ending, Event, Exit, Failure,
-    GuardCommand, Launch, LogLine, McpCommand, Name, OwnerWords, Reader, Run, RunFolder, Steered,
-    Stream, Talks, TokenCommand, Toolbox, Waiting, remove_short_way,
+    Adapter, Answered, Assignment, Became, ByUse, Claude, Conversation, Ended, Ending, Event, Exit,
+    Failure, GuardCommand, Launch, LogLine, McpCommand, Name, OwnerWords, Reader, Run, RunFolder,
+    Steered, Stream, Talks, TokenCommand, Toolbox, Waiting, remove_short_way,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -115,6 +115,22 @@ impl Reader for WritesDown {
 
     fn missed(&mut self) {
         self.0.missed();
+    }
+
+    fn answered(&mut self) -> Option<Answered> {
+        self.0.answered()
+    }
+
+    fn asks_for(&mut self) -> Option<String> {
+        self.0.asks_for()
+    }
+
+    fn shortened(&mut self) -> bool {
+        self.0.shortened()
+    }
+
+    fn limit(&self) -> Option<Ending> {
+        self.0.limit()
     }
 
     fn steer(&mut self, words: OwnerWords) {
