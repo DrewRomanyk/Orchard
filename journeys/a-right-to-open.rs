@@ -985,6 +985,27 @@ async fn nobody_asks_again_for_what_another_reason_holds_back() -> Result<()> {
     Ok(())
 }
 
+/// The worker asked while the rules rested and stopped before it handed anything in. No other run hands in for it, so the
+/// page promises no tap for what the Lead asks for.
+#[tokio::test]
+async fn a_run_that_ended_without_a_result_leaves_nothing() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let desk = &office.desk;
+    let task = desk.ready("A").await?;
+    desk.accept(&task, 0).await?;
+    desk.drop(&task).await?;
+    desk.take_up(&task).await?;
+    let worker = done(desk.start(&task, 1).await?).worker;
+    office.asks(&worker, &task, "The team reads it.").await?;
+    desk.lets_rules_act(&task).await?;
+    let wish = office.asks(&office.lead, &task, "It is done.").await?;
+    assert!(wish.is_left, "it is still at work");
+    desk.asks(&worker).await?;
+    let wish = office.wish(&task).await?.expect("the same");
+    assert_eq!((wish.state, wish.is_left), (WishState::Waits, false));
+    Ok(())
+}
+
 /// They said no to it, and then that their right counts again for what comes. So what the worker hands in is opened.
 #[tokio::test]
 async fn a_no_that_is_taken_back_leaves_no_question() -> Result<()> {

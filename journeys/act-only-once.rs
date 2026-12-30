@@ -1511,10 +1511,10 @@ async fn the_tap_is_only_for_what_the_list_named() -> Result<()> {
     Ok(())
 }
 
-/// The rules act again, and only one artifact still asks. An agent asks for a pull request then, and that goes by the right:
-/// to answer the question at the artifact does not say that the agent asked while the rules rested.
+/// The rules act again, and only one artifact still asks. An agent asks for a pull request then and proposes something at
+/// another artifact, and both go by the rules: to answer that question does not say that the agent asked while they rested.
 #[tokio::test]
-async fn a_later_tap_for_one_artifact_holds_no_newer_wish() -> Result<()> {
+async fn a_later_tap_for_one_artifact_holds_nothing_newer() -> Result<()> {
     let mut post = Post::open().await?;
     let task = post.task.clone();
     let other = link(&post.desk.store, "home", outside::letter("two", &task)).await?;
@@ -1534,12 +1534,22 @@ async fn a_later_tap_for_one_artifact_holds_no_newer_wish() -> Result<()> {
         how: "gh",
     };
     post.desk.store.wish_to_create(&worker, new, 3).await?;
+    let third = link(&post.desk.store, "home", outside::letter("three", &task)).await?;
+    see(&post.desk.store, "home", &third.artifact, 1, &signed(1)).await?;
+    let here = (RulePlace::Artifact(&third.artifact), 0);
+    let worker_may = if_signed(Who::Worker);
+    post.set_rule_at(here, Some(&worker_may), "The agent may")
+        .await?;
+    post.ids.artifact = third.artifact.clone();
+    let draft = post.wants(&worker).await?;
     post.ids.artifact = other.artifact;
     assert_eq!(post.by_rule(None, 4).await?, rests, "nobody saw this one");
     post.desk.lets_rules_act_as_listed(&task).await?;
     began(post.by_rule(None, 5).await?);
     let wish = post.desk.store.wish("home", &task).await?.expect("asked");
     assert!(!wish.is_left, "{wish:?}");
+    post.ids.artifact = third.artifact;
+    began(post.by_rule(Some(of(&draft, &worker)), 6).await?);
     Ok(())
 }
 

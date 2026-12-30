@@ -312,8 +312,8 @@ async fn left(
     Ok(None)
 }
 
-/// Whether something [`LEFT`] waits for the owner once the task is accepted, as far as anybody knows now: a run that did
-/// not hand in yet can hand in what its agent asked for.
+/// Whether something [`LEFT`] waits for the owner once the task is accepted, as far as anybody knows now: a run that is
+/// still at work can hand in what its agent asked for.
 async fn will_be_left(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<bool> {
     let last = last_work(tx, space, task).await?;
     let (phase, generation) = last.unzip();
@@ -321,6 +321,8 @@ async fn will_be_left(tx: &mut SqliteConnection, space: &str, task: &str) -> Res
         "SELECT w.phase, w.generation FROM create_wishes w
         LEFT JOIN results o ON o.space=w.space AND o.phase=w.phase AND o.generation=w.generation
         WHERE w.space=?1 AND w.task=?2 AND w.problem=?3 AND w.state IN ('open','replaced') AND (o.id IS NULL
+                AND EXISTS (SELECT 1 FROM workers k WHERE k.space=w.space AND k.phase=w.phase
+                    AND k.generation=w.generation AND k.state='active')
             OR o.files=(SELECT files FROM results WHERE space=?1 AND phase=?4 AND generation=?5))",
     )
     .bind(space)
@@ -748,7 +750,8 @@ pub(crate) async fn asks_for_rest(
 const LEFT: &str = "An agent asked for this while your rules rested, so it waits for you.";
 
 /// The owner decided on this wish, so nothing about the same work is [`LEFT`] with them any more: of the same run, or for the
-/// same files. What somebody asked for after it has no answer yet. While their rules rest, what it replaced goes with it, or the next [`rests_no_more`] would find it again.
+/// same files. What somebody asked for after it has no answer yet. While their rules rest, what it replaced goes with it, or
+/// the next [`rests_no_more`] would find it again.
 async fn answered(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<()> {
     sqlx::query(
         "UPDATE create_wishes AS x SET problem=iif(problem=?3,'',problem), state=iif(state='replaced'
@@ -776,9 +779,9 @@ pub(crate) async fn rests_no_more(
     (task, since): (&str, Option<i64>),
 ) -> Result<()> {
     let sentences = json(&CameBack::ALL.map(CameBack::says));
-    // If all of them rested, also while the work is open again, or was never accepted so far, so that nobody asked about it yet. The triggers in
-    // `schema.sql` do the same for what was asked. And if something else took its place meanwhile, which says nothing about
-    // it, see [`kept_for_owner`].
+    // If all of them rested, also while the work is open again, or was never accepted so far, so that nobody asked about it
+    // yet. The triggers in `schema.sql` do the same for what was asked. And if something else took its place meanwhile,
+    // which says nothing about it, see [`kept_for_owner`].
     sqlx::query(
         "UPDATE create_wishes AS w SET problem=? WHERE space=? AND task=? AND by<>'rule'
             AND (problem='' AND ? OR problem IN (SELECT value FROM json_each(?)))
