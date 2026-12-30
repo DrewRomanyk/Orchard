@@ -2058,3 +2058,33 @@ fn new_readers_or_another_account_on_the_held_token_stop_the_push() {
         orchard.stop();
     }
 }
+
+#[test]
+fn only_accept_leaves_publication_to_the_owner() {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, "create chosen");
+    agree(&orchard);
+    let project = project(&orchard, &desk, PASSES);
+    allow(&orchard, &project, ("by_itself", true, false));
+    let (task, path, mut tap) = last_of(&orchard, &project);
+    // “Only accept” omits the proposal that was on screen.
+    assert!(tap.as_object_mut().unwrap().remove("sends").is_some());
+    hold.on();
+    orchard.tap(&path, &tap);
+    drop(orchard);
+    nothing_left(&desk);
+
+    let orchard = Orchard::start(&desk.place);
+    let other = orchard.add_task(&project, "Later");
+    accept_all(&orchard, &other);
+    until("the rule has run", || {
+        [&task, &other]
+            .iter()
+            .any(|id| orchard.task(id)["pullRequest"]["state"] == "opened")
+    });
+    assert_eq!(orchard.task(&task)["pullRequest"], Value::Null);
+    desk.is_there_once(&orchard, &other);
+    orchard.stop();
+}
