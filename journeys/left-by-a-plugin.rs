@@ -12,7 +12,8 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::PathBuf,
     process::Command,
-    thread::sleep,
+    sync::mpsc::{RecvTimeoutError, channel},
+    thread::{sleep, spawn},
     time::{Duration, Instant},
 };
 
@@ -208,9 +209,19 @@ fn a_run_that_a_plugin_left_is_over_before_anything_else_can_fail() {
     orchard.signal("-KILL");
     orchard.died();
     give_to_a_plugin(&place);
-    fs::write(place.path("fail"), "").unwrap();
-    let (orchard, fails) = Orchard::start_and_fail_at(&place, "end recorded");
-    soon("failed", || (!fails.exists()).then_some(()));
+    // Orchard tries it again right after its start, so each try has to fail.
+    let (fails, mut failed) = (place.path("fail"), 0);
+    let (over, is_over) = channel::<()>();
+    let keeps_failing = spawn(move || {
+        while is_over.recv_timeout(Duration::from_millis(1)) == Err(RecvTimeoutError::Timeout) {
+            if !fails.exists() {
+                fs::write(&fails, "").unwrap();
+                failed += 1;
+            }
+        }
+        failed
+    });
+    let (orchard, _) = Orchard::start_and_fail_at(&place, "end recorded");
     let run = the_left_run(&orchard);
     assert_eq!(run["phaseId"], json!(id));
 
@@ -225,6 +236,9 @@ fn a_run_that_a_plugin_left_is_over_before_anything_else_can_fail() {
     let why = call(&place, &theirs, "save_progress", &note).unwrap_err();
     assert!(why.contains("This run has ended"), "{why}");
     orchard.stop();
+    drop(over);
+    // The first one only lets the first try fail.
+    assert!(keeps_failing.join().unwrap() > 1, "nothing failed");
 }
 
 /// A plugin can have any name, and the owner can have confirmed its account again, with another product, while
