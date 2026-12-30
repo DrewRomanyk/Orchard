@@ -293,7 +293,9 @@ pub(super) struct TalkReader {
     is_over: bool,
     /// They came before the turn began.
     early: Vec<OwnerWords>,
-    /// The requests that are not answered yet, except those with words.
+    /// The requests in `says`, except those with words. An answer cannot come before they went out.
+    asks: Vec<i64>,
+    /// Those that went out and are not answered yet.
     waits: Vec<i64>,
     /// The ID of a message for each request with words that is not answered yet.
     asked: HashMap<i64, String>,
@@ -318,6 +320,7 @@ impl TalkReader {
             turn: None,
             is_over: false,
             early: Vec::new(),
+            asks: Vec::new(),
             waits: Vec::new(),
             asked: HashMap::new(),
             next: FIRST_WORDS,
@@ -336,12 +339,13 @@ impl TalkReader {
     }
 
     fn ask(&mut self, id: i64, method: &str, params: &Value) {
-        self.waits.push(id);
+        self.asks.push(id);
         self.say(&json!({ "id": id, "method": method, "params": params }));
     }
 
-    /// Nothing more is said to it, so it ends by itself.
+    /// Nothing more is said to it, so it ends by itself. That also holds for what stands ready, such as the task.
     fn fails(&mut self, ending: Ending) {
+        self.says.clear();
         self.reader.ending.get_or_insert(ending);
         self.ends();
     }
@@ -464,8 +468,17 @@ impl TalkReader {
     }
 
     fn changed(&mut self) {
-        let why = "The settings of Codex changed while it started, so no agent began. Try again";
-        self.fails(Ending::unsure(Failure::Changed, why));
+        let (failure, why) = match self.reader.may_have_asked {
+            false => (
+                Failure::Changed,
+                "The settings of Codex changed while it started, so no agent began. Try again",
+            ),
+            true => (
+                Failure::Unknown,
+                "Codex started a tool server that is not Orchard's, so Orchard ended the run",
+            ),
+        };
+        self.fails(Ending::unsure(failure, why));
     }
 
     fn begin_turn(&mut self) {
@@ -515,6 +528,8 @@ impl TalkReader {
                 self.turn_began(at(params, "/turn/id"));
                 return self.pass(&json!({ "type": "turn.started" }));
             }
+            // A run that Orchard gave up stays that, however the turn ended.
+            "turn/completed" if self.is_over => return Vec::new(),
             "turn/completed" => {
                 let lines = self.turn_over(&params["turn"]);
                 self.ends();
@@ -691,6 +706,11 @@ impl Reader for TalkReader {
                 self.say(&json!({ "id": said["id"], "error": no }));
                 Vec::new()
             }
+            // It could not even read what was asked, and says nothing more to that.
+            (_, false) if !said["error"].is_null() => {
+                self.answered(0, &said);
+                Vec::new()
+            }
             _ => self.told(&said),
         }
     }
@@ -726,6 +746,7 @@ impl Reader for TalkReader {
     }
 
     fn says(&mut self) -> Vec<u8> {
+        self.waits.append(&mut self.asks);
         mem::take(&mut self.says)
     }
 
@@ -1014,6 +1035,51 @@ mod tests {
         assert_eq!(reader.end(exit), Ending::Finished);
     }
 
+    #[test]
+    fn what_stands_ready_does_not_go_out_after_the_end() {
+        let other = json!({ "method": "mcpServer/startupStatus/updated",
+            "params": { "threadId": THREAD_ID, "name": "mine", "status": "starting" } });
+        for last in [json!({ "id": 77, "result": {} }), other] {
+            let mut reader = reader();
+            with_a_thread(&mut reader, "thread/start");
+            are(&mut reader, SETTINGS_AGAIN, &json!({}));
+            hears(&mut reader, &last);
+            assert_eq!(requests(&mut reader), [] as [Value; 0], "{last}");
+            assert!(reader.has_said_all());
+        }
+    }
+
+    #[test]
+    fn an_answer_before_the_question_went_out_is_none() {
+        let mut reader = reader();
+        with_a_thread_until(&mut reader, "thread/start");
+        are(&mut reader, SETTINGS_AGAIN, &json!({}));
+        assert_eq!(requests(&mut reader), [] as [Value; 0]);
+        assert!(reader.has_said_all());
+    }
+
+    #[test]
+    fn a_question_that_codex_could_not_read_ends_the_run() {
+        let mut reader = reader();
+        let error = json!({ "code": -32700, "message": "Parse error" });
+        hears(&mut reader, &json!({ "id": null, "error": error }));
+        assert!(reader.has_said_all());
+    }
+
+    #[test]
+    fn a_run_that_orchard_gave_up_does_not_become_a_good_one() {
+        let mut reader = at_work();
+        begins(&mut reader);
+        hears(&mut reader, &json!({ "id": 77, "result": {} }));
+        over(&mut reader);
+        let exit = Exit {
+            code: Some(0),
+            signal: None,
+        };
+        let ending = reader.end(exit);
+        assert!(matches!(ending, Ending::Failed { .. }), "{ending:?}");
+    }
+
     /// Else another agent could begin with the same yes of the owner.
     #[test]
     fn a_model_can_have_been_asked_as_soon_as_the_turn_was() {
@@ -1184,6 +1250,23 @@ mod tests {
             assert_eq!(reader.has_said_all(), ends, "{name}");
             assert_eq!(reader.did_nothing(), ends, "{name}");
         }
+    }
+
+    #[test]
+    fn nobody_reads_that_no_agent_began_once_one_did() {
+        let mut reader = at_work();
+        begins(&mut reader);
+        let params = json!({ "threadId": THREAD_ID, "name": "mine", "status": "starting" });
+        let other = json!({ "method": "mcpServer/startupStatus/updated", "params": params });
+        hears(&mut reader, &other);
+        assert!(reader.has_said_all());
+        let ending = reader.end(Exit {
+            code: Some(0),
+            signal: None,
+        });
+        let is_said = matches!(&ending, Ending::Failed { failure: Failure::Unknown, detail, .. }
+            if detail.contains("Orchard ended the run"));
+        assert!(is_said, "{ending:?}");
     }
 
     #[test]
