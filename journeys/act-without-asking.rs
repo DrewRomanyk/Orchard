@@ -833,129 +833,37 @@ fn to_let_rules_act_counts_only_for_what_they_would_do_now() {
     desk.host.stop();
 }
 
-/// A switch that nobody can read now can be passed already. The rule would act there as soon as it can be read, so the
-/// list names it beside what is sure. Without it the tap would do more than the page said.
+/// Nobody can read one of them when the owner lets their rules act. It can be passed already, and no list can say that. So it
+/// asks for itself once it can be read.
 #[test]
-fn what_nobody_can_read_now_is_on_the_list_of_what_rules_do() {
+fn what_nobody_could_read_at_the_tap_asks_for_itself() {
     let outside = Outside::new();
     outside.switch("old-menu", 10, "running");
-    outside.switch("my-menu", 10, "running");
     let desk = Desk::open(outside, Orchard::start);
     let host = &desk.host;
     let artifact = link(host, &desk.outside, "new-menu", &desk.task);
     let older = link(host, &desk.outside, "old-menu", &desk.task);
-    let mine = link(host, &desk.outside, "my-menu", &desk.task);
     desk.let_act("by_itself", if_passed(50));
-    desk.let_act("owner", json!({"artifactId": mine["id"]}));
     desk.comes_back(&desk.task);
-    std::fs::write(desk.outside.file("my-menu"), "{").unwrap();
-    assert!(look(host, &mine)["why"].is_string());
     let mut switch = desk.outside.says("old-menu");
     switch["test"] = json!({"about": look(host, &older)["version"], "says": "passed"});
     let file = desk.outside.file("old-menu");
-    std::fs::write(&file, "{").unwrap();
+    fs::write(&file, "{").unwrap();
     assert!(look(host, &older)["why"].is_string());
-    assert_eq!(
-        host.task(&desk.task).get("rulesRest"),
-        None,
-        "nothing is sure"
-    );
-
     desk.passes(&artifact);
-    let rests = until("asked", || host.task(&desk.task).get("rulesRest").cloned());
-    let both = ["new-menu", "old-menu"];
-    assert_eq!(named(&rests), both, "at the third one only the owner acts");
-    let asked = desk.outside.file("new-menu");
-    let there = std::fs::read(&asked).unwrap();
-    std::fs::write(&asked, "{").unwrap();
-    assert!(look(host, &artifact)["why"].is_string());
-    let names = host.task(&desk.task)["rulesRest"].clone();
-    let mut names = named(&names);
-    names.sort_unstable();
-    let twice = ["new-menu", "new-menu", "old-menu"];
-    assert_eq!(names, twice, "its question is about what was read last");
-    std::fs::write(&asked, there).unwrap();
-    look(host, &artifact);
-    let says = text(&rests["then"][1]["changes"]);
-    assert!(says.contains("does not know how it is now"), "{rests}");
+    let first = desk.would(&Value::Null);
+    assert_eq!(named(&first), ["new-menu"]);
     let path = format!("/api/tasks/{}/let-rules-act", desk.task);
-    let mut only_one = lets(&rests);
-    only_one["tasks"][0]["then"].as_array_mut().unwrap().pop();
-    assert_eq!(host.refused(&path, &only_one).0, 409);
-    assert_eq!(desk.acts(), 0, "nobody tapped");
-    host.tap(&path, &lets(&rests));
-    until("acted", || {
-        (desk.outside.says("new-menu")["percent"] == 50).then_some(())
-    });
-    std::fs::write(&file, switch.to_string()).unwrap();
+    host.tap(&path, &lets(&first));
+    until("acted", || (desk.percents()[0] == 50).then_some(()));
+
+    fs::write(&file, switch.to_string()).unwrap();
     look(host, &older);
+    let second = desk.would(&Value::Null);
+    assert_eq!(named(&second), ["old-menu"]);
+    assert_eq!(desk.percents()[1], 10, "nobody tapped for this one");
+    host.tap(&path, &lets(&second));
     until("acted there", || (desk.percents()[1] == 50).then_some(()));
-    desk.host.stop();
-}
-
-/// The owner said no to what a rule would do there, and that was about the version of then. Now nobody can read it, and it
-/// can be another one.
-#[test]
-fn a_no_does_not_hide_what_nobody_can_read_now() {
-    let outside = Outside::new();
-    outside.switch("old-menu", 10, "running");
-    let desk = Desk::open(outside, Orchard::start);
-    let host = &desk.host;
-    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
-    let older = link(host, &desk.outside, "old-menu", &desk.task);
-    desk.let_act("by_itself", if_passed(50));
-    desk.comes_back(&desk.task);
-    desk.older_passes(&older);
-    let asked = desk.would(&Value::Null);
-    let id = text(&asked["then"][0]["id"]);
-    host.tap(&format!("/api/actions/{id}/decline"), &json!({}));
-    desk.passes(&artifact);
-    let one = desk.would(&Value::Null);
-    assert_eq!(
-        named(&one),
-        ["new-menu"],
-        "the owner answered the other one"
-    );
-    fs::write(desk.outside.file("old-menu"), "{").unwrap();
-    assert!(look(host, &older)["why"].is_string());
-    let path = format!("/api/tasks/{}/let-rules-act", desk.task);
-    assert_eq!(host.refused(&path, &lets(&one)).0, 409);
-    let both = desk.would(&one);
-    assert_eq!(named(&both), ["new-menu", "old-menu"]);
-    assert_eq!(desk.acts(), 0, "nobody tapped");
-    desk.host.stop();
-}
-
-/// The owner decides something in another window while Orchard asks every rule for this tap. What was asked before that is
-/// no answer any more.
-#[test]
-fn to_let_rules_act_is_late_if_the_owner_decided_something_meanwhile() {
-    let mut hold = None;
-    let desk = Desk::open(Outside::new(), |place| {
-        let (host, held) = Orchard::start_and_hold_at(place, "rules asked before the tap");
-        hold = Some(held);
-        host
-    });
-    let (hold, host) = (hold.unwrap(), &desk.host);
-    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
-    desk.let_act("by_itself", if_passed(50));
-    desk.comes_back(&desk.task);
-    desk.passes(&artifact);
-    let rests = desk.would(&Value::Null);
-    let path = format!("/api/tasks/{}/let-rules-act", desk.task);
-    hold.on();
-    std::thread::scope(|scope| {
-        let tap = scope.spawn(|| host.refused(&path, &lets(&rests)).0);
-        hold.until_there();
-        desk.pauses();
-        desk.goes_on();
-        hold.go_on();
-        assert_eq!(tap.join().unwrap(), 409);
-    });
-    assert_eq!(desk.acts(), 0, "nobody tapped");
-    assert_eq!(desk.would(&Value::Null), rests, "it is the same list");
-    host.tap(&path, &lets(&rests));
-    until("acted", || (desk.acts() == 1).then_some(()));
     desk.host.stop();
 }
 

@@ -1,6 +1,8 @@
 //! What the owner's rules let happen outside rests for a task that came back: they took it up again, or opened its
 //! complete initiative again. So nothing leaves in the moment after that tap. A rule that would act asks the owner
-//! instead, and one more tap lets the rules act for the task again. See decision 003.
+//! instead, and one more tap lets the rules act for the task again. That tap is for what its list named. What a rule could
+//! have done in that moment and the list did not name still asks, see [`still_asks`], so nobody has to find out why the
+//! list was not complete. See decision 003.
 
 use std::collections::BTreeSet;
 
@@ -13,7 +15,7 @@ use crate::{
     sendings,
     tasks::project_of,
     values::{from_json, json},
-    wishes::{self, ToCreate},
+    wishes,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,12 +89,6 @@ pub struct LetAct {
     pub task: String,
     pub since: i64,
     pub then: BTreeSet<String>,
-    /// Not from the screen: what the Host just looked at, so if it is still due, it opens nothing. Another one would,
-    /// and nobody saw it.
-    pub looked_at: Vec<ToCreate>,
-    /// What [`Store::rules_rest_on`] gave before the Host looked what rules would do there. Anything else can let another
-    /// rule act, and nobody saw that either.
-    pub rests_on: String,
 }
 
 /// From now on rules rest for this task.
@@ -167,7 +163,139 @@ fn why(opened: bool) -> CameBack {
     }
 }
 
-/// Without those that are over. Their rules do nothing anyway.
+/// What a rule would do by itself.
+#[derive(Clone, Copy)]
+pub(crate) enum ByItself<'a> {
+    /// This action at this artifact.
+    Act(&'a str, &'a str),
+    /// Open something for this result.
+    Open(&'a str),
+}
+
+/// **The same question for what happens by itself.** After the tap that lets rules act, it is also yes for what the owner
+/// did not see and what could have happened already then: the artifact was as it is now, and the rule was there. So it
+/// asks for itself. Once it asked, it waits for its own answer, whatever is read after that.
+pub(crate) async fn still_asks(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    (what, rule): (ByItself<'_>, i64),
+) -> Result<Option<CameBack>> {
+    if let Some(because) = came_back(tx, space, task).await? {
+        return Ok(Some(because));
+    }
+    let (artifact, action, result) = match what {
+        ByItself::Act(artifact, action) => (artifact, action, ""),
+        ByItself::Open(result) => ("", "", result),
+    };
+    let row: Option<bool> = sqlx::query_scalar(
+        "SELECT s.initiative IS NOT NULL FROM still_resting s
+        LEFT JOIN artifacts a ON a.space=s.space AND a.id=s.artifact
+        WHERE s.space=?1 AND s.task=?2 AND s.artifact=?3
+            AND NOT EXISTS (SELECT 1 FROM json_each(s.seen) WHERE value=?4)
+            AND (s.asked=1 OR ?5<=s.rules AND iif(s.artifact='', s.result=?6, s.reading IS NULL OR s.reading=a.reading))",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(artifact)
+    .bind(action)
+    .bind(rule)
+    .bind(result)
+    .fetch_optional(tx)
+    .await?;
+    Ok(row.map(why))
+}
+
+/// A rule asked the owner there, or about opening something if `artifact` is empty.
+pub(crate) async fn asked_there(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    artifact: &str,
+) -> Result<()> {
+    sqlx::query("UPDATE still_resting SET asked=1 WHERE space=? AND task=? AND artifact=?")
+        .bind(space)
+        .bind(task)
+        .bind(artifact)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// Rules act for this task from now on, except for what they did not ask so far, see [`still_asks`].
+async fn lets_act(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<()> {
+    let listed: Vec<(String, String)> = sqlx::query_as(
+        "SELECT DISTINCT artifact, action FROM artifact_actions
+        WHERE space=? AND task=? AND by='rule' AND state='asks' AND rests IS NOT NULL",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
+    let opens = wishes::asks_for_rest(tx, space, task).await?;
+    if came_back(tx, space, task).await?.is_some() {
+        for sql in [
+            "DELETE FROM still_resting WHERE space=?1 AND task=?2",
+            "INSERT INTO still_resting(space,task,artifact,at,initiative)
+            SELECT r.space, r.task, l.artifact, r.at, r.initiative FROM resting_rules r JOIN artifact_links l
+                ON l.space=r.space AND l.task=r.task AND l.ended IS NULL WHERE r.space=?1 AND r.task=?2",
+            "INSERT INTO still_resting(space,task,artifact,at,initiative,result)
+            SELECT r.space, r.task, '', r.at, r.initiative, t.result FROM resting_rules r JOIN task_results t
+                ON t.space=r.space AND t.task=r.task WHERE r.space=?1 AND r.task=?2",
+            "DELETE FROM resting_rules WHERE space=?1 AND task=?2",
+            LOOKED_AT,
+        ] {
+            sqlx::query(sql)
+                .bind(space)
+                .bind(task)
+                .bind("")
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    let there: BTreeSet<_> = listed.iter().map(|(artifact, _)| artifact).collect();
+    for artifact in there {
+        sqlx::query(LOOKED_AT)
+            .bind(space)
+            .bind(task)
+            .bind(artifact)
+            .execute(&mut *tx)
+            .await?;
+    }
+    for (artifact, action) in &listed {
+        // Nobody knows whether it is still what the question said, so the next reading asks.
+        sqlx::query(
+            "UPDATE still_resting SET seen=json_insert(seen,'$[#]',?4)
+            WHERE space=?1 AND task=?2 AND artifact=?3 AND reading IS NOT NULL",
+        )
+        .bind(space)
+        .bind(task)
+        .bind(artifact)
+        .bind(action)
+        .execute(&mut *tx)
+        .await?;
+    }
+    // What an agent asked for waits for its own yes.
+    if let Some((_, false)) = opens {
+        sqlx::query("DELETE FROM still_resting WHERE space=? AND task=? AND artifact=''")
+            .bind(space)
+            .bind(task)
+            .execute(tx)
+            .await?;
+    }
+    Ok(())
+}
+
+/// How it stands there at this tap, or at each of them if `?3` is empty.
+const LOOKED_AT: &str = "UPDATE still_resting AS s SET asked=0, seen='[]',
+    rules=coalesce((SELECT max(r.number) FROM action_rules r JOIN tasks t ON t.space=r.space AND t.project=r.project
+        WHERE t.space=s.space AND t.id=s.task),0),
+    reading=(SELECT iif(a.gone=0 AND (a.why IS NOT NULL OR a.read_at IS NULL), NULL, a.reading) FROM artifacts a
+        WHERE a.space=s.space AND a.id=s.artifact)
+    WHERE space=?1 AND task=?2 AND (?3='' OR artifact=?3)";
+
+/// Without those that are over. Their rules do nothing anyway. One whose rules act again is only there while something
+/// [still asks](still_asks).
 async fn rests(tx: &mut SqliteConnection, space: &str, at: RestsAt<'_>) -> Result<Vec<RestView>> {
     let (which, id) = match at {
         RestsAt::Task(id) => ("r.task=?2", id),
@@ -180,9 +308,12 @@ async fn rests(tx: &mut SqliteConnection, space: &str, at: RestsAt<'_>) -> Resul
             id,
         ),
     };
-    let rows: Vec<(String, String, i64, bool, bool)> = sqlx::query_as(&format!(
+    let rows: Vec<(String, String, i64, bool, bool, bool)> = sqlx::query_as(&format!(
         "SELECT r.task, t.title, r.at, r.initiative IS NOT NULL, EXISTS (SELECT 1 FROM pauses p
-            WHERE p.space=t.space AND p.project=t.project AND p.ended_at IS NULL) FROM resting_rules r
+            WHERE p.space=t.space AND p.project=t.project AND p.ended_at IS NULL), r.whole
+        FROM (SELECT space, task, at, initiative, 1 AS whole FROM resting_rules
+            UNION ALL SELECT DISTINCT space, task, at, initiative, 0 FROM still_resting s
+                WHERE NOT EXISTS (SELECT 1 FROM resting_rules w WHERE w.space=s.space AND w.task=s.task)) r
         JOIN tasks t ON t.space=r.space AND t.id=r.task WHERE r.space=?1 AND {which} ORDER BY t.rowid"
     ))
     .bind(space)
@@ -190,11 +321,14 @@ async fn rests(tx: &mut SqliteConnection, space: &str, at: RestsAt<'_>) -> Resul
     .fetch_all(&mut *tx)
     .await?;
     let mut all = Vec::new();
-    for (task, title, since, opened, paused) in rows {
+    for (task, title, since, opened, paused, whole) in rows {
         if Touches::Task(&task).refused(tx, space).await?.is_some() {
             continue;
         }
         let then = then(tx, space, &task).await?;
+        if !whole && then.is_empty() {
+            continue;
+        }
         all.push(RestView {
             task,
             title,
@@ -242,38 +376,17 @@ async fn then(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Vec<
     Ok(all)
 }
 
-/// Everything at which a rule could begin to act for this task, beside the time: how its artifacts are and what holds
-/// rules back there, and what the owner lets them do. Only to compare.
-async fn rest_on(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<String> {
-    sqlx::query_scalar(
-        "WITH project AS (SELECT project AS id FROM tasks WHERE space=?1 AND id=?2)
-        SELECT json_array(
-            (SELECT json_group_array(json_array(l.id, l.confirmed, a.reading,
-                a.gone=0 AND (a.why IS NOT NULL OR a.read_at IS NULL), a.in_a_row, a.place, a.place_before,
-                (SELECT count(*) FROM rollouts r WHERE r.space=a.space AND r.artifact=a.id AND r.ended IS NULL),
-                (SELECT group_concat(x.id || x.state) FROM artifact_actions x WHERE x.space=a.space AND x.artifact=a.id
-                    AND x.state IN ('running','unsure','asked'))))
-                FROM (SELECT * FROM artifact_links WHERE space=?1 AND task=?2 AND ended IS NULL ORDER BY id) l
-                JOIN artifacts a ON a.space=l.space AND a.id=l.artifact),
-            (SELECT json_group_array(number) FROM (SELECT number FROM action_rules
-                WHERE space=?1 AND project=(SELECT id FROM project) AND ended_at IS NULL ORDER BY number)),
-            (SELECT json_array(max(number), count(ended_at)) FROM pauses
-                WHERE space=?1 AND project=(SELECT id FROM project)),
-            (SELECT json_group_array(number) FROM (SELECT number FROM kind_yes
-                WHERE space=?1 AND ended_at IS NULL ORDER BY number)),
-            (SELECT json_group_array(json_array(kind, number)) FROM (SELECT kind, number FROM kind_overrides
-                WHERE space=?1 AND ended_at IS NULL ORDER BY kind)))",
-    )
-    .bind(space)
-    .bind(task)
-    .fetch_one(tx)
-    .await
-}
-
 impl Store {
-    /// For [`LetAct::rests_on`].
-    pub async fn rules_rest_on(&self, space: &str, task: &str) -> Result<String> {
-        rest_on(&mut *self.0.acquire().await?, space, task).await
+    /// Whether the right to open asks first at the next result of this task, so no page promises that it opens by itself.
+    pub async fn asks_before_opening(&self, space: &str, task: &str) -> Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM resting_rules WHERE space=?1 AND task=?2)
+                OR EXISTS (SELECT 1 FROM still_resting WHERE space=?1 AND task=?2 AND artifact='' AND asked=1)",
+        )
+        .bind(space)
+        .bind(task)
+        .fetch_one(&self.0)
+        .await
     }
 
     /// The tasks there for which rules rest, also if no rule would do anything for them now.
@@ -316,21 +429,8 @@ impl Store {
         if shown.is_empty() || !shown.iter().all(is_so) {
             return Ok(Refusal::Outdated.into());
         }
-        for one in shown {
-            let missed = wishes::not_asked(&mut tx, space, &one.task).await?;
-            if missed.is_some_and(|due| !one.looked_at.contains(&due)) {
-                return Ok(Refusal::Outdated.into());
-            }
-            if rest_on(&mut tx, space, &one.task).await? != one.rests_on {
-                return Ok(Refusal::Outdated.into());
-            }
-        }
         for LetAct { task, .. } in shown {
-            sqlx::query("DELETE FROM resting_rules WHERE space=? AND task=?")
-                .bind(space)
-                .bind(task)
-                .execute(&mut *tx)
-                .await?;
+            lets_act(&mut tx, space, task).await?;
             // Also one that an agent proposed a moment ago, of which nobody asked its rule yet.
             sqlx::query(
                 "UPDATE artifact_actions SET rests='' WHERE space=? AND task=? AND by<>'rule' AND state='asks'",

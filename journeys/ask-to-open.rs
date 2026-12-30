@@ -952,18 +952,16 @@ fn opens_only_while_somebody_can(agent_asked: bool, taps_while_hidden: bool) {
     assert_eq!(orchard.task(&task).get("rulesRest"), None);
     assert_eq!(orchard.refused(&let_act, &tap(&before)).0, 409);
     if taps_while_hidden {
-        // Nobody can ask about it, and that does not keep the owner from letting rules act.
+        // Nobody can ask about it, and that does not keep the owner from letting rules act. It asks as soon as it can.
         let nothing = json!({"tasks": [{"taskId": task, "since": before["since"], "then": []}]});
         orchard.tap(&let_act, &nothing);
         assert_eq!(desk.branches(), 0, "it is hidden");
-        differs(&orchard, json!({}), json!({}));
-    } else {
-        differs(&orchard, json!({}), json!({}));
-        if !agent_asked {
-            let rests = asks();
-            assert_eq!(desk.branches(), 0, "nobody tapped");
-            orchard.tap(&let_act, &tap(&rests));
-        }
+    }
+    differs(&orchard, json!({}), json!({}));
+    if !agent_asked {
+        let rests = asks();
+        assert_eq!(desk.branches(), 0, "nobody tapped");
+        orchard.tap(&let_act, &tap(&rests));
     }
     if agent_asked {
         let shown = orchard.task(&task);

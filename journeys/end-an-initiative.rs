@@ -1010,6 +1010,7 @@ impl Desk {
             "news",
             "news_tasks",
             "resting_rules",
+            "still_resting",
         ] {
             rows.remove(own);
         }
@@ -1848,8 +1849,6 @@ async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result
         task: of.task.clone(),
         since: 0,
         then: BTreeSet::new(),
-        looked_at: vec![],
-        rests_on: String::new(),
     };
     let let_act = store.let_rules_act(tap(), at, &[since]).await?;
     assert_eq!(let_act, Tapped::Refused(Refusal::Dropped));

@@ -17,7 +17,7 @@ use crate::{
     action_rules::{choice, name, stored, who_of},
     artifacts::{values, values_json},
     board::tick,
-    came_back::{CameBack, came_back},
+    came_back::{ByItself, CameBack, asked_there, came_back, still_asks},
     commands::{Refusal, Tap, Tapped, Touches},
     leads::may_act,
     values::{PhaseFacts, from_json, json, new_id},
@@ -228,6 +228,18 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
             .bind(row.try_get::<i64, _>("generation")?)
             .fetch_optional(&mut *tx)
             .await?;
+    // Also if the agent said it in other words since, because it is about the same work.
+    let is_left = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM create_wishes WHERE space=? AND task=? AND phase=? AND generation=?
+            AND problem=? AND state<>'put_away')",
+    )
+    .bind(space)
+    .bind(&task)
+    .bind(row.try_get::<&str, _>("phase")?)
+    .bind(row.try_get::<i64, _>("generation")?)
+    .bind(LEFT)
+    .fetch_one(&mut *tx)
+    .await?;
     let id: String = row.try_get("id")?;
     let problem = match &own {
         Some(own) => kept_for_owner(tx, space, (&task, own), Some(&id)).await?,
@@ -242,7 +254,7 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
         why: row.try_get("why")?,
         how: row.try_get("how")?,
         problem: problem.unwrap_or_default(),
-        is_left: row.try_get::<&str, _>("problem")? == LEFT,
+        is_left,
         files: own,
         at: row.try_get("at")?,
         turn: row.try_get("turn")?,
@@ -526,7 +538,13 @@ async fn due(tx: &mut SqliteConnection, space: &str, task: Option<&str>) -> Resu
             .is_none()
             && let Some(mut one) = may(row, there.as_ref())?
         {
-            one.came_back = came_back(tx, space, task).await?;
+            one.came_back = match who_of(row.try_get("who")?)? {
+                Who::ByItself => {
+                    let opens = (ByItself::Open(&one.result), one.rule);
+                    still_asks(tx, space, task, opens).await?
+                }
+                _ => came_back(tx, space, task).await?,
+            };
             all.push(one);
         }
     }
@@ -637,15 +655,6 @@ pub(crate) async fn asks_for_rest(
     let there = there
         .filter(|one| one.state == WishState::Asks && sentences.contains(&one.problem.as_str()));
     Ok(there.map(|one| (one.id, one.by != WishBy::Rule)))
-}
-
-/// With what a right can open something once this task rests no more, as long as nobody asked the owner about it.
-pub(crate) async fn not_asked(
-    tx: &mut SqliteConnection,
-    space: &str,
-    task: &str,
-) -> Result<Option<ToCreate>> {
-    Ok(due(tx, space, Some(task)).await?.pop())
 }
 
 /// Why the wish of an agent stays with the owner after their rules act again. They have it on the page already.
@@ -1101,6 +1110,9 @@ impl Store {
                     .await?;
             }
             None => drop(by_rule(&mut tx, space, of, (how, problem), now).await?),
+        }
+        if of.came_back.is_some() {
+            asked_there(&mut tx, space, &of.task, "").await?;
         }
         tx.commit().await?;
         Ok(true)

@@ -18,7 +18,7 @@ use crate::{
     Store, Worker,
     artifact_actions::{ActionBy, ActionWords, done_since},
     artifacts::{OfKind, to_json, value_of, values, values_json},
-    came_back::{CameBack, came_back},
+    came_back::{ByItself, CameBack, asked_there, came_back, still_asks},
     commands::{Refusal, Tap, Tapped, Touches},
     leads::may_act,
     overrides::{self, BY_ITSELF},
@@ -632,7 +632,13 @@ impl Store {
                 Some(0) => requests_outside::due(&mut tx, (space, artifact, action), now).await?,
                 _ => None,
             };
-            let came_back = came_back(&mut tx, space, task).await?;
+            let came_back = match rule.choice.who {
+                Who::ByItself => {
+                    let what = (ByItself::Act(artifact, action), rule.number);
+                    still_asks(&mut tx, space, task, what).await?
+                }
+                _ => came_back(&mut tx, space, task).await?,
+            };
             let here = (space, artifact, action.as_str());
             let of = (&**task, &*rule.says);
             let asked_owner = asked_owner(&mut tx, here, &there.reading.version, of).await?;
@@ -746,8 +752,9 @@ impl Store {
     /// looked at again.
     pub async fn artifacts_that_rest(&self, space: &str) -> Result<Vec<String>> {
         sqlx::query_scalar(
-            "SELECT DISTINCT l.artifact FROM resting_rules r JOIN artifact_links l
-                ON l.space=r.space AND l.task=r.task AND l.ended IS NULL WHERE r.space=?",
+            "SELECT l.artifact FROM resting_rules r JOIN artifact_links l
+                ON l.space=r.space AND l.task=r.task AND l.ended IS NULL WHERE r.space=?1
+            UNION SELECT artifact FROM still_resting WHERE space=?1 AND artifact<>''",
         )
         .bind(space)
         .fetch_all(&self.0)
@@ -1322,7 +1329,13 @@ async fn allowed(
         }
     };
     let here = (space, place.artifact, place.action);
-    let because = came_back(tx, space, place.task).await?;
+    let because = match wanted.what.draft {
+        None => {
+            let what = (ByItself::Act(place.artifact, place.action), rule.number);
+            still_asks(tx, space, place.task, what).await?
+        }
+        Some(_) => came_back(tx, space, place.task).await?,
+    };
     let of = (place.task, &*rule.says);
     if is_left && because.is_none()
         || wanted.what.draft.is_none() && asked_owner(tx, here, &there.reading.version, of).await?
@@ -1441,9 +1454,9 @@ async fn ask_owner(
     .bind(now)
     .bind(instead.why)
     .bind(&instead.rule)
-    .execute(tx)
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    asked_there(tx, space, wanted.what.task, wanted.what.artifact).await
 }
 
 /// Whether nobody may act for this task any more without the owner. The accepted result of the whole

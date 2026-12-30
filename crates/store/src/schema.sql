@@ -2507,6 +2507,33 @@ CREATE TABLE IF NOT EXISTS resting_rules (
     FOREIGN KEY (space, initiative) REFERENCES initiatives (space, id)
 ) STRICT;
 
+-- What rules did not ask about when the owner let them act for the task again, so nobody saw it. Such a rule still asks:
+-- while the artifact has the `reading` of then, or once it `asked` until the owner taps again. `reading` is NULL while
+-- nobody could read it, and the next one counts. `seen` lists the actions that they did see. A rule with a higher number
+-- than `rules` came later, and what an override allows everywhere has none, so it counts as from before. With an empty `artifact` it is about opening something for `result`.
+CREATE TABLE IF NOT EXISTS still_resting (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    initiative TEXT,
+    reading INTEGER,
+    result TEXT,
+    rules INTEGER NOT NULL DEFAULT 0,
+    seen TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(seen)),
+    asked INTEGER NOT NULL DEFAULT 0 CHECK (asked IN (0, 1)),
+    PRIMARY KEY (space, task, artifact),
+    CHECK ((artifact = '') = (result IS NOT NULL)),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    FOREIGN KEY (space, initiative) REFERENCES initiatives (space, id)
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS read_while_resting AFTER UPDATE OF why, read_at ON artifacts
+WHEN new.why IS NULL AND new.read_at IS NOT NULL BEGIN
+    UPDATE still_resting SET reading = new.reading
+    WHERE space = new.space AND artifact = new.id AND reading IS NULL;
+END;
+
 CREATE TRIGGER IF NOT EXISTS drafts_of_dropped_task AFTER INSERT ON drops BEGIN
     UPDATE artifact_actions SET state = 'outdated', why = 'Its task was dropped.'
     WHERE space = new.space AND task = new.task AND state = 'asks';

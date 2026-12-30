@@ -380,8 +380,10 @@ impl Orchard {
             WishIs::Waits => {
                 let rule = self.store.create_rule(SPACE, &project.id).await?;
                 let no = self.store.no_to_wish(SPACE, &view.summary.id).await?;
-                let at = store::RestsAt::Task(&view.summary.id);
-                let rests = !self.store.resting_rules(SPACE, at).await?.is_empty();
+                let rests = self
+                    .store
+                    .asks_before_opening(SPACE, &view.summary.id)
+                    .await?;
                 wish.problem.is_empty()
                     && !rests
                     && !wish.is_left
@@ -763,20 +765,17 @@ impl Orchard {
         }
     }
 
-    /// What a right would open for these tasks that came back is with the owner after this, and nothing leaves. Gives
-    /// those that it looked at. Whichever of them is due after that opens nothing now, such as when their kind is hidden.
-    pub(super) async fn only_ask_to_open(&self, tasks: &[&str]) -> Reply<Vec<ToCreate>> {
-        let mut looked = vec![];
+    /// What a right would open for these tasks that came back is with the owner after this, if anybody can ask about it now,
+    /// and nothing leaves.
+    pub(super) async fn only_ask_to_open(&self, tasks: &[&str]) -> Reply<()> {
         for one in self.store.to_create(SPACE).await? {
             let is_of_these = one.came_back.is_some() && tasks.contains(&&*one.task);
             // The owner sends this one with the tap that accepted it.
-            if !is_of_these || lock(&self.accepting).contains(&one.task) {
-                continue;
+            if is_of_these && !lock(&self.accepting).contains(&one.task) {
+                self.create_one(&one).await?;
             }
-            self.create_one(&one).await?;
-            looked.push(one);
         }
-        Ok(looked)
+        Ok(())
     }
 
     /// It waits for the owner from now on, with the reason.

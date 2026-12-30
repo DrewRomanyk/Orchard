@@ -119,10 +119,12 @@ test("an artifact says for which other task your rules ask", async ({ page, orch
   const { mock } = orchard;
   const pull = mock.artifacts.get("art-pull");
   const { why: _, ...draft } = pull.actions.find(({ id }) => id === "act-draft")!;
-  const others = mock.initiative("i-handoff").tasks.filter((id) => id !== "t-pays");
+  // The second one is of another project, and it has the same title.
+  const others = [mock.initiative("i-handoff").tasks.find((id) => id !== "t-pays")!, "t-council"];
+  mock.task(others[1]!).title = mock.task(others[0]!).title;
   // This task is none of those that came back.
   const asks = (i: number) => {
-    const [taskId, id, title] = [others[i]!, `act-${i}`, `Menu ${i}`];
+    const [taskId, id, title] = [others[i]!, `act-${i}`, "Menu"];
     pull.links = [...pull.links, { ...pull.links[0]!, id: `link-${i}`, taskId }];
     pull.actions = [...pull.actions.filter(({ by }) => by === "rule"), { ...draft, id, action: "merge", title: "Merge", input: [], by: "rule", why: BECAUSE, canBeUndone: false, taskId }];
     mock.rest({ taskId, title, since: 7, because: BECAUSE, then: [{ id, title: "Merge", changes: "It goes into main.", artifactId: "art-pull", on: pull.title }] });
@@ -131,23 +133,24 @@ test("an artifact says for which other task your rules ask", async ({ page, orch
   await orchard.open(PULL);
   const drafts = page.getByRole("region", { name: "Your rule wants to: Merge" });
   const rests = page.getByRole("region", { name: "Your rules ask first" });
-  await expect(rests.getByText(/^For “/)).toHaveText(["For “Menu 0”"]);
-  const says = (i: number) => `For “${mock.task(others[i]!).title}”: You took this task up again`;
-  await expect(drafts).toContainText(says(0));
+  await expect(rests.getByText(/^For “/)).toHaveText(["For “Menu”"]);
+  const says = (at = "") => `For “${mock.task(others[0]!).title}”${at}: You took this task up again`;
+  await expect(drafts).toContainText(says());
   // The rule of another project asks for the same thing.
   asks(1);
   await page.reload();
-  await expect(rests.getByText(/^For “/)).toHaveText(["For “Menu 0”", "For “Menu 1”"]);
+  await expect(rests.getByText(/^For “/)).toHaveText(["For “Menu” in Orchard", "For “Menu” in Engineering pack"]);
   await expect(drafts).toHaveCount(2);
-  await expect(drafts.last()).toContainText(says(1));
+  await expect(drafts.first()).toContainText(says(" in Orchard"));
+  await expect(drafts.last()).toContainText(says(" in Engineering pack"));
   await audit(page);
   // In a pause no rule can act again, and a yes or no to each question still counts.
   mock.artifacts.resting = [];
   await page.reload();
   await expect(drafts).toHaveCount(2);
   await expect(rests).toHaveCount(0);
-  await expect(drafts.first()).toContainText(says(0));
-  await expect(drafts.last()).toContainText(says(1));
+  await expect(drafts.first()).toContainText(says(" in Orchard"));
+  await expect(drafts.last()).toContainText(says(" in Engineering pack"));
 });
 
 test("the tap that lets rules act counts only for what was on screen", async ({ page, orchard }) => {

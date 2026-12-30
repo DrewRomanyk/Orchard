@@ -495,10 +495,16 @@ async fn rests_after(opened_again: bool) -> Result<()> {
     let at = RestsAt::Task(&task);
     let rest = store.resting_rules("home", at).await?.remove(0);
     assert_eq!((rest.because, &rest.then[..]), (because, &[][..]));
-    // Nobody asked yet, so no list names it. A tap that did not look at it does not count.
-    let before = desk.as_shown(rest).await?;
-    let said = store.let_rules_act(tap(), at, std::slice::from_ref(&before));
-    assert_eq!(said.await?, Tapped::Refused(Refusal::Outdated));
+    // Nobody asked yet, so no list names it. The tap for such a list is no yes to it.
+    let before = as_shown(rest);
+    done(
+        store
+            .let_rules_act(tap(), at, std::slice::from_ref(&before))
+            .await?,
+    );
+    assert_eq!(store.resting_rules("home", at).await?, []);
+    assert_eq!(office.due(&task).await?.as_ref(), Some(&rests));
+    assert!(!store.asks_before_opening("home", &task).await?);
 
     let asks = (HOW, because.says());
     assert!(store.wait_for_owner("home", &rests, None, asks, 5).await?);
@@ -510,6 +516,7 @@ async fn rests_after(opened_again: bool) -> Result<()> {
         rest.then,
         [(wish.id.clone(), Would::Open { still_asks: false })]
     );
+    assert!(store.asks_before_opening("home", &task).await?);
     // Their page showed something else.
     let said = store.let_rules_act(tap(), at, &[before]).await?;
     assert_eq!(said, Tapped::Refused(Refusal::Outdated));
@@ -524,24 +531,20 @@ async fn rests_after(opened_again: bool) -> Result<()> {
     Ok(())
 }
 
-/// The Host cannot ask about every one, such as while the kind that opens it is hidden. If it looked, that holds the
-/// tap back no longer.
+/// Nobody asked for anything when the owner let their rules act, so what an agent asks for after that goes by the right. The
+/// owner knew that an agent can.
 #[tokio::test]
-async fn what_the_host_looked_at_and_could_not_ask_holds_no_tap_back() -> Result<()> {
-    let office = Office::open(Who::ByItself).await?;
+async fn what_an_agent_asks_for_after_the_tap_goes_by_the_right() -> Result<()> {
+    let office = Office::open(Who::Lead).await?;
     let (desk, store) = (&office.desk, &office.desk.store);
     let task = office.accepted("A").await?;
     desk.drop(&task).await?;
     desk.take_up(&task).await?;
-    let looked_at = vec![office.due(&task).await?.expect("not asked")];
-    let at = RestsAt::Task(&task);
-    let rest = store.resting_rules("home", at).await?.remove(0);
-    let shown = LetAct {
-        looked_at,
-        ..desk.as_shown(rest).await?
-    };
-    done(store.let_rules_act(tap(), at, &[shown]).await?);
-    assert_eq!(store.resting_rules("home", at).await?, []);
+    desk.lets_rules_act(&task).await?;
+    assert_eq!(store.resting_rules("home", RestsAt::Task(&task)).await?, []);
+    let wish = office.asks(&office.lead, &task, "It is done.").await?;
+    let of = office.due(&task).await?.expect("covered");
+    assert_eq!((of.wish, of.came_back), (Some(wish.id), None));
     Ok(())
 }
 
@@ -562,10 +565,7 @@ async fn the_same_files_accepted_again_are_asked_about_again() -> Result<()> {
     let at = RestsAt::Task(&task);
     let rest = store.resting_rules("home", at).await?.remove(0);
     assert_eq!(rest.then, []);
-    let shown = desk.as_shown(rest).await?;
-    let said = store.let_rules_act(tap(), at, &[shown]).await?;
-    assert_eq!(said, Tapped::Refused(Refusal::Outdated));
-
+    desk.lets_rules_act_as_listed(&task).await?;
     let again = office.due(&task).await?.expect("a question");
     assert_eq!(again.came_back, Some(CameBack::TakenUp));
     assert!(store.wait_for_owner("home", &again, None, asks, 6).await?);
@@ -687,6 +687,9 @@ async fn what_an_agent_asked_for_before_the_work_was_accepted_waits_too() -> Res
         desk.lets_rules_act(&task).await?;
         let there = office.wish(&task).await?.expect("it stays");
         assert!(there.is_left, "the page says that it waits for their tap");
+        // Other words are no other work.
+        let wish = office.asks(&office.lead, &task, "Really.").await?;
+        assert!(wish.is_left, "it says so still");
         desk.accept_all(&task).await?;
         let there = office.wish(&task).await?.expect("it stays");
         assert_eq!((&there.id, there.state), (&wish.id, WishState::Asks));

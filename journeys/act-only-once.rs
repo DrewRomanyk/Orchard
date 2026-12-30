@@ -768,7 +768,7 @@ async fn rests_after(way: Returns) -> Result<()> {
     let at = RestsAt::Task(task);
     let rest = store.resting_rules("home", at).await?.remove(0);
     assert_eq!((rest.because, rest.then.len()), (because, 0));
-    let before = desk.as_shown(rest).await?;
+    let before = as_shown(rest);
 
     // It asks once, with the exact words, and does nothing by itself.
     let rests = Allowed::No(NotNow::CameBack(because));
@@ -788,7 +788,7 @@ async fn rests_after(way: Returns) -> Result<()> {
     assert_eq!(rest.then, [(question.id.clone(), would)]);
 
     // Only the tap for what is on screen now lets the rule act, and once.
-    let shown = [desk.as_shown(rest).await?];
+    let shown = [as_shown(rest)];
     let said = store.let_rules_act(tap(), at, &[before]).await?;
     assert_eq!(said, Tapped::Refused(Refusal::Outdated));
     assert_eq!(post.by_rule(None, 3).await?, asked);
@@ -867,7 +867,7 @@ async fn a_question_belongs_to_the_rule_that_asked_it() -> Result<()> {
     assert_eq!(post.by_rule(None, 2).await?, rests);
     let at = RestsAt::Task(task);
     let rest = desk.store.resting_rules("home", at).await?.remove(0);
-    let old = [desk.as_shown(rest).await?];
+    let old = [as_shown(rest)];
 
     post.set_rule(Some(&sends(7.0)), "Seven pages").await?;
     assert_eq!(post.question().await?, None, "gone with its rule");
@@ -1116,7 +1116,7 @@ async fn nobody_lets_rules_act_in_a_pause() -> Result<()> {
     let at = RestsAt::Task(task);
     let before = desk.store.resting_rules("home", at).await?.remove(0);
     assert!(!before.paused);
-    let shown = [desk.as_shown(before).await?];
+    let shown = [as_shown(before)];
     sqlx::query("INSERT INTO pauses(space,project,at,by) VALUES ('home',?,1,'owner')")
         .bind(&desk.project)
         .execute(&desk.raw)
@@ -1229,147 +1229,107 @@ async fn what_an_agent_proposed_right_before_the_tap_waits_for_the_owner() -> Re
     Ok(())
 }
 
-/// Something else decides by now what rules do at another artifact, and none of them asked there yet. So the tap is late,
-/// although the list and every reading are the same.
+/// The rule could do it when the owner let their rules act, and the list did not say so, for whatever reason. So it asks
+/// for itself. What nobody could have done then goes by the rules.
 #[tokio::test]
-async fn to_let_rules_act_is_late_once_something_else_counts() -> Result<()> {
-    let post = Post::open().await?;
-    let Post { desk, task, .. } = &post;
-    let store = &desk.store;
-    post.let_act(Who::ByItself).await?;
-    let other = link(store, "home", outside::letter("two", task)).await?;
-    see(store, "home", &other.artifact, 1, &signed(1)).await?;
-    let here = RulePlace::Artifact(&other.artifact);
-    post.set_rule_at((here, 0), Some(&if_signed(Who::Owner)), "Only me.")
-        .await?;
-    desk.drop(task).await?;
-    desk.take_up(task).await?;
-    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
-    assert_eq!(post.by_rule(None, 2).await?, rests);
-    let at = RestsAt::Task(task);
-    let rest = store.resting_rules("home", at).await?.remove(0);
-    let two = &other.artifact;
-    for what in [
-        "rule",
-        "pause",
-        "yes",
-        "different",
-        "count",
-        "link",
-        "place",
-        "place before",
-        "flag",
-        "action",
+async fn what_a_rule_could_do_at_the_tap_and_was_not_listed_still_asks() -> Result<()> {
+    let unread = "UPDATE artifacts SET why='Nobody answers.', why_since=1";
+    for (case, asks) in [
+        ("nothing changed", true),
+        ("another version", false),
+        ("a new rule", false),
+        ("the version of then, unread at the tap", true),
+        ("another version, unread at the tap", true),
+        ("the version of then, never read before", true),
+        ("another version after it asked", true),
     ] {
-        let before = desk.as_shown(rest.clone()).await?;
-        let sql = match what {
-            "rule" => {
-                let rules = store.rules("home", &desk.project).await?;
-                let only_me = rules.iter().find(|one| one.says == "Only me.").unwrap();
-                let place = (here, only_me.number);
-                post.set_rule_at(place, Some(&if_signed(Who::ByItself)), "By itself.")
-                    .await?;
-                ""
-            }
-            "pause" => {
-                let pause = store.pause(tap(), &desk.project, 0, Running::MayFinish);
-                done(pause.await?);
-                done(store.go_on(tap(), &desk.project, 1, &[]).await?);
-                ""
-            }
-            "yes" => {
-                "INSERT INTO kind_yes(space,kind,digest,files,at,by) VALUES ('home','else','d','[]',1,'owner')"
-            }
-            "different" => {
-                "INSERT INTO kind_overrides(space,kind,number,text,files,set_by,set_at)
-                VALUES ('home','else',1,'{}','files','owner',1)"
-            }
-            "count" => "UPDATE artifacts SET in_a_row=in_a_row+1 WHERE id=?1",
-            "link" => "UPDATE artifact_links SET confirmed=1-confirmed WHERE artifact=?1",
-            "place" => "UPDATE artifacts SET place='elsewhere' WHERE id=?1",
-            "place before" => "UPDATE artifacts SET place_before='here' WHERE id=?1",
-            "flag" => {
-                "INSERT INTO rollouts(space,id,task,publication,newest,artifact,numbers,schedule,says,digest,set_by,
-                    set_at,share,since,read_to,asked_at)
-                SELECT 'home','r',task,1,1,artifact,'[]','','','','owner',1,10,1,0,1
-                FROM artifact_links WHERE artifact=?1"
-            }
-            _ => {
-                "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,operation,state,by,at,
-                    decided_by)
-                SELECT space,'mine',?1,action,input,version,digest,words,'mine','running','owner',1,'owner'
-                FROM artifact_actions LIMIT 1"
-            }
-        };
-        if !sql.is_empty() {
-            let changed = sqlx::query(sql).bind(two).execute(&desk.raw).await?;
-            assert_eq!(changed.rows_affected(), 1, "{what}");
+        println!("{case}");
+        let post = Post::open().await?;
+        let Post { desk, task, .. } = &post;
+        post.let_act(Who::ByItself).await?;
+        desk.drop(task).await?;
+        desk.take_up(task).await?;
+        if case.contains("unread") {
+            sqlx::query(unread).execute(&desk.raw).await?;
         }
-        let now = store.resting_rules("home", at).await?.remove(0);
-        assert_eq!(now, rest, "the list is the same: {what}");
-        let late = store.let_rules_act(tap(), at, &[before]).await?;
-        assert_eq!(late, Tapped::Refused(Refusal::Outdated), "{what}");
+        if case.contains("never") {
+            let never = "UPDATE artifacts SET read_at=NULL";
+            sqlx::query(never).execute(&desk.raw).await?;
+        }
+        let at = RestsAt::Task(task);
+        let before = desk.store.resting_rules("home", at).await?;
+        assert_eq!(before[0].then, [], "nobody asked");
+        desk.lets_rules_act_as_listed(task).await?;
+        assert_eq!(desk.store.resting_rules("home", at).await?, []);
+
+        let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+        if case.contains("after it asked") {
+            assert_eq!(post.by_rule(None, 2).await?, rests);
+        }
+        if case.contains("another version") {
+            post.see(&signed(2)).await?;
+        } else if case.contains("the version of then") {
+            post.see(&signed(1)).await?;
+        } else if case == "a new rule" {
+            post.let_act(Who::ByItself).await?;
+        }
+        if asks {
+            assert_eq!(post.by_rule(None, 3).await?, rests);
+            let rest = desk.store.resting_rules("home", at).await?.remove(0);
+            let question = post.question().await?.expect("a question");
+            assert_eq!(rest.then.len(), 1);
+            assert_eq!(
+                (&rest.then[0].0, rest.since),
+                (&question.id, before[0].since)
+            );
+            desk.lets_rules_act_as_listed(task).await?;
+        }
+        began(post.by_rule(None, 4).await?);
     }
-    desk.lets_rules_act(task).await?;
     Ok(())
 }
 
-/// The list on the page is from before something new was read at another artifact of the task. That can let another rule
-/// act, so the tap is late, and nobody has to find out first whether it does.
+/// The list named one of them. That is no yes to the other one, nor to another action at the same artifact.
 #[tokio::test]
-async fn to_let_rules_act_is_late_once_something_new_was_read() -> Result<()> {
+async fn the_tap_is_only_for_what_the_list_named() -> Result<()> {
+    let mut post = Post::open().await?;
+    post.let_act(Who::ByItself).await?;
+    let (first, task) = (post.ids.artifact.clone(), post.task.clone());
+    let other = link(&post.desk.store, "home", outside::letter("two", &task)).await?;
+    see(&post.desk.store, "home", &other.artifact, 1, &signed(1)).await?;
+    post.desk.drop(&task).await?;
+    post.desk.take_up(&task).await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    assert_eq!(post.by_rule(None, 2).await?, rests);
+    post.desk.lets_rules_act_as_listed(&task).await?;
+    let sql =
+        "SELECT artifact || ' ' || seen FROM still_resting WHERE artifact<>'' ORDER BY artifact=?";
+    let seen = sqlx::query_scalar::<_, String>(sql).bind(&first);
+    let seen = seen.fetch_all(&post.desk.raw).await?;
+    let one = format!("{first} [\"{SEND}\"]");
+    assert_eq!(seen, [format!("{} []", other.artifact), one]);
+    began(post.by_rule(None, 3).await?);
+    post.ids.artifact = other.artifact;
+    assert_eq!(post.by_rule(None, 3).await?, rests, "nobody saw this one");
+    Ok(())
+}
+
+/// Orchard could not read it any more when the owner tapped, so what the list said there can be about something else.
+#[tokio::test]
+async fn what_was_listed_and_cannot_be_read_at_the_tap_asks_again() -> Result<()> {
     let post = Post::open().await?;
     let Post { desk, task, .. } = &post;
     post.let_act(Who::ByItself).await?;
-    let other = link(&desk.store, "home", outside::letter("two", task)).await?;
-    let open = Letter::default();
-    see(&desk.store, "home", &other.artifact, 1, &open).await?;
     desk.drop(task).await?;
     desk.take_up(task).await?;
     let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
     assert_eq!(post.by_rule(None, 2).await?, rests);
-    let at = RestsAt::Task(task);
-    let rest = desk.store.resting_rules("home", at).await?.remove(0);
-    let before = desk.as_shown(rest.clone()).await?;
-    see(&desk.store, "home", &other.artifact, 2, &signed(1)).await?;
-    let now = desk.store.resting_rules("home", at).await?.remove(0);
-    assert_eq!(now, rest, "its rule did not ask yet");
-    let late = desk.store.let_rules_act(tap(), at, &[before]).await?;
-    assert_eq!(late, Tapped::Refused(Refusal::Outdated));
-    desk.lets_rules_act(task).await?;
-    Ok(())
-}
-
-/// Nobody knows any more what a rule would do there once it can be read again, so the list on the page is late. The same
-/// holds for one that was never read.
-#[tokio::test]
-async fn to_let_rules_act_is_late_once_something_cannot_be_read() -> Result<()> {
-    let post = Post::open().await?;
-    let Post { desk, task, .. } = &post;
-    let store = &desk.store;
-    post.let_act(Who::ByItself).await?;
-    let other = link(store, "home", outside::letter("two", task))
-        .await?
-        .artifact;
-    see(store, "home", &other, 1, &Letter::default()).await?;
-    desk.drop(task).await?;
-    desk.take_up(task).await?;
-    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
-    assert_eq!(post.by_rule(None, 2).await?, rests);
-    let at = RestsAt::Task(task);
-    let rest = store.resting_rules("home", at).await?.remove(0);
-    let is = async |how: &str| {
-        let sql = format!("UPDATE artifacts SET {how} WHERE id=?");
-        sqlx::query(&sql).bind(&other).execute(&desk.raw).await
-    };
-    for change in ["why='Nobody answers.', why_since=3", "read_at=NULL"] {
-        let before = desk.as_shown(rest.clone()).await?;
-        is(change).await?;
-        let late = store.let_rules_act(tap(), at, &[before]).await?;
-        assert_eq!(late, Tapped::Refused(Refusal::Outdated), "{change}");
-        is("why=NULL, why_since=NULL, read_at=1").await?;
-    }
-    desk.lets_rules_act(task).await?;
+    sqlx::query("UPDATE artifacts SET why='Nobody answers.', why_since=1")
+        .execute(&desk.raw)
+        .await?;
+    desk.lets_rules_act_as_listed(task).await?;
+    post.see(&signed(2)).await?;
+    assert_eq!(post.by_rule(None, 3).await?, rests);
     Ok(())
 }
 
@@ -1400,10 +1360,13 @@ async fn what_was_taken_up_before_the_update_goes_on() -> Result<()> {
     post.let_act(Who::ByItself).await?;
     desk.drop(task).await?;
     desk.take_up(task).await?;
-    sqlx::query("DROP TABLE resting_rules")
-        .execute(&desk.raw)
-        .await?;
+    for table in ["resting_rules", "still_resting"] {
+        sqlx::query(&format!("DROP TABLE {table}"))
+            .execute(&desk.raw)
+            .await?;
+    }
     for trigger in [
+        "read_while_resting",
         "asked_by_other_rule",
         "asked_by_ended_rule",
         "asked_before_other_yes",
