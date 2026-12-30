@@ -12,7 +12,7 @@ import { Act, Field, Summary, Unsure } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
 import { go, href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
-import { focusOn, useCreation, useDemo, useDraft, useRead, useSettled } from "../ui/use.ts";
+import { focusOn, useCreation, useDemo, useDraft, useHost, useRead, useSettled } from "../ui/use.ts";
 import { joinCommand } from "../ui/words.ts";
 import { BringBack } from "./Archived.tsx";
 import { CheckRow } from "./CheckRow.tsx";
@@ -42,8 +42,10 @@ const GRID = "grid w-full grid-cols-[minmax(0,1fr)] gap-4";
 /** The project on screen, whether the owner creates it alone or starts a Lead in the same tap. */
 export function useProjectForm(key: string, fresh: boolean, start: ProjectDraft, set: Edit, sent: FreshProject | undefined, locked: boolean, take: ((id: string) => void) | undefined) {
   const demo = useDemo();
+  const host = useHost();
   const at = `project ${key}`;
-  const [pending] = useDraft<{ body: Omit<NewProject, "requestId"> | Omit<CreateFolder, "requestId"> }>(`${key} sent`);
+  const tap = `${key} sent`;
+  const [pending] = useDraft<{ body: Omit<NewProject, "requestId"> | Omit<CreateFolder, "requestId"> }>(tap);
   const saved = pending?.body;
   const existing = saved ? "repo" in saved : start.takes;
   const only = useCreation<Project, NewProject | CreateFolder>(existing ? "/api/projects" : "/api/new-folder", key, at);
@@ -115,10 +117,19 @@ export function useProjectForm(key: string, fresh: boolean, start: ProjectDraft,
   const aim = aimMeant(start.aim);
   const invalid = (takes || own) && detailsError || aim && wrongAim(aim);
   const repeat = useShown({ target: retry }, { target: () => undefined });
+  const restore = (folder?: string) => {
+    host.catchUp(key, tap);
+    // An unanswered tap might have made this folder. Keep it unless another window chose anew.
+    if (folder && host.wentWith(key, tap)) set({ folder });
+  };
   const add = (project: FreshProject) => {
     const { name, folder, checkout } = project;
     const body = checkout ? { name, repo: folder, ...checkout } : { name, folder };
-    only.send(body, { copies: !!checkout, say: "Project added. Nothing started.", refused: reveal, next: ({ id }) => take ? take(id) : go(href(["projects", id])) });
+    only.send(body, {
+      copies: !!checkout, say: "Project added. Nothing started.",
+      refused: () => { restore(); reveal(); },
+      next: ({ id }) => take ? take(id) : go(href(["projects", id])),
+    });
   };
   const fields = (beside: boolean, context: ReactNode, showOnly: boolean) => (
     <section aria-label="New project" className={GRID}>
@@ -208,7 +219,7 @@ export function useProjectForm(key: string, fresh: boolean, start: ProjectDraft,
         <button type="button" className="link justify-self-start touch:min-h-touch" onClick={editDetails}>Edit details</button>
       )}
       {only.unsure && <Unsure at={at} what="project" where="Projects" onForget={() => {
-        if (saved && "folder" in saved) set({ folder: saved.folder });
+        restore(saved && "folder" in saved ? saved.folder : undefined);
         only.forget();
       }} />}
       {(saved || (showOnly && !locked && (!takes || value))) && (

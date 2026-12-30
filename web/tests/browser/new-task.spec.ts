@@ -1,6 +1,6 @@
 // Guards tap, data: one tap makes a project, its Lead and its task once
 import type { Page } from "@playwright/test";
-import { addProject, asBefore, audit, expect, holdRequest, pickProject, projectChoice, takes, tapRow, SEND, test, type Orchard } from "./orchard.ts";
+import { addProject, asBefore, audit, expect, holdRequest, pickProject, projectChoice, takes, tapRow, useRepository, SEND, test, type Orchard } from "./orchard.ts";
 
 // A new project begins with the words for its first task. One tap makes its folder, its Lead and the message, or nothing.
 
@@ -109,6 +109,54 @@ test("creating a project without a message never says the Lead is being asked, e
   const [first, ...retries] = orchard.sent();
   expect(first).toEqual({ path: "/api/new-folder", body: { name: "Recipe box", folder: `${CODE}/recipe-box`, requestId: expect.any(String) } });
   for (const retry of retries) expect(retry).toEqual(first);
+});
+
+for (const how of ["the retry is refused", "the owner changes it", "the other window chose a folder"] as const) test(`a lost project after a reload keeps another window's words and the right choices when ${how}`, async ({ page, orchard }) => {
+  await orchard.open("new");
+  const other = await page.context().newPage();
+  await other.goto(`${orchard.url}#/new`);
+  await expect(wish(other)).toHaveValue("");
+  const existing = how === "the retry is refused";
+  const changed = how === "the other window chose a folder";
+  await name(page).fill("Recipe box");
+  if (existing) {
+    await useRepository(page);
+    await page.getByLabel("Repository folder").fill("/code/recipes");
+    await page.getByLabel("Branch new work starts from").fill("next");
+  }
+  const add = page.getByRole("button", { name: existing ? "Add project" : "Create project", exact: true });
+  orchard.mock.loseAnswers = orchard.mock.loseNews = true;
+  await add.click();
+  const lost = page.getByText(/It is not known whether this project was created/);
+  await expect(lost).toBeVisible();
+  const sent = orchard.sent();
+  expect(sent[0]?.path).toBe(existing ? "/api/projects" : "/api/new-folder");
+  for (const retry of sent.slice(1)) expect(retry).toEqual(sent[0]);
+  orchard.mock.loseAnswers = orchard.mock.loseNews = false;
+  await wish(other).fill("Paint the tower");
+  if (changed) {
+    await name(other).fill("Bells");
+    await other.getByText("More details", { exact: true }).click();
+    await other.getByLabel("New folder").fill("/bells");
+  }
+  await other.close();
+  await page.reload();
+  await expect(lost).toBeVisible();
+  if (existing) {
+    await page.route("**/api/projects", (route) => route.request().method() === "POST"
+      ? route.fulfill({ status: 409, json: { error: "blocked", message: "Not now." } }) : route.continue());
+    await add.click();
+    await expect(page.getByText("Not now.")).toBeVisible();
+  } else await page.getByRole("button", { name: "Change it and add another one" }).click();
+  await expect(lost).toHaveCount(0);
+  await page.reload();
+  await expect(wish(page)).toHaveValue("Paint the tower");
+  await expect(name(page)).toHaveValue(changed ? "Bells" : "Recipe box");
+  if (existing) {
+    await expect(page.getByLabel("Repository folder")).toHaveValue("/code/recipes");
+    await expect(page.getByLabel("Branch new work starts from")).toHaveValue("next");
+  } else await expect(page.getByLabel("New folder")).toHaveValue(changed ? "/bells" : `${CODE}/recipe-box`);
+  expect(orchard.sent()).toEqual(sent);
 });
 
 test("only a typed name counts and clearing it lasts through blur and reload", async ({ page, orchard }) => {

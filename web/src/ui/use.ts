@@ -278,7 +278,8 @@ export function useCreation<T, B extends Command>(path: string, draft: string, a
     const sent = same(written, one.written) ? [draft, key] : key;
     void change.send<T, B>(path, one.body, {
       ...then, at, sent, again: tap !== undefined,
-      refused: (why) => { forget(); then.refused?.(why); },
+      // The tap may be all that still holds the choices this form must return.
+      refused: (why) => { then.refused?.(why); forget(); },
     });
   };
   return { here: change, change: { ...change, busy: change.busy || sending }, sent: tap?.body, label: tap?.label, unsure: tap !== undefined && !sending, send, forget };
