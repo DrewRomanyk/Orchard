@@ -113,7 +113,7 @@ function Shown({ artifact, kind, task }: { artifact: Artifact; kind: Kind | unde
   const holding = useChange("artifact");
   const { hold } = artifact;
   // This only takes away, so nothing on screen has to be right for it.
-  const holdIt = () => void holding.send<Artifact, HoldMerge>(`${paths.artifact(artifact.id)}/hold`, {}, { say: "On hold. Nothing merges it now.", shows: paths.read.artifact(artifact.id), focus: "on-hold" });
+  const holdIt = () => void holding.send<Artifact, HoldMerge>(`${paths.artifact(artifact.id)}/hold`, {}, { say: ({ hold: now }) => now?.underWay ? "On hold in Orchard. What goes on already can still merge it." : "On hold. Nothing merges it now.", shows: paths.read.artifact(artifact.id), focus: "on-hold" });
   const busy = question !== undefined || link !== undefined || choosing !== undefined;
   const of = (name: string) => can.find((one) => one.name === name);
   const asks: Asks = {
@@ -218,7 +218,7 @@ function Shown({ artifact, kind, task }: { artifact: Artifact; kind: Kind | unde
               <DropdownMenuTrigger ref={menu} render={<Button variant="ghost" size="icon" aria-label={`More actions for ${plain(title)}`} title="More actions" />}><MoreHorizontal /></DropdownMenuTrigger>
               <DropdownMenuContent align="end" finalFocus={() => !document.getElementById("leave-artifact")}>
                 {later && <DropdownMenuItem onClick={() => ask({ action: later, input: starts(later, artifact.fields), from: "you" })}><span><Inert text={later.title} />…</span></DropdownMenuItem>}
-                {hold && !hold.own && <DropdownMenuItem disabled={holding.busy} onClick={holdIt}>Hold the merge</DropdownMenuItem>}
+                {hold && (!hold.own || hold.own.on !== undefined) && <DropdownMenuItem disabled={holding.busy} onClick={holdIt}>Hold the merge</DropdownMenuItem>}
                 <DropdownMenuItem onClick={beginTask}>Begin another task about this</DropdownMenuItem>
                 {kind && <DropdownMenuItem onClick={() => go(href(["kinds", kind.id]))}>Artifact type settings</DropdownMenuItem>}
                 {here && (

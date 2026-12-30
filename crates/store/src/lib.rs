@@ -19,6 +19,7 @@ mod drafts;
 mod drops;
 mod events;
 mod favorites;
+mod first_lines;
 mod holds;
 mod home;
 mod host;
@@ -115,7 +116,7 @@ pub use limits::{
     AfterLimitView, AgreedAtLimit, AtEnd, KnownAs, LimitChoiceView, NewLimitChoice, NextAfterLimit,
     ReachedLimit, ToGoOn, WhyAsks,
 };
-pub use lines::{ChangeShown, ChangesShown, Named as ChangesNamed};
+pub use lines::{ChangeShown, ChangesShown, Named as ChangesNamed, Stays};
 pub use needs_person::{GoesOnThen, NeedsAt, NeedsPerson, NeedsView, ThenShown};
 pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalView, Part, is_on};
 pub use overrides::OverrideView;
@@ -767,6 +768,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("artifact_actions", "does", "TEXT CHECK (json_valid(does))"),
         (
+            "artifact_actions",
+            "held",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1))",
+        ),
+        (
             "beforehand_phases",
             "rested",
             "INTEGER NOT NULL DEFAULT 0 CHECK (rested IN (0, 1))",
@@ -855,7 +861,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     // All of it at once, because data of another build can have some of this already.
     had_no_lines |= !known.contains_key("lines");
     if had_no_lines {
-        lines::from_before(&mut tx, |table| known.contains_key(table)).await?;
+        first_lines::of_each_task(&mut tx, |table| known.contains_key(table)).await?;
     }
     if version < CREATING {
         // An action of a kind can have the name of the right to open something.
@@ -906,22 +912,29 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     }
     // Whatever build made these. One that is as the schema has it stays. An older one can be the beginning
     // of the one of now, so its end has to be the same too.
-    let made: Vec<(String, String)> = sqlx::query_as(
-        "SELECT name, substr(sql,length('CREATE VIEW ')+1)||';' FROM sqlite_master WHERE type='view'
-        AND name IN ('one_agent','parts_off','steps_off','step_yeses','phase_facts','task_results','left_out_now',
-            'link_phases','actions_for_owner')",
+    let made: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT type, name, substr(sql,length('CREATE '||type)+2)||';' FROM sqlite_master
+        WHERE type='view' AND name IN ('one_agent','parts_off','steps_off','step_yeses','phase_facts',
+            'task_results','left_out_now','link_phases','actions_for_owner','same_changes',
+            'artifacts_of_tasks')
+        OR type='trigger' AND name IN ('draft_yes_sent_back','draft_yes_brought_back')",
     )
     .fetch_all(&mut *tx)
     .await?;
-    for (view, made) in made {
+    for (what, name, made) in made {
         if !include_str!("schema.sql").contains(&made) {
-            tx.execute(&*format!("DROP VIEW {view}")).await?;
+            tx.execute(&*format!("DROP {what} {name}")).await?;
         }
     }
+    let old = "SELECT NOT EXISTS(SELECT 1 FROM sqlite_master WHERE name='artifact_addresses')";
+    let no_addresses: bool = sqlx::query_scalar(old).fetch_one(&mut *tx).await?;
     // Also for this version. One from before there were numbers can have used the data since.
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
+    if no_addresses {
+        holds::addresses_so_far(&mut tx).await?;
+    }
     // What was opened as a draft before Orchard kept that.
     tx.execute(
         "UPDATE artifacts SET was_draft=1 WHERE was_draft=0 AND (space,id) IN

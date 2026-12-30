@@ -8,8 +8,9 @@ The data calls a change of a task a *line*, because "change" there is already wh
 
 - **Each step that builds is of exactly one line,** and each pull request too. A step that designs is of none, because the design names the changes.
 - **What comes before and after a step is asked within its line:** where its work begins, what its result is built on, what a reopened result undoes, which step is the last one that changes files, and what the owner went on without.
-- **A line has one accepted result and one pull request that counts.** "Nothing twice" therefore counts for each line: one open sending, one open wish, and a no that holds for that line alone.
+- **A line has one accepted result and one pull request that counts.** "Nothing twice" therefore counts for each line: one open sending, one open wish, and a no that holds for that line alone. The yes to open the work as drafts goes on for the others.
 - **Two lines can have the same files and the same commit.** What checks and reviews say counts for the pull request of their own line. As long as nobody can tell whose it is, a no of either counts and a yes of none.
+- **A pull request that somebody opened by hand is of the lines at whose steps the owner linked it,** under every kind and for every task that knows it. So once the design leaves that line out, no rule acts on it for another task either. The owner can still tap, or link it to a step there too. A later commit that Orchard sends for another line ends no yes to it, also if both had the same commit before. What an agent links says nothing about whose it is.
 - **A task is accepted only if every line is.** Who may act for a task ends then, and not with the first one.
 - **Nothing in the data says "design", "change" or "rollout".** What the page counts comes from the lines.
 
@@ -17,10 +18,10 @@ A line has steps of its own instead of steps that repeat. So runs, saves, result
 
 ## The design names them
 
-A design names each change with [a block](../../contracts/change/README.md) that Orchard reads without a model, so the owner approves the list that they read. The tap sends the list back as it was on screen, with what goes on, what is new and what is taken out. If any of it is different by then, nothing is approved.
+A design names each change with [a block](../../contracts/change/README.md) that Orchard reads without a model, so the owner approves the list that they read. The tap sends the list back as it was on screen: what goes on, what is new, what is taken out, which of them are merged, which have an open pull request or one that is not finished, and what the owner went on without. If any of it is different by then, nothing is approved, because each of these decides what the approval does.
 
 - **A name makes a change the same one** in another version of the design. The first name goes to the work that a task had before its design named anything.
-- **A change that a version leaves out is out:** nobody works on it, nothing of it is sent, and nobody waits for it. Orchard closes no pull request, and the page says before the tap that an open one stays open. If its name comes back, it goes on with what was built.
+- **A change that a version leaves out is out:** nobody works on it, nothing of it is sent, and nobody waits for it. Orchard closes no pull request, and the page says before the tap that an open one stays open. No rule acts on that one any more, but Orchard still looks what becomes of it. Its reviews still count, so taking a change out never makes a merge easier. If its name comes back, it goes on with what was built, and the page says that a yes to start holds for it again.
 - **What is merged stays,** whether a design names it or not, because it happened. What the owner went on without there stays too.
 - **A design without names is refused** once a task has several changes. Nobody could say which one the work is for.
 - **The agent may propose another split,** as another version of the design. Only an approval makes it so.
@@ -29,12 +30,13 @@ A design names each change with [a block](../../contracts/change/README.md) that
 
 The steps of a change are the steps of the workflow once more, and the same agent goes on in the same conversation. A reviewer is a fresh one for each change.
 
-- **Never two agents in one task.** The data refuses the second worker, whoever starts it.
+- **Never two agents in one task.** The data refuses a worker at a second change, whoever starts it. At another step of the same change the store refuses one, as it does in a task with one change.
 - **What waits for a person holds up no other change.** The agent goes on with the next one that can begin, and the page says which one it works on while the owner looks at another.
 - **The lowest change that can go on does,** so what is sent back comes before what is new.
 - **A yes to start holds for the steps of every change that the design names,** also for those that come with that tap, and the page says so there. Each change has the tries that the owner chose, because one that failed often says nothing about the next.
-- **Merged means that all changes are,** for whoever waits for the task. A flag waits for all of them too.
-- **News of a pull request** go to the steps of its change. Once they are done, the owner hears them.
+- **Merged means that all changes are,** for whoever waits for the task. A flag waits for all of them too, and Orchard asks the place that shows it about the merge of each one. The owner can say of one change that it is merged, whatever became of the others, and a yes to the flag says that of none, also once only one of them is left in the design. What was said about the flag stays when a design puts the changes into another order, and ends once a later result of one is accepted.
+- **A change that stands on another begins only on a merge that can be seen now.** An earlier look does not do, nor a word of the owner alone, because the code has to be in the branch that the agent starts from. The later no of the owner wins over what GitHub said. Work that had begun waits as well, if another version of the design puts it on a change that is still open.
+- **News of a pull request** go to the steps of its change. Once they are done, the owner hears them. The agent of another change hears neither these nor what was written for the steps of the last one.
 
 ## A task from before
 

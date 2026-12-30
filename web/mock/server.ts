@@ -2054,14 +2054,18 @@ export class Mock {
   /** The owner says by hand how far an accepted result is. */
   #say(task: T.Task, { resultId, flag, newest, point, reached, note = "" }: T.SayPoint): void {
     const { plan } = task;
-    const result = this.#delivered(task);
+    const result = this.#delivered(this.#one(task, { result: resultId }));
     if (result !== resultId || flag !== plan.flag || newest !== Math.max(0, ...plan.words.map((word) => word.number))) throw outdated("What is known about this task has changed.");
     if (point === "design_approved" || point === "accepted") throw new Refused("blocked", "Orchard knows this itself. Approve the brief or accept the result instead.");
     if (flag === undefined && (point === "flag_some" || point === "flag_everyone")) throw new Refused("blocked", "This task ships behind no flag.");
-    const { sets } = ownerSays(plan.words, { resultId, flag }, point === "done" ? (flag === undefined ? "merged" : "flag_everyone") : point, reached);
+    const said = point === "done" ? (flag === undefined ? "merged" : "flag_everyone") : point;
+    // The flag is about all of several changes. Any of them can say it, and it stands with the last one.
+    const last = said === "merged" ? undefined : task.changes?.findLast(({ out }) => !out);
+    const about = (last && this.#delivered(ofChange(task, last.id))) ?? resultId;
+    const { sets } = ownerSays(plan.words, { resultId: about, flag: task.changes && !last ? undefined : flag }, said, reached, last !== undefined);
     const number = this.#nextWord(task);
     plan.words.push(...sets.map((one) => ({
-      number, by: "owner" as const, name: this.world.owner, point: one, reached, resultId, at: iso(), readAt: iso(), fresh: true, proof: note.trim(), ...(flag !== undefined && one !== "merged" && { flag }),
+      number, by: "owner" as const, name: this.world.owner, point: one, reached, resultId: about, at: iso(), readAt: iso(), fresh: true, proof: note.trim(), ...(flag !== undefined && one !== "merged" && { flag }),
     })));
     if (task.stage !== "dropped") this.#staged(task);
   }
@@ -2501,7 +2505,7 @@ export class Mock {
     }
     if (body.leftOut !== task.leftOut?.id) throw outdated("Which phases you went on without has changed.");
     const names = task.namesChanges;
-    const read = names && { named: names.changes.map(({ name, id }) => ({ name, ...(id !== undefined && { id }) })), out: names.out.map(({ id }) => id), leftOut: [] };
+    const read = names && { named: names.changes.map(({ name, id, merged }) => ({ name, ...(id !== undefined && { id }), ...(merged && { merged }) })), out: names.out.map(({ id, pullRequest, unfinished }) => ({ id, ...(pullRequest !== undefined && { pullRequest }), ...(unfinished && { unfinished }) })), leftOut: [] };
     if (names?.wrong !== undefined || JSON.stringify(read) !== JSON.stringify(body.changes)) throw outdated("What the design makes of the changes is not what the page showed.");
     this.#sameDrafts(task.projectId, body.drafts, task);
     if (!this.parts.fits(task.optional, body.optional)) throw outdated("What this task can leave out has changed.");
@@ -3188,7 +3192,7 @@ export class Mock {
 
   #summary(task: T.Task): T.TaskSummary {
     const { id, projectId, title, workflow, updatedAt, stage, waits, followed: known, waitedForBy, onlyReads, initiativeId, phaseDetails, plan } = task;
-    const changes = this.#lines(task).filter(({ state }) => state !== "out");
+    const changes = this.#lines(task).filter(({ out }) => !out);
     const phases = phaseDetails.map(({ id, name, status }): T.PhaseLine => {
       const unseen = status === "working" ? this.unseen.get(id) : undefined;
       const noRoom = status === "working" ? this.noRoom.get(id) : undefined;

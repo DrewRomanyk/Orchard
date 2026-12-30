@@ -2462,7 +2462,7 @@ const TAKEN_UP: &str = concat!(
 
 /// The same for an agent that takes over the work of another one in the middle of a phase of the
 /// workflow: what that one heard in all its steps, also if a result was accepted since. What it heard for
-/// work that is undone now is outdated. An agent
+/// work that is undone now is outdated, and what it heard for another change is not about this one. An agent
 /// can work by what it got and never name it as handled, and nobody hands it out again once its step is over.
 /// This step itself does that. A step with an agent of its own gets nothing of this.
 const TOLD_BEFORE: &str = concat!(
@@ -2470,6 +2470,7 @@ const TOLD_BEFORE: &str = concat!(
     said!(),
     "AND (d.state='done' OR d.state='leased' AND d.phase<>?2)
     AND (p.shares_agent=1 OR p.id<>?2) AND p.id IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
+    AND (p.line IS NULL OR p.line=(SELECT line FROM phases WHERE space=?1 AND id=?2))
     ORDER BY ",
     place!(),
     ") WHERE outdated=0"

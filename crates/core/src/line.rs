@@ -26,8 +26,8 @@ const CHANGE: block::Sort = block::Sort {
     looks_like_one: |line, words| {
         let mut words = words.unwrap_or_default().split_whitespace();
         let is_it = |word: &str| {
-            word.trim_matches(|c: char| !c.is_alphanumeric())
-                .eq_ignore_ascii_case("change")
+            let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+            word.eq_ignore_ascii_case("change") || word.eq_ignore_ascii_case("changes")
         };
         let on = line.strip_prefix(STANDS_ON).map(str::trim_start);
         let on = on.and_then(|on| on.strip_prefix(':')).map(str::trim);

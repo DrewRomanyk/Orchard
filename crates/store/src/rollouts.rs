@@ -869,18 +869,18 @@ pub(crate) async fn is_moved(tx: &mut SqliteConnection, space: &str, flag: &str)
     .await
 }
 
-/// How the changes of a task got into its repository.
+/// How one change of a task got into its repository.
 enum Merged {
-    /// As this commit, which is the newest one of them.
+    /// As this commit.
     As(String),
     /// On a way that Orchard did not see, so nobody can ask a place about its commit. This is its result.
     Elsewhere(String),
 }
 
-/// Only a merge of work that is still accepted counts. If the owner reopened it, such as for a design that
-/// brings the flag, the change is still to be made. With several changes each has to be merged, because
-/// the design says about none of them that the flag needs only that one.
-async fn merged(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Option<Merged>> {
+/// Each change of the task in order, or `None` as long as one is not merged, because the design says about
+/// none of them that the flag needs only that one. Only a merge of work that is still accepted counts. If
+/// the owner reopened it, such as for a design that brings the flag, the change is still to be made.
+async fn merged(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Option<Vec<Merged>>> {
     let commits: Vec<(String, String)> = sqlx::query_as(
         "SELECT line, merged_as FROM sendings s WHERE space=? AND task=? AND merged_as IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM results r WHERE r.space=s.space AND r.id=s.result
@@ -891,11 +891,11 @@ async fn merged(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Op
     .bind(task)
     .fetch_all(&mut *tx)
     .await?;
-    let mut missing = lines::of_task(tx, space, task).await?;
-    missing.retain(|line| !commits.iter().any(|(of, _)| of == line));
-    if missing.is_empty() {
-        let newest = commits.into_iter().next();
-        return Ok(newest.map(|(_, commit)| Merged::As(commit)));
+    let lines = lines::of_task(tx, space, task).await?;
+    let commit_of = |line: &String| commits.iter().find(|(of, _)| of == line);
+    if lines.iter().all(|line| commit_of(line).is_some()) {
+        let all = lines.iter().filter_map(commit_of);
+        return Ok(Some(all.map(|(_, one)| Merged::As(one.clone())).collect()));
     }
     let board = Board::read(tx, space).await?;
     let words = board.words();
@@ -903,52 +903,68 @@ async fn merged(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Op
     let (Some(known), Some(now)) = (board.find(task), look.find(task)) else {
         return Ok(None);
     };
-    // Only by what somebody said about the repository. GitHub tells the commit of its merge soon.
-    let results = missing.iter().map(|line| known.result_of(line));
-    let results: Option<Vec<_>> = results
-        .map(|result| result.filter(|result| now.approved && now.is_merged(result)))
-        .collect();
-    let last = results.and_then(|mut all| all.pop());
-    Ok(last.map(|result| Merged::Elsewhere(result.to_owned())))
+    let how = lines.iter().map(|line| {
+        if let Some((_, commit)) = commit_of(line) {
+            return Some(Merged::As(commit.clone()));
+        }
+        // Only by what somebody said about the repository. GitHub tells the commit of its merge soon.
+        let result = known.result_of(line);
+        let result = result.filter(|result| now.approved && now.is_merged(result));
+        result.map(|result| Merged::Elsewhere(result.to_owned()))
+    });
+    Ok(how.collect())
 }
 
-/// The change of the task that has to run, and whether it does.
-async fn live(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<(Live, Option<String>)> {
+/// Whether every change of the task runs. The place is asked about each, because the one that Orchard saw
+/// last can be there without another. The owner is asked about all that no place can tell in one question.
+async fn live(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<Live> {
     let (space, task): (String, String) = (row.try_get("space")?, row.try_get("task")?);
+    let Some(merged) = merged(tx, &space, &task).await? else {
+        return Ok(Live::NotMerged);
+    };
+    let mut for_owner = vec![];
+    let mut commits = vec![];
+    let place: Option<String> = row.try_get("place")?;
+    for one in merged {
+        match one {
+            Merged::As(commit) if place.is_some() => commits.push(commit),
+            Merged::As(one) | Merged::Elsewhere(one) => for_owner.push(one),
+        }
+    }
+    if let Some(place) = place.filter(|_| !commits.is_empty()) {
+        let there = sqlx::query("SELECT contains, gone, why FROM artifacts WHERE space=? AND id=?")
+            .bind(&space)
+            .bind(place)
+            .fetch_one(tx)
+            .await?;
+        let unread = there.try_get("gone")? || there.try_get::<Option<&str>, _>("why")?.is_some();
+        let answers = contained::of(&there)?.unwrap_or_default();
+        for commit in commits {
+            let answer = answers.iter().find(|one| one.version == commit).cloned();
+            let answer = answer.map(|one| match unread {
+                true => one.unread(),
+                false => one,
+            });
+            match answer {
+                None => {
+                    return Ok(Live::CannotTell(
+                        "Orchard has not asked about it yet.".into(),
+                    ));
+                }
+                Some(one) => match one.is {
+                    Contains::Yes => {}
+                    Contains::No => return Ok(Live::Not(one.says)),
+                    Contains::CannotTell => return Ok(Live::CannotTell(one.says)),
+                },
+            }
+        }
+    }
+    let asks = for_owner.join(" ");
     let said: Option<String> = row.try_get("is_live")?;
-    let by_owner = |change: String| match said.as_ref() == Some(&change) {
-        true => (Live::Yes, Some(change)),
-        false => (Live::OwnerSays(change.clone()), Some(change)),
-    };
-    let merged = match merged(tx, &space, &task).await? {
-        Some(Merged::As(commit)) => commit,
-        Some(Merged::Elsewhere(result)) => return Ok(by_owner(result)),
-        None => return Ok((Live::NotMerged, None)),
-    };
-    let Some(place) = row.try_get::<Option<String>, _>("place")? else {
-        return Ok(by_owner(merged));
-    };
-    let there = sqlx::query("SELECT contains, gone, why FROM artifacts WHERE space=? AND id=?")
-        .bind(&space)
-        .bind(place)
-        .fetch_one(tx)
-        .await?;
-    let unread = there.try_get("gone")? || there.try_get::<Option<&str>, _>("why")?.is_some();
-    let answers = contained::of(&there)?.unwrap_or_default();
-    let answer = answers.into_iter().find(|one| one.version == merged);
-    let answer = answer.map(|one| match unread {
-        true => one.unread(),
-        false => one,
-    });
-    let live = match answer {
-        None => Live::CannotTell("Orchard has not asked about it yet.".into()),
-        Some(one) => match one.is {
-            Contains::Yes => Live::Yes,
-            Contains::No => Live::Not(one.says),
-            Contains::CannotTell => Live::CannotTell(one.says),
-        },
-    };
-    Ok((live, Some(merged)))
+    Ok(match asks.is_empty() || said.as_ref() == Some(&asks) {
+        true => Live::Yes,
+        false => Live::OwnerSays(asks),
+    })
 }
 
 /// Everything besides the numbers that lets a flag stand still. **This is the one place that asks.**
@@ -1294,14 +1310,16 @@ impl Store {
         let (flag, result) = (known.flag.clone(), known.result().map(str::to_owned));
         drop(tx);
         let source = Source::Connector(CONNECTOR);
-        let seen = all.iter().map(|(seen, watched)| seen.filter(|_| *watched));
-        let Some(seen) = seen.collect::<Option<Vec<_>>>() else {
-            return self.cannot_read(space, source, &project, Some(&task)).await;
-        };
-        let least = seen.into_iter().fold(100.0, f64::min);
         let (Some(flag), Some(result)) = (flag, result) else {
             return Ok(());
         };
+        let seen = all.iter().map(|(seen, watched)| seen.filter(|_| *watched));
+        let Some(seen) = seen.collect::<Option<Vec<_>>>() else {
+            // What it said before can name the result of another change, see `Known::heard_of_the_task`.
+            let about = Some((&*task, None));
+            return self.cannot_read(space, source, &project, about).await;
+        };
+        let least = seen.into_iter().fold(100.0, f64::min);
         let on_for = percent(least);
         self.report(Report {
             space,
@@ -1376,7 +1394,7 @@ impl Store {
             return Ok(FlagMove::Stale);
         };
         let schedule = schedule_of(row.try_get("schedule")?)?;
-        let (mut live, _) = live(&mut tx, &row).await?;
+        let mut live = live(&mut tx, &row).await?;
         if looked.place == AtPlace::Failed && live == Live::Yes {
             live = Live::CannotTell("Nobody could look there now.".into());
         }
@@ -1635,7 +1653,8 @@ impl Store {
                     return Ok(Refusal::Outdated.into());
                 };
                 match asked {
-                    Ask::IsLive(_) => is_live = live(&mut tx, &row).await?.1,
+                    // What they were asked about, whatever is known about its merge by now.
+                    Ask::IsLive(ref change) => is_live = Some(change.clone()),
                     Ask::NextStep(_) => at.next = true,
                     Ask::Again(_) => (at.off, by_owner, at.share) = (false, false, 0.0),
                     Ask::MovedByHand(share) => {

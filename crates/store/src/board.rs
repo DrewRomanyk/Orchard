@@ -341,16 +341,50 @@ impl Known {
         its.and_then(|(_, result)| result.as_deref())
     }
 
+    /// The accepted result of this change, if the design left it out. `None` for one that it has.
+    pub fn left_out(&self, line: &str) -> Option<Option<&str>> {
+        let mut out = self.left_out.iter();
+        out.find(|(one, _)| one == line)
+            .map(|(_, result)| result.as_deref())
+    }
+
     /// The results that the task has now, one for each change that has one, in order.
     pub fn results(&self) -> impl Iterator<Item = &str> {
         self.results.iter().flatten().map(String::as_str)
     }
 
-    /// The results of every change but the last, for [`Known::task`].
+    /// The results beside [`Known::result`], for [`Known::task`].
     fn also(&self) -> Vec<&str> {
+        let whole = self.result().is_some();
         let mut all: Vec<_> = self.results().collect();
-        all.pop();
+        if whole {
+            all.pop();
+        }
         all
+    }
+
+    /// Also if the design left out all but one of them. What was said until then was about each.
+    pub fn has_several(&self) -> bool {
+        self.lines.len() + self.left_out.len() > 1
+    }
+
+    /// The flag of several changes is about all of them, and another version of the design can put them into
+    /// another order. So what was said about it is about [`Known::result`], whichever that was then, as long as
+    /// nobody accepted one of the results of now later. `accepted` has when that was.
+    fn heard_of_the_task(&mut self, accepted: &BTreeMap<String, i64>) {
+        let Some(result) = self.result().map(str::to_owned) else {
+            return;
+        };
+        let newest = self.results().filter_map(|one| accepted.get(one)).max();
+        let newest = newest.copied().unwrap_or(0);
+        self.heard.retain_mut(|heard| {
+            let word = &mut heard.view;
+            if word.flag.is_none() {
+                return true;
+            }
+            word.result.clone_from(&result);
+            word.read_at >= newest
+        });
     }
 
     /// `words` are its own, in the form that the rules take, and `also` is what [`Known::also`] gives.
@@ -359,6 +393,7 @@ impl Known {
             approved: self.approved(),
             result: self.result(),
             also,
+            several: self.has_several(),
             flag: self.flag.as_deref(),
             new_flag: false,
             dropped: self.dropped.is_some(),
@@ -667,7 +702,7 @@ impl Board {
 
         let words = sqlx::query("SELECT * FROM words WHERE space=? ORDER BY id")
             .bind(space)
-            .fetch_all(tx)
+            .fetch_all(&mut *tx)
             .await?;
         for row in &words {
             let name: String = row.try_get("name")?;
@@ -691,6 +726,27 @@ impl Board {
             tasks[place(row.try_get("task")?)?]
                 .heard
                 .push(Heard { id, view });
+        }
+        let flags = |known: &Known| {
+            known.has_several() && known.heard.iter().any(|heard| heard.view.flag.is_some())
+        };
+        if tasks.iter().any(flags) {
+            // Of a result from before Orchard kept that nobody knows it.
+            let accepted: Vec<(String, i64)> = sqlx::query_as(
+                "SELECT d.result, max(d.turn) FROM result_decisions d
+                JOIN results r ON r.space=d.space AND r.id=d.result
+                JOIN phases p ON p.space=r.space AND p.id=r.phase
+                WHERE d.space=?1 AND d.turn IS NOT NULL AND r.decision='accepted' AND r.superseded=0
+                AND EXISTS (SELECT 1 FROM words w WHERE w.space=?1 AND w.task=p.task AND w.flag IS NOT NULL)
+                GROUP BY d.result",
+            )
+            .bind(space)
+            .fetch_all(&mut *tx)
+            .await?;
+            let accepted = accepted.into_iter().collect();
+            for known in tasks.iter_mut().filter(|known| flags(known)) {
+                known.heard_of_the_task(&accepted);
+            }
         }
         let mut waiting: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for (at, known) in tasks.iter().enumerate() {
@@ -818,8 +874,18 @@ impl<'a> Look<'a> {
         };
         let result = known.result_of(line);
         result.is_some_and(|result| {
-            now.is_merged(result) || known.sent.get(result) == Some(&Sent::Merged)
+            let at_github = known.sent.get(result) == Some(&Sent::Merged);
+            now.is_merged(result) || at_github && !now.owner_says_not_merged(result)
         })
+    }
+
+    /// Whether what stands on this change can begin on the base branch: somebody who can tell says now that
+    /// it is in there. GitHub alone cannot, because a pull request can go into another branch.
+    pub fn has_the_code_of(&self, task: &str, line: &str) -> bool {
+        let known = self.board.find(task);
+        let result = known.and_then(|known| known.result_of(line));
+        let now = self.find(task).zip(result);
+        now.is_some_and(|(now, result)| now.is_merged_now(result))
     }
 
     fn reads(&self, id: &str, point: Point) -> Reading {

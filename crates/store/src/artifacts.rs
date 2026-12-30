@@ -22,7 +22,7 @@ use crate::{
     artifact_links::{self, Link, LinkView, UNREADABLE},
     contained::{self, STILL_WANTED},
     drafted::{HAS_YES, ReadAs, keep_drafted, kept_of},
-    holds::read_hold,
+    holds::{self, STILL_READ},
     overrides::BY_ITSELF,
     requests_outside::{self, AskedNews, ComesLater, parts_json},
     values::{from_json, json},
@@ -287,11 +287,12 @@ impl Store {
     /// Everything that some task still needs. Whoever looks decides how often. While something may
     /// happen by itself there, a finished task counts too, until nothing changes any more. So it does
     /// until what failed there is asked for again. What waits for its answer needs no task at all. An
-    /// archived project needs nothing.
+    /// archived project needs nothing. Whatever says whether somebody holds the same change is there as
+    /// long as that is, or a word from long ago would hold it.
     pub async fn to_look(&self, space: &str, now: i64) -> Result<Vec<ToLook>> {
         let rows = sqlx::query(&format!(
-            "SELECT id, kind, theirs, version, asked_at, not_before FROM artifacts a
-            WHERE space=?1 AND (EXISTS (SELECT 1 FROM action_requests q
+            "WITH needed AS (SELECT a.id FROM artifacts a
+            WHERE a.space=?1 AND (EXISTS (SELECT 1 FROM action_requests q
                 WHERE q.space=a.space AND q.artifact=a.id AND q.replaced=0
                 AND q.state IN ('asked','running'))
             OR EXISTS (SELECT 1 FROM artifact_links l
@@ -310,8 +311,12 @@ impl Store {
                 AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=l.space AND d.task=l.task
                     AND d.taken_up IS NULL)
                 AND NOT EXISTS (SELECT 1 FROM archived_projects j WHERE j.space=t.space
-                    AND j.project=t.project)))
-            ORDER BY coalesce(asked_at,0), id"
+                    AND j.project=t.project))))
+            SELECT o.id, o.kind, o.theirs, o.version, o.asked_at, o.not_before FROM artifacts o
+            WHERE o.space=?1 AND (o.id IN (SELECT id FROM needed) OR o.hold IS NOT 'none'
+                AND o.id IN (SELECT s.other FROM needed n JOIN same_changes s
+                    ON s.space=?1 AND s.artifact=n.id) AND {STILL_READ})
+            ORDER BY coalesce(o.asked_at,0), o.id"
         ))
         .bind(space)
         .bind(now - STAYS)
@@ -432,6 +437,9 @@ impl Store {
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
+                if !before.gone {
+                    holds::mark_if_held(&mut tx, space, id).await?;
+                }
                 requests_outside::unread(&mut tx, (space, id), before.began(now)?, now).await?;
                 (reading, news, vec![])
             }
@@ -603,7 +611,8 @@ async fn keep_reading(
         first,
     };
     keep_drafted(tx, (space, id), read).await?;
-    read_hold(tx, (space, id, before.look), kind, &reading.fields).await?;
+    let at = (space, id, before.look);
+    holds::read_hold(tx, at, kind, &reading.fields).await?;
     requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;
     settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let own = new_actions(tx, space, id, kind).await?;

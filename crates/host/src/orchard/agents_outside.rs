@@ -6,8 +6,8 @@ use orchard_core::{
     request::State,
 };
 use orchard_store::{
-    self as store, About, ArtifactNewsView, GivenNews, Linked, NewLink, OwnAction, Waiting,
-    WaitsFor, WantedAction,
+    self as store, About, ArtifactNewsView, GivenNews, Linked, NewLink, OwnAction, TaskView,
+    Waiting, WaitsFor, WantedAction,
 };
 
 use super::{
@@ -511,20 +511,27 @@ impl Orchard {
         Ok(told.collect())
     }
 
-    /// For the brief of a phase.
-    pub(super) async fn linked_to(&self, task: &str) -> Reply<Vec<LinkedOutside>> {
+    /// For the brief of a phase. The pull request of another change of the task is not for it.
+    pub(super) async fn linked_to(
+        &self,
+        view: &TaskView,
+        position: usize,
+    ) -> Reply<Vec<LinkedOutside>> {
+        let task = &view.summary.id;
+        let phase = &view.summary.phases[position].id;
+        let others = self.store.of_other_changes(SPACE, phase).await?;
         let there = self.store.artifacts(SPACE).await?;
         if there
             .iter()
-            .all(|one| one.links.iter().all(|link| link.task != task))
+            .all(|one| one.links.iter().all(|link| link.task != *task))
         {
             return Ok(vec![]);
         }
         let all = self.all_kinds().await?;
         let linked = there.iter().filter_map(|one| {
-            let link = one.links.iter().find(|link| link.task == task)?;
+            let link = one.links.iter().find(|link| link.task == *task)?;
             let short = summary(&all, one);
-            Some(LinkedOutside {
+            (!others.contains(&short.id)).then_some(LinkedOutside {
                 id: short.id,
                 kind: short.kind,
                 role: link.role.clone(),

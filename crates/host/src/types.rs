@@ -931,6 +931,10 @@ sent! {
         id: Id,
         /// The title of the one that has to be merged before it.
         stands_on: String,
+        /// Somebody works on it anew: it is new or comes back. A yes to start counts for its steps too.
+        anew: bool,
+        /// It was merged already, so nothing more is built for it.
+        merged: bool,
     }
 
     struct ChangeOut {
@@ -938,6 +942,11 @@ sent! {
         title: String,
         /// What becomes of it and of its pull request. Orchard closes nothing by itself.
         says: String,
+        ;
+        /// The number of the one that is open, and stays so.
+        pull_request: i64,
+        /// Sending it has not finished, so nobody knows what of it is there.
+        unfinished: bool,
     }
 
     struct TaskChange {
@@ -953,6 +962,8 @@ sent! {
         ;
         /// The `id` of the change that has to be merged before it.
         stands_on: Id,
+        /// The design left it out, whatever became of it since. It can be merged all the same.
+        out: bool,
     }
 
     /// Orchard opens a draft of the work by itself, and puts later work of the task onto it. It ends with
@@ -3655,13 +3666,15 @@ received! {
 
     struct ReadChanges {
         named: Vec<ReadChange>,
-        /// Each `ChangeOut.id`.
-        out: Vec<Id>,
-        /// The `leftOut.id` of each of `Task.changes` that is not merged. This ends them.
+        out: Vec<ReadChangeOut>,
+        /// The `leftOut.id` of each of `Task.changes` that this design names and that is not merged. This ends
+        /// them.
         left_out: Vec<Id>,
     }
 
-    struct ReadChange { name: String, id: Option<Id>, }
+    struct ReadChange { name: String, id: Option<Id>, merged: Option<bool>, }
+
+    struct ReadChangeOut { id: Id, pull_request: Option<i64>, unfinished: Option<bool>, }
 
     /// Both from `MayDraft`, as they were on screen. If one is another one now, the tap is outdated.
     struct YesToDrafts { says: String, shown: String, }

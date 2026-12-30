@@ -7,6 +7,7 @@ import { ROWS } from "../components/row.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Place, Quote } from "../ui/parts.tsx";
 import { lastOfAgent } from "../ui/phases.ts";
+import type { OneChange } from "../ui/changes.ts";
 import { href } from "../ui/route.ts";
 import { nameOf, newerIn, textAt, type TextAt } from "../ui/design.ts";
 import { isText, type At } from "../ui/way.ts";
@@ -64,7 +65,7 @@ const LINE = "flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y
 export function Asked({ view, at, phase, named, looking, look }: {
   view: TaskView; at: At; phase: Phase | undefined; named: Named | undefined; looking: string | undefined; look: (at: string | undefined) => void;
 }) {
-  const { task } = view;
+  const task: OneChange = view.task;
   const there = useAsksThere(task).there.length > 0;
   const standing = useStanding(task);
   const needs = standing?.about.some(({ section, artifactId }) => section === "needs_you" && artifactId === undefined);
@@ -92,7 +93,7 @@ export function Asked({ view, at, phase, named, looking, look }: {
       })}
       {!alone && !dropped && (isText(at) ? <DesignAsks at={at} view={view} phase={phase} />
         : phase && (typeof at !== "string" || at === "ok") ? <PhaseBody key={phase.id} phase={phase} view={view} except={named?.request} result={<ResultAsks phase={phase} view={view} />} />
-        : typeof at === "string" && at !== "ok" && <Sent at={at} view={view} looking={looking} look={look} />)}
+        : typeof at === "string" && at !== "ok" && !task.change?.out && <Sent at={at} view={view} looking={looking} look={look} />)}
       {at === "ok" && !alone && <ReviewTextPart task={task} />}
       {above && newerIn(task) && !dropped && <p className="note">{goesOnWithOlder(task)} <button type="button" className="link" onClick={() => view.design()}>Read it</button></p>}
       {above && !dropped && <Wishes task={task} />}

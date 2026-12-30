@@ -53,6 +53,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   const optional = chosenFor();
   const names = isNewest ? task.namesChanges : undefined;
   // Nobody works any more on what this design takes out.
+  const named = new Set(names?.changes.flatMap(({ id, merged }) => (id === undefined || merged ? [] : [id])));
   const out = new Set(names?.out.flatMap(({ id }) => task.changes?.find((one) => one.id === id)?.phaseIds ?? []));
   const on = steps.filter((step) => isOn(optional, step) && !out.has(step.id));
   const phases = unfinished(task).filter(({ id }) => !out.has(id) && steps.some((step) => step.id === id));
@@ -74,15 +75,15 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
     running: publication || designing ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: stepIn(task, p), accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: stepIn(task, p) }] : []; }) : [],
     leftOut: leftOut(task), names,
-    skipped: (task.changes ?? []).filter(({ state }) => state !== "merged").flatMap(({ id }) => leftOut(ofChange(task, id)) ?? []), optional: task.optional, found: reviewOf(task, revision)?.review,
+    skipped: (task.changes ?? []).filter(({ id, state }) => (names ? named.has(id) : state !== "merged" && state !== "out")).flatMap(({ id }) => leftOut(ofChange(task, id)) ?? []), optional: task.optional, found: reviewOf(task, revision)?.review,
     drafts: drafts.facts,
     rollouts: plans.map(({ says, shown, before, missing }) => ({ says, shown, before, missing })), wrong,
   };
   const { chosen, agent: { draft, picked, keeps, receipt } } = itself;
   const [refused, setRefused] = useState(false);
   const { closes, running, results } = now;
-  // One that this approval switches off does not come back.
-  const back = [...new Set([now.leftOut, ...now.skipped].flatMap((one) => one?.phases ?? []))].filter((name) => on.some((step) => step.name === name));
+  // One that this approval switches off does not come back, nor one of a change on which nothing more is built.
+  const back = [...new Set([names && named.size === 0 && names.changes.length > 0 ? undefined : now.leftOut, ...now.skipped].flatMap((one) => one?.phases ?? []))].filter((name) => on.some((step) => step.name === name));
   const starts = itself.phases.length > 0;
   const begins = starts && !later;
   // The agent beside the tap is there at once, and does not take the place of a list under the finger.
@@ -111,7 +112,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
     void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
       revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
       stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id), ...(was.leftOut && { leftOut: was.leftOut.id }),
-      ...((was.names || was.skipped.length > 0) && { changes: { named: (was.names?.changes ?? []).map(({ name, id }) => ({ name, ...(id !== undefined && { id }) })), out: (was.names?.out ?? []).map(({ id }) => id), leftOut: was.skipped.map(({ id }) => id) } }),
+      ...((was.names || was.skipped.length > 0) && { changes: { named: (was.names?.changes ?? []).map(({ name, id, merged }) => ({ name, ...(id !== undefined && { id }), ...(merged && { merged }) })), out: (was.names?.out ?? []).map(({ id, pullRequest, unfinished }) => ({ id, ...(pullRequest !== undefined && { pullRequest }), ...(unfinished && { unfinished }) })), leftOut: was.skipped.map(({ id }) => id) } }),
       ...(startsItself && { startsItself }), ...(was.optional && { optional: chosenFor(was.optional) }), ...(moves && { rollouts: readPlans(was.rollouts) }), ...yesTo(was.drafts),
     }, {
       say: (now) => `Approved ${designing ? `design ${name}` : name}. ${startsItself ? (now.startsItself?.says ?? "It has started.") + receipt(agent?.name ?? "") : "Nothing has started."}`,
@@ -159,7 +160,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
       {again && task.rollouts.some((one) => !isOver(one) && one.state !== "done") && <p>What you agreed to for {task.rollouts.length === 1 ? "the flag" : "its flags"} stays as it is. You can change that under Rollout.</p>}
       {projectUnread && <Unread />}
       <OlderChecks task={task} project={project} focus="approve" taken={setTaken} />
-      {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} all={on} fresh={names?.changes.filter(({ id }) => id === undefined).length} of={itself} />}
+      {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} all={on} fresh={names?.changes.filter(({ anew }) => anew).length} of={itself} />}
       <OpensDraft of={drafts} busy={change.busy} />
       {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched, word)} /></p>}
       <Decide about={<span>{designing ? "Design" : "Brief"} {name}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={!again && <Follows view={view} />}>

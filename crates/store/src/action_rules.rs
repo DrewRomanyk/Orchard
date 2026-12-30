@@ -22,7 +22,7 @@ use crate::{
     artifacts::{OfKind, to_json, value_of, values, values_json},
     commands::{Refusal, Tap, Tapped, Touches},
     drafted::{HAS_YES, kept_of},
-    holds::{merges, merging, stops_tap, was_held},
+    holds::{merges, merging, says_now, stops_tap, was_held},
     leads::may_act,
     needs_person::{About, NeedsPerson, held},
     overrides::{self, BY_ITSELF},
@@ -630,7 +630,7 @@ impl Store {
             let Some(rule) = counts(&mut tx, place, &there.kind, kind).await? else {
                 continue;
             };
-            if is_over(&mut tx, space, task, rule.choice.who).await? {
+            if is_over(&mut tx, space, (task, artifact), rule.choice.who).await? {
                 continue;
             }
             let says = rule.choice.says_already();
@@ -934,8 +934,8 @@ impl Store {
         now: i64,
     ) -> Result<bool> {
         self.before_request(async |tx| {
-            let row: Option<(String, String, String, String)> = sqlx::query_as(
-                "SELECT a.id,a.kind,x.action,x.input FROM artifact_actions x
+            let row: Option<(String, String, String, String, bool)> = sqlx::query_as(
+                "SELECT a.id,a.kind,x.action,x.input,x.held FROM artifact_actions x
                 JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
                 WHERE x.space=? AND x.id=? AND x.operation=? AND x.state='running'
                 AND x.rule IS NULL AND x.digest=? AND x.version=a.version AND a.gone=0",
@@ -946,14 +946,16 @@ impl Store {
             .bind(&kind.digest)
             .fetch_optional(&mut *tx)
             .await?;
-            let Some((artifact, name, action, input)) = row else {
+            let Some((artifact, name, action, input, held)) = row else {
                 return Ok(false);
             };
             let says = values(&input)?;
             let what = (&*action, &says);
-            if stops_tap(tx, (space, &artifact), (&name, kind), what)
-                .await?
-                .is_some()
+            // Only a merge waits for a hold, and not the comment that says why it has to.
+            if held && merges((&name, kind), &action, &says)
+                || stops_tap(tx, (space, &artifact), (&name, kind), what)
+                    .await?
+                    .is_some()
             {
                 return Ok(false);
             }
@@ -979,6 +981,50 @@ impl Store {
             Ok(true)
         })
         .await
+    }
+
+    /// Right before the program of a merge starts that asks nothing itself. The merge is written down
+    /// already, and since then somebody can have set a hold, also one that is over by now.
+    pub async fn may_still_merge(
+        &self,
+        space: &str,
+        id: &str,
+        operation: &str,
+        kind: &OfKind,
+    ) -> Result<bool> {
+        let mut tx = self.0.begin().await?;
+        type Row = (String, String, String, String, String, bool, Option<String>);
+        let row: Option<Row> = sqlx::query_as(
+            "SELECT a.id,a.kind,x.action,x.input,x.version,x.rule IS NOT NULL,x.task
+            FROM artifact_actions x JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
+            WHERE x.space=? AND x.id=? AND x.operation=? AND x.state='running' AND x.digest=?
+            AND x.version=a.version AND a.gone=0 AND x.held=0",
+        )
+        .bind(space)
+        .bind(id)
+        .bind(operation)
+        .bind(&kind.digest)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((artifact, name, action, input, version, by_rule, task)) = row else {
+            return Ok(false);
+        };
+        let (says, here) = (values(&input)?, (space, &*artifact));
+        let (of_kind, what) = ((&*name, kind), (&*action, &says));
+        if stops_tap(&mut tx, here, of_kind, what).await?.is_some() {
+            return Ok(false);
+        }
+        if !by_rule {
+            return Ok(true);
+        }
+        let now = says_now(&mut tx, space, &artifact).await?;
+        let free = merging(&mut tx, here, of_kind, what, (&version, &now)).await?;
+        let Some(task) = task.filter(|_| free == Merging::Free) else {
+            return Ok(false);
+        };
+        let at = (space, &*artifact, &*action);
+        let kept = needs(&mut tx, at, (&task, &says), of_kind).await?;
+        Ok(kept.is_none())
     }
 
     /// Its next try is due, and this is in its way. That passes, or it is the end. Says whether
@@ -1261,7 +1307,7 @@ pub(crate) async fn rules_by_itself(
         };
         let rule = counts(tx, place, &kind, of_kind).await?;
         if let Some(rule) = rule.filter(|rule| rule.choice.who == Who::ByItself)
-            && !is_over(tx, space, &task, Who::ByItself).await?
+            && !is_over(tx, space, (&task, artifact), Who::ByItself).await?
         {
             all.push(rule);
         }
@@ -1299,7 +1345,8 @@ async fn allowed(
         Some(draft) if draft.asker == Asker::Lead => Who::Lead,
         Some(_) => Who::Worker,
     };
-    let is_over = is_over(tx, space, wanted.what.task, who).await?;
+    let of = (wanted.what.task, wanted.what.artifact);
+    let is_over = is_over(tx, space, of, who).await?;
     let project = project_of(tx, space, wanted.what.task).await?;
     let Some(project) = project.filter(|_| !is_over) else {
         return Ok(Err(NotNow::TaskIsOver.into()));
@@ -1475,6 +1522,36 @@ pub(crate) fn what_it_is(
     does.all()
 }
 
+/// Questions to the owner from before Orchard wrote down what they do. Only their kind can tell all of it.
+pub(crate) async fn name_older(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    kind: &OfKind,
+) -> Result<()> {
+    let older: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT x.id, a.kind, x.action, x.input FROM artifact_actions x
+        JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
+        WHERE x.space=? AND x.artifact=? AND x.state='asks' AND x.does IS NULL AND x.digest=?",
+    )
+    .bind(space)
+    .bind(artifact)
+    .bind(&kind.digest)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (id, name, action, input) in older {
+        let does = what_it_is((&name, kind), &action, &values(&input)?);
+        let does: Vec<_> = does.into_iter().map(Action::name).collect();
+        sqlx::query("UPDATE artifact_actions SET does=? WHERE space=? AND id=?")
+            .bind(json(&does))
+            .bind(space)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    Ok(())
+}
+
 async fn needs(
     tx: &mut SqliteConnection,
     (space, artifact, action): (&str, &str, &str),
@@ -1600,16 +1677,37 @@ async fn ask_owner(
 
 /// Whether nobody may act for this task any more without the owner. The accepted result of the whole
 /// task ends the right of the Lead and of the worker. What the owner lets happen by itself goes on,
-/// because a merge often can only happen then. It ends with a dropped task and a complete initiative.
-async fn is_over(tx: &mut SqliteConnection, space: &str, task: &str, who: Who) -> Result<bool> {
+/// because a merge often can only happen then. It ends with a dropped task, a complete initiative and a
+/// design that left out the change that this is the pull request of.
+async fn is_over(
+    tx: &mut SqliteConnection,
+    space: &str,
+    (task, artifact): (&str, &str),
+    who: Who,
+) -> Result<bool> {
     if Touches::Task(task)
         .stops_request(tx, space)
         .await?
         .is_some()
+        || is_of_what_is_out(tx, space, artifact).await?
     {
         return Ok(true);
     }
     Ok(who != Who::ByItself && is_accepted(tx, space, task).await?)
+}
+
+/// Whether nobody works any more on whatever this is the pull request of. If Orchard did not open it, the steps
+/// where the owner has it say that. Without one nobody can tell, and then it is of the whole task.
+async fn is_of_what_is_out(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<bool> {
+    sqlx::query_scalar(
+        "WITH its AS (SELECT line FROM changes_of_artifacts WHERE space=?1 AND artifact=?2
+            UNION ALL SELECT line FROM linked_changes WHERE space=?1 AND artifact=?2)
+        SELECT count(*)>0 AND count(*)=count(l.out_by) FROM its JOIN lines l ON l.space=?1 AND l.id=its.line",
+    )
+    .bind(space)
+    .bind(artifact)
+    .fetch_one(tx)
+    .await
 }
 
 async fn is_accepted(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<bool> {

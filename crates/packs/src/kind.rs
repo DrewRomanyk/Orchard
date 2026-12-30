@@ -321,6 +321,8 @@ pub enum Acted {
     },
     Refused(String),
     AccountChanged(String),
+    /// Nothing happened, because somebody holds the merge at its source. No look may have seen that.
+    Held(String),
     Unsure(String),
     /// Proof that it did not happen and cannot happen any more.
     DidNot(String),
@@ -790,13 +792,23 @@ impl Kind {
         })?;
         let share = file.share.map(|one| by_share(one, &fields, &actions));
         let share = share.transpose()?;
-        for step in share.iter().flat_map(|share| [&share.set, &share.off]) {
-            let action = actions.iter().find(|one| one.name == *step);
-            ensure(!action.is_some_and(|one| merges(&file.name, one)), || {
-                format!(
-                    "share cannot use {step}, because that counts as a merge and no schedule merges anything"
-                )
-            })?;
+        let none = Values::new();
+        let steps_of = |one: &ByShare| {
+            [
+                (one.set.clone(), none.clone()),
+                (one.off.clone(), one.off_input.clone()),
+            ]
+        };
+        for (step, says) in share.iter().flat_map(steps_of) {
+            let action = actions.iter().find(|one| one.name == step);
+            ensure(
+                !action.is_some_and(|one| merges(&file.name, one, &says)),
+                || {
+                    format!(
+                        "share cannot use {step}, because that counts as a merge and no schedule merges anything"
+                    )
+                },
+            )?;
         }
         ensure(draft.is_none() || share.is_none(), || {
             "a kind cannot have both draft and share: a schedule moves a share by itself, and nothing \
@@ -1041,7 +1053,9 @@ impl Kind {
                 Some(Err(why)) => (Acted::Refused(why), result.1),
                 None => {
                     let acted = match result.0 {
-                        known @ (Acted::Refused(_) | Acted::AccountChanged(_)) => known,
+                        known @ (Acted::Refused(_) | Acted::AccountChanged(_) | Acted::Held(_)) => {
+                            known
+                        }
                         Acted::Unsure(why) => Acted::Refused(format!(
                             "{why} It had not asked for permission to send yet."
                         )),
@@ -1487,6 +1501,9 @@ impl Kind {
             }
             ("accountChanged", "act") if self.asks_before.contains(action) => {
                 Ok(Acted::AccountChanged(says(&body)?))
+            }
+            ("held", "act") if self.merge.is_some() && self.action(action).is_some() => {
+                Ok(Acted::Held(says(&body)?))
             }
             ("refused", "act") => Ok(Acted::Refused(says(&body)?)),
             ("did_not", "did_it") => Ok(Acted::DidNot(says(&body)?)),
@@ -2148,9 +2165,9 @@ fn merge(file: MergeFile, fields: &[Titled]) -> Result<MergeOf, String> {
     })
 }
 
-/// Whether this one counts as a merge as its kind has it, see [`Does::all`]. Turning a flag off is no
+/// Whether this one counts as a merge as its kind has it and with these words, see [`Does::all`]. Turning a flag off is no
 /// reason to look away here.
-fn merges(kind: &str, action: &KindAction) -> bool {
+fn merges(kind: &str, action: &KindAction, says: &Values) -> bool {
     let none = Values::new();
     let does = Does {
         kind,
@@ -2158,7 +2175,7 @@ fn merges(kind: &str, action: &KindAction) -> bool {
         runs: &action.name,
         later: action.later.as_ref(),
         share: None,
-        said: [&none, &none],
+        said: [&none, says],
     };
     does.all().contains(&Action::Merge)
 }

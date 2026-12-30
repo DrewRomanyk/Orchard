@@ -137,6 +137,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let first = TaskChange {
         facts: ChangeFacts::default(),
         stands_on: None,
+        out: None,
         ..task_change(ChangeState::Waits)
     };
     let others = all(ChangeState::ALL, |state| json(&task_change(state)));
@@ -152,6 +153,8 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let new = NamedChange {
         id: None,
         stands_on: None,
+        anew: None,
+        merged: None,
         ..named_change()
     };
     add("NamedChange", vec![json(&named_change()), json(&new)]);
@@ -990,6 +993,7 @@ const PARTS: &[&str] = &[
     "OneFolder",
     "PhaseLine",
     "ReadChange",
+    "ReadChangeOut",
     "ReadChanges",
     "RevisionLine",
     "RunningWorker",

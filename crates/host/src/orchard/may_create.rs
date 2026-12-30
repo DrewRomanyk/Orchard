@@ -790,6 +790,19 @@ impl Orchard {
         self.show_may_create(project).await
     }
 
+    /// Whether the newest design names a change that nobody works on yet.
+    async fn adds_a_change(&self, view: &TaskView) -> Reply<bool> {
+        let newest = view.revisions.iter().map(|one| one.number).max();
+        let Some(newest) = newest else {
+            return Ok(false);
+        };
+        let named = (self.store).changes_named(SPACE, &view.summary.id, newest);
+        Ok(match named.await? {
+            Ok(now) => now.lines.contains(&None) || !now.back.is_empty(),
+            Err(_) => false,
+        })
+    }
+
     /// What the owner can allow with the approval of a design: a draft of its work, by itself. Without a
     /// `task` it is for each one of a list.
     async fn drafts_there(
@@ -798,14 +811,6 @@ impl Orchard {
         task: Option<&TaskView>,
     ) -> Reply<(Drafts, tokio::sync::OwnedMutexGuard<()>)> {
         if let Some(view) = task {
-            // A no ends the right of the whole task, whichever change it was about.
-            for change in view.named() {
-                if (self.store.no_to_wish(SPACE, &change.id).await?).is_some() {
-                    return Err(blocked(
-                        "You said no to a pull request of this task, so each one of it waits for you.",
-                    ));
-                }
-            }
             let is_open = |one: &SendingView| {
                 let stood = store::Stood::Open;
                 one.of_design
@@ -813,10 +818,19 @@ impl Orchard {
             };
             let is_sent =
                 |change: &store::LineView| change.sending.as_ref().is_some_and(|one| !is_open(one));
-            if view.named().count() > 0 && view.named().all(is_sent) {
-                return Err(blocked(
-                    "Something was sent for this task already, so what comes after it waits for you.",
-                ));
+            // A no holds for its own change whatever they allow now, and the right is for the others.
+            let (mut none_left, mut said_no) = (view.named().count() > 0, false);
+            for change in view.named() {
+                let no = self.store.no_to_wish(SPACE, &change.id).await?.is_some();
+                none_left &= no || is_sent(change);
+                said_no |= no;
+            }
+            if none_left && !self.adds_a_change(view).await? {
+                return Err(blocked(if said_no {
+                    "You said no to a pull request of this task, so each one of it waits for you."
+                } else {
+                    "Something was sent for this task already, so what comes after it waits for you."
+                }));
             }
         }
         let at = RulesFor::Project(&project.id);

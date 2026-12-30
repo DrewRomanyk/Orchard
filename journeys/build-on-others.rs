@@ -1077,6 +1077,7 @@ const ONE_FOR_EACH_TASK: &str = "DROP TRIGGER drafts_accepted; DROP TRIGGER draf
     DROP TRIGGER drafts_marked_same; DROP TRIGGER drafts_marked_sent; DROP TRIGGER drafts_marked_known;
     DROP TRIGGER draft_yes_sent_back; DROP TRIGGER draft_yes_new_design; DROP TRIGGER draft_yes_brought_back;
     DROP TRIGGER draft_yes_dropped; DROP TRIGGER draft_yes_not_happened;
+    DROP VIEW link_phases; DROP VIEW linked_changes; DROP VIEW linked_steps; DROP VIEW changes_of_artifacts;
     DROP VIEW artifacts_of_tasks; DROP VIEW linked_or_sent; DROP VIEW artifacts_sent_as_drafts;
     DROP VIEW drafts_sent; ALTER TABLE sendings DROP COLUMN onto; DROP INDEX sent_once;
     ALTER TABLE sendings DROP COLUMN joined;

@@ -347,7 +347,8 @@ struct Accepted {
     task: String,
     position: i64,
     arrived: bool,
-    /// The task is dropped or its project is put away. Then Orchard adds nothing.
+    /// The task is dropped, its project is put away, or its design left this change out. Then Orchard adds
+    /// nothing.
     rests: bool,
 }
 
@@ -381,9 +382,23 @@ async fn accepted(data: &mut SqliteConnection) -> Result<Vec<Accepted>> {
         }
         false => "0",
     };
+    // Nor could a design leave a change out before there was this column.
+    let can_be_out: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('lines') WHERE name='out_by')
+            AND EXISTS (SELECT 1 FROM pragma_table_info('phases') WHERE name='line')",
+    )
+    .fetch_one(&mut *data)
+    .await?;
+    let out = match can_be_out {
+        true => {
+            "EXISTS (SELECT 1 FROM lines l WHERE l.space=p.space AND l.id=p.line
+                AND l.out_by IS NOT NULL)"
+        }
+        false => "0",
+    };
     let sql = format!(
         "SELECT r.space, r.id AS result, r.files, r.decided_at, r.phase, p.task, p.position,
-            g.at IS NOT NULL AS arrived, {away} OR EXISTS (SELECT 1 FROM drops d
+            g.at IS NOT NULL AS arrived, {away} OR {out} OR EXISTS (SELECT 1 FROM drops d
                 WHERE d.space=p.space AND d.task=p.task AND d.taken_up IS NULL) AS rests
         FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
         LEFT JOIN given g ON g.space=r.space AND g.result=r.id
@@ -478,8 +493,8 @@ async fn open_again(tx: &mut SqliteConnection, newer: &[Accepted]) -> Result<()>
 }
 
 const OPENED_AGAIN: &str = "You accepted this work, and Orchard had not added its branch to your \
-    repository yet. Since then you opened it again, dropped the task or put the project away, or \
-    nobody can tell. So this phase is open again, with the phases after it.";
+    repository yet. Since then you opened it again, dropped the task, put the project away or left \
+    this change out, or nobody can tell. So this phase is open again, with the phases after it.";
 
 /// Changes nothing about how the file is kept.
 fn there(file: &Path) -> SqliteConnectOptions {
@@ -692,6 +707,8 @@ mod tests {
         let away = "INSERT INTO archives(pause) VALUES (1)";
         let dropped = "INSERT INTO drops(space,task,at,by,note) VALUES ('s','t',1,'Drew','')";
         let taken_up = "UPDATE drops SET taken_up=2, taken_up_by='Drew'";
+        // Another version of the design has no such change any more.
+        let left_out = "UPDATE lines SET out_by=2 WHERE id=(SELECT line FROM phases WHERE id='i')";
         let reopened = "UPDATE results SET superseded=1 WHERE id='ri'";
         for (before, since, left) in [
             (vec![], vec![], holds),
@@ -700,9 +717,11 @@ mod tests {
             (vec![], vec![reopened], opened),
             (vec![], vec![dropped], opened),
             (vec![], vec![pause, away], opened),
+            (vec![], vec![left_out], opened),
             // It rested already, so nothing arrives before another tap.
             (vec![dropped], vec![], holds),
             (vec![pause, away], vec![], holds),
+            (vec![left_out], vec![], holds),
             (vec![dropped], vec![reopened], opened),
             // This data went back once, and there the same name is for other work.
             (

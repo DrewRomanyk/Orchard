@@ -377,7 +377,8 @@ fn your_change(view: &TaskView, position: usize) -> Option<YourChange> {
 fn says_which(change: &OneChange) -> String {
     let below = match change.line.stands_on {
         Some(_) => {
-            " It stands on the change that `others` marks with `below`, whose work is in your files."
+            " It stands on the change that `others` marks with `below`. Look first whether the work of that \
+             one is in your files. If it is not, do not build it again, and say so with request_help."
         }
         None => "",
     };
@@ -777,7 +778,7 @@ impl Orchard {
             told_before: told_before.collect(),
             commands: self.programs.told(worker),
             project_files: None,
-            artifacts: self.linked_to(task).await?,
+            artifacts: self.linked_to(&view, position).await?,
             skills: skills.filter(|skill| !has_read(skill)).collect(),
         })
     }

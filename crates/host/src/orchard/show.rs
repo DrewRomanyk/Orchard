@@ -763,6 +763,7 @@ fn task_change(view: &store::TaskView, line: &store::LineView, around: &Around) 
             .collect(),
         facts: change_facts(line, around),
         stands_on: line.stands_on.clone(),
+        out: line.is_out.then_some(true),
     }
 }
 
@@ -777,12 +778,11 @@ fn how_it_stands(
         return (ChangeState::Merged, "Merged.".into());
     }
     if line.is_out {
-        let says = match open {
-            Some(number) => format!(
-                "Not in the design any more. Pull request #{number} stays open, and nobody works on it."
-            ),
-            None => "Not in the design any more. Nobody works on it.".into(),
-        };
+        let mut says = "Not in the design any more. Nobody works on it.".to_owned();
+        let stays = line.sending.as_ref().and_then(|one| one.state.stays());
+        if let Some(stays) = stays.map(super::lines::stays_outside) {
+            says = format!("{says} {stays}");
+        }
         return (ChangeState::Out, says);
     }
     let mut steps = task.steps_of(&line.id);

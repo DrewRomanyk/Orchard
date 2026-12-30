@@ -1144,6 +1144,10 @@ export type ChangeOut = {
   title: string,
   /** What becomes of it and of its pull request. Orchard closes nothing by itself. */
   says: string,
+  /** The number of the one that is open, and stays so. */
+  pullRequest?: number,
+  /** Sending it has not finished, so nobody knows what of it is there. */
+  unfinished?: boolean,
 };
 
 export type ChangeProject = {
@@ -2957,8 +2961,8 @@ export type MergeHold = {
   /** Nobody can tell now whether somebody holds it where it is. Nothing merges then. */
   unknown: boolean,
   /**
-   * It is being merged: its source does that by itself now, or Orchard asked for it. No hold in
-   * Orchard stops that any more.
+   * It can still be merged: its source does that by itself now, or Orchard asked for it, also at an
+   * earlier version. No hold in Orchard stops that any more.
    */
   underWay: boolean,
   /** The owner set it in Orchard. */
@@ -3060,6 +3064,10 @@ export type NamedChange = {
   id?: string,
   /** The title of the one that has to be merged before it. */
   standsOn?: string,
+  /** Somebody works on it anew: it is new or comes back. A yes to start counts for its steps too. */
+  anew?: boolean,
+  /** It was merged already, so nothing more is built for it. */
+  merged?: boolean,
 };
 
 export type NamedChanges = {
@@ -3349,6 +3357,11 @@ export type OwnHold = {
   number: number,
   by: string,
   at: string,
+  /**
+   * The title of the other artifact on which the owner set it, if that is not this one. It is the same
+   * change, and the hold ends there.
+   */
+  on?: string,
 };
 
 /** How a limit is used, compared with its time, when it was read. It holds up nothing. */
@@ -4120,13 +4133,22 @@ export type ReadAt = {
 export type ReadChange = {
   name: string,
   id?: string,
+  merged?: boolean,
+};
+
+export type ReadChangeOut = {
+  id: string,
+  pullRequest?: number,
+  unfinished?: boolean,
 };
 
 export type ReadChanges = {
   named: Array<ReadChange>,
-  /** Each `ChangeOut.id`. */
-  out: Array<string>,
-  /** The `leftOut.id` of each of `Task.changes` that is not merged. This ends them. */
+  out: Array<ReadChangeOut>,
+  /**
+   * The `leftOut.id` of each of `Task.changes` that this design names and that is not merged. This ends
+   * them.
+   */
   leftOut: Array<string>,
 };
 
@@ -5555,6 +5577,8 @@ export type TaskChange = {
   phaseIds: Array<string>,
   /** The `id` of the change that has to be merged before it. */
   standsOn?: string,
+  /** The design left it out, whatever became of it since. It can be merged all the same. */
+  out?: boolean,
   pullRequest?: SentPullRequest,
   /** What the owner went on without. */
   leftOut?: LeftOut,
@@ -6496,7 +6520,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PullRequest: { sends: "Sends", changes: "Changes", leaves: "LeftBranch", stays: "StaysThere", create: "KindAction", wish: "WishToSend", instead: "SendingShown" },
   Ran: { asks: "Asks", models: "Model" },
   Ranked: { level: "Priority", from: "PriorityFrom" },
-  ReadChanges: { named: "ReadChange" },
+  ReadChanges: { named: "ReadChange", out: "ReadChangeOut" },
   Refusal: { error: "Problem" },
   Refused: { what: "FolderKind" },
   RenewChecks: { checks: "CheckCommand", was: "CheckCommand" },

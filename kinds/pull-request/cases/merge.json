@@ -93,9 +93,24 @@
               }
             }
           }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": {
+            "data": {
+              "node": {
+                "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+                "labels": { "totalCount": 1, "nodes": [{ "name": "menu" }] },
+                "labeled": { "nodes": [] }
+              }
+            }
+          }
         }
       ],
-      "answers": [{ "refused": "Somebody changed it since you looked." }]
+      "answers": [{ "refused": "Somebody changed it since you looked. Nothing was merged." }]
     },
     {
       "ask": {

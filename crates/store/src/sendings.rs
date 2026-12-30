@@ -138,6 +138,28 @@ pub enum SendingState {
     },
 }
 
+impl SendingState {
+    /// What is there if nobody goes on with it now.
+    pub fn stays(&self) -> Option<crate::Stays> {
+        match self {
+            Self::Sending | Self::Half { .. } => Some(None),
+            Self::Opened { .. } => self.open_number().map(Some),
+        }
+    }
+
+    /// The number of a pull request that is open now.
+    pub fn open_number(&self) -> Option<i64> {
+        match self {
+            Self::Opened {
+                number,
+                stood: Stood::Open,
+                ..
+            } => Some(*number),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stood {
     Open,
@@ -1228,8 +1250,14 @@ impl Store {
         let words = board.words();
         let look = board.look(&words);
         for (task, line) in lines {
+            // The task can be merged while the design left this one out. If it comes back, its own merge counts.
+            let out = board.find(&task).and_then(|known| known.left_out(&line));
             let over = |known: point::Task<'_>| {
-                known.dropped || known.reads(Point::Merged) == Reading::Reached
+                known.dropped
+                    || match out {
+                        Some(result) => result.is_some_and(|result| known.is_merged(result)),
+                        None => known.reads(Point::Merged) == Reading::Reached,
+                    }
             };
             if !look.find(&task).is_some_and(over) {
                 let one = sending(&mut tx, space, &line).await?;
@@ -1312,11 +1340,13 @@ impl Store {
         Ok(self.change(changed).await?.rows_affected() > 0)
     }
 
-    /// The ones that did not get to the end and that the owner did not leave, each with its task.
+    /// The ones that did not get to the end and that the owner did not leave, each with its task. For a
+    /// change that the design left out nothing is to do.
     pub async fn half_sendings(&self, space: &str) -> Result<Vec<(String, SendingView)>> {
         let mut tx = self.0.begin().await?;
         let lines: Vec<(String, String)> = sqlx::query_as(
-            "SELECT task, line FROM sendings WHERE space=? AND state='half' AND let_be=0",
+            "SELECT s.task, s.line FROM sendings s JOIN lines l ON l.space=s.space AND l.id=s.line
+            WHERE s.space=? AND s.state='half' AND s.let_be=0 AND l.out_by IS NULL",
         )
         .bind(space)
         .fetch_all(&mut *tx)

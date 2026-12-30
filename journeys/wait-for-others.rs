@@ -236,6 +236,29 @@ async fn a_merge_that_only_the_owner_knows_is_marked_for_whoever_builds_on_it() 
     assert!(marked().await?);
     desk.merged(&a, true).await?;
     assert!(!marked().await?);
+
+    // Of several changes the branch needs every one.
+    let c = desk.ready("C").await?;
+    desk.another_change(&c).await?;
+    let mut results = vec![];
+    for position in 0..6 {
+        results.push(desk.accept(&c, position).await?);
+    }
+    done(desk.set(&b, None, &[on(&c)]).await?.unwrap());
+    desk.store.report(repository(&c, &results[5], true)).await?;
+    let newest = desk.plan(&c).await?.words;
+    let says = Says {
+        result: Some(&results[2]),
+        flag: None,
+        newest: newest.iter().map(|word| word.at).max().unwrap_or(0),
+        point: Point::Merged,
+        reached: true,
+        note: "",
+    };
+    done(desk.store.say(tap(), &c, says).await?.unwrap());
+    assert!(marked().await?);
+    desk.store.report(repository(&c, &results[2], true)).await?;
+    assert!(!marked().await?);
     Ok(())
 }
 

@@ -502,7 +502,12 @@ impl Desk {
 
     pub async fn unreadable(&self, source: Source<'_>, task: Option<&str>) -> Result<()> {
         let project = &self.project;
-        self.store.cannot_read("home", source, project, task).await
+        let result = match task {
+            Some(task) => self.result(task).await?,
+            None => None,
+        };
+        let about = task.map(|task| (task, result.as_deref()));
+        self.store.cannot_read("home", source, project, about).await
     }
 
     pub async fn say(

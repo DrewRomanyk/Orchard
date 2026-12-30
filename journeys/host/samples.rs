@@ -2077,7 +2077,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "Approval",
             json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "leftOut": "l",
-            "changes": {"named": [{"name": "settings", "id": "t-1"}, {"name": "phone", "id": null}], "out": ["t-3"], "leftOut": ["l"]},
+            "changes": {"named": [{"name": "settings", "id": "t-1"}, {"name": "phone", "id": null, "merged": true}],
+                "out": [{"id": "t-3", "pullRequest": 8}], "leftOut": ["l"]},
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
             "asks": asks(), "startsFrom": "main", "tries": 3},
             "drafts": {"says": "s", "shown": "mark"},
@@ -2756,6 +2757,7 @@ pub fn task_change(state: ChangeState) -> TaskChange {
         phase_ids: vec![s("p-4"), s("p-5")],
         facts: change_facts(),
         stands_on: Some(s("t-1-1")),
+        out: Some(true),
     }
 }
 
@@ -2766,6 +2768,8 @@ pub fn named_changes() -> NamedChanges {
             id: s("t-1-3"),
             title: s("Quiet hours on the watch"),
             says: s("Its pull request stays open, and nobody works on it."),
+            pull_request: Some(8),
+            unfinished: Some(true),
         }],
         wrong: Some(s("Two changes are called “phone”.")),
     }
@@ -2778,6 +2782,8 @@ pub fn named_change() -> NamedChange {
         says: s("goes on"),
         id: Some(s("t-1-2")),
         stands_on: Some(s("Quiet hours in the settings")),
+        anew: Some(true),
+        merged: Some(true),
     }
 }
 
@@ -3332,6 +3338,7 @@ pub fn artifact() -> Artifact {
                 number: 7,
                 by: s("Kim"),
                 at: s(AT),
+                on: Some(s("The card")),
             }),
             there: Some(s("the label “hold”, set by lee")),
         }),
