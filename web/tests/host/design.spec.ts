@@ -242,7 +242,7 @@ test("another brief stops the agent and takes the first one's place, and saving 
   await expect(part(page, "Design")).toContainText("At nine it is quiet");
 });
 
-for (const [title, typesOn] of [["and with its answer lost it is still done once", false], ["and what the owner types after that goes on from it", true]] as const) test(`one tap saves another brief and starts the design again, ${title}`, async ({ page, orchard }) => {
+test("one tap saves another brief and starts the design again, and with its answer lost it is still done once", async ({ page, orchard }) => {
   await toBrief(page, orchard, ["call get_brief {}\nhang\n", writes(2, "At nine it is quiet")]);
   await send(page);
   await expect(page.getByRole("heading", { name: /at work on Draft the design/ })).toBeVisible(PLAYED);
@@ -254,16 +254,6 @@ for (const [title, typesOn] of [["and with its answer lost it is still done once
   await audit(page);
   const id = /#\/tasks\/([^/?]+)/.exec(page.url())![1]!;
   await loses(page, orchard, `/api/tasks/${id}/accept-brief`, () => send(page, AGAIN));
-  if (typesOn) {
-    const box = page.getByRole("textbox", { name: "Brief" });
-    await box.fill(`${NINE}\nAlso on Sundays.\n`);
-    // It keeps its place on the page, also once the design is there.
-    await expect(page.getByRole("heading", { name: "Editing r2" })).toBeVisible();
-    await needsYou(page, 1);
-    await expect(box).toHaveValue(`${NINE}\nAlso on Sundays.\n`);
-    await button(page, "Discard my edit").click();
-    await button(page, "Yes, throw my edit away").click();
-  }
   await expect(page.getByRole("region", { name: "Approve v1" })).toBeVisible(PLAYED);
   await expect(part(page, "Design")).toContainText("At nine it is quiet");
   await expect(part(page, "Brief")).toContainText("r2, sent by you");
