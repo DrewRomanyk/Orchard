@@ -546,7 +546,13 @@ fn codex_removes_one_conversation_and_never_another() {
         let owners = list(&folder, OTHER, "vscode", Some("codex_vscode"));
         let found = listed(json!([elsewhere, owners, list(&folder, ONE, source, who)]));
         assert_eq!(forget(&found, &none, &first), (true, its.clone()));
-        assert_eq!(forget(&none, &found, &first), (true, its.clone()));
+        // Nobody can say who began one of `exec`, and whoever put it into the archive wants to keep it.
+        let from_there = if source == "exec" {
+            vec![]
+        } else {
+            its.clone()
+        };
+        assert_eq!(forget(&none, &found, &first), (true, from_there));
         // They went on with it in a copy, which has the name of the first client.
         let copy = read(OTHER.into());
         assert_eq!(forget(&found, &none, &copy), (true, vec![]));
@@ -554,6 +560,11 @@ fn codex_removes_one_conversation_and_never_another() {
         for unclear in [&there, &gone] {
             assert_eq!(forget(&found, &none, unclear), (false, vec![]));
         }
+        // There are more than Codex names at once.
+        let mut more = found.clone();
+        more["result"]["nextCursor"] = "next".into();
+        assert_eq!(forget(&more, &none, &first), (false, vec![]));
+        assert_eq!(forget(&found, &more, &first), (false, vec![]));
     }
     let whose = listed(json!([list(&folder, ONE, "vscode", None)]));
     assert_eq!(forget(&whose, &none, &first), (false, vec![]));

@@ -703,7 +703,7 @@ impl Orchard {
         Err(outdated("What your message is about changed."))
     }
 
-    async fn lead_phase(&self, project: &str) -> Reply<String> {
+    pub(super) async fn lead_phase(&self, project: &str) -> Reply<String> {
         let lead = self.project_view(project).await?.lead;
         Ok(lead.ok_or_else(|| nothing_here("Lead"))?.phase)
     }
@@ -2013,15 +2013,17 @@ impl OwnerDesk for Orchard {
         if interrupts && says.is_none() {
             return Err(interrupts::without_words());
         }
+        let steers = steers(write.steer, write.interrupt, write.working, says.is_some())?;
         // One that was made gets its answer, also if the project has no Lead since.
-        let interrupted = match interrupts && !self.store.was_made(tap).await? {
+        let is_new = !self.store.was_made(tap).await?;
+        let interrupted = match interrupts && is_new {
             true => Some(self.lead_phase(project).await?),
             false => None,
         };
         if let Some(phase) = &interrupted {
             self.can_interrupt(tap, phase).await?;
         }
-        let steered = match steers(write.steer, write.interrupt, write.working, says.is_some())? {
+        let steered = match steers && is_new {
             true => Some(self.lead_phase(project).await?),
             false => None,
         };
@@ -2115,8 +2117,7 @@ impl OwnerDesk for Orchard {
         project: &str,
         with: InterruptWith,
     ) -> Reply<Vec<LeadMessage>> {
-        let phase = self.lead_phase(project).await?;
-        self.interrupt_with(owner, OwnWords::Lead(project), &phase, &with)
+        self.interrupt_with(owner, OwnWords::Lead(project), &with)
             .await?;
         self.talk_of(project, LogPart::default()).await
     }
@@ -2632,7 +2633,7 @@ impl OwnerDesk for Orchard {
             was,
             generation,
         };
-        self.interrupt_with(owner, of, phase, &with).await?;
+        self.interrupt_with(owner, of, &with).await?;
         self.full_task(&task).await
     }
 
@@ -2990,8 +2991,7 @@ impl OwnerDesk for Orchard {
         thread: &str,
         with: InterruptWith,
     ) -> Reply<Thread> {
-        let phase = self.thread_view(thread).await?.phase;
-        self.interrupt_with(owner, OwnWords::Thread(thread), &phase, &with)
+        self.interrupt_with(owner, OwnWords::Thread(thread), &with)
             .await?;
         self.show_thread(thread).await
     }

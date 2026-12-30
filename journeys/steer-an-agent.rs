@@ -255,6 +255,7 @@ fn a_lead_and_a_thread_hear_the_owner_too() {
     hears(&orchard.get("/api/projects")[0]["lead"]["run"]);
     hears(&orchard.get(&thread)["run"]);
     let newest = orchard.get(&thread)["newest"].clone();
+    let mut sent = Vec::new();
     for (path, newest) in [(&lead, json!(1)), (&thread, newest)] {
         let mut body = write(WORDS, true, &newest);
         body["steer"] = true.into();
@@ -263,16 +264,35 @@ fn a_lead_and_a_thread_hear_the_owner_too() {
         none.as_object_mut().unwrap().remove("text");
         let (status, why) = orchard.refused(&format!("{path}/messages"), &none);
         assert_eq!(status, 400, "{why}");
+        // Whoever wants both gets neither.
+        let mut both = body.clone();
+        both["interrupt"] = true.into();
+        let (status, why) = orchard.refused(&format!("{path}/messages"), &both);
+        assert_eq!(status, 400, "{why}");
         orchard.tap(&format!("{path}/messages"), &body);
         until(path, "The owner can read it now.");
         assert_eq!(times(TOLD, &log(path)), 1, "{}", log(path));
         orchard.tap(&format!("{path}/messages"), &body);
+        sent.push(body);
     }
     assert_eq!(place.number("SELECT count(*) FROM runs"), Some(2));
     for table in ["lead_messages", "thread_messages"] {
         let kept = format!("SELECT count(*) FROM {table} WHERE says='{WORDS}'");
         assert_eq!(place.number(&kept), Some(1), "{table}");
     }
+    // The answer was lost, and the project has no Lead since. It arrived all the same.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while place.number("SELECT count(*) FROM workers WHERE state='active'") != Some(0) {
+        assert!(Instant::now() < deadline, "they are done");
+        sleep(Duration::from_millis(40));
+    }
+    let was = json!({ "accountId": STAND_IN, "startsItself": true });
+    orchard.tap(&lead, &json!({ "startsItself": false, "was": was }));
+    let messages = format!("{lead}/messages");
+    assert_eq!(orchard.tap(&messages, &sent[0]), orchard.get(&messages));
+    sent[0]["requestId"] = new_id().into();
+    let (status, why) = orchard.refused(&messages, &sent[0]);
+    assert_eq!(status, 404, "{why}");
     orchard.stop();
 }
 
