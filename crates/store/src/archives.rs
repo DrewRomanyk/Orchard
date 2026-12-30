@@ -393,7 +393,7 @@ impl Store {
         if let Some(one) = board.look(&words).waiters_elsewhere(project).next() {
             return Ok(Refusal::WaitedFor(one.title.clone()).into());
         }
-        if let Some(title) = watched(&mut tx, space, RolloutsOf::Project(project)).await? {
+        if let Some(title) = watched(&mut tx, space, RolloutsOf::Deleted(project)).await? {
             return Ok(Refusal::FlagIsOpen(title).into());
         }
         let runs: Vec<_> = runs.iter().map(|(id, n, ..)| (id, n)).collect();

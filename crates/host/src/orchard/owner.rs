@@ -473,7 +473,11 @@ impl Orchard {
                 .collect(),
             news: self.store.news_for_owner(SPACE).await?,
             actions: self.store.open_actions(SPACE).await?,
-            rollouts: self.store.rollouts(SPACE).await?,
+            rollouts: {
+                let mut all = self.store.rollouts(SPACE).await?;
+                all.extend(self.store.rollouts_left_behind(SPACE).await?);
+                all
+            },
             outside: self.titles_of_artifacts().await?,
             chosen: Vec::new(),
             by_lead: BTreeMap::new(),
@@ -1816,7 +1820,7 @@ impl OwnerDesk for Orchard {
         delete: DeleteProject,
     ) -> Reply<Vec<ArchivedProject>> {
         let tap = tap(owner, &delete.request_id);
-        self.look_who_has(tap, RolloutsOf::Project(project)).await?;
+        self.look_who_has(tap, RolloutsOf::Deleted(project)).await?;
         let _turn = self.owner_turn.lock().await;
         // Until the folders are gone nobody looks there, and whoever comes later finds no project.
         let _alone = self.alone_with(project).await?;
@@ -1855,7 +1859,7 @@ impl OwnerDesk for Orchard {
             }
             Tapped::Refused(No::FlagIsOpen(title)) => {
                 let words = format!(
-                    "Orchard still watches the flag “{title}”, and somebody can have it. Bring the \
+                    "Somebody can have the flag “{title}”, and nobody would hear of it any more. Bring the \
                      project back, and turn the flag off or move it yourself, on the page of its task. \
                      Nothing was deleted."
                 );
@@ -2472,7 +2476,8 @@ impl OwnerDesk for Orchard {
         let stops = workers(&approval.stops);
         let phases = starts.map_or_else(Vec::new, |starts| workers(&starts.phases));
         let read = approval.rollouts.as_deref().unwrap_or_default();
-        let rights = self.rights(tap, task, approval.revision, read).await?;
+        let of = (None, approval.revision);
+        let rights = self.rights(tap, task, of, read).await?;
         let shown = Approve {
             revision: approval.revision,
             newest: approval.newest,
