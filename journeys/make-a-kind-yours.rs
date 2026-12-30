@@ -213,6 +213,8 @@ impl Desk {
         }
         let mut would = self.host.get(&format!("/api/artifacts/would?{of}"));
         new["byItself"] = would["byItself"].take();
+        new["lead"] = would["lead"].take();
+        new["worker"] = would["worker"].take();
         new
     }
 
@@ -1435,5 +1437,73 @@ fn a_condition_that_an_update_takes_away_lets_one_action_rest() {
         "{now}"
     );
     assert_eq!(desk.act(&ticket, "finish", json!([]))["state"], "did");
+    desk.host.stop();
+}
+
+/// Place-only and everywhere override rules for agents are named by `would` (also when the place is
+/// not yet known) and refused on link if omitted.
+#[test]
+fn a_link_names_a_place_rule_for_an_agent_and_refuses_without_it() {
+    let desk = Desk::open(Orchard::start);
+    let defaults = json!({"actions": {"comment": {"who": {"may": "lead"}}}});
+    let shop = json!({"actions": {"tell": {"title": "Tell the shop", "says": "Writes it there.",
+        "does": "comment", "with": {"text": "/shop"}, "who": {"may": "worker"}}}});
+    desk.set(&over(defaults, json!({"acme/shop": shop})));
+    desk.agree();
+    desk.write("shop", json!({"board": "acme/shop", "agreed": true}));
+    desk.write("garden", json!({"board": "acme/garden", "agreed": true}));
+
+    fn names<'a>(new: &'a Value, key: &str) -> Vec<&'a str> {
+        new[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|one| text(&one["action"]))
+            .collect()
+    }
+    let at_shop = desk.to_link("shop", true);
+    let at_garden = desk.to_link("garden", true);
+    let unplaced = desk.to_link("garden", false);
+
+    assert_eq!(
+        (names(&at_shop, "lead"), names(&at_shop, "worker")),
+        (vec!["comment"], vec!["tell"])
+    );
+    assert_eq!(
+        (names(&at_garden, "lead"), names(&at_garden, "worker")),
+        (vec!["comment"], vec![])
+    );
+    assert_eq!(
+        (names(&unplaced, "lead"), names(&unplaced, "worker")),
+        (vec!["comment"], vec!["tell"])
+    );
+
+    // An "Only me" exception at the task hides the everywhere Lead rule for that task alone.
+    let other_task = desk.host.add_task(&desk.project, "Quiet task");
+    let comment = desk.kind()["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|one| one["name"] == "comment")
+        .unwrap()
+        .clone();
+    desk.host.tap(
+        &desk.rules(""),
+        &desk.rule(&comment, "owner", json!({"taskId": other_task})),
+    );
+    let quiet = desk.to_link_to(&other_task, "garden", true);
+    assert_eq!(
+        (names(&quiet, "lead"), names(&quiet, "worker")),
+        (vec![], vec![])
+    );
+
+    let mut less = at_shop.clone();
+    less["worker"] = json!([]);
+    assert_eq!(desk.host.refused("/api/artifacts", &less).0, 409);
+    let mut less_lead = at_shop.clone();
+    less_lead["lead"] = json!([]);
+    assert_eq!(desk.host.refused("/api/artifacts", &less_lead).0, 409);
+    let linked = desk.host.tap("/api/artifacts", &at_shop);
+    assert!(linked["id"].is_string(), "{linked}");
     desk.host.stop();
 }

@@ -541,8 +541,6 @@ export type Artifact = {
    * before is not in the news.
    */
   beganAgainAt?: string,
-  /** Where it is, as its kind says it. */
-  place?: string,
   /**
    * It was here before. What is different for the owner at `place` lets nobody act until they
    * confirm it with `ConfirmPlace`.
@@ -555,6 +553,8 @@ export type Artifact = {
   byItself?: Array<ActsThen>,
   id: string,
   kindId: string,
+  /** The kind's own ID of it. */
+  theirs: string,
   /** The title of its kind. */
   kind: string,
   title: string,
@@ -577,6 +577,8 @@ export type Artifact = {
   unseen: number,
   icon?: string,
   link?: string,
+  /** Where it is, as its kind says it. */
+  place?: string,
   version?: string,
   /** The account under which an action appears there. Say it in each question. */
   actsAs?: string,
@@ -723,6 +725,8 @@ export type ArtifactStep = {
 export type ArtifactSummary = {
   id: string,
   kindId: string,
+  /** The kind's own ID of it. */
+  theirs: string,
   /** The title of its kind. */
   kind: string,
   title: string,
@@ -745,6 +749,8 @@ export type ArtifactSummary = {
   unseen: number,
   icon?: string,
   link?: string,
+  /** Where it is, as its kind says it. */
+  place?: string,
   version?: string,
   /** The account under which an action appears there. Say it in each question. */
   actsAs?: string,
@@ -2362,6 +2368,7 @@ export type KindField = {
 export type KindFinds = {
   says: string,
   example: string,
+  starts: Array<string>,
 };
 
 export type KindInput = {
@@ -2703,6 +2710,10 @@ export type LinkArtifact = {
   phaseId?: string,
   /** `WouldAct.byItself` as on screen. The Host refuses if more can happen by itself now. */
   byItself?: Array<ActsThen>,
+  /** `WouldAct.lead` as on screen. The Host refuses if the Lead can trigger something else now. */
+  lead?: Array<ActsThen>,
+  /** `WouldAct.worker` as on screen. The Host refuses if a worker can trigger something else now. */
+  worker?: Array<ActsThen>,
 };
 
 export type ListFor = {
@@ -5973,9 +5984,13 @@ export type WorkflowUse = {
   earlier: number,
 };
 
-/** What rules of the owner let happen by itself at an artifact as soon as it is linked to a task. */
+/** What rules of the owner allow at an artifact as soon as it is linked to a task. */
 export type WouldAct = {
   byItself: Array<ActsThen>,
+  /** What the owner's rules let the Lead trigger without asking. */
+  lead: Array<ActsThen>,
+  /** What the owner's rules let a worker trigger without asking. */
+  worker: Array<ActsThen>,
 };
 
 /** What Continue would bring into the work with one `newerBase`. It is refused if nobody can tell. */
@@ -6196,7 +6211,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LineOf: ["item", "initiative", "list", "lead", "thread", "draft"],
   LineOptional: { chosen: "ChosenOptional" },
   LineStart: { kind: "AccountKind", asks: "Asks" },
-  LinkArtifact: { wants: "Wanted", byItself: "ActsThen" },
+  LinkArtifact: { wants: "Wanted", byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
   LogKind: ["said", "ran", "edited", "orchard", "room", "problem"],
   LogLine: { kind: "LogKind", step: "AgentStep" },
   MarkKind: ["refreshed", "changed"],
@@ -6360,7 +6375,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Word: { by: "SaidBy", point: "Point" },
   Workflow: { phases: "WorkflowPhase", optional: "Optional" },
   WorkflowPhase: { accept: "SuggestedAccept" },
-  WouldAct: { byItself: "ActsThen" },
+  WouldAct: { byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
   WriteInThread: { asks: "Asks" },
   WriteToLead: { thread: "UpTo", about: "About", newInitiative: "NewAim" },
 };

@@ -1852,7 +1852,9 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "LinkArtifact",
             json!({"requestId": "1", "kindId": "example/switch-file", "theirs": "/home/kim/shop/new-menu.switch.json", "place": "shop/menu",
             "taskId": "t-1", "role": "The switch of the new menu", "wants": [{"event": "test_failed", "how": "wake"}], "phaseId": "p-1",
-            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
+            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}],
+            "lead": [{"action": "merge", "title": "Merge", "shown": "c04d"}],
+            "worker": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
         ),
         (
             "ChangeLink",
@@ -2879,6 +2881,7 @@ pub fn kind() -> Kind {
         finds: vec![KindFinds {
             says: s("The full path of its file"),
             example: s("/home/kim/shop/new-menu.switch.json"),
+            starts: vec![s("/")],
         }],
         fields: vec![
             field("percent", "People who get it", FieldType::Number, &[]),
@@ -3047,6 +3050,7 @@ pub fn artifact_summary(state: ArtifactState) -> ArtifactSummary {
     ArtifactSummary {
         id: s("artifact-1"),
         kind_id: s("example/switch-file"),
+        theirs: s("/home/kim/shop/new-menu.switch.json"),
         kind: s("Switch in a file"),
         title: s("New menu"),
         state,
@@ -3058,6 +3062,7 @@ pub fn artifact_summary(state: ArtifactState) -> ArtifactSummary {
         unseen: 2,
         icon: Some(s("switch")),
         link: Some(s("https://shop.test/new-menu")),
+        place: Some(s("shop/new")),
         version: Some(s("9c1d")),
         acts_as: Some(s("kim")),
         read_at: Some(s(AT)),
@@ -3114,6 +3119,8 @@ pub fn made_by() -> MadeBy {
 pub fn would_act() -> WouldAct {
     WouldAct {
         by_itself: vec![acts_then()],
+        lead: vec![merges()],
+        worker: vec![acts_then()],
     }
 }
 
@@ -3218,7 +3225,6 @@ pub fn artifact() -> Artifact {
             version: s("f1"),
         }),
         began_again_at: Some(s(AT)),
-        place: Some(s("shop/new")),
         place_before: Some(s("shop/old")),
         by_itself: Some(vec![acts_then()]),
     }
