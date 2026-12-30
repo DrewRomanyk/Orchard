@@ -250,21 +250,31 @@ impl Orchard {
         if commits.is_empty() {
             return BTreeSet::new();
         }
-        let Ok(copy) = self.copy_of(&project.id).await else {
-            return BTreeSet::new();
-        };
         let (repo, git) = (PathBuf::from(&project.repo), PathBuf::from(&project.git));
-        runner(move || {
-            let found = copy.on_local_branches(connected(&repo, &git)?, &commits, SOON)?;
-            Ok(commits
-                .into_iter()
-                .zip(found)
-                .filter(|(_, there)| *there)
-                .map(|(commit, _)| commit.to_string())
-                .collect())
-        })
-        .await
-        .unwrap_or_default()
+        // A filesystem read can outlive the timeout. It holds its own trial folder and the
+        // project's reading turn, so it neither races cleanup nor piles up with later looks.
+        let window = self.places.project(&places::trial());
+        let until = Instant::now() + SOON;
+        let lookup = async {
+            let reading = self.reading(&project.id).lock_owned().await;
+            runner(move || {
+                let _reading = reading;
+                let owner = connected(&repo, &git)?;
+                let left = until.saturating_duration_since(Instant::now());
+                let found = Repository::on_local_branches(owner, &window, &commits, left)?;
+                Ok(commits
+                    .into_iter()
+                    .zip(found)
+                    .filter(|(_, there)| *there)
+                    .map(|(commit, _)| commit.to_string())
+                    .collect())
+            })
+            .await
+        };
+        match tokio::time::timeout_at(until, lookup).await {
+            Ok(Ok(found)) => found,
+            _ => BTreeSet::new(),
+        }
     }
 
     /// Whether something that Orchard started for it still reads or writes there. Its workers are in the

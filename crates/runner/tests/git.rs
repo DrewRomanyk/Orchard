@@ -1759,9 +1759,13 @@ fn only_local_branches_count_even_after_a_rename_and_another_commit() {
         Commit::parse(&"1".repeat(40)).unwrap(),
     ];
     let lookup = || {
-        desk.project
-            .on_local_branches(owner.into(), &commits, SHOWN_BY)
-            .unwrap()
+        Repository::on_local_branches(
+            owner.into(),
+            &desk.root().join("lookup"),
+            &commits,
+            SHOWN_BY,
+        )
+        .unwrap()
     };
     assert_eq!(lookup(), [true, false, false]);
     desk.project.accept(owner, &branch(), &saved, None).unwrap();

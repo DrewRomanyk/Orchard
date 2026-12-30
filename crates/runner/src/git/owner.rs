@@ -114,6 +114,22 @@ impl Repository {
         })
     }
 
+    /// Which commits are reachable from local branches, including ones the owner renamed.
+    /// A tag, remote-tracking reference or loose object alone does not count. The Host
+    /// gives this lookup a new, private folder independent of the project being deleted.
+    pub fn on_local_branches(
+        owner: Chosen<'_>,
+        window: &Path,
+        commits: &[Commit],
+        limit: Duration,
+    ) -> Result<Vec<bool>> {
+        let owner = Self::chosen(owner, "refs/heads/orchard-")?;
+        fs::create_dir(window)?;
+        Project::through(&owner, window, limit, |window| {
+            super::reachable_from(window, limit, commits, "--branches")
+        })
+    }
+
     /// The names of its branches in the order of the alphabet, at most `most`. Orchard's own are left out.
     /// Like [`Repository::of`] it runs nothing and follows no link. What cannot be read is not there.
     #[must_use]
@@ -500,20 +516,6 @@ impl Project {
         })
     }
 
-    /// Which commits are reachable from local branches, including ones the owner renamed.
-    /// A tag, remote-tracking reference or loose object alone does not count.
-    pub fn on_local_branches(
-        &self,
-        owner: Chosen<'_>,
-        commits: &[Commit],
-        limit: Duration,
-    ) -> Result<Vec<bool>> {
-        let owner = Repository::chosen(owner, "refs/heads/orchard-")?;
-        self.beside(&owner, |window| {
-            super::reachable_from(window, limit, commits, "--branches")
-        })
-    }
-
     /// Whether this commit is in the owner's repository, on any branch or on none. Reads only.
     pub fn is_there<'a>(&self, owner: impl Into<Chosen<'a>>, commit: &Commit) -> Result<bool> {
         let owner = Repository::chosen(owner.into(), "refs/heads/orchard-")?;
@@ -535,17 +537,25 @@ impl Project {
         owner: &Repository,
         work: impl Fn(&Path) -> Result<T>,
     ) -> Result<T> {
-        let window = self.scratch("window");
-        let made = self.window(owner, &window).and_then(|()| work(&window));
+        Self::through(owner, &self.scratch("window"), super::NO_LIMIT, work)
+    }
+
+    fn through<T>(
+        owner: &Repository,
+        window: &Path,
+        limit: Duration,
+        work: impl Fn(&Path) -> Result<T>,
+    ) -> Result<T> {
+        let made = Self::window(owner, window, limit).and_then(|()| work(window));
         // Removes the links, never what they lead to.
-        let _ = fs::remove_dir_all(&window);
+        let _ = fs::remove_dir_all(window);
         made
     }
 
-    fn window(&self, owner: &Repository, window: &Path) -> Result<()> {
+    fn window(owner: &Repository, window: &Path, limit: Duration) -> Result<()> {
         Git::at(window)
             .args(["init", "--quiet", "--bare", "--template="])
-            .run(b"")?;
+            .run_within(limit, b"")?;
         for part in ["refs", "objects"] {
             fs::remove_dir_all(window.join(part))?;
             symlink(owner.git.join(part), window.join(part))?;

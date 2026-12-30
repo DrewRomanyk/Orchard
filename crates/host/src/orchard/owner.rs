@@ -9,6 +9,7 @@ use std::{
     time::Instant,
 };
 
+use futures_util::{StreamExt, stream};
 use orchard_core::{
     Budget as Spending, RunFor, identity, limit::counts_the_rest, phase::Blocker, question::Refused,
 };
@@ -1133,13 +1134,13 @@ impl OwnerDesk for Orchard {
 
     async fn archived_projects(&self) -> Reply<Vec<ArchivedProject>> {
         let archived = self.store.archived_projects(SPACE).await?;
-        let mut all = Vec::with_capacity(archived.len());
-        for one in archived {
-            let _held = self.hold_folders(&one.id).await;
+        let looks = stream::iter(archived).map(|one| async move {
             let only_here = one.only_here(&self.on_branches(&one).await);
-            all.push(show::archived_project(one, only_here));
-        }
-        Ok(all)
+            show::archived_project(one, only_here)
+        });
+        let mut listed: Vec<_> = looks.buffer_unordered(4).collect().await;
+        listed.sort_by_key(|one| std::cmp::Reverse(one.pause));
+        Ok(listed)
     }
 
     async fn project_tasks(&self, project: &str) -> Reply<Vec<TaskSummary>> {
@@ -1741,6 +1742,7 @@ impl OwnerDesk for Orchard {
         self.stop_trials(project);
         self.stop_preview_of(project);
         self.changed();
+        drop(_turn);
         self.archived_projects().await
     }
 
@@ -1825,6 +1827,8 @@ impl OwnerDesk for Orchard {
         self.changed();
         // What cannot be removed now is tried again when Orchard starts. The project is gone anyway.
         self.remove_deleted().await;
+        drop(_alone);
+        drop(_turn);
         self.archived_projects().await
     }
 
