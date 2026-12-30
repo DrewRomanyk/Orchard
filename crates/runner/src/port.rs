@@ -182,6 +182,7 @@ tcp6 *.4000<->*.*,Listen,
 tcp6 ::1.4001<->*.*,Listen,
 ";
 
+    #[cfg_attr(on_a_mac_too, doc = "Who has a port is asked of nettop")]
     #[test]
     fn each_listener_is_read_whatever_its_program_is_called() {
         let one = |process, port, only_here| Listener {
@@ -198,12 +199,14 @@ tcp6 ::1.4001<->*.*,Listen,
     }
 
     /// Its real number comes last, whatever it writes before that.
+    #[cfg_attr(on_a_mac_too, doc = "Who has a port is asked of nettop")]
     #[test]
     fn a_name_that_pretends_to_be_another_program_changes_nothing() {
         let named = SAID.replace("a.1,b.128,,", "a.1,,\nb.127,,.128,,");
         assert_eq!(parse(&named), parse(SAID));
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "Who has a port is asked of nettop")]
     #[test]
     fn what_cannot_be_read_is_not_nobody() {
         for (from, to) in [
@@ -234,6 +237,7 @@ tcp6 ::1.4001<->*.*,Listen,
         }
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "Who has a port is asked of nettop")]
     #[test]
     fn a_program_that_hangs_is_an_error() {
         let began = Instant::now();

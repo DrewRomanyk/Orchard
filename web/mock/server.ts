@@ -118,6 +118,8 @@ export class Mock {
   endsSlowly = false;
   /** What the owner chose for the limits of the accounts. */
   readonly limits = new Limits();
+  /** Holds the answer after the change was made and a repeat would find it. */
+  holdAnswers?: Promise<void>;
   /** Drops every connection after its change was made, so the answer never arrives. */
   loseAnswers = false;
   /**
@@ -1098,10 +1100,12 @@ export class Mock {
     if (!paused || paused.number !== pause || task.pace !== pace || !goesOn && (this.#held(task) || began)) throw outdated("This has changed since the page showed it. Look at it again.");
     if (goesOn) this.#lets(task);
     else {
+      const why = "Stopped because you paused its project.";
       for (const phase of task.phaseDetails.filter(({ id, status }) => status === "working" && this.noRoom.delete(id))) {
-        Object.assign(phase.run!, { endedAt: iso(), ending: "stopped", detail: "Stopped because you paused its project." });
+        Object.assign(phase.run!, { endedAt: iso(), ending: "stopped", detail: why });
         delete phase.run!.lastSign;
         phase.status = "stopped";
+        this.#log(phase.id, "orchard", why);
       }
       paused.goesOn = paused.goesOn.filter((id) => id !== task.id);
       task.pace++;
@@ -1220,6 +1224,7 @@ export class Mock {
       const answer = this.#change(path, body as never, this.#seen.get(body.requestId));
       const { projectId, initiativeId } = answer as Partial<T.Begun>;
       this.#seen.set(body.requestId, (answer as { id?: string }).id ?? ([projectId, initiativeId].filter(Boolean).join(" ") || "done"));
+      if (this.holdAnswers) await this.holdAnswers;
       if (this.loseAnswers) return void req.socket.destroy();
       return reply(200, answer);
     } catch (error) {
