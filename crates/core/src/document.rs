@@ -603,7 +603,7 @@ mod tests {
         let template =
             "## Outcome\nWhat?\n## Approach\nHow?\n## Scope\nWhere?\n## Acceptance\n- Check?";
         let plan = "## Outcome\nQuiet nights.\n## Approach\nCheck the clock.\n## Scope\nBells.\n## Acceptance\n- No ring at midnight.";
-        let missing = |text| missing_plan_parts(template, text);
+        let missing = |text: &str| missing_plan_parts(template, text);
         assert!(missing(plan).is_empty());
         for (answer, hint, name) in [
             ("Quiet nights.", "What?", "Outcome"),
