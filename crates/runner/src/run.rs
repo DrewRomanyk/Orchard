@@ -422,13 +422,12 @@ impl Watcher {
         #[cfg(not(target_os = "linux"))]
         let stopped = match self.tree.stop(grace, &mut read) {
             Ok(stopped) if stopped.confirmed => {
-                let rest = self.traces.stop(&mut self.tree, &self.recorded, &mut read);
-                rest.map(|(stopped, near)| {
-                    if let Some(near) = near {
-                        self.log.warn(&near);
-                    }
-                    stopped
-                })
+                let (tree, unsure) = (&mut self.tree, &mut vec![]);
+                let (stopped, near) = (self.traces).stop(tree, &self.recorded, unsure, &mut read);
+                if let Some(near) = near {
+                    self.log.warn(&near);
+                }
+                stopped
             }
             stopped => stopped,
         };

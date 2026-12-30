@@ -263,6 +263,146 @@ fn what_a_command_of_claude_code_left_ends_with_its_run_and_nobody_elses() {
     }
 }
 
+/// `ps` shows its folder like the run's, and the system does not. Once `flip` is there it becomes a
+/// program of Apple's, and then nothing shows it any more.
+const CHANGES: &str = r#"const { existsSync } = require("node:fs");
+setInterval(() => existsSync("flip") && process.execve("/bin/sleep", ["sleep", "30"], {}), 5);
+setTimeout(() => process.exit(), 30000);"#;
+
+impl Stage {
+    /// Runs this text in Node, not in the run's folder.
+    fn plays(&self, name: &str, env: &str, text: &str) -> String {
+        let at = self.path("dir of its own");
+        fs::create_dir_all(&at).unwrap();
+        fs::write(at.join(name), text).unwrap();
+        let also = format!("chdir \"{}\"; {env}", at.display());
+        hide(name, &also, &format!(r#""{}", "{name}""#, node().display()))
+    }
+
+    fn changes(&self) -> String {
+        let env = format!(
+            "delete $ENV{{TMPDIR}}; $ENV{{main_stack}} = 1; $ENV{{TMPDIR}} = \"{}\"",
+            self.path(SCRATCH).display()
+        );
+        self.plays("changes", &env, CHANGES)
+    }
+}
+
+/// The name of the program that it is now.
+fn is(id: u32, name: &str) -> bool {
+    let output = Command::new("/bin/ps")
+        .args(["-p", &id.to_string(), "-o", "comm="])
+        .output();
+    let said = String::from_utf8(output.unwrap().stdout).unwrap();
+    Path::new(said.trim()).ends_with(name)
+}
+
+/// One look sees two programs. While the first one ends, the other one hides what it showed.
+#[test]
+fn what_an_earlier_look_saw_is_still_named() {
+    let stage = Stage::new();
+    let ends_late = r#"process.on("SIGTERM", () => {
+        require("node:fs").writeFileSync("flip", "");
+        setTimeout(() => process.exit(), 700);
+    });
+    setTimeout(() => {}, 30000);"#;
+    let script = [
+        &stage.changes(),
+        &stage.plays("marked", "", ends_late),
+        SAYS,
+        "sleep 60",
+    ];
+    let (adapter, launch) = stage.marked(&script.join("\n"));
+    let waiting = Waiting::start(&guard(), &stage.path("guard")).unwrap();
+    let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
+    until(&events, "ready");
+    let ids = ["marked", "changes"].map(|name| stage.number(name));
+    wait_for("both are what they become", || {
+        ids.iter().all(|id| is(*id, "node"))
+    });
+    run.stop(SECOND);
+    let (lines, ended) = rest(&events);
+    let (alive, changed) = (ids.map(lives), is(ids[1], "sleep"));
+    end(ids[1]);
+    assert_eq!((alive, changed), ([false, true], true));
+    assert!(ended.stopped.confirmed, "{:?}", ended.stopped);
+    let named = format!("from this run: sleep ({}). They began", ids[1]);
+    assert!(
+        lines.iter().any(|(_, text)| text.contains(&named)),
+        "{lines:?}"
+    );
+}
+
+/// New ones come faster than Orchard can end them. So the run does not count as ended, and the next try
+/// no longer sees what the first one saw.
+#[test]
+fn what_may_be_left_is_named_also_if_something_still_runs() {
+    let stage = Stage::new();
+    let env = |scratch: &str| format!(r#"{{ ...process.env, TMPDIR: "{scratch}" }}"#);
+    let starts = format!(
+        r#"const {{ existsSync }} = require("node:fs");
+        setInterval(() => {{
+            if (existsSync("enough")) process.exit();
+            require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {{}}, 30000)"],
+                {{ cwd: "/", detached: true, stdio: "ignore", env: {} }});
+        }}, 60);
+        setTimeout(() => process.exit(), 20000);"#,
+        env(stage.path(SCRATCH).to_str().unwrap())
+    );
+    let script = [
+        &stage.changes(),
+        &stage.plays("starts", "delete $ENV{TMPDIR}", &starts),
+        SAYS,
+        "sleep 60",
+    ];
+    let (adapter, launch) = stage.marked(&script.join("\n"));
+    let waiting = Waiting::start(&guard(), &stage.path("guard")).unwrap();
+    let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
+    let recorded = run.recorded().clone();
+    until(&events, "ready");
+    let ids = ["starts", "changes"].map(|name| stage.number(name));
+    wait_for("both are what they become", || {
+        ids.iter().all(|id| is(*id, "node"))
+    });
+    run.stop(SECOND);
+    let (lines, ended) = rest(&events);
+    // As the Host tries again.
+    let traces = Traces {
+        folder: stage.path("work"),
+        scratch: Some(stage.path(SCRATCH)),
+    };
+    let mut unsure = vec![];
+    let first = stop_hidden(&recorded, &traces, &mut unsure);
+    let its = stage.path("dir of its own");
+    fs::write(its.join("flip"), "").unwrap();
+    fs::write(its.join("enough"), "").unwrap();
+    wait_for("it changes, and nothing new comes", || {
+        is(ids[1], "sleep") && !lives(ids[0])
+    });
+    // One of an earlier try that has ended meanwhile is not named.
+    unsure.push(Seen {
+        id: ids[0],
+        started: recorded.started.clone(),
+    });
+    let second = stop_hidden(&recorded, &traces, &mut unsure);
+    let is_there = lives(ids[1]);
+    end(ids[1]);
+    assert!(is_there);
+    assert!(!ended.stopped.confirmed, "{:?}", ended.stopped);
+    let its_name = |name: &str| format!("from this run: {name} ({}). They began", ids[1]);
+    assert!(
+        lines
+            .iter()
+            .any(|(_, text)| text.contains(&its_name("node"))),
+        "{lines:?}"
+    );
+    assert!(!first.0.unwrap().confirmed);
+    assert!(first.1.unwrap().contains(&its_name("node")));
+    assert!(second.0.unwrap().confirmed);
+    let near = second.1.unwrap();
+    assert!(near.contains(&its_name("sleep")), "{near}");
+}
+
 /// The guard ends what is in its session. The rest is for the next Host.
 #[test]
 fn a_host_that_started_again_finds_what_hides_too() {
@@ -287,7 +427,8 @@ fn a_host_that_started_again_finds_what_hides_too() {
         folder: stage.path("link"),
         scratch: Some(stage.path(SCRATCH)),
     };
-    let (stopped, said) = stop_hidden(&host.recorded, &traces).unwrap();
+    let (stopped, said) = stop_hidden(&host.recorded, &traces, &mut vec![]);
+    let stopped = stopped.unwrap();
     let alive = [marked, near].map(lives);
     end(near);
     assert_eq!(alive, [false, true]);
@@ -383,7 +524,8 @@ fn what_is_left_in_the_session_of_a_dead_guard_is_only_named() {
         folder: stage.path("work"),
         scratch: Some(stage.path(SCRATCH)),
     };
-    let (stopped, said) = stop_hidden(&host.recorded, &traces).unwrap();
+    let (stopped, said) = stop_hidden(&host.recorded, &traces, &mut vec![]);
+    let stopped = stopped.unwrap();
     let is_there = lives(group);
     end(group);
     assert!(is_there, "nobody knew whose it is");
