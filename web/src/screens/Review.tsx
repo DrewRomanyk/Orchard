@@ -169,6 +169,7 @@ function Look({ project, link, looked: { value, refusal }, look, again }: { proj
   if (first === undefined && eligible) setFirst(eligible.id);
   const choosing = useChosen(at, first === undefined ? undefined : { accountId: first });
   const { change, sent, label, unsure, send, forget } = useCreation<Task, StartReview>(path, choosing.draft, at);
+  const skipChecks = useState(sent?.checks.length === 0);
   const review = ({ start, name }: Sent) => send(start, {
     say: `${name} is reviewing #${start.id.name}`, next: (task) => go(href(["tasks", task.id])),
     refused: again,
@@ -206,7 +207,7 @@ function Look({ project, link, looked: { value, refusal }, look, again }: { proj
       </div>
       {(value || refusal) && look === "asking" && <p className="text-sm text-muted-foreground" role="status" aria-busy="true">Refreshing from GitHub…</p>}
       {(value || refusal) && look === "unanswered" && <p className="note" role="status">Could not reach GitHub.{value ? <> Showing data from <When at={value.readAt} />.</> : ""}</p>}
-      {value ? sent ? <About of={value} /> : <Found project={project} link={link} of={value} accounts={accounts} shown={shown} choosing={choosing} asking={look === "asking"} change={change} send={review} />
+      {value ? sent ? <About of={value} /> : <Found project={project} link={link} of={value} accounts={accounts} shown={shown} choosing={choosing} skipChecks={skipChecks} asking={look === "asking"} change={change} send={review} />
         : refusal ? <p className="note" role="alert"><Inert text={refusal.message} /></p>
         : <p className="text-muted-foreground" role="status" aria-busy="true">Reading pull request from GitHub…</p>}
       {sent && (unsure
@@ -234,15 +235,15 @@ function Lost({ at, sent, change, send, forget }: { at: string; sent: Sent; chan
   );
 }
 
-function Found({ project, link, of, accounts, shown, choosing, asking: again, change, send }: {
+function Found({ project, link, of, accounts, shown, choosing, skipChecks, asking: again, change, send }: {
   project: Project; link: string; of: Incoming; accounts: Account[] | undefined; shown: Shown<Tapped>; choosing: Choosing;
-  asking: boolean; change: Change; send: (one: Sent) => void;
+  skipChecks: [boolean, (skip: boolean) => void]; asking: boolean; change: Change; send: (one: Sent) => void;
 }) {
   const others = of.whose === "others_copy";
   const written = useDraft<string>(fieldOf(project))[0]?.trim();
   // Somebody else's code runs only if the owner says so for what is on screen now.
   const [allowed, allow] = useConfirmed(shown);
-  const [without, setWithout] = useState(false);
+  const [without, setWithout] = skipChecks;
   const runs = of.checks.length > 0 && (others ? allowed : !without);
   const account = accounts?.find((a) => a.id === choosing.agent?.accountId);
   const whyNot = (a: Account) => tooOpen(a, of.whose) ?? notReady(a);
