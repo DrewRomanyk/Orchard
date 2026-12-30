@@ -131,7 +131,7 @@ function ThreadTool({ accounts, of: { payer: { account }, choosing, agent }, sen
 
 export const theAgent = ({ id, status, run }: Thread): Answers => ({
   is: "agent", talk: paths.read.threadTalk(id), answers: paths.read.thread(id), log: paths.read.threadLog(id), atWork: status === "working", run,
-  stop: { path: `${paths.thread(id)}/stop`, shows: paths.read.thread(id) }, rewords: { path: `${paths.read.threadTalk(id)}/change`, shows: paths.read.thread(id), longest: LONGEST_MESSAGE },
+  stop: { path: `${paths.thread(id)}/stop`, shows: paths.read.thread(id) }, rewords: { path: `${paths.read.threadTalk(id)}/change`, interrupts: `${paths.read.threadTalk(id)}/interrupt`, shows: paths.read.thread(id), longest: LONGEST_MESSAGE },
 });
 
 export function ThreadPage({ id }: { id: string }) {

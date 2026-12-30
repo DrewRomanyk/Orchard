@@ -2885,7 +2885,8 @@ fn archiving(shown: &Value) -> Value {
 #[test]
 fn an_interrupt_is_for_the_screen_it_was_made_on() {
     const WORKS: &str = "call get_brief {}\ncall take_messages {}\nremember the bells\n\
-        say I am in the middle of it.\nhang\n== run 2\nrecall\nhang\n";
+        say I am in the middle of it.\nhang\n== run 2\nrecall\ncall get_brief {}\n\
+        call take_messages {}\nsay I go on with it.\nhang\n== run 3\nrecall\nhang\n";
     let place = Place::new();
     for role in ["implement", "lead", "thread"] {
         place.script(role, WORKS);
@@ -2909,20 +2910,23 @@ fn an_interrupt_is_for_the_screen_it_was_made_on() {
     let thread = format!("/api/threads/{}", text(&thread["id"]));
 
     let began = Instant::now();
-    let works = |log: &dyn Fn() -> String| {
-        while !log().contains("in the middle of it") {
-            assert!(began.elapsed().as_secs() < 60, "{}", log());
-            sleep(Duration::from_millis(40));
+    let all_say = |words: &str| {
+        let says = |log: &dyn Fn() -> String| {
+            while !log().contains(words) {
+                assert!(began.elapsed().as_secs() < 60, "{}", log());
+                sleep(Duration::from_millis(40));
+            }
+        };
+        says(&|| orchard.log_text(phase(&orchard.task(&task), BUILD)));
+        for path in [&lead, &thread] {
+            says(&|| orchard.get(&format!("{path}/log")).to_string());
         }
     };
-    works(&|| orchard.log_text(phase(&orchard.task(&task), BUILD)));
-    for path in [&lead, &thread] {
-        works(&|| orchard.get(&format!("{path}/log")).to_string());
-    }
+    all_say("in the middle of it");
     let mut to_lead = write(1, &json!(1));
     to_lead["about"] = json!({ "kind": "task", "taskId": task, "says": "Task: Quiet hours" });
     let there = write(1, &orchard.get(&thread)["newest"]);
-    let (notes, note) = note(&orchard.task(&task), BUILD, "Leave the alarm alone.");
+    let (notes, first) = note(&orchard.task(&task), BUILD, "Leave the alarm alone.");
     let mut taps = Taps {
         orchard: &orchard,
         left: taps::table(),
@@ -2930,7 +2934,7 @@ fn an_interrupt_is_for_the_screen_it_was_made_on() {
     };
     let count = |what: &str| place.number(&format!("SELECT count(*) FROM {what}"));
     for (at, (route, path, mut body)) in (1..).zip([
-        ("POST /api/phases/:id/notes", notes, note),
+        ("POST /api/phases/:id/notes", notes, first),
         (
             "POST /api/projects/:id/lead/messages",
             format!("{lead}/messages"),
@@ -2957,8 +2961,48 @@ fn an_interrupt_is_for_the_screen_it_was_made_on() {
         orchard.tap(&path, &body);
         assert_eq!(count("interrupts"), Some(at), "{route}");
     }
+
+    // The same agents again, with words that wait in line by then.
+    all_say("I go on with it");
+    let (notes, body) = note(&orchard.task(&task), BUILD, "Quieter.");
+    let noted = orchard.tap(&notes, &body);
+    let waits = phase(&noted, BUILD)["waiting"].as_array().unwrap();
+    let noted = waits.iter().find(|one| one["text"] == "Quieter.").unwrap();
+    let to_lead = json!({ "text": "Quieter.", "accountId": STAND_IN, "generation": 2, "working": true,
+        "newest": orchard.get(&format!("{lead}/messages")).as_array().unwrap().last().unwrap()["n"] });
+    let told = orchard.tap(&format!("{lead}/messages"), &to_lead);
+    let told = told.as_array().unwrap().last().unwrap()["n"].to_string();
+    let there = json!({ "text": "Quieter.", "accountId": STAND_IN, "generation": 2, "working": true,
+        "newest": orchard.get(&thread)["newest"] });
+    let written = orchard.tap(&format!("{thread}/messages"), &there)["newest"].to_string();
+    let with = |message: &Value| json!({ "message": message, "was": "Quieter.", "generation": 2 });
+    let mut with_note = with(&noted["id"]);
+    with_note["publication"] = 1.into();
+    for (at, (route, path, body)) in (4..).zip([
+        (
+            "POST /api/phases/:id/notes/interrupt",
+            format!("{notes}/interrupt"),
+            with_note,
+        ),
+        (
+            "POST /api/projects/:id/lead/messages/interrupt",
+            format!("{lead}/messages/interrupt"),
+            with(&told.into()),
+        ),
+        (
+            "POST /api/threads/:id/messages/interrupt",
+            format!("{thread}/messages/interrupt"),
+            with(&written.into()),
+        ),
+    ]) {
+        taps.compare(route, &path, &body);
+        assert_eq!(count("interrupts"), Some(at - 1), "{route}");
+        orchard.tap(&path, &body);
+        assert_eq!(count("interrupts"), Some(at), "{route}");
+    }
     let mut left = taps.left.iter();
-    let missed = left.find(|tap| tap.own.contains(&"interrupt".to_owned()));
+    let missed = left
+        .find(|tap| tap.own.contains(&"interrupt".to_owned()) || tap.route.ends_with("/interrupt"));
     assert!(missed.is_none(), "{:?}", missed.map(|tap| &tap.route));
 }
 
@@ -3337,7 +3381,14 @@ finish
     tap_a_lost_run(&mut taps.left);
     archive_it_all(&mut taps, &place);
 
-    let left: Vec<_> = taps.left.iter().map(|tap| &tap.route).collect();
+    // Those are in `an_interrupt_is_for_the_screen_it_was_made_on`.
+    let others = |tap: &&taps::Tap| !tap.route.ends_with("/interrupt");
+    let left: Vec<_> = taps
+        .left
+        .iter()
+        .filter(others)
+        .map(|tap| &tap.route)
+        .collect();
     assert!(left.is_empty(), "nobody tapped {left:?}");
 }
 
