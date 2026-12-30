@@ -390,9 +390,12 @@ function remaining({ judge, links }, trunk) {
 }
 function confirm(chain) {
   // The ref and the queue can learn about a landing a moment apart. Neither alone proves it.
+  let settling = false;
   return again(() => {
+    if (settling) execFileSync("sleep", ["2"]);
     const live = prefixOf(chain.links.at(-1).number), trunk = headOf(TRUNK), rest = remaining(chain, trunk);
-    if (live.length !== rest.length || live.some(({ id, number, head, commit, base }, i) => {
+    settling = live.length !== rest.length;
+    if (settling || live.some(({ id, number, head, commit, base }, i) => {
       const link = rest[i], parent = rest[i - 1]?.commit ?? trunk;
       return id !== link.id || number !== link.number || head !== link.head || commit !== link.commit || ![chain.judge, parent].includes(base);
     })) refuse("The queue changed. This result belongs to the old group.");
