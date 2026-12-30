@@ -134,7 +134,7 @@ async function write(at = commit) {
   }
   return false;
 }
-function reports(folder) {
+export function reports(folder) {
   const files = (existsSync(folder) ? readdirSync(folder) : []).flatMap(name => whole(path(folder, name)).map(has => ({ name, has }))), those = begin => files.filter(({ name }) => name.startsWith(begin)).map(one => one.has);
   const plans = those("plan-"), soFar = those("so-far-"), told = files.map(one => one.has).filter(one => ![...plans, ...soFar].includes(one)), began = Math.min(...plans.map(one => one.began));
   return { plan: plans[0], told, soFar, commit, seconds: plans.length > 0 ? (Date.now() - began) / 1000 : 0 };

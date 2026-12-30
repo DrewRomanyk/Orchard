@@ -239,6 +239,14 @@ A group gets 30 Linux places and at most five Macs. [The division](../../scripts
 
 The joined commit gets the whole result and its run link. Advancing `main` to that commit needs no second run. A push without that evidence gets its own whole run at GitHub. The owner's computers stay out of both. The quick checks and checks after a merge below apply when the queue rule is off, so enabling and rolling back use the same code.
 
+### Information outside the queue
+
+A [whole try](../../.github/workflows/whole.yml) runs against GitHub’s test merge while a change waits. The command and the workflow check the request. The workflow checks both parents and Git’s merge tree before running the change. Two concurrency groups bound the work even if two builders see the same free place. Only one of those groups can take Macs. The report job reads the artifacts with the scripts of `main` and has no write permission. The queue always makes its own decision on its own commit.
+
+The optional [user timer](../../scripts/orchard-nightly.timer) checks the latest `main` on Linux independently. It uses a fresh worktree in a dedicated clone, the heavy lock and the lane. An active pause file or the end of the window stops it. Only a failed run opens or renews one issue. The log stays local. No result of this timer goes to a commit.
+
+To set it up, prepare a trusted clone at `~/.local/share/orchard-nightly` with the usual tools and signed-in GitHub CLI. Put the tool `PATH` and an absolute `ORCHARD_PAUSE_FILE` in `~/.config/orchard/nightly`. Install the matching [service](../../scripts/orchard-nightly.service) and timer as user units. The timer uses the local clock. Only enable the timer on one computer.
+
 ## A quick check on a branch
 
 **A branch gets the tests that are likeliest to fail, and `main` gets all of them after the merge.** Drew asked for this on 2026-12-27. Until then a branch ran everything that its change could reach, which took 10 to 41 minutes that day, and the check of the joined changes ran it all again.
