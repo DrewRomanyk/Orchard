@@ -839,6 +839,9 @@ test("another copy never counts for a missing one, within a step or across parts
     assert.match(check()[0], /twice/);
     for (const step of reports.map(report => report.steps[0])) step.share.all = TESTS;
     const ran = reports[0].steps[0].share.ran;
+    reports[0].steps[0].share.late.push(ran[0]);
+    assert.match(check()[0], /how often/);
+    reports[0].steps[0].share.late.pop();
     ran.push("foreign");
     assert.match(check()[0], /outside the list/);
     ran.pop();

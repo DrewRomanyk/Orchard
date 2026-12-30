@@ -132,6 +132,8 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 
 **When `node scripts/merge.mjs status` shows a queue**, builders use [tries](#try-single-tests-at-github) while waiting. After the review below, the keeper runs `mise exec -- node scripts/merge.mjs queue <number>` from current `main`. It requests the entry check with the `check` label and asks for auto-merge at the reviewed head. GitHub builds one joined commit at a time. See the [queue decision](../decisions/005-join.md#the-merge-queue). For a failure that passed twenty times, run `node scripts/merge.mjs chance <joined commit>` to open or renew its issue, including when a previous issue blocked the change.
 
+If GitHub’s test merge still has old workflows, `queue` stops before requesting the check. Update the branch with current `main`, wait for GitHub to refresh the test merge and ask again. A clean merge made by Git keeps the reviews.
+
 After an hour with `main` red, only a repair may enter. Take in the red commits and run `mise exec -- node scripts/merge.mjs queue <number> --repairs "<how>"`. It writes the explanation on the pull request. Each gate checks that somebody with write access gave it for this head and these red commits.
 
 **While the queue is off**, use the quick check and manual merge below. Never request auto-merge until the queue and required check are both active.

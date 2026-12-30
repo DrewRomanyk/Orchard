@@ -34,13 +34,24 @@ export function request(number, get) {
 
 const run = (command, ...args) => execFileSync(command, args, { encoding: "utf8", timeout: 60_000, maxBuffer: 1 << 26 }).trim();
 const api = path => JSON.parse(run("gh", "api", "repos/" + process.env.GITHUB_REPOSITORY + "/" + path));
-const git = (...args) => run("git", ...args);
-export function joined(number, head, base, get, ask) {
+// GitHub can leave refs/pull/N/merge at an earlier main. Every job makes the same unpublished commit.
+export function merge(base, head, cwd = process.cwd()) {
+  if (![base, head].every(one => /^[a-f0-9]{40}$/.test(one))) throw new Error("Two commit IDs are required.");
+  const git = (...args) => execFileSync("git", args, { cwd, timeout: 60_000, encoding: "utf8" }).trim();
+  const tree = git("merge-tree", "--write-tree", base, head);
+  const date = git("show", "-s", "--format=%cI", base);
+  const env = { ...process.env };
+  for (const who of ["AUTHOR", "COMMITTER"]) {
+    env[`GIT_${who}_NAME`] = "Orchard";
+    env[`GIT_${who}_EMAIL`] = "try@example.invalid";
+    env[`GIT_${who}_DATE`] = date;
+  }
+  return execFileSync("git", ["commit-tree", tree, "-p", base, "-p", head, "-m", "Whole try"], { cwd, env, timeout: 60_000, encoding: "utf8" }).trim();
+}
+
+export function joined(number, head, base, get, cwd) {
   if (request(number, get) !== head || get("commits/" + TRUNK).sha !== base) throw new Error("The head or base moved. Ask again.");
-  const sha = ask("rev-parse", "refs/remotes/origin/joined");
-  if (ask("show", "-s", "--format=%P", sha) !== base + " " + head || ask("rev-parse", sha + "^{tree}") !== ask("merge-tree", "--write-tree", base, head))
-    throw new Error("GitHub has no clean merge of this head and base yet. Ask again.");
-  return sha;
+  return merge(base, head, cwd);
 }
 
 export function macBusy(get) {
@@ -72,9 +83,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     case "joined": {
       const runs = api("actions/runs?per_page=100&exclude_pull_requests=true").workflow_runs.filter(run => String(run.id) !== GITHUB_RUN_ID);
       if (!placeFor(runs, MAC === "true", PLACE) || MAC === "true" && macBusy(api)) throw new Error("The places are taken.");
-      appendFileSync(GITHUB_OUTPUT, "parallel=" + (EACH - 1) + "\nsha=" + joined(NUMBER, HEAD, GITHUB_SHA, api, git) + "\n");
+      appendFileSync(GITHUB_OUTPUT, "parallel=" + (EACH - 1) + "\nsha=" + joined(NUMBER, HEAD, GITHUB_SHA, api) + "\n");
       break;
     }
+    case "copy":
+      if (merge(GITHUB_SHA, HEAD) !== process.env.SHA) throw new Error("The merge differs from the plan.");
+      break;
     case "free": if (macBusy(api)) throw new Error("The merge queue needs the Macs."); break;
     case "report": await report(); break;
     default: throw new Error("Name joined, free or report.");

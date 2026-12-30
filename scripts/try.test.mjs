@@ -621,19 +621,16 @@ test("a whole try uses the exact clean tree of this head and main, in this order
   const base = git("rev-parse", "HEAD");
   writeFileSync(join(repo, "journeys/a.rs"), "a change");
   git("commit", "-qam", "Change");
-  const head = git("rev-parse", "HEAD"), ref = "refs/remotes/origin/joined";
+  const head = git("rev-parse", "HEAD");
   const get = path => path === "pulls/12" ? { ...pull, head: { ...pull.head, sha: head } } : path === "commits/main" ? { sha: base }
     : path === "rules/branches/main" ? [{ type: "merge_queue" }] : { permission: "write" };
-  const merge = (tree, first, second) => git("commit-tree", tree + "^{tree}", "-p", first, "-p", second, "-m", "Join");
-  const right = merge(head, base, head);
-  git("update-ref", ref, right);
-  assert.equal(joined("12", head, base, get, git), right);
-  for (const wrong of [base, merge(base, base, head), merge(head, head, base)]) {
-    git("update-ref", ref, wrong);
-    assert.throws(() => joined("12", head, base, get, git), /clean merge/);
-  }
-  assert.throws(() => joined("12", SHA, base, get, git), /moved/);
-  assert.throws(() => joined("12", head, SHA, get, git), /moved/);
+  const right = joined("12", head, base, get, repo);
+  assert.equal(git("show", "-s", "--format=%T %P", right), [git("merge-tree", "--write-tree", base, head), base, head].join(" "));
+  const copy = sha => spawnSync(process.execPath, ["scripts/github/whole.mjs", "copy"], { cwd: repo, env: { ...process.env, GITHUB_SHA: base, HEAD: head, SHA: sha } });
+  assert.equal(copy(right).status, 0);
+  assert.equal(copy(head).status, 1);
+  assert.throws(() => joined("12", SHA, base, get, repo), /moved/);
+  assert.throws(() => joined("12", head, SHA, get, repo), /moved/);
   assert.throws(() => request("12", path => path.startsWith("rules/") ? [] : get(path)), /queue is off/);
 });
 
@@ -703,6 +700,8 @@ test("a whole try has two places, cannot publish and only runs Macs on request",
   assert.match(file, /apples:\n    needs: plan\n    if: inputs.mac/);
   assert.match(file, /env -u GH_TOKEN .*mac.mjs" play/);
   assert.match(file, /while kill -0[^]*free \|\| \{ kill "\$pid"/);
+  assert.doesNotMatch(file, /refs\/pull/);
+  assert.match(file, /whole.mjs" copy\n +git checkout --quiet --detach "\$SHA"/);
   assert.match(file, /whole.mjs joined[^]*git checkout --quiet --detach "\$SHA"/);
   assert.match(file, /name: Whole report[^]*- \*base[^]*whole.mjs report/);
 });

@@ -66,7 +66,8 @@ function again(what, more = 2) {
 }
 
 /** What a branch is at GitHub now, which its pull request sometimes learns later. Git also names each branch whose name only ends like that, as `a/<the whole name>` does. */
-const headOf = branch => again(() => remote("ls-remote", "origin", `refs/heads/${branch}`)).split("\n").map(line => line.split("\t")).find(([, name]) => name === `refs/heads/${branch}`)?.[0] ?? "";
+const remoteRef = ref => again(() => remote("ls-remote", "origin", ref)).split("\n").map(line => line.split("\t")).find(([, name]) => name === ref)?.[0] ?? "";
+const headOf = branch => remoteRef(`refs/heads/${branch}`);
 const fetch = (...shas) => again(() => remote("fetch", "--quiet", "origin", `+refs/heads/${TRUNK}:${ORIGINS}`, ...shas));
 /** All that was ever said of a commit, the newest first. GitHub gives a hundred at once, and a no may stand behind them. */
 function statusesOf(commit) {
@@ -287,7 +288,7 @@ function reviewed(number, how, queued) {
   if (!queued && pulls.some(one => one.autoMergeRequest)) refuse("Somebody asked for auto-merge before the queue. Check the open pull requests first.");
   const others = pulls.filter(one => one.isCrossRepository !== true && one.number !== Number(number) && isBefore(one.headRefOid, head) && !isBefore(one.headRefOid, ORIGINS));
   if (others.length > 0) refuse(`#${number} has all of ${and(others.map(one => `#${one.number}`))} in it, which would merge with it unasked. That has to merge first, or be closed.`);
-  const { files } = joined(ORIGINS, head);
+  const { files, tree } = joined(ORIGINS, head);
   if (files) refuse(`#${number} conflicts with ${TRUNK} in ${files.join(", ")}. Only then its branch has to take in ${TRUNK}.`);
 
   const { areas, guarded, said } = strictnessOf(pull);
@@ -326,7 +327,7 @@ function reviewed(number, how, queued) {
   const without = how && reds.find(red => !isBefore(red.at, head));
   if (without) refuse(`#${number} does not contain ${short(without.at)}, where ${TRUNK} became red, so its check says nothing about that. Take in ${TRUNK}.`);
 
-  return { look, pull, head, areas, guarded, check, mac, review, reds, isRed };
+  return { look, pull, head, tree, areas, guarded, check, mac, review, reds, isRed };
 }
 
 function merge(number, flag, how) {
@@ -351,7 +352,14 @@ function queue(number, flag, how, ...more) {
   if (!/^[1-9]\d*$/.test(number ?? "") || more.length || flag !== undefined && !(flag === "--repairs" && how?.trim())) refuse('Name one pull request to queue, optionally with --repairs "<how>".');
   const rules = rulesOf();
   if (!rules.some(one => one.type === "merge_queue") || !rules.some(one => one.type === "required_status_checks" && one.parameters.required_status_checks.some(check => check.context === GATE && check.integration_id === 15368))) refuse(`${TRUNK} needs both the merge queue and the required ${GATE} check before auto-merge.`);
-  const { head, reds } = reviewed(number, how, true);
+  const { head, reds, tree } = reviewed(number, how, true);
+  // GitHub may keep a test merge from before the queue existed. A label then starts the old workflows.
+  const sha = remoteRef(`refs/pull/${number}/merge`);
+  if (!sha) refuse(`GitHub has no test merge for #${number} yet. Try again after it updates.`);
+  again(() => remote("fetch", "--quiet", "--no-tags", "origin", sha));
+  const folder = ".github/workflows";
+  if (git("show", "-s", "--format=%P", sha).split(" ")[1] !== head || !git("ls-tree", sha, folder + "/queue.yml") || git("ls-tree", sha, folder) !== git("ls-tree", tree, folder))
+    refuse(`GitHub's test merge for #${number} lacks the workflows of this change joined with current ${TRUNK}. Update the branch with ${TRUNK} and wait for GitHub to refresh the test merge before queuing.`);
   if (how && reds.length) gh("pr", "comment", number, "--body", repairOf(head, reds) + how.trim());
   if (JSON.parse(gh("pr", "view", number, "--json", "labels")).labels?.some(one => one.name === "check")) gh("pr", "edit", number, "--remove-label", "check");
   gh("pr", "edit", number, "--add-label", "check");
