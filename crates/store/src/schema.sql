@@ -495,6 +495,8 @@ CREATE TABLE IF NOT EXISTS artifacts (
     source_at INTEGER,
     -- Since when its source gives only states that may be from before.
     older_since INTEGER,
+    -- An old answer after the hour could not settle a request.
+    older_held INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (space, id),
     UNIQUE (space, kind, theirs),
     CHECK ((why IS NULL) = (why_since IS NULL)),
@@ -816,7 +818,7 @@ SELECT r.space, r.action, r.artifact FROM action_requests r
 JOIN artifacts a ON a.space = r.space AND a.id = r.artifact
 WHERE r.replaced = 0 AND (r.state = 'no_answer'
     OR (r.state = 'failed' AND r.stopped = 'last_try'
-        AND ((a.gone = 0 AND a.version = r.version) OR a.older_since IS NOT NULL)));
+        AND ((a.gone = 0 AND a.version = r.version) OR a.older_held = 1)));
 
 -- Who may trigger an action without a tap of the owner. `choice` is what has to hold and what each
 -- input may be, and `says` the same in words. An exception is for one task or one artifact, and the

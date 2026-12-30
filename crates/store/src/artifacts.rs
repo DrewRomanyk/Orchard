@@ -392,10 +392,10 @@ impl Store {
         };
         // A wait on it ends first, or it would go on without the news that nobody gets. And an old state
         // never says how something went that was asked for here.
-        let refused = older
-            && (!before.only_older_for_long(now)?
-                || requests_outside::needs_answer(&mut tx, (space, id), now).await?
-                || artifact_links::is_waited_for(&mut tx, space, id).await?);
+        let long = older && before.only_older_for_long(now)?;
+        let held = long && requests_outside::needs_answer(&mut tx, (space, id), now).await?;
+        let refused =
+            older && (!long || held || artifact_links::is_waited_for(&mut tx, space, id).await?);
         let seen = match refused {
             true => Seen::Unknown(OLDER, None),
             false => seen,
@@ -411,7 +411,8 @@ impl Store {
                 sqlx::query(
                     "UPDATE artifacts SET why=iif(gone=1,why,?1),
                     why_since=min(coalesce(why_since,?2),?2), not_before=?3,
-                    older_since=iif(?6,min(coalesce(older_since,?2),?2),older_since)
+                    older_since=iif(?6,min(coalesce(older_since,?2),?2),older_since),
+                    older_held=older_held OR ?7
                     WHERE space=?4 AND id=?5",
                 )
                 .bind(why)
@@ -420,6 +421,7 @@ impl Store {
                 .bind(space)
                 .bind(id)
                 .bind(refused)
+                .bind(held)
                 .execute(&mut *tx)
                 .await?;
                 if (before.why_since).is_some_and(|since| since + UNREADABLE <= now) {
@@ -435,7 +437,7 @@ impl Store {
                 let reading = before.number + i64::from(!before.gone);
                 sqlx::query(
                     "UPDATE artifacts SET why=?1, why_since=iif(gone=1,why_since,?2), gone=1,
-                    not_before=NULL, older_since=NULL, reading=?3, changed_at=iif(gone=1,changed_at,?2)
+                    not_before=NULL, older_since=NULL, older_held=0, reading=?3, changed_at=iif(gone=1,changed_at,?2)
                     WHERE space=?4 AND id=?5",
                 )
                 .bind(why)
@@ -594,7 +596,7 @@ async fn keep_reading(
         known=?7, more=?8, data=?9, digest=?10, read_at=?11, not_before=NULL, gone=0, why=NULL,
         why_since=NULL, changed_at=iif(reading=?4,changed_at,?11),
         began_again=iif(?12,?11,began_again), none_of_more=?13, place=?16, place_before=?17,
-        parts=?18, contains=?19, source_at=?20, older_since=NULL
+        parts=?18, contains=?19, source_at=?20, older_since=NULL, older_held=0
         WHERE space=?14 AND id=?15",
     )
     .bind(&look.title)

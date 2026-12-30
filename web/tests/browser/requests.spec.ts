@@ -91,22 +91,32 @@ test("each try stands there with its own link, and after the last one a tap asks
   await expect(needs).toBeHidden();
 });
 
-test("the owner can dismiss a refused request when an old answer ends its retries", async ({ page, orchard }) => {
-  const { artifacts } = orchard.mock;
-  await orchard.open(PULL);
-  await openActions(page);
-  await merge(page).getByRole("button", { name: "Merge with the bot…" }).click();
-  await question(page).getByRole("button", { name: "Merge with the bot" }).click();
-  await expect(question(page)).toBeHidden();
-  const action = artifacts.get("art-pull").actions.find((one) => one.request?.tries.length)!;
-  action.state = "refused";
-  artifacts.answers("art-pull", { state: "failed", why: "unknown", stopped: "last_try" });
-  const needs = page.getByRole("region", { name: "Merge with the bot failed" });
-  await expect(needs).toContainText("There is no try left.");
-  await needs.getByRole("button", { name: "Dismiss" }).click();
-  await expect(needs).toBeHidden();
-  expect(action.request?.stopped).toBe("settled");
-});
+for (const answer of ["Dismiss", "It happened"]) {
+  test(`the owner settles a refused request when an old answer ends its retries: ${answer}`, async ({ page, orchard }) => {
+    const { artifacts } = orchard.mock;
+    await orchard.open(PULL);
+    await openActions(page);
+    await openHappened(page);
+    await merge(page).getByRole("button", { name: "Merge with the bot…" }).click();
+    await question(page).getByRole("button", { name: "Merge with the bot" }).click();
+    await expect(question(page)).toBeHidden();
+    const action = artifacts.get("art-pull").actions.find((one) => one.request?.tries.length)!;
+    action.state = "refused";
+    artifacts.answers("art-pull", { state: "failed", why: "unknown", stopped: "last_try" });
+    const needs = page.getByRole("region", { name: "Merge with the bot failed" });
+    await expect(needs).toContainText("There is no try left.");
+    await needs.getByRole("button", { name: answer }).click();
+    await expect(needs).toBeHidden();
+    if (answer === "Dismiss") {
+      expect(action.request?.stopped).toBe("settled");
+      await expect(happened(page)).toContainText("did not happen, as you said");
+    } else {
+      await expect(happened(page)).toContainText("it happened");
+      await expect(happened(page)).not.toContainText("was refused");
+      await expect(happened(page).getByText("Try it again…")).toBeHidden();
+    }
+  });
+}
 
 test("nobody answered: the owner says how it went, or asks again and reads what that can do", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;

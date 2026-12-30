@@ -1286,7 +1286,14 @@ async fn an_older_answer_never_says_how_a_request_went() -> Result<()> {
 #[tokio::test]
 async fn an_old_success_never_answers_for_a_failed_request() -> Result<()> {
     for failure in ["retry", "real", "refused", "previous version"] {
-        let world = World::by_itself().await?;
+        let world = World::open().await?;
+        let again = (failure == "previous version").then_some(Again {
+            tries: 1,
+            minutes: 1,
+        });
+        world
+            .rule(MERGE, vec![is(field("checks"), text("passed"))], again)
+            .await?;
         world.changed.set(Some(20));
         let Allowed::Now { id, .. } = world.begins(MERGE).await? else {
             panic!("it is ready");
@@ -1295,7 +1302,7 @@ async fn an_old_success_never_answers_for_a_failed_request() -> Result<()> {
             world.ends(&id, ActionState::Refused).await?;
         } else {
             world.ends(&id, ActionState::Asked).await?;
-            let reason = if failure == "real" || failure == "previous version" {
+            let reason = if failure == "real" {
                 "action_required"
             } else {
                 "timed_out"
@@ -1315,6 +1322,7 @@ async fn an_old_success_never_answers_for_a_failed_request() -> Result<()> {
             Ok::<_, sqlx::Error>(())
         };
         if failure == "previous version" {
+            assert_eq!(world.needs_owner().await?, [&*id]);
             world.version.set(2);
             world.changed.set(Some(21));
             world.look().await?;
@@ -1323,10 +1331,15 @@ async fn an_old_success_never_answers_for_a_failed_request() -> Result<()> {
         let before = world.told().await?;
         world.changed.set(Some(10));
         world.state.set("merged");
-        for minutes in [0, 60, 1] {
+        let mut elapsed = 0;
+        for minutes in [0, 59, 1, 1] {
             world.wait(minutes);
+            elapsed += minutes;
             world.look().await?;
             failed().await?;
+            if failure == "previous version" && elapsed < 60 {
+                assert!(world.needs_owner().await?.is_empty());
+            }
         }
         assert_eq!(world.needs_owner().await?, [&*id]);
         let news = world.told().await?;

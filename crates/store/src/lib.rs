@@ -739,6 +739,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("tasks", "number", "INTEGER"),
         ("artifacts", "source_at", "INTEGER"),
         ("artifacts", "older_since", "INTEGER"),
+        ("artifacts", "older_held", "INTEGER NOT NULL DEFAULT 0"),
         ("still_resting", "uncertain_through", "INTEGER"),
         (
             "workers",

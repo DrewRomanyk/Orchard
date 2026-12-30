@@ -376,7 +376,8 @@ async fn lets_act(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<
     }
     for (artifact, action) in &listed {
         sqlx::query(
-            "UPDATE still_resting SET seen=json_insert(seen,'$[#]',?4) WHERE space=?1 AND task=?2 AND artifact=?3",
+            "UPDATE still_resting SET seen=json_insert(seen,'$[#]',?4) WHERE space=?1 AND task=?2 AND artifact=?3
+                AND NOT EXISTS (SELECT 1 FROM json_each(seen) WHERE value=?4)",
         )
         .bind(space)
         .bind(task)
@@ -408,7 +409,7 @@ async fn lets_act(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<
 /// How it stands there at this tap, or at each of them if `?3` is empty. A question that is not on the list goes with the
 /// tap too, and its rule asks it again.
 const LOOKED_AT: &str = concat!(
-    "UPDATE still_resting AS s SET seen='[]',
+    "UPDATE still_resting AS s SET seen=iif(uncertain_through IS NULL,'[]',seen),
     asked=(SELECT json_group_array(DISTINCT x.action) FROM artifact_actions x WHERE x.space=s.space AND x.task=s.task
         AND x.artifact=s.artifact AND x.by='rule' AND x.state='asks' AND x.rests IS NOT NULL),
     rules=coalesce((SELECT max(r.number) FROM action_rules r JOIN tasks t ON t.space=r.space AND t.project=r.project
