@@ -4,7 +4,7 @@
     {
       "ask": {
         "question": "act",
-        "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+        "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
         "action": "merge",
         "input": { "method": "squash", "base": "main" },
         "operation": "op-7",
@@ -24,7 +24,7 @@
                 "number": 12,
                 "state": "OPEN",
                 "isDraft": false,
-                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
                 "baseRefName": "main",
                 "isInMergeQueue": false,
                 "isMergeQueueEnabled": false,
@@ -43,12 +43,12 @@
         {
           "method": "PUT",
           "url": "https://api.github.com/repos/cafe/shop/pulls/12/merge",
-          "sends": { "sha": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "merge_method": "squash" },
+          "sends": { "sha": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2", "merge_method": "squash" },
           "status": 200,
           "body": { "sha": "cccccccccccccccccccccccccccccccccccccccc", "merged": true, "message": "Pull Request successfully merged" }
         }
       ],
-      "answers": [{ "did": { "says": "It is merged into main, as commit cccccccccc.", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" } }]
+      "answers": [{ "did": { "says": "It is merged into main, as commit cccccccccc.", "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" } }]
     },
     {
       "ask": {
