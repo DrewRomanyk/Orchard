@@ -137,6 +137,7 @@ test("returning to the same pull request after a lost reply retries the original
   await start(page).click();
   await expect(page.getByText("It is not known whether this review was created.")).toBeVisible();
   mock.loseAnswers = false;
+  await expect(start(page)).toHaveAttribute("aria-disabled", "false");
   await page.getByRole("link", { name: "Orchard", exact: true }).last().click();
   await expect(page).toHaveURL(/projects\/prj-orchard$/);
   await page.goBack();
