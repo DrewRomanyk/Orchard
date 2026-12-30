@@ -20,8 +20,8 @@ export function PaidBy({ account: { billed, kind, plugin } }: { account: Pick<Ac
 /** Whether one word is not enough before a yes: someone gets a bill, or a plugin does not say who. */
 export const hasBill = ({ billed, plugin, pays }: Account) => pays !== "" && (billed === "by_use" || (billed === "unknown" && plugin !== undefined));
 
-/** Who pays in the Host's words, and what the account can reach. A plugin's reach stands elsewhere in full size. */
-export const payRow = ({ billed, pays }: Account): [string, ReactNode] => [billed === "unknown" ? "Would pay" : "Who pays", <Inert text={pays} />];
+/** Who pays in the Host's words, and what the account can reach. A plugin may say something else by now, and its reach stands elsewhere in full size. */
+export const payRow = ({ billed, plugin, pays }: Account): [string, ReactNode] => [billed !== "unknown" ? "Who pays" : plugin === undefined ? "Would pay" : "You confirmed", <Inert text={pays} />];
 export const reachRow = ({ plugin, reach }: Account): [string, ReactNode][] => (plugin === undefined ? [["Can reach", <Inert text={reach} />]] : []);
 export const Bill = ({ account }: { account: Account }) => <Facts rows={[payRow(account), ...reachRow(account)]} />;
 

@@ -194,7 +194,7 @@ function Choosing({ project, lead }: { project: Project; lead: Lead }) {
     <>
       <Tool account={account}>
         {accounts ? (
-          <ModelPicker id={who} quiet setting saves="Saves for the whole project" disabled={saving || !online} called="Who answers" none="The Lead" accounts={accounts} chosen={now} onPick={pick} whyNot={notReady} alone={lead.startsItself}
+          <ModelPicker id={who} quiet setting saves="for the project" disabled={saving || !online} called="Who answers" none="The Lead" accounts={accounts} chosen={now} onPick={pick} whyNot={notReady} alone={lead.startsItself}
             others={[{ title: "Nobody", says: "Every question comes straight to you.", chosen: false, onPick: () => later(null) }]}>
             {account && <Known account={account} who="Lead" />}
             <p><a className="text-primary" href={href(["projects", project.id, "settings"])}>Automatic starts: {!lead.startsItself ? "off" : account && (account.starts === "ask" || account.budget === "not_set") ? "on, but not allowed for this account yet" : "on"}</a></p>

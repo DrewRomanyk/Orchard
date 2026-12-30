@@ -62,11 +62,10 @@ const NOTHING: Allowing = { starts: [], goesOn: [] };
 function Budget({ account, budget, allowing = NOTHING, children }: { account: Account; budget: SetBudget["budget"]; allowing?: Allowing; children: ReactNode }) {
   const change = useChange();
   // Whether it is ready now says nothing about what it may spend, and the owner may just have asked for that.
-  const { ready: _, ...rests } = terms(account);
-  const shown = useShown({ ...rests, now: allowing.starts, goesOn: allowing.goesOn }, {
+  const { ready: _, pays, billed, ...rests } = terms(account);
+  const shown = useShown({ ...rests, payer: { pays, billed }, now: allowing.starts, goesOn: allowing.goesOn }, {
     now: newStarts.starts, goesOn: newStarts.goesOn,
-    id: "the account", name: "the name", pays: "who pays", // Said with that.
-    billed: (_, __) => undefined,
+    id: "the account", name: "the name", payer: "who pays",
     reach: "what it can reach", budget: "the budget",
     // None of these says anything about what it may spend. Only the owner changes how it starts.
     starts: () => undefined, risk: () => undefined, signedIn: () => undefined, runsAs: () => undefined, plugin: () => undefined,

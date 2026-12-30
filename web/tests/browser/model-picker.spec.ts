@@ -544,9 +544,9 @@ test("behind the button stands whose bill it is and what the account can reach, 
   const bill = `Who pays${(codex!.pays = "By use, whoever gets the bill of gateway.example.")}Can reach${(codex!.reach = "Its own copy. It goes there only through your proxy.")}`;
   // A plugin says in full size elsewhere what it can reach.
   for (const [now, has, not] of [
-    [{ billed: "plan" }, "ChatGPT plan", /Who pays|Would pay|Can reach/],
-    [{ billed: "by_use" }, bill, /Would pay/],
-    [{ billed: "unknown", plugin: "workshop" }, `Would pay${codex!.pays}`, /Who pays|Can reach/],
+    [{ billed: "plan" }, "ChatGPT plan", /Who pays|You confirmed|Can reach/],
+    [{ billed: "by_use" }, bill, /You confirmed/],
+    [{ billed: "unknown", plugin: "workshop" }, `You confirmed${codex!.pays}`, /Who pays|Can reach/],
   ] as const) {
     Object.assign(codex!, { plugin: undefined }, now);
     orchard.mock.changed();
@@ -592,6 +592,8 @@ test("above its button the list keeps its height where a tool that is not ready 
   const open = await picker(page);
   await expect(open).toHaveAttribute("data-side", "top");
   await expect(open.locator("[data-tall]")).toHaveCount(1);
+  // It grows for a moment as it opens.
+  await page.waitForTimeout(300);
   const { y } = await drawn(open);
   Object.assign(codex!, { available: true, why: undefined });
   orchard.mock.changed();
@@ -600,6 +602,8 @@ test("above its button the list keeps its height where a tool that is not ready 
 });
 
 test("above its button a list that is all there is only as high as below it", async ({ page, orchard }) => {
+  // One that is not ready could be asked again here, and then more would come.
+  Object.assign(orchard.mock.world.accounts.find(({ id }) => id === "acc-google")!, { available: true, why: undefined, billed: "plan" });
   await orchard.open(`threads/${orchard.mock.world.threads[0]!.id}`);
   const open = await picker(page);
   await expect(open.getByRole("button", { name: /^All models \(/ })).toBeVisible();
@@ -608,6 +612,7 @@ test("above its button a list that is all there is only as high as below it", as
   // Every list is known by now, so nothing can still come.
   await picker(page);
   await expect(open).toHaveAttribute("data-side", "top");
+  await expect(open.locator("[data-tall]")).toHaveCount(0);
   const all = open.getByRole("button", { name: /^All models/ });
   if ((await all.getAttribute("aria-expanded")) === "false") await takeRow(all);
   await expect(all).toHaveAttribute("aria-expanded", "true");

@@ -59,16 +59,16 @@ export const useUsual = ({ task, ...view }: Pick<TaskView, "task" | "project" | 
   useUsualIn(task.projectId, { ...view, own: usualAgent(task, view.project, phase) }, whyNot);
 
 /** The same for work that is no task yet. `own` is the agent that it or its project has. */
-export function useUsualIn(projectId: Id, { own, project, projectUnread, accounts }: Pick<TaskView, "project" | "projectUnread" | "accounts"> & { own: Agent | undefined }, whyNot: (account: Account) => string | undefined): { usual: Agent | undefined; sure: boolean } {
+export function useUsualIn(projectId: Id, { own, project, projectUnread, accounts }: Pick<TaskView, "project" | "projectUnread" | "accounts"> & { own: Agent | undefined }, whyNot: (account: Account) => string | undefined): { usual: Agent | undefined; sure: boolean; /** It worked here last. */ worked: boolean } {
   const tasks = useRead(own ? undefined : paths.read.allTasks);
-  const [first, setFirst] = useState<{ accountId: Id | undefined }>();
+  const [first, setFirst] = useState<{ accountId: Id | undefined; worked: boolean }>();
   if (!own && !first && accounts && (project || projectUnread) && (tasks.value || tasks.refusal)) {
     const can = accounts.filter((a) => whyNot(a) === undefined);
     const last = tasks.value?.filter((one) => one.projectId === projectId && accounts.some((a) => a.id === one.agent && (can.includes(a) || a.asking)))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.agent;
-    setFirst({ accountId: last ?? (can.length === 1 && !accounts.some(({ asking }) => asking) ? can[0]!.id : undefined) });
+    setFirst({ accountId: last ?? (can.length === 1 && !accounts.some(({ asking }) => asking) ? can[0]!.id : undefined), worked: last !== undefined });
   }
-  return { usual: own ?? (first?.accountId === undefined ? undefined : { accountId: first.accountId }), sure: own !== undefined || first !== undefined };
+  return { usual: own ?? (first?.accountId === undefined ? undefined : { accountId: first.accountId }), sure: own !== undefined || first !== undefined, worked: first?.worked === true };
 }
 
 const NONE = { number: 0, holds: false };

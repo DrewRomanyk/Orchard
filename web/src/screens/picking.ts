@@ -142,9 +142,9 @@ const shares = (of: string, { says, mark, model }: Row) => parts(of).filter((wor
 export function shareOf(one: Row, left: WhatIsLeft | undefined, refused: boolean, now: number | undefined): Share {
   const { account } = one;
   if (account.billed === "nobody") return { is: "free" };
+  if (account.limit) return { is: "used_up", until: account.limit.until, ...(account.limit.guessed && { probably: true }) };
   if (account.billed === "by_use") return { is: "by_use" };
   if (account.billed === "unknown") return { is: "unknown" };
-  if (account.limit) return { is: "used_up", until: account.limit.until, ...(account.limit.guessed && { probably: true }) };
   if (!account.available) return { is: "unknown" };
   if (!left) return refused ? { is: "unknown" } : { is: "asking" };
   const all = left.readAt === undefined ? [] : stillLeft(left, now ?? Date.parse(left.readAt));

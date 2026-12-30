@@ -101,6 +101,8 @@ test("what is left is the tool's number, or that nobody knows it", () => {
   assert.deepEqual([share(undefined), share(undefined, line, true)], [{ is: "asking" }, { is: "unknown" }]);
   const of = (more: Partial<Account>) => shareOf({ ...line!, account: { ...codex, ...more } }, left({ name: "Weekly", left: 12 }), false, now);
   assert.deepEqual(of({ limit: { until: "2026-12-29T01:42:00Z", guessed: true } }), { is: "used_up", until: "2026-12-29T01:42:00Z", probably: true });
+  assert.deepEqual(of({ billed: "by_use", limit: { until: "2026-12-29T01:42:00Z", guessed: false } }), { is: "used_up", until: "2026-12-29T01:42:00Z" });
+  assert.deepEqual(of({ billed: "by_use" }), { is: "by_use" });
   assert.deepEqual(of({ available: false }), { is: "unknown" });
   assert.deepEqual(shareOf(rowsOf(standIn, undefined)[0]!, undefined, false, now), { is: "free" });
 

@@ -757,9 +757,10 @@ fn an_account_that_says_something_else_is_confirmed_again() {
         assert!(text(&offered["changed"]).contains(what), "{offered:#}");
         let account = account_of(&host, &id);
         assert!(text(&account["why"]).contains("confirm it again"));
-        assert_eq!(account["billed"], "nobody", "this says nothing new of that");
+        assert_eq!(account["billed"], "unknown", "until the owner's next yes");
         let again = confirm(offered);
         assert_eq!(again["account"], id);
+        assert_eq!(account_of(&host, &id)["billed"], "nobody");
         assert!(again["changed"].is_null(), "{again:#}");
     }
 

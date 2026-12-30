@@ -189,7 +189,7 @@ export function story(now = Date.now()): World {
     },
     {
       id: "acc-google", name: "Antigravity", kind: "antigravity", cannot: CANNOT_GO_ON, available: false, why: "Signed out. Open Antigravity and sign in.",
-      budget: "not_set", starts: "balanced", pays: "Your Google plan.", billed: "plan", reach: "Only the folder that Orchard gives it, for a task a copy of the project.",
+      budget: "not_set", starts: "balanced", pays: "Your Google plan.", billed: "unknown", reach: "Only the folder that Orchard gives it, for a task a copy of the project.",
       runsAs: "Orchard cannot tell who is signed in to Antigravity, so it runs as whoever that is then.",
     },
     {

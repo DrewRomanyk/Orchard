@@ -1,6 +1,6 @@
 // Guards tap, data: the tap accepts what is left of the list, and no choice is lost
 import type { Page } from "@playwright/test";
-import { audit, expect, reads, takes, test, type Orchard } from "./orchard.ts";
+import { audit, effortOf, expect, reads, takes, test, type Orchard } from "./orchard.ts";
 
 const AT = "projects/prj-orchard/proposal";
 const [FORMAT, KEPT, BUTTON] = ["Write a month as CSV", "Name the kept edits in the export", "Export button"];
@@ -71,6 +71,10 @@ test("a task unfolds in place to its whole brief, from its card and with the key
   await takes(line(page, KEPT), /Claude Code/);
   await expect(line(page, KEPT)).toContainText("Your choice");
   await expect(line(page, KEPT)).not.toContainText("Project default");
+  // Another effort of the same account is no more what the Lead suggested.
+  await effortOf(line(page, FORMAT), "low");
+  await expect(line(page, FORMAT)).toContainText("Your choice");
+  await expect(line(page, FORMAT)).not.toContainText("The Lead suggests this");
   await expect(line(page, BUTTON)).not.toContainText("The file has the month on screen.");
   if (phone()) await brief(page, BUTTON).focus();
   else await card(page, BUTTON).getByRole("button", { name: BUTTON }).focus();

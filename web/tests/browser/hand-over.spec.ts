@@ -46,8 +46,6 @@ test("the owner hands a thread to a Lead, and reads before the tap who gets what
   await expect(panel(page).getByText("Yes, but folded.")).toHaveCount(0);
   await expect(upTo(page)).toHaveText(/^The Lead gets this thread to read, up to [^.]*\. It ran on Codex, and now the company behind Claude Code reads it too, with all that it quotes from your folder\.$/);
   await expect(panel(page).getByText("Claude plan", { exact: true })).toBeVisible();
-  await panel(page).getByRole("button", { name: /^Who answers: Claude Code/ }).click();
-  await page.keyboard.press("Escape");
   await expect(hand(page)).toHaveAccessibleDescription(/The Lead gets this thread to read, up to .* Write what you want first\.$/);
   await expect(hand(page)).toHaveAttribute("aria-disabled", "true");
   await wish(page).fill("Fold the log.");

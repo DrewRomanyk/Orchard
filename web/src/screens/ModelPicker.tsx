@@ -56,7 +56,7 @@ export function ModelPicker({ id, called = "Agent and model", none = "Choose a m
   none?: string;
   /** The tap sends the choice as it is. So without a model it stays one where the tool chooses at each start. */
   setting?: boolean;
-  /** A tap is saved at once, on an effort too, and this says for what, in the search. So the list closes, and nothing is tapped while that is on its way. */
+  /** A tap is saved at once, on an effort too, and this says for what, at the search and above what it finds. So the list closes, and nothing is tapped while that is on its way. */
   saves?: string;
   disabled?: boolean;
   /** Without a frame, for the line below a field. */
@@ -173,7 +173,7 @@ function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, kee
   return (
     <div className="contents" data-tall={tall || undefined} onKeyDown={moves}>
       <div className="shrink-0">
-        <input ref={field} type="search" aria-label="Find a model" aria-description={saves} placeholder={saves ?? "Find a model or tool"} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={query}
+        <input ref={field} type="search" aria-label="Find a model" placeholder={saves === undefined ? "Find a model or tool" : `Find a model to save ${saves}`} {...(saves !== undefined && { "aria-description": `A tap saves it ${saves}` })} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={query}
           className="block h-9 w-full border-b border-border bg-transparent px-3 text-sm outline-none focus:border-primary touch:min-h-touch touch:text-field"
           onChange={(event) => { setQuery(event.target.value); scroller.current?.scrollTo({ top: 0 }); }}
           onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); const [first] = found.filter((one) => one.off === undefined); if (first) onPick(taken(first, chosen?.asks)); } }} />
@@ -183,7 +183,7 @@ function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, kee
         {text ? (
           <>
             <p role="status" className="sr-only">{found.length === 1 ? "1 model fits" : `${found.length} models fit`}</p>
-            <Group name="Models">{found.map((one) => draw(one, "found"))}</Group>
+            <Group name={saves === undefined ? "Models" : `Models to save ${saves}`}>{found.map((one) => draw(one, "found"))}</Group>
             {found.length === 0 && <p className="px-2 py-2 text-sm text-muted-foreground">No model of the lists fits “<Inert text={text} />”.</p>}
             <Written key={text} text={text} near={found} accounts={accounts.filter((one) => one.kind !== "stand_in" && off(one) === undefined && !said.isAsking(one) && canWrite(alone, said.list(one).value))} chosen={chosen} onPick={onPick} />
           </>
