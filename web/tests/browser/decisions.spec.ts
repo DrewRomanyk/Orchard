@@ -2,7 +2,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
 import { STOPPED } from "../../mock/server.ts";
-import { audit, beside, chosen, dock, doing, expect, more, NOTHING_SENT, picker, presses, reads, rested, sidebar, slowly, standing, startLater, takes, tapRow, test, withoutAccounts } from "./orchard.ts";
+import { audit, beside, chosen, dock, doing, expect, holdRequest, more, NOTHING_SENT, picker, presses, reads, rested, sidebar, slowly, standing, startLater, takes, tapRow, test, withoutAccounts } from "./orchard.ts";
 
 // What the owner read is what gets sent. In every case here something changes between reading a
 // decision and finishing the tap.
@@ -662,12 +662,13 @@ test("an older good answer still allows a start, says so, and comes and goes wit
   await expect(card.getByText("Since then: Codex could not list its models.")).toBeVisible();
   await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
   await audit(page);
-  mock.slow = 400;
+  const start = holdRequest(mock, "POST", "/api/phases/t-logs-build/start");
   await dock(page).getByRole("button", { name: "Start with Codex" }).click();
+  await start.asked;
   await expect(dock(page).getByText("Asking Codex first. This can take half a minute.")).toBeVisible();
+  start.release();
   await expect(page.getByText("Codex is working on Build")).toBeAttached();
 
-  mock.slow = 0;
   await page.goto(`${orchard.url}#/accounts`);
   await expect(page.getByRole("button", { name: /^Ask .* again$/ })).toHaveText(["Ask Codex again", "Ask Antigravity again"]);
   mock.toolSays = { kept: undefined } as object;
@@ -2150,21 +2151,29 @@ test("a tap meant for the page does not start what comes over it by itself", asy
   await orchard.open("tasks/t-logs");
   await expect(standing(page)).toBeVisible();
   await expect(dock(page)).toBeEmpty();
-  const there = page.evaluate(() => new Promise<{ x: number; y: number }>((done) => {
-    const look = () => {
-      const now = [...document.querySelectorAll("#dock button")].find((one) => /^Start with/.test(one.textContent))?.getBoundingClientRect();
-      if (now) done({ x: now.x + 20, y: now.y + now.height / 2 });
-      else requestAnimationFrame(look);
-    };
-    look();
-  }));
+  // Dispatch the whole tap in the turn that put the button there. A round trip can outlast its guard.
+  await dock(page).evaluate((bar) => {
+    const appears = new MutationObserver(() => {
+      const start = [...bar.querySelectorAll("button")].find((one) => /^Start with/.test(one.textContent));
+      if (!start) return;
+      appears.disconnect();
+      const { x, y, height } = start.getBoundingClientRect();
+      const at = { clientX: x + 20, clientY: y + height / 2, pointerId: 1, pointerType: "mouse", bubbles: true };
+      const target = document.elementFromPoint(at.clientX, at.clientY)!;
+      for (const type of ["pointerdown", "pointerup", "click"]) target.dispatchEvent(new PointerEvent(type, { ...at, detail: 1 }));
+    });
+    appears.observe(bar, { childList: true, subtree: true });
+  });
   phase.status = "ready";
   delete phase.blockedBy;
   mock.changed(["t-logs"]);
-  const { x, y } = await there;
-  await page.mouse.click(x, y);
   await expect(page.getByText(NOTHING_SENT)).toBeVisible();
   expect(orchard.sent()).toEqual([]);
+  const start = dock(page).getByRole("button", { name: "Start with Codex" });
+  await rested(start);
+  await start.click();
+  await expect(page.getByText("Codex is working on Build")).toBeAttached();
+  expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/phases/t-logs-build/start"]);
 });
 
 test("a key accepts at once although the button has just changed", async ({ page, orchard }) => {
