@@ -591,7 +591,7 @@ test("a guarding test that failed once leaves trunk open and has to be repeated,
   refuses(/^trunk is closed, because this test guards something .*It failed again when it was repeated at rest: https:\/\/example\.test\/actions\/runs\/906\. Until that is over only a repair merges\. If this is one: merge 1 --repairs "<how>"$/m);
   assert.match(run("status").out, /^trunk is closed, .*\nOnly a repair merges now\.$/m);
   // Its repair merges, if it has the commit in it. What this script says of that is no review that nobody can read.
-  works("merge", "1", "--repairs", "One tap is one tap");
+  assert.match(works("merge", "1", "--repairs", "One tap is one tap"), /^trunk is closed, because this test guards something /m);
   assert.match(hub().said[0], /^trunk is closed, .*says whoever merges: One tap is one tap$/);
   change(now => Object.assign(now.pulls[0], { state: "OPEN" }).comments.push({ authorAssociation: "OWNER", createdAt: ago(0), body: now.said[0] }));
   works("merge", "1", "--repairs", "One tap is one tap");
