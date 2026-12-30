@@ -1375,6 +1375,7 @@ async fn allowed(
             .bind(place.artifact)
             .execute(&mut *tx)
             .await?;
+            wants_other(tx, space, wanted.what, &same.id, now).await?;
             return Ok(Err(NotNow::AskedOwner.into()));
         }
     }
@@ -1458,6 +1459,29 @@ async fn asked_owner(
         .collect())
 }
 
+/// At an earlier reading of the same version the rule asked about something else than this one, which can be a no.
+async fn wants_other(
+    tx: &mut SqliteConnection,
+    space: &str,
+    of: ToActFor<'_>,
+    this: &str,
+    now: i64,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE artifact_actions SET state='outdated', why='Your rule wants something else now.', ended_at=?
+        WHERE space=? AND artifact=? AND action=? AND task=? AND by='rule' AND state='asks' AND id<>?",
+    )
+    .bind(now)
+    .bind(space)
+    .bind(of.artifact)
+    .bind(of.action)
+    .bind(of.task)
+    .bind(this)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
 /// A rule would do this now, so its exact words wait for the tap of the owner. A draft of an agent waits already.
 async fn ask_owner(
     tx: &mut SqliteConnection,
@@ -1476,18 +1500,7 @@ async fn ask_owner(
             .await?;
         return Ok(());
     }
-    // It asked about something else at an earlier reading of the same version.
-    sqlx::query(
-        "UPDATE artifact_actions SET state='outdated', why='Your rule wants something else now.', ended_at=?
-        WHERE space=? AND artifact=? AND action=? AND task=? AND by='rule' AND state='asks'",
-    )
-    .bind(now)
-    .bind(space)
-    .bind(wanted.what.artifact)
-    .bind(wanted.what.action)
-    .bind(wanted.what.task)
-    .execute(&mut *tx)
-    .await?;
+    wants_other(tx, space, wanted.what, "", now).await?;
     let id = new_id(tx, "x").await?;
     sqlx::query(
         "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,

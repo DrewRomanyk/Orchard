@@ -367,9 +367,13 @@ impl Desk {
     }
 
     pub async fn propose(&self, handed: &Handed) -> Result<String> {
+        self.propose_files(handed, "base").await
+    }
+
+    pub async fn propose_files(&self, handed: &Handed, files: &str) -> Result<String> {
         let saving = Saving {
             after: handed.after,
-            files: "base",
+            files,
             note: "",
             handled: &[],
         };
@@ -385,9 +389,27 @@ impl Desk {
     }
 
     pub async fn decide(&self, store: &Store, tap: Tap<'_>, result: &str) -> Result<Tapped<()>> {
+        Self::decide_at(store, tap, result, "base").await
+    }
+
+    pub async fn decide_files(
+        &self,
+        tap: Tap<'_>,
+        result: &str,
+        files: &str,
+    ) -> Result<Tapped<()>> {
+        Self::decide_at(&self.store, tap, result, files).await
+    }
+
+    async fn decide_at(
+        store: &Store,
+        tap: Tap<'_>,
+        result: &str,
+        commit: &str,
+    ) -> Result<Tapped<()>> {
         let decide = Decide {
             result,
-            commit: "base",
+            commit,
             publication: 1,
             checks: &[],
             verdict: Verdict::Accept {

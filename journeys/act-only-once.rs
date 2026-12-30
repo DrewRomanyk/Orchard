@@ -1452,6 +1452,19 @@ async fn a_question_follows_what_its_rule_wants_now() -> Result<()> {
     assert_eq!(post.by_rule(None, 7).await?, asked, "they said no to that");
     post.see(&long(8)).await?;
     assert_eq!(post.by_rule(None, 8).await?, rests, "and not to this");
+    let nine = post.question().await?.expect("a fourth one");
+    assert_eq!(nine.input, pages(9));
+    // Then it wants again what they said no to, and the list keeps nothing that no rule wants.
+    post.see(&long(6)).await?;
+    assert_eq!(post.by_rule(None, 8).await?, asked);
+    assert_eq!(post.question().await?, None);
+    assert_eq!(desk.store.resting_rules("home", at).await?, []);
+    post.see(&long(8)).await?;
+    assert_eq!(post.by_rule(None, 8).await?, rests, "it asks once more");
+    let there = desk.store.artifact("home", &post.ids.artifact).await?;
+    let mut asks = there.expect("there").actions;
+    asks.retain(|one| one.state == ActionState::Asks);
+    assert_eq!(asks.len(), 1, "one question at a time");
     desk.lets_rules_act_as_listed(task).await?;
     began(post.by_rule(None, 9).await?);
     Ok(())

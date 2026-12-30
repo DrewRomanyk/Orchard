@@ -122,6 +122,15 @@ impl Office {
         Ok(())
     }
 
+    /// Nobody has to answer it any more.
+    async fn end_wish(&self, wish: &WishView) -> Result<()> {
+        let sql =
+            "UPDATE create_wishes SET state='put_away', ended_by='Drew', ended_at=1 WHERE id=?";
+        let ended = sqlx::query(sql).bind(&wish.id).execute(&self.desk.raw);
+        assert_eq!(ended.await?.rows_affected(), 1);
+        Ok(())
+    }
+
     async fn declines(&self, task: &str, wish: &str) -> Result<()> {
         done(self.desk.store.decline_wish(tap(), task, wish).await?);
         Ok(())
@@ -758,6 +767,159 @@ async fn what_waits_for_the_owner_does_so_whoever_asks_in_between() -> Result<()
     assert!(!between.is_left, "it asked after the tap");
     let again = office.asks(&worker, &task, "Really.").await?;
     assert!(again.is_left, "{again:?}");
+    Ok(())
+}
+
+/// Nobody knows yet what the worker will hand in when the Lead asks for the step before it. Its files say that they are about
+/// the same work or not, and in both cases what was left with the owner is their question.
+#[tokio::test]
+async fn what_waits_for_the_owner_is_the_question_again_once_the_run_hands_in() -> Result<()> {
+    for (is_same, before_tap) in [(true, false), (true, true), (false, false), (false, true)] {
+        println!("{is_same} {before_tap}");
+        let office = Office::open(Who::ByItself).await?;
+        let (desk, store) = (&office.desk, &office.desk.store);
+        let task = desk.ready("A").await?;
+        let last = desk.phases(&task).await?.len() - 1;
+        for position in 0..last {
+            desk.accept(&task, position).await?;
+        }
+        desk.drop(&task).await?;
+        desk.take_up(&task).await?;
+        let handed = done(desk.start(&task, last).await?);
+        let call = async || {
+            office
+                .calls(&handed.worker, &task, "The team reads it.", "one")
+                .await
+        };
+        let first = call().await?;
+        if !before_tap {
+            desk.lets_rules_act(&task).await?;
+        }
+        let between = office.asks(&office.lead, &task, "It is done.").await?;
+        if before_tap {
+            desk.lets_rules_act(&task).await?;
+        }
+        let again = call().await?;
+        assert_eq!(
+            (&again.id, again.state),
+            (&first.id, WishState::Old(Old::Replaced)),
+            "an answer that got lost changes nothing"
+        );
+        store.lease(&handed.worker, order().policy).await?;
+        let files = if is_same { "base" } else { "other" };
+        let result = desk.propose_files(&handed, files).await?;
+        done(desk.decide_files(tap(), &result, files).await?);
+        assert_eq!(office.due(&task).await?, None, "nobody said yes to it");
+        let there = office.wish(&task).await?.expect("a question");
+        let id = if is_same { &between.id } else { &first.id };
+        assert_eq!((&there.id, there.state), (id, WishState::Asks));
+        assert!(there.is_left, "the page says why");
+        let asks = store.wishes_that_ask("home").await?;
+        assert!(asks.iter().any(|one| one.id == there.id));
+        let id = there.id.clone();
+        done(store.put_wish_away(tap(), &task, &id, None).await?);
+        assert!(
+            office.due(&task).await?.is_some(),
+            "nothing holds in secret"
+        );
+    }
+    Ok(())
+}
+
+/// The owner took the step back whose agent asked, so its next run has nothing to do with that question.
+#[tokio::test]
+async fn what_an_earlier_run_left_is_no_question_again() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let task = desk.ready("A").await?;
+    let last = desk.phases(&task).await?.len() - 1;
+    for position in 0..last {
+        desk.accept(&task, position).await?;
+    }
+    desk.drop(&task).await?;
+    desk.take_up(&task).await?;
+    let hands_in = async |asks: bool| {
+        let handed = done(desk.start(&task, last).await?);
+        store.lease(&handed.worker, order().policy).await?;
+        if asks {
+            let why = "The team reads it.";
+            office.asks(&handed.worker, &task, why).await?;
+            desk.lets_rules_act(&task).await?;
+        }
+        let result = desk.propose_files(&handed, "other").await?;
+        done(desk.decide_files(tap(), &result, "other").await?);
+        Ok::<_, sqlx::Error>(())
+    };
+    hands_in(true).await?;
+    desk.take_back(&task).await?;
+    let newer = office.asks(&office.lead, &task, "It is done.").await?;
+    assert!(!newer.is_left, "it is about the step before");
+    hands_in(false).await?;
+    assert_eq!(office.wish(&task).await?.expect("asked").id, newer.id);
+    assert!(office.due(&task).await?.is_some(), "the right counts");
+    Ok(())
+}
+
+/// The owner opened it themselves, so no right opens another one and nothing waits for them.
+#[tokio::test]
+async fn what_the_owner_sent_is_no_question_again() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let task = office.accepted("A").await?;
+    desk.drop(&task).await?;
+    desk.take_up(&task).await?;
+    let before = office.asks(&office.lead, &task, "It is done.").await?;
+    office.is_of_an_earlier_step(&task, &before).await?;
+    let wish = office.asks(&office.lead, &task, "Really.").await?;
+    assert_ne!(wish.id, before.id);
+    desk.lets_rules_act(&task).await?;
+    let result = desk.result(&task).await?.expect("accepted");
+    let new = sending(&result);
+    done(
+        store
+            .send(tap(), &task, &new, (None, Some(&wish.id)))
+            .await?,
+    );
+    desk.take_back(&task).await?;
+    desk.accept_all(&task).await?;
+    let there = office.wish(&task).await?.expect("sent");
+    assert_eq!((there.id, there.state), (wish.id, WishState::Sent));
+    Ok(())
+}
+
+/// That is only for what an agent asked while the rules rested. What came before or after goes by the rules.
+#[tokio::test]
+async fn what_was_asked_at_another_time_is_no_question_again() -> Result<()> {
+    for after_tap in [false, true] {
+        println!("{after_tap}");
+        let office = Office::open(Who::ByItself).await?;
+        let desk = &office.desk;
+        let task = desk.ready("A").await?;
+        let last = desk.phases(&task).await?.len() - 1;
+        for position in 0..last {
+            desk.accept(&task, position).await?;
+        }
+        desk.drop(&task).await?;
+        desk.take_up(&task).await?;
+        if after_tap {
+            desk.lets_rules_act(&task).await?;
+        }
+        let handed = done(desk.start(&task, last).await?);
+        office
+            .asks(&handed.worker, &task, "The team reads it.")
+            .await?;
+        let between = office.asks(&office.lead, &task, "It is done.").await?;
+        if !after_tap {
+            // The task came back only after both.
+            sqlx::query("UPDATE resting_rules SET at=(SELECT max(turn)+1 FROM create_wishes)")
+                .execute(&desk.raw)
+                .await?;
+            office.end_wish(&between).await?;
+            desk.lets_rules_act(&task).await?;
+        }
+        desk.finish(&handed).await?;
+        assert!(office.due(&task).await?.is_some(), "the right counts");
+    }
     Ok(())
 }
 

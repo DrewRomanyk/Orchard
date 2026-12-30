@@ -508,7 +508,8 @@ impl Store {
         if shown.is_empty() || !shown.iter().all(is_so) {
             return Ok(Refusal::Outdated.into());
         }
-        for LetAct { task, .. } in shown {
+        for LetAct { task, since, .. } in shown {
+            let rested = came_back(&mut tx, space, task).await?;
             lets_act(&mut tx, space, task).await?;
             // Also one that an agent proposed a moment ago, of which nobody asked its rule yet.
             sqlx::query(
@@ -525,7 +526,7 @@ impl Store {
                 "You let your rules act for this task again.",
             )
             .await?;
-            wishes::rests_no_more(&mut tx, space, task).await?;
+            wishes::rests_no_more(&mut tx, space, (task, rested.map(|_| *since))).await?;
         }
         let project = project_of(&mut tx, space, &shown[0].task).await?;
         tap.record(&mut tx, &what, id, project.as_deref()).await?;

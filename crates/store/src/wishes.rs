@@ -670,23 +670,79 @@ async fn left_before(
     .await
 }
 
-/// The owner let their rules act for the task again. What else spoke against sending its work stays with them.
-pub(crate) async fn rests_no_more(
+/// This run handed in its files. Something else could take the place of what was [`LEFT`] with the owner, as long as nobody
+/// knew that it is about the same work. Now it is the question again, unless what is asked now is about that work too.
+pub(crate) async fn handed_in(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
+    (phase, generation): (&str, i64),
+) -> Result<()> {
+    // No right opens a second one, so nothing has to be held back from it.
+    let same: Vec<(String, String, i64, String, String)> = sqlx::query_as(
+        "SELECT w.id, w.phase, w.generation, w.state, w.problem FROM create_wishes w
+        JOIN results o ON o.space=w.space AND o.phase=w.phase AND o.generation=w.generation
+        JOIN results r ON r.space=w.space AND r.phase=? AND r.generation=? AND r.files=o.files
+        WHERE w.space=? AND w.task=? AND w.state IN ('open','replaced')
+            AND NOT EXISTS (SELECT 1 FROM sendings s WHERE s.space=w.space AND s.task=w.task)
+        ORDER BY w.rowid DESC",
+    )
+    .bind(phase)
+    .bind(generation)
+    .bind(space)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut there = Vec::new();
+    for (id, phase, generation, state, problem) in same {
+        let stands = stands(tx, space, task, (&phase, generation)).await?;
+        if let WishState::Asks | WishState::Waits = stands {
+            there.push((id, state == "open", problem == LEFT));
+        }
+    }
+    let Some(left) = there
+        .iter()
+        .find(|(_, is_open, is_left)| !is_open && *is_left)
+    else {
+        return Ok(());
+    };
+    let open = there.iter().find(|(_, is_open, _)| *is_open);
+    if open.is_none() {
+        end(tx, space, task, "replaced", WishBy::Rule.name()).await?;
+    }
+    sqlx::query(
+        "UPDATE create_wishes SET state='open', ended_by=NULL, ended_at=NULL,
+            problem=iif(problem='',?,problem) WHERE space=? AND id=?",
+    )
+    .bind(LEFT)
+    .bind(space)
+    .bind(&open.unwrap_or(left).0)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// The owner let their rules act for the task again. What else spoke against sending its work stays with them. `since` is
+/// when the task came back, if all its rules rested until now.
+pub(crate) async fn rests_no_more(
+    tx: &mut SqliteConnection,
+    space: &str,
+    (task, since): (&str, Option<i64>),
 ) -> Result<()> {
     let sentences = json(&CameBack::ALL.map(CameBack::says));
     // Also while the work is open again, or was never accepted so far, so that nobody asked about it yet. The triggers in
-    // `schema.sql` do the same for what was asked.
+    // `schema.sql` do the same for what was asked. And if something else took its place meanwhile, see [`handed_in`].
     sqlx::query(
-        "UPDATE create_wishes SET problem=? WHERE space=? AND task=? AND state='open' AND by<>'rule'
-            AND (problem='' OR problem IN (SELECT value FROM json_each(?)))",
+        "UPDATE create_wishes AS w SET problem=? WHERE space=? AND task=? AND by<>'rule'
+            AND (problem='' OR problem IN (SELECT value FROM json_each(?)))
+            AND (state='open' OR state='replaced' AND NOT EXISTS (SELECT 1 FROM create_wishes n
+                WHERE n.space=w.space AND n.task=w.task AND n.rowid>w.rowid AND n.turn<?))",
     )
     .bind(LEFT)
     .bind(space)
     .bind(task)
     .bind(&sentences)
+    .bind(since.unwrap_or(i64::MAX))
     .execute(&mut *tx)
     .await?;
     for sql in [

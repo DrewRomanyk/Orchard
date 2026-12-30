@@ -299,6 +299,7 @@ impl Store {
         .bind(&how_to_try)
         .execute(&mut *tx)
         .await?;
+        crate::wishes::handed_in(&mut tx, space, task, (phase, *generation)).await?;
         close_run(&mut tx, worker, Ending::Finished).await?;
         tx.commit().await?;
         Ok(Finished::Proposed(id))
