@@ -1492,6 +1492,16 @@ async fn a_flag_that_was_back_between_two_looks_begins_its_days_again() -> Resul
         shop.later(13 * DAY).await?;
         assert_eq!(shop.says("menu").await?, Next::Asks(Ask::TakeOut));
     }
+    // It was gone for a moment, and is back as it was.
+    let mut gone = Shop::everyone_has(MENU).await?;
+    gone.later(13 * DAY).await?;
+    gone.now += 2 * DAY;
+    for is_there in [false, true] {
+        gone.flags.get_mut("menu").unwrap().is_there = is_there;
+        gone.look_at_flag("menu").await?;
+    }
+    let again = Next::Stands(Why::Waits(gone.now + 14 * DAY));
+    assert_eq!(gone.says("menu").await?, again);
     // What says nothing about who has it begins nothing again, however often it changes.
     let mut shop = Shop::everyone_has(MENU).await?;
     shop.later(13 * DAY).await?;
@@ -1508,6 +1518,44 @@ async fn a_flag_that_was_back_between_two_looks_begins_its_days_again() -> Resul
     }
     let again = Next::Stands(Why::Waits(shop.now + 14 * DAY));
     assert_eq!(shop.says("menu").await?, again);
+    Ok(())
+}
+
+/// Its last step gives it to everyone and still goes on. Whoever turns it back then begins its days anew.
+#[tokio::test]
+async fn a_flag_that_was_back_in_its_last_step_begins_its_days_at_the_end_of_that() -> Result<()> {
+    for (is_back, looks_again) in [(false, false), (true, false), (true, true)] {
+        let mut shop = Shop::designed(MENU, DAYS).await?;
+        let Some(FlagMove::Now { id, .. }) = shop.steps("menu").await? else {
+            panic!("it opens")
+        };
+        let flag = shop.flags.get_mut("menu").unwrap();
+        (flag.share, flag.version) = (EVERYONE, 2);
+        shop.ended(&id, ActionState::Did).await?;
+        shop.steps("menu").await?;
+        let mut since = shop.now;
+        shop.now += HOUR / 2;
+        if is_back {
+            for share in [50.0, EVERYONE] {
+                let flag = shop.flags.get_mut("menu").unwrap();
+                (flag.share, flag.version) = (share, flag.version + 1);
+                shop.look_at_flag("menu").await?;
+            }
+            if looks_again {
+                since = shop.now;
+                shop.steps("menu").await?;
+            }
+        }
+        shop.now += HOUR;
+        let ends = shop.now;
+        while shop.steps("menu").await?.is_some() {}
+        if is_back && !looks_again {
+            since = ends;
+        }
+        let waits = Next::Stands(Why::Waits(since + 14 * DAY));
+        let case = format!("back: {is_back}, a look after that: {looks_again}");
+        assert_eq!(shop.says("menu").await?, waits, "{case}");
+    }
     Ok(())
 }
 
@@ -1545,13 +1593,17 @@ async fn the_wrong_variant_lets_nobody_go_on_while_it_opens() -> Result<()> {
     let other = shop.desk.task("Next menu").await?;
     let waits = [until(&shop.task, Point::FlagEveryone)];
     done(shop.desk.set(&other, None, &waits).await?.unwrap());
+    let is_met = async |shop: &Shop| {
+        let plan = shop.desk.plan(&other).await?;
+        Ok::<_, sqlx::Error>(plan.waits[0].reads == orchard_core::point::Reading::Reached)
+    };
+    // As the Host does after each step, and nowhere else.
     let goes_on = async |shop: &Shop| {
         let store = &shop.desk.store;
         store
             .report_flags("home", &shop.flags["menu"].rollout)
             .await?;
-        let plan = shop.desk.plan(&other).await?;
-        Ok::<_, sqlx::Error>(plan.waits[0].reads == orchard_core::point::Reading::Reached)
+        is_met(shop).await
     };
     let Some(FlagMove::Now { id, .. }) = shop.steps("menu").await? else {
         panic!("it opens")
@@ -1578,7 +1630,7 @@ async fn the_wrong_variant_lets_nobody_go_on_while_it_opens() -> Result<()> {
     let store = &shop.desk.store;
     let saw = store.saw_flag("home", &rollout, Some(look), Some(way));
     assert!(!saw.await?, "it is the same share");
-    assert!(!goes_on(&shop).await?, "that look says it as well");
+    assert!(!is_met(&shop).await?, "that look says it by itself");
 
     // The owner approved the design again, and nobody looked since.
     let design = format!("# Another menu\n\n{}", block("menu", DAYS));
@@ -1675,6 +1727,8 @@ async fn a_merge_that_the_owner_takes_back_is_live_no_more() -> Result<()> {
     shop.later(14 * DAY).await?;
     done(shop.tapped("menu", "take out").await?);
     shop.merges_unseen().await?;
+    shop.ticks().await?;
+    let old = shop.view("menu").await?.shown;
     done(shop.tapped("menu", "is live").await?);
     assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
     let shown = shop.view("menu").await?.shown;
@@ -1687,21 +1741,113 @@ async fn a_merge_that_the_owner_takes_back_is_live_no_more() -> Result<()> {
     // What was said of the first merge says nothing about another one.
     shop.owner_says_merged(true).await?;
     assert_eq!(shop.says("menu").await?, Next::Asks(Ask::IsLive));
+    let tapped = shop.taps(tap(), ("menu", &old), "is live").await?;
+    refused(&tapped, "that page is about the merge before");
     done(shop.tapped("menu", "is live").await?);
 
-    // Work that goes on after it takes nothing back: that change is merged all the same.
+    // The work goes on, so somebody missed something. Until that is merged it stands still.
     shop.desk.take_back(&shop.task).await?;
-    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
-    // Another result is another change, also if nobody looked in between.
-    let looks = shop.view("menu").await?.merged;
-    assert_eq!(looks.as_deref(), Some(""));
+    assert_eq!(shop.says("menu").await?, leaves);
+    // Another result is another change.
     shop.desk.accept_all(&shop.task).await?;
+    assert_eq!(shop.says("menu").await?, leaves);
     shop.owner_says_merged(true).await?;
     assert_eq!(shop.says("menu").await?, Next::Asks(Ask::IsLive));
     let is_out = "SELECT is_out FROM flag_ends";
     let is_out: bool = sqlx::query_scalar(is_out).fetch_one(&shop.desk.raw).await?;
     assert!(!is_out, "nobody knows whether that one runs");
     assert_eq!(shop.tries().await?, 0);
+    Ok(())
+}
+
+/// A page about the first result shows nothing of the second one, also if both look the same.
+#[tokio::test]
+async fn it_runs_everywhere_counts_only_for_the_result_on_screen() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    shop.later(14 * DAY).await?;
+    done(shop.tapped("menu", "take out").await?);
+    shop.merges_unseen().await?;
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::IsLive));
+    let first = shop.view("menu").await?.shown;
+    shop.desk.take_back(&shop.task).await?;
+    shop.desk.accept_all(&shop.task).await?;
+    shop.owner_says_merged(true).await?;
+    let tapped = shop.taps(tap(), ("menu", &first), "is live").await?;
+    refused(&tapped, "it was about the first one");
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::IsLive));
+    Ok(())
+}
+
+/// The owner says no and yes again, and nobody asked about the end in between.
+#[tokio::test]
+async fn a_merge_that_was_none_for_a_moment_has_to_be_live_again() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    shop.later(14 * DAY).await?;
+    done(shop.tapped("menu", "take out").await?);
+    shop.merges_unseen().await?;
+    shop.ticks().await?;
+    let runs = shop.view("menu").await?.shown;
+    done(shop.taps(tap(), ("menu", &runs), "is live").await?);
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
+    let deletes = shop.view("menu").await?.shown;
+    for is_merged in [false, true] {
+        shop.owner_says_merged(is_merged).await?;
+    }
+    let asks = Some(Next::Asks(Ask::IsLive));
+    assert_eq!(shop.view("menu").await?.next, asks);
+    for (shown, does) in [(&runs, "is live"), (&deletes, "delete")] {
+        let tapped = shop.taps(tap(), ("menu", shown), does).await?;
+        refused(&tapped, does);
+        assert_eq!(shop.view("menu").await?.next, asks, "after {does}");
+    }
+    // Also between the tap and the program.
+    done(shop.tapped("menu", "is live").await?);
+    let begun = shop.begins("menu").await?;
+    for is_merged in [false, true] {
+        shop.owner_says_merged(is_merged).await?;
+    }
+    assert!(!shop.may_delete(&begun).await?);
+    Ok(())
+}
+
+/// The first change missed a place in the code, and the owner opens the work again. What says yes to the first
+/// commit knows nothing of the second one.
+#[tokio::test]
+async fn a_second_change_has_to_run_everywhere_as_well() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    shop.is_ready("menu").await?;
+    let first = shop.another_task().await?;
+    shop.merges().await?;
+    shop.everyone_has_it_already().await?;
+    let one = shop.is_taken_out("menu").await?;
+    shop.runs("production", &one, Contains::Yes).await?;
+    let there = Next::Asks(Ask::DeleteThere);
+    assert_eq!(shop.says("menu").await?, there);
+
+    let waits = Next::Stands(Why::OtherTask(0));
+    let other_says = async |shop: &mut Shop| {
+        let this = shop.turns_to(first.clone());
+        let says = shop.view("menu").await?.next.unwrap();
+        shop.turns_to(this);
+        Ok::<_, sqlx::Error>(says)
+    };
+    assert_eq!(other_says(&mut shop).await?, Next::Asks(Ask::Delete));
+    let leaves = Next::Stands(Why::Leaves);
+    shop.desk.take_back(&shop.task).await?;
+    assert_eq!(other_says(&mut shop).await?, waits, "it is open again");
+    assert_eq!(shop.says("menu").await?, leaves);
+    let two = shop.merges().await?;
+    assert_ne!(one, two);
+    assert_eq!(other_says(&mut shop).await?, waits, "nobody asked");
+    let unknown = Next::Stands(Why::CannotTellLive(0));
+    assert_eq!(shop.says("menu").await?, unknown);
+    shop.runs("production", &two, Contains::No).await?;
+    // Nobody took anything back there. This one never ran.
+    assert_eq!(shop.says("menu").await?, Next::Stands(Why::NotLive(0)));
+    assert_eq!(other_says(&mut shop).await?, waits, "the first one runs");
+    shop.runs("production", &two, Contains::Yes).await?;
+    assert_eq!(shop.says("menu").await?, there);
+    assert_eq!(other_says(&mut shop).await?, Next::Asks(Ask::Delete));
     Ok(())
 }
 
@@ -2122,6 +2268,15 @@ async fn what_was_done_before_stays_done() -> Result<()> {
     assert!(matches!(said, Next::Stands(Why::Waits(_))), "{said:?}");
     // The step from before says since when everyone has it.
     open.later(14 * DAY).await?;
+    assert_eq!(open.says("menu").await?, Next::Asks(Ask::TakeOut));
+
+    // The data of an earlier build that knew the end, and not all that is kept of it.
+    let build =
+        "ALTER TABLE flag_ends DROP COLUMN readings; ALTER TABLE flag_ends DROP COLUMN noes;
+        ALTER TABLE rollouts DROP COLUMN as_agreed;";
+    sqlx::raw_sql(build).execute(&open.desk.raw).await?;
+    open.desk.restart().await?;
+    open.reads = Some(3.0);
     assert_eq!(open.says("menu").await?, Next::Asks(Ask::TakeOut));
 
     // Another design came for one of two flags. Each has the end that its own newest design says, as it has

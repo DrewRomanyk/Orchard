@@ -727,7 +727,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_open_move ON rollout_moves (space, rollout
 CREATE TABLE IF NOT EXISTS flag_ends (
     space TEXT NOT NULL,
     rollout TEXT NOT NULL,
-    -- Since when everyone has it. NULL before that, and while somebody gets something else.
+    -- Since when everyone has it, also while the last step goes on. NULL before that, and while somebody gets
+    -- something else.
     since INTEGER,
     -- What was read of the flag since somebody last asked about its end, as texts of its fields. It is written in
     -- the step that keeps a reading, so nobody misses that somebody turned it back for a moment.
@@ -739,6 +740,9 @@ CREATE TABLE IF NOT EXISTS flag_ends (
     -- The result of that change once it is merged, and its commit. That is '' if nobody saw which.
     result TEXT,
     merged TEXT,
+    -- How often somebody had said by then that this result is not merged. After one more, what the owner said
+    -- about it counts no more, also if it is merged again.
+    noes INTEGER NOT NULL DEFAULT 0,
     -- The places where it ran at some time.
     ran TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(ran)),
     -- The owner said that it runs, because no place can say so.

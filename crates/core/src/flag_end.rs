@@ -173,8 +173,8 @@ pub enum Ask {
 pub fn since(before: Option<i64>, flag: Flag, now: i64) -> Option<i64> {
     match flag {
         Flag::There { .. } if flag.everyone() => before.or(Some(now)),
-        Flag::There { .. } => None,
-        Flag::Unknown | Flag::Gone => before,
+        Flag::There { .. } | Flag::Gone => None,
+        Flag::Unknown => before,
     }
 }
 
@@ -349,6 +349,8 @@ mod tests {
         assert_eq!(since(Some(3), other, 7), None);
         // What nobody can read is no change.
         assert_eq!(since(Some(3), Flag::Unknown, 7), Some(3));
+        // Without the flag nobody gets what it gives.
+        assert_eq!(since(Some(3), Flag::Gone, 7), None);
         for (flag, share) in [(half, 50.0), (other, 100.0)] {
             let back = Next::Asks(Ask::TurnedBack(Some(share)));
             assert_eq!(next(&Now { flag, ..names() }), back);

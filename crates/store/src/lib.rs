@@ -738,6 +738,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "as_agreed",
             "INTEGER NOT NULL DEFAULT 1 CHECK (as_agreed IN (0, 1))",
         ),
+        (
+            "flag_ends",
+            "readings",
+            "TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(readings))",
+        ),
+        ("flag_ends", "noes", "INTEGER NOT NULL DEFAULT 0"),
     ];
     // Read each table once under the same write lock as the changes. Even data with today's
     // version can lack individual columns.

@@ -405,6 +405,7 @@ impl Store {
                     false => vec![News::own(GONE)],
                 };
                 let reading = before.number + i64::from(!before.gone);
+                flag_ends::was_gone(&mut tx, (space, id)).await?;
                 sqlx::query(
                     "UPDATE artifacts SET why=?1, why_since=iif(gone=1,why_since,?2), gone=1,
                     not_before=NULL, reading=?3, changed_at=iif(gone=1,changed_at,?2)

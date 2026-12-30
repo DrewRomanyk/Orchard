@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use orchard_core::{
     artifact::{ByShare, Contains, Measured, Value, Values},
+    flag_end,
     point::{Point, Reading, Source},
     rollout::{
         Ask, At, Crossed, Ended, Hold, Live, Next, Now, Off, Schedule, Tried, Why, is, may_be_open,
@@ -1256,8 +1257,13 @@ impl Store {
             .bind(there.as_agreed)
             .execute(&mut *tx)
             .await?;
+        let is_other = row.try_get::<Option<f64>, _>("seen")? != there.share;
+        if is_other || row.try_get::<bool, _>("as_agreed")? != there.as_agreed {
+            // In the same step, or whoever waits for the flag could still begin.
+            report_flags(&mut tx, space, rollout).await?;
+        }
         tx.commit().await?;
-        Ok(row.try_get::<Option<f64>, _>("seen")? != there.share)
+        Ok(is_other)
     }
 
     /// Those of the newest approval that has one, also if they ended, and each whose flag still has to
@@ -1374,9 +1380,16 @@ impl Store {
         .bind(there.as_agreed)
         .execute(&mut *tx)
         .await?;
-        if done.is_some() {
-            flag_ends::everyone_has(&mut tx, space, looked.rollout, at.since).await?;
-        }
+        let seen = match there.share {
+            None if there.as_agreed => flag_end::Flag::Unknown,
+            share => flag_end::Flag::There {
+                share,
+                as_agreed: there.as_agreed,
+            },
+        };
+        let over = done.map(|_| at.since);
+        let rollout = (space, looked.rollout);
+        flag_ends::was_seen(&mut tx, rollout, (looked.way, seen), over, now).await?;
         let moved = match &said {
             Next::Up(to) => {
                 begin_move(&mut tx, &row, &looked, &there, (at, *to, &said), now).await?
