@@ -55,6 +55,27 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
+test("a changed bill waits beside the empty message and leaves Create project available", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const account = mock.world.accounts.find(({ id }) => id === "acc-codex")!;
+  Object.assign(account, { byUse: { mark: "m", number: 1 }, billed: "by_use", pays: "Paid by the minute." });
+  await orchard.open("new");
+  await begins(page, "");
+  const alone = page.getByRole("button", { name: "Create project" });
+  await expect(alone).toBeEnabled();
+  account.pays = "Paid by the hour.";
+  mock.changed();
+  const read = page.getByRole("button", { name: "I read what changed" });
+  await expect(read).toBeVisible();
+  await expect(create(page)).toBeDisabled();
+  await expect(alone).toBeEnabled();
+  await wish(page).fill("Build me a recipe box");
+  await expect(create(page)).toBeDisabled();
+  await read.click();
+  await expect(create(page)).toBeEnabled();
+  expect(orchard.sent()).toEqual([]);
+});
+
 test("only a typed name counts and clearing it lasts through blur and reload", async ({ page, orchard }) => {
   await orchard.open("new");
   await expect(name(page)).toHaveAttribute("required", "");

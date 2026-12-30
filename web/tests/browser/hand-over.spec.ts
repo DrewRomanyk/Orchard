@@ -1,6 +1,6 @@
 // Guards tap, data: who gets what of a thread stands there before the tap, and it goes once
 import type { Locator, Page } from "@playwright/test";
-import { about, addInitiative, addProject, asItFades, asksFor, audit, ESCAPE, expect, initiativeChoice, newTask, pickInitiative, pickProject, projectChoice, reads, takes, test, turning, turnIntoTask, type Orchard, SEND } from "./orchard.ts";
+import { about, addInitiative, addProject, asItFades, asksFor, audit, ESCAPE, expect, initiativeChoice, newTask, pickInitiative, picker, pickProject, projectChoice, reads, takes, test, turning, turnIntoTask, type Orchard, SEND } from "./orchard.ts";
 
 // The owner turns a thread into a task: a Lead gets it to read and proposes tasks.
 
@@ -87,6 +87,30 @@ test("an answer that arrives in the thread meanwhile is read before it goes alon
   await hand(page).click();
   await expect(page.getByRole("heading", { name: "The Lead of Engineering pack" })).toBeVisible();
   expect(sentTo(orchard, PACK)).toEqual([expect.objectContaining({ thread: { threadId: "h2", newest: orchard.mock.thread("h2").talk.at(-1)!.n } })]);
+});
+
+test("Send thread without words waits for the owner to read both the new bill and the new message", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const account = mock.world.accounts.find(({ id }) => id === mock.project("prj-pack").lead!.accountId)!;
+  Object.assign(account, { byUse: { mark: "m", number: 1 }, billed: "by_use", pays: "Paid by the minute." });
+  await orchard.open("threads/h2/task?project=prj-pack");
+  const send = panel(page).getByRole("button", { name: "Send thread" });
+  await expect(send).toBeEnabled();
+  account.pays = "Paid by the hour.";
+  mock.changed();
+  await expect(panel(page).getByText(/what Claude Code costs or may do/)).toBeVisible();
+  await expect(send).toBeDisabled();
+  await expect(await picker(panel(page))).toContainText(account.pays);
+  await page.keyboard.press("Escape");
+  mock.agentReplies("h2", "Measure the second one too.");
+  await expect(panel(page).getByText(/the thread, which has a new message/)).toBeVisible();
+  await expect(send).toBeDisabled();
+  expect(sentTo(orchard, PACK)).toEqual([]);
+  await panel(page).getByRole("button", { name: "I read what changed" }).click();
+  await send.click();
+  await expect.poll(() => sentTo(orchard, PACK)).toMatchObject([{
+    accountId: account.id, text: "Make a task of this thread.", thread: { threadId: "h2", newest: mock.thread("h2").talk.at(-1)!.n },
+  }]);
 });
 
 test("what never arrived goes out again as it was, to the same project, whatever came since", async ({ page, orchard }) => {

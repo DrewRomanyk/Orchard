@@ -373,7 +373,8 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
           </Tool>
         )}{project?.paused && <Note of="pause">The project is paused.</Note>}</>}>
         {tapped || leftOver ? <Act key="send" {...button} shown={nothing} off={off} onAct={() => (tapped ? send(tapped) : leftOver?.again?.())}>{says ?? SEND}</Act>
-          : <Act key="send" {...button} second={idle || form.busy} shown={shown} off={off} onAct={begin}>{says ?? SEND}</Act>}
+          : idle ? <Act key="send" {...button} shown={lead} off={without} onAct={() => undefined}>{says ?? SEND}</Act>
+          : <Act key="send" {...button} second={form.busy} shown={shown} off={off} onAct={begin}>{says ?? SEND}</Act>}
       </Words>
       {more && project && <p><ProjectName of={project} /> has no Lead yet. A Lead reads the project and proposes tasks. It also sees the questions of workers before you do.</p>}
       {more && accounts?.length === 0 && <p>No agent tool was found. Look at <a className="text-primary" href={href(["accounts"])}>Agents and plans</a>. Your words stay here.</p>}
