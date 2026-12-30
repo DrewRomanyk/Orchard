@@ -10,7 +10,11 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use super::{Chosen, Commit, Git, Project, folder::sweep_scratch, owner::Repository};
+use super::{
+    Chosen, Commit, Git, Project,
+    folder::sweep_scratch,
+    owner::{Repository, View},
+};
 use crate::error::Result;
 
 /// What a folder holds. No link in it is followed.
@@ -267,12 +271,28 @@ impl Project {
     ) -> Result<bool> {
         let until = Instant::now() + time;
         let owner = Repository::chosen(owner.into(), "refs/heads/orchard-")?;
-        if !self.compared(&owner, until)? || !self.is_whole(until)? {
+        let result = self.check_history(&owner, until);
+        if Instant::now() >= until {
+            return crate::error::refused(format!(
+                "Checking the copy took longer than {} seconds",
+                time.as_secs()
+            ));
+        }
+        result
+    }
+
+    fn check_history(&self, owner: &Repository, until: Instant) -> Result<bool> {
+        let Some(commit) = self.compared(owner, until)? else {
+            return Ok(false);
+        };
+        if !self.is_whole(until)? {
             return Ok(false);
         }
         // An intact index can name a blob whose bytes are damaged. Read and verify the objects
         // through our own Git directory, without the owner's settings or a fetch to repair them.
-        let whole = self.beside_within(&owner, left(until), |window| {
+        // Git 2.50 also checks refs and rejects our links. Keep this view's own empty refs
+        // and name a known commit, so an obsolete remote HEAD cannot prevent cleanup either.
+        let whole = self.beside_within(owner, View::ObjectsOnly, left(until), |window| {
             let read = Git::at(window)
                 .args([
                     "fsck",
@@ -280,15 +300,16 @@ impl Project {
                     "--no-dangling",
                     "--no-reflogs",
                     "--no-progress",
+                    commit.as_str(),
                 ])
                 .output_within(left(until), b"")?;
             Ok(read.status.success() && read.stdout.is_empty())
         })?;
         // The owner could have removed a branch during verification.
-        Ok(whole && self.compared(&owner, until)? && Instant::now() < until)
+        Ok(whole && self.compared(owner, until)?.is_some())
     }
 
-    fn compared(&self, owner: &Repository, until: Instant) -> Result<bool> {
+    fn compared(&self, owner: &Repository, until: Instant) -> Result<Option<Commit>> {
         let format = "--batch-check=%(objecttype) %(objectname)";
         let all = self
             .git()
@@ -298,7 +319,7 @@ impl Project {
         let mut objects = String::new();
         for line in String::from_utf8_lossy(&all).lines() {
             let Some((kind, id)) = line.split_once(' ') else {
-                return Ok(false);
+                return Ok(None);
             };
             match kind {
                 "commit" => {
@@ -307,31 +328,35 @@ impl Project {
                     commits.push('\n');
                 }
                 "tree" | "blob" | "tag" => {}
-                _ => return Ok(false),
+                _ => return Ok(None),
             }
             objects.push_str(id);
             objects.push('\n');
         }
-        if commits.is_empty() {
-            return Ok(false);
-        }
-        self.beside_within(owner, left(until), |window| {
+        let Some(first) = commits.lines().next() else {
+            return Ok(None);
+        };
+        self.beside_within(owner, View::WithRefs, left(until), |window| {
             if window.join("shallow").try_exists()? && !self.is_cut_off() {
-                return Ok(false);
+                return Ok(None);
             }
             // Git can exit successfully with missing objects or a short answer.
             let there = Git::at(window)
                 .args(["cat-file", format])
                 .run_within(left(until), objects.as_bytes())?;
             if there != all {
-                return Ok(false);
+                return Ok(None);
             }
             // The second `--not` ends the first, for every version of git.
             let loose = Git::at(window)
                 .args(["rev-list", "--max-count=1", "--not", "--branches", "--tags"])
                 .args(["--not", "--stdin"])
                 .run_within(left(until), commits.as_bytes())?;
-            Ok(loose.is_empty())
+            if loose.is_empty() {
+                Commit::parse(first).map(Some)
+            } else {
+                Ok(None)
+            }
         })
     }
 

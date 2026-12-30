@@ -4515,6 +4515,7 @@ fn of_two_that_make_the_same_folder_one_gets_it() {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Apple Git and its checks on linked refs")]
 #[test]
 fn a_copy_keeps_history_that_the_owner_cannot_read_in_full() {
     for what in ["HEAD^:a.txt", "HEAD~1^{tree}"] {
@@ -4532,6 +4533,19 @@ fn a_copy_keeps_history_that_the_owner_cannot_read_in_full() {
         let away = desk.root().join("missing");
         let can_go = || desk.project.is_all_in(&*desk.owner);
         assert!(can_go().unwrap());
+        git(&desk.owner, &["pack-refs", "--all"]);
+        git(
+            &desk.owner,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/gone",
+            ],
+        );
+        assert!(
+            can_go().unwrap(),
+            "a stale remote HEAD does not damage the objects"
+        );
         fs::rename(&object, &away).unwrap();
         assert!(!matches!(can_go(), Ok(true)), "missing {what}");
         if what == "HEAD^:a.txt" {
