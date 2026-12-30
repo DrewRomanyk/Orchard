@@ -268,6 +268,11 @@ impl Trial {
 
     /// What is due goes to its place now, as the commit `sent <files>`.
     async fn is_sent(&self, task: &str, files: &str) -> Result<()> {
+        let id = self.sends(task, files).await?;
+        self.arrives(&id).await
+    }
+
+    async fn sends(&self, task: &str, files: &str) -> Result<String> {
         let store = self.store();
         let mut due = store.to_create("home").await?.into_iter();
         let of = due.find(|one| one.task == task).expect("it is due");
@@ -303,6 +308,11 @@ impl Trial {
         let id = sent.await?.expect("it goes").id;
         assert_eq!(store.may_push("home", (&id, 1)).await?, Ok(()));
         assert_eq!(store.may_ask("home", (&id, 1)).await?, Ok(()));
+        Ok(id)
+    }
+
+    async fn arrives(&self, id: &str) -> Result<()> {
+        let store = self.store();
         let state = SendingState::Opened {
             number: 7,
             as_sent: true,
@@ -315,9 +325,9 @@ impl Trial {
             branch: Some(true),
             request: Some(true),
         };
-        store.sent("home", (&id, 1), &state, there).await?;
-        store.stands("home", &id, &state).await?;
-        if onto.is_none() {
+        store.sent("home", (id, 1), &state, there).await?;
+        store.stands("home", id, &state).await?;
+        if self.artifact().await.is_err() {
             let found = FoundSending {
                 kind: KIND,
                 theirs: "7",
@@ -325,7 +335,7 @@ impl Trial {
                 title: "Louder",
                 link: Some(ADDRESS),
             };
-            let linked = store.link_sending("home", &id, found, self.now).await?;
+            let linked = store.link_sending("home", id, found, self.now).await?;
             assert_eq!(linked, LinkedSending::Linked);
         }
         Ok(())
@@ -800,6 +810,42 @@ async fn what_was_left_to_the_owner_does_not_go_back_by_itself() -> Result<()> {
     Ok(())
 }
 
+/// A check of the project fails while the first draft is on its way, so the repair waits for that one.
+#[tokio::test]
+async fn a_repair_waits_for_the_draft_before_it() -> Result<()> {
+    for is_unsure in [false, true] {
+        let mut trial = Trial::open().await?;
+        let task = trial.task(true, true, 3).await?;
+        let (_, _, handed) = trial.starts().await?;
+        trial.hands_in(&handed, "one", None).await?;
+        let id = trial.sends(&task, "one").await?;
+        if is_unsure {
+            let half = SendingState::Half {
+                why: "Nobody answered.".into(),
+                seen: String::new(),
+            };
+            let there = There {
+                branch: Some(true),
+                request: None,
+            };
+            trial.store().sent("home", (&id, 1), &half, there).await?;
+        }
+        trial.check(CheckState::Fail).await?;
+        trial.does("Implement", "two").await?;
+        trial.counts().await?;
+        trial.waits("it goes there after the first one").await?;
+        trial.arrives(&id).await?;
+        trial.waits("it is due now").await?;
+        trial.is_sent(&task, "two").await?;
+        trial.counts().await?;
+        let why = Some("no");
+        (trial.sees_with("sent two", FAILED, MINUTE, why, &kind())).await?;
+        let (name, again, _) = trial.starts().await?;
+        assert_eq!((&*name, again), ("Implement", true));
+    }
+    Ok(())
+}
+
 /// Nobody waits for a dropped task, and nobody looks at its pull request.
 #[tokio::test]
 async fn a_dropped_task_counts_no_time() -> Result<()> {
@@ -833,7 +879,9 @@ async fn the_lead_accepts_nothing_past_them() -> Result<()> {
     ] {
         let mut trial = Trial::open().await?;
         trial.lead_accepts().await?;
-        let task = trial.task(true, true, 0).await?;
+        // Each try that is left could take it from the owner again.
+        let tries = if then == RUNNING { 3 } else { 0 };
+        let task = trial.task(true, true, tries).await?;
         // The Lead gets only what the owner started with a tap of their own.
         let phase = trial.step(&task, 0).await?.id;
         let Order { policy, reach, .. } = order();
@@ -888,6 +936,9 @@ async fn the_lead_accepts_nothing_past_them() -> Result<()> {
         let answer = yes.await?;
         if !because.is_empty() {
             assert_eq!(answer, LeadAnswer::OwnerHasIt(because.into()));
+            let why = Some("no");
+            (trial.sees_with("sent one", FAILED, MINUTE, why, &kind())).await?;
+            trial.nothing_starts().await?;
         } else {
             assert_eq!(answer, LeadAnswer::Done);
             let decided = trial.step(&task, 0).await?.result.unwrap().decision;

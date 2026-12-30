@@ -66,7 +66,7 @@ The [rule](../../crates/core/src/accept.rs) and the [step](../../crates/store/sr
 |---|---|
 | All passed | The step goes on as above |
 | One failed, and all have ended | [A try](003-dispatch.md#a-failed-check-goes-back), with the end of what it printed as data. Without a try the owner is asked. |
-| One runs or waits, nobody could read them, or the commit is still on its way | Orchard waits, and asks the owner after three hours. The time counts from when the commit arrived, and only while Orchard runs, so a computer that slept asks nothing by itself. |
+| One runs or waits, nobody could read them, or the commit is still on its way | Orchard waits, and asks the owner after three hours on its way, and after three more once it is there. The time of a result counts only while Orchard runs, so a computer that slept asks nothing by itself. |
 | One was cancelled, ran out of time or wants something from a person, such as a workflow that waits for a yes | The owner is asked |
 | Nothing runs any more, and one was skipped, neutral or never there, or there is none at all | After ten quiet minutes the project's own checks decide, and Orchard names those that did not run |
 | The commit cannot get there without the owner, or nothing can tell how they stand | The owner is asked |
@@ -76,8 +76,8 @@ The [rule](../../crates/core/src/accept.rs) and the [step](../../crates/store/sr
 - **Never without the project's own checks.** They have to pass on exactly that commit, or the owner is asked.
 - **What did not run is named** beside the step, and again beside the question at the end. If it runs later and fails before the owner accepted the end, no further step is accepted by itself and the owner reads its name.
 - **Orchard asks for the end of a log once for each time that a commit fails,** and only for a yes that can send the work back.
-- **What was left to the owner stays theirs.** A check that ends or fails later does not take it from them, also if a try is left.
-- **Once the yes has ended nothing waits for them.** What failed or did not run is still named, and the Lead accepts nothing past it.
+- **What was left to the owner stays theirs.** A check that ends or fails later does not take it from them. That holds also if a try is left, if the Lead left it to them, and if they then sent the commit themselves.
+- **Once the yes has ended nothing waits for them.** What failed or did not run is still named, and the Lead accepts nothing past one that failed.
 - **Work without a pull request waits for none.**
 
 The [rule](../../crates/core/src/request_checks.rs) and the [step](../../crates/store/src/request_checks.rs) have [a test](../../journeys/request-checks.rs) for each line. The kind says [how its checks stand](../../contracts/artifact/README.md#its-checks).

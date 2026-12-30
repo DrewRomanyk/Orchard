@@ -110,6 +110,25 @@ pub(crate) async fn due(
     space: &str,
     task: Option<&str>,
 ) -> Result<Vec<(ToCreate, String)>> {
+    find(tx, space, task, "s.state<>'opened'").await
+}
+
+/// What will be due once the draft that is on its way now is open.
+pub(crate) async fn due_then(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<Vec<(ToCreate, String)>> {
+    find(tx, space, Some(task), "0").await
+}
+
+/// `keeps` says which states of a sending keep the next one away.
+async fn find(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: Option<&str>,
+    keeps: &str,
+) -> Result<Vec<(ToCreate, String)>> {
     let rows = sqlx::query(&format!(
         "SELECT p.project, p.task, r.id AS result, r.files, a.number
         FROM draft_rights a
@@ -130,8 +149,8 @@ pub(crate) async fn due(
             AND d.taken_up IS NULL)
         AND NOT EXISTS (SELECT 1 FROM sendings s WHERE s.space=a.space AND s.task=a.task
             AND s.state<>'set_aside' AND s.later IS NULL
-            AND (s.by_design IS NULL OR s.state<>'opened' OR s.stood<>'open' OR s.as_sent=0
-                OR s.files=r.files))
+            AND (s.by_design IS NULL OR {keeps} OR s.files=r.files
+                OR s.state='opened' AND (s.stood<>'open' OR s.as_sent=0)))
         ORDER BY r.rowid"
     ))
     .bind(space)

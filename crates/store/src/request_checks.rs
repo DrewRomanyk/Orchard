@@ -13,7 +13,7 @@ use crate::{
     OfKind, Store,
     beforehand::{Beforehand, read},
     draft_rights,
-    sendings::{SendingState, sending},
+    sendings::{SendingState, SendingView, sending},
     values::{from_json, json},
     wishes::kept_for_owner,
 };
@@ -184,10 +184,22 @@ async fn now(
     };
     let sent = sending(tx, space, &task).await?;
     let is_there = sent.is_some();
+    // It is at its place soon, or Orchard looks whether it is there already.
+    let on_its_way = |sent: &SendingView| match &sent.state {
+        SendingState::Sending => true,
+        SendingState::Half { .. } => {
+            sent.there.is_unsure() || sent.allowed.as_ref().is_some_and(|one| one.goes_on)
+        }
+        SendingState::Opened { .. } => false,
+    };
+    let after = sent.as_ref().is_some_and(on_its_way);
     let Some(sent) = sent.filter(|sent| sent.what.files == files) else {
-        let due = draft_rights::due(tx, space, Some(&task)).await?;
-        let on_its_way = due.into_iter().find(|(_, of)| *of == files);
-        return Ok(OfStep::only(match on_its_way {
+        let due = match after {
+            true => draft_rights::due_then(tx, space, &task).await?,
+            false => draft_rights::due(tx, space, Some(&task)).await?,
+        };
+        let follows = due.into_iter().find(|(_, of)| *of == files);
+        return Ok(OfStep::only(match follows {
             Some((one, _)) => {
                 let kept = one.needs.is_some()
                     || kept_for_owner(tx, space, &task, &files).await?.is_some();
@@ -199,9 +211,7 @@ async fn now(
         }));
     };
     let SendingState::Opened { .. } = sent.state else {
-        let goes_on = matches!(sent.state, SendingState::Sending)
-            || sent.allowed.as_ref().is_some_and(|one| one.goes_on);
-        return Ok(OfStep::only(stands_unsent(!goes_on, waited_for(None))));
+        return Ok(OfStep::only(stands_unsent(!after, waited_for(None))));
     };
     let there = Some(sent.what.commit.clone());
     let waited = waited_for(there.as_deref());
@@ -317,8 +327,8 @@ fn stands_unsent(kept: bool, waited: i64) -> Stands {
     }
 }
 
-/// Whether Orchard asked the owner about the newest result of this step because of a check, under this yes.
-/// Then it stays theirs, whatever a check says later.
+/// Whether Orchard left the newest result of this step to the owner, because of a check under this yes or
+/// because the Lead may not accept it. Then it stays theirs, whatever a check says later.
 pub(crate) async fn is_left(
     tx: &mut SqliteConnection,
     space: &str,
@@ -330,8 +340,10 @@ pub(crate) async fn is_left(
             AND r.phase=f.phase AND r.generation=f.generation
         LEFT JOIN request_waits w ON w.space=r.space AND w.result=r.id
         LEFT JOIN check_looks l ON l.space=r.space AND l.result=r.id
+        LEFT JOIN result_offers o ON o.space=r.space AND o.result=r.id
         WHERE f.space=?1 AND f.phase=?2
-        AND (w.left_by=?3 OR l.beforehand=?3 AND l.owner_because IS NOT NULL))",
+        AND (w.left_by=?3 OR l.beforehand=?3 AND l.owner_because IS NOT NULL
+            OR o.owner_because IS NOT NULL))",
     )
     .bind(space)
     .bind(phase)
