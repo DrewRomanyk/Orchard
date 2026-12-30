@@ -2830,10 +2830,13 @@ export class Mock {
     this.#leadRests(project.id, "You stopped it.");
     lead.status = "stopped";
     lead.run.ending = "stopped";
-    for (const task of this.world.tasks.filter((t) => t.projectId === project.id)) {
-      for (const r of task.requests) if (r.state === "open" && r.with === "lead") r.with = "owner";
-    }
+    this.#leadGivesBack(project.id);
     this.changed([], [project.id]);
+  }
+
+  /** What was with the Lead comes to the owner. */
+  #leadGivesBack(projectId: string): void {
+    for (const task of this.world.tasks) for (const r of task.requests) if (task.projectId === projectId && r.state === "open" && r.with === "lead") r.with = "owner";
   }
 
   /** Refuses what the Host refuses. */
@@ -3014,7 +3017,8 @@ export class Mock {
       const flow = one.since === "gone" ? undefined : flows.find((flow) => flow.id === one.workflow);
       return { ...one, ...(flow && { fingerprint: flow.fingerprint }) };
     });
-    return { settings, ...(why && { onlyByTap: why }) };
+    const leadActs = this.#rights.get(id)?.who === "lead" || this.artifacts.rules(id).rules.some(({ who }) => who === "lead");
+    return { settings, leadActs, ...(why && { onlyByTap: why }) };
   }
 
   #setAccepts(id: string, body: T.SetAccepts): void {
@@ -3035,22 +3039,25 @@ export class Mock {
   #setLead(project: T.Project, body: T.SetLead): void {
     const { lead } = project;
     if (lead?.accountId !== body.was?.accountId || lead?.startsItself !== body.was?.startsItself || JSON.stringify(lead?.asks) !== JSON.stringify(body.was?.asks)) throw outdated("The Lead was changed after this was shown.");
-    if (lead?.status === "working" && lead.accountId !== body.accountId && lead.run?.generation !== body.working) throw outdated("The Lead began after this was shown.");
+    if ((lead?.status === "working" ? lead.run?.generation : undefined) !== body.working) throw outdated("The Lead began or ended after this was shown.");
+    const account = body.accountId === undefined ? undefined : this.#account(body.accountId);
+    if (account && body.startsItself && account.starts === "ask" && account.byUse === undefined) throw new Refused("forbidden", `${account.name} never starts by itself.`);
+    if (account && body.startsItself) this.#canAskAlone(account, body.asks);
+    else if (account) this.#canAsk(account, body.asks);
+    // All that can be refused came before.
     if (lead?.accountId !== body.accountId) {
       for (const one of this.accepts.get(project.id) ?? []) if (one.leadAccountId !== undefined) one.endedAt ??= iso();
+      this.artifacts.endLead(project.id);
+      if (this.#rights.get(project.id)?.who === "lead") this.#setRight(project.id, undefined);
     }
     const as = (one: { accountId?: string; asks?: T.Asks } | undefined) => one?.accountId === undefined ? undefined : { accountId: one.accountId, ...(one.asks && { asks: one.asks }) };
     const stops = lead?.status === "working" && lead.accountId !== body.accountId ? lead.run?.generation : undefined;
     if (stops !== undefined) this.#stopLead(project, { generation: stops });
     const [was, now] = [as(lead), as(body)];
-    if (JSON.stringify(was) !== JSON.stringify(now)) fates.goesNotOn(lead?.run, "The Lead of the project was changed.");
+    if (JSON.stringify(was) !== JSON.stringify(now) && fates.goesNotOn(lead?.run, "The Lead of the project was changed.")) this.#leadGivesBack(project.id);
     if (JSON.stringify(was) !== JSON.stringify(now)) this.#mark(project.id, { what: "changed", ...(was && { was }), ...(now && { now }), ...(stops !== undefined && { ended: stops }) });
-    if (!body.accountId) delete project.lead;
+    if (!account) delete project.lead;
     else {
-      const account = this.#account(body.accountId);
-      if (body.startsItself && account.starts === "ask" && account.byUse === undefined) throw new Refused("forbidden", `${account.name} never starts by itself.`);
-      if (body.startsItself) this.#canAskAlone(account, body.asks);
-      else this.#canAsk(account, body.asks);
       const { detail: _, asks: _asks, ...before } = project.lead ?? { status: "idle" as const, isEnding: false, had: 0, waiting: [] };
       project.lead = { ...before, accountId: account.id, startsItself: body.startsItself, ...(body.asks && { asks: body.asks }) };
     }

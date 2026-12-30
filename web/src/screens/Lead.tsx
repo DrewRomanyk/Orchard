@@ -17,6 +17,7 @@ import { sentAsks, takesChanged, useChosen, useTakes } from "./Asks.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { Files } from "./Files.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
+import { EndsRights, RIGHTS, useRights } from "./LeadQuestion.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { Bill, hasBill, PaidBy } from "./Paid.tsx";
 import { Through } from "./Plugins.tsx";
@@ -119,26 +120,27 @@ function Notes({ id }: { id: string }) {
 }
 
 /** Who the Lead is, for the whole project, and whether a question may start it. */
-export function Settings({ project, accounts, close }: { project: Project; accounts: Account[]; close: () => void }) {
+function Settings({ project, accounts, close }: { project: Project; accounts: Account[]; close: () => void }) {
   const change = useChange("lead");
   const now = project.lead;
-  const [ticked, tick] = useDraft<boolean>(leadDrafts(project.id)[1]);
+  const [kept, keep] = useDraft<{ accountId: string; may: boolean }>(leadDrafts(project.id)[1]);
   const { agent, pick, drop, draft } = useChosen<Agent | null>(`lead ${project.id}`, now ? { accountId: now.accountId, ...sentAsks(now) } : null);
   const chosen = agent?.accountId ?? "";
   // That right is for one account. Another one only gets it by a tick of its own.
   const had = now?.accountId === chosen && now.startsItself;
-  const itself = ticked ?? had;
+  const itself = kept?.accountId === chosen ? kept.may : had;
+  const tick = (may: boolean | undefined) => keep(may === undefined ? undefined : { accountId: chosen, may });
   // The setting keeps what the owner chose. What that means now is news all the same, if it changes while they look at it.
   const takes = useTakes(agent, accounts);
-  const shown = useShown({
+  const ends = now !== undefined && now.accountId !== chosen;
+  const rights = useRights(project, now);
+  const shown = useShown(rights === undefined ? undefined : {
     lead: now && { accountId: now.accountId, startsItself: now.startsItself, ...(now.asks && { asks: now.asks }) },
     working: now?.status === "working" ? now.run?.generation : undefined,
-    accounts: accounts.map(terms), takes, chose: agent ?? undefined,
-  }, { takes: takesChanged, chose: () => undefined, lead: "the Lead of this project", working: "whether the Lead is at work", accounts: (was, now) => accountsChanged(was, now, chosen) });
+    accounts: accounts.map(terms), takes, chose: agent ?? undefined, rights,
+  }, { rights: () => (ends ? RIGHTS : undefined), takes: takesChanged, chose: () => undefined, lead: "the Lead of this project", working: "whether the Lead is at work", accounts: (was, now) => accountsChanged(was, now, chosen) });
   const account = accounts.find((a) => a.id === chosen);
   // The owner can change that for an account that is paid by use.
-  const accepts = useRead(paths.read.accepts(project.id)).value;
-  const ends = now !== undefined && now.accountId !== chosen && standing(accepts?.settings ?? [], now).length > 0;
   const never = account?.starts === "ask" && account.byUse === undefined;
   const startsItself = Boolean(account) && !never && itself;
   return (
@@ -183,7 +185,7 @@ export function Settings({ project, accounts, close }: { project: Project; accou
       {now?.status === "working" && chosen !== now.accountId && (
         <p className="note"><b>Saving this stops the Lead,</b> which is at work now. Its open questions come to you.</p>
       )}
-      {ends && <p className="note"><b>Saving this ends what the Lead may accept.</b> Every result then comes to you, until you allow it again under <a href={href(["projects", project.id, "accepts"])}>Who accepts results</a>.</p>}
+      {ends && <div className="note grid gap-2 empty:hidden"><EndsRights by="Saving this" project={project} lead={now} /></div>}
       {account && now?.status === "working" && chosen === now.accountId && !same(agent?.asks ?? {}, now.asks ?? {}) && (
         <p className="note">The Lead at work goes on with what it has. Its next run asks for this.</p>
       )}

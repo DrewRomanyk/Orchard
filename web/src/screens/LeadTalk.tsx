@@ -123,10 +123,11 @@ function Choosing({ project, lead }: { project: Project; lead: Lead }) {
   // Also while the question below is on its way, because nothing may be taken from the list meanwhile.
   const saving = useSending(path);
   const offered = useRead(now.asks && account && hasLimits(account) && (account.available || account.limit !== undefined) ? paths.read.models(account.id) : undefined).value;
-  // The Host starts nothing by itself with what the tool does not list. So whatever is taken in its place lets questions start it again.
-  const wakes = lead.startsItself && !isListed(now.asks ?? {}, offered);
+  // The Host starts nothing by itself with what the tool does not list. So whatever is taken in its place lets questions start it again,
+  // unless something else keeps it from that, such as how its last run ended.
+  const wakes = lead.startsItself && lead.detail === undefined && !isGoingOn(lead.run) && !isListed(now.asks ?? {}, offered);
   // It hangs on the button of the list, which has the focus again once that is gone.
-  const later = (next: Agent | null) => void closed().then(() => ask({ next, wakes: next?.accountId === lead.accountId && wakes }));
+  const later = (next: Agent | null) => void closed().then(() => ask({ next }));
   const pick = (next: Agent, effort?: true) => {
     if (saving) return undefined;
     const isHere = next.accountId === lead.accountId;
@@ -161,7 +162,7 @@ function Choosing({ project, lead }: { project: Project; lead: Lead }) {
       </Tool>
       {project.paused && <Note of="pause">The project is paused.</Note>}
       <div className="basis-full empty:hidden"><Place id={who} /></div>
-      {accounts && <ChangeLead project={project} lead={lead} accounts={accounts} asked={asked} close={() => ask(undefined)} on={who} />}
+      {accounts && <ChangeLead project={project} lead={lead} accounts={accounts} asked={asked} close={() => ask(undefined)} on={who} wakes={wakes} />}
     </>
   );
 }

@@ -1,8 +1,10 @@
 [
   {
+    "leadActs": false,
     "settings": []
   },
   {
+    "leadActs": true,
     "onlyByTap": "plan",
     "settings": [
       {
@@ -105,6 +107,7 @@
     ]
   },
   {
+    "leadActs": true,
     "onlyByTap": "plugin",
     "settings": [
       {
@@ -207,6 +210,7 @@
     ]
   },
   {
+    "leadActs": true,
     "onlyByTap": "spent",
     "settings": [
       {
@@ -309,6 +313,7 @@
     ]
   },
   {
+    "leadActs": true,
     "onlyByTap": "no_budget",
     "settings": [
       {
@@ -411,6 +416,7 @@
     ]
   },
   {
+    "leadActs": true,
     "onlyByTap": "account_asks",
     "settings": [
       {
@@ -513,6 +519,7 @@
     ]
   },
   {
+    "leadActs": true,
     "onlyByTap": "lead_asks",
     "settings": [
       {

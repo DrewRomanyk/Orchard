@@ -1003,6 +1003,7 @@ pub fn accept_setting(since: SinceSet) -> AcceptSetting {
 
 pub fn who_accepts(why: OnlyByTap) -> WhoAccepts {
     WhoAccepts {
+        lead_acts: true,
         settings: all(SinceSet::ALL, accept_setting),
         only_by_tap: Some(why),
     }

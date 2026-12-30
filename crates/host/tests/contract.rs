@@ -87,6 +87,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("ProjectIdentity", looks);
     let nothing_set = WhoAccepts {
         settings: vec![],
+        lead_acts: false,
         only_by_tap: None,
     };
     let reasons = all(OnlyByTap::ALL, |why| json(&who_accepts(why)));

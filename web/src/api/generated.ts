@@ -5698,6 +5698,11 @@ export type WhoAccepts = {
   /** The newest one of each workflow, also one that was taken back. */
   settings: Array<AcceptSetting>,
   /**
+   * The Lead may do something else without a tap, such as an action of an artifact or opening a
+   * pull request. Another Lead or none ends that, like what this one may accept.
+   */
+  leadActs: boolean,
+  /**
    * Absent also if the project has no Lead. As long as it is there, every result comes to the
    * owner, whatever they set.
    */

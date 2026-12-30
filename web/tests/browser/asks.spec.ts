@@ -619,6 +619,23 @@ test("in the settings the right to start by itself stays with its account, and a
   expect(orchard.sent().at(-1)!.body).toMatchObject({ accountId: "acc-demo", startsItself: false, was: { accountId: "acc-codex", startsItself: true } });
 });
 
+test("a tick that is not saved yet does not go to an account that somebody else made the Lead meanwhile", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const project = mock.project("prj-pack");
+  Object.assign(mock.world.accounts.find((one) => one.id === "acc-demo")!, { starts: "balanced", budget: "no_limit" });
+  project.lead = { accountId: "acc-codex", startsItself: false, status: "idle", isEnding: false, had: 0, waiting: [] };
+  await orchard.open("projects/prj-pack/settings/lead");
+  await page.getByRole("button", { name: "Change the Lead" }).click();
+  const panel = page.locator(".panel").filter({ hasText: "Who sees questions first?" });
+  const may = panel.getByRole("checkbox", { name: "A worker’s question may start the Lead" });
+  await may.check();
+  project.lead.accountId = "acc-demo";
+  mock.changed([], ["prj-pack"]);
+  await expect(panel).toContainText("the Lead of this project");
+  await expect(may).not.toBeChecked();
+  expect(orchard.sent()).toEqual([]);
+});
+
 test("what the owner chose for the Lead is there when they come back, and goes along as what they saw", async ({ page, orchard }) => {
   orchard.mock.project("prj-pack").lead = {
     accountId: "acc-codex", asks: { model: "gpt-large" }, startsItself: false, status: "working", isEnding: false, had: 0, waiting: [],

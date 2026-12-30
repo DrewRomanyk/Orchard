@@ -1074,7 +1074,7 @@ test("another model for an interrupted Lead is asked about first, because that L
   const had = orchard.sent().length;
   await asksFor(page, "GPT Large");
   const asks = page.getByRole("dialog", { name: "Change the model of the Lead?" });
-  await expect(asks).toContainText("You interrupted the Lead, and it is about to go on with your words. This keeps it from that. Your words go to it with your next tap on Send.");
+  await expect(asks).toContainText("You interrupted the Lead, and it is about to go on with your words. This keeps it from that. Questions that it was looking at come to you. Your words go to it with your next tap on Send.");
   await audit(page);
   expect(orchard.sent()).toHaveLength(had);
   // It went on while they read, and then this stops nothing.

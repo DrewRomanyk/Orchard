@@ -458,6 +458,28 @@ for (const [what, asked] of [["model", { model: "gpt-old" }], ["effort", { model
   });
 }
 
+test("no question says that the Lead can start again while something else keeps it from that, and an open one hears of it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  rests(orchard);
+  const lead = mock.project("prj-orchard").lead!;
+  Object.assign(lead, { startsItself: true, asks: { model: "gpt-old" } });
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
+  await asksFor(page, "GPT Small");
+  const act = asks(page).getByRole("button", { name: "Change the model" });
+  await expect(act).toBeEnabled();
+  lead.detail = "The Lead’s last run failed.";
+  mock.changed([], ["prj-orchard"]);
+  await expect(act).toHaveAttribute("aria-disabled", "true");
+  await expect(asks(page)).toContainText("what starts the Lead");
+  await expect(asks(page)).not.toContainText("can then start the Lead again");
+  await page.keyboard.press("Escape");
+  await expect(asks(page)).toHaveCount(0);
+  await asksFor(page, "GPT Small");
+  await expect(chosen(page)).toHaveAccessibleName("Who answers: Codex, GPT Small");
+  await expect(asks(page)).toHaveCount(0);
+  expect(orchard.sent()).toHaveLength(1);
+});
+
 test.describe("while an answer is held back", () => {
   // While the service worker takes the page over, a request can go past `page.route`, and then nothing holds it back.
   test.use({ serviceWorkers: "block" });
@@ -511,6 +533,10 @@ for (const itself of [false, true]) test(`a model that would lose the chosen eff
   await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
   await asksFor(page, "GPT Large");
   await expect(asks(page)).toHaveCount(0);
+  // Another account loses it too.
+  await takes(page, "Claude Code");
+  await expect(asks(page)).toContainText("The effort low does not go along. Claude Code then chooses how much, and that can cost more.");
+  await asks(page).getByRole("button", { name: "Cancel" }).click();
   await asksFor(page, "GPT Small");
   await expect(asks(page)).toContainText("The effort low does not go along. Codex then chooses how much, and that can cost more.");
   await audit(page);
@@ -623,6 +649,8 @@ test("one question hangs on the button before another Lead, says all that it end
   const ways = [
     () => asks(page).getByRole("button", { name: "Cancel" }).click(),
     () => page.keyboard.press("Escape"),
+    // A tap beside it, on something that takes no focus.
+    () => page.mouse.click(3, 3),
   ];
   for (const leave of ways) {
     await takes(page, "Claude Code");
@@ -646,6 +674,58 @@ test("one question hangs on the button before another Lead, says all that it end
   expect(last(orchard)).toMatchObject({ path: LEAD, body: { accountId: "acc-claude", working: 4 } });
   // It starts nobody. The words are still the owner's.
   expect(mock.project("prj-orchard").lead!.status).toBe("stopped");
+});
+
+test("what the Lead may do without a tap ends with it, and the question and the settings say so before", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  rests(orchard);
+  mock.project("prj-orchard").upstream = { host: "github.com", repository: "tide/timer", branch: "next", readAt: "2026-12-21T09:00:00Z" };
+  const ENDS = "ends what else the Lead may do without asking you. It then waits for you, until you allow it again.";
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
+  await takes(page, "Claude Code");
+  await expect(asks(page).getByRole("button", { name: "Change the Lead" })).toBeEnabled();
+  await expect(asks(page)).not.toContainText("ends what");
+  await page.keyboard.press("Escape");
+
+  await page.goto(`${orchard.url}#/projects/prj-orchard/settings/connections`);
+  const unfold = page.getByRole("button", { name: "Change where it is on GitHub" });
+  await unfold.click();
+  const may = page.getByRole("group", { name: "Who may open one without your tap" }).first();
+  await may.getByRole("radio", { name: /^The Lead, if it asks/ }).check();
+  await may.getByRole("button", { name: "Allow this" }).click();
+  await expect(may).toContainText("You said so");
+
+  await page.goto(`${orchard.url}#/projects/prj-orchard/settings/lead`);
+  await page.getByRole("button", { name: "Change the Lead" }).click();
+  const form = page.locator(".panel").filter({ hasText: "Who sees questions first?" });
+  await expect(form).not.toContainText("Saving this ends");
+  await takes(form, "Claude Code");
+  await expect(form).toContainText(`Saving this ${ENDS}`);
+  await expect(form).not.toContainText("may accept");
+  await form.getByRole("button", { name: "Cancel" }).click();
+
+  await page.goto(`${orchard.url}#/projects/prj-orchard?panel=lead.prj-orchard`);
+  await takes(page, "Nobody");
+  await expect(asks(page)).toContainText(`This ${ENDS}`);
+  await audit(page);
+  await asks(page).getByRole("button", { name: "Remove the Lead" }).click();
+  await expect(page.getByText("Orchard has no Lead yet.")).toBeVisible();
+  await page.goto(`${orchard.url}#/projects/prj-orchard/settings/connections`);
+  await unfold.click();
+  await expect(may.getByRole("radio", { name: "Only you" })).toBeChecked();
+});
+
+test("a right that somebody gives the Lead while the question is open has to be read first", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
+  await takes(page, "Claude Code");
+  const act = asks(page).getByRole("button", { name: "Change the Lead" });
+  await expect(act).toBeEnabled();
+  mock.accepts.set("prj-orchard", [{ number: 3, workflow: "flow-build", phases: [{ phase: "Build", who: "lead_when_sure", needs: [] }], at: new Date().toISOString(), since: "same", changes: [], leadAccountId: "acc-codex" }]);
+  mock.changed([], ["prj-orchard"]);
+  await expect(asks(page)).toContainText("what the Lead may do without you");
+  await expect(act).toHaveAttribute("aria-disabled", "true");
+  expect(orchard.sent()).toEqual([]);
 });
 
 test("before an account that is paid by use answers as the Lead, the question says whose bill that is and what it can reach", async ({ page, orchard }) => {

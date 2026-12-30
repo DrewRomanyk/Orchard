@@ -31,8 +31,12 @@ function LeadQuestion({ open, set, title, trigger, on, act, children }: {
   /** Its button, or where that stands if it was a line of a list. */
   trigger?: ReactElement; on?: string;
 }) {
-  const [button, closed] = useFocusBack();
+  const [button, back] = useFocusBack();
   const place = () => (on === undefined ? null : document.getElementById(on));
+  const closed = (open: boolean) => {
+    if (on !== undefined) button.current = place() as HTMLButtonElement | null;
+    back(open);
+  };
   return (
     <Popover open={open} onOpenChange={set} onOpenChangeComplete={closed}>
       {trigger && <PopoverTrigger ref={button} render={trigger} />}
@@ -51,7 +55,7 @@ function LeadQuestion({ open, set, title, trigger, on, act, children }: {
 
 /** What this ends of the Lead that is there. `next` is who gets the owner's words that nobody answered, and `stays` that it is on the same account. */
 function Ends({ lead, next, stays = false }: { lead: Lead; next?: "the new Lead" | "it" | undefined; stays?: boolean }) {
-  const back = !stays && " Questions that it was looking at come to you.";
+  const back = " Questions that it was looking at come to you.";
   if (lead.status === "working") return !stays && <p>The Lead is at work, and this stops it now.{back}{next && ` A message of yours without an answer goes to ${next} with your next tap on Send.`}</p>;
   if (isGoingOn(lead.run)) return <p>You interrupted the Lead, and it is about to go on with your words. This keeps it from that.{back}{next && ` Your words go to ${next} with your next tap on Send.`}</p>;
   return null;
@@ -91,11 +95,11 @@ function Begin({ project, lead: { run }, talk, off, works }: { project: string; 
   );
 }
 
-/** What the owner took from the list. Null is nobody. `wakes` says that a worker's question can start the Lead again with that. */
-export interface Asked { next: Agent | null; wakes: boolean }
+/** What the owner took from the list. Null is nobody. */
+export interface Asked { next: Agent | null }
 
-/** Another account, nobody, or a model that changes more than the model. `on` is the button of the list. */
-export function ChangeLead({ project, lead, accounts, asked, close, on }: { project: Project; lead: Lead; accounts: Account[]; asked: Asked | undefined; close: () => void; on: string }) {
+/** Another account, nobody, or a model that changes more than the model. `on` is the button of the list, and `wakes` says that a worker's question can start the Lead again with another model. */
+export function ChangeLead({ project, lead, accounts, asked, close, on, wakes: again }: { project: Project; lead: Lead; accounts: Account[]; asked: Asked | undefined; close: () => void; on: string; wakes: boolean }) {
   // While it fades out it still says what it said.
   const [last, keep] = useState(asked);
   if (asked && asked !== last) keep(asked);
@@ -106,49 +110,60 @@ export function ChangeLead({ project, lead, accounts, asked, close, on }: { proj
   if (!of) return null;
   const account = accounts.find(({ id }) => id === of.next?.accountId);
   const stays = of.next?.accountId === lead.accountId, wasAsked = lead.asks ?? {}, asks = of.next?.asks ?? {};
+  const wakes = stays && again;
   const what = !of.next ? "Remove the Lead" : !stays ? "Change the Lead" : asks.model === wasAsked.model ? "Change the effort" : "Change the model";
   const title = !of.next ? "Go on without a Lead?" : stays ? `${what} of the Lead?` : `Make ${plain(account?.name ?? of.next.accountId)} the Lead?`;
   return (
     <LeadQuestion key={JSON.stringify(of)} open={asked !== undefined} set={(open) => { if (!open) close(); }} title={title} on={on}
-      act={<Change {...{ project, lead, accounts, account, stays, what }} {...of} />}>
+      act={<Change {...{ project, lead, accounts, account, stays, wakes, what }} next={of.next} />}>
       {!of.next ? <p>Every question then comes straight to you.</p>
         : account && <p><Shown account={account} of={nextAs(of.next.asks)} listed /> <span className="text-muted-foreground"><PaidBy account={account} /></span></p>}
       {account && !stays && hasBill(account) && <Bill account={account} />}
-      {account && stays && wasAsked.effort !== undefined && asks.effort === undefined && (
+      {account && wasAsked.effort !== undefined && asks.effort === undefined && (
         <p>The effort <Inert text={wasAsked.effort} /> does not go along. <Inert text={account.name} /> then chooses how much, and that can cost more.</p>
       )}
-      {of.wakes && <p>A worker’s question can then start the Lead again without asking you.</p>}
+      {wakes && <p>A worker’s question can then start the Lead again without asking you.</p>}
       {/* That right was given for the other account, so it does not go along. */}
       {account && !stays && lead.startsItself && <p>A worker’s question does not start this Lead{account.starts === "ask" && account.byUse === undefined ? "." : <> before you allow that in <a href={href(["projects", project.id, "settings"])}>the settings</a>.</>}</p>}
       <Ends lead={lead} stays={stays} next={!of.next ? undefined : stays ? "it" : "the new Lead"} />
-      {!stays && <EndsRight project={project} lead={lead} />}
+      {!stays && <EndsRights project={project} lead={lead} />}
       {account && !stays && <Through account={account} who="Lead" />}
     </LeadQuestion>
   );
 }
 
-/** Whether the Lead may accept something now. Nobody knows it until the answer is here. */
-function useAccepts(project: Project, lead: Lead): boolean | undefined {
+/** What the Lead may do without a tap of the owner, all of which ends with it. Nobody knows it until the answer is here. */
+export function useRights(project: Project, lead: Lead | undefined): { accepts: boolean; acts: boolean } | "unknown" | undefined {
   const { value, refusal } = useRead(paths.read.accepts(project.id));
-  return value ? standing(value.settings, lead).length > 0 : refusal && true;
+  return value ? { accepts: standing(value.settings, lead).length > 0, acts: value.leadActs } : refusal && "unknown";
 }
 
-const EndsRight = ({ project, lead }: { project: Project; lead: Lead }) => useAccepts(project, lead) && (
-  <p>This ends what the Lead may accept. Every result then comes to you, until you allow it again under <a href={href(["projects", project.id, "accepts"])}>Who accepts results</a>.</p>
-);
+/** What `useRights` says, for a tap that rests on it. */
+export const RIGHTS = "what the Lead may do without you";
 
-function Change({ project, lead, accounts, account, next, wakes, stays, what }: Asked & { project: Project; lead: Lead; accounts: Account[]; account: Account | undefined; stays: boolean; what: string }) {
+export function EndsRights({ project, lead, by = "This" }: { project: Project; lead: Lead; by?: string }) {
+  const rights = useRights(project, lead);
+  if (rights === "unknown") return <p>Orchard could not say what the Lead may do without you. {by} ends whatever that is.</p>;
+  return (
+    <>
+      {rights?.accepts && <p>{by} ends what the Lead may accept. Every result then comes to you, until you allow it again under <a href={href(["projects", project.id, "accepts"])}>Who accepts results</a>.</p>}
+      {rights?.acts && <p>{by} ends what else the Lead may do without asking you. It then waits for you, until you allow it again.</p>}
+    </>
+  );
+}
+
+function Change({ project, lead, accounts, account, next, wakes, stays, what }: Asked & { project: Project; lead: Lead; accounts: Account[]; account: Account | undefined; stays: boolean; wakes: boolean; what: string }) {
   const host = useHost();
   const change = useChange();
   const takes = useTakes(next, accounts);
-  const accepts = useAccepts(project, lead);
+  const rights = useRights(project, lead);
   const works = lead.status === "working";
-  const shown = useShown(!stays && accepts === undefined ? undefined : {
+  const shown = useShown(!stays && rights === undefined ? undefined : {
     lead: { accountId: lead.accountId, startsItself: lead.startsItself, ...(lead.asks && { asks: lead.asks }) },
-    working: works ? lead.run?.generation : undefined, goesOn: isGoingOn(lead.run), accepts: !stays && accepts, wakes,
+    working: works ? lead.run?.generation : undefined, goesOn: isGoingOn(lead.run), rights: !stays && rights, wakes,
     accounts: accounts.map(terms), takes,
   }, {
-    lead: "the Lead of this project", working: "whether the Lead is at work", goesOn: "whether the Lead goes on", accepts: "what the Lead may accept", wakes: "what starts the Lead",
+    lead: "the Lead of this project", working: "whether the Lead is at work", goesOn: "whether the Lead goes on", rights: RIGHTS, wakes: "what starts the Lead",
     takes: takesChanged, accounts: (was, now) => accountsChanged(was, now, next?.accountId ?? ""),
   });
   return (
