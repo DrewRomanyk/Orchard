@@ -200,6 +200,32 @@ finish
 
     #[cfg_attr(on_a_mac_too, doc = "Another sandbox and leash, and who has a port")]
     #[test]
+    fn archiving_a_stopped_preview_allows_a_fresh_try_elsewhere() {
+        let shown = Shown::new(serve(&["127.0.0.1"]));
+        shown.tap();
+        shown.until("open", 30);
+        shown.stop();
+        assert_eq!(shown.why(), "You stopped it.");
+        let project = text(&shown.task["projectId"]);
+        let path = format!("/api/projects/{project}/archive");
+        let card = shown.orchard.get(&path);
+        let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"],
+            "stops": [], "pullRequests": [], "waitedForBy": [] });
+        shown.orchard.tap(&path, &seen);
+
+        let other = Place::new();
+        let project = shown.orchard.add_project_with(&other, &json!([]));
+        drop(shown.turn);
+        let next = Shown::of(shown.place, shown.orchard, &project, shown.how);
+        assert_eq!(next.orchard.get("/api/previews"), json!([]));
+        assert_eq!(next.tap()["projectId"], project);
+        next.until("open", 30);
+        next.stop();
+        assert_eq!(next.why(), "You stopped it.");
+    }
+
+    #[cfg_attr(on_a_mac_too, doc = "Another sandbox and leash, and who has a port")]
+    #[test]
     fn the_owner_opens_the_page_of_a_result_and_stops_it() {
         let shown = Shown::new(serve(&["127.0.0.1"]));
         let orchard = &shown.orchard;
