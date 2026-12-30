@@ -1,9 +1,9 @@
+import { TAKES } from "./takes.ts";
+
 /** Whoever slides further than this, in pixels, changed their mind. */
 const SLIPS = 8;
 /** What opens and closes a section. */
 const HEADING = "summary, [data-slot=collapsible-trigger]";
-/** What takes a tap itself. */
-const TAKES = "a[href], button, summary, input, select, textarea, label, iframe, [role^=menuitem], [role=option], [role=tab]";
 
 /** A click comes right after the press that it is for, in milliseconds. A press can also end without one, such as that of the right button. */
 const COMES = 500;

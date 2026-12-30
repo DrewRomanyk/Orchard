@@ -1449,11 +1449,11 @@ test("a press on the heading of a section counts once, and only while the owner 
   await heading.click();
   await expect(section).not.toHaveAttribute("open");
 
-  for (const over of ["a", "button", "summary", "input", "select", "textarea", "label", "menuitemradio", "option", "tab"]) {
+  for (const over of ["a", "button", "summary", "input", "select", "textarea", "label", "menuitemradio", "option", "tab", "switch"]) {
     await press(heading, async ({ x, y }) => {
       await moves(true);
       await page.evaluate(({ x, y, over }) => {
-        const role = /^(menu|option|tab)/.test(over);
+        const role = /^(menu|option|tab|switch)/.test(over);
         const el = document.body.appendChild(document.createElement(role ? "div" : over));
         if (role) el.role = over;
         if (over === "a") el.setAttribute("href", "#/tasks/t-pays?panel=artifact.t-pays.art-flag");
