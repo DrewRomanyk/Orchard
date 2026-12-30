@@ -980,6 +980,55 @@ fn opens_only_while_somebody_can(agent_asked: bool, taps_while_hidden: bool) {
     orchard.stop();
 }
 
+/// The place of the work does not answer, so nobody can say what would be opened. That keeps no tap for the rules back, and
+/// Home names the work until the right asked.
+#[test]
+fn rules_can_act_again_while_the_place_does_not_answer() {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, "create chosen");
+    agree(&orchard);
+    let project = project(&orchard, &desk, PASSES);
+    allow(&orchard, &project, ("by_itself", true, false));
+    let task = orchard.add_task(&project, "Alarms");
+    for name in ["Implement", "Verify", "Review"] {
+        orchard.start_phase(&task, name);
+        orchard.until_status(&task, name, "result");
+        if name == "Review" {
+            // Or it would leave before the owner drops it.
+            pause(&orchard, &project);
+        }
+        orchard.accept(&task, name, true);
+    }
+    let path = format!("/api/tasks/{task}");
+    let shown = orchard.task(&task);
+    orchard.tap(&format!("{path}/drop"), &dropping(&shown));
+    let up = json!({"publication": approval(&shown)["publication"],
+        "resultId": dropping(&shown)["resultId"]});
+    orchard.tap(&format!("{path}/take-up"), &up);
+    hold.on();
+    go_on(&orchard, &project);
+    hold.until_there();
+    let home = || says(&orchard, &task);
+    assert_eq!(home(), ["needs_you to_open"]);
+
+    let away = desk.there.with_extension("away");
+    fs::rename(&desk.there, &away).unwrap();
+    let since = desk
+        .place
+        .rows("SELECT CAST(at AS TEXT) FROM resting_rules");
+    let since: i64 = since[0].parse().unwrap();
+    let tap = json!({"tasks": [{"taskId": task, "since": since, "then": []}]});
+    orchard.tap(&format!("{path}/let-rules-act"), &tap);
+    assert_eq!(home(), ["needs_you to_open"], "no list named it");
+    fs::rename(&away, &desk.there).unwrap();
+    hold.go_on();
+    until("asked", || orchard.task(&task).get("rulesRest").is_some());
+    nothing_left(&desk);
+    orchard.stop();
+}
+
 /// The worker asked before anybody accepted its work, so there was nothing to ask the owner yet when they let their rules
 /// act. The page does not say that it opens by itself, and it does not.
 #[test]

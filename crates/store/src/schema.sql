@@ -2514,7 +2514,7 @@ CREATE TABLE IF NOT EXISTS resting_rules (
 -- `rules` came later. What an override allows everywhere has no number, so it counts as from before. `seen` lists the
 -- actions that the owner did see, and `asked` those that a rule asked about since and that wait for the next such tap.
 -- With an empty `artifact` it is about opening something for `result`, also as the action, and `sending` is one that was
--- under way and that no rule tries once more.
+-- there and not linked yet. No rule tries it once more if `seen` does not list it, and its artifact gets a row of its own.
 CREATE TABLE IF NOT EXISTS still_resting (
     space TEXT NOT NULL,
     task TEXT NOT NULL,

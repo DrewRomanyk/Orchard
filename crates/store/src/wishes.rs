@@ -752,7 +752,7 @@ const LEFT: &str = "An agent asked for this while your rules rested, so it waits
 /// The owner decided on this wish, so nothing about the same work is [`LEFT`] with them any more: of the same run, or for the
 /// same files. What somebody asked for after it has no answer yet. While their rules rest, what it replaced goes with it, or
 /// the next [`rests_no_more`] would find it again.
-async fn answered(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<()> {
+pub(crate) async fn answered(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<()> {
     sqlx::query(
         "UPDATE create_wishes AS x SET problem=iif(problem=?3,'',problem), state=iif(state='replaced'
             AND EXISTS (SELECT 1 FROM resting_rules s WHERE s.space=x.space AND s.task=x.task), 'put_away', state)

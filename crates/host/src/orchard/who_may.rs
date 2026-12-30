@@ -450,6 +450,8 @@ impl Orchard {
         if !self.store.acts_by_itself(SPACE).await? {
             return Ok(());
         }
+        // Before everything else, because this knows nothing about a question that comes later.
+        let asked = self.store.asked_by_rules(SPACE, id).await?;
         let Some(there) = self.store.artifact(SPACE, id).await? else {
             return Ok(());
         };
@@ -458,7 +460,7 @@ impl Orchard {
             .named(&there.artifact.kind)
             .filter(|known| known.may_run())
         else {
-            return self.ask_no_more(id, &[]).await;
+            return self.ask_no_more(asked, &[]).await;
         };
         let of_kind = known.of_kind(&there.artifact);
         let mut here = self.store.rules_here(SPACE, id, &of_kind, now()).await?;
@@ -492,8 +494,11 @@ impl Orchard {
                 }
                 continue;
             }
+            let has_answer = one.asked_owner && !one.asks_anew;
             if one.came_back.is_some() {
                 wanted.push(of);
+            }
+            if one.came_back.is_some() || has_answer {
                 // Whoever waits for the next try of a request hears that it takes longer, and why is with the owner.
                 let waits = Unmet::Passes;
                 if one.next_try.is_some()
@@ -501,9 +506,9 @@ impl Orchard {
                 {
                     self.changed();
                 }
-                if one.asked_owner && !one.asks_anew {
-                    continue;
-                }
+            }
+            if has_answer {
+                continue;
             }
             // Whatever changes it through Orchard comes before this look, or after the action.
             let turn = self.artifacts.turn(id).await;
@@ -520,13 +525,18 @@ impl Orchard {
                 self.changed();
             }
         }
-        self.ask_no_more(id, &wanted).await
+        self.ask_no_more(asked, &wanted).await
     }
 
-    /// Takes back what rules asked the owner for, except for these tasks and actions, for which they still want it.
-    async fn ask_no_more(&self, artifact: &str, wanted: &[(String, String)]) -> Reply<()> {
-        let ended = (self.store).ask_no_more(SPACE, artifact, wanted, now());
-        if ended.await? {
+    /// Takes back these questions of rules, except for the tasks and actions for which they still want it.
+    async fn ask_no_more(
+        &self,
+        asked: Vec<(String, (String, String))>,
+        wanted: &[(String, String)],
+    ) -> Reply<()> {
+        let over = asked.into_iter().filter(|(_, of)| !wanted.contains(of));
+        let over: Vec<_> = over.map(|(id, _)| id).collect();
+        if !over.is_empty() && self.store.ask_no_more(SPACE, &over, now()).await? {
             self.changed();
         }
         Ok(())

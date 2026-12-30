@@ -225,7 +225,8 @@ pub(crate) async fn still_asks_to_try(
         return Ok(Some(because));
     }
     let row: Option<bool> = sqlx::query_scalar(
-        "SELECT initiative IS NOT NULL FROM still_resting WHERE space=? AND task=? AND artifact='' AND sending=?",
+        "SELECT initiative IS NOT NULL FROM still_resting WHERE space=?1 AND task=?2 AND artifact='' AND sending=?3
+            AND NOT EXISTS (SELECT 1 FROM json_each(seen) WHERE value=?3)",
     )
     .bind(space)
     .bind(task)
@@ -233,6 +234,29 @@ pub(crate) async fn still_asks_to_try(
     .fetch_optional(tx)
     .await?;
     Ok(row.map(why))
+}
+
+/// `sending` was there already when the owner let their rules act for the task again, and only now it is known as this
+/// artifact. So no list could name what rules would do there, and they still ask.
+pub(crate) async fn linked_late(
+    tx: &mut SqliteConnection,
+    space: &str,
+    (task, sending): (&str, &str),
+    artifact: &str,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO still_resting(space,task,artifact,at,initiative,stands,rules)
+        SELECT space, task, ?4, at, initiative, 'unread', rules FROM still_resting
+        WHERE space=?1 AND task=?2 AND artifact='' AND sending=?3
+        ON CONFLICT DO NOTHING",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(sending)
+    .bind(artifact)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// A rule asked the owner about this action there, or about opening something if both are empty.
@@ -289,6 +313,10 @@ async fn lets_act(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<
     .fetch_all(&mut *tx)
     .await?;
     let opens = wishes::asks_for_rest(tx, space, task).await?;
+    // They saw that the right opens this work, so what an agent asked for about the same work before does not hold it back.
+    if let Some((id, false)) = &opens {
+        wishes::answered(tx, space, id).await?;
+    }
     let goes_on = sendings::rests(tx, space, task).await?;
     if came_back(tx, space, task).await?.is_some() {
         for sql in [
@@ -300,7 +328,7 @@ async fn lets_act(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<
             SELECT r.space, r.task, '', r.at, r.initiative, coalesce(t.result,s.result), s.id FROM resting_rules r
             LEFT JOIN task_results t ON t.space=r.space AND t.task=r.task
             LEFT JOIN sendings s ON s.space=r.space AND s.task=r.task AND s.later IS NULL
-                AND s.allowed_by IS NOT NULL AND s.state IN ('sending','half')
+                AND s.state<>'set_aside' AND s.artifact IS NULL
             WHERE r.space=?1 AND r.task=?2 AND coalesce(t.result,s.result) IS NOT NULL",
             "DELETE FROM resting_rules WHERE space=?1 AND task=?2",
             LOOKED_AT,
@@ -334,8 +362,11 @@ async fn lets_act(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<
         .await?;
     }
     if goes_on.is_some() {
+        // They saw that it goes on. What it may have opened before that was not on the list, see [`linked_late`].
         sqlx::query(
-            "UPDATE still_resting SET sending=NULL WHERE space=? AND task=? AND artifact=''",
+            "UPDATE still_resting AS r SET seen=json_insert(seen,'$[#]',sending), sending=(SELECT s.id FROM sendings s
+                WHERE s.space=r.space AND s.id=r.sending AND s.request_there<>'no')
+            WHERE space=? AND task=? AND artifact='' AND sending IS NOT NULL",
         )
         .bind(space)
         .bind(task)

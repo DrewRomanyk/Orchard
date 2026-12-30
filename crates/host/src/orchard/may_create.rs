@@ -772,12 +772,16 @@ impl Orchard {
 
     /// What a right would open for these tasks that came back is with the owner after this, if anybody can ask about it now,
     /// and nothing leaves.
+    /// What nobody can ask now asks after the tap.
     pub(super) async fn only_ask_to_open(&self, tasks: &[&str]) -> Reply<()> {
         for one in self.store.to_create(SPACE).await? {
             let is_of_these = one.came_back.is_some() && tasks.contains(&&*one.task);
             // The owner sends this one with the tap that accepted it.
-            if is_of_these && !lock(&self.accepting).contains(&one.task) {
-                self.create_one(&one).await?;
+            if is_of_these
+                && !lock(&self.accepting).contains(&one.task)
+                && let Err(refusal) = self.create_one(&one).await
+            {
+                eprintln!("A right could not ask: {}", refusal.message);
             }
         }
         Ok(())
@@ -954,7 +958,7 @@ impl Orchard {
 }
 
 /// Whether it leaves without a word of the owner.
-fn covers(due: &ToCreate, task: &str) -> bool {
+pub(super) fn covers(due: &ToCreate, task: &str) -> bool {
     due.task == task && due.came_back.is_none()
 }
 

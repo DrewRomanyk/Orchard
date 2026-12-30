@@ -9,6 +9,7 @@ use crate::{
     Store,
     artifact_links::{About, Linked, LinkedBy, NewLink, link, stands_at},
     board::{Board, tick},
+    came_back::linked_late,
     commands::{Refusal, Tap, Tapped, Touches},
     read::upstream,
     requests_outside::holds,
@@ -1431,6 +1432,7 @@ impl Store {
                 .bind(&ids.link)
                 .execute(&mut *tx)
                 .await?;
+                linked_late(&mut tx, space, (&task, id), &ids.artifact).await?;
                 (ids.artifact, LinkedSending::Linked)
             }
         };

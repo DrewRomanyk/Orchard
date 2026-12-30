@@ -715,37 +715,36 @@ impl Store {
         Ok(started)
     }
 
-    /// A rule asked the owner first, and wants it no more. `wanted` are the tasks and actions for which one still does
-    /// here. Says whether that took anything back.
-    pub async fn ask_no_more(
+    /// What rules asked the owner first here and nobody answered: the ID of each question, its task and its action.
+    pub async fn asked_by_rules(
         &self,
         space: &str,
         artifact: &str,
-        wanted: &[(String, String)],
-        now: i64,
-    ) -> Result<bool> {
-        const HERE: &str = "space=? AND artifact=? AND by='rule' AND state='asks'
-            AND json_array(task,action) NOT IN (SELECT value FROM json_each(?))";
-        let there = format!("SELECT EXISTS (SELECT 1 FROM artifact_actions WHERE {HERE})");
-        let there: bool = sqlx::query_scalar(&there)
-            .bind(space)
-            .bind(artifact)
-            .bind(json(&wanted))
-            .fetch_one(&self.0)
-            .await?;
-        if !there {
-            return Ok(false);
-        }
+    ) -> Result<Vec<(String, (String, String))>> {
+        let all: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT id, task, action FROM artifact_actions
+            WHERE space=? AND artifact=? AND by='rule' AND state='asks'",
+        )
+        .bind(space)
+        .bind(artifact)
+        .fetch_all(&self.0)
+        .await?;
+        let one = |(id, task, action)| (id, (task, action));
+        Ok(all.into_iter().map(one).collect())
+    }
+
+    /// Rules want what they [asked](Self::asked_by_rules) with these questions no more. Says whether that took any back.
+    pub async fn ask_no_more(&self, space: &str, questions: &[String], now: i64) -> Result<bool> {
         let ended = self
             .change(
-                sqlx::query(&format!(
+                sqlx::query(
                     "UPDATE artifact_actions SET state='outdated',
-                    why='What your rule waits for is different now.', ended_at=? WHERE {HERE}"
-                ))
+                    why='What your rule waits for is different now.', ended_at=?
+                    WHERE space=? AND id IN (SELECT value FROM json_each(?)) AND by='rule' AND state='asks'",
+                )
                 .bind(now)
                 .bind(space)
-                .bind(artifact)
-                .bind(json(&wanted)),
+                .bind(json(&questions)),
             )
             .await?;
         Ok(ended.rows_affected() > 0)

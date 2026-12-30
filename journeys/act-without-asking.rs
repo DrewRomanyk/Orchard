@@ -774,6 +774,61 @@ impl Desk {
     }
 }
 
+/// The rule was about to act when its task came back, so it asked instead. Nobody takes that back at once.
+#[test]
+fn a_question_that_came_during_a_look_stays() {
+    let mut hold = None;
+    let desk = Desk::open(Outside::new(), |place| {
+        let (host, held) = Orchard::start_and_hold_at(place, "looked for a rule");
+        hold = Some(held);
+        host
+    });
+    let (hold, host) = (hold.unwrap(), &desk.host);
+    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    desk.let_act("by_itself", if_passed(50));
+    hold.on();
+    desk.passes(&artifact);
+    hold.until_there();
+    desk.comes_back(&desk.task);
+    hold.go_on();
+    desk.would(&Value::Null);
+    // The next look is after everything that this one did.
+    look(host, &artifact);
+    let page = host.get(&at(&artifact, ""));
+    let states = page["actions"].as_array().unwrap().iter();
+    let states: Vec<_> = states.map(|one| &one["state"]).collect();
+    assert_eq!(states, ["asks"], "{page}");
+    assert_eq!(desk.acts(), 0);
+    desk.host.stop();
+}
+
+/// The no is for every task of the project. So nobody asks the source once more for one that never went.
+#[test]
+fn nobody_looks_again_for_what_the_owner_said_no_to() {
+    let mut hold = None;
+    let desk = Desk::open(Outside::new(), |place| {
+        let (host, held) = Orchard::start_and_hold_at(place, "looked for a rule");
+        hold = Some(held);
+        host
+    });
+    let (hold, host) = (hold.unwrap(), &desk.host);
+    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    desk.let_act("by_itself", if_passed(50));
+    desk.comes_back(&desk.task);
+    desk.passes(&artifact);
+    let asks = desk.would(&Value::Null);
+    let no = format!("/api/actions/{}/decline", text(&asks["then"][0]["id"]));
+    host.tap(&no, &json!({}));
+    let other = host.add_task(&desk.project, "Old menu");
+    link(host, &desk.outside, "new-menu", &other);
+    hold.on();
+    look(host, &artifact);
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert!(hold.is_wanted(), "somebody looked for the rule");
+    assert_eq!(desk.acts(), 0);
+    desk.host.stop();
+}
+
 /// The tap for a list as it was on screen.
 fn lets(rests: &Value) -> Value {
     let then = rests["then"].as_array().unwrap().iter();

@@ -1046,7 +1046,7 @@ const STILL: &[(&str, &str)] = &[
     ("made_task", "only reads"),
     ("take_up", "ends it"),
     ("let_rules_act", "refused, see the next test"),
-    ("ask_no_more", "only takes back a question"),
+    ("ask_no_more", "only takes back questions"),
     ("say", "a word about what is outside"),
     ("report", "a word about what is outside"),
     ("read_again", "a word about what is outside"),

@@ -16,9 +16,9 @@ use orchard_core::{
     may_create::{Bound, Right},
 };
 use orchard_store::{
-    ActionWords, CameBack, LeadStarted, NewAction, NewRule, NewSending, NewWish, Old, Refusal,
-    RestsAt, RulePlace, SendingState, Stops, Tapped, There, ToCreate, UpstreamView, WishState,
-    WishView, Wished, Worker, Would,
+    ActionWords, CameBack, FoundSending, LeadStarted, LinkedSending, NewAction, NewRule,
+    NewSending, NewWish, Old, Refusal, RestsAt, RulePlace, SendingState, Stood, Stops, Tapped,
+    There, ToCreate, UpstreamView, WishState, WishView, Wished, Worker, Would,
 };
 use sqlx::Result;
 
@@ -607,6 +607,169 @@ async fn the_same_files_accepted_again_are_asked_about_again() -> Result<()> {
     desk.lets_rules_act(&task).await?;
     let now = office.due(&task).await?.expect("covered again");
     assert_eq!(now.came_back, None);
+    Ok(())
+}
+
+/// An agent asked for it, and then the right asked itself, because it is opened another way since. The list names that, so the
+/// tap is the yes to this work, and nothing from before holds it back.
+#[tokio::test]
+async fn the_yes_to_what_the_right_asked_is_enough_after_an_agent_asked() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let task = office.accepted("A").await?;
+    desk.drop(&task).await?;
+    desk.take_up(&task).await?;
+    let earlier = office.asks(&office.lead, &task, "It is done.").await?;
+    let of = office.due(&task).await?.expect("a question");
+    let asks = ("another way", CameBack::TakenUp.says());
+    assert!(store.wait_for_owner("home", &of, None, asks, 5).await?);
+    let wish = office.wish(&task).await?.expect("a question");
+    assert_ne!(wish.id, earlier.id);
+    let rest = store.resting_rules("home", RestsAt::Task(&task)).await?;
+    assert_eq!(rest[0].then, [(wish.id, Would::Open { still_asks: false })]);
+    desk.lets_rules_act_as_listed(&task).await?;
+    let now = office.due(&task).await?.expect("covered again");
+    assert_eq!((now.came_back, now.wish), (None, None));
+    Ok(())
+}
+
+/// Orchard knows only later which artifact it opened. If that could be there when the owner let their rules act, no list
+/// named what rules would do with it, so they ask first. What came after the tap goes by the rules.
+#[tokio::test]
+async fn what_is_linked_after_the_tap_asks_if_it_was_there_before() -> Result<()> {
+    let half = |request| {
+        let (why, seen) = ("It stopped.".into(), String::new());
+        let branch = Some(true);
+        (SendingState::Half { why, seen }, There { branch, request })
+    };
+    for (case, asks) in [
+        ("opened before", true),
+        ("opened before by the owner", true),
+        ("past the last question at the tap", true),
+        ("cut short, and maybe opened", true),
+        ("cut short, and not opened", false),
+        ("began after the tap", false),
+    ] {
+        println!("{case}");
+        let office = Office::open(Who::ByItself).await?;
+        let (desk, store) = (&office.desk, &office.desk.store);
+        let task = office.accepted("A").await?;
+        let kind = outside::letters("files");
+        let choice = Choice {
+            who: Who::ByItself,
+            conditions: vec![],
+            input: BTreeMap::new(),
+            every_hours: None,
+            ready: None,
+            again: None,
+        };
+        let rule = NewRule {
+            kind: KIND,
+            action: "send",
+            place: RulePlace::Project,
+            choice: Some(&choice),
+            says: "Send it.",
+            digest: &kind.digest,
+            was: 0,
+        };
+        done(store.set_rule(tap(), &desk.project, rule, 1).await?);
+        let sends = async || {
+            let of = office.due(&task).await?.expect("covered");
+            let new = sending(&of.result);
+            let sent = store
+                .send_by_rule("home", &of, &new, (None, HOW), 2)
+                .await?;
+            let sent = sent.expect("it goes");
+            Ok::<_, sqlx::Error>((sent.id, sent.tries))
+        };
+        let opened = async |(id, tries): &(String, i64)| {
+            let state = SendingState::Opened {
+                number: 7,
+                as_sent: true,
+                draft: false,
+                stood: Stood::Open,
+                merged_as: None,
+                by_us: true,
+            };
+            let there = There {
+                branch: Some(true),
+                request: Some(true),
+            };
+            store.sent("home", (id, *tries), &state, there).await
+        };
+        let before = match case.contains("after") {
+            true => None,
+            false => Some(sends().await?),
+        };
+        if let Some(sent) = &before {
+            let this = (&*sent.0, sent.1);
+            match case {
+                _ if case.contains("before") => opened(sent).await?,
+                _ if case.contains("last question") => {
+                    assert_eq!(store.may_ask("home", this).await?, Ok(()));
+                }
+                _ => {
+                    let (state, there) = half((!case.contains("maybe")).then_some(false));
+                    store.sent("home", this, &state, there).await?;
+                }
+            }
+            if case.contains("by the owner") {
+                let own = "UPDATE sendings SET allowed_by=NULL";
+                sqlx::query(own).execute(&desk.raw).await?;
+            }
+        }
+        desk.drop(&task).await?;
+        desk.take_up(&task).await?;
+        let at = RestsAt::Task(&task);
+        let sent = match before {
+            None => {
+                desk.lets_rules_act(&task).await?;
+                sends().await?
+            }
+            Some(sent) => {
+                let rest = store.resting_rules("home", at).await?.remove(0);
+                let goes_on = case.contains("cut short");
+                let goes_on = goes_on.then(|| (sent.0.clone(), Would::GoOn));
+                assert_eq!(rest.then, Vec::from_iter(goes_on));
+                desk.lets_rules_act_as_listed(&task).await?;
+                sent
+            }
+        };
+        if case.contains("cut short") {
+            let on = store.send_on_by_rule("home", &task, (&sent.0, sent.1));
+            assert!(on.await?.is_some(), "the owner saw that it goes on");
+        }
+        if !case.contains("before") {
+            let tries: i64 = sqlx::query_scalar("SELECT tries FROM sendings")
+                .fetch_one(&desk.raw)
+                .await?;
+            opened(&(sent.0.clone(), tries)).await?;
+        }
+        let found = FoundSending {
+            kind: KIND,
+            theirs: "seven",
+            place: None,
+            title: "Alarms",
+            link: None,
+        };
+        let linked = store.link_sending("home", &sent.0, found, 4).await?;
+        assert_eq!(linked, LinkedSending::Linked);
+        let id = store.artifacts("home").await?.remove(0).id;
+        let because = async || {
+            let here = store.rules_here("home", &id, &kind, 5).await?;
+            Ok::<_, sqlx::Error>(here[0].came_back)
+        };
+        let letter = |draft| outside::Letter {
+            draft,
+            ..Default::default()
+        };
+        let asked = asks.then_some(CameBack::TakenUp);
+        assert_eq!(because().await?, asked);
+        outside::see(store, "home", &id, 5, &letter(1)).await?;
+        assert_eq!(because().await?, asked, "nobody knows how it was");
+        outside::see(store, "home", &id, 6, &letter(2)).await?;
+        assert_eq!(because().await?, None, "it is another one than then");
+    }
     Ok(())
 }
 

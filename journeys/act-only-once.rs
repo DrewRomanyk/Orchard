@@ -232,6 +232,17 @@ impl Post {
         self.desk.store.begin_by_rule("home", wanted, now).await
     }
 
+    /// The questions of rules here for this task that nobody answered.
+    async fn asked_by_rules(&self, task: &str) -> Result<Vec<String>> {
+        let asked = self
+            .desk
+            .store
+            .asked_by_rules("home", &self.ids.artifact)
+            .await?;
+        let of_it = asked.into_iter().filter(|(_, of)| of.0 == task);
+        Ok(of_it.map(|(id, _)| id).collect())
+    }
+
     /// What waits for the owner here.
     async fn question(&self) -> Result<Option<ActionView>> {
         let there = self.desk.store.artifact("home", &self.ids.artifact).await?;
@@ -842,9 +853,9 @@ async fn the_yes_to_one_question_does_not_let_the_rules_act() -> Result<()> {
     assert_eq!(post.by_rule(None, 5).await?, rests);
     // What it waited for is gone from the same draft, so the question goes too.
     post.see(&unsigned(4)).await?;
-    let artifact = &post.ids.artifact;
-    assert!(desk.store.ask_no_more("home", artifact, &[], 6).await?);
-    assert!(!desk.store.ask_no_more("home", artifact, &[], 6).await?);
+    let asked = post.asked_by_rules(task).await?;
+    assert!(desk.store.ask_no_more("home", &asked, 6).await?);
+    assert!(!desk.store.ask_no_more("home", &asked, 6).await?);
     assert_eq!(post.question().await?, None);
     Ok(())
 }
@@ -949,8 +960,8 @@ async fn a_question_that_ended_for_all_tasks_stands_in_the_history_once() -> Res
         }
         let (store, id) = (&post.desk.store, &post.ids.artifact);
         if !one_reason {
-            let wanted = [(other, SEND.into())];
-            assert!(store.ask_no_more("home", id, &wanted, 3).await?);
+            let asked = post.asked_by_rules(&first).await?;
+            assert!(store.ask_no_more("home", &asked, 3).await?);
         }
         post.set_rule(None, "").await?;
         let there = (store.artifact("home", id).await?).unwrap();
