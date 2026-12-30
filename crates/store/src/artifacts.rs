@@ -417,7 +417,6 @@ impl Store {
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
-                came_back::looked(&mut tx, space, id, !before.gone).await?;
                 requests_outside::unread(&mut tx, (space, id), before.began(now)?, now).await?;
                 (reading, news, vec![])
             }

@@ -1239,6 +1239,7 @@ async fn what_a_rule_could_do_at_the_tap_and_was_not_listed_still_asks() -> Resu
         ("another version", false),
         ("a new rule", false),
         ("the version of then, unread at the tap", true),
+        ("the version of then twice, unread at the tap", true),
         ("another version, unread at the tap", true),
         ("the version of then, never read before", true),
         (
@@ -1285,6 +1286,9 @@ async fn what_a_rule_could_do_at_the_tap_and_was_not_listed_still_asks() -> Resu
         if case.contains("another version") {
             post.see(&signed(2)).await?;
         } else if case.contains("the version of then") {
+            post.see(&signed(1)).await?;
+        }
+        if case.contains("twice") {
             post.see(&signed(1)).await?;
         }
         if case.contains("a new rule") {

@@ -561,8 +561,11 @@ async fn a_page_says_that_the_right_asks_only_while_it_does() -> Result<()> {
     let asks = (HOW, CameBack::TakenUp.says());
     assert!(store.wait_for_owner("home", &of, None, asks, 5).await?);
     assert!(store.asks_before_opening("home", &task).await?);
-    office.allow(Who::Lead).await?;
-    assert!(!store.asks_before_opening("home", &task).await?);
+    for who in [Who::Lead, Who::ByItself] {
+        office.allow(who).await?;
+        let asks = store.asks_before_opening("home", &task).await?;
+        assert!(!asks, "a new right goes by itself: {who:?}");
+    }
     Ok(())
 }
 

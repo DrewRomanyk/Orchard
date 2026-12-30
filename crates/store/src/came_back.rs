@@ -255,7 +255,7 @@ pub(crate) async fn asked_there(
     Ok(())
 }
 
-/// A look at this artifact found it as it is now, or gone. Only that says that it is another one than at the tap: its
+/// A look read this artifact. Only that says that it is another one than at the tap: its
 /// `reading` also goes on with what Orchard did itself.
 pub(crate) async fn looked(
     tx: &mut SqliteConnection,
@@ -458,7 +458,7 @@ impl Store {
             "SELECT EXISTS (SELECT 1 FROM resting_rules WHERE space=?1 AND task=?2)
                 OR EXISTS (SELECT 1 FROM still_resting s JOIN tasks t ON t.space=s.space AND t.id=s.task
                     JOIN action_rules a ON a.space=t.space AND a.project=t.project AND a.binds IS NOT NULL
-                        AND a.ended_at IS NULL AND a.who='by_itself' AND a.number<=s.rules
+                        AND a.ended_at IS NULL AND a.number<=s.rules
                     WHERE s.space=?1 AND s.task=?2 AND s.artifact='' AND s.asked<>'[]')",
         )
         .bind(space)
