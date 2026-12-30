@@ -548,7 +548,14 @@ fn a_repair_that_is_faster_than_the_first_draft_goes_on_top_of_it() {
 
 /// Orchard dies there, and the next one finds what is there.
 fn stops(point: &str, at_the_repair: bool) {
-    let (desk, orchard, project) = begun(Orchard::start);
+    let (desk, orchard, project) = begun(|place| {
+        // Even a second push of the same commit leaves the branch looking right.
+        place.before_git(&format!(
+            r#"if [ "$1" = push ]; then echo push >> '{}'; fi"#,
+            place.path("pushes").display()
+        ));
+        Orchard::start(place)
+    });
     let task = drafts(&orchard, &project, "Alarms");
     if at_the_repair {
         has(&desk, &orchard, &task, &hands_in(&orchard, &task));
@@ -568,22 +575,32 @@ fn stops(point: &str, at_the_repair: bool) {
     let orchard = Orchard::start_as(&desk.place, Some(waited));
     has(&desk, &orchard, &task, &result(&orchard, &task));
     assert_eq!(desk.read("opened"), "7\n", "{point}: opened once");
+    let pushes = fs::read_to_string(desk.place.path("pushes")).unwrap();
+    assert_eq!(
+        pushes.lines().count(),
+        if at_the_repair { 2 } else { 1 },
+        "{point}: one push per result"
+    );
     assert_eq!(desk.by_gh(), 0, "{point}");
 }
 
 #[test]
 fn a_stop_at_any_point_opens_one_and_sends_each_result_once() {
+    // The queue runs five copies together. Seven Hosts per copy can starve the first
+    // send before it reaches the stop. Run one first send and one repair at a time.
     std::thread::scope(|all| {
-        for point in [
-            "create ready",
-            "create recorded",
-            "kind asked",
-            "sending ended",
-        ] {
-            all.spawn(move || stops(point, false));
-        }
+        all.spawn(|| {
+            for point in [
+                "create ready",
+                "create recorded",
+                "kind asked",
+                "sending ended",
+            ] {
+                stops(point, false);
+            }
+        });
         for point in ["create ready", "create recorded", "sending ended"] {
-            all.spawn(move || stops(point, true));
+            stops(point, true);
         }
     });
 }

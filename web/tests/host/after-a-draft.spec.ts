@@ -2,7 +2,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { more, newTask } from "../browser/orchard.ts";
+import { more, newTask, useRepository } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 const EXAMPLE = fileURLToPath(new URL("../../../contracts/artifact/example", import.meta.url));
@@ -46,6 +46,7 @@ test("a rule rests at a draft, and acts only after the owner's yes to what is th
   await expect(page.getByRole("region", { name: "What is different for you now" })).toBeVisible();
 
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await page.getByLabel("Name", { exact: true }).fill("Bells");
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
