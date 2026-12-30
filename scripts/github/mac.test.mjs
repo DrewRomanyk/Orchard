@@ -167,7 +167,8 @@ test("only main's own workflow says it, begun by hand, and what runs a commit ca
   assert.doesNotMatch(flow, /pull_request|push:|schedule|secrets\.|write-all/);
   assert.match(head, /^permissions:\n {2}contents: read\n(?=\S)/m);
   assert.match(head, /^  workflow_call:\n    inputs:\n      division:\n        type: string\n      round:/m);
-  assert.match(head, /^  BASE: \$\{\{ github.event.merge_group.base_sha \|\| github.sha \}\}$/m);
+  assert.match(head, /^  BASE: \$\{\{ inputs.parent \|\| github.event.merge_group.base_sha \|\| github.sha \}\}$/m);
+  assert.match(head, /^  JUDGE: \$\{\{ inputs.judge \|\| github.event.merge_group.base_sha \|\| github.sha \}\}$/m);
   assert.match(head, /^  COMMIT: \$\{\{ github.event.merge_group.head_sha \|\| inputs.commit \}\}$/m);
   assert.match(head, /^cache-mode: none$/m);
   assert.match(head, /^run-name: The Mac's part of \$\{\{ inputs\.commit \}\}$/m);
@@ -175,7 +176,7 @@ test("only main's own workflow says it, begun by hand, and what runs a commit ca
   // Nobody adds a right where something of the commit runs, and the job that has one never has its files.
   assert.doesNotMatch(play, /permissions:|: write/);
   assert.deepEqual([...flow.matchAll(/^ +(\S+): write$/gm)].map(([, one]) => one), ["statuses"]);
-  assert.match(last, /git checkout --quiet --force --detach "\$BASE"\n/);
+  assert.match(last, /git checkout --quiet --force --detach "\$JUDGE"\n/);
   assert.doesNotMatch(last, /fetch .*\$COMMIT|checkout .*\$COMMIT|continue-on-error/);
   assert.doesNotMatch(play, /continue-on-error/);
   // What stands in the order never becomes a part of a command.
@@ -184,7 +185,7 @@ test("only main's own workflow says it, begun by hand, and what runs a commit ca
   for (const [, action] of flow.matchAll(/^ +uses: (.+)$/gm)) assert.match(action, /^actions\/[\w-]+@[0-9a-f]{40} # v/);
   // The commit's own scripts could say anything, so main's play and join.
   assert.match(play, /run: exec mise exec -- node "\$RUNNER_TEMP\/own\/scripts\/github\/mac\.mjs" play "\$SHARE"\n/);
-  assert.match(play, /git worktree add --quiet --detach "\$RUNNER_TEMP\/own" "\$BASE"\n/);
+  assert.match(play, /git worktree add --quiet --detach "\$RUNNER_TEMP\/own" "\$JUDGE"\n/);
   const matrix = /share: \$\{\{ fromJSON\((.+)\) \}\}/.exec(play)[1];
   const shares = (event_name, division) => JSON.parse(new Function("github", "inputs", `return ${matrix}`)({ event_name }, { division }));
   assert.deepEqual(shares("workflow_dispatch"), SHARES);

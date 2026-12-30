@@ -339,7 +339,7 @@ test("the only actions are GitHub's own, each by its full commit, and nothing is
 });
 
 /** Runs one command of parts.mjs as a job does, with a played `gh`, and says what that was asked. */
-function asJob(command, { event, mac = false, told = [], previous, its = plan, here = new URL(".", import.meta.url), programs = {} }) {
+function asJob(command, { event, parent, mac = false, told = [], previous, its = plan, here = new URL(".", import.meta.url), programs = {} }) {
   const folder = mkdtempSync(path(tmpdir(), "parts-")), at = name => path(folder, name), read = name => existsSync(at(name)) ? readFileSync(at(name), "utf8") : "";
   try {
     mkdirSync(at("told"));
@@ -352,7 +352,7 @@ function asJob(command, { event, mac = false, told = [], previous, its = plan, h
       previous.forEach((one, number) => writeFileSync(at(`previous/${number}.json`), JSON.stringify(one)));
     }
     told.forEach((one, number) => writeFileSync(at(`told/${number}.json`), JSON.stringify(one)));
-    const { status, stdout, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL(command === "report" ? "whole.mjs" : "parts.mjs", here)), command], { encoding: "utf8", env: { PATH: `${folder}:/usr/bin:/bin`, HOME: folder, SHA,
+    const { status, stdout, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL(command === "report" ? "whole.mjs" : "parts.mjs", here)), command], { encoding: "utf8", env: { PATH: `${folder}:/usr/bin:/bin`, HOME: folder, SHA, BASE: parent,
       ...(command === "report" && { BASE: OLD, MAC: String(mac), COMMIT: SHA }), RUNNER_TEMP: folder, GITHUB_REPOSITORY: "a/b", GITHUB_EVENT_PATH: at("event.json"), GITHUB_OUTPUT: at("output"), GITHUB_STEP_SUMMARY: at("summary"), GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1" } });
     return { status, said: stdout + stderr, asked: read("asked").split("\n"), output: read("output"), summary: read("summary") };
   } finally {
@@ -734,6 +734,9 @@ test("the queue accepts only a whole group with every guard reported and twenty 
     assert.notEqual(decide(bad).state, "success");
   }
   const group = { merge_group: { base_sha: OLD, head_sha: SHA } };
+  const earlier = { merge_group: { ...group.merge_group, base_sha: "f".repeat(40) } };
+  assert.match(asJob("join", { event: earlier, parent: OLD, told: all() }).output, /^state=success/);
+  assert.match(asJob("join", { event: group, parent: earlier.merge_group.base_sha, told: all() }).output, /^state=error/);
   const joined = asJob("join", { event: group, told: red(one) });
   assert.equal(joined.status, 0, joined.said);
   assert.match(joined.output, /^state=success\ncommit=a{40}\npassed=\d+\nguarded=data,rights,start\n/);
@@ -753,6 +756,8 @@ test("the queue gates both systems, retries only broken runs and always decides 
   assert.match(queue, /if: always\(\) && needs.switch.outputs.active != 'false'\n    needs: \[switch, review, linux, retry, mac, second\]/);
   assert.match(queue, /needs.switch.result == 'success' && needs.switch.outputs.active == 'true'/);
   assert.equal(queue.match(/division: \$\{\{ needs.review.outputs.division \}\}/g).length, 4);
+  for (const name of ["judge", "parent", "chain"]) assert(queue.includes(name + ": ${{ steps.ask.outputs." + name + " }}"));
+  for (const name of ["judge", "parent"]) assert.equal(queue.split(name + ": ${{ needs.review.outputs." + name + " }}").length, 5);
   assert.match(flow, /DIVISION: \$\{\{ inputs.division \}\}/);
   assert.match(queue, /needs: review\n    name: Group on Linux/);
   assert.match(queue, /needs: review\n    if: needs.review.outputs.mac == 'yes'/);
@@ -760,11 +765,12 @@ test("the queue gates both systems, retries only broken runs and always decides 
   assert.match(queue, /git checkout --quiet --detach refs\/remotes\/origin\/main/);
   assert.match(queue, /github.event.pull_request.head.repo.id == github.event.repository.id/);
   assert.doesNotMatch(queue, /issues: write|contents: write|actions: write|pull_request_target|secrets\.|run: .*\$\{\{/);
-  assert.match(anchored.fetch, /if \[ "\$GITHUB_JOB" = result \]; then git checkout --quiet --force --detach "\$BASE"; exit 0;/);
+  assert.match(anchored.fetch, /if \[ "\$GITHUB_JOB" = result \]; then git checkout --quiet --force --detach "\$JUDGE"; exit 0;/);
   assert.doesNotMatch(anchored.fetch.split('if [ "$GITHUB_JOB" = result ]')[0], /checkout|mise |ready\.sh/);
   assert.match(jobs.result, /steps:\n      - \*fetch\n      - &node/);
   assert.match(ifOf("chance"), /github\.event_name == 'push'/);
-  assert.match(flow, /BASE: \$\{\{ github.event.merge_group.base_sha \}\}/);
+  assert.match(flow, /BASE: \$\{\{ inputs.parent \|\| github.event.merge_group.base_sha \}\}/);
+  assert.match(flow, /JUDGE: \$\{\{ inputs.judge \|\| github.event.merge_group.base_sha \}\}/);
   assert.match(flow, /git update-ref refs\/remotes\/origin\/main "\$BASE"/);
   assert.match(jobs.announce, /echo kind=nothing >> "\$GITHUB_OUTPUT"/);
   for (const file of [flow, readFileSync(new URL("../../.github/workflows/check.yml", import.meta.url), "utf8")]) assert.match(file, /rules\/branches\/main.*merge_queue/);
@@ -858,7 +864,9 @@ test("a group divides the whole check within its reservation, including when it 
   const { build, behind, alone } = partsOf(its);
   assert.deepEqual(build, ["build"]);
   assert.equal(behind.length + alone.length, LINUX);
-  assert(LINUX * GROUPS + MACS + SINGLES + TRIES * EACH <= PLACES);
+  assert.equal(GROUPS, 2);
+  assert.deepEqual(GROUP, { rust: 12, host: 5, pages: 9 });
+  assert.equal(LINUX + MACS + SINGLES + TRIES * EACH, PLACES);
   assert(behind.length <= 20 && alone.length <= 20);
   for (const [kind, count] of Object.entries(GROUP)) assert.equal([...behind, ...alone].filter(one => readPart(one).kind === kind).length, count);
   assert.throws(() => partsOf({ ...its, division: "unknown" }), /Unknown division/);
