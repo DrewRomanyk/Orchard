@@ -683,72 +683,59 @@ macro_rules! same_model {
     };
 }
 
-async fn prior_choice(
-    tx: &mut SqliteConnection,
-    worker: &Worker,
-) -> Result<(Option<i64>, Option<Step>)> {
-    // News or an answer can be ready when the owner starts the worker by hand instead.
-    let came_by = sqlx::query(concat!(
-        "WITH taps AS (SELECT ", crate::workers::start_tap!(), " AS what FROM commands c
-            WHERE c.space=?1 AND c.about=?2 AND json_valid(c.what)),
-        continued(generation) AS (
-            SELECT started FROM interrupts WHERE space=?1 AND phase=?2
-            UNION
-            SELECT w.generation FROM news_waits n JOIN workers w ON w.space=n.space AND w.phase=n.phase
-                AND w.generation=n.generation+1
-            WHERE n.space=?1 AND n.phase=?2 AND n.by_news AND w.automatic
-            UNION
-            SELECT s.follows+1 FROM beforehand_phases s JOIN beforehand b USING(number)
-            JOIN workers w ON w.space=s.space AND w.phase=s.phase AND w.generation=s.follows+1
-            WHERE s.space=?1 AND s.phase=?2 AND b.answers IS NOT NULL AND NOT w.automatic
-            EXCEPT
-            SELECT (what->>'$[1][0]')+1 FROM taps
-            WHERE json_valid(what) AND what->>'$[0][0]'='resume')
-        SELECT a.choice, c.step FROM after_limits a JOIN limit_choices c ON c.number=a.choice
-        WHERE a.space=?1 AND a.phase=?2 AND a.next<=?3 AND ?3-a.next=(SELECT count(*) FROM continued
-            WHERE generation>a.next AND generation<=?3)"
-    ))
-    .bind(&worker.space)
-    .bind(&worker.phase)
-    .bind(worker.generation)
-    .fetch_optional(&mut *tx)
+/// Only the start itself says why this worker followed the last one.
+pub(crate) async fn continued(tx: &mut SqliteConnection, old: &Worker) -> Result<()> {
+    sqlx::query(
+        "UPDATE after_limits SET continued=?3+1 WHERE space=?1 AND phase=?2
+        AND coalesce(continued,next)=?3",
+    )
+    .bind(&old.space)
+    .bind(&old.phase)
+    .bind(old.generation)
+    .execute(tx)
     .await?;
-    Ok(match came_by {
-        Some(row) => (Some(row.try_get("choice")?), step_of(&row, "step")?),
-        None => (None, None),
-    })
+    Ok(())
 }
 
 /// An earlier Host could already have scheduled another switch after news or an answer.
-/// Leave completed starts alone. Only a decision that could still start work needs repair.
+/// Recover the chain up to the latest worker, also for a run that has not ended yet.
+/// Where an approval and news could both have started it on the same account, ask.
 pub(crate) async fn ask_if_stepped(tx: &mut SqliteConnection) -> Result<()> {
-    let pending: Vec<(String, String, i64)> = sqlx::query_as(
-        "SELECT space, phase, generation FROM after_limits a WHERE next IS NULL
-        AND asks IS NULL AND asked_by IS NULL AND NOT EXISTS (SELECT 1 FROM workers w
-            WHERE w.space=a.space AND w.phase=a.phase AND w.generation>a.generation)",
-    )
-    .fetch_all(&mut *tx)
+    sqlx::query(concat!(
+        "WITH taps AS (SELECT c.space, c.about, ", crate::workers::start_tap!(), " AS what
+            FROM commands c WHERE json_valid(c.what) AND EXISTS (SELECT 1 FROM after_limits a
+                WHERE a.space=c.space AND a.phase=c.about AND a.next IS NOT NULL)),
+        continued_runs(space,phase,generation) AS (
+            SELECT space, phase, started FROM interrupts WHERE started IS NOT NULL
+            UNION
+            SELECT w.space, w.phase, w.generation FROM news_waits n
+            JOIN workers w ON w.space=n.space AND w.phase=n.phase AND w.generation=n.generation+1
+            JOIN runs old ON old.space=n.space AND old.phase=n.phase AND old.generation=n.generation
+            JOIN runs r ON r.space=w.space AND r.phase=w.phase AND r.generation=w.generation
+            WHERE n.by_news AND w.automatic AND old.account=r.account
+            UNION
+            SELECT w.space, w.phase, w.generation FROM beforehand_phases s JOIN beforehand b USING(number)
+            JOIN workers w ON w.space=s.space AND w.phase=s.phase AND w.generation=s.follows+1
+            WHERE b.answers IS NOT NULL AND NOT w.automatic
+            EXCEPT
+            SELECT space, about, (what->>'$[1][0]')+1 FROM taps
+            WHERE json_valid(what) AND what->>'$[0][0]'='resume')
+        UPDATE after_limits AS a SET continued=w.generation FROM workers w
+        WHERE w.space=a.space AND w.phase=a.phase AND w.state<>'replaced' AND w.generation>a.next
+        AND w.generation-a.next=(SELECT count(*) FROM continued_runs i WHERE i.space=a.space
+            AND i.phase=a.phase AND i.generation>a.next AND i.generation<=w.generation)"
+    ))
+    .execute(&mut *tx)
     .await?;
-    for (space, phase, generation) in pending {
-        let worker = Worker {
-            space,
-            phase,
-            generation,
-        };
-        let (choice, step) = prior_choice(tx, &worker).await?;
-        if matches!(step, Some(Step::Backup | Step::Lighter)) {
-            sqlx::query(
-                "UPDATE after_limits SET choice=?, asks='stepped'
-                WHERE space=? AND phase=? AND generation=?",
-            )
-            .bind(choice)
-            .bind(worker.space)
-            .bind(worker.phase)
-            .bind(generation)
-            .execute(&mut *tx)
-            .await?;
-        }
-    }
+    sqlx::query(
+        "UPDATE after_limits AS pending SET choice=a.choice, asks='stepped'
+        FROM after_limits a JOIN limit_choices c ON c.number=a.choice
+        WHERE pending.space=a.space AND pending.phase=a.phase AND pending.generation=a.continued
+        AND c.step IN ('lighter','backup') AND pending.next IS NULL
+        AND pending.asks IS NULL AND pending.asked_by IS NULL",
+    )
+    .execute(tx)
+    .await?;
     Ok(())
 }
 
@@ -769,7 +756,19 @@ pub(crate) async fn reached(
         phase,
         generation,
     } = worker;
-    let (sent_by, came_by) = prior_choice(tx, worker).await?;
+    let came_by = sqlx::query(
+        "SELECT a.choice, c.step FROM after_limits a JOIN limit_choices c ON c.number=a.choice
+        WHERE a.space=? AND a.phase=? AND coalesce(a.continued,a.next)=?",
+    )
+    .bind(space)
+    .bind(phase)
+    .bind(generation)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (sent_by, came_by) = match came_by {
+        Some(row) => (Some(row.try_get("choice")?), step_of(&row, "step")?),
+        None => (None, None),
+    };
     let stepped = came_by.is_some_and(|step| step != Step::Reset);
     let fruitless = fruitless(tx, worker).await?;
     // Then the owner is asked, and what holds now changes nothing about that.

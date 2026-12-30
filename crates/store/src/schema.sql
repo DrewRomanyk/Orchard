@@ -2800,6 +2800,8 @@ CREATE TABLE IF NOT EXISTS after_limits (
     -- The owner wants to be asked after all, for this run only.
     asked_by TEXT,
     next INTEGER,
+    -- The latest generation in an unbroken chain of interrupts, news and answers after next.
+    continued INTEGER CHECK (continued IS NULL OR (next IS NOT NULL AND continued > next)),
     PRIMARY KEY (space, phase, generation),
     FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation),
     FOREIGN KEY (choice) REFERENCES limit_choices (number),

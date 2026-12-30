@@ -528,6 +528,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "paused_since_start",
             "INTEGER NOT NULL DEFAULT 0 CHECK (paused_since_start IN (0, 1))",
         ),
+        ("after_limits", "continued", "INTEGER CHECK (continued IS NULL OR (next IS NOT NULL AND continued>next))"),
         ("runs", "asked_model", "TEXT"),
         ("runs", "asked_effort", "TEXT"),
         ("beforehand", "asked_model", "TEXT"),
