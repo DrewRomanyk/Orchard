@@ -1,0 +1,620 @@
+[
+{
+"file": "crates/store/src/board.rs",
+"line": 511,
+"old": " AND o.line=p.line",
+"new": ""
+},
+{
+"file": "crates/store/src/board.rs",
+"line": 659,
+"old": " AND o.line=p.line",
+"new": ""
+},
+{
+"file": "crates/store/src/board.rs",
+"line": 444,
+"old": "self.results().all(has)",
+"new": "self.results().any(has)"
+},
+{
+"file": "crates/store/src/board.rs",
+"line": 651,
+"old": "SELECT task, id, out_by IS NOT NULL, name, title",
+"new": "SELECT task, id, 0, name, title"
+},
+{
+"file": "crates/store/src/board.rs",
+"line": 777,
+"old": "AND stands_on IS NOT NULL AND out_by IS NULL",
+"new": "AND 0"
+},
+{
+"file": "crates/store/src/board.rs",
+"line": 455,
+"old": "open.or(sent.first())",
+"new": "sent.first().or(open)"
+},
+{
+"file": "crates/store/src/board.rs",
+"line": 1031,
+"old": " && phase.line == *next_line",
+"new": ""
+},
+{
+"file": "crates/store/src/beforehand.rs",
+"line": 219,
+"old": "seen.insert(&phase.line)",
+"new": "seen.insert(&phase.line) || true"
+},
+{
+"file": "crates/store/src/beforehand.rs",
+"line": 980,
+"old": " AND o.at>b.at AND q.line IS p.line",
+"new": " AND o.at>b.at"
+},
+{
+"file": "crates/store/src/beforehand.rs",
+"line": 1039,
+"old": "WHERE g.number=s.number AND q.line IS p.line",
+"new": "WHERE g.number=s.number"
+},
+{
+"file": "crates/store/src/beforehand.rs",
+"line": 1035,
+"old": "l.line IS p.line AND ",
+"new": ""
+},
+{
+"file": "crates/store/src/beforehand.rs",
+"line": 502,
+"old": "tries*(SELECT count(*)",
+"new": "tries+0*(SELECT count(*)"
+},
+{
+"file": "crates/store/src/beforehand.rs",
+"line": 544,
+"old": "known.status == Status::Working)",
+"new": "known.status == Status::Working && false)"
+},
+{
+"file": "crates/store/src/beforehand.rs",
+"line": 575,
+"old": "any(|other| other.task == task.id)",
+"new": "any(|other| other.task == task.id && false)"
+},
+{
+"file": "crates/store/src/left_out.rs",
+"line": 119,
+"old": "if board.look(&words).is_merged(task, &line)",
+"new": "if false && board.look(&words).is_merged(task, &line)"
+},
+{
+"file": "crates/store/src/lines.rs",
+"line": 88,
+"old": "AND out_by IS NULL ORDER BY number",
+"new": "ORDER BY number"
+},
+{
+"file": "crates/store/src/lines.rs",
+"line": 317,
+"old": "UPDATE left_out SET publication=?3 WHERE space=?1",
+"new": "UPDATE left_out SET publication=?3 WHERE 0 AND space=?1"
+},
+{
+"file": "crates/store/src/lines.rs",
+"line": 363,
+"old": "stands_on=?, out_by=NULL",
+"new": "stands_on=?, out_by=out_by"
+},
+{
+"file": "crates/store/src/lines.rs",
+"line": 438,
+"old": "iif(o.key IS NULL, iif(l.out_by IS NULL, 0, 2), 1)",
+"new": "1"
+},
+{
+"file": "crates/store/src/optional.rs",
+"line": 398,
+"old": "step.line.is_none() || step.line == *line",
+"new": "step.line == *line"
+},
+{
+"file": "crates/store/src/optional.rs",
+"line": 403,
+"old": "fixed.next().or(over)",
+"new": "fixed.next().and(None).or(over)"
+},
+{
+"file": "crates/store/src/proposals.rs",
+"line": 627,
+"old": "changes(&line.design) != Ok(vec![])",
+"new": "changes(&line.design) != Ok(vec![]) && false"
+},
+{
+"file": "crates/store/src/results.rs",
+"line": 531,
+"old": "|| !is_left_out(&mut tx, space, &found.phase, undoes.left_out).await?",
+"new": ""
+},
+{
+"file": "crates/store/src/sendings.rs",
+"line": 501,
+"old": "result=? AND is_out=0",
+"new": "result=?"
+},
+{
+"file": "crates/store/src/tasks.rs",
+"line": 424,
+"old": "&lines::to_start(&mut tx, space, &added).await?,",
+"new": "&[],"
+},
+{
+"file": "crates/store/src/tasks.rs",
+"line": 308,
+"old": "+ &lines::told(shown.changes);",
+"new": ";"
+},
+{
+"file": "crates/store/src/tries.rs",
+"line": 274,
+"old": " AND q.line IS p.line) AS n",
+"new": ") AS n"
+},
+{
+"file": "crates/store/src/values.rs",
+"line": 159,
+"old": "!look.is_merged(task, line)",
+"new": "!look.is_merged(task, line) && false"
+},
+{
+"file": "crates/store/src/values.rs",
+"line": 172,
+"old": "elsewhere: row.try_get(\"elsewhere\")?",
+"new": "elsewhere: false"
+},
+{
+"file": "crates/store/src/who_accepts.rs",
+"line": 359,
+"old": "coalesce(p.place,p.position)",
+"new": "p.position"
+},
+{
+"file": "crates/store/src/waits.rs",
+"line": 58,
+"old": "max(coalesce(place,position))",
+"new": "max(position)"
+},
+{
+"file": "crates/store/src/wishes.rs",
+"line": 382,
+"old": "_ if is_out => WishState::Old(Old::LeftOut),",
+"new": ""
+},
+{
+"file": "crates/store/src/wishes.rs",
+"line": 536,
+"old": "WHERE t.is_out=0",
+"new": "WHERE 1"
+},
+{
+"file": "crates/store/src/wishes.rs",
+"line": 808,
+"old": "map_or(names.len() > 1, |name| !is_named(name))",
+"new": "is_some_and(|name| !is_named(name))"
+},
+{
+"file": "crates/store/src/wishes.rs",
+"line": 816,
+"old": "(?3 IS NULL OR l.name=?3)",
+"new": "(?3 IS NULL OR 1)"
+},
+{
+"file": "crates/store/src/wishes.rs",
+"line": 815,
+"old": "AND l.id=p.line AND l.out_by IS NULL",
+"new": "AND l.id=p.line"
+},
+{
+"file": "crates/store/src/wishes.rs",
+"line": 955,
+"old": ".await?.len() < 2",
+"new": ".await?.len() < 99"
+},
+{
+"file": "crates/store/src/words.rs",
+"line": 181,
+"old": "known.results().any(|one| one == report.result)",
+"new": "known.results().count() > 0"
+},
+{
+"file": "crates/store/src/schema.sql",
+"line": 204,
+"old": "one_name ON lines (space, task, name)",
+"new": "one_name ON lines (space, task, number, name)"
+},
+{
+"file": "crates/store/src/schema.sql",
+"line": 311,
+"old": "WHERE a.read_only = 0 AND a.review = 0;",
+"new": "WHERE 1;"
+},
+{
+"file": "crates/store/src/schema.sql",
+"line": 462,
+"old": "WHERE l.out_by IS NOT NULL;",
+"new": "WHERE 0;"
+},
+{
+"file": "crates/store/src/schema.sql",
+"line": 496,
+"old": "WHEN new.state = 'active' AND EXISTS (SELECT 1 FROM phases p",
+"new": "WHEN 0 AND EXISTS (SELECT 1 FROM phases p"
+},
+{
+"file": "crates/store/src/schema.sql",
+"line": 1927,
+"old": "coalesce(f.line = (SELECT p.line",
+"new": "coalesce(1 OR f.line = (SELECT p.line"
+},
+{
+"file": "crates/store/src/schema.sql",
+"line": 1805,
+"old": "AND n.out_by IS NOT NULL) AS is_out",
+"new": "AND 0) AS is_out"
+},
+{
+"file": "crates/store/src/artifact_links.rs",
+"line": 837,
+"old": " AND coalesce(b.line=a.line,1)",
+"new": ""
+},
+{
+"file": "crates/store/src/action_rules.rs",
+"line": 1718,
+"old": "AND l.task=? AND l.out_by IS NULL",
+"new": "AND l.task=?"
+},
+{
+"file": "crates/core/src/line.rs",
+"line": 112,
+"old": "|| name == NOTHING",
+"new": ""
+},
+{
+"file": "crates/core/src/line.rs",
+"line": 83,
+"old": "&& !text.contains(\"--\")",
+"new": ""
+},
+{
+"file": "crates/core/src/line.rs",
+"line": 80,
+"old": "text.len() <= LONGEST_NAME",
+"new": "text.len() <= 99"
+},
+{
+"file": "crates/core/src/line.rs",
+"line": 34,
+"old": "|| on.is_some_and(is_name)",
+"new": ""
+},
+{
+"file": "crates/core/src/line.rs",
+"line": 177,
+"old": "filter(|_| lines[0].is_none())",
+"new": "filter(|_| true)"
+},
+{
+"file": "crates/core/src/line.rs",
+"line": 184,
+"old": "!one.is_merged && !one.is_out && !kept",
+"new": "!one.is_out && !kept"
+},
+{
+"file": "crates/core/src/line.rs",
+"line": 184,
+"old": "!one.is_merged && !one.is_out && !kept",
+"new": "!one.is_merged && !kept"
+},
+{
+"file": "crates/core/src/point.rs",
+"line": 213,
+"old": "also.iter().filter(move |_| needs)",
+"new": "also.iter().filter(move |_| needs && false)"
+},
+{
+"file": "crates/store/src/lines.rs",
+"line": 281,
+"old": "let same = list == shown.named",
+"new": "let same = true"
+},
+{
+"file": "crates/store/src/lines.rs",
+"line": 282,
+"old": "&& set(&now.out) == set(shown.out)",
+"new": ""
+},
+{
+"file": "crates/store/src/lines.rs",
+"line": 283,
+"old": "&& set(&now.merged) == set(shown.merged)",
+"new": ""
+},
+{
+"file": "crates/store/src/lines.rs",
+"line": 284,
+"old": "&& set(&now.stay) == set(shown.stay);",
+"new": ";"
+},
+{
+"file": "crates/store/src/lines.rs",
+"line": 299,
+"old": "match same && ended == seen",
+"new": "match same"
+},
+{
+"file": "crates/store/src/lines.rs",
+"line": 358,
+"old": "line.is_none() || now.back.contains(&id)",
+"new": "line.is_none()"
+},
+{
+"file": "crates/store/src/lines.rs",
+"line": 193,
+"old": "is_merged: merged_now.contains(id)",
+"new": "is_merged: false"
+},
+{
+"file": "crates/store/src/left_out.rs",
+"line": 99,
+"old": "AND o.id=? AND l.out_by IS NULL",
+"new": "AND o.id=?"
+},
+{
+"file": "crates/store/src/rollouts.rs",
+"line": 896,
+"old": "lines.iter().all(|line| commit_of(line).is_some())",
+"new": "lines.iter().any(|line| commit_of(line).is_some())"
+},
+{
+"file": "crates/store/src/rollouts.rs",
+"line": 955,
+"old": "Contains::Yes => {}",
+"new": "Contains::Yes => return Ok(Live::Yes),"
+},
+{
+"file": "crates/store/src/rollouts.rs",
+"line": 964,
+"old": "asks.is_empty() || said.as_ref() == Some(&asks)",
+"new": "asks.is_empty() || said.is_some()"
+},
+{
+"file": "crates/store/src/rollouts.rs",
+"line": 931,
+"old": "Merged::As(one) | Merged::Elsewhere(one) => for_owner.push(one)",
+"new": "Merged::As(one) | Merged::Elsewhere(one) => for_owner = vec![one]"
+},
+{
+"file": "crates/store/src/read.rs",
+"line": 2473,
+"old": "AND (p.line IS NULL OR p.line=(SELECT line",
+"new": "AND (1 OR p.line=(SELECT line"
+},
+{
+"file": "crates/store/src/values.rs",
+"line": 157,
+"old": "match is_first && generation == 0",
+"new": "match is_first && generation == 0 && false"
+},
+{
+"file": "crates/store/src/board.rs",
+"line": 878,
+"old": "at_github && !now.owner_says_not_merged(result)",
+"new": "at_github"
+},
+{
+"file": "crates/store/src/board.rs",
+"line": 360,
+"old": "if whole {",
+"new": "if true {"
+},
+{
+"file": "crates/store/src/action_rules.rs",
+"line": 1692,
+"old": "|| is_of_what_is_out(tx, space, artifact).await?",
+"new": ""
+},
+{
+"file": "crates/store/src/action_rules.rs",
+"line": 1705,
+"old": "count(*)=count(l.out_by)",
+"new": "1"
+},
+{
+"file": "crates/store/src/holds.rs",
+"line": 669,
+"old": "AND NOT EXISTS (SELECT 1 FROM parts_off x WHERE x.space=p.space",
+"new": "AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=p.space"
+},
+{
+"file": "crates/store/src/host.rs",
+"line": 751,
+"old": "AND o.out_by IS NOT NULL)",
+"new": "AND 0)"
+},
+{
+"file": "crates/store/src/copy.rs",
+"line": 395,
+"old": "AND l.out_by IS NOT NULL)",
+"new": "AND 0)"
+},
+{
+"file": "crates/store/src/sendings.rs",
+"line": 1349,
+"old": "AND s.let_be=0 AND l.out_by IS NULL",
+"new": "AND s.let_be=0"
+},
+{
+"file": "crates/store/src/schema.sql",
+"line": 506,
+"old": "WHEN new.state = 'active' AND (new.phase <> old.phase",
+"new": "WHEN 0 AND (new.phase <> old.phase"
+},
+{
+"file": "crates/store/src/schema.sql",
+"line": 1923,
+"old": "iif(EXISTS (SELECT 1 FROM changes_of_artifacts c",
+"new": "iif(0 AND EXISTS (SELECT 1 FROM changes_of_artifacts c"
+},
+{
+"file": "crates/core/src/phase.rs",
+"line": 98,
+"old": "Worker::Never | Worker::Ended if facts.stands_on_open",
+"new": "Worker::Never if facts.stands_on_open"
+},
+{
+"file": "crates/core/src/point.rs",
+"line": 346,
+"old": "if several && !self.stands(Point::Merged)",
+"new": "if false"
+},
+{
+"file": "crates/core/src/point.rs",
+"line": 350,
+"old": "!several || *p != Point::Merged",
+"new": "true"
+},
+{
+"file": "crates/core/src/line.rs",
+"line": 30,
+"old": " || word.eq_ignore_ascii_case(\"changes\")",
+"new": ""
+},
+{
+"file": "crates/store/src/board.rs",
+"line": 368,
+"old": "self.lines.len() + self.left_out.len() > 1",
+"new": "self.lines.len() > 1"
+},
+{
+"file": "crates/store/src/board.rs",
+"line": 386,
+"old": "word.read_at >= newest",
+"new": "word.read_at >= newest || true"
+},
+{
+"file": "crates/store/src/board.rs",
+"line": 385,
+"old": "word.result.clone_from(&result);",
+"new": ""
+},
+{
+"file": "crates/store/src/words.rs",
+"line": 381,
+"old": "now.several = false;",
+"new": ""
+},
+{
+"file": "crates/store/src/wishes.rs",
+"line": 939,
+"old": "AND l.task=?3 AND l.out_by IS NULL) AND (state='open'",
+"new": "AND l.task=?3) AND (state='open'"
+},
+{
+"file": "crates/store/src/sendings.rs",
+"line": 145,
+"old": "Self::Sending | Self::Half { .. } => Some(None),",
+"new": "Self::Sending | Self::Half { .. } => None,"
+},
+{
+"file": "crates/store/src/sendings.rs",
+"line": 1258,
+"old": "Some(result) => result.is_some_and(|result| known.is_merged(result)),",
+"new": "Some(_) => known.reads(Point::Merged) == Reading::Reached,"
+},
+{
+"file": "crates/store/src/schema.sql",
+"line": 1917,
+"old": "AND (f.line IS NULL",
+"new": "AND (1 OR f.line IS NULL"
+},
+{
+"file": "crates/store/src/action_rules.rs",
+"line": 1704,
+"old": "UNION ALL SELECT line FROM linked_changes WHERE space=?1 AND artifact=?2",
+"new": ""
+},
+{
+"file": "crates/store/src/holds.rs",
+"line": 652,
+"old": "UNION ALL SELECT line FROM linked_changes WHERE space=?1 AND artifact=?2",
+"new": ""
+},
+{
+"file": "crates/store/src/schema.sql",
+"line": 1905,
+"old": "AND k.ended IS NULL AND k.confirmed = 1 AND (k.artifact = b.id",
+"new": "AND k.ended IS NULL AND (k.artifact = b.id"
+},
+{
+"file": "crates/store/src/schema.sql",
+"line": 1905,
+"old": "AND k.ended IS NULL AND k.confirmed = 1 AND (k.artifact = b.id",
+"new": "AND k.confirmed = 1 AND (k.artifact = b.id"
+},
+{
+"file": "crates/store/src/schema.sql",
+"line": 1906,
+"old": "OR k.artifact IN (SELECT m.other FROM same_changes m",
+"new": "OR 0 AND k.artifact IN (SELECT m.other FROM same_changes m"
+},
+{
+"file": "crates/store/src/schema.sql",
+"line": 1908,
+"old": "WHERE NOT EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = b.space AND c.artifact = b.id);",
+"new": ";"
+},
+{
+"file": "crates/store/src/schema.sql",
+"line": 1928,
+"old": "f.line IS NULL OR f.line IN (SELECT k.line FROM linked_changes k",
+"new": "1 OR f.line IN (SELECT k.line FROM linked_changes k"
+},
+{
+"file": "crates/store/src/schema.sql",
+"line": 1928,
+"old": "f.line IS NULL OR f.line IN (SELECT k.line FROM linked_changes k",
+"new": "f.line IN (SELECT k.line FROM linked_changes k"
+},
+{
+"file": "crates/store/src/schema.sql",
+"line": 1930,
+"old": "OR NOT EXISTS (SELECT 1 FROM linked_changes k",
+"new": "OR 0 AND NOT EXISTS (SELECT 1 FROM linked_changes k"
+},
+{
+"file": "crates/store/src/lines.rs",
+"line": 245,
+"old": "WHERE line<>(SELECT line FROM own)",
+"new": "WHERE 1"
+},
+{
+"file": "crates/store/src/lines.rs",
+"line": 246,
+"old": "AND artifact NOT IN (SELECT artifact FROM known WHERE line=(SELECT line FROM own))",
+"new": ""
+},
+{
+"file": "crates/store/src/lines.rs",
+"line": 243,
+"old": "UNION ALL SELECT line, artifact FROM linked_changes",
+"new": "UNION ALL SELECT line, artifact FROM changes_of_artifacts"
+},
+{
+"file": "crates/store/src/rollouts.rs",
+"line": 1319,
+"old": "Some((&*task, None))",
+"new": "Some((&*task, Some(&*result)))"
+}
+]
