@@ -3393,16 +3393,15 @@ UNION SELECT t.space, t.task, b.id FROM linked_or_sent t
     JOIN artifacts a ON a.space = t.space AND a.id = t.artifact AND a.link IS NOT NULL
     JOIN artifacts b ON b.space = a.space AND lower(b.link) = lower(a.link);
 
--- Of which changes an artifact is the pull request, also under another kind. `same_changes` knows it after
--- one of them moved, and the address before anybody linked or read it again. Never one after the other: the address
--- can lead to an entry that is still the same as another pull request.
+-- Of which changes an artifact is the pull request, also under another kind. What Orchard sent and nobody linked
+-- yet is known by its address, and everything else by `same_changes`. Never one after the other: the address can
+-- lead to an entry that was the same as another pull request.
 CREATE VIEW IF NOT EXISTS changes_of_artifacts AS
 SELECT s.space, s.task, s.line, b.id AS artifact FROM sendings s
-LEFT JOIN artifacts a ON a.space = s.space AND a.id = s.artifact
-JOIN artifacts b ON b.space = s.space AND (b.id = a.id
-    OR b.id IN (SELECT m.other FROM same_changes m WHERE m.space = a.space AND m.artifact = a.id)
-    OR lower(b.link) = coalesce(lower(a.link),
-        lower('https://' || s.host || '/' || s.repository || '/pull/' || coalesce(s.number, s.onto))));
+JOIN artifacts b ON b.space = s.space AND (b.id = s.artifact
+    OR b.id IN (SELECT m.other FROM same_changes m WHERE m.space = s.space AND m.artifact = s.artifact)
+    OR s.artifact IS NULL AND lower(b.link) = lower('https://' || s.host || '/' || s.repository || '/pull/'
+        || coalesce(s.number, s.onto)));
 
 -- The owner opened the work again, so their yes was to something else than what comes now. The pull
 -- request of another change of this task is still what they saw. Another task that has it says nothing
