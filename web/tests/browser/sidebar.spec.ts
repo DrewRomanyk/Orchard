@@ -527,6 +527,12 @@ test("keeping the focus in the sidebar does not scroll it or the page, and says 
   expect(await page.evaluate(() => (window as unknown as { __focuses: number }).__focuses)).toBe(1);
   await expect(page.locator("p.unseen[role=status]")).toHaveText("");
   await page.keyboard.press("Tab");
+  if (phone()) {
+    const menu = group.locator('button[data-more="initiative.p20-i2"]');
+    await expect(menu).toBeFocused();
+    await expect(menu).toHaveAttribute("aria-haspopup", "menu");
+    await page.keyboard.press("Tab");
+  }
   await expect(group.getByRole("list", { name: "More tasks" }).getByRole("link").first()).toBeFocused();
 });
 

@@ -12,8 +12,10 @@ const BUILD = "talk.t-pays.t-pays-build", BRIEF = "design.t-pays", LEAD = "lead.
 const at = (panel: string) => `#/tasks/t-pays?panel=${panel}`;
 
 async function openMenu(page: Page, target: Locator) {
-  if (phone()) await target.locator("..").getByRole("button", { name: /^More about / }).tap();
-  else await target.click({ button: "right" });
+  if (phone()) {
+    const row = target.locator("..");
+    await row.getByRole("button", { name: /^More about / }).and(row.locator(":scope > button")).tap();
+  } else await target.click({ button: "right" });
   await expect(menu(page)).toBeVisible();
 }
 
@@ -171,6 +173,10 @@ test("two threads called Build keep their own targets in the project", async ({ 
   await orchard.open(project + "?panel=" + BUILD);
   await page.goto(orchard.url + "#/" + project + "?panel=" + other);
   await expect(tabs(page)).toHaveText(["Build Show who pays before every start", "Build Keep long logs readable"]);
+  if (phone()) {
+    await expect(strip(page).getByRole("button", { name: "More about Build tab, Show who pays before every start" })).toHaveCount(1);
+    await expect(strip(page).getByRole("button", { name: "More about Build tab, Keep long logs readable" })).toHaveCount(1);
+  }
   await openMenu(page, tabs(page).first());
   await expect(item(page, "Open in new tab")).toHaveAttribute("href", "#/" + project + "?panel=" + BUILD);
   await tapRow(item(page, "Close others"));
