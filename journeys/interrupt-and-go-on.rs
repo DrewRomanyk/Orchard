@@ -518,6 +518,29 @@ fn a_lead_and_a_thread_go_on_in_their_conversation_too() {
 /// happened, and then the same words would make a second initiative.
 #[test]
 fn a_tap_that_arrived_keeps_its_answer_although_the_lead_is_gone() {
+    arrived_before_the_lead_was_gone(|_, _, mut write| {
+        write["interrupt"] = true.into();
+        write["newInitiative"] =
+            json!({ "name": "Quiet nights", "goal": "Nobody wakes up.", "reachedWhen": "" });
+        (String::new(), write)
+    });
+}
+
+/// The same with words that waited already.
+#[test]
+fn words_that_waited_keep_their_answer_too_although_the_lead_is_gone() {
+    arrived_before_the_lead_was_gone(|orchard, messages, write| {
+        let waits = orchard.tap(messages, &write);
+        let waits = waits.as_array().unwrap().last().unwrap();
+        assert_eq!(waits["text"], WORDS);
+        let with = json!({ "requestId": new_id(), "message": waits["n"].to_string(), "was": WORDS,
+            "generation": 1 });
+        ("/interrupt".into(), with)
+    });
+}
+
+/// `tap` gets words to a Lead at work, and gives where they are sent to and what.
+fn arrived_before_the_lead_was_gone(tap: impl FnOnce(&Orchard, &str, Value) -> (String, Value)) {
     let place = Place::new();
     place.script("lead", TALKS);
     fs::write(place.scripts().join("signed-in"), "kim").unwrap();
@@ -539,15 +562,13 @@ fn a_tap_that_arrived_keeps_its_answer_although_the_lead_is_gone() {
         ("generation", 1.into()),
         ("working", true.into()),
         ("newest", 1.into()),
-        ("interrupt", true.into()),
-        (
-            "newInitiative",
-            json!({ "name": "Quiet nights", "goal": "Nobody wakes up.", "reachedWhen": "" }),
-        ),
     ] {
         write[field] = value;
     }
-    orchard.tap(&messages, &write);
+    let (route, mut write) = tap(&orchard, &messages, write);
+    let route = format!("{messages}{route}");
+    let initiatives = i64::from(write["newInitiative"].is_object());
+    orchard.tap(&route, &write);
     until("it said its answer", || {
         log().contains("The owner can read it now.")
             && place.number("SELECT count(*) FROM workers WHERE state='active'") == Some(0)
@@ -566,16 +587,16 @@ fn a_tap_that_arrived_keeps_its_answer_although_the_lead_is_gone() {
         tables.map(|what| place.number(&format!("SELECT count(*) FROM {what}")))
     };
     let before = all();
-    assert_eq!(before[0], Some(1));
+    assert_eq!(before[0], Some(initiatives));
     assert_eq!(
-        orchard.tap(&messages, &write),
+        orchard.tap(&route, &write),
         orchard.get(&messages),
         "it arrived, and nothing about it changed"
     );
     assert_eq!(all(), before);
     // One that never arrived is told so, and does nothing.
     write["requestId"] = new_id().into();
-    let (status, why) = orchard.refused(&messages, &write);
+    let (status, why) = orchard.refused(&route, &write);
     assert_eq!(status, 404, "{why}");
     assert_eq!(all(), before);
     orchard.stop();

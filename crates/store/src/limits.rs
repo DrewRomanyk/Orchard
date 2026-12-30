@@ -71,6 +71,8 @@ pub struct ReachedLimit {
 pub struct AtEnd {
     /// What they chose for the limit of its account.
     pub choice: Option<i64>,
+    /// Only this choice needs to know the default that the tool took.
+    pub lighter: bool,
     /// The version of its task's plan.
     pub plan: i64,
     /// In Unix milliseconds, to compare with a reset.
@@ -240,13 +242,14 @@ impl Store {
 
     /// What holds now for a run whose agent ends at this moment.
     pub async fn at_the_end(&self, worker: &Worker) -> Result<AtEnd> {
-        let (choice, plan, at, order) = sqlx::query_as(
-            "SELECT (SELECT number FROM limit_choices c WHERE c.space=r.space AND c.account=r.account
-                    AND c.ended IS NULL),
+        let (choice, lighter, plan, at, order) = sqlx::query_as(
+            "SELECT c.number, c.step IS 'lighter',
                 coalesce((SELECT version FROM plans v JOIN phases p USING(space,task)
                     WHERE p.space=r.space AND p.id=r.phase), 0),
                 CAST(unixepoch('subsec')*1000 AS INTEGER), coalesce((SELECT last FROM clock), 0)
-            FROM runs r WHERE r.space=? AND r.phase=? AND r.generation=?",
+            FROM runs r LEFT JOIN limit_choices c ON c.space=r.space AND c.account=r.account
+                AND c.ended IS NULL
+            WHERE r.space=? AND r.phase=? AND r.generation=?",
         )
         .bind(&worker.space)
         .bind(&worker.phase)
@@ -255,6 +258,7 @@ impl Store {
         .await?;
         Ok(AtEnd {
             choice,
+            lighter,
             plan,
             at,
             order,
@@ -568,6 +572,22 @@ fn over_of(row: &SqliteRow) -> Result<Option<Over>> {
     Ok(name.map(|name| Over::named(name).unwrap_or(Over::TakenBack)))
 }
 
+/// Codex can name the model that answered instead of the default. Only a recorded request
+/// proves what it took by default. Older Hosts could allow a retry before that name arrived,
+/// so check pending decisions too, without undoing any reason to ask.
+macro_rules! same_model {
+    () => {
+        "(r.asked_model IS c.model OR r.asked_model IS NULL AND (
+            EXISTS (SELECT 1 FROM run_models m WHERE m.space=r.space AND m.phase=r.phase
+                AND m.generation=r.generation AND m.model=c.model)
+            OR EXISTS (SELECT 1 FROM accounts k WHERE k.space=r.space AND k.id=r.account AND k.kind='codex')
+                AND NOT EXISTS (SELECT 1 FROM run_models m WHERE m.space=r.space AND m.phase=r.phase
+                    AND m.generation=r.generation AND m.answered=0 AND m.model<>''
+                    AND (r.new_agent IS NOT 'stuck' OR m.model=(SELECT t.model FROM conversations t
+                        WHERE t.space=r.space AND t.phase=r.phase AND t.began=r.generation)))))"
+    };
+}
+
 /// A run ended at the limit of its account. If a choice held there then and still does, write down which
 /// one, and whether it can follow at all. That never changes again: otherwise a phase that said "it asks
 /// you" could start by itself hours later.
@@ -603,18 +623,18 @@ pub(crate) async fn reached(
     let insists = stepped || fruitless >= RESETS;
     let choice: Option<i64> = if insists { sent_by } else { limit.end.choice };
     // A time that no calendar has is none, as for the limit of the account.
-    let row = sqlx::query(
-        "SELECT c.number, c.step, c.onto, c.model, r.asked_model IS c.model OR r.asked_model IS NULL
-                AND EXISTS (SELECT 1 FROM run_models m WHERE m.space=r.space AND m.phase=r.phase
-                    AND m.generation=r.generation AND m.model=c.model) AS had_it,
+    let row = sqlx::query(concat!(
+        "SELECT c.number, c.step, c.onto, c.model, ",
+        same_model!(),
+        " AS had_it,
             iif(r.limited_until>0 AND datetime(r.limited_until,'unixepoch') IS NOT NULL,
                 r.limited_until, NULL) AS resets
         FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
         JOIN limit_choices c ON c.space=r.space AND c.number=?4
         WHERE r.space=?1 AND r.phase=?2 AND r.generation=?3 AND p.task IS NOT NULL
         AND r.limited_until IS NOT NULL AND r.ending='failed'
-        AND (?5 OR c.account=r.account AND c.ended IS NULL AND r.signed_in IS c.person)",
-    )
+        AND (?5 OR c.account=r.account AND c.ended IS NULL AND r.signed_in IS c.person)"
+    ))
     .bind(space)
     .bind(phase)
     .bind(generation)
@@ -746,9 +766,12 @@ async fn read(
     task: Option<&str>,
     phase: Option<&str>,
 ) -> Result<Vec<Waiting>> {
-    let rows = sqlx::query(
+    let rows = sqlx::query(concat!(
         "SELECT p.task, a.phase, a.generation, a.choice, c.step, c.account AS own, c.onto,
-            c.ended, c.known_as, c.onto_known_as, a.asks,
+            c.ended, c.known_as, c.onto_known_as,
+            coalesce(a.asks, iif(c.step='lighter' AND ",
+        same_model!(),
+        ", 'same_model', NULL)) AS asks,
             a.asked_by IS NOT NULL AS asked, r.limited_until,
             iif(c.step='reset', r.asked_model, c.model) AS asked_model,
             iif(c.step='reset', r.asked_effort, c.effort) AS asked_effort,
@@ -767,8 +790,8 @@ async fn read(
         WHERE a.space=?1 AND a.next IS NULL AND (?2 IS NULL OR p.task=?2)
         AND (?3 IS NULL OR p.id=?3) AND NOT EXISTS (SELECT 1 FROM workers n
             WHERE n.space=a.space AND n.phase=a.phase AND n.generation>a.generation)
-        ORDER BY a.at",
-    )
+        ORDER BY a.at"
+    ))
     .bind(space)
     .bind(task)
     .bind(phase)

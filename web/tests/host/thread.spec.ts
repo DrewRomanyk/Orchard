@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { about, sidebar, takes, turning, turnIntoTask } from "../browser/orchard.ts";
+import { about, sidebar, takes, tray, turning, turnIntoTask, SEND } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 const withStandIn = (page: Page) => takes(page, /^Stand-in/);
@@ -16,7 +16,7 @@ test("the owner asks something without any project, reads the answer and asks on
   await orchard.open("threads/new");
   await page.getByLabel("What do you want to think over?").fill("Why is the export slow?\nIt was fast.");
   await withStandIn(page);
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: SEND }).click();
   await expect(page.locator("h1")).toHaveText("Why is the export slow?");
   const talk = page.getByRole("log", { name: "What you and the agent wrote" });
   await expect(talk.getByText("The cache is missing.")).toBeVisible();
@@ -25,7 +25,7 @@ test("the owner asks something without any project, reads the answer and asks on
   // Whoever leaves before the page has told Orchard may still see "New answer" (old-516).
   const told = page.waitForResponse((one) => one.url().endsWith("/seen") && one.ok() && one.request().postDataJSON().newest === 4);
   await page.getByRole("textbox", { name: "Write back" }).fill("How much is it?");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: SEND }).click();
   await expect(talk.getByText("One line is enough.")).toBeVisible();
   await expect(talk.getByText(/^Worked/)).toHaveCount(2);
   await told;
@@ -47,7 +47,7 @@ test("the owner asks something without any project, reads the answer and asks on
   await nav.getByRole("button", { name: /^Settled/ }).click();
   await row.click();
   await page.getByRole("textbox", { name: "Write back" }).fill("And then?");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: SEND }).click();
   await expect(talk.getByText("Then it is fast again.")).toBeVisible();
   await sidebar(page);
   await expect(nav.getByRole("list", { name: "Your turn" }).getByRole("link", { name: /^Why is the export slow\?/ })).toBeVisible();
@@ -57,11 +57,29 @@ test("the owner asks something without any project, reads the answer and asks on
   await expect(page.locator("#needs")).toHaveText("Nothing needs you");
 });
 
+test("the owner steers an agent at work, and the same run takes the words and answers", async ({ page, orchard }) => {
+  orchard.script("thread", ["call get_brief {}", "call take_messages {}", "say I think long about it.", "hear", "wait 2", "call take_messages {}", 'call reply_to_owner {"text": "Then I leave the bell alone.", "answers": "$last:n"}', 'call finish {"note": "Said it."}', "finish"].join("\n"));
+  await orchard.open("threads/new");
+  await page.getByLabel("What do you want to think over?").fill("Why is the export slow?");
+  await withStandIn(page);
+  await page.getByRole("button", { name: SEND }).click();
+  const talk = page.getByRole("log", { name: "What you and the agent wrote" });
+  await expect(talk.getByText("I think long about it.")).toBeVisible();
+  await page.getByRole("textbox", { name: "Write back" }).fill("Leave the bell alone");
+  await expect(page.getByRole("button", { name: SEND })).toHaveText("Steer");
+  await page.getByRole("button", { name: SEND }).click();
+  await expect(tray(page)).toContainText("On its way. The agent reads it at its next step");
+  await expect(talk.getByText("Then I leave the bell alone.")).toBeVisible();
+  await expect(tray(page)).toHaveCount(0);
+  await expect(talk.getByText("Leave the bell alone", { exact: true })).toHaveCount(1);
+  await expect(talk.getByText(/^Worked/), "one run did all of it").toHaveCount(1);
+});
+
 test("a snoozed thread is snoozed on every device, and an answer brings it back at once", async ({ page, orchard, context }) => {
   await orchard.open("threads/new");
   await page.getByLabel("What do you want to think over?").fill("Why is the export slow?");
   await withStandIn(page);
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: SEND }).click();
   const talk = page.getByRole("log", { name: "What you and the agent wrote" });
   await expect(talk.getByText("The cache is missing.")).toBeVisible();
   await expect(talk.getByText(/^Working/)).toHaveCount(0);
@@ -80,7 +98,7 @@ test("a snoozed thread is snoozed on every device, and an answer brings it back 
   // Nothing has started because of it, and the owner's next word is what starts something.
   await expect(talk.getByText(/^Worked/)).toHaveCount(1);
   await page.getByRole("textbox", { name: "Write back" }).fill("How much is it?");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: SEND }).click();
   await expect(talk.getByText("One line is enough.")).toBeVisible();
   await expect(nav.getByRole("list", { name: "Your turn" }).getByRole("link", { name: /^Why is the export slow\?/ })).toBeVisible();
   await expect(snoozed).toHaveCount(0);
@@ -96,7 +114,7 @@ test("what a page says late takes away no reminder of a snooze that came after i
   await page.getByLabel("What do you want to think over?").fill("Why is the export slow?");
   await withStandIn(page);
   const says = page.waitForRequest((one) => one.url().endsWith("/seen") && one.postDataJSON().newest === 2);
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: SEND }).click();
   await expect(page.getByRole("log").getByText("The cache is missing.")).toBeVisible();
   await expect(page.getByRole("log").getByText(/^Working/)).toHaveCount(0);
   const late = (await says).response();
@@ -146,7 +164,7 @@ test("a thread reads the last commit of a folder, and each answer says which one
   await page.getByLabel("A folder to read").fill(orchard.repo);
   await expect(page.getByText(`The agent gets commit ${first} on main`)).toBeVisible();
   await withStandIn(page);
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: SEND }).click();
   const talk = page.getByRole("log", { name: "What you and the agent wrote" });
   await expect(talk.getByText(`It had read commit ${first} on main.`)).toBeVisible();
   await expect(talk.getByText(/^Working/)).toHaveCount(0);
@@ -155,7 +173,7 @@ test("a thread reads the last commit of a folder, and each answer says which one
   git("commit", "--quiet", "--allow-empty", "--message=Louder bells");
   const second = last();
   await page.getByRole("textbox", { name: "Write back" }).fill("And now?");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: SEND }).click();
   await expect(talk.getByText(`It had read commit ${second} on main.`)).toBeVisible();
   await expect(talk.getByText(`It had read commit ${first} on main.`)).toBeVisible();
 });
@@ -164,7 +182,7 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
   await orchard.open("threads/new");
   await page.getByLabel("What do you want to think over?").fill("Why is the export slow?\nIt was fast.");
   await withStandIn(page);
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: SEND }).click();
   await expect(page.getByRole("log").getByText("The cache is missing.")).toBeVisible();
   await expect(page.getByRole("log").getByText(/^Working/)).toHaveCount(0);
   const thread = page.url().split("/").at(-1)!;

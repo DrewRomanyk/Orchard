@@ -61,6 +61,26 @@ export const testComponents = base.extend<{ url: string }>({
   }, { auto: true }],
 });
 
+/** The button beside the owner's words. While an agent works, it is named after what it does with them. */
+export const SEND = /^(Send|Queue|Steer|Interrupt)$/;
+/** Sends what is written in another way than the usual one, out of the menu. */
+export async function sendAs(part: Page | Locator, way: "Queue" | "Steer" | "Interrupt"): Promise<void> {
+  // The menu closes with a tap that came too soon, so nobody could try the same one again.
+  await rested(part.getByRole("button", { name: SEND }));
+  await part.getByRole("button", { name: "Other ways to send" }).click();
+  const page = "mouse" in part ? part : part.page();
+  await page.getByRole("menuitem", { name: new RegExp(`^${way}`) }).click();
+}
+
+/** What the owner chose in the settings, before the page is opened. */
+export const usually = (page: Page, sends: "interrupt" | "queue" | "steer"): Promise<unknown> =>
+  page.addInitScript((sends) => localStorage.setItem("orchard.settings", JSON.stringify({ sends })), sends);
+
+/** What the owner wrote and no agent has read, above the field. */
+export const tray = (page: Page) => page.getByRole("region", { name: "Not read yet" });
+
+/** What it says if the page changed nothing, and nobody can tell what the owner meant. */
+export const UNCLEAR = "It was not clear what you meant, so nothing was sent.";
 /** What a button says that took no tap because the page had just moved or changed it, or because the tap began on something else. */
 export const NOTHING_SENT = "The page had just changed here, so nothing was sent.";
 
@@ -88,6 +108,23 @@ export async function presses(page: Page, { x, y }: { x: number; y: number }): P
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
   return async () => void await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+
+/**
+ * A tap that goes down there, and that the browser gives to this one beside it. Safari says so only with the click, and tells the page that
+ * the finger went down on the box around both. Chrome gives this one the whole tap, so here the page is told what Safari tells it.
+ */
+export async function tapsBeside(page: Page, at: { x: number; y: number }, one: Locator, meanwhile: () => unknown = () => {}): Promise<void> {
+  const tells = (el: Element, kind: string, { x, y }: { x: number; y: number }) =>
+    el.dispatchEvent(new PointerEvent(kind, { bubbles: true, cancelable: true, pointerId: 77, pointerType: "touch", clientX: x, clientY: y, detail: kind === "click" ? 1 : 0 }));
+  await page.evaluate(`window.tells = ${tells}`);
+  const says = (kind: string) => page.evaluate(({ kind, x, y }) => {
+    (window as unknown as { tells: typeof tells }).tells(document.elementFromPoint(x, y)!, kind, { x, y });
+  }, { kind, ...at });
+  await says("pointerdown");
+  await meanwhile();
+  await says("pointerup");
+  await one.evaluate((el, at) => { (window as unknown as { tells: typeof tells }).tells(el, "click", at); }, at);
 }
 
 /**
@@ -175,13 +212,17 @@ function watchKeyboard(page: Page) {
   if (watched.has(page)) return;
   watched.add(page);
   const { keyboard } = page;
+  const { press } = keyboard;
+  // The watch goes around it, because counting what the page says can hang as well.
+  keyboard.press = (key, options) => pressed(page, key, () => press.call(keyboard, key, options));
   for (const kind of ["type", "press", "down", "up", "insertText"] as const)
     keyboard[kind] = watchKey("keyboard." + kind, keyboard[kind], () => page);
 }
 
 /**
  * Playwright taps while a page still settles, faster than anybody can. Whoever reads that nothing
- * was sent taps again once the button stands still, and so does a click here. `page.mouse` does not.
+ * was sent taps again once the button stands still, and so does a click here. `page.mouse` does not. Enter in the owner's
+ * words and a key on a button send by the same rule, so whoever reads that it came too soon presses it again as well.
  */
 export function tapsLikeAPerson(page: Page): void {
   watchKeyboard(page);
@@ -189,6 +230,8 @@ export function tapsLikeAPerson(page: Page): void {
   const its = Object.getPrototypeOf(page.locator("html")) as Locator & { again?: true };
   if (its.again) return;
   its.again = true;
+  const { press } = its;
+  its.press = function (this: Locator, key, options) { return pressed(this.page(), key, () => press.call(this, key, options)); };
   for (const kind of ["press", "pressSequentially"] as const)
     its[kind] = watchKey("locator." + kind, its[kind], (locator: Locator) => locator.page());
   for (const kind of ["click", "dblclick"] as const) {
@@ -214,6 +257,18 @@ export function tapsLikeAPerson(page: Page): void {
         clearTimeout(watch);
       }
     };
+  }
+}
+
+async function pressed(page: Page, key: string, press: () => Promise<void>): Promise<void> {
+  // Another key can close the page or take it elsewhere, so nothing is asked after it.
+  if (!/(Enter|Space| )$/.test(key)) return press();
+  const told = page.getByText(/^The page had just changed here( when you pressed Enter)?, so nothing was sent\.$/);
+  const before = await told.count();
+  await press();
+  while (await told.count() > before) {
+    await expect(page.locator("[data-slot=words], .act").filter({ has: told }).locator("[data-moved]")).toHaveCount(0);
+    await press();
   }
 }
 

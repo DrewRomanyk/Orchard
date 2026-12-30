@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import * as paths from "../api/paths.ts";
 import type { HelpRequest, Phase, PhaseResult, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants, goesIfEmpty } from "../components/card.tsx";
@@ -23,6 +24,7 @@ import { leadTo } from "./Part.tsx";
 import { askedWith, goesOn } from "./answer.ts";
 import { decides, decidesAny, Question, Questions } from "./Question.tsx";
 import { ReviewTextPart } from "./ReviewText.tsx";
+import { RestingRules } from "./RulesRest.tsx";
 import type { TaskView } from "./Task.tsx";
 import { useStanding } from "./TaskHead.tsx";
 import { Sent } from "./TaskSent.tsx";
@@ -95,6 +97,7 @@ export function Asked({ view, at, phase, named, looking, look }: {
       {at === "ok" && !alone && <ReviewTextPart task={task} />}
       {above && task.design.edit && !dropped && <p className="note">{goesOnWithOlder(task)} <button type="button" className="link" onClick={() => view.design()}>Read it</button></p>}
       {above && !dropped && <Wishes task={task} />}
+      {!dropped && task.rulesRest && <RestingRules rests={[task.rulesRest]} path={paths.task(task.id)} focus={ASKED} />}
     </section>
   );
 }

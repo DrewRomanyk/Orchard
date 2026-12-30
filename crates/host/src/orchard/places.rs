@@ -79,8 +79,12 @@ impl Places {
 
     /// Orchard's own copy of a repository that threads read. `git` is where its branches really are.
     pub fn read_by_threads(&self, git: &str) -> PathBuf {
-        let name = format!("{}.git", secret::hash(git));
-        self.private().join("folders").join(name)
+        self.read_copy(&secret::hash(git))
+    }
+
+    /// The same by the name that it has there.
+    pub fn read_copy(&self, name: &str) -> PathBuf {
+        self.private().join("folders").join(format!("{name}.git"))
     }
 
     pub fn runs(&self) -> PathBuf {

@@ -113,7 +113,7 @@ function faceOf(link: string, { taskOf, accounts, work, here }: Around): Face {
       const [, id] = readOf(of.join("."));
       const one = task?.artifacts.find(({ artifact }) => artifact.id === id)?.artifact;
       if (!one) return { name: "Artifact", whole: "Artifact", icon: <KindIcon icon={undefined} /> };
-      const is = needs((item) => item.artifactId === id) ? "needs" : one.steps.length > 0 && one.steps.every(({ reached }) => reached) ? "done" : undefined;
+      const is = needs((item) => item.artifactId === id && (item.kind !== "news" || item.taskId === task?.id)) ? "needs" : one.steps.length > 0 && one.steps.every(({ reached }) => reached) ? "done" : undefined;
       return {
         name: (one.icon === "pull_request" ? numberOf(one.link) : undefined) ?? thingWord(one), more: one.title, whole: [whatItIs(one), one.title].filter(Boolean).join(" ") + whose, icon: <KindIcon icon={one.icon} />,
         ...(one.state === "gone" ? { sign: <Glyph state="dropped" />, says: "it is gone" } : is && SIGNS[is]),

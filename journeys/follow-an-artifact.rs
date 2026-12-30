@@ -124,7 +124,7 @@ impl Desk {
 
     /// The Host looks at the clock.
     async fn end(&self, now: i64) -> Result<Vec<String>> {
-        self.end_waits("home", &BTreeSet::from(["letter".into()]), now)
+        self.end_waits("home", &BTreeSet::from(["letter".into()]), &|| now)
             .await
     }
 
@@ -660,12 +660,16 @@ async fn _12_a_wait_that_cannot_end_says_why_it_is_over() -> Result<()> {
                 desk.end(7 * DAY).await?
             }
             "gone" => desk.end(2).await?,
-            "kind" => desk.end_waits("home", &BTreeSet::new(), 2).await?,
+            "kind" => desk.end_waits("home", &BTreeSet::new(), &|| 2).await?,
             "silent" => {
                 say(&ids, Seen::Unknown("No answer.", None), 2).await?;
                 say(&ids, Seen::Unknown("No answer.", None), 9).await?;
                 let hour = 2 + 60 * MINUTE;
-                assert!(desk.end_waits("home", &usable, hour - 1).await?.is_empty());
+                assert!(
+                    desk.end_waits("home", &usable, &|| hour - 1)
+                        .await?
+                        .is_empty()
+                );
                 desk.end(hour).await?
             }
             _ => {

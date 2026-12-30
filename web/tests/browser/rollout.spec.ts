@@ -162,7 +162,7 @@ test("an open flag shows its step, and pausing and turning it off are one tap aw
   await expect(flag(page)).toContainText("errors.jsonl good up to 0.1, off from 0.2, with 500 measured at least");
   await audit(page);
   await flag(page).getByRole("button", { name: "Pause" }).click();
-  await expect(flag(page)).toContainText("You paused it. A crossed limit still turns it off.");
+  await expect(flag(page)).toContainText("It is paused. A crossed limit still turns it off.");
   await expect(card).not.toContainText("Working");
   await flag(page).getByRole("button", { name: "Go on" }).click();
   await expect(flag(page).getByRole("button", { name: "Pause" })).toBeVisible();

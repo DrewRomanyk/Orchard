@@ -9,7 +9,7 @@ import { PanelLink } from "../frame/SidePanel.tsx";
 import { Doc, Inert } from "../text/Text.tsx";
 import { compare, condense, type Row } from "../ui/lines.ts";
 import { Act, Field, More, Place, Wait, When } from "../ui/parts.tsx";
-import { canChooseAgain, chosenOf, everyStep, switchingOf, type Switched, type Switching } from "../ui/optional.ts";
+import { chosenOf, everyStep, switchingOf, type Switched, type Switching } from "../ui/optional.ts";
 import { same, useNothingShown, useShown } from "../ui/shown.ts";
 import { designPanel } from "../ui/tabs.ts";
 import { useChange, useDraft, useHost, useRead, useSent, useTapped, VoiceContext } from "../ui/use.ts";
@@ -35,30 +35,30 @@ const MOST = 2000;
 /** What gets the focus after a change to it. */
 const HEAD = "design";
 
-/** Which revision the owner has in front of them, and which was the newest when they opened it. */
+/** The revision in the address, if any, and the one in front of the owner. */
 interface Reading {
-  opened: number;
-  revision: number;
+  revision: number | undefined;
+  shown: number;
+  read: (n: number) => void;
+  canSwitch: boolean;
 }
 
 /**
  * The design, and what the owner decides about it, or its `exact` text. What is being read keeps its place, so that no other revision
  * takes it unseen. Something else can have the `bar`, and then this is only for reading.
  */
-export function DesignView({ view, revision, exact, bar }: { view: TaskView; revision: number | undefined; exact: boolean; bar: boolean }) {
+export function DesignView({ view, reading, exact, bar }: { view: TaskView; reading: Reading; exact: boolean; bar: boolean }) {
   const { task } = view;
   const { design } = task;
   const { latest, publication, edit } = design;
   const dropped = task.stage === "dropped";
-  // What is on screen stays on screen. A newer revision is offered, never swapped in under a tap.
-  const [at, setAt] = useState<Reading>({ opened: latest.number, revision: latest.number });
-  const { opened } = at;
+  const { revision, shown, canSwitch } = reading;
+  const [opened] = useState(latest.number);
   const [draft, setDraft] = useDraft<Draft>(`design ${task.id}`);
   const { kept, lapsed, switched, set: setSwitched } = useSwitched(task);
   const [picked, pick] = useState<Mode>();
   const [full, setFull] = useState(0);
   const revisionId = useId();
-  const shown = revision ?? at.revision;
   const isLatest = shown === latest.number;
   const approved = publication?.revision === shown;
   const since = isLatest && edit && publication ? publication.revision : undefined;
@@ -70,13 +70,13 @@ export function DesignView({ view, revision, exact, bar }: { view: TaskView; rev
   const mode = exact ? "exact" : since === undefined ? "all" : picked ?? "changes";
   const written = design.revisions.find((r) => r.number === shown);
   const read = (n: number) => {
-    setAt({ ...at, revision: n });
+    reading.read(n);
     setFull(0);
     view.design({ rev: n, ...(exact && { read: "exact" }) });
   };
   const write = () => {
     if (!draft) setDraft({ after: latest.number, text: latest.text });
-    setAt({ ...at, revision: latest.number });
+    reading.read(latest.number);
     view.design();
   };
 
@@ -91,7 +91,6 @@ export function DesignView({ view, revision, exact, bar }: { view: TaskView; rev
     return <Editor task={task} draft={draft} setDraft={setDraft} saved={read} view={view} />;
   }
 
-  const canSwitch = isLatest && !draft && canChooseAgain(task);
   const again = canSwitch && bar && switched !== undefined;
   const lines = text === undefined ? 0 : text.split("\n").length;
   const total = mode === "changes" ? (rows?.length ?? 0) : mode === "all" ? lines : 0;

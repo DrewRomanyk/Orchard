@@ -82,8 +82,7 @@ pub struct ArchivedProject {
     pub open_tasks: i64,
     /// All of them, which is what a deletion takes.
     pub tasks: i64,
-    /// Those with work that is in no branch of the owner's repository. A deletion loses it.
-    pub only_here: i64,
+    work: Work,
     /// The pause that began with that tap. It goes on when the project is back.
     pub pause: i64,
     /// In Unix milliseconds.
@@ -91,24 +90,70 @@ pub struct ArchivedProject {
     pub by: String,
 }
 
-/// How many tasks of a project `j` have work of which Orchard's copy is the only one: a save later than what
-/// last got to the owner's repository, or anything that was set or moved aside. No later run gets that, so
-/// no result has it.
-macro_rules! only_here {
-    () => {
-        "(SELECT count(*) FROM tasks t WHERE t.space=j.space AND t.project=j.id AND EXISTS (
-            SELECT 1 FROM phases p LEFT JOIN (SELECT r.space, r.phase, max(r.save) AS save FROM results r
-                JOIN given g ON g.space=r.space AND g.result=r.id AND g.at IS NOT NULL
-                GROUP BY r.space, r.phase) there ON there.space=p.space AND there.phase=p.id
-            WHERE p.space=t.space AND p.task=t.id AND (
-                p.read_only=0 AND EXISTS (SELECT 1 FROM saves s LEFT JOIN runs n ON n.space=s.space
-                        AND n.phase=s.phase AND n.generation=s.generation
-                    WHERE s.space=p.space AND s.phase=p.id AND s.files IS NOT n.base
-                    AND s.number>coalesce(there.save,0))
-                OR EXISTS (SELECT 1 FROM runs n WHERE n.space=p.space AND n.phase=p.id
-                    AND n.aside_ref IS NOT NULL)
-                OR EXISTS (SELECT 1 FROM kept k WHERE k.space=p.space AND k.phase=p.id))))"
-    };
+/// What the Host has just checked while it holds the project's folders for deletion.
+#[derive(Default)]
+pub struct Deleting<'a> {
+    pub on_branches: BTreeSet<String>,
+    pub ending: &'a [String],
+}
+
+impl ArchivedProject {
+    /// The commits whose delivery could cover a phase's last changed save.
+    pub fn delivered(&self) -> BTreeSet<&str> {
+        self.work
+            .0
+            .iter()
+            .filter_map(|(_, commit)| commit.as_deref())
+            .collect()
+    }
+
+    /// How many tasks would lose work without another copy on a confirmed local branch.
+    pub fn only_here(&self, on_branches: &BTreeSet<String>) -> i64 {
+        self.work.only_here(on_branches)
+    }
+}
+
+/// Each phase with changed saves and the delivery that could cover them. Nothing delivered
+/// covers edits set aside or moved away, even by a worker from before that delivery.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Work(Vec<(String, Option<String>)>);
+
+impl Work {
+    async fn read(tx: &mut SqliteConnection, space: &str, project: &str) -> Result<Self> {
+        let rows = sqlx::query_as(
+            "WITH own AS (
+                SELECT p.task, p.id, p.read_only FROM phases p JOIN tasks t
+                    ON t.space=p.space AND t.id=p.task WHERE p.space=?1 AND t.project=?2
+            ), changed AS (
+                SELECT p.task, p.id, max(s.number) AS last FROM own p
+                JOIN saves s ON s.space=?1 AND s.phase=p.id
+                LEFT JOIN runs n ON n.space=s.space AND n.phase=s.phase AND n.generation=s.generation
+                WHERE p.read_only=0 AND s.files IS NOT n.base GROUP BY p.task, p.id
+            )
+            SELECT c.task, (SELECT r.files FROM results r JOIN given g
+                ON g.space=r.space AND g.result=r.id AND g.at IS NOT NULL
+                WHERE r.space=?1 AND r.phase=c.id AND r.save>=c.last
+                ORDER BY r.save DESC LIMIT 1)
+            FROM changed c
+            UNION ALL
+            SELECT p.task, NULL FROM own p
+            WHERE EXISTS (SELECT 1 FROM runs n WHERE n.space=?1 AND n.phase=p.id AND n.aside_ref IS NOT NULL)
+               OR EXISTS (SELECT 1 FROM kept k WHERE k.space=?1 AND k.phase=p.id)"
+        )
+        .bind(space)
+        .bind(project)
+        .fetch_all(tx)
+        .await?;
+        Ok(Self(rows))
+    }
+
+    fn only_here(&self, on_branches: &BTreeSet<String>) -> i64 {
+        let lost = self
+            .0
+            .iter()
+            .filter(|(_, commit)| commit.as_ref().is_none_or(|id| !on_branches.contains(id)));
+        lost.map(|(task, _)| task).collect::<BTreeSet<_>>().len() as i64
+    }
 }
 
 impl Store {
@@ -241,19 +286,19 @@ impl Store {
             "SELECT j.id, j.name, j.repo, j.git, j.base, r.pause, r.at, r.by, ",
             open_tasks!(),
             " AS open_tasks, (SELECT count(*) FROM tasks t WHERE t.space=j.space
-                AND t.project=j.id) AS tasks, ",
-            only_here!(),
-            " AS only_here FROM archived_projects r
+                AND t.project=j.id) AS tasks FROM archived_projects r
             JOIN projects j ON j.space=r.space AND j.id=r.project
             WHERE r.space=? ORDER BY r.pause DESC"
         ))
         .bind(space)
         .fetch_all(&mut *tx)
         .await?;
-        let archived = rows.iter().map(|row| {
+        let mut archived = Vec::with_capacity(rows.len());
+        for row in rows {
             let id: String = row.try_get("id")?;
             let (identity, earlier_keys) = identities::of(&identities, &id)?;
-            Ok(ArchivedProject {
+            archived.push(ArchivedProject {
+                work: Work::read(&mut tx, space, &id).await?,
                 id,
                 identity,
                 earlier_keys,
@@ -263,18 +308,17 @@ impl Store {
                 base: row.try_get("base")?,
                 open_tasks: row.try_get("open_tasks")?,
                 tasks: row.try_get("tasks")?,
-                only_here: row.try_get("only_here")?,
                 pause: row.try_get("pause")?,
                 at: row.try_get("at")?,
                 by: row.try_get("by")?,
-            })
-        });
-        archived.collect()
+            });
+        }
+        Ok(archived)
     }
 
     /// Delete everything that Orchard knows of an archived project. `name` is what the owner typed,
-    /// `only_here` is [`ArchivedProject::only_here`] as it was on screen, and the Host still puts the
-    /// folders of a run in order for each phase of `ending`.
+    /// `only_here` is [`ArchivedProject::only_here`] as it was on screen. The Host checks the
+    /// branches again before this tap, and the transaction counts the work again here.
     /// Afterwards the Host removes the folders in [`Store::deletions`], also after a crash.
     pub async fn delete_project(
         &self,
@@ -283,7 +327,7 @@ impl Store {
         pause: i64,
         name: &str,
         only_here: i64,
-        ending: &[String],
+        deleting: Deleting<'_>,
     ) -> Result<Tapped<()>> {
         let space = tap.space;
         let what = json(&("delete", project, pause, only_here));
@@ -291,21 +335,24 @@ impl Store {
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
-        let archived: Option<(i64, String, i64)> = sqlx::query_as(concat!(
-            "SELECT r.pause, j.name, ",
-            only_here!(),
-            " FROM archived_projects r
-            JOIN projects j ON j.space=r.space AND j.id=r.project WHERE r.space=? AND r.project=?"
-        ))
+        let archived: Option<(i64, String)> = sqlx::query_as(
+            "SELECT r.pause, j.name FROM archived_projects r
+            JOIN projects j ON j.space=r.space AND j.id=r.project WHERE r.space=? AND r.project=?",
+        )
         .bind(space)
         .bind(project)
         .fetch_optional(&mut *tx)
         .await?;
         match archived {
             None if !exists(&mut *tx, space, project).await? => return Ok(Refusal::Missing.into()),
-            Some((now, own, lost)) if now == pause && own == name && lost == only_here => {}
+            Some((now, own)) if now == pause && own == name => {}
             _ => return Ok(Refusal::Outdated.into()),
         }
+        let work = Work::read(&mut tx, space, project).await?;
+        if work.only_here(&deleting.on_branches) != only_here {
+            return Ok(Refusal::Outdated.into());
+        }
+        let ending = deleting.ending;
         // Until a worker is proven to have stopped, its agent can still write. And until its edits are
         // kept, nobody knows whether there are any.
         let runs: Vec<(String, i64, bool, bool)> = sqlx::query_as(concat!(

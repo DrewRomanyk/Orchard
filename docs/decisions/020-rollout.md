@@ -73,7 +73,8 @@ One rule in [core](../../crates/core/src/rollout.rs) decides, and it gets everyt
 ## Nothing twice, nothing skipped
 
 - **A move is written down before its program starts,** as every [action](018-artifacts.md). There is one at a time for each flag, and the store refuses a second one, also from a second Host.
-- **Only a reading says that a move happened.** What the program answered is not enough. If the flag has the new share, the step begins with that reading. If it has the old one, nothing happened.
+- **Only a reading says that a move happened.** What the program answered is not enough. If the flag has the new share, the step begins with that reading. The old share alone cannot rule out a move that somebody undid.
+- **Orchard records when it lets the program write.** It does so at the program’s last question, or before launch if the program never asks. A stop before that leaves proof that the move never ran. Older Hosts recorded the time earlier, so their interrupted moves still need evidence.
 - **A lost answer** is looked up once with the question of the kind. If nobody can tell, the owner decides. Only turning off is tried again without that, because off twice is off.
 - **A step needs its whole time in the data and not on the clock.** The source says from when to when it knows a number without a gap, and only that counts. So after a sleep of two days Orchard reads the time that it missed. A clock that jumped ahead moves nothing, because the data does not reach that far.
 - **What nobody read yet can still turn the flag off.** Orchard keeps up to when it compared the numbers, and asks from there, also if it stopped right after it opened the flag, or if a yes or another approval came in between. For the step itself only what was measured since its beginning counts.
