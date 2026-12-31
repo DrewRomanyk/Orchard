@@ -145,7 +145,7 @@ export async function act(host, id, { artifact: { version }, action, input, oper
   permission = mayI;
   prepareMerge = merges || action === "merge";
   // A comment can merge too, where a bot does it.
-  if (merges || action === "merge") stillFree = () => notHeld(host, id, version, settings);
+  if (prepareMerge) stillFree = () => notHeld(host, id, version, settings);
   try {
     const pr = account ? await checked(host, id, account) : await ask(host, id, NOW);
     if (!pr) return { accountChanged: "The signed-in account changed. Check again." };

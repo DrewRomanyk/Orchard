@@ -184,7 +184,7 @@ const FAULTS = [
   ["parts.json", "look.mjs", "counted.every(isFine) && ", ""],
   ["parts.json", "look.mjs", "=> !required && follow", "=> follow"],
   ["hold.json", "act.mjs", 'merges || action === "merge"', "merges"],
-  ["hold.json", "act.mjs", "if (merges ||", "if ("],
+  ["hold.json", "act.mjs", "prepareMerge = merges ||", "prepareMerge ="],
   ["hold.json", "act.mjs", "if (on) throw", "if (false) throw"],
   ["hold.json", "act.mjs", "if (error instanceof Held)", "if (false)"],
   ["hold.json", "act.mjs", "if (on === null) no(", "if (false) no("],
