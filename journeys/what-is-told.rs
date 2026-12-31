@@ -141,7 +141,12 @@ finish
     let done = orchard.until_checked(&task, BUILD);
     let (path, mut back) = decide(&done, BUILD, "send_back");
     back["note"] = note.into();
+    back["requestId"] = json!("note-on-result");
     let sent = orchard.tap(&path, &back);
+    assert_eq!(
+        phase(&sent, BUILD)["waiting"][0]["receipt"],
+        "note-on-result"
+    );
     assert_eq!(said(&sent, "waiting"), std::slice::from_ref(&noted));
     assert!(said(&sent, "takenUp").is_empty());
 
@@ -4440,7 +4445,10 @@ hang
         let (status, said) = orchard.refused(&path, &write(&text, 0, 0));
         assert!(status == 400 && said.contains(why), "{said}");
     }
-    let wrote = orchard.tap(&path, &write("What is left?", 0, 0));
+    let mut ask = write("What is left?", 0, 0);
+    ask["requestId"] = json!("first-question");
+    let wrote = orchard.tap(&path, &ask);
+    assert_eq!(wrote[0]["receipt"], "first-question");
     // A quick program can have read it already.
     let state = text(&wrote[0]["state"]);
     assert!(["waits", "with_lead"].contains(&state), "{state}");
