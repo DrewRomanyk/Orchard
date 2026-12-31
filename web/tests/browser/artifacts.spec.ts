@@ -2110,3 +2110,17 @@ test("one question lists earlier publications and leaves out a changed link", as
     { linkId: "link-2", shown: "was-2", allow: true },
   ] });
 });
+
+test("one question lists earlier publications even when the owner leaves them all off", async ({ page, orchard }) => {
+  orchard.mock.earlierPublications = [{
+    linkId: "last", artifactId: "a", taskId: "t", task: "Try the new menu", title: "Pull request #8", comment: true, change: false, shown: "was",
+  }];
+  await orchard.open("");
+  const list = page.getByRole("region", { name: "Let these go on by themselves as before?" });
+  await list.getByRole("checkbox").uncheck();
+  await list.getByRole("button", { name: "Leave them off" }).click();
+  await expect(list).toHaveCount(0);
+  expect(orchard.sent().find(({ path }) => path === "/api/links/earlier")?.body).toMatchObject({
+    links: [{ linkId: "last", shown: "was", allow: false }],
+  });
+});

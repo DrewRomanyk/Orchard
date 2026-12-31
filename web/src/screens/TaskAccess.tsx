@@ -42,6 +42,7 @@ export function PublishedBefore({ links }: { links: EarlierPublication[] }) {
   const save = useChange();
   const [leftOut, setLeftOut] = useState<string[]>([]);
   const choices = links.map((link) => ({ ...link, allow: !leftOut.includes(link.linkId) }));
+  const any = choices.some((one) => one.allow);
   const shown = useShown({ links, choices }, { links: "the pull requests or their rules", choices: () => undefined });
   return (
     <section aria-labelledby="before-update" className={cardVariants({ tone: "needs" })}>
@@ -56,12 +57,12 @@ export function PublishedBefore({ links }: { links: EarlierPublication[] }) {
           <span className="basis-full text-sm text-muted-foreground sm:basis-auto">{[comment && words.comment, change && words.change].filter(Boolean).join(", ")}</span>
         </div>
       ))}
-      <Act change={save} shown={shown} look="go" off={!choices.some((one) => one.allow) && "Choose a pull request first."} onAct={(was) => {
+      <Act change={save} shown={shown} look="go" onAct={(was) => {
         const picked = was.choices.map(({ linkId, shown, allow }) => ({ linkId, shown, allow }));
         void save.send<AccessResult, AllowEarlier>(paths.earlier, { links: picked }, {
-          say: ({ skipped }) => skipped.length === 0 ? "The rules can continue for your selection" : `Changed or closed, left out: ${was.links.filter(({ linkId }) => skipped.includes(linkId)).map(({ title }) => title).join(", ")}`,
+          say: ({ skipped }) => skipped.length === 0 ? (any ? "The rules can continue for your selection" : "All permissions stayed off") : `Changed or closed, left out: ${was.links.filter(({ linkId }) => skipped.includes(linkId)).map(({ title }) => title).join(", ")}`,
         });
-      }}>Let them go on</Act>
+      }}>{any ? "Let them go on" : "Leave them off"}</Act>
     </section>
   );
 }

@@ -891,7 +891,9 @@ fn an_agent_cannot_go_around_what_the_owner_changed() {
         .collect();
     assert_eq!(
         names,
-        ["finish", "move", "comment", "greet", "ping", "run_ci", "thank"]
+        [
+            "finish", "move", "comment", "greet", "ping", "run_ci", "thank"
+        ]
     );
     let propose = |action: &str, input: Value| {
         ask(
