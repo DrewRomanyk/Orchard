@@ -119,7 +119,8 @@ function shown(number, { comments, jobs }, like) {
     baseRef: { ...like.baseRef, branchProtectionRule: demands ? { requiredStatusChecks: [{ context: demands, app: null }] } : null }, labels: { nodes: [] },
     reviewRequests: list([]), asked: list([]), reviews: list([]), opinions: list([]), threads: list([]), ...(isReviewed && reviewed(url, head, like)),
     comments: list(comments.map((one) => ({ ...one, isMinimized: false, url: `${url}#issuecomment-${one.fullDatabaseId}`, author: { __typename: "User", login: "you", databaseId: 4100 }, viewerDidAuthor: true }))),
-    statusCheckRollup: { commit: { checkSuites: list([]) }, contexts: list([
+    tip: list([{ commit: { oid: head, checkSuites: list([]) } }]),
+    statusCheckRollup: { contexts: list([
       check({ name: "Tests", conclusion: tests, at: began, id: 1 }),
       ...newest.map(check),
     ]) },

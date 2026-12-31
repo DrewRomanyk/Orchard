@@ -65,6 +65,7 @@
                     }
                   ]
                 },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": null,
                 "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
@@ -86,7 +87,7 @@
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
                 },
-                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] }, "statusCheckRollup": null }
               }
             }
           }
@@ -117,6 +118,10 @@
               "checks": "none",
               "checks_ended_well": false,
               "not_passed": null,
+              "checks_running": 0,
+              "checks_failed": "",
+              "checks_stopped": "",
+              "checks_not_run": "",
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 0,
@@ -266,6 +271,7 @@
                     }
                   ]
                 },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": null,
                 "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
@@ -296,7 +302,7 @@
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
                 },
-                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] }, "statusCheckRollup": null }
               }
             }
           }
@@ -327,6 +333,10 @@
               "checks": "none",
               "checks_ended_well": false,
               "not_passed": null,
+              "checks_running": 0,
+              "checks_failed": "",
+              "checks_stopped": "",
+              "checks_not_run": "",
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 1,

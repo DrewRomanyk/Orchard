@@ -21,6 +21,7 @@ use orchard_core::{
     point::{Point as Reached, Reading, Stage},
     priority::{self, Turn, held_up},
     question::{Kind, State},
+    request_checks::Stands as OfRequest,
     review::{Scope, Word as Says},
     tries::{Next, No, capital},
     wait::{Step, accepted},
@@ -1078,6 +1079,10 @@ fn phase(
                 .map(|copied| copied.test_it(&one.commit)),
             steered: (one.steered.as_ref()).map(|one| steered(one, &around.products)),
             checks_first: line.checks_first.then_some(true),
+            request_checks: request_checks(&line.request_checks).or_else(|| {
+                let not_run = one.decision.as_ref()?.not_run.clone()?;
+                request_checks(&OfRequest::NotRun(not_run))
+            }),
             ..result(one)
         }),
         delivery: (line.status == Status::Done && !full.read_only)
@@ -1327,6 +1332,7 @@ fn result(result: &store::ResultView) -> PhaseResult {
             repair: some(&offer.repair),
         }),
         checks_first: None,
+        request_checks: None,
         checks_left: result
             .looked
             .as_ref()
@@ -1355,6 +1361,13 @@ fn result(result: &store::ResultView) -> PhaseResult {
             claims.collect()
         }),
     }
+}
+
+fn request_checks(stands: &OfRequest) -> Option<RequestChecks> {
+    Some(RequestChecks {
+        says: stands.words()?,
+        passed: (*stands == OfRequest::Passed).then_some(true),
+    })
 }
 
 fn steered(one: &store::Steered, products: &BTreeMap<String, String>) -> Steered {

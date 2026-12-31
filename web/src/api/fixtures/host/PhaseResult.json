@@ -10,6 +10,10 @@
       "with": "lead"
     },
     "publication": 3,
+    "requestChecks": {
+      "passed": true,
+      "says": "The checks of the pull request passed."
+    },
     "revision": 1,
     "steered": {
       "plugins": [
@@ -36,6 +40,10 @@
     "gaps": [],
     "id": "r-1",
     "publication": 3,
+    "requestChecks": {
+      "passed": true,
+      "says": "The checks of the pull request passed."
+    },
     "revision": 1,
     "steered": {
       "plugins": [
@@ -196,6 +204,9 @@
       }
     ],
     "publication": 3,
+    "requestChecks": {
+      "says": "The checks of the pull request passed."
+    },
     "review": {
       "generation": 1,
       "scope": "outside",

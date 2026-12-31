@@ -12,6 +12,7 @@ use orchard_core::{
     point::{Point, Stage},
     priority::{Ranked, Sorted},
     question::{Kind, State},
+    request_checks::Stands,
     review::{Scope, Word},
     same_agent::Agent as NextAgent,
 };
@@ -39,6 +40,7 @@ use crate::{
     pauses::{self, For, PauseView},
     plugins::steered,
     projects::{Agent, budget_named, kind_named},
+    request_checks,
     requests::{Receipt, Wording, kind_of},
     results::{CheckShown, FileShown, Finding},
     reviews::{ReviewView, review},
@@ -346,6 +348,9 @@ pub struct Decision {
     /// Nobody decided it: every check had passed, and a yes of the owner allows that. `by` is then
     /// `orchard`.
     pub by_checks: bool,
+    /// If those of the pull request counted too, the names of those that did not run. Empty if there
+    /// were none at all.
+    pub not_run: Option<String>,
     /// It was accepted although not every check had passed.
     pub despite_checks: bool,
     /// What it rested on. `None` for one from before Orchard kept that.
@@ -486,6 +491,9 @@ pub struct PhaseSummary {
     pub tries: TriesView,
     /// Orchard looks at its result before the owner has to, because the checks may accept it.
     pub checks_first: bool,
+    /// What the checks of the pull request come to for its result, if the yes of the owner counts them
+    /// and nobody decided it.
+    pub request_checks: Stands,
     /// What follows after its newest run, if that ended at a limit for which the owner chose something.
     pub after_limit: Option<AfterLimitView>,
 }
@@ -1955,6 +1963,7 @@ impl ResultView {
                 note: row.try_get("note")?,
                 lead_said: row.try_get("lead_said")?,
                 by_checks: row.try_get("by_checks")?,
+                not_run: row.try_get("not_run")?,
                 despite_checks: row.try_get("despite_checks")?,
                 rested_on: RestedOn::from(row)?,
             }),
@@ -2118,7 +2127,7 @@ async fn phase_summaries(
     let rows = sqlx::query(
         "SELECT r.*, b.revision, d.setting AS rested_setting, d.checks AS rested_checks,
         d.reviews AS rested_reviews, iif(d.role='lead',d.reason,NULL) AS lead_said,
-        d.role IS 'checks' AS by_checks, k.owner_because AS checks_because, k.touched AS checks_touched,
+        d.role IS 'checks' AS by_checks, d.not_run, k.owner_because AS checks_because, k.touched AS checks_touched,
         o.result IS NOT NULL AS was_offered, coalesce(o.owner_because,'') AS offer_because,
         coalesce(o.lead_note,'') AS offer_note, coalesce(o.repair,'') AS offer_repair,
         o.result IS NOT NULL AND o.owner_because IS NULL
@@ -2175,6 +2184,14 @@ async fn phase_summaries(
         let phase = PhaseSummary {
             tries: tries::view(&mut *tx, space, yes, &id, status, had).await?,
             checks_first: looks_first(&mut *tx, space, yes, &id, status).await?,
+            request_checks: match yes.filter(|_| status == Status::Result) {
+                Some(yes) => {
+                    request_checks::of_step(&mut *tx, space, yes, &id)
+                        .await?
+                        .stands
+                }
+                None => Stands::NotThere,
+            },
             number: row.try_get("position")?,
             name: row.try_get("name")?,
             designs: row.try_get("designs")?,

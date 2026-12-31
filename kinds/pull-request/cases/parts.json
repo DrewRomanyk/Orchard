@@ -62,8 +62,8 @@
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": {
-                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -93,7 +93,7 @@
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
                 },
-                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] }, "statusCheckRollup": null }
               }
             }
           }
@@ -202,6 +202,10 @@
               "checks": "passed",
               "checks_ended_well": true,
               "not_passed": null,
+              "checks_running": 0,
+              "checks_failed": "",
+              "checks_stopped": "",
+              "checks_not_run": "",
               "merge": "ready",
               "review": "not_needed",
               "approvals": 0,
@@ -237,6 +241,7 @@
                   "app": null,
                   "workflow": null,
                   "state": "failed",
+                  "ended": "failure",
                   "required": false,
                   "says": "failure",
                   "link": "https://ci.example/cafe/merge",
@@ -376,8 +381,8 @@
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": {
-                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -415,7 +420,7 @@
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
                 },
-                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] }, "statusCheckRollup": null }
               }
             }
           }
@@ -458,6 +463,10 @@
               "checks": "failed",
               "checks_ended_well": false,
               "not_passed": "lint",
+              "checks_running": 0,
+              "checks_failed": "lint",
+              "checks_stopped": "",
+              "checks_not_run": "",
               "merge": "ready_without_all_checks",
               "review": "not_needed",
               "approvals": 0,
@@ -493,6 +502,7 @@
                   "app": null,
                   "workflow": null,
                   "state": "failed",
+                  "ended": "failure",
                   "required": false,
                   "says": "failure",
                   "link": "https://ci.example/lint",
@@ -505,6 +515,7 @@
                   "app": null,
                   "workflow": null,
                   "state": "failed",
+                  "ended": "failure",
                   "required": false,
                   "says": "failure",
                   "link": "https://ci.example/cafe/merge",
@@ -603,8 +614,8 @@
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": {
-                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -626,7 +637,7 @@
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
                 },
-                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] }, "statusCheckRollup": null }
               }
             }
           }
@@ -669,6 +680,10 @@
               "checks": "failed",
               "checks_ended_well": false,
               "not_passed": "cafe/merge",
+              "checks_running": 0,
+              "checks_failed": "cafe/merge",
+              "checks_stopped": "",
+              "checks_not_run": "",
               "merge": "not_allowed_yet",
               "review": "not_needed",
               "approvals": 0,
@@ -704,6 +719,7 @@
                   "app": null,
                   "workflow": null,
                   "state": "failed",
+                  "ended": "failure",
                   "required": true,
                   "says": "failure",
                   "link": "https://ci.example/cafe/merge",
@@ -790,6 +806,7 @@
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": null,
                 "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
@@ -798,7 +815,7 @@
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
                 },
-                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] }, "statusCheckRollup": null }
               }
             }
           }
@@ -835,6 +852,10 @@
               "checks": "none",
               "checks_ended_well": false,
               "not_passed": null,
+              "checks_running": 0,
+              "checks_failed": "",
+              "checks_stopped": "",
+              "checks_not_run": "",
               "merge": "ready",
               "review": "not_needed",
               "approvals": 0,

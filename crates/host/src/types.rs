@@ -1969,6 +1969,9 @@ sent! {
         checks_left: String,
         /// Tests or scripts changed in a step that the checks left to the owner.
         checks_touched: Vec<String>,
+        /// What the checks of the pull request come to, if the owner's yes counts them. Once the checks
+        /// accepted it, only which of those did not run.
+        request_checks: RequestChecks,
         /// Absent once it is decided, and if its phase changed no files.
         test_it: TestIt,
         /// Present if its phase is the independent review.
@@ -2021,6 +2024,13 @@ sent! {
         note: String,
         /// What the Lead would ask the worker to change. The worker gets only what the owner sends.
         repair: String,
+    }
+
+    struct RequestChecks {
+        says: String,
+        ;
+        /// Present if nothing about them has to be read before a yes.
+        passed: bool,
     }
 
     struct ByChecks {
@@ -3834,6 +3844,8 @@ received! {
         /// Orchard may accept a step by itself if every check passes on it, but never a review or the
         /// last step. Absent is false, and then the owner accepts each one.
         checks_accept: Option<bool>,
+        /// The page said that the checks of the pull request count too. Absent is false.
+        request_checks: Option<bool>,
     }
 
     /// The same for a design that is approved already, and only for phases without a worker so far.
@@ -3860,6 +3872,7 @@ received! {
         starts_from: String,
         tries: Option<i64>,
         checks_accept: Option<bool>,
+        request_checks: Option<bool>,
     }
 
     /// Nothing of this starts by itself any more.
@@ -4496,6 +4509,7 @@ received! {
         /// Both as in `ByItself`, for each task of `starts`. Absent without one.
         tries: Option<i64>,
         checks_accept: Option<bool>,
+        request_checks: Option<bool>,
         /// With the same tap: Orchard may open the work of each task as a draft whose design this
         /// approves.
         drafts: Option<YesToDrafts>,

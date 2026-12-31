@@ -99,6 +99,7 @@
                   },
                   "nodes": []
                 },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": null,
                 "threads": {
                   "pageInfo": {
@@ -137,6 +138,7 @@
                 },
                 "potentialMergeCommit": {
                   "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+                  "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
                   "statusCheckRollup": null
                 }
               }
@@ -183,6 +185,10 @@
               "checks": "none",
               "checks_ended_well": false,
               "not_passed": null,
+              "checks_running": 0,
+              "checks_failed": "",
+              "checks_stopped": "",
+              "checks_not_run": "",
               "merge": "ready",
               "review": "not_needed",
               "approvals": 0,
@@ -350,6 +356,7 @@
                   },
                   "nodes": []
                 },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": null,
                 "threads": {
                   "pageInfo": {
@@ -388,6 +395,7 @@
                 },
                 "potentialMergeCommit": {
                   "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+                  "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
                   "statusCheckRollup": null
                 }
               }
@@ -444,6 +452,10 @@
               "checks": "none",
               "checks_ended_well": false,
               "not_passed": null,
+              "checks_running": 0,
+              "checks_failed": "",
+              "checks_stopped": "",
+              "checks_not_run": "",
               "merge": "ready",
               "review": "not_needed",
               "approvals": 0,
@@ -611,6 +623,7 @@
                   },
                   "nodes": []
                 },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": null,
                 "threads": {
                   "pageInfo": {
@@ -649,6 +662,7 @@
                 },
                 "potentialMergeCommit": {
                   "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+                  "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
                   "statusCheckRollup": null
                 }
               }
@@ -705,6 +719,10 @@
               "checks": "none",
               "checks_ended_well": false,
               "not_passed": null,
+              "checks_running": 0,
+              "checks_failed": "",
+              "checks_stopped": "",
+              "checks_not_run": "",
               "merge": "ready",
               "review": "not_needed",
               "approvals": 0,
@@ -874,6 +892,7 @@
                   },
                   "nodes": []
                 },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": null,
                 "threads": {
                   "pageInfo": {
@@ -912,6 +931,7 @@
                 },
                 "potentialMergeCommit": {
                   "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+                  "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
                   "statusCheckRollup": null
                 }
               }
@@ -958,6 +978,10 @@
               "checks": "none",
               "checks_ended_well": false,
               "not_passed": null,
+              "checks_running": 0,
+              "checks_failed": "",
+              "checks_stopped": "",
+              "checks_not_run": "",
               "merge": "ready",
               "review": "not_needed",
               "approvals": 0,
@@ -1127,6 +1151,7 @@
                   },
                   "nodes": []
                 },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": null,
                 "threads": {
                   "pageInfo": {
@@ -1165,6 +1190,7 @@
                 },
                 "potentialMergeCommit": {
                   "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+                  "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
                   "statusCheckRollup": null
                 }
               }
@@ -1211,6 +1237,10 @@
               "checks": "none",
               "checks_ended_well": false,
               "not_passed": null,
+              "checks_running": 0,
+              "checks_failed": "",
+              "checks_stopped": "",
+              "checks_not_run": "",
               "merge": "ready",
               "review": "not_needed",
               "approvals": 0,
@@ -1380,6 +1410,7 @@
                   },
                   "nodes": []
                 },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": null,
                 "threads": {
                   "pageInfo": {
@@ -1418,6 +1449,7 @@
                 },
                 "potentialMergeCommit": {
                   "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+                  "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
                   "statusCheckRollup": null
                 }
               }
@@ -1464,6 +1496,10 @@
               "checks": "none",
               "checks_ended_well": false,
               "not_passed": null,
+              "checks_running": 0,
+              "checks_failed": "",
+              "checks_stopped": "",
+              "checks_not_run": "",
               "merge": "ready",
               "review": "not_needed",
               "approvals": 0,

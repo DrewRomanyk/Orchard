@@ -787,6 +787,7 @@ impl<'a> Look<'a> {
         let next = one.phases.first();
         let position = next.or(one.may_try())?.position;
         let says = match one.ended {
+            Some(_) if one.request_stop.is_some() => one.request_stop.clone().unwrap(),
             Some(why) => {
                 let what = match next {
                     Some(_) => "It does not start by itself any more",
@@ -816,6 +817,7 @@ impl<'a> Look<'a> {
                 let parts: Vec<_> = (starts.into_iter())
                     .chain(one.says_checks())
                     .chain(one.says_tries())
+                    .chain(one.says_request_checks())
                     .collect();
                 let mut says = parts.join(" ");
                 if one.signed_in.is_none() {

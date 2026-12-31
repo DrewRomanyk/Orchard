@@ -11,6 +11,7 @@ use orchard_core::{
     delivery::NEWS,
     effective::Where,
     own_work::{Own, gave, whose},
+    request_checks::ChecksOf,
 };
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
@@ -23,6 +24,7 @@ use crate::{
     contained::{self, STILL_WANTED},
     drafted::{HAS_YES, ReadAs, keep_drafted, kept_of},
     overrides::BY_ITSELF,
+    request_checks,
     requests_outside::{self, AskedNews, ComesLater, parts_json},
     values::{from_json, json},
 };
@@ -42,6 +44,7 @@ pub struct OfKind {
     pub fields: Vec<Field>,
     pub events: Vec<OfEvent>,
     pub draft: Option<DraftOf>,
+    pub checks: Option<ChecksOf>,
     /// The fields that each action of the kind says it changes itself.
     pub sets: BTreeMap<String, Vec<String>>,
     /// What anybody can do, by the name that the owner and agents know. Nothing else goes by a rule.
@@ -643,6 +646,16 @@ async fn keep_reading(
         first,
     };
     keep_drafted(tx, (space, id), read).await?;
+    let interrupted = before.version != reading.version || before.why_since.is_some() || anew;
+    request_checks::read_on(
+        tx,
+        (space, id),
+        kind,
+        look,
+        now,
+        (interrupted, row.try_get("data")?),
+    )
+    .await?;
     requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;
     settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let own = new_actions(tx, space, id, kind).await?;

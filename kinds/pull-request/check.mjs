@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
+import { apart, notPassed } from "./checks.mjs";
 
 const HERE = import.meta.dirname;
 const TOKENS = { "api.github.com": "a-recorded-token", "git.cafe.example": "of-the-cafe" };
@@ -69,7 +70,8 @@ async function play(step, folder = HERE, reply = { yes: true }) {
       const url = request.url.slice(1);
       const at = waits.findIndex((one) => (one.method ?? "GET") === request.method && one.url === url && (one.sends === undefined || within(one.sends, sent)));
       assert(at >= 0, `It sent what the case does not know: ${request.method} ${url} ${JSON.stringify(sent?.variables ?? sent)}`);
-      assert.equal(request.headers.authorization, `Bearer ${TOKENS[new URL(url).host]}`, `The wrong token for ${url}`);
+      const token = TOKENS[new URL(url).host];
+      assert.equal(request.headers.authorization, token && `Bearer ${token}`, `The wrong token for ${url}`);
       const [{ status, headers = {}, body }] = waits.splice(at, 1);
       let answer = body;
       if (sent?.query) {
@@ -77,7 +79,7 @@ async function play(step, folder = HERE, reply = { yes: true }) {
         assert.deepEqual([unused, Object.keys(sent.variables).sort()], [[], variables.sort()], "GitHub refuses a variable that is not used or not declared");
         if (body?.data) answer = { ...body, data: only(body.data, asks, "") };
       }
-      response.writeHead(status, { ...headers, ...(headers.location && { location: `http://${request.headers.host}/${headers.location}` }) }).end(JSON.stringify(answer));
+      response.writeHead(status, { ...headers, ...(headers.location && status !== 302 && { location: `http://${request.headers.host}/${headers.location}` }) }).end(typeof answer === "string" ? answer : JSON.stringify(answer));
     } catch (error) {
       wrong.push(error.message);
       response.writeHead(500).end();
@@ -141,16 +143,19 @@ const FAULTS = [
   ["old-run.json", "checks.mjs", " && newest(run(check), runs.filter(({ event }) => event === run(check).event))", ""],
   ["old-run.json", "checks.mjs", "check.current && ", ""],
   ["old-run.json", "checks.mjs", "EVENTS.includes(run(check).event) && ", ""],
-  ["old-run.json", "checks.mjs", "whole: !silent && ", "whole: "],
+  ["old-run.json", "checks.mjs", "whole: !silent.length && ", "whole: "],
+  ["waits-for-a-yes.json", "look.mjs", "tip?.oid === pr.headRefOid ? tip.checkSuites : null", "pr.statusCheckRollup ? tip.checkSuites : { nodes: [], pageInfo: { hasNextPage: false } }"],
+  ["waits-for-a-yes.json", "checks.mjs", "silent.filter(({ conclusion }) => conclusion)", "silent"],
+  ["waits-for-a-yes.json", "checks.mjs", "whole || left.stopped.length ? ", "whole ? "],
   ["create.json", "create.mjs", "if (made.head.sha !== id)", "if (false)"],
   ["create.json", "create.mjs", "base, draft });", "base });"],
   ["create.json", "create.mjs", "error instanceof Refused ? ", "true ? "],
   ["create.json", "create.mjs", "if (!name || rest.length)", "if (false)"],
   ["find.json", "main.mjs", "${ownerNow}/${nameNow}", "${owner}/${repository}"],
   ["odd-links.json", "github.mjs", "if (BELOW.test(host)) return false;", ""],
-  ["two-servers.json", "github.mjs", "const token = tokens.get(host);", 'const token = tokens.get("github.com");'],
+  ["two-servers.json", "github.mjs", "return tokens.get(host);", 'return tokens.get("github.com");'],
   ["two-servers.json", "github.mjs", "if (!signedIn(host)) throw new Refused(signIn(host));", ""],
-  ["token.json", "github.mjs", 'redirect: "manual",', ""],
+  ["token.json", "github.mjs", ', redirect: "manual"', ""],
   ["token.json", "github.mjs", '.replaceAll(token, "…")', ""],
   ["asked.json", "look.mjs", " && submittedAt > at", ""],
   ["asked.json", "look.mjs", "if (!one) return null;", "if (!one) continue;"],
@@ -165,6 +170,16 @@ const FAULTS = [
   ["parts.json", "checks.mjs", "?? QUEUED", '?? ""'],
   ["parts.json", "look.mjs", "counted.every(isFine) && ", ""],
   ["parts.json", "look.mjs", "=> !required && follow", "=> follow"],
+  ["why-failed.json", "checks.mjs", 'const SAYS_NO = "failure";', 'const SAYS_NO = "cancelled";'],
+  ["why-failed.json", "checks.mjs", 'ended === SAYS_NO ? "failed" : "stopped"', '"failed"'],
+  ["why-failed.json", "checks.mjs", 'lines.findLastIndex((line) => line.startsWith("##[error]"))', "-1"],
+  ["why-failed.json", "checks.mjs", "text.length > LONGEST_SAID ?", "false ?"],
+  ["why-failed.json", "checks.mjs", "says !== ended && says", "says"],
+  ["why-failed.json", "checks.mjs", ".catch(() => null)", ""],
+  ["why-failed.json", "github.mjs", "await reach(there)", "await reach(there, { headers: { authorization: `Bearer ${token}` } })"],
+  ["why-failed.json", "github.mjs", '!there?.startsWith("https://")', "!there"],
+  ["whose-check.json", "checks.mjs", "checks_not_run: whole ? ", "checks_not_run: true ? "],
+  ["parts.json", "look.mjs", 'pr.mergeable === "UNKNOWN" || counted.every(isFine)', "true"],
   ["merge-queue.json", "act.mjs", ".mergeQueueEntry.position}.`, version, asked: true }", ".mergeQueueEntry.position}.`, version }"],
   ["drafts.json", "look.mjs", "known(name, pr[name]?.filteredCount)", "pr[name]?.filteredCount ?? 0"],
   ["drafts.json", "look.mjs", "if (![readied, again].every(", "if (![readied, again].some("],
@@ -240,6 +255,19 @@ async function longLists() {
   assert.match(shown, new RegExp(`Only ${reading.data.checks.length} of 2001 are here`));
 }
 
+/** Orchard refuses a name with something hidden in it or a space at its end, and cuts a field in the middle of one. */
+function names() {
+  const check = (name, state = "skipped") => ({ name, state, on: "head" });
+  const alike = Array.from({ length: 18 }, (_, at) => check(`Rust tests on Linux, part ${at + 1} of 18`));
+  const { checks_not_run: listed } = apart(alike, [], true);
+  assert(listed.length <= 500);
+  const all = listed.split("; ");
+  const more = Number(all.pop().match(/^and (\d+) more$/)[1]);
+  assert.deepEqual([all, all.length + more], [alike.slice(0, all.length).map(({ name }) => name), 18]);
+  assert.equal(notPassed([check(`${"a".repeat(79)} b`, "failed")]), "a".repeat(79));
+  assert.equal(notPassed([check(" lint;\n\u202eall ", "failed"), check("\u200b", "failed")]), "lint, all; a check without a name");
+}
+
 async function strangers() {
   const [{ reading }] = read("strangers.json").steps[0].answers;
   const shown = panel(reading);
@@ -306,6 +334,7 @@ for (const action of ["comment", "answer"]) {
 }
 await fourAtOnce(FAULTS, withFault);
 await longLists();
+names();
 await strangers();
 merges();
 console.log(`All cases fit, and ${FAULTS.length} deliberate faults were noticed.`);

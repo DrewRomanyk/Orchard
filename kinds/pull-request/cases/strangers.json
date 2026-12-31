@@ -65,8 +65,8 @@
                     }
                   ]
                 },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": {
-                  "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -104,7 +104,7 @@
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{ "path": "<b>src</b>/a.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
                 },
-                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] }, "statusCheckRollup": null }
               }
             }
           }
@@ -158,6 +158,10 @@
               "checks": "failed",
               "checks_ended_well": false,
               "not_passed": "<svg onload=alert(3)>",
+              "checks_running": 0,
+              "checks_failed": "<svg onload=alert(3)>",
+              "checks_stopped": "",
+              "checks_not_run": "",
               "merge": "not_allowed_yet",
               "review": "approved",
               "approvals": 0,
@@ -211,6 +215,7 @@
                   "app": "GitHub Actions",
                   "workflow": null,
                   "state": "failed",
+                  "ended": "failure",
                   "required": true,
                   "says": "failure",
                   "link": null,

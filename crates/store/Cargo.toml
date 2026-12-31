@@ -80,6 +80,10 @@ name = "checks-accept"
 path = "../../journeys/checks-accept.rs"
 
 [[test]]
+name = "request-checks"
+path = "../../journeys/request-checks.rs"
+
+[[test]]
 name = "who-accepts"
 path = "../../journeys/who-accepts.rs"
 

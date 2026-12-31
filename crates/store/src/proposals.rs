@@ -15,7 +15,7 @@ use sqlx::{Error, Result, SqliteConnection};
 
 use crate::{
     Store, Worker,
-    beforehand::{ByItself, Had, StartsShown, add, with_checks, with_tries},
+    beforehand::{ByItself, Had, StartsShown, add, with_checks, with_request_checks, with_tries},
     board::{Board, Look, New, settle},
     briefs,
     checks::ProjectCheck,
@@ -273,6 +273,8 @@ pub struct Accept<'a> {
     pub tries: i64,
     /// As [`ByItself::checks_accept`], for each of them.
     pub checks_accept: bool,
+    /// As [`ByItself::request_checks`], for each of them.
+    pub request_checks: bool,
     /// As [`ByItself::starts_from`]. The base branch alone does not say where that is outside.
     pub starts_from: &'a str,
     /// See [`ProposalView::flags`].
@@ -523,6 +525,7 @@ impl Store {
             pause,
             tries,
             checks_accept,
+            request_checks,
             drafts,
             optional,
         } = accept;
@@ -543,8 +546,8 @@ impl Store {
             true => what,
             false => json(&(what, "leaves", leaves)),
         };
-        let what =
-            with_checks(with_tries(what, tries), checks_accept) + &draft_rights::told(drafts);
+        let what = with_checks(with_tries(what, tries), checks_accept);
+        let what = with_request_checks(what, request_checks) + &draft_rights::told(drafts);
         let chosen: BTreeMap<_, _> = (optional.iter())
             .map(|(key, chosen)| (*key, optional::chosen(chosen)))
             .collect();
@@ -698,6 +701,7 @@ impl Store {
                 starts_from: from,
                 tries,
                 checks_accept,
+                request_checks,
             };
             if let Err(why) = add(&mut tx, tap, task, by_itself, Had::Nobody).await? {
                 return misfit(&line.key, Unfit::Start(why));
