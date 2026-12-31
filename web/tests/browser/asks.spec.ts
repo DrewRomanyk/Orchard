@@ -91,6 +91,21 @@ test("a choice that the owner takes back is no unfinished work", async ({ page, 
   await loadsANewerPage(page, orchard);
 });
 
+test("Continue keeps the same conversation when the owner supplies the missing model", async ({ page, orchard }) => {
+  const [phase] = orchard.mock.phase("t-drafts-build");
+  delete phase.run!.asks;
+  phase.sameAgent = { phaseId: phase.id, generation: phase.run!.generation };
+  await orchard.open("tasks/t-drafts");
+  const panel = page.getByRole("region", { name: "Continue Build" });
+  await says(panel, "Choose a model for Build");
+  await asksFor(panel, "GPT Small");
+  await says(panel, "Codex, GPT Small");
+  await expect(panel).not.toContainText("With this choice a new agent takes over");
+  await dock(page).getByRole("button", { name: "Continue with Codex" }).click();
+  await expect(page.getByText("Codex is working on Build")).toBeAttached();
+  expect(orchard.sent()[0]!.body).toMatchObject({ accountId: "acc-codex", asks: { model: "gpt-small" } });
+});
+
 test("an effort that the model does not have any more can be taken away", async ({ page, orchard }) => {
   const [phase] = orchard.mock.phase("t-drafts-build");
   phase.run!.asks = { model: "gpt-large", effort: "high" };

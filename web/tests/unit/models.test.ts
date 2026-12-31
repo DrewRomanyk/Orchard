@@ -60,6 +60,9 @@ test("the agent that goes on keeps its model, and only another model or account 
   assert.equal(modelOf(goesOnAs(undefined, run)), "claude-opus-5-6", "also one that its tool took by itself");
   assert.equal(modelOf(goesOnAs({ effort: "low" }, run)), "claude-opus-5-6");
   assert.equal(modelOf(goesOnAs({ model: "opus" }, { ...run, asks: { model: "opus" } })), "claude-opus-5-6", "the same conversation keeps the full name behind a short choice");
+  const lost = { ...run, model: undefined, asks: { model: "opus" } };
+  assert.equal(isSameAgent(lost, "a", { model: "claude-opus-5-6" }), true);
+  assert.equal(isSameAgent(lost, "b", { model: "claude-opus-5-6" }), false);
   const unknown = goesOnAs(undefined, { ...run, model: undefined });
   assert.deepEqual([modelOf(unknown), unknown.keeps, takesDefault(unknown)], [undefined, true, false], "nobody may call that the default");
   assert.deepEqual([isSameAgent(run, "a", undefined), isSameAgent(run, "a", { effort: "low" }), isSameAgent(run, "a", { model: "opus" }), isSameAgent(run, "b", undefined)], [true, true, false, false]);

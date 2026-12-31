@@ -190,8 +190,9 @@ pub(super) fn resolve_start(
         })
     };
     let named = asked.model.is_some();
-    let recorded =
+    let continuing =
         !proposal && (!named || step.same) && step.conversation.is_some() && payer == Payer::Same;
+    let recorded = continuing && step.conversation.flatten().is_some();
     let unknown = || {
         let choose = orchard_core::beforehand::choose_model(name);
         if named {
@@ -203,7 +204,7 @@ pub(super) fn resolve_start(
     if recorded {
         asked.model = step.conversation.flatten().map(str::to_owned);
     }
-    if (step.same || recorded) && asked.model.is_none() {
+    if (step.same || continuing) && asked.model.is_none() {
         return Err(Wait {
             why: unknown(),
             model: Some(Model::Unreadable),
@@ -225,7 +226,7 @@ pub(super) fn resolve_start(
         .map_or(Model::Known, |m| model_state(account, list, m));
     let model = match (at, model) {
         (_, Model::Unreadable) if recorded => Model::Known,
-        (_, Model::Missing | Model::Alias) if recorded => {
+        (_, Model::Missing | Model::Alias) if continuing => {
             let why = match (model, named, asked.model.as_deref()) {
                 (Model::Missing, true, Some(old)) => format!(
                     "{} no longer lists {old}. {}",
@@ -240,6 +241,7 @@ pub(super) fn resolve_start(
                 attempted: None,
             });
         }
+        (_, Model::Unreadable) if continuing => Model::Unreadable,
         (When::Tap, _) => Model::Known,
         (When::Legacy(_), Model::Alias | Model::Unreadable) => Model::Legacy,
         _ => model,
@@ -320,6 +322,32 @@ pub(super) struct Bound<'a> {
 }
 
 impl Orchard {
+    /// Ask before spending the tap if this conversation cannot tell us its model.
+    pub(super) async fn check_tap(
+        &self,
+        phase: &str,
+        account: &orchard_store::AccountView,
+        asks: &orchard_store::Asks,
+        person: Option<&str>,
+    ) -> Reply<()> {
+        self.can_ask(account, asks, asks::For::Tap).await?;
+        if matches!(
+            account.kind,
+            orchard_core::AccountKind::Codex | orchard_core::AccountKind::Claude
+        ) {
+            let bound = Bound {
+                phase,
+                account,
+                asks,
+                person,
+                limited: false,
+                same: false,
+            };
+            self.resolve_bound(bound, When::Tap).await?;
+        }
+        Ok(())
+    }
+
     /// Call outside the owner's turn. The tool may need a fresh look even for a prediction.
     pub(super) async fn resolve_bound(&self, bound: Bound<'_>, at: When) -> Reply<Resolved> {
         let (view, position) = self.phase_in_task(bound.phase).await?;
@@ -328,6 +356,7 @@ impl Orchard {
         let recorded;
         let conversation = if let Some(last) = previous
             && (bound.asks.model.is_none()
+                || last.model.is_none()
                 || last.asked == bound.asks.model
                 || last.model == bound.asks.model)
             && last.account == bound.account.id
@@ -358,8 +387,8 @@ impl Orchard {
         let id = &bound.account.id;
         let current = self.tools.show(bound.account, &[]);
         let mut asks = bound.asks.clone();
-        if let Some(recorded) = conversation {
-            asks.model = recorded.map(str::to_owned);
+        if let Some(Some(recorded)) = conversation {
+            asks.model = Some(recorded.to_owned());
         }
         let agent = Agent {
             account_id: id.clone(),
@@ -576,6 +605,60 @@ mod tests {
         account.billed = Billed::ByUse;
         assert_eq!(model_state(&account, &list, "opus"), Model::Alias);
         assert_eq!(model_state(&account, &list, "claude-opus-5"), Model::Known);
+    }
+
+    #[test]
+    fn an_unrecorded_model_needs_a_listed_choice_on_every_start() {
+        let (account, list) = claude();
+        for at in [
+            When::Approved(Moment::Start),
+            When::Tap,
+            When::Approved(Moment::Answer),
+            When::Resume(Moment::Start),
+            When::Approved(Moment::Retry),
+            When::Legacy(Moment::Retry),
+        ] {
+            for name in [
+                Some("claude-opus-5"),
+                None,
+                Some("claude-opus-4"),
+                Some("opus"),
+            ] {
+                let agent = Agent {
+                    account_id: account.id.clone(),
+                    asks: name.map(|m| Asks {
+                        model: Some(m.into()),
+                        effort: None,
+                    }),
+                };
+                let go = |offers| {
+                    resolve_start(
+                        Step {
+                            name: "Build",
+                            own: Some(&agent),
+                            same: true,
+                            conversation: Some(None),
+                            ..Step::default()
+                        },
+                        at,
+                        &[(account.clone(), offers)],
+                    )
+                };
+                assert!(go(vec![]).is_err(), "{at:?} {name:?}");
+                let result = go(list.clone());
+                if name == Some("claude-opus-5") {
+                    let decision = result.unwrap();
+                    assert_eq!(decision.agent, agent);
+                    assert!(!decision.recorded);
+                } else {
+                    let wait = result.unwrap_err();
+                    assert!(
+                        wait.why.contains("Choose a model for Build"),
+                        "{at:?} {wait:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
