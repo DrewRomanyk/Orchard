@@ -1803,6 +1803,9 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "newerBase" => json!("1".repeat(40)),
         "of" => json!({ "is": "copy", "id": "none", "version": 1 }),
         "was" => json!({ "accountId": STAND_IN, "startsItself": true }),
+        "findings" => json!({
+            "reviewId": "r99", "chosen": [{ "finding": 1, "choice": "follow", "words": "" }]
+        }),
         "continues" => {
             json!({ "accountId": STAND_IN, "plan": 99, "newest": 99, "startsFrom": "b99" })
         }
