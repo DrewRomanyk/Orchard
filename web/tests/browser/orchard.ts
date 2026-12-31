@@ -1,4 +1,4 @@
-import { errorMonitor } from "node:events";
+import { errorMonitor, type EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -48,11 +48,14 @@ function watchNavigation(page: Page, server: import("node:http").Server): void {
   listening();
   server.on("listening", listening);
   server.on("close", () => record("server closed"));
-  server.on(errorMonitor, (error: NodeJS.ErrnoException) => record(`server error ${error.code}`));
+  const monitor = (source: EventEmitter, name: string) => {
+    source.on(errorMonitor, (error: NodeJS.ErrnoException) => record(`${name} error ${error.code}`));
+  };
+  monitor(server, "server");
   server.on("connection", (socket) => {
     const port = socket.remotePort;
     record(`connected ${port}`);
-    socket.on(errorMonitor, (error: NodeJS.ErrnoException) => record(`socket ${port} error ${error.code}`));
+    monitor(socket, `socket ${port}`);
     socket.on("close", (failed) => record(`closed ${port} error=${failed}`));
   });
   server.on("request", (req) => { if (req.url === "/") record(`document ${req.socket.remotePort}`); });
