@@ -798,7 +798,10 @@ fn what_the_owner_undid_starts_no_try() {
     let id = begun(&orchard, &world, 3);
     orchard.until_checked(&id, "Implement");
     orchard.accept(&id, "Implement", false);
-    orchard.until_status(&id, "Verify", "working");
+    // A worker can be working while the Host still checks the start. A pause then stops it.
+    orchard.until(&id, "Verify", |phase| {
+        phase["status"] == "working" && orchard.log_text(phase).contains("get_brief")
+    });
     let pause = format!("/api/projects/{}/pause", world.project);
     let paused = orchard.tap(&pause, &json!({ "newest": 0 }));
     let ended = orchard.until(&id, "Verify", |phase| {
