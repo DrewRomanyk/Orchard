@@ -19,6 +19,7 @@ export interface Settings extends Look {
   panel?: number;
   /** The projects that the owner folded in the sidebar. */
   folded?: string[];
+  hiddenLimits?: string[];
   /** How work is shown at a place, where that is not a list. */
   views?: Record<string, OtherView>;
   /** The cards that the owner opened or folded, by what each is about. Any other opens by itself if it needs somebody. The one that changed last is at the end. */
@@ -51,6 +52,7 @@ export function known(text: string | null): Settings {
     // theme.css keeps it within the window.
     ...(typeof all.panel === "number" && all.panel > 0 ? { panel: all.panel } : {}),
     ...(Array.isArray(all.folded) && all.folded.length && all.folded.every((one) => typeof one === "string") ? { folded: all.folded } : {}),
+    ...(Array.isArray(all.hiddenLimits) && all.hiddenLimits.length && all.hiddenLimits.every((key) => typeof key === "string") ? { hiddenLimits: all.hiddenLimits } : {}),
     ...(all.review === "inside" ? { review: all.review } : {}),
     ...(views.length ? { views: Object.fromEntries(views) } : {}),
     ...(cards.length ? { cards: Object.fromEntries(cards) } : {}),

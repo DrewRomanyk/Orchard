@@ -9,7 +9,7 @@ use crate::{
     Store,
     action_rules::{rest_on, rule_by_itself, what_it_is},
     artifact_links::{About, LinkedBy, NewLink, link},
-    artifacts::{OfKind, values, values_json},
+    artifacts::{ArtifactView, OfKind, values, values_json},
     commands::{Refusal, Tap, Tapped, Touches},
     drafted::{DraftYes, is_overtaken, keep_yes, names_all},
     leads::may_act,
@@ -21,6 +21,14 @@ use crate::{
 
 const MOST_ACTIONS: i64 = 50;
 pub(crate) const MOST_WANTED: usize = 10;
+
+/// Between an action and the next reading, even after a restart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActionProgress {
+    Running,
+    Unknown,
+    Done,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionState {
@@ -770,6 +778,42 @@ impl Store {
     pub async fn action(&self, space: &str, id: &str) -> Result<Option<ActionView>> {
         let found = actions(&mut *self.0.acquire().await?, space, "x.id=?2", id).await?;
         Ok(found.into_iter().next())
+    }
+
+    /// A receipt advances the reading before the source has caught up. Also check
+    /// the caller's reading, which can be older than both the receipt and the refresh.
+    pub async fn action_progress(
+        &self,
+        space: &str,
+        there: &ArtifactView,
+        action: &str,
+    ) -> Result<Option<ActionProgress>> {
+        let state: Option<String> = sqlx::query_scalar(
+            "SELECT CASE WHEN a.state='did' OR r.state='happened' THEN 'done'
+                    WHEN a.state='unsure' OR r.state='no_answer' THEN 'unknown'
+                    ELSE 'running' END
+             FROM artifact_actions a
+             LEFT JOIN action_requests r ON r.space=a.space AND r.action=a.id AND r.replaced=0
+             WHERE a.space=?1 AND a.artifact=?2 AND a.action=?3 AND a.version=?4
+             AND ((a.state='did' AND (a.read=0 OR a.done>?5 OR a.ended_at>coalesce(?6,0)))
+                OR (r.state='happened' AND (a.done>?5 OR r.ended_at>=coalesce(?6,0)))
+                OR (a.state IN ('running','unsure','asked') AND EXISTS (
+                    SELECT 1 FROM open_actions o WHERE o.space=a.space AND o.id=a.id)))
+             ORDER BY a.rowid DESC LIMIT 1",
+        )
+        .bind(space)
+        .bind(&there.id)
+        .bind(action)
+        .bind(&there.version)
+        .bind(there.reading)
+        .bind(there.read_at)
+        .fetch_optional(&self.0)
+        .await?;
+        Ok(state.map(|one| match one.as_str() {
+            "done" => ActionProgress::Done,
+            "unknown" => ActionProgress::Unknown,
+            _ => ActionProgress::Running,
+        }))
     }
 
     /// Those that only the owner can bring on: drafts, those of which nobody knows whether they

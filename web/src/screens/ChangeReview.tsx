@@ -1,3 +1,4 @@
+import { madeCommit, Commit } from "../ui/comparison.tsx";
 import { useId, useLayoutEffect, useState, type ReactNode } from "react";
 import { cn } from "cn";
 import * as paths from "../api/paths.ts";
@@ -11,7 +12,7 @@ import { Act, Field, More, Summary, Wait, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead } from "../ui/use.ts";
-import { accountName, count, isFinished, list, modelWord, short, toolWord } from "../ui/words.ts";
+import { accountName, count, isFinished, list, modelWord, toolWord } from "../ui/words.ts";
 import { checksChanged, onlyPassed } from "./Accept.tsx";
 import { useWhoGoesOn } from "./AgentLine.tsx";
 import { continuing, factsToGoOn, goesOn, namesToGoOn, wentOn } from "./answer.ts";
@@ -51,18 +52,19 @@ export function OutsideDesign({ parts, by }: { parts: string[]; by: ReactNode })
 }
 
 /** What one worker says. It has no color, because it must not look like a check that passed. */
-export function ReviewSays({ review, commit, phase, accounts }: { review: Reviewed; commit: string; phase: Phase; accounts: Account[] | undefined }) {
+export function ReviewSays({ task, review, commit, phase, accounts }: { task: Task; review: Reviewed; commit: string; phase: Phase; accounts: Account[] | undefined }) {
   const run = [phase.run, ...phase.history].find((one) => one?.generation === review.generation);
   const account = accounts?.find((one) => one.id === run?.accountId);
   const model = run && modelWord(run);
   return (
     <p>
-      <b>{review.word === "clear" ? "The review says: clear." : "The review says: findings."}</b>{" "}
-      {review.word === "clear" ? "It says that nothing has to be repaired before going on." : "Something has to be repaired or could not be checked."}{" "}
+      <b>{review.word === "findings" ? "Review complete. See findings."
+        : review.scope === "outside" || review.scope === "unknown" ? "The review says: clear."
+        : "Review complete. No repairs needed."}</b>{" "}
       {review.scope && <>{SCOPE[review.scope]}{" "}</>}
       <span className="text-muted-foreground">
         {account && !account.plugin ? toolWord[account.kind] : run ? <Inert text={accountName(accounts, run.accountId)} /> : "A worker"} said this.{" "}
-        {model ? <><Inert text={model} />.</> : "Nobody said which model."} It is no check of Orchard. It looked at commit <code>{short(commit)}</code>.
+        {model ? <><Inert text={model} />.</> : "Nobody said which model."} This review does not count as a test. It looked at commit <Commit task={task} phase={phase} commit={commit} />.
       </span>
     </p>
   );
@@ -117,15 +119,15 @@ export function ReviewOfChange({ review, view, bar }: { review: ChangeReview; vi
     <section aria-labelledby={id} className="@container grid grid-cols-[minmax(0,1fr)] gap-3">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2.5">
-          <h3 id={id} tabIndex={-1} className="font-semibold">Review of <code>{short(review.commit)}</code></h3>
+          <h3 id={id} tabIndex={-1} className="font-semibold">Review of <Commit task={task} phase={phase} commit={review.commit} /></h3>
           {needs > 0 && <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-semibold">{needs} open</span>}
         </div>
         {has && <Segmented aria-label="Where the findings stand" options={REVIEW_VIEWS} value={as} onValueChange={showReviews} />}
       </div>
-      <ReviewSays review={review} commit={review.commit} phase={phase} accounts={accounts} />
+      <ReviewSays task={task} review={review} commit={review.commit} phase={phase} accounts={accounts} />
       <p className="text-sm text-muted-foreground"><When at={review.at} />. It approves nothing.{has && <> {inShort(review)}</>}</p>
       {review.outside.length > 0 && <OutsideDesign parts={review.outside} by="the reviewer" />}
-      {since && <Since task={task} review={review} phase={phase} commit={since.save.commit} />}
+      {since && <Since task={task} review={review} phase={phase} since={since} />}
       {review.findings.length > 1 && (
         <ul aria-label="Findings" className="flex list-none flex-wrap gap-1.5">
           {inOrder(groups).map(({ number, finding }) => {
@@ -140,7 +142,7 @@ export function ReviewOfChange({ review, view, bar }: { review: ChangeReview; vi
           })}
         </ul>
       )}
-      {has ? <Arranged review={review} view={view} as={as} since={since} groups={groups} way={way} at={at} seen={seen} see={see} leadTo={leadTo} />
+      {has ? <Arranged maker={madeCommit(task, phase, review.commit)} review={review} view={view} as={as} since={since} groups={groups} way={way} at={at} seen={seen} see={see} leadTo={leadTo} />
         : <p className="rounded-lg border border-border bg-muted px-4 py-3">{review.word === "clear" ? <><b>Nothing to repair.</b> The reviewer named no finding.</> : <><b>No finding to choose.</b> What the review found or could not check stands below.</>}</p>}
       {review.gaps.length > 0 && <div className="note"><p className="font-semibold">{titleOfGaps(review.word, review.findings)}</p><ul className="pl-4.5">{review.gaps.map((gap, i) => <li key={i}><Prose text={gap} /></li>)}</ul></div>}
       <More title="What the reviewer says">{() => <Said plain by="Its own words"><Doc text={review.summary} top={4} /></Said>}</More>
@@ -156,26 +158,27 @@ export function ReviewOfChange({ review, view, bar }: { review: ChangeReview; vi
 }
 
 /** A review says nothing about what came after it, and what was repaired is only the word of whoever repaired it. */
-function Since({ task, review, phase, commit }: { task: Task; review: ChangeReview; phase: Phase; commit: string }) {
+function Since({ task, review, phase, since }: { task: Task; review: ChangeReview; phase: Phase; since: NonNullable<Arrangement["since"]> }) {
   const before = task.phaseDetails.slice(0, task.phaseDetails.indexOf(phase)).filter((one) => !isFinished(one));
   return (
     <div className="note flex flex-wrap items-center justify-between gap-2">
-      <p><b><code>{short(commit)}</code> came after this review.</b> Nobody has reviewed it yet.{task.stage !== "dropped" && before.length > 0 && <> You can have it reviewed after <Inert text={list(before.map(({ name }) => name))} />.</>}</p>
+      <p><b><Commit task={task} phase={since} commit={since.save.commit} /> came after this review.</b> Nobody has reviewed it yet.{task.stage !== "dropped" && before.length > 0 && <> You can have it reviewed after <Inert text={list(before.map(({ name }) => name))} />.</>}</p>
       {task.stage !== "dropped" && before.length === 0 && begins(phase) && <a className={cn(buttonVariants({ variant: "outline" }), "text-foreground no-underline touch:min-h-touch")} href={href(["tasks", task.id], { phase: review.phaseId })}>Review again</a>}
     </div>
   );
 }
 
 interface Arrangement {
+  maker: Phase | undefined;
   review: ChangeReview; view: TaskView; as: ReviewView; since: ReturnType<typeof wentOnSince>; groups: Record<Group, Numbered[]>; way: Way;
   at: number | undefined; seen: "findings" | "code"; see: (what: "findings" | "code") => void; leadTo: (number: number, what: "findings" | "code") => void;
 }
 
 function Arranged(of: Arrangement) {
-  const { review, since, view: { task } } = of;
+  const { review, since, maker } = of;
   // Under its own step there is nothing to see, because whoever reviews changes nothing.
-  const by = review.madeBy ?? review.phaseId;
-  const latest = since && (task.phaseDetails.find(({ id }) => id === by)?.save ?? since.save).commit;
+  const by = maker?.id ?? review.phaseId;
+  const latest = since && (maker?.save ?? since.save).commit;
   const reviewed = useRead(paths.read.changes(by, review.commit));
   const newest = useRead(latest && paths.read.changes(by, latest));
   const between = useRead(latest && paths.read.changes(by, latest, review.commit));
@@ -226,7 +229,7 @@ function Beside(of: Drawn) {
       <div className={cn("grid grid-cols-[minmax(0,1fr)] items-start gap-3.5", changes && "@3xl:grid-cols-[minmax(0,1.15fr)_minmax(21rem,.85fr)]")}>
         {changes && (
           <div role="region" aria-label="The code" tabIndex={0} className={cn("@3xl:sticky @3xl:top-16 @3xl:block @3xl:max-h-[calc(100dvh-13rem)] @3xl:overflow-y-auto", seen === "findings" && "hidden")}>
-            <Files changes={changes} marks={marks} />
+            <Files changes={changes} at={of.maker && { phase: of.maker }} marks={marks} />
           </div>
         )}
         <div className={cn("grid grid-cols-[minmax(0,1fr)] gap-3 @3xl:grid", changes && seen === "code" && "hidden")}>
@@ -250,7 +253,7 @@ function Inside(of: Drawn) {
         const group = groupOf(finding);
         const card = <Finding key={number} {...of} one={one} as="inside" code={one.line === undefined ? <Code of={one} reviewed={reviewed} /> : <></>} />;
         if (group === "open" || group === "notFollowed") return card;
-        return <li key={number}><Fold title={<>#{number} {GROUPS[group]}{group === "repaired" && <> in <code>{short(finding.answer!.commit)}</code></>}</>}><ul className="list-none">{card}</ul></Fold></li>;
+        return <li key={number}><Fold title={<>#{number} {GROUPS[group]}{group === "repaired" && <> in <Commit task={of.view.task} phase={of.maker} commit={finding.answer!.commit} /></>}</>}><ul className="list-none">{card}</ul></Fold></li>;
       })}
     </ul>
   );
@@ -268,7 +271,7 @@ function Inside(of: Drawn) {
       ...(loose.length > 0 && { top: <div className="border-t border-border bg-muted p-2 sm:p-3">{cards(loose, "About this file")}</div> }),
     });
   }
-  return <>{cards(all.filter((one) => one.file === undefined))}{changes && <Files changes={changes} marks={marks} />}</>;
+  return <>{cards(all.filter((one) => one.file === undefined))}{changes && <Files changes={changes} at={of.maker && { phase: of.maker }} marks={marks} />}</>;
 }
 
 /** What is in it can be led to while it is closed. */
@@ -293,20 +296,21 @@ function Code({ of: { finding: { found: { place } }, gone }, reviewed }: { of: P
 }
 
 /** One finding with what became of it and what the owner wants of it. Both arrangements draw this one. */
-function Finding({ one: { number, finding, line }, review, view, way, at, code, as, leadTo }: Arrangement & { one: Placed; code: ReactNode }) {
+function Finding({ one: { number, finding, line }, review, view, way, at, code, as, leadTo, maker, reviewed }: Drawn & { one: Placed; code: ReactNode }) {
   const { choices, choose } = useChoices(view.task, review);
   const choice = choices.find((one) => one.number === number);
   const { found, chosen, answer } = finding;
   // It has them, and said nothing yet.
   const waits = chosen !== undefined && !answer && goes(chosen) && way.is === "off";
   const agent = way.to ?? "The agent";
+  const receipt = answer && <Commit task={view.task} phase={maker} commit={answer.commit} />;
   return (
     <li id={cardId(review, number)} tabIndex={-1} aria-label={`Finding ${number}`} className="scroll-my-24">
-      <FindingCard finding={found} code={code} chosen={at === number}
+      <FindingCard finding={found} phase={maker} changes={reviewed?.of === review.commit ? reviewed : undefined} code={code} chosen={at === number}
         lead={as === "beside" && line !== undefined ? <button type="button" className="link font-semibold touch:min-h-touch touch:min-w-touch" title="Show its line" onClick={() => leadTo(number, "code")}>#{number}</button> : <b>#{number}</b>}>
         {chosen && chosen.words && <Said by={chosen.choice === "ask" ? "What you asked" : "What you wrote"}><p><Inert text={chosen.words} /></p></Said>}
         {answer && (
-          <Said by={answer.became === "repaired" ? `${agent} says that ${short(answer.commit)} repairs it` : answer.became === "not_followed" ? `Why ${agent} did not follow it in ${short(answer.commit)}` : `What ${agent} answers`}><p><Prose text={answer.why} /></p></Said>
+          <Said by={answer.became === "repaired" ? <>{agent} says that {receipt} repairs it</> : answer.became === "not_followed" ? <>Why {agent} did not follow it in {receipt}</> : `What ${agent} answers`}><p><Prose text={answer.why} /></p></Said>
         )}
         {waits ? <p className="text-sm text-muted-foreground">You sent it: {CHOICES[chosen.choice]}.</p>
           : choice && way.is !== "off" && <Chooses number={number} of={choice} choose={(more) => choose(number, more)} />}

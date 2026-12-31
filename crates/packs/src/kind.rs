@@ -1768,7 +1768,14 @@ pub fn is_kind_link(link: &str) -> bool {
         .strip_prefix("https://")
         .or_else(|| link.strip_prefix("http://"));
     let fits = place.is_some_and(|place| {
-        !place.is_empty() && place.bytes().all(|b| (b'!'..=b'~').contains(&b))
+        let host = place
+            .trim_start_matches('/')
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap_or_default();
+        !place.is_empty()
+            && !host.contains('%')
+            && place.bytes().all(|b| (b'!'..=b'~').contains(&b))
     });
     fits && link.len() <= 2000
 }

@@ -129,6 +129,7 @@ pub(crate) async fn due(
     tx: &mut SqliteConnection,
     space: &str,
     task: Option<&str>,
+    after_pause: bool,
 ) -> Result<Vec<(ToCreate, String)>> {
     let rows = sqlx::query(&format!(
         "SELECT p.project, p.task, r.id AS result, r.files, a.number
@@ -139,7 +140,7 @@ pub(crate) async fn due(
                 AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=l.space AND x.phase=l.id))
         JOIN results r ON r.space=p.space AND r.phase=p.id AND r.superseded=0
             AND r.publication=a.publication AND r.decision IS NOT 'sent_back'
-        WHERE a.space=?1 AND (?2 IS NULL OR a.task=?2) AND {COUNT} AND NOT {PAUSED}
+        WHERE a.space=?1 AND (?2 IS NULL OR a.task=?2) AND {COUNT} AND (?3 OR NOT {PAUSED})
         AND NOT {OWNER_SENDS}
         AND NOT EXISTS (SELECT 1 FROM phase_facts f WHERE f.space=p.space AND f.task=p.task
             AND f.is_first=1 AND f.started_from IS r.files)
@@ -155,6 +156,7 @@ pub(crate) async fn due(
     ))
     .bind(space)
     .bind(task)
+    .bind(after_pause)
     .fetch_all(tx)
     .await?;
     let one = |row: &sqlx::sqlite::SqliteRow| {
@@ -164,6 +166,7 @@ pub(crate) async fn due(
             result: row.try_get("result")?,
             rule: Gives::Design(row.try_get("number")?),
             wish: None,
+            required_how: None,
             is_new: true,
             came_back: None,
             needs: None,

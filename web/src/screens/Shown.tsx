@@ -7,7 +7,9 @@ import { Check, Failed } from "../components/icons.tsx";
 import { DockBeside, DockPlace } from "../frame/Bar.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
 import { PanelLink, PanelTitle } from "../frame/SidePanel.tsx";
-import { Inert } from "../text/Text.tsx";
+import { Inert, OneName } from "../text/Text.tsx";
+import { menuOf } from "../ui/more.tsx";
+import { Commit, comparisonOf, ExactLink, readComparison, type Target } from "../ui/comparison.tsx";
 import { Act, Output, Quote, Wait, When } from "../ui/parts.tsx";
 import { href, usePlace } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
@@ -29,8 +31,11 @@ export type Made = "talk" | "changes" | "checks";
 export const panelOf = (what: Made, { taskId, id }: Pick<Phase, "taskId" | "id">, of?: string, since?: string): string => [what, taskId, id, ...(of === undefined ? [] : [since === undefined ? of : `${since}..${of}`])].join(".");
 
 /** Opens it beside the task. From what stands `beside` another page already, it opens the task with it. */
-export const ToMade = ({ what, phase, of, since, beside, ...props }: Omit<ComponentProps<"a">, "href"> & { what: Made; phase: Phase; of?: string | undefined; since?: string | undefined; beside?: true | undefined }) =>
-  (beside ? <a {...props} href={href(["tasks", phase.taskId], { panel: panelOf(what, phase, of, since) })} /> : <PanelLink {...props} panel={panelOf(what, phase, of, since)} />);
+export const ToMade = ({ what, phase, of, since, beside, ...props }: Omit<ComponentProps<"a">, "href"> & { what: Made; phase: Phase; of?: string | undefined; since?: string | undefined; beside?: true | undefined }) => {
+  const panel = panelOf(what, phase, of, since);
+  const menu = what === "changes" && of !== undefined && !beside ? menuOf(panel) : {};
+  return beside ? <a {...props} href={href(["tasks", phase.taskId], { panel })} /> : <PanelLink {...props} {...menu} panel={panel} />;
+};
 
 const NAMES: Record<Made, string> = { talk: "Thread", changes: "Changes", checks: "Checks" };
 
@@ -38,7 +43,8 @@ const NAMES: Record<Made, string> = { talk: "Thread", changes: "Changes", checks
 export function MadePanel({ what, of }: { what: Made; of: string }) {
   const { path } = usePlace();
   const [taskId = "", phaseId, ...rest] = of.split(".");
-  const [commit, since] = rest.join(".").split("..").reverse();
+  const version = rest.join(".");
+  const exact = version ? readComparison(version) : undefined;
   const loaded = useRead(paths.read.task(taskId));
   const project = useRead(paths.read.projects).value?.find((one) => one.id === loaded.value?.projectId);
   const accounts = useAccounts().value;
@@ -46,15 +52,17 @@ export function MadePanel({ what, of }: { what: Made; of: string }) {
     <DockBeside>
       <Wait of={loaded} what="the task">
         {(task) => {
-          const phase = task.phaseDetails.find(({ id }) => id === phaseId);
+          const matches = task.phaseDetails.filter((one) => one.id === phaseId && one.taskId === taskId);
+          const phase = task.id === taskId && matches.length === 1 ? matches[0] : undefined;
           return (
             <div className="@container flex min-h-full flex-col [--gutter:1rem]">
               <PanelTitle inTab={what === "talk" && !!phase && path[0] === "tasks" && path[1] === task.id} name={`${NAMES[what]}: ${task.title}`}>{NAMES[what]}{phase && <span className="font-normal text-muted-foreground"> of <Inert text={phase.name} /></span>}</PanelTitle>
               <div className={`mx-auto grid w-full grid-cols-[minmax(0,1fr)] gap-4 px-(--gutter) pt-4 pb-10 ${what === "changes" ? "max-w-300" : "max-w-232"}`}>
                 {!phase ? <p>This step is not here any more.</p>
                   : what === "talk" ? <TalkOf phase={phase} task={task} accounts={accounts} />
-                  : what === "changes" ? <ChangesPage phase={phase} task={task} of={commit || undefined} since={since} />
-                  : <ChecksPage phase={phase} task={task} project={project} of={commit || undefined} />}
+                  : rest.length && !exact ? <p>This comparison address is incomplete.</p>
+                  : what === "changes" ? <ChangesPage phase={phase} task={task} of={exact?.of} since={exact?.since} target={exact?.target} />
+                  : <ChecksPage phase={phase} task={task} project={project} of={exact?.of} />}
               </div>
               <DockPlace />
             </div>
@@ -79,7 +87,7 @@ export const whoTakes = ({ generation, takenBy, goesAlong }: ReturnType<typeof a
   : undefined;
 
 /** Files of one exact commit or set-aside ref. The answer says itself what it compares, and that is what is shown. */
-function ChangesPage({ phase, of, since, task }: { phase: Phase; of: string | undefined; since: string | undefined; task: Task }) {
+function ChangesPage({ phase, of, since, task, target }: { target: Target | undefined; phase: Phase; of: string | undefined; since: string | undefined; task: Task }) {
   const reviewed = task.review !== undefined;
   const asides = asidesOf(phase);
   const aside = asides.find((one) => one.ref === of);
@@ -87,7 +95,15 @@ function ChangesPage({ phase, of, since, task }: { phase: Phase; of: string | un
   const wanted = of ?? newest?.commit;
   const tried = since === undefined ? undefined : phase.tries?.all.find((one) => one.from === since && one.to === of);
   const saved = wanted !== undefined && !aside;
-  const changes = useRead(wanted === undefined ? undefined : paths.read.changes(phase.id, wanted, since));
+  const sent = target && "sent" in target ? target.sent : undefined;
+  const pinned = target && "from" in target ? target : undefined;
+  const proposal = pinned?.proposal;
+  const allowed = proposal !== undefined && phase.result?.id === proposal && !since;
+  const preview = useRead(allowed ? paths.read.pullRequest(task.id, phase.status === "result" ? proposal : undefined) : undefined);
+  const ordinary = useRead(wanted === undefined || proposal !== undefined ? undefined : paths.read.changes(phase.id, wanted, since));
+  const changes = proposal === undefined ? ordinary : preview.value ? { value: preview.value.changes } : preview.refusal ? { refusal: preview.refusal } : {};
+  if (sent && (since || task.pullRequest?.commit !== sent || task.pullRequest.work !== wanted || task.pullRequest.resultId !== phase.result?.id)) return <p>This sent commit is no longer available.</p>;
+  if (proposal !== undefined && (!allowed || preview.value && preview.value.sends.resultId !== proposal)) return <p>This pull request comparison is no longer available.</p>;
   return (
     <>
       {asides.length > 0 && (
@@ -100,20 +116,35 @@ function ChangesPage({ phase, of, since, task }: { phase: Phase; of: string | un
       {since !== undefined && <p className="note" role="status">This is only what {tried ? `try ${tried.n} of ${tried.of}` : "one try"} changed. <ToMade what="changes" phase={phase} of={of} className="text-primary">See all changes up to there</ToMade></p>}
       {since === undefined && saved && newest && wanted !== newest.commit && (
         <p className="note" role="status">
-          This is not the newest save. <ToMade what="changes" phase={phase} className="text-primary">See save {newest.number}</ToMade>
+          This is not the newest save. <ToMade what="changes" phase={phase} of={newest.commit} className="text-primary">See save {newest.number}</ToMade>
         </p>
       )}
       {wanted === undefined ? <p>Nothing is saved yet.</p> : (
         <Wait of={changes} what="the changes">
-          {(answer) => answer.of !== wanted ? <p className="note bad">Orchard answered about another commit, so its files are not shown here.</p> : (
-            <>
-              <p className="font-sans text-base text-muted-foreground">
-                From <code>{short(answer.from)}</code> to {aside ? "the edits set aside" : <code>{short(answer.to)}</code>}
-                {since === undefined && saved && wanted === newest?.commit && <>, save {newest.number}: <Quote text={newest.note} /></>}
-              </p>
-              {answer.files.length ? <Files changes={answer} reviewed={reviewed && !aside} /> : <p>No file changed.</p>}
-            </>
-          )}
+          {(answer) => {
+            if (pinned && (answer.from !== pinned.from || answer.to !== pinned.to)) return <p>This comparison is no longer available. The files have changed.</p>;
+            const path = pinned?.file;
+            const files = path === undefined ? answer.files : answer.files.filter((one) => one.path === path);
+            const more = path === undefined ? answer.more : answer.more.filter((one) => one.path === path);
+            const count = files.length + more.length;
+            const panel = comparisonOf(phase, wanted, since, { from: answer.from, to: answer.to, ...(proposal && { proposal }) });
+            if (answer.of !== wanted || (since !== undefined && answer.from !== since) || (!aside && !proposal && answer.to !== wanted)) {
+              return <p className="note bad">Orchard answered about another commit, so its files are not shown here.</p>;
+            }
+            return (
+              <>
+                {sent && <p>Files of the save sent as <code title={sent}>{short(sent)}</code>.</p>}
+                <p className="font-sans text-base text-muted-foreground">
+                  <ExactLink panel={panel}>From <code>{short(answer.from)}</code> to {aside ? "the edits set aside" : <code>{short(answer.to)}</code>}</ExactLink>
+                  {since === undefined && saved && wanted === newest?.commit && <>, save {newest.number}: <Quote text={newest.note} /></>}
+                </p>
+                {path !== undefined && <p><ExactLink panel={panel}>All files</ExactLink> · <OneName text={path} /></p>}
+                {path !== undefined && count !== 1 ? <p>{count ? "More than one file has this name." : "This file is not in this comparison."}</p>
+                  : path !== undefined && more.length ? <p>Only the name is available.</p>
+                  : count ? <Files changes={{ ...answer, files, more }} at={{ phase, since, proposal }} reviewed={reviewed && !aside} /> : <p>No file changed.</p>}
+              </>
+            );
+          }}
         </Wait>
       )}
     </>
@@ -191,7 +222,7 @@ function ChecksPage({ phase, task, project, of }: { phase: Phase; task: Task; pr
           <h2 id="checks" tabIndex={-1} className="text-title font-semibold">Must pass</h2>
           {live && commit && checks.length > 0 && !dropped && <RunAgain phase={phase} commit={commit} checks={checks.map(({ name, state, attempt }) => ({ name, state, attempt }))} busy={busy} />}
         </div>
-        {checks.length === 0 && <p>{commit && !on ? <>How the checks stood on <code>{short(commit)}</code> is not known here any more.</> : then ? "This task had no checks then." : commit ? "This task has no checks." : "Nothing is saved yet, so there is nothing to check."}</p>}
+        {checks.length === 0 && <p>{commit && !on ? <>How the checks stood on <Commit task={task} phase={phase} commit={commit} /> is not known here any more.</> : then ? "This task had no checks then." : commit ? "This task has no checks." : "Nothing is saved yet, so there is nothing to check."}</p>}
         {live && checks.some((c) => ["running", "waiting"].includes(c.state)) && <Running phase={phase} checks={checks} />}
         {commit && !dropped && <WaitsForCheck phase={phase} commit={commit} project={project} />}
         {checks.length > 0 && (
@@ -206,10 +237,10 @@ function ChecksPage({ phase, task, project, of }: { phase: Phase; task: Task; pr
         )}
         {commit && then && checks.length > 0 && (
           <p className="text-sm text-muted-foreground">
-            So they stood on <code>{short(commit)}</code> when {then.leadSaid === undefined ? "you" : "the Lead"} {then.kind === "accepted" ? "accepted it" : "sent it back"}, <When at={then.at} />. What they printed is not kept with that.
+            So they stood on <Commit task={task} phase={phase} commit={commit} /> when {then.leadSaid === undefined ? "you" : "the Lead"} {then.kind === "accepted" ? "accepted it" : "sent it back"}, <When at={then.at} />. What they printed is not kept with that.
           </p>
         )}
-        {live && commit && checks.length > 0 && <p className="text-sm text-muted-foreground">Orchard ran these itself, on a clean copy of <code>{short(commit)}</code>.</p>}
+        {live && commit && checks.length > 0 && <p className="text-sm text-muted-foreground">Orchard ran these itself, on a clean copy of <Commit task={task} phase={phase} commit={commit} />.</p>}
       </section>
       <section className={`${PART} mt-3`}>
         <h2 className="text-title font-semibold">What the worker says it showed</h2>
@@ -219,7 +250,7 @@ function ChecksPage({ phase, task, project, of }: { phase: Phase; task: Task; pr
             <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-3">
               {claims.map((e, i) => (
                 <li key={i} className={`grid grid-cols-[minmax(0,1fr)] gap-1 border-l-3 border-input pl-3.5 ${e.current ? "" : "border-dashed"}`}>
-                  <p className="flex flex-wrap gap-x-2 text-sm text-muted-foreground"><b className="font-semibold">{e.current ? "Claim" : "Outdated claim"}</b><span>{e.current ? "For" : e.commit === phase.save?.commit ? "For an earlier result of" : "For the older commit"} <code>{short(e.commit)}</code></span></p>
+                  <p className="flex flex-wrap gap-x-2 text-sm text-muted-foreground"><b className="font-semibold">{e.current ? "Claim" : "Outdated claim"}</b><span>{e.current ? "For" : e.commit === phase.save?.commit ? "For an earlier result of" : "For the older commit"} <Commit task={task} phase={phase} commit={e.commit} /></span></p>
                   <p><Inert text={e.claim} /></p>
                   {([["For", e.point], ["How", e.method], ["Seen", e.observed], ["Shown in", e.file && list([e.before, e.file].flatMap((one) => one?.name ?? []))]] as const).map(([name, text]) => text && (
                     <p key={name} className="text-muted-foreground"><b className="font-semibold">{name}:</b> <Inert text={text} /></p>

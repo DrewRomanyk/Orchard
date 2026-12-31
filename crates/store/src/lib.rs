@@ -74,8 +74,8 @@ pub use archives::{
     UnfinishedRequest,
 };
 pub use artifact_actions::{
-    ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,
-    SentYes, Wanted, WantedAction,
+    ActionBy, ActionEnd, ActionProgress, ActionState, ActionView, ActionWords,
+    Made as MadeArtifact, NewAction, SentYes, Wanted, WantedAction,
 };
 pub use artifact_links::{
     About, Clock, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, MadeBy, NewLink,
@@ -243,7 +243,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 100; // end-of-a-flag
+pub const VERSION: i64 = 96; // end-of-a-flag
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;

@@ -165,6 +165,13 @@ function arrive(went = false): void {
 /** Several links of a page can lead to the same place. */
 const linksTo = (to: string) => [...document.querySelectorAll<HTMLAnchorElement>("#main a[href]")].filter((a) => a.getAttribute("href") === to);
 
+/** A commit and a Changes row can share an address. Back after reload keeps the one that opened the panel. */
+export function panelOpener(to: string): HTMLAnchorElement | undefined {
+  const spot = spots.get(entry.key) ?? entry.spot;
+  if (spot?.link === to) return linksTo(to)[spot.nth ?? 0];
+  return [...document.querySelectorAll<HTMLAnchorElement>("a[href]")].find((one) => one.getAttribute("href") === to);
+}
+
 function leave(): void {
   const to = link?.isConnected ? link.getAttribute("href") : null;
   spots.set(entry.key, { y: scrollY, ...(to ? { link: to, nth: linksTo(to).indexOf(link!), top: link!.getBoundingClientRect().top } : {}) });

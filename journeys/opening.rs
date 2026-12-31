@@ -36,7 +36,7 @@ const look = ({ id, follow = [] }) => {
   const one = all().find(({ number }) => id === `node-${number}`);
   if (!one) return { id, gone: "It is not there." };
   const parts = is("job") ? follow.map(({ name, version }) => ({ name, version, run: "1", state: "passed" })) : [];
-  return { id, reading: { parts, title: one.title, place, link: link(one), version: one.head.sha, fields: { state: one.state, draft: one.draft, was_draft: one.was_draft ?? one.draft, drafts_again: one.drafts_again ?? 0 }, entries: [], data: {} } };
+  return { id, reading: { parts, title: one.title, place, link: link(one), version: one.head.sha, fields: { ...one.extra, state: one.state, draft: one.draft, was_draft: one.was_draft ?? one.draft, drafts_again: one.drafts_again ?? 0 }, entries: [], data: {} } };
 };
 switch (asked.question) {
   case "find": {
@@ -50,6 +50,7 @@ switch (asked.question) {
     break;
   case "act":
     appendFileSync(here(`${asked.action}s`), asked.artifact.id + "\n");
+    if (asked.action === "merge" && is("lost-merge")) { say({ unsure: "No answer." }); break; }
     if (asked.action === "merge" && is("squashes")) squash(all()[0]);
     if (asked.action === "ready") writeFileSync(here("all"), JSON.stringify(all().map((one) => ({ ...one, draft: false }))));
     say({ did: { says: asked.action === "merge" ? "It is merged." : "It is there." } });
