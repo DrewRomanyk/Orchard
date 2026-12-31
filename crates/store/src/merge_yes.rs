@@ -698,7 +698,16 @@ mod tests {
         use orchard_core::merging::confirmed::{Progress, Step};
         for step in [Step::MakeReady, Step::Merge] {
             for event in [
-                "same", "hold", "withdraw", "checks", "head", "base", "terms", "pause", "new tip",
+                "same",
+                "hold",
+                "withdraw",
+                "checks",
+                "head",
+                "base",
+                "terms",
+                "pause",
+                "new tip",
+                "ordinary tap",
             ] {
                 let dir = tempfile::tempdir().unwrap();
                 let (store, mut db) = reviewed(dir.path()).await?;
@@ -754,6 +763,16 @@ mod tests {
                         .await?
                         .is_none()
                 );
+                if event == "ordinary tap" {
+                    assert!(
+                        store
+                            .may_still_merge("s", &id, "op", &kind, None)
+                            .await?
+                            .is_err(),
+                        "{step:?}"
+                    );
+                    continue;
+                }
                 let mut changed = target.clone();
                 let sql = match event {
                     "hold" => "UPDATE artifacts SET hold='yes'",
