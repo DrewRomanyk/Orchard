@@ -1,3 +1,4 @@
+import { madeCommit, Commit, comparisonOf, ExactLink } from "../ui/comparison.tsx";
 import { useRef, useState, type ReactNode } from "react";
 import type { Phase, SentPullRequest, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -10,7 +11,7 @@ import { isReviewer, pullsOf } from "../ui/phases.ts";
 import { More, Quote } from "../ui/parts.tsx";
 import { useHandsOver } from "../ui/use.ts";
 import { isLast } from "../ui/way.ts";
-import { count, isRunning, short } from "../ui/words.ts";
+import { count, isRunning } from "../ui/words.ts";
 import { FieldValue } from "./Artifact.tsx";
 import type { Opens } from "./Artifacts.tsx";
 import { Notes, Others } from "./Asked.tsx";
@@ -46,7 +47,7 @@ export function Changes({ view, artifacts, bar, merges, free, named, asked }: { 
   const listed = task.phaseDetails.filter((phase) => made.includes(phase) || !phase.designs && onlyAside(phase));
   return (
     <Part id={CHANGES} title={task.review ? "Review" : "Changes"} says={listed.length === 0 && "Nothing yet"}>
-      {task.review && <Reviews of={task.review} projectId={task.projectId} />}
+      {task.review && <Reviews of={task.review} task={task} />}
       {sent && <There sent={sent} view={view} artifacts={artifacts} />}
       {/* While it is what the task is at, it stands above with the next tap. Later it only says what became of it. */}
       {pullRequest && (task.stage !== "on_its_way" || delivered(task) !== undefined && task.plan.merged.includes(delivered(task)!)) && <PullRequestPart task={task} project={view.project} quiet free={free} looking={undefined} look={() => undefined} next={undefined} asked={undefined} />}
@@ -87,7 +88,7 @@ function Step({ phase, view, open, bar, above }: { phase: Phase; view: TaskView;
   const title = <span className="flex flex-wrap items-baseline justify-between gap-x-4"><span id={`made-${phase.id}`} tabIndex={-1}><Inert text={phase.name} /></span><span className="text-sm font-normal text-muted-foreground"><Says phase={phase} view={view} /></span></span>;
   const body = () => (
     <Made phase={phase}>
-      {newer && <p className="text-muted-foreground">{isRunning(phase) ? "Not finished yet. " : !result && "It did not get to a result. "}The newest save is <Quote text={newer.note} />, <code>{short(newer.commit)}</code>.</p>}
+      {newer && <p className="text-muted-foreground">{isRunning(phase) ? "Not finished yet. " : !result && "It did not get to a result. "}The newest save is <Quote text={newer.note} />, <Commit task={view.task} phase={phase} commit={newer.commit} />.</p>}
       {onlyAside(phase) && (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
           <p className="text-muted-foreground">These edits are set aside as unfinished{taken.length ? <>. {taken.join(" ")}</> : ", and no other worker gets them."}</p>
@@ -123,12 +124,17 @@ function Made({ phase, children }: { phase: Phase; children: ReactNode }) {
 function Says({ phase, view: { task } }: { phase: Phase; view: TaskView }): ReactNode {
   const { result, save } = phase;
   const review = reviewBy(task, phase.id);
-  if (!result && review) return <>An earlier version, <code>{short(review.commit)}</code></>;
-  if (!result) return save ? `Save ${save.number}` : phase.status === "left_out" ? "Left out" : onlyAside(phase) && "Set aside";
+  if (!result && review) return <>An earlier version, <Commit task={task} phase={phase} commit={review.commit} /></>;
+  if (!result) {
+    if (!save) return phase.status === "left_out" ? "Left out" : onlyAside(phase) && "Set aside";
+    const by = madeCommit(task, phase, save.commit);
+    const label = `Save ${save.number}`;
+    return by ? <ExactLink panel={comparisonOf(by, save.commit)}>{label}</ExactLink> : label;
+  }
   const found = result.findings?.length ?? 0;
-  if (result.review) return <>{isReviewer(task, phase) && isOlder(task, phase) ? "An earlier version" : result.review.word === "clear" ? "Clear" : found ? count(found, "open finding") : "Findings"}{result.review.scope === "outside" && ", outside what you approved"}, <code>{short(result.commit)}</code></>;
+  if (result.review) return <>{isReviewer(task, phase) && isOlder(task, phase) ? "An earlier version" : result.review.word === "clear" ? "Clear" : found ? count(found, "open finding") : "Findings"}{result.review.scope === "outside" && ", outside what you approved"}, <Commit task={task} phase={phase} commit={result.commit} /></>;
   const { decision } = result;
-  return <>{decision ? decision.kind === "accepted" ? `Accepted by ${decision.leadSaid === undefined ? "you" : "the Lead"}` : "Sent back" : result.offer?.with === "lead" ? "With the Lead" : "Not decided yet"}, <code>{short(result.commit)}</code></>;
+  return <>{decision ? decision.kind === "accepted" ? `Accepted by ${decision.leadSaid === undefined ? "you" : "the Lead"}` : "Sent back" : result.offer?.with === "lead" ? "With the Lead" : "Not decided yet"}, <Commit task={task} phase={phase} commit={result.commit} /></>;
 }
 
 /** Of so many fields only those that a kind has an opinion about. The rest stands with the artifact itself. */
@@ -137,7 +143,9 @@ const MOST = 6;
 /** The pull request as GitHub has it. */
 function There({ sent, view, artifacts: { open } }: { sent: SentPullRequest; view: TaskView; artifacts: Opens }) {
   const { task } = view;
-  const artifact = task.artifacts.find(({ artifact }) => artifact.id === sent.artifactId)?.artifact;
+  const matches = task.artifacts.filter(({ artifact }) => artifact.id === sent.artifactId);
+  const artifact = matches.length === 1 ? matches[0]?.artifact : undefined;
+  const title = <><Inert text={sent.title} /> <span className="font-normal text-muted-foreground">#{sent.number}</span></>;
   const phase = task.phaseDetails.find((one) => one.result?.id === sent.resultId);
   const address = addressOf(sent);
   const state = standsOf(task, sent);
@@ -147,9 +155,9 @@ function There({ sent, view, artifacts: { open } }: { sent: SentPullRequest; vie
     <section aria-labelledby="there" className="grid grid-cols-[minmax(0,1fr)] rounded-lg border border-border [&_li:last-child>a]:rounded-b-lg">
       <div className="flex min-h-13 flex-wrap items-center gap-x-2.5 px-4 py-2">
         <Pull className="size-4 shrink-0" />
-        <h3 id="there" {...(artifact && menuOf(artifactPanel(task.id, artifact.id)))} className="min-w-0 flex-[1_1_14rem] truncate text-base font-semibold"><Inert text={sent.title} /> <span className="font-normal text-muted-foreground">#{sent.number}</span></h3>
+        <h3 id="there" {...(artifact && menuOf(artifactPanel(task.id, artifact.id)))} className="min-w-0 flex-[1_1_14rem] truncate text-base font-semibold">{artifact ? <ExactLink panel={artifactPanel(task.id, artifact.id)}>{title}</ExactLink> : title}</h3>
         {state && <PrBadge state={state} />}
-        {address && <a href={address} target="_blank" rel="noreferrer" className="inline-flex min-h-8 items-center gap-2 px-1 text-sm font-semibold text-foreground no-underline hover:underline touch:min-h-touch">GitHub <Outside className="size-3.5" /></a>}
+        {address && <a href={address} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-8 items-center gap-2 px-1 text-sm font-semibold text-foreground no-underline hover:underline touch:min-h-touch">GitHub <Outside className="size-3.5" /></a>}
         {artifact && <MoreAbout about={artifactPanel(task.id, artifact.id)} name={sent.title} className="size-touch" />}
         {artifact && <Button {...menuOf(artifactPanel(task.id, artifact.id))} variant="ghost" size="icon" aria-label="All about this pull request" onClick={() => open(artifact.id)}><ChevronRight /></Button>}
       </div>
@@ -160,7 +168,7 @@ function There({ sent, view, artifacts: { open } }: { sent: SentPullRequest; vie
         {/* What was sent can be a commit that only GitHub has. */}
         {phase?.result && <li><ChangesRow phase={phase} commit={phase.result.commit} view={view} /></li>}
       </ul>
-      <div className="px-4"><WhatWasSent sent={sent} /></div>
+      <div className="px-4"><WhatWasSent sent={sent} task={task} /></div>
     </section>
   );
 }

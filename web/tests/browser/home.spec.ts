@@ -516,7 +516,15 @@ test("what a reviewer found is read before the yes, with its weight and its plac
   await expect(lines.filter({ hasText: "A save gets lost." })).toHaveText(/^What the reviewer found: crates\/store\/src\/saves\.rs:42\s*Blocks A save gets lost\.$/);
   await expect(lines.filter({ hasText: "A word is wrong." })).toHaveText(/^General\s*Small A word is wrong\.$/);
   await expect(result).not.toContainText("Stopped it twice.");
+  const path = "crates/store/src/saves.rs";
+  const file = result.getByRole("link", { name: path, exact: true });
+  const panel = "changes.t-late.t-late-build.a41f09c2be70~" + JSON.stringify({ from: "3934f32c11de", to: "a41f09c2be70", file: path });
+  await expect(file).toHaveAttribute("href", (new URL(page.url()).hash || "#/") + "?" + new URLSearchParams({ panel }));
   await audit(page);
+  await file.click();
+  await expect(page.getByRole("heading", { name: "Changes of Build" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "All files" })).toBeVisible();
+  await expect(page.locator("details:visible").filter({ has: page.getByRole("link", { name: path, exact: true }) })).toContainText("phase.worker_may_write(save.worker)?;");
   expect(orchard.sent()).toEqual([]);
 });
 

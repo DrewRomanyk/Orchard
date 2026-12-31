@@ -1,5 +1,5 @@
-import { useState, type ComponentProps } from "react";
-import { Button, buttonVariants } from "../components/button.tsx";
+import { type ComponentProps } from "react";
+import { buttonVariants } from "../components/button.tsx";
 import { DialogFooter, DialogHeader } from "../components/dialog.tsx";
 import { Outside } from "../components/icons.tsx";
 import { Question, QuestionText, QuestionTitle } from "../components/question.tsx";
@@ -8,11 +8,11 @@ import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { openableAddress } from "../ui/chips.ts";
 
-/** Every address outside is a stranger's. The owner reads the whole of it and opens it themselves. */
-export function OpenLink({ url, close, instead }: { url: string | undefined; close: () => void; instead?: () => HTMLElement | null }) {
+/** An isolated frame cannot choose a destination on behalf of the owner. */
+export function OpenLink({ url, close }: { url: string | undefined; close: () => void }) {
   const safe = openableAddress(url);
   return (
-    <Question open={url !== undefined} close={close} {...(instead && { instead })} className="w-112">
+    <Question open={url !== undefined} close={close} className="w-112">
       <DialogHeader>
         <QuestionTitle>Open this outside of Orchard?</QuestionTitle>
         <QuestionText render={<p />}>{safe !== undefined ? "It opens in a new tab." : "Orchard does not open this address."}</QuestionText>
@@ -23,25 +23,21 @@ export function OpenLink({ url, close, instead }: { url: string | undefined; clo
   );
 }
 
-/** Opens an artifact's address outside Orchard, always through `OpenLink` with the exact shown address. */
-export function OpenOutside({ address, about, onOpen, className }: { address: string; about?: string | undefined; onOpen: (url: string) => void; className?: string }) {
+export function OpenOutside({ address, about, className }: { address: string; about?: string | undefined; className?: string }) {
   const label = about ? `Open ${plain(about)} outside` : "Open outside";
   return (
-    <Button variant="ghost" size="sm" aria-label={label} title={label} onClick={() => onOpen(address)} className={cn("shrink-0 gap-1 px-2 text-muted-foreground hover:text-foreground touch:min-h-touch", className)}>
+    <LinkOutside url={address} aria-label={label} title={label} className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "shrink-0 gap-1 px-2 text-muted-foreground no-underline hover:text-foreground touch:min-h-touch", className)}>
       Open<Outside className="size-3.5" />
-    </Button>
+    </LinkOutside>
   );
 }
 
-/** A link that asks first, whichever button of the mouse takes it. What it asks about stays the address that was there at the tap. */
-export function LinkOutside({ url, ...props }: { url: string } & Omit<ComponentProps<"a">, "href" | "target" | "rel" | "onClick" | "onAuxClick">) {
-  const [asked, ask] = useState<string>();
+export function Address({ url }: { url: string | undefined }) {
   const safe = openableAddress(url);
-  return (
-    <>
-      <a {...props} href={safe} target="_blank" rel="noopener noreferrer" aria-haspopup="dialog"
-        onClick={(event) => { event.preventDefault(); ask(url); }} onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); ask(url); } }} />
-      <OpenLink url={asked} close={() => ask(undefined)} />
-    </>
-  );
+  return safe && <span className="min-w-0 text-sm text-muted-foreground wrap-anywhere"><Inert text={safe} /></span>;
+}
+
+export function LinkOutside({ url, ...props }: { url: string } & Omit<ComponentProps<"a">, "href" | "target" | "rel" | "onClick" | "onAuxClick">) {
+  const safe = openableAddress(url);
+  return safe ? <a {...props} href={safe} target="_blank" rel="noopener noreferrer" /> : <span>{props.children}</span>;
 }
