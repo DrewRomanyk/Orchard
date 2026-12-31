@@ -428,12 +428,20 @@ fn waits_and_says_so(says_no: bool) {
     desk.until_asked(1, "asked");
     desk.bot("failed");
     desk.look();
+    let trace = |when: &str| {
+        eprintln!("{when}: {:?}", desk.outside.place.rows("SELECT printf('state=%s next_at=%s stopped=%s replaced=%d',state,coalesce(next_at,'NULL'),coalesce(stopped,'NULL'),replaced) FROM action_requests"));
+    };
+    trace("before drop");
     let there = host.task(task);
     let path = format!("/api/tasks/{task}");
     host.tap(&format!("{path}/drop"), &dropping(&there));
+    trace("dropped");
+    desk.look();
+    trace("refreshed while dropped");
     let up = json!({"publication": approval(&there)["publication"]});
     host.tap(&format!("{path}/take-up"), &up);
     let due = |minutes: u32| {
+        trace(&format!("due({minutes})"));
         desk.outside.place.sql(&format!(
             "UPDATE action_requests SET next_at=unixepoch()*1000-{minutes}*60000 WHERE next_at IS NOT NULL"
         ));
