@@ -16,6 +16,8 @@ const isHere = (repository) => existsSync(`${upstreams}${repository}.git`);
 export class Refused extends Error {}
 export const signedIn = (host) => host === HOST;
 export const signIn = () => `This demo knows only the pull requests of ${WEB} and ${PAYMENTS} at https://${HOST}.`;
+// The demo has check results but no job logs.
+export const textOf = async () => null;
 
 const people = { mira: 4101, jo: 4102, "ridgeline-preview": 4103, sam: 4104, you: 4100 };
 const actor = (login) => ({ __typename: login === "ridgeline-preview" ? "Bot" : "User", login, databaseId: people[login] });
