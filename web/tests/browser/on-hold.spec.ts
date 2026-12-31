@@ -28,9 +28,10 @@ test("the owner holds a merge with one tap, sees who did, and takes it away agai
   await expect(held(page)).toHaveCount(0);
   await menu(page).click();
   await page.getByRole("menuitem", { name: "Hold the merge" }).click();
-  await expect(held(page)).toContainText(`On hold in Orchard. ${orchard.mock.artifacts.owner} set this`);
+  await expect(held(page)).toContainText(`, by ${orchard.mock.artifacts.owner}.`);
   await expect(page.getByText("On hold. Nothing merges it now.")).toBeAttached();
-  await expect(held(page)).toContainText("your own tap does not either");
+  await expect(held(page)).toContainText("On hold since");
+  await expect(held(page)).toContainText("Nothing in Orchard merges this.");
   await expect(held(page)).toBeFocused();
   await expect(overview(page).getByRole("status")).toContainText("On hold");
   await expect(merges(page)).toHaveCount(0);
@@ -43,7 +44,8 @@ test("the owner holds a merge with one tap, sees who did, and takes it away agai
   await expect(page.getByRole("menu")).toHaveCount(0);
   await audit(page);
 
-  await expect(held(page)).not.toContainText("It merges by itself");
+  await expect(held(page)).not.toContainText("it merges by itself");
+  await expect(held(page)).toContainText("Without the hold you merge it with a tap.");
   await held(page).getByRole("button", { name: "Take the hold away" }).click();
   await expect(held(page)).toHaveCount(0);
   await expect(merges(page)).toHaveCount(1);
@@ -62,10 +64,10 @@ test("a label that holds it says who set it, and only its source can take it awa
   // The owner can hold it too, and then both have to go.
   await menu(page).click();
   await page.getByRole("menuitem", { name: "Hold the merge" }).click();
-  await expect(held(page)).toContainText("On hold in Orchard.");
+  await expect(held(page)).toContainText("On hold since");
   reads(orchard, { on_hold: false, held_by: undefined });
   await expect(held(page)).not.toContainText("set by kim");
-  await expect(held(page)).toContainText("On hold in Orchard.");
+  await expect(held(page)).toContainText("On hold since");
 });
 
 test("what nobody can tell is no yes, and a merge under way is not stopped by a hold", async ({ page, orchard }) => {
@@ -87,14 +89,14 @@ test("a hold on another artifact with the same change says on which one, and can
   const pull = orchard.mock.artifacts.all.get("art-pull")!;
   pull.held = { number: 5, by: orchard.mock.artifacts.owner, at: "2026-12-28T10:00:00Z", on: "The card <b>" };
   await orchard.open(PULL);
-  await expect(held(page)).toContainText(`On hold in Orchard, on “The card <b>”. ${orchard.mock.artifacts.owner} set this`);
-  await expect(held(page)).toContainText("there, and that is the same change. Until it is taken away");
+  await expect(held(page)).toContainText(`, by ${orchard.mock.artifacts.owner}.`);
+  await expect(held(page)).toContainText("Also on “The card <b>”, the same change.");
   await expect(held(page)).toContainText("Taking it away ends the hold there too.");
   await audit(page);
   // It can hold this one by itself as well.
   await menu(page).click();
   await page.getByRole("menuitem", { name: "Hold the merge" }).click();
-  await expect(held(page)).toContainText(`On hold in Orchard. ${orchard.mock.artifacts.owner} set this`);
+  await expect(held(page)).toContainText(`, by ${orchard.mock.artifacts.owner}.`);
   await held(page).getByRole("button", { name: "Take the hold away" }).click();
   await expect(held(page)).toHaveCount(0);
 });
@@ -103,9 +105,10 @@ test("a hold in a project that is deleted now still counts, and ends here", asyn
   const pull = orchard.mock.artifacts.all.get("art-pull")!;
   pull.held = { number: 5, by: orchard.mock.artifacts.owner, at: "2026-12-28T10:00:00Z", on: "" };
   await orchard.open(PULL);
-  await expect(held(page)).toContainText(`On hold in Orchard. ${orchard.mock.artifacts.owner} set this`);
-  await expect(held(page)).toContainText("for the same change, in a project that is deleted now. Until it is taken away");
-  await expect(held(page)).not.toContainText("It merges by itself");
+  await expect(held(page)).toContainText(`, by ${orchard.mock.artifacts.owner}.`);
+  await expect(held(page)).toContainText("This is the same change in a project that is deleted now.");
+  await expect(held(page)).not.toContainText("it merges by itself");
+  await expect(held(page)).toContainText("Without the hold you merge it with a tap.");
   await audit(page);
   // The one that the owner sets here is another hold, and the button is for that one at once.
   await menu(page).click();
@@ -137,7 +140,7 @@ test("holding a queued pull request still points to the place to stop it", async
   await menu(page).click();
   await page.getByRole("menuitem", { name: "Hold the merge" }).click();
   await expect(overview(page).getByRole("status")).toContainText("In merge queue");
-  await expect(held(page)).toContainText("It can still be merged");
+  await expect(held(page)).toContainText("The merge was already sent. It can still be merged.");
   const link = held(page).getByRole("link", { name: "Open the pull request" });
   const url = orchard.mock.artifacts.all.get("art-pull")!.link!;
   await expect(link).toHaveAttribute("href", url);
@@ -165,14 +168,40 @@ test("the owner sees what a rule may do before releasing a hold", async ({ page,
   const shown = artifacts.shown.bind(artifacts);
   artifacts.shown = (key) => {
     const one = shown(key);
-    if (one.hold) one.hold.byItself = true;
+    if (one.hold) {
+      one.hold.byItself = true;
+      one.hold.afterHold = "Without the hold it merges by itself once checks and reviews are good.";
+    }
     return one;
   };
   await orchard.open(PULL);
   await menu(page).click();
   await page.getByRole("menuitem", { name: "Hold the merge" }).click();
-  await expect(held(page)).toContainText("It merges by itself once checks and reviews are good.");
+  await expect(held(page)).toContainText("Without the hold it merges by itself once checks and reviews are good.");
   await held(page).getByRole("button", { name: "Take the hold away" }).click();
   await expect(held(page)).toHaveCount(0);
   expect(orchard.sent().filter(({ path }) => path.endsWith("/act"))).toHaveLength(0);
+});
+
+test("a new automatic rule stops a release from the old page", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  const pull = artifacts.all.get("art-pull")!;
+  pull.held = { number: 3, by: artifacts.owner, at: "2026-12-28T10:00:00Z" };
+  await orchard.open(PULL);
+  await expect(held(page)).toContainText("Without the hold you merge it with a tap.");
+  const words = "Without the hold it merges by itself once checks and reviews are good and “Stacked” is “no”.";
+  await page.route("**/hold/end", async (route) => {
+    const shown = artifacts.shown.bind(artifacts);
+    artifacts.shown = (key) => {
+      const one = shown(key);
+      if (one.hold) one.hold.afterHold = words;
+      return one;
+    };
+    await route.continue();
+  });
+  await held(page).getByRole("button", { name: "Take the hold away" }).click();
+  await expect(page.getByText("This has changed since the page showed it.")).toBeVisible();
+  expect(pull.held?.number).toBe(3);
+  await page.reload();
+  await expect(held(page)).toContainText(words);
 });

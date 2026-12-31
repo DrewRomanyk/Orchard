@@ -807,6 +807,10 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
         ByItself::Asks(&[Action::Answer, Action::Merge, Action::Flag, Action::Outside]),
         &["begin_by_rule", "prepare_action", "send_prepared"],
     ),
+    (
+        ByItself::Asks(&[Action::Merge, Action::Outside]),
+        &["may_still_merge"],
+    ),
     (ByItself::Asks(&[Action::Flag]), &["may_still_move"]),
     (ByItself::Asks(&[Action::Flag, Action::Start]), &["move_on"]),
     (
@@ -841,7 +845,6 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "person_is_unknown",
             "end_interrupt",
             "observe_merge",
-            "may_still_merge",
         ],
     ),
     (

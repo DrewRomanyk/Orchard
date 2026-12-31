@@ -661,6 +661,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "TEXT CHECK (hold IN ('none', 'no', 'yes', 'unknown'))",
         ),
         ("artifacts", "look_after_hold", "INTEGER"),
+        ("artifacts", "queue_seen", "TEXT CHECK (json_valid(queue_seen))"),
         ("artifacts", "merge_after", "INTEGER NOT NULL DEFAULT 0"),
         (
             "needs_person",
@@ -807,6 +808,8 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 0 CHECK (kept IN (0, 1))",
         ),
         ("artifact_actions", "does", "TEXT CHECK (json_valid(does))"),
+        ("artifact_actions","merge_sent","INTEGER CHECK (merge_sent IN (0, 1))"),
+        ("action_requests","previous_try","TEXT CHECK (json_valid(previous_try))"),
         (
             "artifact_actions",
             "held",

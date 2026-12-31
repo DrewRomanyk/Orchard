@@ -1010,14 +1010,15 @@ impl Store {
         .await
     }
 
-    /// Right before the program of a merge starts that asks nothing itself. The merge is written down
-    /// already, and since then somebody can have set a hold, also one that is over by now.
+    /// Last permission, after the source checked its labels or just before starting a program that
+    /// never asks. A hold and this handoff are ordered by the same write lock.
     pub async fn may_still_merge(
         &self,
         space: &str,
         id: &str,
         operation: &str,
         kind: &OfKind,
+        prepared: Option<&PreparedAction>,
     ) -> Result<bool> {
         self.before_request(async |tx| {
             type Row = (String, String, String, String, String, bool, Option<String>);
@@ -1046,17 +1047,54 @@ impl Store {
             if merge_gate(tx, here, of_kind, what, by).await?.is_some() {
                 return Ok(false);
             }
-            if !by_rule {
-                return Ok(true);
-            }
-            let now = says_now(tx, space, &artifact).await?;
-            let free = merging(tx, here, of_kind, what, (&version, &now)).await?;
-            let Some(task) = task.filter(|_| free == Merging::Free) else {
+            if !kind_allowed(tx, space, &artifact, &kind.digest).await?
+                || overrides::counts(tx, space, &name).await?.unwrap_or(0) != kind.over
+                || crate::artifact_actions::only_archived(&mut *tx, space, &artifact).await?
+            {
                 return Ok(false);
-            };
-            let at = (space, &*artifact, &*action);
-            let kept = needs(tx, at, (&task, &says), of_kind).await?;
-            Ok(kept.is_none())
+            }
+            if by_rule {
+                let now = says_now(tx, space, &artifact).await?;
+                let free = merging(tx, here, of_kind, what, (&version, &now)).await?;
+                let Some(task) = task.filter(|_| free == Merging::Free) else {
+                    return Ok(false);
+                };
+                let at = (space, &*artifact, &*action);
+                if let Some(plan) = prepared {
+                    let place = Place {
+                        space,
+                        project: &plan.rule.project,
+                        task: &task,
+                        artifact: &artifact,
+                        action: &action,
+                    };
+                    if plan.operation != operation
+                        || plan.task != task
+                        || plan.artifact != artifact
+                        || is_over(tx, space, &task, plan.rule.choice.who).await?
+                        || counts(tx, place, &name, kind).await?.as_ref() != Some(&plan.rule)
+                        || stamp(tx, space, plan.what(), &plan.rule.project).await? != plan.stamp
+                    {
+                        return Ok(false);
+                    }
+                    if let Some(draft) = plan.what().draft
+                        && !may_act(tx, draft.worker).await?
+                    {
+                        return Ok(false);
+                    }
+                }
+                if needs(tx, at, (&task, &says), of_kind).await?.is_some() {
+                    return Ok(false);
+                }
+            }
+            let sent = sqlx::query(
+                "UPDATE artifact_actions SET merge_sent=1 WHERE space=? AND id=? AND merge_sent=0",
+            )
+            .bind(space)
+            .bind(id)
+            .execute(tx)
+            .await?;
+            Ok(sent.rows_affected() == 1)
         })
         .await
     }
@@ -1103,6 +1141,10 @@ pub struct PreparedAction {
 }
 
 impl PreparedAction {
+    pub fn kind(&self) -> &OfKind {
+        &self.kind
+    }
+
     fn what(&self) -> ToActFor<'_> {
         ToActFor {
             artifact: &self.artifact,
@@ -1921,7 +1963,8 @@ async fn standing(
     .await?;
     let paused = pace(tx, space, For::Lead(project), None).await? == orchard_core::Pace::Paused;
     let (acted_on_version, before, in_a_row): (bool, Option<i64>, i64) = sqlx::query_as(
-        "WITH here AS (SELECT * FROM artifact_actions WHERE space=?1 AND artifact=?2)
+        "WITH here AS (SELECT * FROM artifact_actions WHERE space=?1 AND artifact=?2
+            AND NOT (held AND merge_sent IS 0 AND state='refused'))
         SELECT EXISTS (SELECT 1 FROM here WHERE action=?3 AND version=?4
                 AND state NOT IN ('asks','declined','outdated')),
             (SELECT max(decided_at) FROM here WHERE action=?3 AND rule IS NOT NULL),

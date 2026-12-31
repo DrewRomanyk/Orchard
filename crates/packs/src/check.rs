@@ -437,8 +437,8 @@ impl<'a> Play<'a> {
                 .as_str()
                 .is_some_and(|name| self.kind.asks_before.contains(name));
         let mut granted = false;
-        let mut yes = || {
-            granted = true;
+        let mut yes = |send| {
+            granted = send;
             Ok(())
         };
         let said = self.kind.ask_with(

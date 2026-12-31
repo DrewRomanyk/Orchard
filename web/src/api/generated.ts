@@ -1740,6 +1740,8 @@ export type EndHold = {
   requestId: string,
   /** `OwnHold.number` on screen. */
   number: number,
+  /** The automatic merge and its conditions as shown by `MergeHold`. */
+  afterHold?: string,
 };
 
 export type EndRules = {
@@ -3163,6 +3165,8 @@ export type MergeHold = {
   underWay: boolean,
   /** A rule can merge this once every hold is gone. */
   byItself?: boolean,
+  /** What can merge by itself if the owner releases the hold, across the whole address. */
+  afterHold?: string,
   /** The address that reported a queue entry, which can be different from this card. */
   stopAt?: string,
   /** The owner set it in Orchard. */

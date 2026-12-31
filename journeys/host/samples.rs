@@ -1927,7 +1927,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "version": "9c1d", "reading": 3, "again": 1, "byItself": [acts_then()]}),
         ),
         ("HoldMerge", json!({"requestId": "1"})),
-        ("EndHold", json!({"requestId": "1", "number": 7})),
+        (
+            "EndHold",
+            json!({"requestId": "1", "number": 7, "afterHold":"Without the hold it merges by itself once checks and reviews are good."}),
+        ),
         ("TakeBackKind", json!({"requestId": "1", "at": AT})),
         (
             "ChoosePerson",
@@ -3418,6 +3421,9 @@ pub fn artifact() -> Artifact {
         }),
         hold: Some(MergeHold {
             by_itself: Some(true),
+            after_hold: Some(s(
+                "Without the hold it merges by itself once checks and reviews are good.",
+            )),
             stop_at: Some(s("https://example.org/changes/7")),
             unknown: false,
             under_way: true,

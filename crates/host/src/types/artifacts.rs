@@ -515,6 +515,8 @@ sent! {
         ;
         /// A rule can merge this once every hold is gone.
         by_itself: bool,
+        /// What can merge by itself if the owner releases the hold, across the whole address.
+        after_hold: String,
         /// The address that reported a queue entry, which can be different from this card.
         stop_at: String,
         /// The owner set it in Orchard.
@@ -947,6 +949,8 @@ received! {
         request_id: RequestId,
         /// `OwnHold.number` on screen.
         number: i64,
+        /// The automatic merge and its conditions as shown by `MergeHold`.
+        after_hold: Option<String>,
     }
 
     /// It also takes back the yes.

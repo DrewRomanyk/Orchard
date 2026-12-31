@@ -1053,7 +1053,12 @@ impl Kind {
 
     /// Everything that is no clear answer is unsure. Only a program that never started did nothing.
     pub fn act(&self, ask: Ask<'_>, act: &Act<'_>) -> (Acted, String) {
-        self.act_checked(ask, act, None, &mut || Err("No permission to send.".into()))
+        self.act_checked(
+            ask,
+            act,
+            None,
+            &mut |_| Err("No permission to send.".into()),
+        )
     }
 
     pub fn act_checked(
@@ -1061,7 +1066,7 @@ impl Kind {
         ask: Ask<'_>,
         act: &Act<'_>,
         account: Option<&str>,
-        decide: &mut dyn FnMut() -> Result<(), String>,
+        decide: &mut dyn FnMut(bool) -> Result<(), String>,
     ) -> (Acted, String) {
         let mut body = self.action_body(act, "act");
         // The others have no hold to look for.
@@ -1073,9 +1078,11 @@ impl Kind {
         }
         if self.asks_before.contains(act.action) {
             let mut decision = None;
-            let mut check = || {
-                let answer = decide();
-                decision = Some(answer.clone());
+            let mut check = |send| {
+                let answer = decide(send);
+                if send || answer.is_err() {
+                    decision = Some(answer.clone());
+                }
                 answer
             };
             let result = self.outcome(ask, &body, true, Some(&mut check), |lines| {
@@ -1153,7 +1160,7 @@ impl Kind {
         ask: Ask<'_>,
         body: &Json,
         changes: bool,
-        decide: Option<&mut dyn FnMut() -> Result<(), String>>,
+        decide: Option<&mut dyn FnMut(bool) -> Result<(), String>>,
         read: impl FnOnce(Vec<Line>) -> Result<Acted, String>,
     ) -> (Acted, String) {
         let answered = self.ask_with(ask, body, decide).and_then(|said| {
@@ -1223,7 +1230,7 @@ impl Kind {
         &self,
         ask: Ask<'_>,
         question: &Json,
-        decide: Option<&mut dyn FnMut() -> Result<(), String>>,
+        decide: Option<&mut dyn FnMut(bool) -> Result<(), String>>,
     ) -> Result<Answers, Problem> {
         self.collect_answers(ask, question, decide, |_| {})
     }
@@ -1232,7 +1239,7 @@ impl Kind {
         &self,
         ask: Ask<'_>,
         question: &Json,
-        mut decide: Option<&mut dyn FnMut() -> Result<(), String>>,
+        mut decide: Option<&mut dyn FnMut(bool) -> Result<(), String>>,
         incomplete: impl FnOnce(Vec<Line>),
     ) -> Result<Answers, Problem> {
         let mut log = Log::default();
@@ -1256,23 +1263,40 @@ impl Kind {
             };
             (ask.may_start)().map_err(Why::NotStarted)?;
             let (send, receive) = std::sync::mpsc::channel();
+            let mut send = Some(send);
+            let mut preparing = false;
             call.converse(&mut log, decide.is_some().then_some(receive), &mut |line| {
                 ensure(!done, || "it wrote a line after done".into())?;
                 let line: Map<String, Json> = serde_json::from_str(line)
                     .map_err(|_| "a line is no JSON object".to_owned())?;
-                if line.contains_key("mayI") {
+                if line.contains_key("mayI") || line.contains_key("prepareMerge") {
+                    let prepare = line.get("prepareMerge") == Some(&Json::Bool(true));
+                    let allowed = prepare
+                        && !preparing
+                        && (question["merges"] == true || question["action"] == "merge");
                     ensure(
-                        lines.is_empty() && line.len() == 1 && line["mayI"] == true,
+                        lines.is_empty()
+                            && line.len() == 1
+                            && (allowed || line.get("mayI") == Some(&Json::Bool(true))),
                         || "Invalid last question.".into(),
                     )?;
-                    let check = decide.take().ok_or("Unexpected last question.")?;
-                    let reply = match check() {
+                    let check = decide.as_mut().ok_or("Unexpected last question.")?;
+                    let reply = match check(!prepare) {
+                        Ok(()) if prepare => json!({"ready":true}),
                         Ok(()) => json!({"yes":true}),
                         Err(why) => json!({"no":why}),
                     };
-                    return send
+                    send.as_ref()
+                        .ok_or("Unexpected last question.")?
                         .send(format!("{reply}\n"))
-                        .map_err(|_| "The program closed its input.".into());
+                        .map_err(|_| "The program closed its input.".to_owned())?;
+                    if prepare && reply.get("ready").is_some() {
+                        preparing = true;
+                    } else {
+                        decide = None;
+                        send = None;
+                    }
+                    return Ok(());
                 }
                 match line.get("done") {
                     Some(Json::Bool(true)) if line.len() == 1 => done = true,

@@ -638,6 +638,13 @@ impl Store {
         .bind(space)
         .execute(&mut *tx)
         .await?;
+        let stopped:Vec<String> = sqlx::query_scalar(
+            "UPDATE artifact_actions SET state='refused',ended_at=?,says='The merge was held before it was sent.'
+            WHERE space=? AND state='running' AND held AND merge_sent=0 RETURNING id")
+            .bind(now).bind(space).fetch_all(&mut *tx).await?;
+        for id in &stopped {
+            answered(&mut tx, space, id, ActionState::Refused, now).await?;
+        }
         let unsure = sqlx::query(
             "UPDATE artifact_actions SET state='unsure', says=?, ended_at=?
             WHERE space=? AND state='running'",
@@ -649,7 +656,9 @@ impl Store {
         .await?;
         tx.commit().await?;
         let count = never_sent.rows_affected() + unsure.rows_affected();
-        Ok(usize::try_from(count).unwrap_or(usize::MAX))
+        Ok(usize::try_from(count)
+            .unwrap_or(usize::MAX)
+            .saturating_add(stopped.len()))
     }
 
     /// The owner found out whether an unsure one happened, or what became of a request without an

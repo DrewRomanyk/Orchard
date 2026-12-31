@@ -401,7 +401,7 @@ fn an_old_yes_after_a_draft_does_not_allow_a_new_merge_rule() {
             let own = orchard.tap(&format!("{at}/hold"), &json!({}));
             orchard.tap(
                 &format!("{at}/hold/end"),
-                &json!({"number":own["hold"]["own"]["number"]}),
+                &json!({"number":own["hold"]["own"]["number"],"afterHold":own["hold"]["afterHold"]}),
             );
             assert_eq!(
                 orchard.refused(&path, &before).0,
@@ -422,7 +422,7 @@ fn an_old_yes_after_a_draft_does_not_allow_a_new_merge_rule() {
             assert_eq!(desk.merges(), 0);
             let released = orchard.tap(
                 &format!("{at}/hold/end"),
-                &json!({"number":own["hold"]["own"]["number"]}),
+                &json!({"number":own["hold"]["own"]["number"],"afterHold":now["hold"]["afterHold"]}),
             );
             assert_eq!(released["afterDraft"], Value::Null, "{released}");
             look();

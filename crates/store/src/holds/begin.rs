@@ -55,6 +55,7 @@ impl Start<'_> {
             .into_iter()
             .map(Action::name)
             .collect::<Vec<_>>();
+        let merge_sent = does.contains(&Action::Merge.name()).then_some(false);
         let (task, rule) = self.rule.unzip();
         let kind = self.kind.1;
         let id = if let Some(draft) = self.proposal {
@@ -62,12 +63,12 @@ impl Start<'_> {
             let done=sqlx::query(
                 "UPDATE artifact_actions SET state='running', by=iif(?16 IS NOT NULL OR input=?1,by,'owner'),
                     input=?1, digest=?2, words=?3, operation=?4, decided_by=?5, decided_at=?6,
-                    again_of=?7, runs=?13, settings=?14, does=?15, rule=coalesce(?16,rule)
+                    again_of=?7, runs=?13, settings=?14, does=?15, rule=coalesce(?16,rule), merge_sent=?17
                  WHERE space=?8 AND id=?9 AND state='asks' AND artifact=?10 AND action=?11 AND version=?12")
                 .bind(input).bind(&kind.digest).bind(json(self.words)).bind(self.operation)
                 .bind(self.owner).bind(now).bind(self.again_of).bind(self.space).bind(draft)
                 .bind(self.artifact).bind(self.action).bind(self.version).bind(self.runs)
-                .bind(values_json(&kind.settings)).bind(json(&does)).bind(rule)
+                .bind(values_json(&kind.settings)).bind(json(&does)).bind(rule).bind(merge_sent)
                 .execute(tx).await?;
             if done.rows_affected() != 1 {
                 return Ok(Err(Refusal::Outdated));
@@ -82,12 +83,12 @@ impl Start<'_> {
             };
             sqlx::query(
                 "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,
-                    words,operation,state,by,task,at,decided_by,rule,decided_at,runs,settings,does,again_of)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'running',?10,?11,?12,?13,?14,?12,?15,?16,?17,?18)")
+                    words,operation,state,by,task,at,decided_by,rule,decided_at,runs,settings,does,again_of,merge_sent)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'running',?10,?11,?12,?13,?14,?12,?15,?16,?17,?18,?19)")
                 .bind(self.space).bind(&id).bind(self.artifact).bind(self.action).bind(input)
                 .bind(self.version).bind(&kind.digest).bind(json(self.words)).bind(self.operation)
                 .bind(who.name()).bind(task).bind(now).bind(self.owner).bind(rule).bind(self.runs)
-                .bind(values_json(&kind.settings)).bind(json(&does)).bind(self.again_of)
+                .bind(values_json(&kind.settings)).bind(json(&does)).bind(self.again_of).bind(merge_sent)
                 .execute(tx).await?;
             id
         };

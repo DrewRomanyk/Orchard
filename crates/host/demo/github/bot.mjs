@@ -125,7 +125,7 @@ function shown(number, all, like) {
   const began = like.createdAt;
   return {
     ...like, id: idOf(number), number, title, url, body: "In this repository only the bot merges, once somebody writes `/merge`.", headRefOid: head, headRefName: `doors/${number}`, isDraft: false,
-    state: merged ? "MERGED" : "OPEN", mergeStateStatus: merges, reviewDecision: null,
+    state: merged ? "MERGED" : "OPEN", isInMergeQueue: !!all.queued, mergeStateStatus: merges, reviewDecision: null,
     headRepositoryOwner: { login: "ridgeline" }, repository: { ...like.repository, nameWithOwner: PLACE },
     baseRef: { ...like.baseRef, branchProtectionRule: demands ? { requiredStatusChecks: [{ context: demands, app: null }] } : null }, ...labels(all.labels, like),
     reviewRequests: list([]), asked: list([]), threads: list([]), ...reviewed(url, PULLS[number], like),

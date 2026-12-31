@@ -2606,7 +2606,8 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     let path = switch::at(&other, "/hold");
     let held = taps.tap("POST /api/artifacts/:id/hold", &path, &json!({}));
     let path = switch::at(&other, "/hold/end");
-    let end = json!({"number": held["hold"]["own"]["number"]});
+    let end =
+        json!({"number": held["hold"]["own"]["number"],"afterHold":held["hold"]["afterHold"]});
     let free = taps.tap("POST /api/artifacts/:id/hold/end", &path, &end);
     assert_eq!(free["hold"]["own"], Value::Null);
     assert!(

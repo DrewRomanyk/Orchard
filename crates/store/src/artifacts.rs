@@ -307,11 +307,11 @@ impl Store {
                 AND (p.done IS NULL OR EXISTS (SELECT 1 FROM action_requests q
                     WHERE q.space=a.space AND q.artifact=a.id AND q.replaced=0
                     AND q.next_at IS NOT NULL)
-                OR a.changed_at>?2 AND EXISTS (SELECT 1 FROM action_rules r
+                OR (a.look_after_hold IS NOT NULL OR a.changed_at>?2) AND EXISTS (SELECT 1 FROM action_rules r
                     WHERE r.space=l.space AND r.project=t.project AND r.kind=a.kind
                     AND r.who='by_itself' AND r.ended_at IS NULL AND r.binds IS NULL
                     AND (r.task IS NULL OR r.task=t.id) AND (r.artifact IS NULL OR r.artifact=a.id))
-                    OR a.changed_at>?2 AND a.kind IN ({BY_ITSELF})
+                    OR (a.look_after_hold IS NOT NULL OR a.changed_at>?2) AND a.kind IN ({BY_ITSELF})
                     OR {STILL_WANTED})
                 AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=l.space AND d.task=l.task
                     AND d.taken_up IS NULL)

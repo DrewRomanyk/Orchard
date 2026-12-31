@@ -24,16 +24,21 @@ const WHY_NOT = {
 let permission;
 let stillFree = async () => {};
 let written = false;
-async function write(...request) {
-  await permission();
+let prepareMerge;
+async function beforeWrite() {
+  if (prepareMerge) await permission(true);
   await stillFree();
+  await permission();
+}
+
+async function write(...request) {
+  await beforeWrite();
   written = true;
   return send(...request);
 }
 
 async function mutate(...request) {
-  await permission();
-  await stillFree();
+  await beforeWrite();
   written = true;
   return graphql(...request);
 }
@@ -51,7 +56,7 @@ class Held extends Refused {
 }
 
 /**
- * The very last question before a merge. It comes after the yes of Orchard, because that can take over a minute, and
+ * After Orchard records the action and before it gives permission to send.
  * GitHub has no way to merge only if a label is not there. Nor does it compare the commit for a comment that a bot
  * waits for.
  */
@@ -138,6 +143,7 @@ const actions = {
 
 export async function act(host, id, { artifact: { version }, action, input, operation, account, settings, merges }, mayI) {
   permission = mayI;
+  prepareMerge = merges || action === "merge";
   // A comment can merge too, where a bot does it.
   if (merges || action === "merge") stillFree = () => notHeld(host, id, version, settings);
   try {

@@ -347,13 +347,17 @@ pub(crate) async fn begin(
     bound: &Bound,
     by_owner: bool,
 ) -> Result<()> {
-    let (artifact, name, version): (String, String, String) = sqlx::query_as(
-        "SELECT artifact, action, version FROM artifact_actions WHERE space=? AND id=?",
-    )
-    .bind(space)
-    .bind(action)
-    .fetch_one(&mut *tx)
-    .await?;
+    let (artifact, name, version, previous): (String, String, String, Option<String>) =
+        sqlx::query_as(
+            "SELECT a.artifact, a.action, a.version,
+                (SELECT json_array(r.action,r.next_at) FROM action_requests r
+                WHERE r.space=a.space AND r.artifact=a.artifact AND r.name=a.action AND r.replaced=0)
+            FROM artifact_actions a WHERE a.space=? AND a.id=?",
+        )
+        .bind(space)
+        .bind(action)
+        .fetch_one(&mut *tx)
+        .await?;
     let seen = parts(tx, space, &artifact).await?.runs.into_iter();
     let seen: BTreeSet<_> = seen.map(|run| (run.name, run.run)).collect();
     // Orchard would not have gone on by itself, so this tap begins to count.
@@ -370,8 +374,8 @@ pub(crate) async fn begin(
     .await?;
     sqlx::query(
         "INSERT INTO action_requests(space,action,artifact,name,version,later,holds,seen,state,bound,
-            new_count)
-        VALUES (?,?,?,?,?,?,?,?,'sending',?,?)",
+            new_count,previous_try)
+        VALUES (?,?,?,?,?,?,?,?,'sending',?,?,?)",
     )
     .bind(space)
     .bind(action)
@@ -383,6 +387,7 @@ pub(crate) async fn begin(
     .bind(json(&seen))
     .bind(json(bound))
     .bind(by_owner && anew == Some(true))
+    .bind(previous)
     .execute(tx)
     .await?;
     Ok(())
@@ -714,6 +719,53 @@ pub(crate) async fn answered(
             .await?;
         }
         ActionState::Refused | ActionState::DidNot => {
+            // No request left Orchard. The declined action remains visible, but neither a first
+            // attempt nor a retry can spend a try or displace the preceding one.
+            let held: Option<(String, String, bool)> = sqlx::query_as(
+                "SELECT artifact, action, rule IS NOT NULL FROM artifact_actions
+                WHERE space=? AND id=? AND held AND merge_sent=0",
+            )
+            .bind(space)
+            .bind(action)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if let Some((artifact, name, by_rule)) = held {
+                if by_rule {
+                    sqlx::query(
+                        "UPDATE artifacts SET in_a_row=max(in_a_row-1,0) WHERE space=? AND id=?",
+                    )
+                    .bind(space)
+                    .bind(&artifact)
+                    .execute(&mut *tx)
+                    .await?;
+                    sqlx::query("DELETE FROM rule_grounds WHERE space=? AND last=?")
+                        .bind(space)
+                        .bind(action)
+                        .execute(&mut *tx)
+                        .await?;
+                }
+                let removed: Option<Option<String>> = sqlx::query_scalar(
+                    "DELETE FROM action_requests WHERE space=? AND action=?
+                    AND state='sending' AND replaced=0 RETURNING previous_try",
+                )
+                .bind(space)
+                .bind(action)
+                .fetch_optional(&mut *tx)
+                .await?;
+                if let Some(previous) = removed.flatten() {
+                    sqlx::query(
+                        "UPDATE action_requests SET replaced=0,next_at=?2->>1
+                        WHERE space=?1 AND action=(?2->>0) AND artifact=?3 AND name=?4 AND replaced=1",
+                    )
+                    .bind(space)
+                    .bind(previous)
+                    .bind(artifact)
+                    .bind(name)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                return Ok(());
+            }
             let place: Option<(String, String)> = sqlx::query_as(
                 "UPDATE action_requests SET state='failed', why='unknown', ended_at=?1
                 WHERE space=?2 AND action=?3 AND state='sending'

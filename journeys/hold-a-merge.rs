@@ -968,7 +968,9 @@ async fn a_tap_from_before_a_hold_does_not_outlive_it() -> Result<()> {
         done(store.end_hold(tap(), there, number).await?);
         let sends = async |id: &str, operation: &str| {
             let kind = &change.kind;
-            let begins = store.may_still_merge("home", id, operation, kind).await?;
+            let begins = store
+                .may_still_merge("home", id, operation, kind, None)
+                .await?;
             let asks = store.send_tapped("home", id, operation, kind, 9).await?;
             assert_eq!(begins, asks, "both ways to start it");
             Ok::<_, sqlx::Error>(asks)
@@ -1036,7 +1038,7 @@ async fn what_a_rule_began_does_not_start_if_something_came_in_between() -> Resu
             "no answer" => change.cannot_read(&change.id).await?,
             _ => {}
         }
-        let may = store.may_still_merge("home", &id, &operation, &change.kind);
+        let may = store.may_still_merge("home", &id, &operation, &change.kind, None);
         assert_eq!(may.await?, came == "nothing", "{came}");
     }
     Ok(())
@@ -1688,6 +1690,27 @@ async fn a_rejected_older_reading_cannot_move_a_card_or_hold_the_new_commit() ->
     assert_eq!(view.link.as_deref(), Some(ADDRESS));
     assert!(view.fields.is_empty(), "the look was refused");
     change.reads(&latest).await?;
+    goes(change.by_rule().await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_release_on_a_finished_task_still_gets_its_look_after_a_restart() -> Result<()> {
+    let mut change = Change::open().await?;
+    change.desk.accept_all(&change.task).await?;
+    sqlx::query("UPDATE plans SET done=1 WHERE task=?")
+        .bind(&change.task)
+        .execute(&change.desk.raw)
+        .await?;
+    let late = 1_000_000_000_000;
+    assert!(change.desk.store.to_look("home", late).await?.is_empty());
+    let number = change.hold().await?;
+    done(change.ends(number).await?);
+    change.desk.restart().await?;
+    let due = change.desk.store.to_look("home", late).await?;
+    assert!(due.iter().any(|one| one.id == change.id));
+    change.reads(&good("one")).await?;
+    assert!(change.desk.store.to_look("home", late).await?.is_empty());
     goes(change.by_rule().await?);
     Ok(())
 }

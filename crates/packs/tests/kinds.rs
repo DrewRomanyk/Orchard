@@ -1329,7 +1329,7 @@ fn a_kind_cannot_report_success_without_asking() {
         settings: &Values::new(),
         merges: false,
     };
-    let (acted, _) = asked(|ask| kind.act_checked(ask, &act, None, &mut || panic!("never asked")));
+    let (acted, _) = asked(|ask| kind.act_checked(ask, &act, None, &mut |_| panic!("never asked")));
     assert!(matches!(acted,Acted::Refused(why) if why.contains("never asked")));
 }
 
@@ -1354,7 +1354,7 @@ fn only_a_kind_with_a_merge_says_that_somebody_holds_it() {
     };
     let says = |folder: &tempfile::TempDir| {
         let kind = Kind::load(folder.path()).unwrap();
-        asked(|ask| kind.act_checked(ask, &act, None, &mut || panic!("it asked"))).0
+        asked(|ask| kind.act_checked(ask, &act, None, &mut |_| panic!("it asked"))).0
     };
     let acted = says(&folder);
     assert!(matches!(acted, Acted::Refused(_)), "{acted:?}");
@@ -1394,7 +1394,7 @@ fn a_program_that_ends_before_it_asked_says_how_it_ended() {
         settings: &Values::new(),
         merges: false,
     };
-    let (acted, _) = asked(|ask| kind.act_checked(ask, &act, None, &mut || panic!("it asked")));
+    let (acted, _) = asked(|ask| kind.act_checked(ask, &act, None, &mut |_| panic!("it asked")));
     let Acted::Refused(why) = acted else {
         panic!("{acted:?}");
     };

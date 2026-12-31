@@ -314,7 +314,7 @@ impl Orchard {
                 fault::point("a merge starts");
                 let may = match (&asked.last, begun.as_deref()) {
                     (Last::Began(of_kind) | Last::Tap(of_kind), Some(id)) => host.block_on(
-                        orchard.store.may_still_merge(SPACE, id, &asked.operation, of_kind),
+                        orchard.store.may_still_merge(SPACE, id, &asked.operation, of_kind, None),
                     ),
                     _ => Ok(false),
                 };
@@ -323,59 +323,79 @@ impl Orchard {
                     _ => Err("Somebody set a hold, or something else changed before it could begin".into()),
                 }
             };
-            let mut decide = || {
-                decision = Decision::Failed;
-                fault::point("action asks");
+            let mut decide = |send: bool| {
+                let saved = matches!(decision, Decision::Saved);
+                if !saved {
+                    decision = Decision::Failed;
+                    fault::point("action asks");
+                }
                 (ask.may_start)()?;
                 if orchard.is_closing() {
                     return Err("Orchard is stopping.".into());
                 }
-                match &asked.last {
-                    Last::Rule(plan) => {
-                        if fault::fails("a rule is decided") {
-                            return Err("Orchard could not save the decision.".into());
+                if !saved {
+                    match &asked.last {
+                        Last::Rule(plan) => {
+                            if fault::fails("a rule is decided") {
+                                return Err("Orchard could not save the decision.".into());
+                            }
+                            let saved = host
+                                .block_on(orchard.store.send_prepared(SPACE, plan, now()))
+                                .map_err(|_| "Orchard could not save the decision.".to_owned())?;
+                            decision = Decision::Saved;
+                            id = Some(saved?);
+                            fault::point("a rule began");
                         }
-                        let saved = host
-                            .block_on(orchard.store.send_prepared(SPACE, plan, now()))
-                            .map_err(|_| "Orchard could not save the decision.".to_owned())?;
-                        decision = Decision::Saved;
-                        id = Some(saved?);
-                        fault::point("a rule began");
-                    }
-                    Last::Tap(of_kind) => {
-                        if !host
-                            .block_on(orchard.store.send_tapped(
-                                SPACE,
-                                id.as_deref().ok_or("Missing tap.")?,
-                                &asked.operation,
-                                of_kind,
-                                now(),
-                            ))
-                            .map_err(|_| "Orchard could not save the decision.".to_owned())?
-                        {
-                            return Err(
-                                "The approval or work changed before it could be sent, or somebody set a hold.".into()
-                            );
+                        Last::Tap(of_kind) => {
+                            if !host
+                                .block_on(orchard.store.send_tapped(
+                                    SPACE,
+                                    id.as_deref().ok_or("Missing tap.")?,
+                                    &asked.operation,
+                                    of_kind,
+                                    now(),
+                                ))
+                                .map_err(|_| "Orchard could not save the decision.".to_owned())?
+                            {
+                                return Err(
+                                    "The approval or work changed before it could be sent, or somebody set a hold.".into()
+                                );
+                            }
+                        }
+                        Last::Rollout => {
+                            let id = id.as_deref().ok_or("Missing move.")?;
+                            let may = orchard.store.may_still_move(SPACE, id, now());
+                            let may = host.block_on(may);
+                            if !may.map_err(|_| "Orchard could not save the decision.".to_owned())? {
+                                return Err("Something changed before it could be sent.".into());
+                            }
+                        }
+                        Last::Began(_) | Last::Already => {
+                            return Err("No pending approval.".into());
                         }
                     }
-                    Last::Rollout => {
-                        let id = id.as_deref().ok_or("Missing move.")?;
-                        let may = orchard.store.may_still_move(SPACE, id, now());
-                        let may = host.block_on(may);
-                        if !may.map_err(|_| "Orchard could not save the decision.".to_owned())? {
-                            return Err("Something changed before it could be sent.".into());
-                        }
+                    decision = Decision::Saved;
+                }
+                if send && asked.merges {
+                    fault::point("a merge asks to send");
+                    let (of_kind, plan) = match &asked.last {
+                        Last::Rule(plan) => (plan.kind(), Some(plan.as_ref())),
+                        Last::Tap(kind) => (kind.as_ref(), None),
+                        _ => return Err("Missing merge.".into()),
+                    };
+                    let id = id.as_deref().ok_or("Missing merge.")?;
+                    let may = orchard.store.may_still_merge(SPACE, id, &asked.operation, of_kind, plan);
+                    if !host.block_on(may).map_err(|_| "The last check failed.")? {
+                        return Err("Somebody set a hold, or the change is no longer ready.".into());
                     }
-                    Last::Began(_) | Last::Already => {
-                        return Err("No pending approval.".into());
-                    }
+                    fault::point("a merge was sent");
                 }
                 Ok(())
             };
             // A kind that never asks can write as soon as it starts.
             if matches!(asked.last, Last::Rollout)
                 && !kind.asks_before.contains(&asked.runs)
-                && let Err(why) = decide()
+                && let Err(why) = decide(true)
             {
                 return (id, Acted::Refused(why), decision);
             }

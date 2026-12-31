@@ -795,6 +795,7 @@ export class Artifacts {
     else if (part === "look") one.readAt = at(0);
     else if (part === "hold" && more === "end") {
       if ((body as T.EndHold).number !== one.held?.number) throw this.#refuse("outdated", "This has changed since the page showed it.");
+      if ((body as T.EndHold).afterHold !== this.shown(one.id).hold?.afterHold) throw this.#refuse("outdated", "What happens without the hold has changed.");
       delete one.held;
     }
     else if (part === "hold") one.held = one.held?.on === undefined && one.held || { number: ++this.#number, by: this.owner, at: at(0) };

@@ -1686,3 +1686,66 @@ fn a_label_that_another_kind_sees_says_who_set_it() {
     assert!(free["hold"].get("own").is_none(), "{free}");
     desk.host.stop();
 }
+
+/// Two tasks have different tickets for the same change. Only the first can ask its bot.
+#[test]
+fn releasing_from_the_other_task_says_when_the_bot_will_merge() {
+    for (name, agreed) in [("waiting", false), ("now", true)] {
+        let desk = Desk::open(|place| {
+            let ticket = place.data().join("kinds/ticket");
+            let main = ticket.join("main.mjs");
+            let program = fs::read_to_string(&main).unwrap().replace(
+                "data: {},",
+                r#"data: {}, link: "https://acme.example/menu","#,
+            );
+            fs::write(main, program).unwrap();
+            let path = ticket.join("kind.json");
+            let mut kind: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            kind["fields"][1]["perVersion"] = true.into();
+            let ready = json!([{"field":"ready","is":true}]);
+            kind["merge"] = json!({"unopposed":ready,"checked":ready,"reviewed":ready});
+            fs::write(path, kind.to_string()).unwrap();
+            Orchard::start(place)
+        });
+        desk.set(&finish_says("/merge"));
+        desk.agree();
+        let other = desk.host.add_task(&desk.project, "Another menu");
+        desk.write(name, json!({"ready":true,"agreed":agreed}));
+        desk.write("copy", json!({"ready":true,"agreed":true}));
+        let ticket = desk.link(name);
+        let held = desk.host.tap(&at(&ticket, "/hold"), &no_more());
+        let copy = desk
+            .host
+            .tap("/api/artifacts", &desk.to_link_to(&other, "copy", true));
+        let number = &held["hold"]["own"]["number"];
+        assert_eq!(copy["hold"]["own"]["number"], *number);
+        assert!(copy["hold"]["afterHold"].is_null(), "{copy}");
+        let action = can(&ticket, "finish").unwrap();
+        let rule = desk.rule(action, "by_itself", json!({"artifactId":ticket["id"]}));
+        desk.host.tap(&desk.rules(""), &rule);
+        let end = at(&copy, "/hold/end");
+        assert_eq!(desk.host.refused(&end, &json!({"number":number})).0, 409);
+        let page = desk.host.get(&at(&copy, ""));
+        let words = &page["hold"]["afterHold"];
+        let expected = if agreed {
+            "Without the hold it merges by itself once checks and reviews are good."
+        } else {
+            "Without the hold it merges by itself once checks and reviews are good and “All agreed” is “yes”."
+        };
+        assert_eq!(words, expected, "{page}");
+        desk.host
+            .tap(&end, &json!({"number":number,"afterHold":words}));
+        desk.look(&ticket);
+        if !agreed {
+            desk.waits(&ticket);
+            assert!(desk.comments(name).is_empty());
+            desk.change(name, json!({"agreed":true}));
+            desk.look(&ticket);
+        }
+        until("one merge on the first ticket", || {
+            (desk.comments(name) == ["/merge"]).then_some(())
+        });
+        assert!(desk.comments("copy").is_empty());
+        desk.host.stop();
+    }
+}

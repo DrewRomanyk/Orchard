@@ -261,34 +261,58 @@ impl Orchard {
         &self,
         known: Option<&Arc<Known>>,
         there: &store::ArtifactView,
-    ) -> Reply<(Vec<RuleHere>, bool)> {
+    ) -> Reply<(Vec<RuleHere>, Vec<String>)> {
         let Some(known) = known else {
-            return Ok((vec![], false));
+            return Ok((vec![], vec![]));
         };
         let of_kind = known.of_kind(there);
         let titled = known.fields_at(there);
         let actions = known.actions_at(there);
         let here = self.store.rules_here(SPACE, &there.id, &of_kind, now());
         let mut all: Vec<RuleHere> = Vec::new();
-        let mut auto_merge = false;
+        let mut auto_merge = Vec::new();
         for one in here.await? {
             let standing = one.standing;
-            auto_merge |= known.may_run()
-                && one.rule.choice.who == Who::ByItself
+            let action = of_kind.acts.get(&one.rule.action);
+            let later = action.and_then(|one| one.later.as_ref());
+            let part = later.and_then(|one| one.later.part.as_deref());
+            let choice = &one.rule.choice;
+            let released = Standing {
+                merging: Merging::Free,
+                ..standing
+            };
+            if known.may_run()
                 && one.needs.is_none()
                 && one.came_back.is_none()
                 && !one.asked_owner
-                && standing.confirmed
-                && !standing.paused
-                && !standing.rests
-                && !standing.unplaced
-                && !standing.ends_draft
-                && standing.drafted == Drafted::No
                 && store::merges(
                     (&there.kind, &of_kind),
                     &one.rule.action,
-                    &one.rule.choice.says_already(),
+                    &choice.says_already(),
+                )
+                && matches!(
+                    choice.allows(Asker::Orchard, &Values::new(), &one.fields, released, part),
+                    Ok(_) | Err(No::Condition(_) | No::Pause | No::TooSoon | No::AtWork)
+                )
+            {
+                let unmet = choice.conditions.iter().filter(|condition| {
+                    let own_part = matches!(&condition.of,Of::Part(name) if Some(&**name)==part);
+                    let ordinary = of_kind.merge.as_ref().is_some_and(|merge| {
+                        merge.checked.contains(condition)
+                            || merge.reviewed.contains(condition)
+                            || merge.unopposed.contains(condition)
+                    });
+                    !ordinary
+                        && condition.holds(&one.fields) != Some(true)
+                        && !(own_part && standing.is_next_try())
+                });
+                auto_merge.push(
+                    unmet
+                        .map(|one| condition_says(one, &titled))
+                        .collect::<Vec<_>>()
+                        .join(" and "),
                 );
+            }
             let store::RuleHere {
                 rule,
                 standing,

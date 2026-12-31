@@ -605,6 +605,8 @@ CREATE TABLE IF NOT EXISTS artifacts (
     was_draft INTEGER NOT NULL DEFAULT 0 CHECK (was_draft IN (0, 1)),
     hold TEXT CHECK (hold IN ('none', 'no', 'yes', 'unknown')),
     look_after_hold INTEGER,
+    -- A queue entry seen before the rest of a look is in: look number and stop link.
+    queue_seen TEXT CHECK (json_valid(queue_seen)),
     -- The first reading on which a merge tap can still count.
     merge_after INTEGER NOT NULL DEFAULT 0,
     drafted_again INTEGER NOT NULL DEFAULT 0,
@@ -782,6 +784,8 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     does TEXT CHECK (json_valid(does)),
     -- Somebody put its merge on hold while it ran, so it does not go on, also if that is over by now.
     held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)),
+    -- NULL for older actions and non-merges. Only the last permission sets this to one.
+    merge_sent INTEGER CHECK (merge_sent IN (0, 1)),
     PRIMARY KEY (space, id),
     CHECK (state IN ('asks', 'declined', 'outdated') OR (operation IS NOT NULL AND decided_by IS NOT NULL)),
     FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
@@ -1058,6 +1062,8 @@ CREATE TABLE IF NOT EXISTS action_requests (
     next_at INTEGER,
     -- A tap of the owner began to count anew with it.
     new_count INTEGER NOT NULL CHECK (new_count IN (0, 1)),
+    -- Restore the earlier request and its due time if a hold stops this one before sending.
+    previous_try TEXT CHECK (json_valid(previous_try)),
     -- The agent knows that the next try waits for something else.
     told INTEGER NOT NULL DEFAULT 0 CHECK (told IN (0, 1)),
     replaced INTEGER NOT NULL DEFAULT 0 CHECK (replaced IN (0, 1)),

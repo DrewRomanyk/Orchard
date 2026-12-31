@@ -118,6 +118,10 @@ impl Doors {
 
     /// What Mira sets there. The programs read and write the same file, one after another.
     fn labels(&self, number: u32, labels: &[&str]) {
+        self.at_source(number, labels, false);
+    }
+
+    fn at_source(&self, number: u32, labels: &[&str], queued: bool) {
         let taken = self.file("bot.json.taken");
         until("the file for itself", || {
             fs::create_dir(&taken).map_err(|error| json!(error.to_string()))
@@ -131,6 +135,7 @@ impl Doors {
             }
         };
         all[number.to_string()]["labels"] = json!(labels);
+        all[number.to_string()]["queued"] = json!(queued);
         fs::write(file, all.to_string()).unwrap();
         fs::remove_dir(taken).unwrap();
     }
@@ -478,7 +483,12 @@ fn a_label_or_the_owners_hold_stops_the_bot_until_both_are_gone() {
 
     assert_eq!(doors.orders(42), Vec::<String>::new());
     assert_eq!(now["hold"]["byItself"], true);
-    let now = host.tap(&format!("{at}/hold/end"), &json!({"number": own}));
+    let end = format!("{at}/hold/end");
+    assert_eq!(host.refused(&end, &json!({"number":own})).0, 409);
+    let now = host.tap(
+        &end,
+        &json!({"number": own,"afterHold":now["hold"]["afterHold"]}),
+    );
     assert_eq!(now["hold"]["own"], Value::Null, "{now}");
     doors.look_until(&at, "a single order after the last hold", |request| {
         request["state"] == "failed"
@@ -527,7 +537,7 @@ fn without_a_rule_a_merge_after_release_waits_for_the_owner() {
     assert!(doors.host.stop().success());
 }
 
-/// The Host has said yes already. Only the program can still see it.
+/// The Host has recorded the action. Only the program can still see the label.
 #[test]
 fn a_label_in_the_last_moment_stops_the_comment_for_the_bot() {
     let place = program::Place::new();
@@ -542,22 +552,22 @@ fn a_label_in_the_last_moment_stops_the_comment_for_the_bot() {
     hold.go_on();
     // It is gone again before Orchard looks itself.
     hold.until_there();
+    assert_eq!(doors.orders(42), Vec::<String>::new());
     doors.labels(42, &[]);
     hold.go_on();
     let now = until("an end", || {
         let now = doors.host.get(&at);
-        let state = &now["actions"][0]["state"];
+        let state = &now["actions"].as_array().unwrap().last().unwrap()["state"];
         if state == "running" {
             Err(now)
         } else {
             Ok(now)
         }
     });
-    let done = &now["actions"][0];
+    let done = now["actions"].as_array().unwrap().last().unwrap();
     assert_eq!(done["state"], "refused", "{now}");
     assert!(text(&done["says"]).contains(HELD), "{done}");
-    assert_eq!(doors.orders(42), Vec::<String>::new());
-    doors.pause_over();
+    assert!(done["request"].is_null(), "{done}");
     doors.look_until(&at, "the first order after the label is gone", |request| {
         request["state"] == "failed" && request["why"] == "real"
     });
@@ -582,9 +592,10 @@ fn a_hold_stops_the_retry_of_a_bot_merge() {
     let now = doors.host.tap(&look, &json!({}));
     assert_eq!(now["hold"]["own"]["number"], *number);
     assert_eq!(doors.orders(41), ["/merge"]);
-    doors
-        .host
-        .tap(&format!("{at}/hold/end"), &json!({"number":number}));
+    doors.host.tap(
+        &format!("{at}/hold/end"),
+        &json!({"number":number,"afterHold":now["hold"]["afterHold"]}),
+    );
     doors.look_until(&at, "the retry after the hold", |request| {
         request["state"] == "happened"
     });
@@ -599,7 +610,7 @@ fn a_hold_in_the_first_of_two_readings_stops_the_bot() {
     let (point, hold) = program::Hold::at(&place, "looks again for parts");
     let temp = tempfile::tempdir().unwrap();
     let doors = Doors::with(Orchard::demo_with(temp.path(), Some(&point)));
-    doors.labels(42, &["Do-Not-Merge"]);
+    doors.at_source(42, &["Do-Not-Merge"], true);
     hold.on();
     let at = std::thread::scope(|scope| {
         let link = scope.spawn(|| doors.add(42));
@@ -620,10 +631,112 @@ fn a_hold_in_the_first_of_two_readings_stops_the_bot() {
         doors.labels(42, &[]);
         hold.go_on();
         assert!(shown, "{now}");
+        assert_eq!(now["hold"]["underWay"], true, "{now}");
+        assert_eq!(
+            now["hold"]["stopAt"], "https://github.com/ridgeline/doors/pull/42",
+            "{now}"
+        );
         link.join().unwrap()
     });
     doors.look_until(&at, "a new look after the label is gone", |request| {
         request["state"] == "failed"
     });
     assert_eq!(doors.orders(42), ["/merge"]);
+}
+
+/// While the program waits for permission, even its last reading at GitHub is over.
+#[test]
+fn the_last_permission_waits_for_a_hold_and_spends_no_try() {
+    for first in [true, false] {
+        let place = program::Place::new();
+        let (point, hold) = program::Hold::at(&place, "a merge asks to send");
+        let temp = tempfile::tempdir().unwrap();
+        let doors = Doors::with(Orchard::demo_with(temp.path(), Some(&point)));
+        let host = &doors.host;
+        let number = if first { 42 } else { 41 };
+        if first {
+            hold.on();
+        }
+        let at = doors.add(number);
+        if !first {
+            let page = doors.look_until(&at, "a failed machine", |r| r["state"] == "failed");
+            assert!(page["actions"][0]["request"]["nextAt"].is_string());
+            hold.on();
+            doors.pause_over();
+        }
+        hold.until_there();
+        let held = host.tap(&format!("{at}/hold"), &json!({}));
+        let own = &held["hold"]["own"]["number"];
+        hold.go_on();
+        assert_ne!(held["hold"]["underWay"], true, "{held}");
+        let now = until("the refused action", || {
+            let now = host.get(&at);
+            if now["actions"][0]["state"] == "refused" {
+                Ok(now)
+            } else {
+                Err(now)
+            }
+        });
+        assert!(now["actions"][0]["request"].is_null(), "{now}");
+        assert_eq!(doors.orders(number).len(), usize::from(!first));
+        host.tap(
+            &format!("{at}/hold/end"),
+            &json!({"number":own,"afterHold":now["hold"]["afterHold"]}),
+        );
+        let now = doors.look_until(&at, "one order after release", |r| {
+            if first {
+                r["state"] == "failed"
+            } else {
+                r["state"] == "happened"
+            }
+        });
+        let sent = if first { 1 } else { 2 };
+        assert_eq!(doors.orders(number).len(), sent);
+        assert_eq!(
+            now["actions"][0]["request"]["tries"]
+                .as_array()
+                .unwrap()
+                .len(),
+            sent
+        );
+        assert!(doors.host.stop().success());
+    }
+}
+
+#[test]
+fn a_hold_before_or_after_the_last_permission_for_an_owner_tap() {
+    for (point, sent) in [("a merge asks to send", false), ("a merge was sent", true)] {
+        let place = program::Place::new();
+        let (point, hold) = program::Hold::at(&place, point);
+        let temp = tempfile::tempdir().unwrap();
+        let doors = Doors::with(Orchard::demo_with(temp.path(), Some(&point)));
+        let host = &doors.host;
+        doors.labels(42, &["Do-Not-Merge"]);
+        let at = doors.add(42);
+        let project = host.task(&doors.task)["projectId"].clone();
+        let rule = json!({"kindId":"orchard/pull-request","action":"merge","artifactId":host.get(&at)["id"],
+            "who":"owner","conditions":[],"input":[],"number":0,"shown":doors.yes(&at)["shown"]});
+        host.tap(&format!("/api/projects/{}/rules", text(&project)), &rule);
+        doors.labels(42, &[]);
+        host.tap(&format!("{at}/look"), &json!({}));
+        let yes = doors.yes(&at);
+        let act = format!("{at}/act");
+        hold.on();
+        std::thread::scope(|scope| {
+            let action = scope.spawn(|| {
+                if sent {
+                    host.tap(&act, &yes);
+                } else {
+                    assert_eq!(host.refused(&act, &yes).0, 422);
+                }
+            });
+            hold.until_there();
+            let page = host.tap(&format!("{at}/hold"), &json!({}));
+            hold.go_on();
+            assert_eq!(page["hold"]["underWay"] == true, sent, "{page}");
+            action.join().unwrap();
+        });
+        assert_eq!(doors.orders(42).len(), usize::from(sent));
+        assert!(doors.host.stop().success());
+    }
 }

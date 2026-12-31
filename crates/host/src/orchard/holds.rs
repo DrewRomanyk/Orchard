@@ -10,7 +10,7 @@ use orchard_store::{self as store, ArtifactView, HeldElsewhere, HoldView};
 use super::{
     Orchard, Reply, SPACE,
     kinds::{AllKinds, Known, scalar},
-    owner::{did, tap},
+    owner::{did, outdated, tap},
     show::moment,
 };
 use crate::types::*;
@@ -125,7 +125,7 @@ impl Orchard {
         &self,
         kinds: &AllKinds,
         there: &ArtifactView,
-        auto_merge: bool,
+        mut auto_merge: Vec<String>,
     ) -> Reply<(Option<MergeHold>, Option<String>)> {
         let known = kinds.named(&there.kind);
         let of_kind = known.map(|known| known.of_kind(there)).unwrap_or_default();
@@ -147,18 +147,42 @@ impl Orchard {
             let merge = kinds
                 .named(&one.kind)
                 .and_then(|known| known.kind.merge.as_ref());
-            if merge.is_some_and(|merge| merge.is_under_way(&one.fields)) {
+            if one.queued || merge.is_some_and(|merge| merge.is_under_way(&one.fields)) {
                 queued = true;
                 stop_at = one.link.clone();
                 break;
             }
         }
+        // A hold belongs to the address, so releasing it can let a different card act.
+        if own.is_some() {
+            for other in view.sources.iter().filter(|one| one.id != there.id) {
+                if let Some(card) = self.store.artifact(SPACE, &other.id).await? {
+                    let (_, conditions) = self
+                        .rules_at(kinds.named(&other.kind), &card.artifact)
+                        .await?;
+                    auto_merge.extend(conditions);
+                }
+            }
+        }
+        auto_merge.sort();
+        auto_merge.dedup();
+        let after_hold = auto_merge.first().map(|first| {
+            if first.is_empty() {
+                "Without the hold it merges by itself once checks and reviews are good.".to_owned()
+            } else {
+                format!(
+                    "Without the hold it merges by itself once checks and reviews are good and {}.",
+                    auto_merge.join(" or ")
+                )
+            }
+        });
         let Some(known) = known else {
             let Some(own) = shown else {
                 return Ok((None, None));
             };
             let only_own = Some(MergeHold {
-                by_itself: None,
+                by_itself: after_hold.as_ref().map(|_| true),
+                after_hold,
                 own: Some(own),
                 there: None,
                 unknown: false,
@@ -190,7 +214,8 @@ impl Orchard {
         let source = latest(known, &view);
         let asked = !is_merged && view.under_way;
         let hold = MergeHold {
-            by_itself: auto_merge.then_some(true),
+            by_itself: after_hold.as_ref().map(|_| true),
+            after_hold,
             there: match source {
                 HeldThere::Yes => Some(holder(known, now).unwrap_or_default()),
                 _ => other.as_ref().filter(|one| one.view.held).map(said_by),
@@ -232,10 +257,18 @@ impl Orchard {
         artifact: &str,
         end: EndHold,
     ) -> Reply<Artifact> {
+        let turn = self.owner_turn.lock().await;
         let tap = tap(owner, &end.request_id);
-        did(self.store.end_hold(tap, artifact, end.number).await?)?;
-        self.changed();
         let all = self.all_kinds().await?;
+        if !self.store.was_made(tap).await? {
+            let card = self.show_artifact(&all, artifact).await?;
+            if card.hold.and_then(|one| one.after_hold) != end.after_hold {
+                return Err(outdated("What happens without the hold has changed."));
+            }
+        }
+        did(self.store.end_hold(tap, artifact, end.number).await?)?;
+        drop(turn);
+        self.changed();
         // What came while it was held counts as held too, and only a look from after the end can tell.
         // Without one the next look does that.
         let _: Reply<()> = self.look_now(&all, artifact).await;

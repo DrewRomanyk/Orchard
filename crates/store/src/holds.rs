@@ -231,7 +231,7 @@ pub(crate) async fn linked_at(
     link: &str,
 ) -> Result<()> {
     let changed = sqlx::query(
-        "UPDATE artifacts SET link=?3, kept=looks, read_at=NULL, not_before=NULL,
+        "UPDATE artifacts SET link=?3, queue_seen=NULL, kept=looks, read_at=NULL, not_before=NULL,
         merge_after=reading+1, reading=reading+1, look_after_hold=looks
         WHERE space=?1 AND id=?2 AND link IS NOT ?3 COLLATE NOCASE",
     )
@@ -360,7 +360,9 @@ async fn observe(
     answer: Observation<'_>,
 ) -> Result<()> {
     if let Observation::Reading(number, look, merge) = answer {
-        if held_there(merge, &look.reading.fields) != HeldThere::Yes {
+        let held = held_there(merge, &look.reading.fields) == HeldThere::Yes;
+        let queued = merge.is_some_and(|one| one.is_under_way(&look.reading.fields));
+        if !held && !queued {
             return Ok(());
         }
         let (version, source_at, kept): (String, Option<i64>, i64) =
@@ -375,6 +377,21 @@ async fn observe(
             ..Known::default()
         };
         if number <= kept || known.may_be_after(&look.reading) {
+            return Ok(());
+        }
+        if queued {
+            sqlx::query(
+                "UPDATE artifacts SET queue_seen=json_array(?3,?4)
+                WHERE space=?1 AND id=?2 AND (queue_seen IS NULL OR queue_seen->>0<=?3)",
+            )
+            .bind(space)
+            .bind(artifact)
+            .bind(number)
+            .bind(&look.link)
+            .execute(&mut *tx)
+            .await?;
+        }
+        if !held {
             return Ok(());
         }
     }
@@ -515,6 +532,15 @@ pub(crate) async fn read_hold(
         says
     };
     set_source(tx, space, artifact, Some(says)).await?;
+    // Only a complete reading can replace what a first answer already showed.
+    sqlx::query(
+        "UPDATE artifacts SET queue_seen=NULL WHERE space=? AND id=? AND queue_seen->>0<=?",
+    )
+    .bind(space)
+    .bind(artifact)
+    .bind(look)
+    .execute(&mut *tx)
+    .await?;
     if was != (says == "yes") {
         changed_hold(tx, space, artifact).await?;
     }
@@ -696,6 +722,7 @@ pub struct MergeView {
 }
 
 pub struct MergeSource {
+    pub queued: bool,
     pub id: String,
     pub kind: String,
     pub link: Option<String>,
@@ -716,9 +743,10 @@ impl Store {
             "SELECT hold IS 'yes', iif(gone=0 AND why IS NULL,fields,'{}'),link FROM artifacts WHERE space=? AND id=?")
             .bind(space).bind(artifact).fetch_one(&mut *tx).await?;
         // Even a failed look cannot cancel a queue entry.
-        let sources: Vec<(String, String, Option<String>, String)> = sqlx::query_as(&format!(
-            "SELECT id,kind,link,fields FROM artifacts WHERE space=?1 AND id IN {SAME} AND gone=0
-            ORDER BY link IS NULL, id<>?2, id"
+        let sources = sqlx::query(&format!(
+            "SELECT id,kind,coalesce(queue_seen->>1,link) AS address,fields,queue_seen IS NOT NULL AS queued
+            FROM artifacts WHERE space=?1 AND id IN {SAME} AND (gone=0 OR queue_seen IS NOT NULL)
+            ORDER BY address IS NULL, id<>?2, id"
         ))
         .bind(space)
         .bind(artifact)
@@ -726,12 +754,14 @@ impl Store {
         .await?;
         let sources = sources
             .into_iter()
-            .map(|(id, kind, link, fields)| {
+            .map(|row| {
+                use sqlx::Row;
                 Ok(MergeSource {
-                    id,
-                    kind,
-                    link,
-                    fields: values(&fields)?,
+                    id: row.try_get("id")?,
+                    kind: row.try_get("kind")?,
+                    link: row.try_get("address")?,
+                    queued: row.try_get("queued")?,
+                    fields: values(row.try_get("fields")?)?,
                 })
             })
             .collect::<Result<_>>()?;
@@ -771,7 +801,7 @@ async fn under_way(
             FROM artifact_actions x
             JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
             LEFT JOIN action_requests r ON r.space=x.space AND r.action=x.id
-            WHERE x.space=?1 AND x.artifact IN {SAME} AND (x.state IN ('running','unsure','did')
+            WHERE x.space=?1 AND x.artifact IN {SAME} AND (x.state='running' AND x.merge_sent IS NOT 0 OR x.state IN ('unsure','did')
                 OR x.state='asked' AND coalesce(r.state,'') NOT IN ('failed','happened'))"
         );
     type Row = (String, String, String, String, Option<String>, bool, bool);
