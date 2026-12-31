@@ -2925,13 +2925,10 @@ fn flag_asks(task: &store::TaskSummary, one: &store::RolloutView, detail: String
 }
 
 fn flag_ends(task: &store::TaskSummary, one: &EndAsks) -> InboxItem {
-    let title = &one.rollout.flag_title;
+    let title = super::flag_ends::named_flag(&one.rollout);
     let ended = one.rollout.ended.as_ref();
     InboxItem {
-        title: match *title == task.title {
-            true => "The end of its flag waits for you".into(),
-            false => format!("The end of the flag {title} waits for you"),
-        },
+        title: format!("The end of the flag {title} waits for you"),
         at: moment(ended.map_or(one.rollout.set_at, |(.., at)| *at)),
         ..flag_asks(task, &one.rollout, one.detail.clone())
     }
