@@ -5189,6 +5189,7 @@ async fn every_combination_of_opening_and_merging_matches_the_real_selection() -
                         .decide_after(
                             tap(),
                             Decide {
+                                touched: None,
                                 result,
                                 commit: "changed",
                                 publication: 1,
@@ -5331,6 +5332,7 @@ async fn acceptance_keeps_the_destination_and_each_merge_state() -> Result<()> {
             despite_checks: false,
         };
         let decide = Decide {
+            touched: None,
             result: &result,
             commit: "changed",
             publication: 1,
@@ -5415,6 +5417,7 @@ async fn the_effects_are_checked_under_the_writer_lock_and_never_after_a_receipt
     let task = desk.ready("Before the tap").await?;
     let result = last_result(&office, &task).await?;
     let decide = Decide {
+        touched: None,
         result: &result,
         commit: "changed",
         publication: 1,
