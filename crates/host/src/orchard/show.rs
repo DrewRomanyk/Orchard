@@ -3202,6 +3202,19 @@ fn waits_to_ask(
     phase: &store::PhaseSummary,
     around: &Around,
 ) -> Option<i64> {
+    let longer = phase
+        .run
+        .as_ref()
+        .and_then(|run| around.limited.get(&run.account).copied().flatten());
+    waits_for_reset(task, phase, longer, super::runs::now() / 1000)
+}
+
+pub(super) fn waits_for_reset(
+    task: &store::TaskSummary,
+    phase: &store::PhaseSummary,
+    longer: Option<i64>,
+    now: i64,
+) -> Option<i64> {
     let is_default = |after: &store::AfterLimitView| {
         // As it would go on by itself at the reset, but for the owner's setting.
         let needs = after.needs.is_some() && after.step == After::Reset;
@@ -3214,11 +3227,11 @@ fn waits_to_ask(
         _ => false,
     };
     let asks = rests && phase.after_limit.as_ref().is_none_or(is_default);
-    let resets = phase.run.as_ref().and_then(|run| {
-        let longer = around.limited.get(&run.account).copied().flatten();
-        Some(resets(run)?.max(longer.unwrap_or(0)))
-    });
-    resets.filter(|at| asks && at * 1000 > super::runs::now())
+    let resets = phase
+        .run
+        .as_ref()
+        .and_then(|run| Some(resets(run)?.max(longer.unwrap_or(0))));
+    resets.filter(|at| asks && *at > now)
 }
 
 /// What a phase waits for that goes on after a limit, or what the owner does there.

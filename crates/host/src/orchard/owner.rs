@@ -1406,8 +1406,25 @@ impl OwnerDesk for Orchard {
     async fn accounts(&self) -> Reply<Vec<Account>> {
         // The answers of a moment ago will do. New ones reach the page as a change.
         self.ask_tools(Ask::Often);
-        let accounts = self.accounts_on_current_plans().await?;
-        let shown = accounts.iter().map(|a| self.tools.show(a, &accounts));
+        let (accounts, mut waits) = self
+            .store
+            .accounts_with_waits(SPACE, |id| self.tools.who(id), show::waits_for_reset)
+            .await?;
+        let shown = accounts.iter().map(|a| {
+            let mut shown = self.tools.show(a, &accounts);
+            shown.waiting_at_limit = waits.remove(&a.id).map(|all| {
+                all.into_iter()
+                    .map(|one| LimitWait {
+                        task_id: one.task,
+                        phase_id: one.phase,
+                        title: one.title,
+                        step: one.step,
+                        until: show::moment(one.until * 1000),
+                    })
+                    .collect()
+            });
+            shown
+        });
         Ok(shown.collect())
     }
 
@@ -1453,6 +1470,7 @@ impl OwnerDesk for Orchard {
         let Some(read) = known.last else {
             return Ok(shown);
         };
+        let source = read.source(account);
         shown.read_at = Some(read.at);
         match read.found {
             Err(why) => {
@@ -1462,23 +1480,29 @@ impl OwnerDesk for Orchard {
             }
             Ok(found) => {
                 shown.more = found.more;
-                for one in found.limits {
-                    let pace = pace_at(&one, read.read, super::runs::now() / 1000);
-                    let moment = async |at: Option<i64>| match at {
-                        Some(at) => self.store.moment(at).await,
-                        None => Ok(None),
-                    };
-                    let resets = moment(one.resets).await?;
-                    let runs_out = moment(pace.and_then(|pace| pace.runs_out)).await?;
+                let now = super::runs::now() / 1000;
+                let when = |at: i64| show::moment(at * 1000);
+                let amount = |n: serde_json::Number| {
+                    let text = n.to_string();
+                    text.strip_suffix(".0").unwrap_or(&text).to_owned()
+                };
+                for (index, row) in found.rows.into_iter().enumerate() {
+                    let window = found.limits.get(index);
+                    let pace = window.and_then(|one| pace_at(one, read.read, now));
                     shown.limits.push(LeftOf {
-                        name: one.name,
-                        left: one.left,
-                        of: one.of,
-                        resets,
+                        key: Some(crate::secret::hash(&format!("{source}/{}", row.key))),
+                        name: row.name,
+                        of: row.of,
+                        used: row.used.map(amount),
+                        total: row.total.map(amount),
+                        unit: row.unit,
+                        left: window.map(|one| one.left),
+                        used_up: window.map(|one| one.used_up),
+                        resets: row.resets.map(when),
                         pace: pace.map(|pace| Pace {
                             is: show::pace(pace.is),
                             even: pace.even,
-                            runs_out,
+                            runs_out: pace.runs_out.map(when),
                         }),
                     });
                 }

@@ -132,6 +132,41 @@ fn signs_in(place: &Place, name: &str) {
     std::fs::write(place.scripts().join("signed-in"), name).unwrap();
 }
 
+#[test]
+fn waiting_names_just_the_steps_the_limit_holds_across_a_restart() {
+    for choice in [None, Some("reset")] {
+        let (place, orchard, project) = world();
+        if let Some(step) = choice {
+            choose(&orchard, step, STAND_IN, None);
+        }
+        let waits = |orchard: &Orchard| account(orchard, STAND_IN)["waitingAtLimit"].clone();
+        assert!(waits(&orchard).is_null());
+        let task = limited(&orchard, &project, "Alarms");
+        let phase = implement(&orchard, &task);
+        let until = if choice.is_some() {
+            &phase["afterLimit"]["at"]
+        } else {
+            &phase["asksAt"]
+        };
+        assert!(until.is_string());
+        let expected = json!([{"taskId":task,"phaseId":phase["id"],"title":"Alarms","step":"Implement","until":until}]);
+        assert_eq!(waits(&orchard), expected);
+        assert!(orchard.stop().success());
+        let orchard = Orchard::start(&place);
+        assert_eq!(waits(&orchard), expected);
+        assert_eq!(row(&orchard, &task)["section"], "waiting");
+        assert!(orchard.stop().success());
+        two_hours_later(&place);
+        let orchard = Orchard::start(&place);
+        assert!(waits(&orchard).is_null());
+        if choice.is_some() {
+            orchard.until_status(&task, "Implement", "result");
+        }
+        assert_eq!(ran(&orchard, &task), if choice.is_some() { 2 } else { 1 });
+        orchard.stop();
+    }
+}
+
 /// Also for every account from before the owner could choose.
 #[test]
 fn without_a_choice_the_owner_is_asked() {
@@ -306,6 +341,8 @@ fn a_host_that_dies_beside_it_starts_nothing_twice() {
     let (place, orchard, project) = world();
     choose(&orchard, "reset", STAND_IN, None);
     let tasks = ["Alarms", "Bells", "Chimes"].map(|title| limited(&orchard, &project, title));
+    let waits = account(&orchard, STAND_IN)["waitingAtLimit"].clone();
+    assert_eq!(waits.as_array().unwrap().len(), tasks.len());
     orchard.stop();
     two_hours_later(&place);
     for point in ["limit is over", "went on after a limit", "start recorded"] {
@@ -315,6 +352,7 @@ fn a_host_that_dies_beside_it_starts_nothing_twice() {
         assert_eq!(place.number(twice), Some(0));
     }
     let orchard = Orchard::start(&place);
+    assert!(account(&orchard, STAND_IN)["waitingAtLimit"].is_null());
     for task in &tasks {
         let ended = |phase: &Value| {
             phase["run"]["generation"] == 2
@@ -344,6 +382,9 @@ fn ask_me_instead_holds_for_this_run() {
     let next = after(&orchard, &task);
     assert_eq!(next["next"], "asks");
     assert_eq!(next["says"], "Orchard asks you, because you wanted that.");
+    let waits = account(&orchard, STAND_IN)["waitingAtLimit"].clone();
+    assert_eq!(waits.as_array().unwrap().len(), 1);
+    assert_eq!(waits[0]["taskId"], other);
     assert_eq!(row(&orchard, &task)["section"], "needs_you");
     two_hours_later(&place);
     orchard.until_status(&other, "Implement", "result");

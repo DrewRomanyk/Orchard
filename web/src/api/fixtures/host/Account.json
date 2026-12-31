@@ -45,8 +45,18 @@
     "pays": "Your plan",
     "plugin": "t3-code",
     "reach": "Its worktree",
+    "reportsLimits": true,
     "signedIn": "m1",
-    "starts": "ask"
+    "starts": "ask",
+    "waitingAtLimit": [
+      {
+        "phaseId": "build",
+        "step": "Build",
+        "taskId": "task",
+        "title": "Add receipts",
+        "until": "2026-12-27T09:30:00Z"
+      }
+    ]
   },
   {
     "atLimit": {

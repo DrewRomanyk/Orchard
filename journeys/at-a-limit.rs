@@ -2138,6 +2138,10 @@ async fn another_organization_neither_inherits_nor_clears_the_limit() -> Result<
     desk.finish(&retry).await?;
     desk.restart().await?;
     let own = approve_one(&desk, plan, "personal").await?;
+    assert!(
+        !listed(&desk, "claude", &own).await?,
+        "a different plan is signed in"
+    );
     let started = desk
         .store
         .start_approved("home", &own, "base", plan, Some("personal"))
@@ -2268,8 +2272,22 @@ async fn manual_run(desk: &Desk, plan: Order<'_>) -> Result<Handed> {
     Ok(run)
 }
 
+async fn listed(desk: &Desk, account: &str, phase: &str) -> Result<bool> {
+    let (_, waits) = desk
+        .store
+        .accounts_with_waits("home", |_| Some("team".into()), |_, _, _, _| None)
+        .await?;
+    Ok(waits
+        .get(account)
+        .is_some_and(|rows| rows.iter().any(|row| row.phase == phase)))
+}
+
 async fn check_approval(desk: &Desk, plan: Order<'_>, held: bool) -> Result<()> {
     let phase = approve_one(desk, plan, "team").await?;
+    check_shown(desk, plan, phase, held).await
+}
+
+async fn check_shown(desk: &Desk, plan: Order<'_>, phase: String, held: bool) -> Result<()> {
     let ready = desk
         .store
         .to_start("home")
@@ -2277,13 +2295,14 @@ async fn check_approval(desk: &Desk, plan: Order<'_>, held: bool) -> Result<()> 
         .into_iter()
         .find(|one| one.phase == phase)
         .unwrap();
+    let shown = listed(desk, plan.account, &phase).await?;
     let start = desk
         .store
         .start_approved("home", &phase, "base", plan, Some("team"))
         .await?;
     assert_eq!(
-        (ready.limited, start.is_ok()),
-        (held, !held),
+        (shown, ready.limited, start.is_ok()),
+        (held, held, !held),
         "{:?}",
         plan.asks
     );
@@ -2291,6 +2310,44 @@ async fn check_approval(desk: &Desk, plan: Order<'_>, held: bool) -> Result<()> 
         assert_eq!(start, Err(Refusal::Handoff(Blocked::Denied)));
     } else {
         stops(desk, &start.unwrap().worker).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn waiting_and_start_agree_when_the_tools_own_choice_works_again() -> Result<()> {
+    for (known, named, answered_before) in [
+        (true, true, true),
+        (true, true, false),
+        (true, false, false),
+        (false, true, false),
+        (false, false, false),
+    ] {
+        let mut desk = desk().await?;
+        let phase = approve_one(&desk, order(), "team").await?;
+        let hit = manual_run(&desk, order()).await?;
+        if answered_before {
+            answered(&desk, &hit, "large").await?;
+        } else if known {
+            large(&desk, &hit.worker).await?;
+        }
+        desk.hits(&hit.worker, desk.soon().await?).await?;
+        desk.restart().await?;
+        assert!(listed(&desk, "codex", &phase).await?);
+        desk.minutes_go_by(1).await?;
+        let retry = manual_run(&desk, order()).await?;
+        if named {
+            answered(&desk, &retry, "large").await?;
+        }
+        desk.finish(&retry).await?;
+        desk.restart().await?;
+        assert!(!is_limited(&desk).await?, "known {known}, named {named}");
+        check_shown(&desk, order(), phase, false).await?;
+        let other = Order {
+            asks: &model("other"),
+            ..order()
+        };
+        check_approval(&desk, other, true).await?;
     }
     Ok(())
 }
@@ -2526,6 +2583,7 @@ async fn news_waits_for_its_own_model_to_work() -> Result<()> {
     news_arrives(&desk, &run.worker).await?;
     assert_eq!(desk.store.to_continue("home").await?.len(), 1);
     heavy_recovers(&desk, "codex").await?;
+    assert!(listed(&desk, "codex", &run.worker.phase).await?);
     let ready = desk.store.to_continue("home").await?;
     let start = desk.store.continue_awaited(&run.worker, order()).await?;
     assert_eq!(
@@ -2534,6 +2592,7 @@ async fn news_waits_for_its_own_model_to_work() -> Result<()> {
     );
     let retry = manual_run(&desk, order()).await?;
     desk.finish(&retry).await?;
+    assert!(!listed(&desk, "codex", &run.worker.phase).await?);
     assert_eq!(desk.store.to_continue("home").await?.len(), 1);
     assert!(
         desk.store

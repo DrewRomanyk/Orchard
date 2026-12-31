@@ -2542,6 +2542,10 @@ sent! {
         kept: KeptAnswer,
         /// Present if only its usage limit is in the way, so the owner may try anyway.
         limit: UsageLimit,
+        /// Work held by this account's limits, including holds on individual models.
+        waiting_at_limit: Vec<LimitWait>,
+        /// A stand-in can supply the same readings as a tool.
+        reports_limits: bool,
         /// Absent for one that this Orchard was started without.
         at_limit: LimitChoice,
         /// Absent as `at_limit` is.
@@ -2691,12 +2695,27 @@ sent! {
         why: String,
     }
 
+    struct LimitWait {
+        task_id: Id,
+        phase_id: Id,
+        title: String,
+        step: String,
+        until: String,
+    }
+
     struct LeftOf {
-        /// Such as "Weekly".
-        name: String,
-        /// In whole percent, rounded down.
-        left: u8,
         ;
+        /// Stable within the account. A source may have two rows with the same name.
+        key: String,
+        name: String,
+        /// Decimal text preserves large integer counts.
+        used: String,
+        total: String,
+        unit: String,
+        /// Only for a percentage window understood by the tool adapter. Rounded down.
+        left: u8,
+        /// A fraction of a percent can be left even at zero above.
+        used_up: bool,
         /// The models that share this limit, in the tool's words. Absent if it makes no groups.
         of: String,
         /// When it starts again. Absent if the tool does not say.

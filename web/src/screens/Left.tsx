@@ -3,6 +3,7 @@ import * as paths from "../api/paths.ts";
 import type { Account, LeftOf, Pace, WhatIsLeft } from "../api/types.ts";
 import { PaceSign, paceWords } from "../frame/Glyph.tsx";
 import { Inert } from "../text/Text.tsx";
+import { choose, useSettings } from "../ui/settings.ts";
 import { When } from "../ui/parts.tsx";
 import { useHost, useRead, useStatus } from "../ui/use.ts";
 import { age, LITTLE, looksAgain, lowest, paceNow, stillLeft } from "./whatIsLeft.ts";
@@ -47,12 +48,12 @@ function useLeft(account: Account | undefined) {
 }
 
 /** The share and when it starts again. */
-const Rest = ({ limit: { left, resets } }: { limit: LeftOf }) => <>{left}% left{resets !== undefined && <>, starts again <When at={resets} /></>}</>;
+const Rest = ({ limit: { left, resets, usedUp } }: { limit: LeftOf }) => <>{left === 0 && usedUp === false ? "<1" : left}% left{resets !== undefined && <>, starts again <When at={resets} /></>}</>;
 
 /** The line is where the bar would end with even use. Every bar has the same gray, whatever is left. Only the word for the pace changes its color. */
-const Bar = ({ left, pace, names }: { left: number; pace: Pace | undefined; names: string }) => (
+const Bar = ({ left, fraction, pace, names }: { left: number; fraction: boolean; pace: Pace | undefined; names: string }) => (
   <svg role="meter" aria-labelledby={names} aria-valuemin={0} aria-valuemax={100} aria-valuenow={left}
-    aria-valuetext={`${left}% left${pace ? `, ${paceWords[pace.is].toLowerCase()}. With even use ${pace.even}% would be left` : ""}`}
+    aria-valuetext={`${fraction ? "<1" : left}% left${pace ? `, ${paceWords[pace.is].toLowerCase()}. With even use ${pace.even}% would be left` : ""}`}
     width="100%" height="14" className="block overflow-visible">
     <rect x="0" y="3" width="100%" height="8" rx="4" className="fill-muted stroke-input" />
     {left > 0 && <rect x="0" y="3" width={`${left}%`} height="8" rx="4" className="fill-level" />}
@@ -60,17 +61,36 @@ const Bar = ({ left, pace, names }: { left: number; pace: Pace | undefined; name
   </svg>
 );
 
-/** One limit with its bar and its pace, in this order also for whoever hears it. */
-function Meter({ limit, pace, now }: { limit: LeftOf; pace: Pace | undefined; now: number | undefined }) {
+function Amount({ limit }: { limit: LeftOf }) {
+  const { used, total, unit } = limit;
+  if (unit === "%") return <>{used === undefined ? "Unknown" : <><Inert text={used} />%</>} used{total !== "100" && <> · Total <Inert text={total ?? "Unknown"} /></>}</>;
+  if (used === undefined || total === undefined || unit === undefined) return <>Used <Inert text={used ?? "Unknown"} /> · Total <Inert text={total ?? "Unknown"} /> · Unit <Inert text={unit ?? "Unknown"} /></>;
+  return <><Inert text={used} /> of <Inert text={total} /> <Inert text={unit} /> used</>;
+}
+
+function Meter({ limit, pace, now, hide }: { limit: LeftOf; pace: Pace | undefined; now: number | undefined; hide: () => void }) {
   const id = useId();
-  const runsOut = limit.left > 0 ? pace?.runsOut : undefined;
+  const runsOut = limit.left ? pace?.runsOut : undefined;
+  const name = <Inert text={limit.name ?? "Unknown"} />;
   return (
     <li className="grid grid-cols-[minmax(0,1fr)] gap-1">
       <div className="flex items-baseline justify-between gap-x-3">
-        <span className="min-w-0"><span id={id}>{limit.of !== undefined && <><Inert text={limit.of} />: </>}<Inert text={limit.name} /></span> <Rest limit={limit} />.</span>
+        <span className="min-w-0">
+          {limit.left !== undefined ? (
+            <><span id={id}>{limit.of !== undefined && <><Inert text={limit.of} />: </>}{name}</span> <Rest limit={limit} /></>
+          ) : (
+            <>{name} · <Inert text={limit.of ?? "Unknown"} /> · <Amount limit={limit} />{limit.resets && <> · Starts again <When at={limit.resets} /></>}</>
+          )}
+        </span>
         {pace && <PaceSign is={pace.is} />}
       </div>
-      <Bar left={limit.left} pace={pace} names={id} />
+      {limit.left !== undefined && <Bar left={limit.left} fraction={limit.left === 0 && limit.usedUp === false} pace={pace} names={id} />}
+      <div className="flex flex-wrap items-baseline gap-x-2 text-sm text-muted-foreground">
+        {limit.left !== undefined && limit.used !== undefined && <span><Amount limit={limit} /></span>}
+        {limit.left !== undefined && !limit.of && <span>Covers · Unknown</span>}
+        {!limit.resets && <span>Starts again · Unknown</span>}
+        <button type="button" className="link ml-auto" aria-label={`Hide ${limit.name ?? "Unknown"} · ${limit.of ?? "Unknown"}`} onClick={hide}>Hide</button>
+      </div>
       {runsOut !== undefined && <p className="text-sm">{now !== undefined && Date.parse(runsOut) <= now ? "At this speed it may have run out by now." : <>At this speed it runs out <When at={runsOut} />.</>}</p>}
     </li>
   );
@@ -94,7 +114,8 @@ export function useLittle(account: Account | undefined) {
   const { value, refusal, now } = useLeft(account);
   const readAt = value?.readAt;
   const all = value && readAt !== undefined ? stillLeft(value, now ?? Date.parse(readAt)) : [];
-  return { known: all.length > 0, asking: value ? value.reading : !refusal, few: lowest(all).filter(({ left }) => left <= LITTLE), readAt, now };
+  const shares = lowest(all);
+  return { known: shares.length > 0, asking: value ? value.reading : !refusal, few: shares.filter(({ left }) => left <= LITTLE), readAt, now };
 }
 
 const paceWord = (limit: LeftOf, readAt: string, now: number | undefined) => {
@@ -112,7 +133,7 @@ export function LeftOn({ account }: { account: Account }) {
   return readAt !== undefined && few.length > 0 && (
     <p className="text-sm text-muted-foreground">
       Little is left on <b><Inert text={account.name} /></b>: {few.map((one, i) => (
-        <Fragment key={one.of ?? ""}>{i > 0 && "; "}{one.of !== undefined && <><Inert text={one.of} />, </>}<Inert text={one.name} /> <Rest limit={one} />{paceWord(one, readAt, now)}</Fragment>
+        <Fragment key={one.of ?? ""}>{i > 0 && "; "}{one.of !== undefined && <><Inert text={one.of} />, </>}<Inert text={one.name ?? "Unknown"} /> <Rest limit={one} />{paceWord(one, readAt, now)}</Fragment>
       ))}.{" "}
       <Age readAt={readAt} now={now} />
     </p>
@@ -122,16 +143,31 @@ export function LeftOn({ account }: { account: Account }) {
 /** Every limit with its bar, for the page of the accounts. */
 export function AllLeft({ account }: { account: Account }) {
   const { value, refusal, now } = useLeft(account);
+  const { hiddenLimits = [] } = useSettings();
   if (!value && refusal) return <Inert text={refusal.message} />;
   if (!value || (value.reading && !value.limits.length && value.why === undefined)) return <span aria-busy="true">Orchard is asking its tool…</span>;
   const { readAt } = value;
-  const all = readAt === undefined ? [] : stillLeft(value, now ?? Date.parse(readAt)).map((limit) => ({ limit, pace: paceNow(limit, readAt, now) }));
+  const all = readAt === undefined ? [] : stillLeft(value, now ?? Date.parse(readAt)).map((limit) => ({
+    limit, pace: paceNow(limit, readAt, now), key: JSON.stringify([account.id, account.kind, limit.key ?? [limit.of, limit.name]]),
+  }));
+  const hidden = new Set(hiddenLimits);
+  const visible = all.filter(({ key }) => !hidden.has(key));
+  const folded = all.filter(({ key }) => hidden.has(key));
   return (
     <>
       {all.length ? (
         <>
-          <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-3">{all.map((one, i) => <Meter key={i} {...one} now={now} />)}</ul>
-          {all.some(({ pace }) => pace) && <p className="pt-1 text-sm text-muted-foreground">The line in a bar shows where it would end if you used the plan evenly until it starts again.</p>}
+          {visible.length > 0 && <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-3">
+            {visible.map(({ key, limit, pace }) => <Meter key={key} limit={limit} pace={pace} now={now} hide={() => choose({ hiddenLimits: [...hidden, key] })} />)}
+          </ul>}
+          {folded.length > 0 && <details>
+            <summary className="cursor-pointer text-sm">{folded.length} hidden</summary>
+            {folded.map(({ key, limit }) => <div key={key} className="flex items-baseline justify-between gap-2">
+              <span><Inert text={limit.name ?? "Unknown"} /> · <Inert text={limit.of ?? "Unknown"} /></span>
+              <button type="button" className="link" aria-label={`Show ${limit.name ?? "Unknown"} · ${limit.of ?? "Unknown"}`} onClick={() => choose({ hiddenLimits: hiddenLimits.filter((one) => one !== key) })}>Show</button>
+            </div>)}
+          </details>}
+          {visible.some(({ pace }) => pace) && <p className="pt-1 text-sm text-muted-foreground">The line in a bar shows where it would end if you used the plan evenly until it starts again.</p>}
         </>
       ) : <>Unknown. <Unknown value={value} /> </>}
       {all.length > 0 && value.more && <p>{MORE}</p>}

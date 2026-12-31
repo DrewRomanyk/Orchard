@@ -832,9 +832,7 @@ async fn awaited(
     paused: Option<&str>,
 ) -> Result<Vec<ToContinue>> {
     let mut all = news_came(tx, space).await?;
-    all.retain(|came| {
-        came.open && came.pause_of.as_deref() == paused && !came.one.away && !came.one.limited
-    });
+    all.retain(|came| came.ready(paused) && !came.one.limited);
     Ok(all.into_iter().map(|came| came.one).collect())
 }
 
@@ -854,6 +852,24 @@ struct Came {
     pause_of: Option<String>,
     /// Whether anything can happen there now, which it cannot in an archived project.
     open: bool,
+}
+
+impl Came {
+    fn ready(&self, paused: Option<&str>) -> bool {
+        self.open && self.pause_of.as_deref() == paused && !self.one.away
+    }
+}
+
+pub(crate) async fn limited_news(
+    tx: &mut SqliteConnection,
+    space: &str,
+) -> Result<Vec<ToContinue>> {
+    Ok(news_came(tx, space)
+        .await?
+        .into_iter()
+        .filter(|came| came.ready(None) && came.one.limited && came.one.needs.is_none())
+        .map(|came| came.one)
+        .collect())
 }
 
 async fn news_came(tx: &mut SqliteConnection, space: &str) -> Result<Vec<Came>> {

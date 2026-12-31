@@ -167,6 +167,10 @@ export type Account = {
   kept?: KeptAnswer,
   /** Present if only its usage limit is in the way, so the owner may try anyway. */
   limit?: UsageLimit,
+  /** Work held by this account's limits, including holds on individual models. */
+  waitingAtLimit?: Array<LimitWait>,
+  /** A stand-in can supply the same readings as a tool. */
+  reportsLimits?: boolean,
   /** Absent for one that this Orchard was started without. */
   atLimit?: LimitChoice,
   /** Absent as `at_limit` is. */
@@ -2858,10 +2862,17 @@ export type LeftBranch = {
 };
 
 export type LeftOf = {
-  /** Such as "Weekly". */
-  name: string,
-  /** In whole percent, rounded down. */
-  left: number,
+  /** Stable within the account. A source may have two rows with the same name. */
+  key?: string,
+  name?: string,
+  /** Decimal text preserves large integer counts. */
+  used?: string,
+  total?: string,
+  unit?: string,
+  /** Only for a percentage window understood by the tool adapter. Rounded down. */
+  left?: number,
+  /** A fraction of a percent can be left even at zero above. */
+  usedUp?: boolean,
   /** The models that share this limit, in the tool's words. Absent if it makes no groups. */
   of?: string,
   /** When it starts again. Absent if the tool does not say. */
@@ -2994,6 +3005,14 @@ export type LimitChoice = {
  * what was saved.
  */
 export type LimitStep = "reset" | "lighter" | "backup";
+
+export type LimitWait = {
+  taskId: string,
+  phaseId: string,
+  title: string,
+  step: string,
+  until: string,
+};
 
 /**
  * What a line of the inbox is about, and whose ID it has. `list` and `lead` have the project's,
@@ -6534,7 +6553,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent", drafts: "YesToDrafts", optional: "LineOptional" },
   AcceptSetting: { phases: "AcceptBy", since: "SinceSet", changes: "WorkflowChange" },
   AcceptWho: ["owner", "lead_when_sure"],
-  Account: { kind: "AccountKind", billed: "Billed", budget: "Budget", starts: "Starts", cannot: "Cannot", kept: "KeptAnswer", limit: "UsageLimit", atLimit: "LimitChoice", keeps: "KeepsRest", byUse: "PaidByUse" },
+  Account: { kind: "AccountKind", billed: "Billed", budget: "Budget", starts: "Starts", cannot: "Cannot", kept: "KeptAnswer", limit: "UsageLimit", waitingAtLimit: "LimitWait", atLimit: "LimitChoice", keeps: "KeepsRest", byUse: "PaidByUse" },
   AccountKind: ["stand_in", "codex", "antigravity", "claude"],
   ActOnArtifact: { input: "InputValue", byItself: "ActsThen" },
   ActionBy: ["owner", "agent", "lead", "kind", "rule"],

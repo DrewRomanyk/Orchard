@@ -32,19 +32,20 @@ export function looksAgain({ limits, readAt }: WhatIsLeft): number | undefined {
   const read = Date.parse(readAt ?? "");
   if (Number.isNaN(read)) return undefined;
   const after = limits.map(({ resets }) => Date.parse(resets ?? "")).filter((at) => at > read);
-  return Math.max(Math.min(...after.map((at) => at + 1000), read + OLD), read + AGAIN);
+  return Math.max(after.reduce((next, at) => Math.min(next, at + 1000), read + OLD), read + AGAIN);
 }
 
 /**
  * For each group of models the limit with the smallest share left. Of two with the same share it is the one that takes
  * longer to start again. The tool does not say which group a model belongs to, so none is left out.
  */
-export function lowest(limits: LeftOf[]): LeftOf[] {
-  const of = new Map<string | undefined, LeftOf>();
+export function lowest(limits: LeftOf[]) {
+  const of = new Map<string | undefined, LeftOf & { left: number }>();
   const later = (one: LeftOf) => (one.resets === undefined ? 0 : Date.parse(one.resets));
   for (const one of limits) {
+    if (one.left === undefined) continue;
     const was = of.get(one.of);
-    if (!was || one.left < was.left || (one.left === was.left && later(one) > later(was))) of.set(one.of, one);
+    if (!was || one.left < was.left || (one.left === was.left && later(one) > later(was))) of.set(one.of, { ...one, left: one.left });
   }
   return [...of.values()];
 }

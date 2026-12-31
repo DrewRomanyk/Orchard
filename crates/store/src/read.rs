@@ -90,6 +90,16 @@ pub struct AccountView {
     pub keeps: Option<u8>,
 }
 
+/// A current wait, independent of whether the tool can name its window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LimitWait {
+    pub task: String,
+    pub phase: String,
+    pub title: String,
+    pub step: String,
+    pub until: i64,
+}
+
 /// What a tap on such an account rests on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PaidByUse {
@@ -1062,6 +1072,17 @@ impl Store {
         space: &str,
         who: impl Fn(&str) -> Option<String>,
     ) -> Result<Vec<AccountView>> {
+        let mut tx = self.0.begin().await?;
+        let active = limits(&mut *tx, space, 0).await?;
+        Self::account_views(&mut tx, space, who, &active).await
+    }
+
+    async fn account_views(
+        tx: &mut SqliteConnection,
+        space: &str,
+        who: impl Fn(&str) -> Option<String>,
+        limits: &Limits,
+    ) -> Result<Vec<AccountView>> {
         type Row = (
             String,
             String,
@@ -1073,9 +1094,7 @@ impl Store {
             Option<String>,
             Option<u8>,
         );
-        let mut tx = self.0.begin().await?;
-        let limits = limits(&mut *tx, space, 0).await?;
-        let mut chosen = choices(&mut tx, space).await?;
+        let mut chosen = choices(tx, space).await?;
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT id,name,kind,budget,balanced,by_use,choice,plugin,keeps FROM accounts a
             LEFT JOIN plugin_accounts p ON p.space=a.space AND p.account=a.id
@@ -1101,6 +1120,92 @@ impl Store {
                 },
             )
             .collect())
+    }
+
+    /// One snapshot of the same candidates that the Host would try, plus the steps waiting to ask
+    /// the owner. An account can look free while one of its models still has to wait.
+    pub async fn accounts_with_waits(
+        &self,
+        space: &str,
+        who: impl Fn(&str) -> Option<String>,
+        waits_to_ask: impl Fn(&TaskSummary, &PhaseSummary, Option<i64>, i64) -> Option<i64>,
+    ) -> Result<(Vec<AccountView>, BTreeMap<String, Vec<LimitWait>>)> {
+        let mut tx = self.0.begin().await?;
+        let active = limits(&mut *tx, space, 0).await?;
+        let accounts = Self::account_views(&mut tx, space, &who, &active).await?;
+        let mut waits = BTreeMap::<String, Vec<LimitWait>>::new();
+        if active.0.is_empty()
+            && limits(&mut *tx, space, crate::limits::SETTLES)
+                .await?
+                .0
+                .is_empty()
+        {
+            return Ok((accounts, waits));
+        }
+        let now: i64 = sqlx::query_scalar("SELECT unixepoch()")
+            .fetch_one(&mut *tx)
+            .await?;
+        let mut by_phase = BTreeMap::new();
+        let mut add = |phase: String, account: String, person: Option<String>, asks: Asks| {
+            let current = who(&account);
+            if person.is_some() && current.is_some() && person != current {
+                return;
+            }
+            if let Some(hit) = active.for_model(&account, person.as_deref(), asks.model.as_deref())
+            {
+                let until = hit.until_at;
+                by_phase.insert(phase, (account, until));
+            }
+        };
+        for one in crate::beforehand::ready(&mut tx, space, None).await? {
+            if one.limited && one.needs.is_none() {
+                add(one.phase, one.account, one.signed_in, one.asks);
+            }
+        }
+        for one in crate::artifact_links::limited_news(&mut tx, space).await? {
+            add(one.phase, one.account, None, one.asks);
+        }
+        for task in summaries(&mut tx, space, None).await? {
+            if task.plan.archived
+                || task.plan.held
+                || task.plan.dropped.is_some()
+                || task.plan.done.is_some()
+            {
+                continue;
+            }
+            for phase in &task.phases {
+                let held = by_phase.remove(&phase.id).or_else(|| {
+                    if let Some(after) = &phase.after_limit
+                        && let crate::NextAfterLimit::GoesOn(at) = after.next
+                    {
+                        return (at > now).then(|| (after.account.clone(), at));
+                    }
+                    let run = phase.run.as_ref()?;
+                    let current = who(&run.account);
+                    if run.signed_in.is_some() && current.is_some() && run.signed_in != current {
+                        return None;
+                    }
+                    let hit = active.for_model(
+                        &run.account,
+                        run.signed_in.as_deref(),
+                        run.asks.model.as_deref(),
+                    )?;
+                    let longer = (!hit.guessed).then_some(hit.until_at);
+                    let at = waits_to_ask(&task, phase, longer, now)?;
+                    Some((run.account.clone(), at))
+                });
+                if let Some((account, until)) = held {
+                    waits.entry(account).or_default().push(LimitWait {
+                        task: task.id.clone(),
+                        phase: phase.id.clone(),
+                        title: task.title.clone(),
+                        step: phase.name.clone(),
+                        until,
+                    });
+                }
+            }
+        }
+        Ok((accounts, waits))
     }
 
     /// Without the ones that the owner archived, see [`Store::archived_projects`].
