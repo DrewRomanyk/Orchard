@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use desk::*;
 use orchard_core::{
-    artifact::{Asker, Choice, Condition, Drafted, No, Of, Test, Value, Values, Who},
+    artifact::{Asker, Choice, Condition, Drafted, Limit, No, Of, Test, Value, Values, Who},
     effective::Later,
     may_create::{Bound, Right},
     needs_person::Action,
@@ -41,6 +41,13 @@ impl Office {
     async fn open(who: Who) -> Result<Self> {
         let desk = Desk::open().await?;
         let store = &desk.store;
+        for name in [KIND, OTHER_KIND] {
+            done(
+                store
+                    .agree_to_kind(tap(), name, "files", &BTreeMap::new())
+                    .await?,
+            );
+        }
         done(store.set_balanced(tap(), "codex", true, false).await?);
         let lead = store.set_lead(tap(), &desk.project, Some("codex"), true, None, None);
         done(lead.await?);
@@ -66,9 +73,13 @@ impl Office {
 
     /// The right that counts from now on. All of them have the same words.
     async fn allow(&self, who: Who) -> Result<()> {
+        self.allow_form(who, true).await
+    }
+
+    async fn allow_form(&self, who: Who, draft: bool) -> Result<()> {
         let right = Right {
             who,
-            draft: true,
+            draft,
             words: false,
             bound: Bound::default(),
         };
@@ -818,8 +829,6 @@ async fn what_an_agent_asked_for_waits_for_the_owner_after_their_rules_act_again
             let office = Office::open(who).await?;
             let (desk, store) = (&office.desk, &office.desk.store);
             let kind = (store.create_rule("home", &desk.project).await?.unwrap()).kind;
-            let agreed = BTreeMap::new();
-            done((store.agree_to_kind(tap(), &kind, "files", &agreed)).await?);
             if decided_anew == 2 {
                 // This one ends what the first one began.
                 sqlx::query(DECIDED_ANEW[0])
@@ -1389,7 +1398,6 @@ async fn what_was_left_with_the_owner_holds_back_no_later_run() -> Result<()> {
         let office = Office::open(Who::ByItself).await?;
         let (desk, store) = (&office.desk, &office.desk.store);
         let kind = (store.create_rule("home", &desk.project).await?.unwrap()).kind;
-        done((store.agree_to_kind(tap(), &kind, "files", &BTreeMap::new())).await?);
         if decided_anew == 2 {
             // This one ends what the first one began.
             let first = sqlx::query(DECIDED_ANEW[0]).bind(&kind);
@@ -1453,8 +1461,6 @@ async fn the_question_goes_when_the_kind_that_opens_is_decided_anew() -> Result<
     let office = Office::open(Who::ByItself).await?;
     let (desk, store) = (&office.desk, &office.desk.store);
     let kind = (store.create_rule("home", &desk.project).await?.unwrap()).kind;
-    let agreed = BTreeMap::new();
-    done((store.agree_to_kind(tap(), &kind, "files", &agreed)).await?);
     let task = office.accepted("A").await?;
     desk.drop(&task).await?;
     desk.take_up(&task).await?;
@@ -1610,6 +1616,7 @@ async fn the_right_does_nothing_with_what_is_there_already() -> Result<()> {
         proposal: None,
         again_of: None,
         names: &[],
+        places: &[],
         tasks: &[],
         retry_of: None,
     };
@@ -2024,6 +2031,7 @@ impl Office {
             version: commit,
             again,
             names: &["Print it".into()],
+            places: &[],
             tasks,
             kind: &kind(),
         };
@@ -2065,6 +2073,7 @@ impl Office {
             proposal: None,
             again_of,
             names: &["Print it".into()],
+            places: &[],
             tasks,
             retry_of: None,
         };
@@ -2896,7 +2905,7 @@ async fn the_tap_that_ends_the_draft_is_the_yes_if_it_happened() -> Result<()> {
     office.reads(&id, ADDRESS, "sent", Some(true)).await?;
     let ends = done(office.finishes(&id).await?);
     office.nothing_acts("it is one still").await?;
-    let kept = sqlx::query_as("SELECT version, by, who, names, action FROM draft_yeses");
+    let kept = sqlx::query_as("SELECT version, by, who, names->'read', action FROM draft_yeses");
     let kept: Vec<(String, String, String, String, String)> = kept.fetch_all(raw).await?;
     let one = ["sent", "owner", "drew", r#"["Print it"]"#, &ends].map(String::from);
     let [version, by, who, names, action] = one;
@@ -3579,7 +3588,9 @@ async fn the_yes_names_what_agents_may_do_from_then_on() -> Result<()> {
         let named = async |whose: &[Who]| -> Result<Vec<_>> {
             let all = store.without_asking("home", at, (KIND, &kind), whose);
             let all = all.await?.into_iter();
-            Ok(all.map(|rule| (rule.action, rule.choice.who)).collect())
+            Ok(all
+                .map(|(rule, _)| (rule.action, rule.choice.who))
+                .collect())
         };
         let everybody = [Who::ByItself, Who::Lead, Who::Worker];
         let names = named(&everybody).await?;
@@ -4620,6 +4631,86 @@ async fn a_draft_right_never_outlives_a_person_setting() -> Result<()> {
     Ok(())
 }
 
+/// The same action can belong to a different rule. The old yes was for the earlier one.
+#[tokio::test]
+async fn a_draft_yes_names_the_rule_even_when_its_action_stays_the_same() -> Result<()> {
+    let (office, task, other) = with_a_rule().await?;
+    let (_, id) = office.has_a_draft(&task).await?;
+    office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+    done(office.says_yes(&id, "sent").await?);
+    let store = &office.desk.store;
+    let rule = store
+        .rules_here("home", &id, &kind(), 9)
+        .await?
+        .remove(0)
+        .rule;
+    for at in [&other, &task] {
+        let new = NewRule {
+            kind: KIND,
+            action: PRINT,
+            place: RulePlace::Task(at),
+            choice: Some(&rule.choice),
+            says: &rule.says,
+            digest: &rule.digest,
+            was: 0,
+        };
+        done(store.set_rule(tap(), &office.desk.project, new, 10).await?);
+        if at == &other {
+            assert_eq!(office.acts().await?, std::slice::from_ref(&task));
+        }
+    }
+    office
+        .nothing_acts("a new rule for the same action")
+        .await?;
+    let no = Allowed::No(NotNow::Rule(No::Draft(Drafted::Unapproved)));
+    assert_eq!(office.begins(&task, &id).await?, no);
+    let live: i64 = sqlx::query_scalar("SELECT count(*) FROM draft_yeses WHERE ended IS NULL")
+        .fetch_one(&office.desk.raw)
+        .await?;
+    assert_eq!(live, 0, "the earlier yes cannot come back");
+    done(office.says_yes(&id, "sent").await?);
+    assert_eq!(office.acts().await?, std::slice::from_ref(&task));
+    assert!(!store.draft_before_update("home", &id).await?);
+    // A copy from before the terms were kept has titles alone.
+    sqlx::query("UPDATE draft_yeses SET names='[\"Print it\"]' WHERE ended IS NULL")
+        .execute(&office.desk.raw)
+        .await?;
+    office.nothing_acts("titles carry no terms").await?;
+    assert_eq!(office.begins(&task, &id).await?, no);
+    assert!(store.draft_before_update("home", &id).await?);
+    done(office.says_yes(&id, "sent").await?);
+    assert!(!store.draft_before_update("home", &id).await?);
+    assert_eq!(office.acts().await?, [task]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_draft_yes_counts_only_settings_for_its_actions() -> Result<()> {
+    for action in [Action::Flag, Action::Outside] {
+        let (office, task, _) = with_a_rule().await?;
+        let (_, id) = office.has_a_draft(&task).await?;
+        office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+        done(office.says_yes(&id, "sent").await?);
+        let store = &office.desk.store;
+        let here = NeedsAt::Project(&office.desk.project);
+        let number = done(store.always_needs_person(tap(), here, action).await?);
+        if action == Action::Flag {
+            assert_eq!(office.acts().await?, std::slice::from_ref(&task));
+        }
+        done(
+            store
+                .needs_no_person(tap(), here, number, (&[], &[]))
+                .await?,
+        );
+        if action == Action::Outside {
+            office.nothing_acts("the setting for Print changed").await?;
+            done(office.says_yes(&id, "sent").await?);
+        }
+        assert_eq!(office.acts().await?, [task]);
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_older_acceptance_has_no_pending_send_after_upgrade() -> Result<()> {
     for version in [83, 91] {
@@ -4634,6 +4725,160 @@ async fn an_older_acceptance_has_no_pending_send_after_upgrade() -> Result<()> {
         office.desk.restart().await?;
         assert_eq!(office.due(&task).await?, Some(before));
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_terms_include_the_agreed_version_of_the_kind() -> Result<()> {
+    let (office, task, _) = with_a_rule().await?;
+    let (_, id) = office.has_a_draft(&task).await?;
+    office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+    let store = &office.desk.store;
+    let files = BTreeMap::new();
+    done(store.agree_to_kind(tap(), KIND, "files", &files).await?);
+    done(office.says_yes(&id, "sent").await?);
+    done(
+        store
+            .agree_to_kind(tap(), OTHER_KIND, "files", &files)
+            .await?,
+    );
+    assert_eq!(office.acts().await?, std::slice::from_ref(&task));
+    done(store.agree_to_kind(tap(), KIND, "files", &files).await?);
+    office.nothing_acts("the agreed version").await?;
+    done(office.says_yes(&id, "sent").await?);
+    assert_eq!(office.acts().await?, [task]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_draft_yes_ends_even_if_a_new_rule_was_withdrawn_before_the_next_look() -> Result<()> {
+    let (office, task, _) = with_a_rule().await?;
+    let (_, id) = office.has_a_draft(&task).await?;
+    office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+    done(office.says_yes(&id, "sent").await?);
+    let store = &office.desk.store;
+    let project = &office.desk.project;
+    let rule = store
+        .rules_here("home", &id, &kind(), 9)
+        .await?
+        .remove(0)
+        .rule;
+    let new = NewRule {
+        kind: KIND,
+        action: PRINT,
+        place: RulePlace::Task(&task),
+        choice: Some(&rule.choice),
+        says: &rule.says,
+        digest: &rule.digest,
+        was: 0,
+    };
+    done(store.set_rule(tap(), project, new, 10).await?);
+    let was = store.rules("home", project).await?[0].number;
+    let withdraw = NewRule {
+        choice: None,
+        was,
+        ..new
+    };
+    done(store.set_rule(tap(), project, withdraw, 11).await?);
+    office
+        .nothing_acts("the owner has not read the rules since")
+        .await?;
+    done(office.says_yes(&id, "sent").await?);
+    assert_eq!(office.acts().await?, [task]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn draft_terms_cover_the_inputs_the_owner_leaves_open() -> Result<()> {
+    for who in [Who::Lead, Who::Worker] {
+        for limit in [
+            Limit::Open,
+            Limit::Is(Value::Text("Done".into())),
+            Limit::Within {
+                at_least: None,
+                at_most: Some(10.),
+            },
+            Limit::Step {
+                from: "count".into(),
+                step: 1.,
+                at_least: None,
+                at_most: None,
+            },
+        ] {
+            let open = limit == Limit::Open;
+            let (office, task, _) = with_a_rule().await?;
+            let (_, id) = office.has_a_draft(&task).await?;
+            office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+            let store = &office.desk.store;
+            let choice = Choice {
+                who,
+                conditions: vec![],
+                input: BTreeMap::from([("text".into(), limit)]),
+                every_hours: None,
+                ready: None,
+                again: None,
+            };
+            let new = NewRule {
+                kind: KIND,
+                action: PRINT,
+                place: RulePlace::Task(&task),
+                choice: Some(&choice),
+                says: "Print",
+                digest: "files",
+                was: 0,
+            };
+            done(store.set_rule(tap(), &office.desk.project, new, 10).await?);
+            let here = NeedsAt::Project(&office.desk.project);
+            done(
+                store
+                    .always_needs_person(tap(), here, Action::Merge)
+                    .await?,
+            );
+            let of = kind();
+            let rules = store
+                .without_asking(
+                    "home",
+                    RulesFor::Task(&task, Some(&id)),
+                    (KIND, &of),
+                    &[who],
+                )
+                .await?;
+            assert_eq!(rules.len(), 1);
+            assert!(rules[0].1.always.is_none());
+            assert_eq!(rules[0].1.asks_to_merge, open);
+            done(office.says_yes(&id, "sent").await?);
+            let saved: String =
+                sqlx::query_scalar("SELECT names->'actions' FROM draft_yeses WHERE ended IS NULL")
+                    .fetch_one(&office.desk.raw)
+                    .await?;
+            assert_eq!(
+                saved,
+                if open {
+                    r#"["merge","outside"]"#
+                } else {
+                    r#"["outside"]"#
+                }
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_draft_yes_needs_the_agreed_kind_and_its_reading() -> Result<()> {
+    let (office, task, _) = with_a_rule().await?;
+    let (_, id) = office.has_a_draft(&task).await?;
+    office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+    let store = &office.desk.store;
+    done(
+        store
+            .agree_to_kind(tap(), KIND, "next", &BTreeMap::new())
+            .await?,
+    );
+    assert!(matches!(
+        office.says_yes(&id, "sent").await?,
+        Tapped::Refused(Refusal::Outdated)
+    ));
     Ok(())
 }
 
@@ -4690,6 +4935,15 @@ async fn acceptance_reserves_publication_even_against_an_earlier_draft_right() -
         note: "",
     };
     let request = tap();
+    let stale = desk
+        .store
+        .decide_after(request, accept, Some(r#"{"draft":true}"#), "[]", |_| {
+            std::future::ready(false)
+        })
+        .await?;
+    assert_eq!(stale, Tapped::Refused(Refusal::EffectsChanged));
+    assert!(!desk.store.was_made(request).await?);
+    assert_eq!(office.due(&task).await?, Some(selection.clone()));
     done(
         desk.store
             .accept_for_sending(request, accept, r#"{"draft":true}"#)
@@ -4755,5 +5009,489 @@ async fn a_pending_send_stops_a_design_at_the_branch_and_the_request_until_the_o
             .fetch_one(&desk.raw)
             .await?;
     assert!(!pending);
+    Ok(())
+}
+
+/// A linked pull request can be merging independently of the work that a right opens.
+async fn linked_request(office: &Office, task: &str, state: &str) -> Result<Option<String>> {
+    if state == "none" {
+        return Ok(None);
+    }
+    let store = &office.desk.store;
+    let id = office.adds(task, KIND, task, ADDRESS).await?;
+    office.reads(&id, ADDRESS, "linked", Some(false)).await?;
+    if state == "queued" {
+        let mut look = outside::Letter::default().look();
+        look.reading.version = "linked".into();
+        look.reading
+            .fields
+            .insert("in_queue".into(), Value::YesNo(true));
+        outside::see_as(store, ("home", &id), 6001, &kind(), &look).await?;
+    } else if state != "open" && state != "waiting" {
+        let mut kind = kind();
+        kind.acts.insert(
+            "merge".into(),
+            outside::as_the_kind_has_it("merge", "files"),
+        );
+        let there = store.artifact("home", &id).await?.unwrap().artifact;
+        let new = NewAction {
+            artifact: &id,
+            action: "merge",
+            runs: "merge",
+            given: &Values::new(),
+            input: &Values::new(),
+            version: &there.version,
+            reading: there.reading,
+            shown: "files",
+            kind: &kind,
+            words: &words(),
+            operation: &outside::request(),
+            proposal: None,
+            again_of: None,
+            names: &[],
+            places: &[],
+            tasks: &[task.into()],
+            retry_of: None,
+        };
+        let action = done(store.begin_action(tap(), new, 9).await?);
+        if state == "uncertain" {
+            office.ends(&action, ActionState::Unsure).await?;
+        }
+        if state == "merged" {
+            office.ends(&action, ActionState::Did).await?;
+            office.reads(&id, ADDRESS, "merged", Some(false)).await?;
+        }
+    }
+    Ok(Some(id))
+}
+
+async fn last_result(office: &Office, task: &str) -> Result<String> {
+    let desk = &office.desk;
+    let store = &desk.store;
+    let mut result = String::new();
+    let mut commit = "base";
+    for position in 0..PHASES.len() {
+        let worker = done(desk.start_from(task, position, commit).await?);
+        store.lease(&worker.worker, order().policy).await?;
+        if position == 0 {
+            office.asks(&worker.worker, task, "Open it.").await?;
+        }
+        commit = "changed";
+        result = desk.propose_files(&worker, commit).await?;
+        if position + 1 < PHASES.len() {
+            done(desk.decide(store, tap(), &result).await?);
+        }
+    }
+    Ok(result)
+}
+
+async fn in_progress(store: &Store, id: Option<&str>) -> Result<bool> {
+    let Some(id) = id else { return Ok(false) };
+    let there = store.artifact("home", id).await?.unwrap().artifact;
+    Ok(store.action_progress("home", &there, "merge").await?
+        == Some(orchard_store::ActionProgress::Running))
+}
+
+#[tokio::test]
+async fn every_combination_of_opening_and_merging_matches_the_real_selection() -> Result<()> {
+    let mut lists = std::collections::BTreeSet::new();
+    let mut rows = 0;
+    for (right, who) in [
+        ("none", Who::Owner),
+        ("worker", Who::Worker),
+        ("design", Who::Owner),
+        ("automatic", Who::ByItself),
+    ] {
+        for place in ["active", "paused", "local"] {
+            let office = Office::open(Who::Owner).await?;
+            if who != Who::Owner {
+                // The worker’s right opens a draft and the automatic right opens a ready request.
+                office.allow_form(who, who == Who::Worker).await?;
+            }
+            let desk = &office.desk;
+            let store = &desk.store;
+            let mut cases = Vec::new();
+            for linked in ["none", "open", "merging", "merged"] {
+                for only in [false, true] {
+                    let title = format!("{right} {place} {linked} {only}");
+                    let task = if right == "design" {
+                        office.drafts(&title).await?
+                    } else {
+                        desk.ready(&title).await?
+                    };
+                    let result = last_result(&office, &task).await?;
+                    let id = linked_request(&office, &task, linked).await?;
+                    cases.push((title, task, result, id, linked, only));
+                }
+            }
+            if place == "paused" {
+                done(
+                    store
+                        .pause(tap(), &desk.project, 0, Running::MayFinish)
+                        .await?,
+                );
+            } else if place == "local" {
+                let at = store.projects("home").await?.remove(0).upstream.unwrap();
+                done(
+                    store
+                        .set_upstream(tap(), &desk.project, None, Some(&at))
+                        .await?,
+                );
+            }
+            let draft = store
+                .create_rule("home", &desk.project)
+                .await?
+                .is_some_and(|rule| rule.right.draft);
+            let mut pictures = Vec::new();
+            for (title, task, result, id, linked, only) in &cases {
+                let projected = store.on_acceptance("home", task, result).await?;
+                let merges = in_progress(store, id.as_deref()).await?;
+                assert_eq!(merges, *linked == "merging", "{title}");
+                let verdict = if *only {
+                    Verdict::OnlyAccept {
+                        despite_checks: false,
+                    }
+                } else {
+                    Verdict::Accept {
+                        despite_checks: false,
+                    }
+                };
+                done(
+                    store
+                        .decide_after(
+                            tap(),
+                            Decide {
+                                result,
+                                commit: "changed",
+                                publication: 1,
+                                checks: &[],
+                                verdict,
+                                note: "",
+                            },
+                            None,
+                            "[]",
+                            |due| std::future::ready(due == projected),
+                        )
+                        .await?,
+                );
+                pictures.push((projected.filter(|_| !only), merges));
+            }
+            if place == "paused" {
+                assert!(store.to_create("home").await?.is_empty());
+                done(store.go_on(tap(), &desk.project, 1, &[]).await?);
+            }
+            let due = store.to_create("home").await?;
+            for ((title, task, _, id, _, only), (projected, merges)) in
+                cases.into_iter().zip(pictures)
+            {
+                let after = due.iter().find(|one| one.task == task);
+                assert_eq!(merges, in_progress(store, id.as_deref()).await?, "{title}");
+                for how in [Some(HOW), None, Some("changed since the request")] {
+                    let select = |one: &ToCreate| {
+                        one.opens_with(how)
+                            .then_some((one.rule.is_design() || draft, place == "paused"))
+                    };
+                    let opens = projected.as_ref().and_then(select);
+                    assert_eq!(opens, after.and_then(select), "{title} {how:?}");
+                    let expected = !only
+                        && place != "local"
+                        && right != "none"
+                        // A new pause ends an earlier design right, but only delays a project right.
+                        && !(right == "design" && place == "paused")
+                        && how.is_some()
+                        && (right != "worker" || how == Some(HOW));
+                    assert_eq!(
+                        opens,
+                        expected
+                            .then_some((matches!(right, "design" | "worker"), place == "paused")),
+                        "{title} {how:?}"
+                    );
+                    lists.insert((opens, merges));
+                    rows += 1;
+                }
+            }
+        }
+    }
+    assert_eq!((rows, lists.len()), (288, 10));
+    Ok(())
+}
+
+#[tokio::test]
+async fn acceptance_keeps_the_destination_and_each_merge_state() -> Result<()> {
+    for row in [
+        "ready",
+        "draft",
+        "both rights",
+        "own draft",
+        "own request",
+        "waiting",
+        "queued",
+        "uncertain",
+        "came back",
+        "kept",
+    ] {
+        let office = Office::open(Who::Owner).await?;
+        let desk = &office.desk;
+        let store = &desk.store;
+        let project = &desk.project;
+        let mut kind = kind();
+        kind.acts.insert(
+            "merge".into(),
+            outside::as_the_kind_has_it("merge", "files"),
+        );
+        let rule = matches!(row, "ready" | "draft" | "waiting");
+        if rule {
+            let choice = Choice {
+                who: Who::ByItself,
+                conditions: vec![Condition {
+                    of: Of::Field("signed".into()),
+                    test: Test::Is(Value::YesNo(true)),
+                }],
+                input: Default::default(),
+                every_hours: None,
+                ready: None,
+                again: None,
+            };
+            let new = NewRule {
+                kind: KIND,
+                action: "merge",
+                place: RulePlace::Project,
+                choice: Some(&choice),
+                says: "Merge once signed",
+                digest: "files",
+                was: 0,
+            };
+            done(store.set_rule(tap(), project, new, 1).await?);
+        }
+        let linked = matches!(row, "waiting" | "queued" | "uncertain");
+        if !linked {
+            office.allow_form(Who::ByItself, row == "draft").await?;
+        }
+        let design = matches!(row, "both rights" | "own draft" | "own request");
+        let task = if design {
+            office.drafts(row).await?
+        } else {
+            desk.ready(row).await?
+        };
+        let own = matches!(row, "own draft" | "own request");
+        if own {
+            let (first, id) = office.opens_one(&task).await?;
+            if row == "own request" {
+                office.stands(&id, Stood::Open, (true, false)).await?;
+            }
+            office.send_back(&first, "one").await?;
+        }
+        let result = last_result(&office, &task).await?;
+        if row == "came back" {
+            desk.drop(&task).await?;
+            desk.take_up(&task).await?;
+        }
+        if row == "kept" {
+            done(
+                store
+                    .always_needs_person(tap(), NeedsAt::Project(project), Action::Push)
+                    .await?,
+            );
+        }
+        let id = if linked {
+            linked_request(&office, &task, row).await?
+        } else {
+            None
+        };
+        let projected = store.on_acceptance("home", &task, &result).await?;
+        let verdict = Verdict::Accept {
+            despite_checks: false,
+        };
+        let decide = Decide {
+            result: &result,
+            commit: "changed",
+            publication: 1,
+            checks: &[],
+            verdict,
+            note: "",
+        };
+        for accepted in [false, true] {
+            let at = store.task("home", &task).await?.unwrap();
+            if own {
+                let sent = at.sending.unwrap();
+                assert!(
+                    matches!(sent.state, SendingState::Opened { number: 7, .. }),
+                    "{row}"
+                );
+            }
+            let due = if accepted {
+                office.due(&task).await?
+            } else {
+                projected.clone()
+            };
+            if let Some(one) = &due {
+                assert_eq!(one.rule.is_design(), design, "{row}");
+                assert_eq!(one.needs.is_some(), row == "kept", "{row}");
+                assert_eq!(one.came_back.is_some(), row == "came back", "{row}");
+            }
+            assert_eq!(due.is_some(), !linked, "{row}");
+            if rule {
+                let rules = store
+                    .without_asking(
+                        "home",
+                        RulesFor::Task(&task, None),
+                        (KIND, &kind),
+                        &[Who::ByItself],
+                    )
+                    .await?;
+                assert_eq!(rules.len(), 1);
+                assert_eq!(rules[0].0.action, "merge");
+                if row != "waiting" {
+                    let right = store.create_rule("home", project).await?.unwrap();
+                    assert_eq!(right.right.draft, row == "draft");
+                }
+            }
+            if let Some(id) = id.as_deref() {
+                let there = store.artifact("home", id).await?.unwrap().artifact;
+                match row {
+                    "waiting" => {
+                        let rules = store.rules_here("home", id, &kind, 9).await?;
+                        assert_eq!(rules.len(), 1);
+                        assert_eq!(
+                            rules[0].rule.choice.conditions[0].holds(&rules[0].fields),
+                            Some(false)
+                        );
+                    }
+                    "queued" => assert_eq!(there.fields.get("in_queue"), Some(&Value::YesNo(true))),
+                    "uncertain" => assert_eq!(
+                        store.action_progress("home", &there, "merge").await?,
+                        Some(orchard_store::ActionProgress::Unknown)
+                    ),
+                    _ => unreachable!(),
+                }
+            }
+            if !accepted {
+                done(
+                    store
+                        .decide_after(tap(), decide, None, "[]", |due| {
+                            std::future::ready(due == projected)
+                        })
+                        .await?,
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_effects_are_checked_under_the_writer_lock_and_never_after_a_receipt() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let desk = &office.desk;
+    let store = &desk.store;
+    let task = desk.ready("Before the tap").await?;
+    let result = last_result(&office, &task).await?;
+    let decide = Decide {
+        result: &result,
+        commit: "changed",
+        publication: 1,
+        checks: &[],
+        verdict: Verdict::Accept {
+            despite_checks: false,
+        },
+        note: "",
+    };
+    let mut other = desk.raw.acquire().await?;
+    sqlx::query("PRAGMA busy_timeout=0")
+        .execute(&mut *other)
+        .await?;
+    let request = tap();
+    let before = store.on_acceptance("home", &task, &result).await?;
+    assert!(before.is_some());
+    let expected = before.clone();
+    let stale = store
+        .decide_after(request, decide, None, "[]", |due| async move {
+            assert_eq!(due, expected);
+            let busy = sqlx::query("BEGIN IMMEDIATE")
+                .execute(&mut *other)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                busy.as_database_error().unwrap().code().as_deref(),
+                Some("5")
+            );
+            false
+        })
+        .await?;
+    assert_eq!(stale, Tapped::Refused(Refusal::EffectsChanged));
+    assert_eq!(store.on_acceptance("home", &task, &result).await?, before);
+    assert!(!store.was_made(request).await?);
+    let effects = r#"["draft"]"#;
+    done(
+        store
+            .decide_after(request, decide, None, effects, |due| {
+                std::future::ready(due == before)
+            })
+            .await?,
+    );
+    let never = |_| -> std::future::Ready<bool> { panic!("the first tap already decided") };
+    assert_eq!(
+        store
+            .decide_after(request, decide, None, effects, never)
+            .await?,
+        Tapped::Repeat(result.clone())
+    );
+    assert_eq!(
+        store
+            .decide_after(request, decide, None, "[]", never)
+            .await?,
+        Tapped::Refused(Refusal::Conflict)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn going_on_without_review_keeps_the_original_acceptance_time() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let desk = &office.desk;
+    let store = &desk.store;
+    for later in [false, true] {
+        let task = desk.ready(if later { "Later" } else { "Before" }).await?;
+        sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1")
+            .bind(&task)
+            .execute(&desk.raw)
+            .await?;
+        desk.accept(&task, 0).await?;
+        if later {
+            office.allow(Who::ByItself).await?;
+        }
+        let rest = store.task("home", &task).await?.unwrap().rest.unwrap();
+        let preview = store.on_acceptance("home", &task, &rest.result).await?;
+        assert_eq!(preview.is_none(), later);
+        let seen = Some((rest.result.clone(), preview.clone()));
+        let tap = tap();
+        let stale = store
+            .leave_out_after(tap, &task, &rest, "[]", |now| {
+                assert_eq!(now, seen);
+                std::future::ready(false)
+            })
+            .await?;
+        assert_eq!(stale, Tapped::Refused(Refusal::EffectsChanged));
+        assert!(!store.was_made(tap).await?);
+        assert_eq!(
+            store.task("home", &task).await?.unwrap().rest.as_ref(),
+            Some(&rest)
+        );
+        let list = if later { "[]" } else { r#"["open"]"# };
+        done(
+            store
+                .leave_out_after(tap, &task, &rest, list, |now| {
+                    std::future::ready(now == seen)
+                })
+                .await?,
+        );
+        assert_eq!(office.due(&task).await?, preview);
+        let replay = store
+            .leave_out_after(tap, &task, &rest, list, |_| -> std::future::Ready<bool> {
+                panic!("received already")
+            })
+            .await?;
+        assert!(matches!(replay, Tapped::Repeat(_)));
+    }
     Ok(())
 }

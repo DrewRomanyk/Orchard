@@ -38,7 +38,7 @@ pub use feed::Feed;
 pub use files::Files;
 pub use proof::HostKey;
 pub use reader::ReaderTool;
-pub use room_tools::{AboutSessions, RoomTools};
+pub use room_tools::RoomTools;
 pub use run_file::RunFile;
 pub use secret::hash;
 pub use server::{Access, Host, Settings, own_name, routes};

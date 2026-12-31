@@ -567,17 +567,8 @@ fn ticks(started: &str) -> Option<(u64, &str)> {
 
 /// The name that Linux gives to this start of the computer, and to no other. The clock plays no part.
 #[cfg(target_os = "linux")]
-pub fn this_start() -> io::Result<String> {
+fn this_start() -> io::Result<String> {
     name_in("/proc/sys/kernel/random/boot_id".as_ref())
-}
-
-/// The same from a Mac.
-#[cfg(not(target_os = "linux"))]
-pub fn this_start() -> io::Result<String> {
-    let mut asked = crate::guard::own::command("/usr/sbin/sysctl");
-    asked.args(["-n", "kern.bootsessionuuid"]).env_clear();
-    let said = listed(&mut asked, Duration::from_secs(10))?;
-    named(&String::from_utf8_lossy(&said.stdout))
 }
 
 #[cfg(target_os = "linux")]
@@ -586,6 +577,7 @@ fn name_in(file: &std::path::Path) -> io::Result<String> {
 }
 
 /// Without a name nobody can say that something is from before.
+#[cfg(target_os = "linux")]
 fn named(name: &str) -> io::Result<String> {
     let name = name.trim();
     match name.is_empty() {
@@ -1187,13 +1179,6 @@ mod tests {
         );
         assert_eq!((table.0.len(), table.tasks()), (3, 2));
         assert_eq!(table.started(20), Some("Wed Dec 23 07:54:01 2026"));
-    }
-
-    #[cfg_attr(on_a_mac_too, doc = "It names a start of the computer in another way")]
-    #[test]
-    fn a_start_of_the_computer_has_one_name() {
-        let name = this_start().unwrap();
-        assert_eq!((name.len(), &name), (36, &this_start().unwrap()));
     }
 
     /// Else a short answer would say that everything ended.

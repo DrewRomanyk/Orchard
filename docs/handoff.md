@@ -20,7 +20,7 @@ As of December 29, 2026, in the middle of version 6. For whoever goes on here ne
 | Who decides, initiatives, threads, reviews of a pull request of somebody else | Built, with their pages. A review is copied by hand, nothing is sent. |
 | [Artifacts](decisions/018-artifacts.md): pull requests, deployments, flags, tickets, Slack threads | Built. Jira and Slack were only tried against stand-ins. |
 | Paid by use | The real tools worked against a stand-in gateway. Only Linux holds a run to its gateway. |
-| Agents through a plugin | [Gone](https://github.com/Zulbi-Labs/Orchard/issues/285), so nothing starts an agent without a sandbox any more, and Orchard shares no server for agents with others. An agent that a plugin left keeps its place until the owner looked for it. The closed rooms for whole agents go next. |
+| Running agents | [Orchard starts the tools itself](decisions/006-who-runs-agents.md). You can no longer attach a third-party service that runs agents. [Older runs](use-it.md#a-newer-orchard) keep their history and block replacement until their end is confirmed. |
 | Updates | There is a copy before each upgrade, and `orchard go-back`. |
 
 ## New in version 6, and not walked through by a person

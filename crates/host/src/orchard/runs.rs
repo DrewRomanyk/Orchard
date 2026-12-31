@@ -1104,7 +1104,7 @@ impl Orchard {
             let launch = prepares.prepare(&assignment)?;
             let (launch, reader) = held.around(launch, reader, tools, &assignment.run)?;
             let guard = OnlyGateway::guard(guard);
-            let deaf = "Nothing gets into its closed room while it works";
+            let deaf = "Orchard cannot steer a tool while it is held to its gateway";
             let waiting = Waiting::start(&guard, &record)?;
             Ok((launch, reader, waiting, Some(deaf.into())))
         };

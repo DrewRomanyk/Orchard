@@ -254,7 +254,18 @@ impl Work {
             note: "",
             handled: &handled,
         };
-        (store.finish_review(&by.worker, saving, "", &[], word, found, None, answered)).await
+        (store.finish_review(
+            &by.worker,
+            saving,
+            "",
+            &[],
+            word,
+            None,
+            found,
+            None,
+            answered,
+        ))
+        .await
     }
 
     async fn ends(

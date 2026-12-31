@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import { cn } from "cn";
 import * as paths from "../api/paths.ts";
-import type { ActsThen as WillAct, Artifact, ArtifactSummary, FoundArtifact, Kind, LinkArtifact as LinkBody, Task } from "../api/types.ts";
+import type { Artifact, ArtifactSummary, FoundArtifact, Kind, LinkArtifact as LinkBody, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { ArrowLeft, ChevronRight } from "../components/icons.tsx";
 import { Input } from "../components/input.tsx";
@@ -14,10 +14,10 @@ import { Act, Field, More, Wait } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead } from "../ui/use.ts";
-import { actsMore, count, list } from "../ui/words.ts";
-import { actsChanged, ActsThen } from "./ActsThen.tsx";
+import { count, list } from "../ui/words.ts";
+import { actsChanged, ActsThen, leadChanged, workerChanged } from "./ActsThen.tsx";
 import { KindIcon } from "./Artifact.tsx";
-import { OpenLink, OpenOutside } from "./OpenLink.tsx";
+import { Address, OpenOutside } from "./OpenLink.tsx";
 
 // One shared panel for linking an artifact: live local kind recognition while typing, a guided choice without
 // an address, and a plain statement of what linking actually allows before the tap (answered by the Host).
@@ -42,8 +42,6 @@ type FocusTarget = "list" | "address" | "card" | "back" | { kind: string } | { p
 
 const STATE_TONES = { good: "bg-done-soft text-done", bad: "bg-destructive-soft text-destructive", working: "bg-working-soft text-working" };
 const nameOf = ({ kindId, theirs }: FoundArtifact) => `${kindId} ${theirs}`;
-const leadChanged = (was: WillAct[], now: WillAct[]) => (actsMore(was, now) ? "what the Lead may do" : undefined);
-const workerChanged = (was: WillAct[], now: WillAct[]) => (actsMore(was, now) ? "what a worker may do" : undefined);
 
 export function LinkArtifact({ task, open }: { task: Task; open: (id: string) => void }) {
   const [kept, keep] = useDraft<Draft>(`add-artifact ${task.id}`);
@@ -509,7 +507,6 @@ function LinkCard({ one, kind, task, draft, keep, open, back }: {
   const title = kind?.title ?? one.kindId;
   const role = draft.role ?? `The ${title.toLowerCase()} of this task`;
   const there = task.artifacts.some(({ artifact }) => artifact.id === one.artifactId);
-  const [outside, openOutside] = useState<string>();
   const address = openableAddress(one.link);
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3 rounded-lg border border-border bg-background px-3.5 py-3">
@@ -517,14 +514,13 @@ function LinkCard({ one, kind, task, draft, keep, open, back }: {
         <span className="mt-0.5 inline-flex shrink-0"><KindIcon icon={kind?.icon} /></span>
         <div className="min-w-0 flex-1">
           <p className="font-semibold wrap-anywhere"><Inert text={one.title} /></p>
-          <p className="text-sm text-muted-foreground"><Inert text={title} />, <Where text={one.link?.replace(/^https:\/\//, "") ?? one.theirs} /></p>
+          <p className="text-sm text-muted-foreground"><Inert text={title} />, {address ? <Address url={address} /> : <Where text={one.link ?? one.theirs} />}</p>
         </div>
         <span className="flex shrink-0 items-center gap-1">
-          {address !== undefined && <OpenOutside address={address} about={one.title} onOpen={openOutside} />}
+          {address !== undefined && <OpenOutside address={address} about={one.title} />}
           {back && <Button type="button" variant="ghost" size="sm" className="shrink-0 touch:min-h-touch" onClick={back}>Change</Button>}
         </span>
       </div>
-      <OpenLink url={outside} close={() => openOutside(undefined)} />
       {there ? <Button data-open="" variant="outline" className="justify-self-start" onClick={() => open(one.artifactId!)}>It is on this task. Open it</Button> : (
         <>
           <Field label="What it is here" hint="An agent reads this too.">{(ids) => <Input {...ids} value={role} onChange={(e) => keep({ ...draft, role: e.target.value })} />}</Field>
@@ -547,6 +543,7 @@ function AddIt({ one, kind, task, role, open }: { one: FoundArtifact; kind: Kind
       byItself: value.byItself,
       lead: value.lead,
       worker: value.worker,
+      endsYes: !!value.endsYes,
     },
     {
       kindId: "its kind",
@@ -555,6 +552,7 @@ function AddIt({ one, kind, task, role, open }: { one: FoundArtifact; kind: Kind
       byItself: actsChanged,
       lead: leadChanged,
       worker: workerChanged,
+      endsYes: "what happens to your approval",
     },
   );
   const meaning = value ? linkMeaning({ kind, would: value }) : undefined;

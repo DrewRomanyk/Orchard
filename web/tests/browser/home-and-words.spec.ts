@@ -43,7 +43,7 @@ test("the settings name an agent as every other page does", async ({ page, orcha
   project.agent = { accountId: "acc-codex", asks };
   Object.assign(project.lead!, { accountId: "acc-codex", asks });
   await orchard.open();
-  for (const [group, name] of [["work", "Agent for new tasks"], ["lead", "Project Lead"]] as const) {
+  for (const [group, name] of [["work", "Agent for new tasks (default)"], ["lead", "Project Lead"]] as const) {
     await page.goto(`${orchard.url}#/projects/prj-orchard/settings/${group}`);
     await expect(page.getByRole("region", { name, exact: true })).toContainText("GPT-6.2 Sol · medium");
     await expect(page.getByText("gpt-6.2-sol")).toHaveCount(0);

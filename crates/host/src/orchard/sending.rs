@@ -38,8 +38,7 @@ use super::{
     fault,
     fits::Sides,
     kinds::{self, AllKinds, Known},
-    lock,
-    may_create::{self, covers},
+    lock, may_create,
     merges::COMPARING,
     newer,
     owner::{Did, did, outdated, tap},
@@ -140,6 +139,19 @@ pub(super) fn becomes(all: &AllKinds, to: &UpstreamView) -> Reply<Option<New>> {
 
 fn or_gh(why: &str) -> Refusal {
     blocked(format!("{why} {OR_GH}"))
+}
+
+pub(super) fn current_request(task: &str, one: &orchard_store::ArtifactView) -> bool {
+    one.kind == "orchard/pull-request" && one.why.is_none() && show::is_open_for(task, one)
+}
+
+pub(super) fn needs_merge(fields: &Values) -> bool {
+    matches!(fields.get("merge"), Some(Value::Text(value)) if value == "ready")
+        && !matches!(fields.get("checks"), Some(Value::Text(value)) if value == "failed" || value == "waiting")
+        && !matches!(fields.get("changes_requested"), Some(Value::Number(n)) if *n > 0.)
+        && ["draft", "in_queue", "auto_merge", "conflicts"]
+            .iter()
+            .all(|name| fields.get(*name) != Some(&Value::YesNo(true)))
 }
 
 /// How this kind opens one there now, or why it does not.
@@ -766,6 +778,7 @@ impl Orchard {
         phase.status = Status::Done;
         if let Some(own) = &mut phase.result {
             own.decision = Some(Decided {
+                receipt: None,
                 accepted: true,
                 by: String::new(),
                 at: String::new(),
@@ -1325,8 +1338,11 @@ impl Orchard {
             // A right to open must not send it first, without the words that the owner saw.
             lock(&orchard.accepting).insert(task.clone());
             let done = async {
+                let how = super::owner::Acceptance::Send {
+                    draft: send.draft.unwrap_or_default(),
+                };
                 orchard
-                    .decide(&owner, &phase, decision, Some(&choice))
+                    .decide(&owner, &phase, decision, Some(&choice), how)
                     .await?;
                 let sent = orchard.record(&owner, &task, send, new).await;
                 sent.map_err(accepted)
@@ -1823,11 +1839,33 @@ impl Orchard {
                 let about = (word.point, &*word.result) == (Point::Merged, result);
                 about && matches!(word.by, Speaker::Owner(_))
             });
+            let mut owner_merges = false;
+            let mut linked_merge = None;
+            for one in requests
+                .iter()
+                .copied()
+                .filter(|one| current_request(&task.id, one) && needs_merge(&one.fields))
+            {
+                if let Some(known) = linked.known(&one.kind)
+                    && self.merging(known, one).await?.is_none()
+                {
+                    if own == Some(&one.id) {
+                        owner_merges = true;
+                    } else if let Some(Value::Number(number)) = one.fields.get("number") {
+                        linked_merge = Some(*number as i64);
+                    }
+                }
+            }
             let way = show::Way {
+                owner_merges,
+                linked_merge,
                 has_place: project.is_some_and(|one| one.upstream.is_some()),
                 said_no: noes.contains(&task.id),
-                opens_itself: due.iter().any(|one| covers(one, &task.id))
-                    || accepting.contains(&task.id),
+                opens_itself: accepting.contains(&task.id)
+                    || match (project, due.iter().find(|one| one.task == task.id)) {
+                        (Some(project), Some(one)) => self.opening(one, project).await?.is_some(),
+                        _ => false,
+                    },
                 has_other: (requests.iter())
                     .any(|one| Some(&one.id) != own && show::is_open_for(&task.id, one)),
                 not_merged: by_owner.next().is_some_and(|word| !word.reached),
@@ -2426,6 +2464,29 @@ impl Orchard {
             }
         }
         Ok(who.join(" and "))
+    }
+}
+
+#[test]
+fn only_ready_work_waits_for_a_manual_merge() {
+    let ready = Values::from([
+        ("merge".into(), Value::Text("ready".into())),
+        ("checks".into(), Value::Text("passed".into())),
+    ]);
+    assert!(needs_merge(&ready));
+    for (field, value) in [
+        ("merge", Value::Text("needs_update".into())),
+        ("checks", Value::Text("failed".into())),
+        ("checks", Value::Text("waiting".into())),
+        ("changes_requested", Value::Number(1.)),
+        ("draft", Value::YesNo(true)),
+        ("conflicts", Value::YesNo(true)),
+        ("auto_merge", Value::YesNo(true)),
+        ("in_queue", Value::YesNo(true)),
+    ] {
+        let mut other = ready.clone();
+        other.insert(field.into(), value);
+        assert!(!needs_merge(&other), "{field}");
     }
 }
 

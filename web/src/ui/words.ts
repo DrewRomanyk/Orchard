@@ -58,6 +58,7 @@ export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", str
   pull_request: "Pull request not finished",
   wish: "Pull request asked for",
   to_open: "Pull request to open",
+  to_merge: "Ready to merge",
   to_settle: "Merged or not",
   rollout: "Flag stands still",
   action: "Something to send",
@@ -255,18 +256,21 @@ export function list(items: string[]): string {
 
 /** What rules of the owner let happen without another tap, in one sentence for each who does it. Two places can have the same title for it. */
 export function actsThen(all: ActsThen[]): string {
-  const of = (who?: ActsThen["who"]) => [...new Set(all.filter((one) => one.who === who).map(({ title }) => title))];
-  const [itself, lead, worker] = [of(), of("lead"), of("worker")];
+  const of = (some: ActsThen[]) => [...new Set(some.map(({ title }) => title))];
+  const free = (who?: ActsThen["who"]) => of(all.filter((one) => !one.asks && one.who === who));
+  const [itself, lead, worker, asks] = [free(), free("lead"), free("worker"), of(all.filter((one) => one.asks))];
   return [
     itself.length && `${list(itself)} can then happen by ${itself.length > 1 ? "themselves, by your rules" : "itself, by your rule"}, also right away.`,
     lead.length && `The Lead can then do this without asking you: ${list(lead)}.`,
     worker.length && `The worker can then do this without asking you: ${list(worker)}.`,
+    all.some((one) => one.asksToMerge) && "Orchard asks you before a merge.",
+    asks.length && `${list(asks)} ${asks.length > 1 ? "ask" : "asks"} you first, because you chose that ${asks.length > 1 ? "they need" : "it needs"} a person there.`,
   ].filter(Boolean).join(" ");
 }
 
 /** Whether something can happen by itself that the owner did not read. One less is no news to whoever said yes to it. */
 export const actsMore = (read: ActsThen[], now: ActsThen[]): boolean =>
-  now.some(({ action, shown, who }) => !read.some((one) => one.action === action && one.shown === shown && one.who === who));
+  now.some(({ action, shown, who, asks, asksToMerge }) => !read.some((one) => one.action === action && one.shown === shown && one.who === who && (asks || (!one.asks && (!one.asksToMerge || asksToMerge)))));
 
 /** Whether somebody else wrote to the agents of a result, which a plugin could let them do. No more than that: it says nothing about another session that changed the same files. */
 export function steeredSays({ word, products }: Steered): string {

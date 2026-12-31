@@ -261,6 +261,22 @@ impl Known {
         (self.kind.draft.as_ref()).is_some_and(|draft| draft.ends == action.runs)
     }
 
+    pub fn can_name_actions(&self, there: &ArtifactView) -> bool {
+        self.may_run()
+            && self.digest == there.digest
+            && !there.gone
+            && there.why.is_none()
+            && there.read_at.is_some()
+            && self.different.as_ref().is_none_or(|over| over.says.is_ok())
+    }
+
+    pub fn draft_places(&self, there: &ArtifactView) -> Vec<OfKind> {
+        self.places(&there.place)
+            .into_iter()
+            .map(|place| self.of_kind_in(place))
+            .collect()
+    }
+
     /// As it is for this artifact.
     pub fn of_kind(&self, there: &ArtifactView) -> OfKind {
         self.of_kind_in(self.place(there))
@@ -397,9 +413,13 @@ impl Linked {
         standing.map(|known| known.kind.name.clone()).collect()
     }
 
+    pub fn known(&self, name: &str) -> Option<&Arc<Known>> {
+        self.kinds.as_ref()?.named(name)
+    }
+
     pub fn pull_requests(&self) -> impl Iterator<Item = &ArtifactView> {
         self.artifacts.iter().filter(|one| {
-            let known = self.kinds.as_ref().and_then(|all| all.named(&one.kind));
+            let known = self.known(&one.kind);
             known.is_some_and(|known| known.kind.icon.as_deref() == Some("pull_request"))
         })
     }

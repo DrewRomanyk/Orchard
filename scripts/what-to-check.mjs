@@ -62,6 +62,7 @@ const TABLE = [
   [/^scripts\/((check-repo|worker-tests)\.mjs|(budget|nearest)(\.test)?\.mjs|(first-wrong|chance|quick|strict|guards)\.test\.mjs|near\.mjs|measure\.py)$/, {}],
 
   [/^web\/tests\/browser\/([\w-]+)\.spec\.ts$/, ([, name]) => ({ web: true, browser: [name] })],
+  [/^web\/tests\/merge-cases\.json$/, { web: true, rust: ["orchard-host"], browser: EVERY_SPEC }],
   [/^web\/tests\/host\//, { web: true, browser: ["host"] }],
   [/^web\/playwright\.panel\.config\.ts$/, { join: true, web: true, browser: ["panel", "artifacts"] }],
   [/^web\/(tests\/panel\/|scripts\/try-panel\.ts$)/, { web: true, browser: ["panel", "artifacts"] }],

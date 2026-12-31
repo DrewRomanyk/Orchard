@@ -331,7 +331,7 @@ for (const [name, c] of Object.entries(CASES)) {
       const button = page.getByRole("button", { name: c.button });
       const notice = (c.within?.(page) ?? page).getByRole("group", { name: "What changed" });
       // Focus and raw presses also work on a choice that is still off while connecting.
-      if (name === "take over") await expect(button).toBeEnabled();
+      await expect(button).toBeEnabled();
       await press[how](page, button, async () => {
         c.change(orchard);
         orchard.mock.changed();
@@ -2356,4 +2356,42 @@ test("a repository confirmation does not cross a gap in the preview", async ({ p
   await expect(add).toBeDisabled();
   await other.check();
   await expect(add).toBeEnabled();
+});
+
+test("a third result keeps both earlier drafts for changes", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-late");
+  const note = page.getByLabel("What should change?");
+  for (const words of ["Fix the typo.", "Check the date.", "Keep the link."]) {
+    if (words !== "Fix the typo.") {
+      newResult(orchard);
+      orchard.mock.changed();
+      await dock(page).getByRole("button", { name: "I read what changed" }).click();
+    }
+    await dock(page).getByRole("button", { name: "Ask for changes" }).click();
+    await expect(note).toHaveValue("");
+    await note.fill(words);
+  }
+  await expect(note).toHaveValue("Keep the link.");
+  await expect(page.getByText("Check the date.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Fix the typo.", { exact: true })).toBeVisible();
+  await page.reload();
+  await dock(page).getByRole("button", { name: "Ask for changes" }).click();
+  await expect(note).toHaveValue("Keep the link.");
+  await expect(page.getByText("Check the date.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Fix the typo.", { exact: true })).toBeVisible();
+  const earlier = (words: string) => page.locator("div").filter({ has: page.locator(":scope > blockquote", { hasText: words }) });
+  await earlier("Check the date.").getByRole("button", { name: "Throw it away" }).click();
+  await expect(page.getByText("Check the date.", { exact: true })).toHaveCount(0);
+  await earlier("Fix the typo.").getByRole("button", { name: "Use it here" }).click();
+  await expect(note).toHaveValue("Keep the link.\nFix the typo.");
+  await expect(page.getByRole("button", { name: "Use it here" })).toHaveCount(0);
+  expect(orchard.sent()).toEqual([]);
+  await page.goto(`${orchard.url}#/settings`);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByLabel("One-time code")).toBeVisible();
+  await page.goto(`${orchard.url}#code=${orchard.mock.code}`);
+  await expect(page.locator("#main")).toBeVisible();
+  await page.goto(`${orchard.url}#/tasks/t-late`);
+  await dock(page).getByRole("button", { name: "Ask for changes" }).click();
+  await expect(note).toHaveValue("");
 });

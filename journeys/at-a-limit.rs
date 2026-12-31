@@ -2000,9 +2000,48 @@ async fn a_manual_start_before_news_or_an_answer_can_start_work_is_a_new_beginni
     Ok(())
 }
 
+async fn approve_after(
+    desk: &Desk,
+    task: &str,
+    worker: &Worker,
+    start: Order<'_>,
+    who: &str,
+) -> Result<()> {
+    use orchard_store::{Approve, ByItself};
+    let starts = ByItself {
+        account: start.account,
+        phases: &[(worker.phase.clone(), worker.generation)],
+        policy: start.policy,
+        signed_in: Some(who),
+        before: StartsShown::default(),
+        asks: &Asks::NOTHING,
+        pause: desk.sees(task).await?,
+        keep: false,
+        starts_from: &desk.starts_from().await?,
+        tries: 0,
+    };
+    let shown = Approve {
+        revision: 1,
+        newest: 1,
+        publication: 1,
+        accepted: 0,
+        plan: desk.plan(task).await?.version,
+        closes: &[],
+        stops: &[],
+        outdates: &[],
+        left_out: None,
+        review: None,
+        starts: Some(starts),
+        drafts: None,
+        optional: &[],
+        rollouts: &[],
+    };
+    done(desk.store.approve(tap(), task, shown).await?);
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_approved_start_after_news_is_a_new_beginning() -> Result<()> {
-    use orchard_store::{Approve, ByItself};
     for account in ["codex", "google"] {
         let mut desk = desk().await?;
         done(desk.choose(Some(backup("google"))).await?);
@@ -2022,7 +2061,6 @@ async fn an_approved_start_after_news_is_a_new_beginning() -> Result<()> {
         let second = desk.go_on().await?.remove(0).worker;
         news_arrives(&desk, &second).await?;
         desk.time_goes_by().await?;
-        let from = desk.starts_from().await?;
         let mut start = Order {
             account,
             publication: 2,
@@ -2031,35 +2069,7 @@ async fn an_approved_start_after_news_is_a_new_beginning() -> Result<()> {
         if account == "google" {
             start.policy.route = AccountKind::Antigravity.route();
         }
-        let starts = ByItself {
-            account,
-            phases: &[(second.phase.clone(), second.generation)],
-            policy: start.policy,
-            signed_in: Some("drew"),
-            before: StartsShown::default(),
-            asks: &Asks::NOTHING,
-            pause: desk.sees(&task).await?,
-            keep: false,
-            starts_from: &from,
-            tries: 0,
-        };
-        let shown = Approve {
-            revision: 1,
-            newest: 1,
-            publication: 1,
-            accepted: 0,
-            plan: desk.plan(&task).await?.version,
-            closes: &[],
-            stops: &[],
-            outdates: &[],
-            left_out: None,
-            review: None,
-            starts: Some(starts),
-            drafts: None,
-            optional: &[],
-            rollouts: &[],
-        };
-        done(desk.store.approve(tap(), &task, shown).await?);
+        approve_after(&desk, &task, &second, start, "drew").await?;
         let next = desk
             .store
             .start_approved("home", &second.phase, "base", start, Some("drew"))
@@ -2138,6 +2148,10 @@ async fn another_organization_neither_inherits_nor_clears_the_limit() -> Result<
     desk.finish(&retry).await?;
     desk.restart().await?;
     let own = approve_one(&desk, plan, "personal").await?;
+    assert!(
+        listed(&desk, "claude", &own).await?,
+        "the approval still waits for its own plan"
+    );
     let started = desk
         .store
         .start_approved("home", &own, "base", plan, Some("personal"))
@@ -2268,8 +2282,185 @@ async fn manual_run(desk: &Desk, plan: Order<'_>) -> Result<Handed> {
     Ok(run)
 }
 
+#[tokio::test]
+async fn waiting_names_only_what_the_limit_holds_and_until_when() -> Result<()> {
+    use orchard_store::WaitingFor::Until;
+
+    let mut wrong = vec![];
+    for (case, offset) in [
+        ("approval", Some(0)),
+        ("news", Some(0)),
+        ("approval needs a person", None),
+        ("news needs a person", None),
+        ("paused", None),
+        ("archived", None),
+        ("dropped", None),
+        ("finished", None),
+        ("another person", None),
+        ("longer limit", Some(900)),
+        ("last minute", Some(60)),
+        ("goes on now", None),
+        ("B stuck", None),
+        ("B needs a person", None),
+        ("B runs", None),
+        ("B at its limit", Some(900)),
+        ("both at their limits", Some(900)),
+    ] {
+        let desk = desk().await?;
+        let goes_on = matches!(case, "last minute" | "goes on now");
+        if goes_on {
+            done(desk.choose(Some(reset())).await?);
+        }
+        let who = if goes_on { "drew" } else { "team" };
+        let target = if case.starts_with("approval") {
+            Some(approve_one(&desk, order(), who).await?)
+        } else if case.starts_with("news") {
+            let run = manual_run(&desk, order()).await?;
+            news_arrives(&desk, &run.worker).await?;
+            Some(run.worker.phase)
+        } else {
+            None
+        };
+        let task = desk.ready("Alarms").await?;
+        let worker = desk.starts_as(&task, who).await?;
+        let phase = target.unwrap_or(worker.phase.clone());
+        let until = desk.soon().await?;
+        desk.hits(&worker, until).await?;
+        let until = match case {
+            "last minute" | "goes on now" => {
+                let ago = if case == "last minute" { 5 } else { 120 };
+                let at = desk.soon().await? - 1800 - ago;
+                desk.by_hand(&format!(
+                    "UPDATE runs SET limited_until={at},
+                    ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 hour')"
+                ))
+                .await?;
+                at
+            }
+            "longer limit" => {
+                let other = manual_run(&desk, order()).await?;
+                desk.hits(&other.worker, until + 900).await?;
+                until
+            }
+            _ => until,
+        };
+        let moved = case.starts_with("B ") || case == "both at their limits";
+        if moved {
+            let start = Order {
+                account: "codex-2",
+                publication: 2,
+                ..order()
+            };
+            approve_after(&desk, &task, &worker, start, who).await?;
+            match case {
+                "B stuck" => {
+                    desk.by_hand("UPDATE accounts SET budget='spent' WHERE id='codex-2'")
+                        .await?;
+                }
+                "B runs" => {
+                    let on = desk
+                        .store
+                        .start_approved("home", &phase, "base", start, Some(who))
+                        .await?
+                        .unwrap();
+                    desk.store.runs_for(&on.worker, who).await?;
+                }
+                "B at its limit" | "both at their limits" => {
+                    if case == "B at its limit" {
+                        desk.time_goes_by().await?;
+                    }
+                    let other = manual_run(
+                        &desk,
+                        Order {
+                            account: "codex-2",
+                            ..order()
+                        },
+                    )
+                    .await?;
+                    desk.hits(&other.worker, until + 900).await?;
+                }
+                _ => {}
+            }
+        }
+        match case {
+            "approval needs a person" | "news needs a person" | "B needs a person" => {
+                done(
+                    desk.store
+                        .always_needs_person(tap(), NeedsAt::Space, Action::Start)
+                        .await?,
+                );
+            }
+            "paused" | "archived" => {
+                desk.by_hand(
+                    "INSERT INTO pauses(space,project,at,by)
+                    SELECT space,id,1,'Kim' FROM projects",
+                )
+                .await?;
+                if case == "archived" {
+                    desk.by_hand("INSERT INTO pause_words(pause,space,task,goes_on)
+                        SELECT p.number,t.space,t.id,1 FROM pauses p JOIN tasks t ON t.project=p.project").await?;
+                    desk.by_hand("INSERT INTO archives(pause) SELECT number FROM pauses")
+                        .await?;
+                }
+            }
+            "dropped" => {
+                desk.drop(&task).await?;
+            }
+            "finished" => {
+                desk.by_hand("UPDATE plans SET done=1").await?;
+            }
+            _ => {}
+        }
+        let current = if case == "another person" { "Kim" } else { who };
+        let (_, waits) = desk
+            .store
+            .accounts_with_waits("home", |_| Some(current.into()), |_| None)
+            .await?;
+        if moved {
+            let view = desk.store.task("home", &task).await?.unwrap();
+            let now = &view.summary.phases[0];
+            assert_eq!(waits.ask(now), None, "{case}");
+            assert_eq!(waits.held_start(now), offset.map(|_| "codex-2"), "{case}");
+        }
+        let found: Vec<_> = waits
+            .by_account
+            .iter()
+            .flat_map(|(account, rows)| {
+                rows.iter()
+                    .filter(|row| row.phase == phase)
+                    .map(move |row| (account.clone(), row.why.clone()))
+            })
+            .collect();
+        let account = if moved { "codex-2" } else { "codex" };
+        let expected: Vec<_> = offset
+            .into_iter()
+            .map(|delta| (account.to_owned(), Until(until + delta)))
+            .collect();
+        if found != expected {
+            wrong.push((case, found, expected));
+        }
+    }
+    assert!(wrong.is_empty(), "case, listed, expected: {wrong:?}");
+    Ok(())
+}
+
+async fn listed(desk: &Desk, account: &str, phase: &str) -> Result<bool> {
+    let (_, waits) = desk
+        .store
+        .accounts_with_waits("home", |_| Some("team".into()), |_| None)
+        .await?;
+    Ok(waits
+        .by_account
+        .get(account)
+        .is_some_and(|rows| rows.iter().any(|row| row.phase == phase)))
+}
+
 async fn check_approval(desk: &Desk, plan: Order<'_>, held: bool) -> Result<()> {
     let phase = approve_one(desk, plan, "team").await?;
+    check_shown(desk, plan, phase, held).await
+}
+
+async fn check_shown(desk: &Desk, plan: Order<'_>, phase: String, held: bool) -> Result<()> {
     let ready = desk
         .store
         .to_start("home")
@@ -2277,13 +2468,14 @@ async fn check_approval(desk: &Desk, plan: Order<'_>, held: bool) -> Result<()> 
         .into_iter()
         .find(|one| one.phase == phase)
         .unwrap();
+    let shown = listed(desk, plan.account, &phase).await?;
     let start = desk
         .store
         .start_approved("home", &phase, "base", plan, Some("team"))
         .await?;
     assert_eq!(
-        (ready.limited, start.is_ok()),
-        (held, !held),
+        (shown, ready.limited, start.is_ok()),
+        (held, held, !held),
         "{:?}",
         plan.asks
     );
@@ -2291,6 +2483,51 @@ async fn check_approval(desk: &Desk, plan: Order<'_>, held: bool) -> Result<()> 
         assert_eq!(start, Err(Refusal::Handoff(Blocked::Denied)));
     } else {
         stops(desk, &start.unwrap().worker).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn waiting_and_start_agree_when_the_tools_own_choice_works_again() -> Result<()> {
+    let large_order = Order {
+        asks: &model("large"),
+        ..order()
+    };
+    let small_order = Order {
+        asks: &model(SMALL),
+        ..order()
+    };
+    for before in [Some(true), Some(false), None] {
+        for after in [Some("large"), Some(SMALL), None] {
+            let mut desk = desk().await?;
+            let phase = approve_one(&desk, order(), "team").await?;
+            let large_phase = approve_one(&desk, large_order, "team").await?;
+            let small_phase = approve_one(&desk, small_order, "team").await?;
+            let hit = manual_run(&desk, order()).await?;
+            match before {
+                Some(true) => answered(&desk, &hit, "large").await?,
+                Some(false) => large(&desk, &hit.worker).await?,
+                None => {}
+            }
+            desk.hits(&hit.worker, desk.soon().await?).await?;
+            desk.restart().await?;
+            for waiting in [&phase, &large_phase, &small_phase] {
+                assert!(listed(&desk, "codex", waiting).await?);
+            }
+            desk.minutes_go_by(1).await?;
+            let retry = manual_run(&desk, order()).await?;
+            if let Some(name) = after {
+                answered(&desk, &retry, name).await?;
+            }
+            desk.finish(&retry).await?;
+            desk.restart().await?;
+            if after == Some("large") {
+                assert!(!is_limited(&desk).await?);
+            }
+            check_shown(&desk, order(), phase, false).await?;
+            check_shown(&desk, large_order, large_phase, after != Some("large")).await?;
+            check_shown(&desk, small_order, small_phase, after != Some(SMALL)).await?;
+        }
     }
     Ok(())
 }
@@ -2526,6 +2763,7 @@ async fn news_waits_for_its_own_model_to_work() -> Result<()> {
     news_arrives(&desk, &run.worker).await?;
     assert_eq!(desk.store.to_continue("home").await?.len(), 1);
     heavy_recovers(&desk, "codex").await?;
+    assert!(listed(&desk, "codex", &run.worker.phase).await?);
     let ready = desk.store.to_continue("home").await?;
     let start = desk.store.continue_awaited(&run.worker, order()).await?;
     assert_eq!(
@@ -2534,6 +2772,7 @@ async fn news_waits_for_its_own_model_to_work() -> Result<()> {
     );
     let retry = manual_run(&desk, order()).await?;
     desk.finish(&retry).await?;
+    assert!(!listed(&desk, "codex", &run.worker.phase).await?);
     assert_eq!(desk.store.to_continue("home").await?.len(), 1);
     assert!(
         desk.store

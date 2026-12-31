@@ -642,3 +642,16 @@ test("a message to an agent whose last run is still cleaned up waits, and is not
   await send(page).click();
   await expect.poll(() => lead.status).toBe("working");
 });
+
+test("on a phone the send options stay beside Stop as a reply begins", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await orchard.open("threads/h2");
+  await field(page).fill("Would you charge a fee?");
+  const box = page.locator("[data-slot=words]").filter({ has: field(page) });
+  const height = () => box.evaluate((node) => node.clientHeight);
+  const before = await height();
+  await send(page).click();
+  await works(page);
+  await expect(stop(page)).toBeVisible();
+  expect(await height()).toBeLessThanOrEqual(before + 4);
+});

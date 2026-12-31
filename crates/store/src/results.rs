@@ -222,10 +222,11 @@ impl Store {
         gaps: &[String],
         review: Option<Word>,
     ) -> Result<Finished> {
-        (self.finish_review(worker, saving, summary, gaps, review, &[], None, &[])).await
+        (self.finish_review(worker, saving, summary, gaps, review, None, &[], None, &[])).await
     }
 
-    /// The same, with what a review found, with how the owner could try the result if their project does
+    /// The same, with what a review found, with the parts of the change that it says are outside the
+    /// approved design, or `None` if it did not say, with how the owner could try the result if their project does
     /// not say it yet, and with what became of the findings that the owner sent to this phase.
     #[allow(clippy::too_many_arguments)]
     pub async fn finish_review(
@@ -235,6 +236,7 @@ impl Store {
         summary: &str,
         gaps: &[String],
         review: Option<Word>,
+        outside: Option<&[String]>,
         findings: &[Finding],
         how_to_try: Option<&HowToTry>,
         answered: &[FindingAnswer],
@@ -247,11 +249,13 @@ impl Store {
         let heavy = findings.iter().filter(|one| one.weight != Weight::Small);
         let open = gaps.len() + heavy.count();
         let (gaps, listed) = (json(gaps), json(findings));
+        let outside = outside.map(json);
         let how_to_try = how_to_try.map(HowToTry::kept);
         let mut tx = self.write().await?;
         let before: Option<String> = sqlx::query_scalar(
             "SELECT id FROM results WHERE space=? AND phase=? AND generation=?
-            AND summary=? AND gaps=? AND review IS ? AND findings=? AND how_to_try IS ?",
+            AND summary=? AND gaps=? AND review IS ? AND outside IS ? AND findings=?
+            AND how_to_try IS ?",
         )
         .bind(space)
         .bind(phase)
@@ -259,6 +263,7 @@ impl Store {
         .bind(summary)
         .bind(&gaps)
         .bind(review.map(Word::name))
+        .bind(&outside)
         .bind(&listed)
         .bind(&how_to_try)
         .fetch_optional(&mut *tx)
@@ -283,12 +288,16 @@ impl Store {
         .bind(phase)
         .fetch_one(&mut *tx)
         .await?;
-        let has_list = is_review || is_of_pull_request(&mut tx, space, task).await?;
+        let of_others = is_of_pull_request(&mut tx, space, task).await?;
+        let has_list = is_review || of_others;
         if !findings.is_empty() && !has_list {
             return Ok(Finished::NoList);
         }
         if let Err(misfit) = may_end(is_review, review, open) {
             return Ok(Finished::Misfit(misfit));
+        }
+        if outside.is_some() && (!is_review || designs || of_others) {
+            return Ok(Finished::Misfit(Misfit::NoScope));
         }
         if designs && !is_review && !has_design {
             return Ok(Finished::NoDesign);
@@ -310,7 +319,7 @@ impl Store {
         let id = new_id(&mut tx, "r").await?;
         sqlx::query(
             "INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,
-            review,findings,how_to_try) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            review,outside,findings,how_to_try) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
         )
         .bind(space)
         .bind(&id)
@@ -322,6 +331,7 @@ impl Store {
         .bind(summary)
         .bind(&gaps)
         .bind(review.map(Word::name))
+        .bind(&outside)
         .bind(&listed)
         .bind(&how_to_try)
         .execute(&mut *tx)
@@ -349,7 +359,10 @@ impl Store {
     /// The owner accepts exactly this commit for the current approval, or sends it back. Only
     /// an accepted result makes a phase done. This starts nothing.
     pub async fn decide(&self, tap: Tap<'_>, decide: Decide<'_>) -> Result<Tapped<()>> {
-        self.decided(tap, decide, Sends::default(), None).await
+        self.decided(tap, decide, Sends::default(), None, None, |_| {
+            std::future::ready(true)
+        })
+        .await
     }
 
     /// Keep the owner's publication choice with this acceptance. Only a revalidated owner
@@ -363,8 +376,10 @@ impl Store {
         if !matches!(decide.verdict, Verdict::Accept { .. }) {
             return Ok(Refusal::Outdated.into());
         }
-        self.decided(tap, decide, Sends::default(), Some(choice))
-            .await
+        self.decided(tap, decide, Sends::default(), Some(choice), None, |_| {
+            std::future::ready(true)
+        })
+        .await
     }
 
     /// The owner sends it back, and the phase goes on once, as after
@@ -379,7 +394,8 @@ impl Store {
             goes_on: Some(goes_on),
             ..Sends::default()
         };
-        self.decided(tap, decide, sends, None).await
+        self.decided(tap, decide, sends, None, None, |_| std::future::ready(true))
+            .await
     }
 
     /// The same, with what they chose for the findings of the review of this change.
@@ -389,15 +405,42 @@ impl Store {
         decide: Decide<'_>,
         sends: Sends<'_>,
     ) -> Result<Tapped<()>> {
-        self.decided(tap, decide, sends, None).await
+        self.decided(tap, decide, sends, None, None, |_| std::future::ready(true))
+            .await
     }
 
-    async fn decided(
+    /// Compare the Host's prediction under the same writer lock as the acceptance.
+    /// The Host may read the committed before-image here. Nothing has been written yet.
+    pub async fn decide_after<F: Future<Output = bool>>(
+        &self,
+        tap: Tap<'_>,
+        decide: Decide<'_>,
+        pending: Option<&str>,
+        effects: &str,
+        agrees: impl FnOnce(Option<crate::ToCreate>) -> F,
+    ) -> Result<Tapped<()>> {
+        if pending.is_some() && !matches!(decide.verdict, Verdict::Accept { .. }) {
+            return Ok(Refusal::Outdated.into());
+        }
+        self.decided(
+            tap,
+            decide,
+            Sends::default(),
+            pending,
+            Some(effects),
+            agrees,
+        )
+        .await
+    }
+
+    async fn decided<F: Future<Output = bool>>(
         &self,
         tap: Tap<'_>,
         decide: Decide<'_>,
         sends: Sends<'_>,
         pending: Option<&str>,
+        effects: Option<&str>,
+        agrees: impl FnOnce(Option<crate::ToCreate>) -> F,
     ) -> Result<Tapped<()>> {
         let space = tap.space;
         let note = decide.note.trim();
@@ -418,6 +461,10 @@ impl Store {
             (decision, despite_checks, note, named),
         ));
         let what = sends.told(what);
+        let what = match effects {
+            None | Some("[]") => what,
+            Some(list) => json(&(what, list)),
+        };
         let goes_on = sends.goes_on;
         let mut tx = self.write().await?;
         if let Some(earlier) = tap
@@ -456,6 +503,13 @@ impl Store {
             return Ok(Refusal::NoteNeeded.into());
         }
         let accepted = decide.verdict != Verdict::SendBack;
+        if accepted && effects.is_some() {
+            let due =
+                crate::wishes::due(&mut tx, space, Some(found.task()), Some(decide.result)).await?;
+            if !agrees(due.into_iter().last()).await {
+                return Ok(Refusal::EffectsChanged.into());
+            }
+        }
         let last = found.generation;
         if let Some(on) = goes_on {
             let of = (found.task(), &*found.phase);
@@ -1148,7 +1202,15 @@ async fn tell_note(
         author: tap.owner,
         key,
     };
-    note.send(tx, tap.space, phase).await
+    let seq = note.save(tx, tap.space).await?;
+    sqlx::query("INSERT INTO deliveries(space,phase,seq,state,receipt) VALUES (?,?,?,'pending',?)")
+        .bind(tap.space)
+        .bind(phase)
+        .bind(seq)
+        .bind(tap.request)
+        .execute(tx)
+        .await?;
+    Ok(())
 }
 
 /// True if someone told this phase something that no worker was handed.

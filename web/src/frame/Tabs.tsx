@@ -74,7 +74,7 @@ export function TabStrip({ tabs: { all, at, close }, className = "" }: { tabs: O
         {all.map((tab) => { const { key, name, whole, icon, sign, says } = tab, more = twin(tab); return (
           <TabsTab key={key} value={key} menu={{ about: `tab.${tab.link}`, name: more ? `${name} tab, ${more}` : `${name} tab` }} label={plain(says ? `${whole}, ${says}` : whole)} closes={plain(["Close", name, more].filter(Boolean).join(" "))} onClose={() => dismiss(key)}>
             <span className="flex shrink-0 items-center gap-1" aria-hidden="true">{icon}{sign && <span data-sign="" className="[&_svg]:size-3.5">{sign}</span>}</span>
-            <span className="truncate"><Inert text={name} />{more && <span className="font-normal"> <Inert text={more} /></span>}</span>
+            <span className="truncate [&_.inert]:whitespace-nowrap"><Inert text={name} />{more && <span className="font-normal"> <Inert text={more} /></span>}</span>
           </TabsTab>
         ); })}
       </TabsList>

@@ -14,7 +14,7 @@ import { useNothingShown, type Shown } from "./shown.ts";
 import { isHeld } from "./keys.ts";
 import { beganOn, refuses, UNCLEAR, useMoved } from "./moved.ts";
 import { FRAME } from "./trouble.ts";
-import { VoiceContext, useHost, useSent, useStatus, type Change, type Words } from "./use.ts";
+import { earlierWords, passages, VoiceContext, useHost, useSent, useStatus, type Change, type Words } from "./use.ts";
 import { nameWindow } from "./window.ts";
 import { exactly, list, shortly } from "./words.ts";
 import { cn } from "cn";
@@ -258,17 +258,20 @@ export function Create<T extends object, B extends Command>({ at, shown, off, ma
 
 /** Words written for something that has changed since. */
 export function OldWords({ words, set }: { words: Words; set: (next: Partial<Words>) => void }) {
-  if (!words.old) return null;
-  return (
-    <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-2.5 border-y border-border py-3">
-      <p>You wrote this for something that changed since. It is not sent unless you use it again:</p>
-      <blockquote className="border-l-3 border-input pl-3.5"><Inert text={words.old} /></blockquote>
-      <div className="btns">
-        <Button variant="outline" onClick={() => set({ text: [words.text, words.old].filter(Boolean).join("\n"), old: "" })}>Use it here</Button>
-        <Button variant="outline" onClick={() => set({ old: "" })}>Throw it away</Button>
+  const all = passages(words);
+  return all.map((text, index) => {
+    const rest = () => earlierWords(all.filter((_, i) => i !== index));
+    return (
+      <div key={index} className="grid w-full grid-cols-[minmax(0,1fr)] gap-2.5 border-y border-border py-3">
+        <p>You wrote this for something that changed since. It is not sent unless you use it again:</p>
+        <blockquote className="border-l-3 border-input pl-3.5"><Inert text={text} /></blockquote>
+        <div className="btns">
+          <Button variant="outline" onClick={() => set({ text: [words.text, text].filter(Boolean).join("\n"), ...rest() })}>Use it here</Button>
+          <Button variant="outline" onClick={() => set(rest())}>Throw it away</Button>
+        </div>
       </div>
-    </div>
-  );
+    );
+  });
 }
 
 /** Someone else's words inside one of Orchard's sentences. */
@@ -341,7 +344,7 @@ export function Summary({ id, className, children }: { id?: string; className?: 
 }
 
 /** What is inside only exists while it is open, so it always starts from the newest state. It also unfolds when `open` turns true later, or when `of` changes, which is what stands in it. */
-export function More({ title, open: begins = false, of = String(begins), children }: { title: ReactNode; open?: boolean; of?: string; children: () => ReactNode }) {
+export function More({ title, summaryClassName = "", open: begins = false, of = String(begins), children }: { title: ReactNode; summaryClassName?: string; open?: boolean; of?: string; children: () => ReactNode }) {
   const [open, setOpen] = useState(begins);
   const [was, now] = useState(of);
   if (was !== of) {
@@ -350,7 +353,7 @@ export function More({ title, open: begins = false, of = String(begins), childre
   }
   return (
     <details open={open} onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.currentTarget.open); }}>
-      <Summary>{title}</Summary>
+      <Summary className={summaryClassName}>{title}</Summary>
       <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 pt-1 pb-3 pl-5.5 *:max-w-full">{open && children()}</div>
     </details>
   );

@@ -36,7 +36,7 @@ use super::{
     blocking, fault,
     kinds::{AllKinds, Known, actions, field_type, how, how_of, scalar, shown_fields},
     lock, nothing_here,
-    owner::{Did, did, fits, needs_words, tap},
+    owner::{Did, did, fits, needs_words, outdated, tap},
     runs::now,
     show::moment,
     who_may::{read_all, read_all_agents},
@@ -668,10 +668,12 @@ impl Orchard {
             let (then, at) = self
                 .rules_once_linked(known, (&new.theirs, place), &new.task_id)
                 .await?;
-            read_all(new.by_itself.as_deref(), &then.by_itself)?;
-            read_all_agents(
-                (new.lead.as_deref(), &then.lead),
-                (new.worker.as_deref(), &then.worker),
+            read_link(
+                &then,
+                new.by_itself.as_deref(),
+                new.lead.as_deref(),
+                new.worker.as_deref(),
+                new.ends_yes,
             )?;
             named = at;
         }
@@ -746,8 +748,16 @@ impl Orchard {
         if let Some(here) = here.filter(|one| !one.confirmed)
             && !self.store.was_made(tap).await?
         {
-            let then = self.acts_once_confirmed(known, &there, &here.task);
-            read_all(new.by_itself.as_deref(), &then.await?)?;
+            let then = self
+                .link_rules(known, Some(&there), &here.task, known.places(&there.place))
+                .await?;
+            read_link(
+                &then,
+                new.by_itself.as_deref(),
+                new.lead.as_deref(),
+                new.worker.as_deref(),
+                new.ends_yes,
+            )?;
         }
         did((self.store.change_link(tap, link, new.number, about)).await?)?;
         drop(turn);
@@ -757,11 +767,32 @@ impl Orchard {
     }
 
     pub(super) async fn end_link(&self, owner: &str, link: &str, un: Unlink) -> Reply<Artifact> {
+        let turn = self.owner_turn.lock().await;
         let tap = tap(owner, &un.request_id);
+        if !self.store.was_made(tap).await? {
+            let artifact = self.artifact_of(link).await?;
+            let there = self
+                .store
+                .artifact(SPACE, &artifact)
+                .await?
+                .ok_or_else(|| nothing_here("artifact"))?;
+            let here = there
+                .artifact
+                .links
+                .iter()
+                .find(|one| one.id == link)
+                .ok_or_else(|| nothing_here("link"))?;
+            let ends = self
+                .store
+                .link_ends_yes(SPACE, &artifact, &here.task, false)
+                .await?;
+            read_warning(un.ends_yes, ends)?;
+        }
         let artifact = match did(self.store.unlink(tap, link, un.number, now()).await?)? {
             Did::Now(ids) => ids.artifact,
             Did::Before(link) => self.store.artifact_of_link(SPACE, &link).await?,
         };
+        drop(turn);
         self.changed();
         self.show_artifact(&self.all_kinds().await?, &artifact)
             .await
@@ -803,9 +834,26 @@ impl Orchard {
         if let Some(known) = known {
             for link in summary.links.iter_mut().filter(|link| !link.confirmed) {
                 let then = self
-                    .acts_once_confirmed(known, there, &link.task_id)
+                    .link_rules(
+                        known,
+                        Some(there),
+                        &link.task_id,
+                        known.places(&there.place),
+                    )
                     .await?;
-                link.by_itself = Some(then).filter(|then| !then.is_empty());
+                link.confirm_ends_yes = then.ends_yes;
+                link.by_itself = Some(then.by_itself).filter(|all| !all.is_empty());
+                link.lead = Some(then.lead).filter(|all| !all.is_empty());
+                link.worker = Some(then.worker).filter(|all| !all.is_empty());
+            }
+        }
+        if there.draft.given {
+            for link in &mut summary.links {
+                link.unlink_ends_yes = self
+                    .store
+                    .link_ends_yes(SPACE, id, &link.task_id, false)
+                    .await?
+                    .then_some(true);
             }
         }
         let rules = self.rules_at(known, there).await?;
@@ -850,6 +898,9 @@ impl Orchard {
         there: &ArtifactView,
         rules: &[RuleHere],
     ) -> Reply<Option<AfterDraft>> {
+        if !known.can_name_actions(there) {
+            return Ok(None);
+        }
         let still = match known.drafted(there) {
             Drafted::Still => true,
             Drafted::Unapproved => false,
@@ -862,10 +913,16 @@ impl Orchard {
         if !still && !rules.iter().any(waits) {
             return Ok(None);
         }
+        let by_itself = self.acts_after_draft(known, there).await?;
+        if !still && by_itself.is_empty() {
+            return Ok(None);
+        }
         Ok(Some(AfterDraft {
             still,
             again: there.draft.again,
-            by_itself: self.acts_after_draft(known, there).await?,
+            before_update: (!still && self.store.draft_before_update(SPACE, &there.id).await?)
+                .then_some(true),
+            by_itself,
         }))
     }
 
@@ -903,8 +960,67 @@ impl Orchard {
         Ok(all.collect())
     }
 
+    async fn merge_on(
+        &self,
+        id: &str,
+        all: &AllKinds,
+        artifact: &ArtifactView,
+    ) -> Reply<Option<(String, AcceptanceEffect)>> {
+        if let Some(known) = all.named(&artifact.kind)
+            && known.kind.icon.as_deref() == Some("pull_request")
+            && super::show::is_open_for(id, artifact)
+            && let Some(merge) = self.merging(known, artifact).await?
+        {
+            let at = artifact.link.as_deref().unwrap_or(&artifact.theirs);
+            let name = at
+                .strip_prefix("https://github.com/")
+                .unwrap_or(at)
+                .replace("/pull/", "#");
+            let effect = AcceptanceEffect {
+                fact: AcceptanceFact {
+                    // The linked merge is itself the effect. Its current progress and the
+                    // rule that started it are not actions that follow from this tap.
+                    kind: AcceptanceKind::Merge,
+                    target: format!("{}@{}", artifact.id, artifact.version),
+                    later: merge.later,
+                    then: vec![],
+                },
+                rules: merge.rule.and_then(|one| one.rule).map(|rule| vec![rule]),
+                says: format!("{name} — {}", merge.says),
+            };
+            return Ok(Some((merge.says, effect)));
+        }
+        Ok(None)
+    }
+
+    pub(super) async fn linked_merges(&self, id: &str) -> Reply<Vec<AcceptanceEffect>> {
+        let linked = self
+            .store
+            .news_on_page_except(SPACE, id, false, super::show::QUIET)
+            .await?;
+        if linked.is_empty() {
+            return Ok(vec![]);
+        }
+        let all = self.all_kinds().await?;
+        let there = self.store.artifacts(SPACE).await?;
+        let mut merges = vec![];
+        for one in linked {
+            if let Some(artifact) = there.iter().find(|a| a.id == one.link.artifact)
+                && let Some((_, effect)) = self.merge_on(id, &all, artifact).await?
+            {
+                merges.push(effect);
+            }
+        }
+        merges.sort_by(|a, b| a.fact.target.cmp(&b.fact.target));
+        Ok(merges)
+    }
+
     /// What is linked to a task, and what its phases wait for.
-    pub(super) async fn with_artifacts(&self, mut task: Task) -> Reply<Task> {
+    pub(super) async fn with_artifacts(
+        &self,
+        mut task: Task,
+    ) -> Reply<(Task, Vec<AcceptanceEffect>)> {
+        let mut merges = Vec::new();
         if let Some(sent) = &mut task.pull_request
             && sent.stands == Some(Stands::Open)
             && sent.artifact_id.is_none()
@@ -914,10 +1030,13 @@ impl Orchard {
         }
         let id = &task.summary.id;
         let over = matches!(task.summary.stage, TaskStage::Done | TaskStage::Dropped);
-        let linked = self.store.news_on_page(SPACE, id, over).await?;
+        let linked = self
+            .store
+            .news_on_page_except(SPACE, id, over, super::show::QUIET)
+            .await?;
         let waits = self.store.news_waits(SPACE, Some(id)).await?;
         if linked.is_empty() && waits.is_empty() {
-            return Ok(task);
+            return Ok((task, merges));
         }
         let all = self.all_kinds().await?;
         let there = self.store.artifacts(SPACE).await?;
@@ -931,6 +1050,18 @@ impl Orchard {
                 let all = all.iter();
                 all.map(|one| news(known, artifact, one)).collect()
             };
+            if !over && let Some((says, effect)) = self.merge_on(id, &all, artifact).await? {
+                if task.merging.is_none()
+                    || task
+                        .pull_request
+                        .as_ref()
+                        .and_then(|sent| sent.artifact_id.as_ref())
+                        == Some(&artifact.id)
+                {
+                    task.merging = Some(says);
+                }
+                merges.push(effect);
+            }
             task.artifacts.push(TaskArtifact {
                 link_id: one.link.id.clone(),
                 artifact: summary(&all, artifact),
@@ -939,8 +1070,9 @@ impl Orchard {
                 asks_again: one.asks_again,
             });
         }
+        merges.sort_by(|a, b| a.fact.target.cmp(&b.fact.target));
         if waits.is_empty() {
-            return Ok(task);
+            return Ok((task, merges));
         }
         let ready = self.store.to_continue(SPACE).await?;
         let titles = |id: &str| {
@@ -959,7 +1091,7 @@ impl Orchard {
             let came = came(&wait, &task.artifacts);
             phase.waits_for = Some(shown_wait(&wait, titles, came, starts, stuck));
         }
-        Ok(task)
+        Ok((task, merges))
     }
 }
 
@@ -1161,8 +1293,31 @@ fn tone(tone: ToneOfKind) -> Tone {
     }
 }
 
+fn read_link(
+    now: &WouldAct,
+    by_itself: Option<&[ActsThen]>,
+    lead: Option<&[ActsThen]>,
+    worker: Option<&[ActsThen]>,
+    ends_yes: Option<bool>,
+) -> Reply<()> {
+    read_all(by_itself, &now.by_itself)?;
+    read_all_agents((lead, &now.lead), (worker, &now.worker))?;
+    read_warning(ends_yes, now.ends_yes.unwrap_or_default())
+}
+
+fn read_warning(shown: Option<bool>, ends_yes: bool) -> Reply<()> {
+    if shown.unwrap_or_default() != ends_yes {
+        return Err(outdated("What happens to your approval has changed."));
+    }
+    Ok(())
+}
+
 fn link(view: &LinkView) -> ArtifactLink {
     ArtifactLink {
+        lead: None,
+        worker: None,
+        confirm_ends_yes: None,
+        unlink_ends_yes: None,
         id: view.id.clone(),
         task_id: view.task.clone(),
         role: view.role.clone(),
@@ -1277,6 +1432,20 @@ fn of_two(first: Option<Seen>, again: Seen, elsewhere: bool) -> Seen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_owner_link_change_waits_for_the_same_turn() {
+        let code = include_str!("artifacts.rs");
+        for (method, write) in [
+            ("link", ".link_artifact("),
+            ("set_link", ".change_link("),
+            ("end_link", ".unlink("),
+        ] {
+            let body = code.split_once(&format!("async fn {method}(")).unwrap().1;
+            let before = body.split_once(write).unwrap().0;
+            assert!(before.contains("self.owner_turn.lock().await"), "{method}");
+        }
+    }
 
     #[test]
     fn only_whole_addresses_of_the_kind_are_offered() {
