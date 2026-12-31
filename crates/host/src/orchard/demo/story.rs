@@ -567,6 +567,20 @@ impl Visitor {
 
     /// Takes the task as far as the story wants it.
     async fn bring(&self, task: &Task, told: &ToDo, to: Stand) -> Reply<()> {
+        // Polling all the phases and sending a pull request in the same frame overflows
+        // a worker's stack in a debug build. Finish the phases before polling the send.
+        Box::pin(self.play_phases(task, told, to)).await?;
+        if to > Stand::Accepted {
+            let pull = self.send(task).await?;
+            if to == Stand::Merged {
+                self.merge(&pull).await?;
+                self.until_merged(task).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn play_phases(&self, task: &Task, told: &ToDo, to: Stand) -> Reply<()> {
         if to == Stand::Design {
             return Ok(());
         }
@@ -634,14 +648,6 @@ impl Visitor {
                 self.leave_out_the_rest(&task).await?;
                 break;
             }
-        }
-        if to == Stand::Accepted {
-            return Ok(());
-        }
-        let pull = self.send(&task).await?;
-        if to == Stand::Merged {
-            self.merge(&pull).await?;
-            self.until_merged(&task).await?;
         }
         Ok(())
     }
