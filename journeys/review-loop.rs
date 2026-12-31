@@ -444,9 +444,8 @@ fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
     let ready = orchard.tap(&format!("{change}/act"), &ready);
     assert_eq!(ready["state"], "did", "{ready:#}");
 
-    // #321 will require a review for automatic merges. Today the repository requires an approval
-    // of exactly this commit even though the owner's rule does not. The second rule shows that: Orchard
-    // tries both in the order of their names, so once it asked for a review it had left the merge alone.
+    // The service requires approval of exactly this commit even though the owner's rule does not.
+    // Orchard tries the rules in name order, so once it asked for a review it had left the merge alone.
     service.approves(&second["commit"]);
     service.passes(&third["commit"]);
     let there = look(&orchard, change);
