@@ -20,7 +20,8 @@ import { OutsideCard } from "./OutsideCard.tsx";
 import { Part } from "./Part.tsx";
 import { addressOf, PullRequestPart, standsOf, WhatWasSent } from "./PullRequest.tsx";
 import { PrBadge } from "./PullState.tsx";
-import { ChangesRow, isOlder, MadeRows, Result } from "./Result.tsx";
+import { Totals } from "./Files.tsx";
+import { isOlder, MadeRows, Result } from "./Result.tsx";
 import { Reviews } from "./Review.tsx";
 import { asidesOf, ToMade, whoTakes } from "./Shown.tsx";
 import { StepBar } from "./StepBar.tsx";
@@ -130,7 +131,7 @@ const MOST = 6;
 function There({ sent, view, artifacts: { open } }: { sent: SentPullRequest; view: TaskView; artifacts: Opens }) {
   const { task } = view;
   const artifact = task.artifacts.find(({ artifact }) => artifact.id === sent.artifactId)?.artifact;
-  const phase = task.phaseDetails.find((one) => one.result?.id === sent.resultId);
+  const [files, added, removed] = ["files", "added", "removed"].map((key) => artifact?.fields.find(({ name }) => name === key)?.value);
   const address = addressOf(sent);
   const state = standsOf(task, sent);
   // What a step of its bar says already is not said twice.
@@ -149,8 +150,11 @@ function There({ sent, view, artifacts: { open } }: { sent: SentPullRequest; vie
       {artifact && <div className="px-4 pb-3"><StepBar of={artifact} /></div>}
       <ul className={`${ROWS} border-b-0 [&_a]:px-4`}>
         {fields.map((field) => <li key={field.name} className="flex min-h-11 items-center justify-between gap-3 px-4 py-2"><span className="min-w-0"><Inert text={field.title} /></span><span className="min-w-0 text-sm"><FieldValue field={field} /></span></li>)}
-        {/* What was sent can be a commit that only GitHub has. */}
-        {phase?.result && <li><ChangesRow phase={phase} commit={phase.result.commit} view={view} /></li>}
+        {artifact && typeof files === "number" && (
+          <li><button className={`${ROW} px-4`} onClick={() => open(artifact.id)}>
+            <Opening icon={<Changed className="text-muted-foreground" />} title="Changes" end={typeof added === "number" && typeof removed === "number" ? <Totals files={files} added={added} removed={removed} /> : count(files, "file")} />
+          </button></li>
+        )}
       </ul>
       <div className="px-4"><WhatWasSent sent={sent} /></div>
     </section>

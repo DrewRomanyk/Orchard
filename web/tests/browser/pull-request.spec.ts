@@ -1069,3 +1069,13 @@ test("a delivered branch is history after the merge", async ({ page, orchard }) 
   await expect(card(page)).toContainText("already-landed");
   await expect(card(page)).not.toContainText("Merging is up to you");
 });
+
+test("the pull request counts the whole change even after a read-only review", async ({ page, orchard }) => {
+  const pr = orchard.mock.artifacts.get(mergeable(orchard));
+  orchard.mock.world.changes.set(orchard.mock.task("t-index").phaseDetails.at(-1)!.result!.commit, []);
+  pr.fields = pr.fields.filter(({ name }) => name !== "files");
+  pr.fields.push({ name: "files", title: "Changed files", type: "number", value: 17 });
+  orchard.mock.artifacts.changed(pr);
+  await orchard.open("tasks/t-index");
+  await expect(page.getByRole("region", { name: /One index #7/ })).toContainText("17 files");
+});
