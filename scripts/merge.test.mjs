@@ -33,6 +33,12 @@ function gitHub(path) {
   const value = flag => args[args.indexOf(flag) + 1], asked = one => Object.fromEntries(value("--json").split(",").map(name => [name, one[name]])), answer = said => console.log(typeof said === "string" ? said : JSON.stringify(said));
   const fields = Object.fromEntries(args.flatMap((one, at) => args[at - 1] === "-f" ? [[one.slice(0, one.indexOf("=")), one.slice(one.indexOf("=") + 1)]] : []));
   const [, sha] = /(\w{40})/.exec(what) ?? [];
+  if (now.stopAtEnd && fields.context === "Mac" && fields.state !== "pending") {
+    now.stopAtEnd = false;
+    fs.writeFileSync(path, JSON.stringify(now));
+    process.kill(process.ppid, "SIGINT");
+    process.exit(1);
+  }
   if (what.includes("/issues?")) now.issues.forEach(answer);
   else if (what.endsWith("/issues")) {
     const number = 100 + now.issues.length;
@@ -851,10 +857,55 @@ test("one step without room on the disk excuses no other, also on a Mac", () => 
 test("a stop as the Mac status goes pending leaves no pending result, also on a Mac", () => {
   const head = pull();
   macSays(MACS());
+  const watch = `import cp from "node:child_process"; import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module";
+    const spawn = cp.spawn;
+    cp.spawn = (...args) => { fs.writeFileSync("started", args[0]); return spawn(...args); };
+    syncBuiltinESMExports();`;
   change(now => now.stopAtPending = true);
-  const result = run("mac", "1");
+  const result = spawnSync(process.execPath, [...AS_A_MAC, "--import", "data:text/javascript," + encodeURIComponent(watch), "scripts/merge.mjs", "mac", "1"], { cwd: repo, env: env() });
   assert.deepEqual(ofMac(head), ["error No result: somebody stopped it", "pending The Mac's part runs, or waits for its turn"]);
-  assert.equal(result.code, 1);
+  assert.equal(result.status, 1);
+  assert(!existsSync(join(repo, "started")));
+});
+
+test("a stop during the last Mac status loses neither a pass, a failure nor an earlier stop, also on a Mac", () => {
+  const head = pull();
+  for (const [stopAtPending, text, expected] of [
+    [false, MACS(), "success Passed the Mac's part: 5 tests, 1 skipped, in 22 min"],
+    [true, MACS(), "error No result: somebody stopped it"],
+    [false, MACS("FAIL"), "failure Failed: Rust: the Mac's part"],
+  ]) {
+    macSays(text);
+    change(now => Object.assign(now, { stopAtPending, stopAtEnd: true, statuses: [] }));
+    const result = run("mac", "1");
+    assert.deepEqual(ofMac(head), [expected, "pending The Mac's part runs, or waits for its turn"]);
+    assert.equal(result.code, expected.startsWith("success") ? 0 : 1);
+    assert.equal(hub().stopAtEnd, false);
+  }
+});
+
+test("a Mac group that refuses a signal must have no live member to count as gone, also on a Mac", () => {
+  const head = pull();
+  macSays(MACS());
+  for (const state of ["Z", "S", "unknown"]) {
+    const denied = `import cp from "node:child_process"; import { syncBuiltinESMExports } from "node:module";
+      const start = cp.spawn, ask = cp.execFileSync;
+      cp.spawn = (...args) => {
+        const child = start(...args);
+        process.kill = pid => {
+          if (pid !== -child.pid) throw Error("wrong group");
+          throw Object.assign(Error("EPERM"), { code: "EPERM" });
+        };
+        cp.execFileSync = (file, ...args) => file === "ps" ? "1 Ss\\n" + child.pid + " Z\\n" + child.pid + " ${state}" : ask(file, ...args);
+        child.once("spawn", () => process.emit("SIGTERM", "SIGTERM"));
+        return child;
+      };
+      syncBuiltinESMExports();`;
+    const result = spawnSync(process.execPath, [...AS_A_MAC, "--import", "data:text/javascript," + encodeURIComponent(denied), "scripts/merge.mjs", "mac", "1"], { cwd: repo, env: env(), encoding: "utf8" });
+    assert.equal(result.status, 1);
+    assert.equal(ofMac(head)[0], state === "Z" ? "error No result: somebody stopped it" : "error No result: the Mac's part could not be stopped");
+    assert.equal(result.stderr.includes("EPERM"), state !== "Z", result.stderr);
+  }
 });
 
 test("a Mac check that cannot start leaves no pending result, also on a Mac", () => {
