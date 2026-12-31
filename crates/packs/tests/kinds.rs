@@ -17,7 +17,7 @@ use orchard_core::{
 };
 use orchard_packs::{
     Act, Acted, Ask, AtMoment, Create, Find, Follow, Kind, Misfit, Moment, Seen, ToLook,
-    check_kind_of_artifact, load_kinds, read_override, value_of,
+    check_kind_of_artifact, is_kind_link, load_kinds, read_override, value_of,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -71,6 +71,14 @@ fn why(folder: &TempDir) -> String {
         .map(|one| format!("{}: {}", one.place, one.why))
         .collect();
     all.join("\n")
+}
+
+#[test]
+fn outside_addresses_keep_their_spelling() {
+    let cases = include_str!("../../../contracts/artifact/addresses.json");
+    for (address, offered) in serde_json::from_str::<Vec<(String, bool)>>(cases).unwrap() {
+        assert_eq!(is_kind_link(&address), offered, "{address}");
+    }
 }
 
 #[test]
@@ -450,6 +458,25 @@ fn a_kind_is_asked_about_a_part_only_if_it_knows_parts() {
     assert_eq!(question, same);
     assert!(matches!(seen, Seen::Reading(look) if look.parts.is_none()));
 
+    for (link, expected) in [
+        ("https://a.test/run", Some("https://a.test/run")),
+        ("https://a.test/a b", None),
+    ] {
+        let mut run = part("8");
+        run["link"] = link.into();
+        let entry = json!({"id":"c", "type":"remark", "text":"Checked", "link":link});
+        let (_, seen) = look(
+            vec![follow(true)],
+            json!({"parts":[run], "entries":[entry]}),
+        );
+        let Seen::Reading(there) = seen else {
+            panic!("{seen:?}")
+        };
+        assert_eq!(there.reading.entries[0].text, "Checked");
+        assert_eq!(there.signed[0].link.as_deref(), expected);
+        assert_eq!(there.parts.unwrap().runs[0].link.as_deref(), expected);
+    }
+
     let mut failed = part("7");
     failed["state"] = "failed".into();
     failed["outcome"] = "timed_out".into();
@@ -539,6 +566,21 @@ fn a_kind_is_asked_about_a_change_only_if_it_can_tell() {
         ]
     );
     assert_eq!(there[0].says, "So it is.");
+
+    for (link, expected) in [
+        ("https://a.test/change", Some("https://a.test/change")),
+        ("https://a.test/a b", None),
+    ] {
+        let mut row = one("c1", "yes");
+        row["link"] = link.into();
+        let (_, seen) = look(&["c1"], Some(json!([row])));
+        let Seen::Reading(there) = seen else {
+            panic!("{seen:?}")
+        };
+        let change = &there.contains.unwrap()[0];
+        assert_eq!(change.says, "So it is.");
+        assert_eq!(change.link.as_deref(), expected);
+    }
 
     for bad in [
         json!([one("c2", "yes")]),

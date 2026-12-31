@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after as atEnd, before, test } from "node:test";
 import { isPlayed } from "./failed-pages.mjs";
 import { fileURLToPath } from "node:url";
@@ -21,13 +21,34 @@ const { ORCHARD_PAGES_ON: _1, ORCHARD_OTHERS_ON: _2, ORCHARD_PAGE_IS_BUILT: _3, 
 let root;
 const git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd: root, encoding: "utf8", stdio: "pipe" });
 
+function copyPart(source, destination, file) {
+  const pictures = join(source, "web/test-results");
+  cpSync(join(source, file), join(destination, file), { recursive: true, filter: from => from !== pictures && !/\/(node_modules|target|dist|\.generated)$/.test(from) });
+}
+
+test("the check copy keeps source and fixtures without taking Playwright output", t => {
+  const source = mkdtempSync(join(tmpdir(), "orchard-copy-"));
+  t.after(() => rmSync(source, { recursive: true, force: true }));
+  const copy = join(source, "copy");
+  const picture = "web/test-results/Browser-test-browser/.playwright-artifacts-2/shot.png";
+  const keep = ["web/src/main.tsx", "web/tests/fixtures/test-results/example.json"];
+  for (const name of [...keep, picture]) {
+    mkdirSync(dirname(join(source, name)), { recursive: true });
+    writeFileSync(join(source, name), name);
+  }
+  copyPart(source, copy, "web");
+  assert.equal(existsSync(join(copy, "web/test-results")), false);
+  for (const name of keep) assert.equal(readFileSync(join(copy, name), "utf8"), name);
+  assert.throws(() => copyPart(source, copy, "web/src/missing.tsx"), { code: "ENOENT" });
+});
+
 /** A copy of what stands in this folder now, so that a test can change a file. */
 before(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "orchard-check-")));
   const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: here, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean);
   for (const file of new Set(files.map(file => file.split("/")[0]))) {
     if (["node_modules", "target"].includes(file)) continue;
-    cpSync(join(here, file), join(root, file), { recursive: true, filter: from => !/\/(node_modules|target|dist|\.generated)$/.test(from) });
+    copyPart(here, root, file);
   }
   // So that these tests hold whatever the real one is called.
   writeFileSync(join(root, "scripts/trunk.mjs"), readFileSync(join(root, "scripts/trunk.mjs"), "utf8").replace(/TRUNK = "\w+"/, 'TRUNK = "next"'));
