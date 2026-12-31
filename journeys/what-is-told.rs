@@ -1826,6 +1826,13 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "outdates" | "undoes" | "earlier" | "results" | "resultId" => json!("r99"),
         "waitedForBy" => json!("t99"),
         "leftOut" => json!("l99"),
+        "changes" => {
+            return vec![
+                json!({ "named": [{ "name": "another" }], "out": [], "leftOut": [] }),
+                json!({ "named": [], "out": [{ "id": "t99-1" }], "leftOut": [] }),
+                json!({ "named": [], "out": [], "leftOut": ["l99"] }),
+            ];
+        }
         "wish" | "no" => json!("c99"),
         "uses" => json!("a99"),
         "open" | "unchecked" => json!({ "taskId": "t99", "state": "[]" }),
