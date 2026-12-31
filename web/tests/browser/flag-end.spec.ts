@@ -14,6 +14,32 @@ const ready: Partial<FlagEnd> = {
 };
 const asksOut: Partial<FlagEnd> = { outOfCode: "now", asks: true, can: ["take_out", "keep"], now: "Shall an agent take the flag out of the code?", tells: "Take the flag “who-pays” out of the code." };
 
+test("a folded flag still asks about opening it before its end begins", async ({ page, orchard }) => {
+  const task = orchard.mock.task(TASK);
+  const [one] = orchard.mock.ends(task, { "who-pays": { now: "It begins once everyone has the flag." } });
+  const now = "Shall it go to 50%?";
+  Object.assign(one!, { state: "asks", share: "10%", now });
+  await orchard.open(`tasks/${TASK}`);
+  const flag = card(page, "who-pays");
+  await expect(page.getByRole("group", { name: "Flag who-pays" })).toContainText(now);
+  await flag.getByRole("button", { name: "Fold who-pays" }).click();
+  await expect(flag).toContainText(now);
+  await expect(flag).not.toContainText("It begins once everyone has the flag.");
+});
+
+test("a delete names the source of this flag even when another has the same key", async ({ page, orchard }) => {
+  orchard.mock.artifacts.fill();
+  const task = orchard.mock.task("t-pays");
+  const flag = orchard.mock.artifacts.get("art-flag");
+  flag.theirs = "/shop/flags.json#who-pays";
+  const [one, other] = orchard.mock.ends(task, { "who-pays": ready, "second": ready });
+  one!.artifactId = flag.id;
+  other!.flag = one!.flag;
+  await orchard.open("tasks/t-pays");
+  await card(page, "who-pays").first().getByRole("button", { name: "Delete the flag…" }).click();
+  await expect(page.getByRole("group", { name: "Delete who-pays" })).toContainText(flag.theirs);
+});
+
 test("one card has the whole life of a flag on one bar, and needs nobody while its days go by", async ({ page, orchard }) => {
   orchard.mock.ends(orchard.mock.task(TASK), { "who-pays": { until: new Date(Date.now() + 864e5).toISOString() } });
   await orchard.open(`tasks/${TASK}`);

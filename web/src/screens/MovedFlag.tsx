@@ -106,7 +106,7 @@ export function MovedFlag({ task, of, accounts, alone, chosen, open, to }: { tas
         {fold}
         <h3 id={heading} tabIndex={-1} className="max-w-1/2 min-w-0 truncate font-semibold outline-none"><Inert text={flag} /></h3>
         <SmallBar of={of} />
-        <p className="min-w-40 flex-1 truncate text-sm text-muted-foreground">{asks ? <Sign state="rollout"><Inert text={end?.now ?? now} /></Sign> : <Inert text={end && state === "done" ? end.now : now} />}</p>
+        <p className="min-w-40 flex-1 truncate text-sm text-muted-foreground">{asks ? <Sign state="rollout"><Inert text={end && state === "done" ? end.now : now} /></Sign> : <Inert text={end && state === "done" ? end.now : now} />}</p>
       </section>
     );
   }

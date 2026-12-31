@@ -220,7 +220,7 @@ fn says_next(one: &RolloutView, end: &EndView, next: Next) -> String {
                         "Nobody knows whether the flag was deleted, so Orchard looks first.{}",
                         tried.map_or_else(String::new, what_said)
                     ),
-                    false => "The flag was deleted, and its source still shows it.".into(),
+                    false => "The program says it deleted the flag, but its source still shows it.".into(),
                 }
             }
         },
@@ -314,14 +314,21 @@ fn can(end: &EndView, next: Next) -> Vec<EndDoes> {
     all.map(|(does, _)| does).collect()
 }
 
+fn leave_out_source(files: &mut Vec<String>, repo: &str, source: &str) {
+    let Some((path, _)) = source.rsplit_once('#') else {
+        return;
+    };
+    files.retain(|file| std::path::Path::new(repo).join(file) != std::path::Path::new(path));
+}
+
 fn reads_says(end: &EndView) -> String {
     match end.reads {
         Reads::NobodyCounts => {
             "Unknown. Its source does not say whether somebody still reads it.".into()
         }
-        Reads::Unknown => "Unknown. Its source does not say it now.".into(),
         Reads::Times(times) if times > 0.0 => format!("{times} times, says its source."),
-        Reads::Times(_) => "No, says its source.".into(),
+        Reads::Times(0.0) => "No, says its source.".into(),
+        Reads::Times(_) | Reads::Unknown => "Unknown. Its source does not say it now.".into(),
     }
 }
 
@@ -602,8 +609,11 @@ impl Orchard {
             .ok()?;
         // Where the flag itself is kept is no code that asks for it.
         let source = linked.iter().find(|there| there.id == one.flag);
-        let source = source.map(|there| there.theirs.split('#').next().unwrap_or_default());
-        found.retain(|file| source.is_none_or(|source| !source.ends_with(&format!("/{file}"))));
+        if let Some(source) = source
+            && let Ok(project) = self.project_view(project).await
+        {
+            leave_out_source(&mut found, &project.repo, &source.theirs);
+        }
         let kept = (commit.to_owned(), name, found.clone());
         lock(&self.flag_names).insert(one.id.clone(), kept);
         Some(found)
@@ -855,6 +865,39 @@ mod tests {
             reads: None,
             places: vec![],
         }
+    }
+
+    #[test]
+    fn a_negative_count_is_not_zero() {
+        let mut view = end(Next::Stands(Why::ReadsUnknown));
+        view.reads = Reads::Times(-1.0);
+        assert!(reads_says(&view).starts_with("Unknown"));
+    }
+
+    #[test]
+    fn only_the_program_says_it_deleted_the_flag() {
+        let next = Next::Stands(Why::Shows);
+        let mut view = end(next);
+        view.tried = Some(store::TriedToDelete {
+            action: "delete".into(),
+            ended: orchard_core::rollout::Ended::Did,
+            says: None,
+            at: 1,
+        });
+        let said = says_next(&flag("menu"), &view, next);
+        assert!(
+            said.contains("program says") && said.contains("source still shows"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn only_the_source_itself_is_left_out_of_the_files() {
+        let mut files = vec!["config/flags.json".to_owned(), "flags.json".to_owned()];
+        leave_out_source(&mut files, "/shop", "/srv/config/flags.json#menu");
+        assert_eq!(files, ["config/flags.json", "flags.json"]);
+        leave_out_source(&mut files, "/shop", "/shop/config/flags.json#menu");
+        assert_eq!(files, ["flags.json"]);
     }
 
     #[test]

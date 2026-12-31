@@ -25,9 +25,10 @@ const PLACE_ICON: Record<PlaceIs, typeof Check | undefined> = { runs: Check, not
 /** A flag that everyone has: where it is on its way out, and what the owner can do about it. */
 export function EndOf({ task, of, end, heading, ...opens }: { task: Task; of: Rollout; end: FlagEnd; heading: string } & Opens) {
   const { id, flag } = of;
+  const source = task.artifacts.find(({ artifact }) => artifact.id === of.artifactId)?.artifact.theirs;
   const change = useChange();
   const { can, shown: mark, tells, delete: deletes, places, reads, names, until, at, over } = end;
-  const shown = useShown({ id, shown: mark }, { id: "which flag this is", shown: "how the flag stands, or where its change runs" });
+  const shown = useShown({ id, shown: mark, source }, { source: "where the flag is", id: "which flag this is", shown: "how the flag stands, or where its change runs" });
   const [asked, ask] = useConfirmed(shown);
   const [{ text }, write, forget] = useWords(`keep ${id}`, id);
   const [keeping, keep] = useConfirmed(useShown({ id }, { id: "which flag this is" }));
@@ -58,6 +59,7 @@ export function EndOf({ task, of, end, heading, ...opens }: { task: Task; of: Ro
       {tells && <More title="What the agent is told">{() => <p className="text-sm"><Inert text={tells} /></p>}</More>}
       {asked && deletes && (
         <div id={question} tabIndex={-1} role="group" aria-label={`Delete ${flag}`} className="note grid grid-cols-[minmax(0,1fr)] gap-2 outline-none">
+          {source && <p className="wrap-anywhere">Source <Inert text={source} /></p>}
           <p><b>Delete the flag <Inert text={flag} /> for good?</b> <Inert text={deletes.changes} /></p>
           <p><Inert text={deletes.protects} /></p>
           {deletes.risk && <p><Inert text={deletes.risk} /></p>}
