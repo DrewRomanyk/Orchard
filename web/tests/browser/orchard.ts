@@ -86,6 +86,8 @@ export const tray = (page: Page) => page.getByRole("region", { name: "Not read y
 export const UNCLEAR = "It was not clear what you meant, so nothing was sent.";
 /** What a button says that took no tap because the page had just moved or changed it, or because the tap began on something else. */
 export const NOTHING_SENT = "The page had just changed here, so nothing was sent.";
+// Only the refusal for movement calls for another click, never a disabled button or a double tap.
+const movedRetry = (page: Page) => page.getByText("The page had just changed here. The second tap sent nothing.", { exact: true });
 
 /**
  * Waits until the page lets a button take a tap again, and no longer than for anything else here. Playwright by itself looks
@@ -240,7 +242,7 @@ export function tapsLikeAPerson(page: Page): void {
   for (const kind of ["click", "dblclick"] as const) {
     const tap = its[kind];
     its[kind] = async function (this: Locator, options) {
-      const told = () => this.page().getByText(/ had just (moved|changed).*, so nothing was sent\.$/).count();
+      const told = () => this.page().getByText(/ had just (moved|changed).*, so nothing was sent\.$/).or(movedRetry(this.page())).count();
       let at = "count before " + kind;
       const info = test.info();
       const watch = setTimeout(() => slowInput(this.page(), at, info), 5000);
@@ -266,7 +268,7 @@ export function tapsLikeAPerson(page: Page): void {
 async function pressed(page: Page, key: string, press: () => Promise<void>): Promise<void> {
   // Another key can close the page or take it elsewhere, so nothing is asked after it.
   if (!/(Enter|Space| )$/.test(key)) return press();
-  const told = page.getByText(/^The page had just changed here( when you pressed Enter)?, so nothing was sent\.$/);
+  const told = page.getByText(/^The page had just changed here( when you pressed Enter)?, so nothing was sent\.$/).or(movedRetry(page));
   const before = await told.count();
   await press();
   while (await told.count() > before) {
