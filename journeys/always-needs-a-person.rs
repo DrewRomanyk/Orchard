@@ -1,4 +1,6 @@
 // Guards rights, tap, data: what the owner keeps for a person is never done without one, and only they give it back
+// Runs with: rights, start
+// In Orchard: yes
 //! The owner keeps an action for a person, in the whole space, a project or an initiative. Whatever they
 //! allowed before then rests, and only they give it back. Each case runs over real connections to one
 //! SQLite file. The Host, its Leads and workers are stand-ins. What each of the other actions does about it

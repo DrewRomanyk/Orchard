@@ -1,4 +1,6 @@
 // Guards rights, data: who may ask a bot to merge, and that it is asked once
+// Runs with: slow rights
+// In Orchard: no, A local port
 //! In some repositories nobody merges but a bot. The demo has one, with the real program for
 //! pull requests and a stand-in for GitHub. The owner only adds the pull requests to a task.
 

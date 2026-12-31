@@ -635,14 +635,15 @@ test("the owner moves a task between initiatives with one tap, but never out of 
   await expect(menu.getByText("Changed while you were here: the name of an initiative")).toBeVisible();
   await expect(menu.getByRole("option", { name: "Packs" })).toHaveAttribute("aria-disabled", "true");
   await menu.getByRole("button", { name: "I read what changed" }).click();
-  mock.slow = 400;
+  const pendingChange = mock.holdChange();
   await menu.getByRole("option", { name: "Packs for our team" }).click();
+  await pendingChange.asked;
   // Another choice meanwhile would be about a list that is still sending.
   await expect(menu.getByRole("option", { name: "No initiative" })).toHaveAttribute("aria-disabled", "true");
+  pendingChange.release();
   await expect(menu).toHaveCount(0);
   await expect(page.getByRole("button", { name: "More about this task" })).toBeFocused();
   if (!phone()) await expect(where.getByRole("link", { name: "Packs for our team" })).toBeVisible();
-  mock.slow = 0;
   expect(orchard.sent().at(-1)).toMatchObject({ path: `/api/tasks/${id}/initiative`, body: { was: "i-handoff", initiativeId: "i-packs" } });
   expect(first.tasks).not.toContain(id);
 
