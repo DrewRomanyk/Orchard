@@ -1408,3 +1408,27 @@ test("a repeated rename receipt cannot confirm a value another window replaced",
   expect(project(orchard).name).toBe("Mine");
   expect(orchard.sent()[2]!.body.requestId).not.toBe(ids[0]);
 });
+
+test("the receipt of an earlier rename leaves the newer offline words alone", async ({ page, orchard }) => {
+  await settings(orchard, page, "General");
+  const name = page.getByLabel("Name", { exact: true });
+  orchard.mock.loseNews = true;
+  await page.route("**/api/projects/*/name", async (route) => {
+    await route.fetch();
+    orchard.mock.up = false;
+    await route.abort();
+  }, { times: 1 });
+  await name.fill("One");
+  await expect(page.getByText("Offline. Not saved.")).toBeVisible();
+  await name.fill("Orchard");
+  await expect(page.getByText("Offline. Not saved.")).toBeVisible();
+  await name.fill("One two");
+  orchard.mock.up = true;
+  await expect(page.locator("h1")).toHaveText("Settings of One", { timeout: 15000 });
+  await expect(name).toHaveValue("One two");
+  await expect(page.getByText(/Saved elsewhere/)).toHaveCount(0);
+  expect(orchard.sent()).toHaveLength(1);
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.locator("h1")).toHaveText("Settings of One two");
+  expect(orchard.sent()[1]!.body.was).toBe("One");
+});

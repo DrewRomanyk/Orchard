@@ -41,7 +41,7 @@ export function usePreference<T>(project: Project, field: string, spec: Field<T>
   const value = draft ? draft.value : saved;
   const invalid = spec.invalid?.(value);
   const busy = draft && pending.has(draft);
-  const received = draft && !busy && !invalid && equal(clean(value), saved);
+  const received = draft && online && !busy && !invalid && equal(clean(value), saved);
   const reconciled = draft?.sent && !busy && equal(saved, draft.sent.value);
   const conflict = draft && !busy && !received && !reconciled && (draft.replaced || !equal(saved, draft.was));
   useEffect(() => {
@@ -101,9 +101,10 @@ export function usePreference<T>(project: Project, field: string, spec: Field<T>
 
   function edit(next: T, delay = 0) {
     const current = host.draft<Edit<T>>(key);
-    if (current?.sent && pending.has(current)) {
+    // Until the next read, the cached value can predate our own lost answer.
+    if (current?.sent && (pending.has(current) || !host.status().online)) {
       const queued = { ...current, value: next };
-      pending.add(queued);
+      if (pending.has(current)) pending.add(queued);
       set(queued);
     } else if (equal(next, saved)) {
       remember(undefined);
