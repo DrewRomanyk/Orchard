@@ -2903,6 +2903,26 @@ CREATE TABLE IF NOT EXISTS sendings (
 CREATE UNIQUE INDEX IF NOT EXISTS sent_once ON sendings (space, task)
     WHERE state <> 'set_aside' AND later IS NULL;
 
+-- A draft can become the sending of a later result with the same files.
+-- Keep each association. No first row means that the sending predates this record.
+CREATE TABLE IF NOT EXISTS sending_results (
+    space TEXT NOT NULL,
+    sending TEXT NOT NULL,
+    commit_id TEXT NOT NULL,
+    result TEXT NOT NULL,
+    first INTEGER NOT NULL CHECK (first IN (0, 1)),
+    PRIMARY KEY (space, sending, commit_id, result),
+    FOREIGN KEY (space, sending) REFERENCES sendings (space, id) ON DELETE CASCADE,
+    FOREIGN KEY (space, result) REFERENCES results (space, id) ON DELETE CASCADE
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS sending_result_changed AFTER UPDATE OF result, commit_id ON sendings
+WHEN new.result <> old.result OR new.commit_id <> old.commit_id BEGIN
+    INSERT OR IGNORE INTO sending_results (space, sending, commit_id, result, first)
+        VALUES (old.space, old.id, old.commit_id, old.result, 0),
+               (new.space, new.id, new.commit_id, new.result, 0);
+END;
+
 -- With the approval of a design the owner let Orchard open a draft for the task, and put later commits
 -- onto it. It is for that `publication` and that `revision` of the design alone, and `pause` is the
 -- newest pause of the project then, so a later one of any of them ends it. `kind` opens it, and `digest`
@@ -3701,10 +3721,12 @@ CREATE TRIGGER IF NOT EXISTS drafts_left_out AFTER INSERT ON left_out BEGIN
             WHERE t.space = new.space AND t.task = new.task AND t.result = new.result);
 END;
 
-CREATE TRIGGER IF NOT EXISTS drafts_insert AFTER INSERT ON sendings WHEN new.by_design IS NOT NULL BEGIN
+CREATE TRIGGER IF NOT EXISTS drafts_insert AFTER INSERT ON sendings BEGIN
+    INSERT INTO sending_results (space, sending, commit_id, result, first)
+        VALUES (new.space, new.id, new.commit_id, new.result, 1);
     UPDATE sendings SET result = coalesce((SELECT t.result FROM task_results t
         WHERE t.space = new.space AND t.task = new.task AND t.files = new.files), result)
-    WHERE space = new.space AND id = new.id;
+    WHERE new.by_design IS NOT NULL AND space = new.space AND id = new.id;
 END;
 
 CREATE TRIGGER IF NOT EXISTS draft_rights_insert AFTER INSERT ON draft_rights BEGIN

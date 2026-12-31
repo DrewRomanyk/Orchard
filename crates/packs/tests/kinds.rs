@@ -1447,3 +1447,37 @@ fn a_program_that_ends_before_it_asked_says_how_it_ended() {
     };
     assert!(why.contains("exit status: 3"), "{why}");
 }
+
+#[test]
+fn the_same_words_only_count_as_a_refusal_when_the_program_refused() {
+    let folder = example();
+    change(&folder, "kind.json", |kind| {
+        for action in kind["actions"].as_array_mut().unwrap() {
+            action["asksBefore"] = true.into();
+        }
+    });
+    let act = Act {
+        artifact: "a",
+        version: "1",
+        action: "set_percent",
+        input: &Values::new(),
+        operation: "op-1",
+        settings: &Values::new(),
+        merges: true,
+    };
+    for (answer, by_program) in [
+        (r#"{"refused":"The last check failed."}"#, true),
+        (r#"{"mayI":true}"#, false),
+    ] {
+        let program = format!(r#"console.log('{answer}\n{{"done":true}}')"#);
+        fs::write(folder.path().join("main.mjs"), program).unwrap();
+        let kind = Kind::load(folder.path()).unwrap();
+        let (acted, _, refused) = asked(|ask| {
+            kind.act_observed(ask, &act, None, &mut |_| {
+                Err("The last check failed.".into())
+            })
+        });
+        assert_eq!(acted, Acted::Refused("The last check failed.".into()));
+        assert_eq!(refused, by_program);
+    }
+}

@@ -1068,6 +1068,19 @@ impl Kind {
         account: Option<&str>,
         decide: &mut dyn FnMut(bool) -> Result<(), String>,
     ) -> (Acted, String) {
+        let (acted, log, _) = self.act_observed(ask, act, account, decide);
+        (acted, log)
+    }
+
+    /// Also says whether the program itself refused before the last question.
+    /// Orchard stopping a program is no such refusal, even if both have the same words.
+    pub fn act_observed(
+        &self,
+        ask: Ask<'_>,
+        act: &Act<'_>,
+        account: Option<&str>,
+        decide: &mut dyn FnMut(bool) -> Result<(), String>,
+    ) -> (Acted, String, bool) {
         let mut body = self.action_body(act, "act");
         // The others have no hold to look for.
         if act.merges && self.merge.is_some() {
@@ -1085,10 +1098,14 @@ impl Kind {
                 }
                 answer
             };
+            let mut refused = false;
             let result = self.outcome(ask, &body, true, Some(&mut check), |lines| {
-                self.acted_as(act.action, "act", lines)
+                let answer = self.acted_as(act.action, "act", lines)?;
+                refused = matches!(answer, Acted::Refused(_));
+                Ok(answer)
             });
-            return match decision {
+            let by_program = refused && decision.as_ref().is_none_or(Result::is_ok);
+            let (acted, log) = match decision {
                 Some(Ok(())) if matches!(result.0, Acted::AccountChanged(_)) => (
                     Acted::Unsure(
                         "The program reported a changed account after permission.".into(),
@@ -1111,10 +1128,12 @@ impl Kind {
                     (acted, result.1)
                 }
             };
+            return (acted, log, by_program);
         }
-        self.outcome(ask, &body, true, None, |lines| {
+        let (acted, log) = self.outcome(ask, &body, true, None, |lines| {
             self.acted_as(act.action, "act", lines)
-        })
+        });
+        (acted, log, false)
     }
 
     /// Asks whether that operation happened. It changes nothing.

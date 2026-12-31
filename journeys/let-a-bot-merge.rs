@@ -932,3 +932,51 @@ fn a_cancelled_tap_leaves_the_automatic_rule_free() {
     );
     assert!(doors.host.stop().success());
 }
+
+#[test]
+fn a_pause_before_the_last_permission_spends_nothing() {
+    let place = program::Place::new();
+    let (point, hold) = program::Hold::at(&place, "a merge asks to send");
+    let temp = tempfile::tempdir().unwrap();
+    let doors = Doors::with(Orchard::demo_with(temp.path(), Some(&point)));
+    let host = &doors.host;
+    let project = format!(
+        "/api/projects/{}",
+        text(&host.task(&doors.task)["projectId"])
+    );
+    hold.on();
+    let at = doors.add(42);
+    hold.until_there();
+    host.tap(&format!("{project}/pause"), &json!({"newest":0}));
+    hold.go_on();
+    until("stopped", || {
+        let now = host.get(&at);
+        if now["actions"][0]["state"] == "running" {
+            Err(now)
+        } else {
+            Ok(())
+        }
+    });
+    let now = host.get(&at);
+    assert_eq!(now["actions"][0]["says"], "The project is paused.", "{now}");
+    assert_eq!(now["actions"][0]["request"], Value::Null);
+    assert!(doors.orders(42).is_empty());
+    let held = host.tap(&format!("{at}/hold"), &json!({}));
+    assert_eq!(held["hold"]["byItself"], true, "{held}");
+    host.tap(
+        &format!("{at}/hold/end"),
+        &json!({"number":held["hold"]["own"]["number"],"afterHold":held["hold"]["afterHold"]}),
+    );
+    let on = json!({"pause":host.get("/api/projects")[0]["paused"]["number"],"starts":[]});
+    host.tap(&format!("{project}/go-on"), &on);
+    let page = doors.look_until(&at, "one automatic order", |r| r["state"] == "failed");
+    assert_eq!(doors.orders(42), ["/merge"]);
+    assert_eq!(
+        page["actions"][0]["request"]["tries"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(doors.host.stop().success());
+}

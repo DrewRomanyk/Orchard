@@ -136,6 +136,7 @@ pub(crate) enum Stop<'a> {
     Hold(&'a str, Option<(&'a str, &'a str)>),
     Moved(&'a str),
     Restart(i64),
+    One(&'a str, &'a str),
 }
 
 /// A reservation has no effect once it loses permission. End it and restore its
@@ -145,6 +146,10 @@ pub(crate) async fn stop_waiting(
     space: &str,
     why: Stop<'_>,
 ) -> Result<usize> {
+    let one = match why {
+        Stop::One(id, _) => Some(id),
+        _ => None,
+    };
     let receipt = match why {
         Stop::Hold(_, receipt) => receipt,
         _ => None,
@@ -156,6 +161,7 @@ pub(crate) async fn stop_waiting(
             None,
             "A hold stopped this merge before it was sent.",
         ),
+        Stop::One(_, says) => (None, false, None, says),
         Stop::Moved(id) => (
             Some(id),
             false,
@@ -173,7 +179,7 @@ pub(crate) async fn stop_waiting(
         "UPDATE artifact_actions SET state='refused',merge_send='stopped',merge_grounds=NULL,
             ended_at=coalesce(?4,CAST(unixepoch('subsec')*1000 AS INTEGER)),
             says=iif(artifact=?2 AND id=?6,?7,?5)
-        WHERE space=?1 AND state='running' AND merge_send='waiting'
+        WHERE space=?1 AND state='running' AND merge_send='waiting' AND (?8 IS NULL OR id=?8)
         AND (?2 IS NULL OR artifact=?2 OR (?3 AND artifact IN {SAME})) RETURNING id"
     ))
     .bind(space)
@@ -183,6 +189,7 @@ pub(crate) async fn stop_waiting(
     .bind(says)
     .bind(receipt.map(|(id, _)| id))
     .bind(receipt.map(|(_, says)| says))
+    .bind(one)
     .fetch_all(&mut *tx)
     .await?;
     for id in &stopped {
@@ -418,6 +425,7 @@ async fn set_source(
 pub enum Observation<'a> {
     Reading(i64, &'a Look, Option<&'a MergeOf>),
     Held(Option<(&'a str, &'a str)>),
+    Stopped(&'a str, &'a str),
 }
 
 async fn observe(
@@ -426,6 +434,10 @@ async fn observe(
     artifact: &str,
     answer: Observation<'_>,
 ) -> Result<()> {
+    if let Observation::Stopped(id, why) = answer {
+        stop_waiting(tx, space, Stop::One(id, why)).await?;
+        return Ok(());
+    }
     if let Observation::Reading(number, look, merge) = answer {
         let held = held_there(merge, &look.reading.fields) == HeldThere::Yes;
         let queued = merge.is_some_and(|one| one.is_under_way(&look.reading.fields));
@@ -466,7 +478,7 @@ async fn observe(
         set_source(tx, space, artifact, Some("yes")).await?;
         let receipt = match answer {
             Observation::Held(receipt) => receipt,
-            Observation::Reading(..) => None,
+            _ => None,
         };
         changed_hold(tx, space, artifact, receipt).await?;
     }
@@ -662,6 +674,58 @@ pub fn merges(kind: (&str, &OfKind), action: &str, says: &Values) -> bool {
     what_it_is(kind, action, says).contains(&Action::Merge)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TakenBack {
+    Commit,
+    OlderDraft,
+}
+
+/// Only a new acceptance by the owner can clear the same commit. Before
+/// sending_results, a draft could have changed results without leaving a trace.
+async fn taken_back(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    version: &str,
+) -> Result<Option<TakenBack>> {
+    let uncertain: Option<bool> = sqlx::query_scalar(&format!(
+        "WITH sent AS (
+            SELECT s.id,s.task,s.result,s.files,s.by_design FROM sendings s
+            WHERE s.space=?1 AND s.artifact IN {SAME} AND s.state='opened'
+                AND s.commit_id=?3 AND ?3<>''
+        ), links AS (
+            SELECT task,result,0 AS uncertain FROM sent
+            UNION ALL
+            SELECT s.task,h.result,0 FROM sent s JOIN sending_results h
+                ON h.space=?1 AND h.sending=s.id AND h.commit_id=?3
+            UNION ALL
+            SELECT s.task,r.id,1 FROM sent s JOIN phases p ON p.space=?1 AND p.task=s.task
+                JOIN results r ON r.space=p.space AND r.phase=p.id AND r.files=s.files
+                WHERE s.by_design IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM sending_results h WHERE h.space=?1 AND h.sending=s.id AND h.first)
+        )
+        SELECT l.uncertain FROM links l JOIN results old ON old.space=?1 AND old.id=l.result
+        WHERE (old.superseded OR old.decision='sent_back') AND NOT EXISTS (
+            SELECT 1 FROM sent newer JOIN results r ON r.space=?1 AND r.id=newer.result
+            JOIN result_decisions d ON d.space=r.space AND d.result=r.id
+            WHERE newer.task=l.task AND r.rowid>old.rowid AND r.decision='accepted'
+                AND NOT r.superseded AND d.role='owner')
+        ORDER BY l.uncertain LIMIT 1"
+    ))
+    .bind(space)
+    .bind(artifact)
+    .bind(version)
+    .fetch_optional(tx)
+    .await?;
+    Ok(uncertain.map(|older| {
+        if older {
+            TakenBack::OlderDraft
+        } else {
+            TakenBack::Commit
+        }
+    }))
+}
+
 /// Orchard sends exactly the files of a result, so what is known about those holds for that commit.
 async fn in_orchard(
     tx: &mut SqliteConnection,
@@ -699,9 +763,10 @@ async fn in_orchard(
     .bind(space)
     .bind(version)
     .bind(artifact)
-    .fetch_one(tx)
+    .fetch_one(&mut *tx)
     .await?;
     Ok(InOrchard {
+        taken_back: taken_back(tx, space, artifact, version).await?.is_some(),
         held: own || other.as_ref().is_some_and(|one| one.held),
         hold_unknown: waiting || other.is_some_and(|one| !one.held),
         checked,
@@ -787,6 +852,7 @@ pub struct MergeView {
     pub link: Option<String>,
     pub sources: Vec<MergeSource>,
     pub under_way: bool,
+    pub taken_back: Option<TakenBack>,
 }
 
 pub struct MergeSource {
@@ -807,8 +873,8 @@ impl Store {
         let mut tx = self.0.begin().await?;
         let own = hold_on(&mut tx, space, artifact).await?;
         let elsewhere = elsewhere(&mut tx, space, artifact).await?;
-        let (held_at_source, fields, link):(bool,String,Option<String>)=sqlx::query_as(
-            "SELECT hold IS 'yes', iif(gone=0 AND why IS NULL,fields,'{}'),link FROM artifacts WHERE space=? AND id=?")
+        let (held_at_source, fields, link,version):(bool,String,Option<String>,String)=sqlx::query_as(
+            "SELECT hold IS 'yes', iif(gone=0 AND why IS NULL,fields,'{}'),link,version FROM artifacts WHERE space=? AND id=?")
             .bind(space).bind(artifact).fetch_one(&mut *tx).await?;
         // Even a failed look cannot cancel a queue entry.
         let sources = sqlx::query(&format!(
@@ -835,6 +901,7 @@ impl Store {
             .collect::<Result<_>>()?;
         let under_way = under_way(&mut tx, space, artifact, kind).await?;
         Ok(MergeView {
+            taken_back: taken_back(&mut tx, space, artifact, &version).await?,
             own,
             elsewhere,
             held_at_source,

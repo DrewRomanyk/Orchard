@@ -813,6 +813,7 @@ async fn each_card_needs_a_fresh_look_after_the_last_hold_ends() -> Result<()> {
             done(change.ends(number).await?);
         }
         assert!(change.plan().await?.is_none());
+        refused(change.taps(MERGE).await?, Refusal::HoldUnknown);
         change.reads(&good("three")).await?;
         goes(change.by_rule().await?);
     }
@@ -973,7 +974,8 @@ async fn a_tap_from_before_a_hold_does_not_outlive_it() -> Result<()> {
             let kind = &change.kind;
             let begins = store
                 .may_still_merge("home", id, operation, kind, None)
-                .await?;
+                .await?
+                .is_ok();
             let asks = store.send_tapped("home", id, operation, kind, 9).await?;
             assert_eq!(begins, asks, "both ways to start it");
             Ok::<_, sqlx::Error>(asks)
@@ -1042,7 +1044,7 @@ async fn what_a_rule_began_does_not_start_if_something_came_in_between() -> Resu
             _ => {}
         }
         let may = store.may_still_merge("home", &id, &operation, &change.kind, None);
-        assert_eq!(may.await?, came == "nothing", "{came}");
+        assert_eq!(may.await?.is_ok(), came == "nothing", "{came}");
     }
     Ok(())
 }
@@ -1778,7 +1780,10 @@ mod orders {
         Decline,
         Restart,
         ReadLabel,
+        DifferentInput,
         HoldAndRelease,
+        Hold,
+        Release,
     }
     use Event::*;
 
@@ -1794,6 +1799,10 @@ mod orders {
         waiting: Option<Event>,
         declined: bool,
         question: Option<(String, String, bool, bool)>,
+        holding: Option<i64>,
+        // Keep the generations of the readings, holds and questions as well as
+        // their visible state. Capture them before restart or the final try.
+        remembered: String,
     }
 
     #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1843,11 +1852,15 @@ mod orders {
         change.reads(&at.reading()).await?;
         for event in events {
             match event {
-                Tap if at.waiting.is_none() && !at.label && !at.declined => {
+                Tap if at.holding.is_none()
+                    && at.waiting.is_none()
+                    && !at.label
+                    && !at.declined =>
+                {
                     done(change.taps(MERGE).await?);
                     at.waiting = Some(Tap);
                 }
-                Try if at.waiting.is_none() => {
+                Try if at.waiting.is_none() && at.holding.is_none() => {
                     if matches!(change.by_rule().await?, Allowed::Now { .. }) {
                         at.waiting = Some(Try);
                     }
@@ -1881,6 +1894,20 @@ mod orders {
                         at.declined = true;
                     }
                 }
+                DifferentInput => {
+                    // The rule now asks with different words. It replaces a question
+                    // that came only from this unconfirmed link.
+                    let changed=sqlx::query("UPDATE artifact_actions SET input=json_object('text','earlier'),reading=NULL
+                        WHERE state='asks' AND only_link").execute(&desk.raw).await?;
+                    assert_eq!(changed.rows_affected(), 1);
+                    assert!(matches!(change.by_rule().await?, Allowed::No(_)));
+                    let link_only: bool = sqlx::query_scalar(
+                        "SELECT only_link FROM artifact_actions WHERE state='asks'",
+                    )
+                    .fetch_one(&desk.raw)
+                    .await?;
+                    assert!(link_only);
+                }
                 HoldAndRelease => {
                     let number = change.hold().await?;
                     let questions = store.asked_by_rules("home", &change.id).await?;
@@ -1889,19 +1916,29 @@ mod orders {
                     done(change.ends(number).await?);
                     at.waiting = None;
                 }
+                Hold => {
+                    at.holding = Some(change.hold().await?);
+                    let questions = store.asked_by_rules("home", &change.id).await?;
+                    let questions: Vec<_> = questions.into_iter().map(|one| one.question).collect();
+                    store.ask_no_more("home", &questions, 10).await?;
+                    at.waiting = None;
+                }
+                Release => {
+                    done(change.ends(at.holding.take().unwrap()).await?);
+                }
                 Restart => {
                     store.cut_off_actions("home", "Interrupted.", 10).await?;
                     at.waiting = None;
                 }
                 _ => {}
             }
-            if matches!(event, ChecksGood | ReadLabel | HoldAndRelease) {
+            if matches!(event, ChecksGood | ReadLabel | HoldAndRelease | Release) {
                 change.reads(&at.reading()).await?;
                 if at.label {
                     at.waiting = None;
                 }
             }
-            if at.label {
+            if at.label || at.holding.is_some() {
                 let questions = store.asked_by_rules("home", &change.id).await?;
                 let questions: Vec<_> = questions.into_iter().map(|one| one.question).collect();
                 store.ask_no_more("home", &questions, 10).await?;
@@ -1918,6 +1955,16 @@ mod orders {
         )
         .fetch_optional(&desk.raw)
         .await?;
+        at.remembered=sqlx::query_scalar(
+            "SELECT json_array(reading,looks,kept,merge_after,look_after_hold,hold,queue_seen,
+                in_a_row,was_draft,drafted_again,older_held,
+                (SELECT json_group_array(json_array(state,by,reading,kept,only_link,merge_send,merge_grounds))
+                    FROM artifact_actions),
+                (SELECT count(*) FROM needs_person),
+                (SELECT count(*) FROM rule_grounds),
+                (SELECT count(*) FROM action_requests),
+                (SELECT count(*) FROM artifact_links))
+            FROM artifacts WHERE id=?").bind(&change.id).fetch_one(&desk.raw).await?;
         // Nothing still waiting received final permission. Give both runs the
         // same opportunity to recover and act on a fresh reading.
         if at.waiting.is_some() {
@@ -1945,7 +1992,8 @@ mod orders {
         if let Allowed::Now { id, .. } = store.begin_by_rule("home", wanted, 12).await? {
             answer.merges = store
                 .may_still_merge("home", &id, &operation, &change.kind, None)
-                .await?;
+                .await?
+                .is_ok();
             assert!(answer.merges, "{events:?}");
         }
         answer.question = change.asks().await?.pop().map(|(_, why)| why);
@@ -1993,6 +2041,42 @@ mod orders {
         Ok(answer)
     }
 
+    #[tokio::test]
+    async fn a_changed_question_keeps_the_link_that_was_its_only_reason() -> Result<()> {
+        play(&[ChecksGood, Link, DifferentInput]).await?;
+        Ok(())
+    }
+
+    /// Random longer orders, with other events between the hold and the release. Nothing is shared.
+    #[tokio::test]
+    async fn two_hundred_longer_orders_without_reusing_a_step() -> Result<()> {
+        let mut seed: u64 = 7;
+        let mut next = |most: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % most as u64) as usize
+        };
+        let mut pairs = 0;
+        while pairs < 200 {
+            let length = 4 + next(4);
+            let events: Vec<Event> = (0..length).map(|_| EVENTS[next(9)]).collect();
+            let from = next(length + 1);
+            let to = from + next(length + 1 - from);
+            if events.contains(&Decline) {
+                continue;
+            }
+            let mut held = events.clone();
+            held.insert(to, Release);
+            held.insert(from, Hold);
+            let plain = play(&events).await?.1;
+            let after = play(&held).await?.1;
+            pairs += 1;
+            assert_eq!(after, plain, "{held:?}");
+        }
+        Ok(())
+    }
+
     /// The two lasting decisions are a decline and final permission before
     /// the hold. The latter is already under way and cannot be called back.
     #[tokio::test]
@@ -2008,6 +2092,7 @@ mod orders {
                     })
                     .collect();
                 let plain = run(&events, &mut seen).await?;
+
                 for position in 0..=events.len() {
                     let mut held = events.clone();
                     held.insert(position, HoldAndRelease);
@@ -2053,6 +2138,7 @@ mod orders {
             store
                 .may_still_merge("home", &id, &operation, &change.kind, None)
                 .await?
+                .is_ok()
         );
         let number = change.hold().await?;
         done(change.ends(number).await?);
@@ -2062,4 +2148,280 @@ mod orders {
         );
         Ok(())
     }
+}
+
+/// The owner took the accepted work back after it was sent. Nothing here merges the old commit by itself.
+#[tokio::test]
+async fn a_new_result_does_not_clear_the_commit_the_owner_took_back() -> Result<()> {
+    for superseded in [false, true] {
+        let change = Change::open().await?;
+        let result = change.sent("one").await?;
+        assert!(change.plan().await?.is_some());
+        sqlx::query("UPDATE results SET decision='sent_back', note='Please change this.',superseded=? WHERE id=?")
+        .bind(superseded).bind(&result).execute(&change.desk.raw).await?;
+        assert!(change.plan().await?.is_none());
+        let view = change
+            .desk
+            .store
+            .merge_view("home", &change.id, ("letter", &change.kind))
+            .await?;
+        assert_eq!(view.taken_back, Some(orchard_store::TakenBack::Commit));
+        done(change.taps(MERGE).await?);
+        change
+            .desk
+            .store
+            .cut_off_actions("home", "Stop", 11)
+            .await?;
+        change.reads(&good("two")).await?;
+        assert!(change.plan().await?.is_some());
+    }
+    Ok(())
+}
+
+/// Something at the last permission that passes again and is no hold.
+#[tokio::test]
+async fn what_passes_at_the_last_permission_leaves_the_rule_free() -> Result<()> {
+    for what in [
+        "another card cannot be read",
+        "a card nobody read",
+        "a pause",
+        "checks start again",
+    ] {
+        let change = Change::open().await?;
+        let (_, card) = change.card(&change.task).await?;
+        change.card_reads(&card, good("one")).await?;
+        let plan = change.plan().await?.expect("ready");
+        let store = &change.desk.store;
+        let id = store.send_prepared("home", &plan, 9).await?.unwrap();
+        let operation: String =
+            sqlx::query_scalar("SELECT operation FROM artifact_actions WHERE id=?")
+                .bind(&id)
+                .fetch_one(&change.desk.raw)
+                .await?;
+        match what {
+            "another card cannot be read" => change.cannot_read(&card).await?,
+            "a card nobody read" => {
+                change.letter("9", ADDRESS).await?;
+            }
+            "checks start again" => {
+                change
+                    .reads(&but(good("one"), "green", Some(Value::YesNo(false))))
+                    .await?
+            }
+            _ => {
+                change.sql("INSERT INTO pauses(space,project,at,by) SELECT 'home',id,1,'Kim' FROM projects").await?;
+            }
+        }
+        let store = &change.desk.store;
+        let may = store
+            .may_still_merge("home", &id, &operation, &change.kind, Some(&plan))
+            .await?;
+        let reason = match what {
+            "a pause" => "The project is paused.",
+            "checks start again" => "This commit needs to pass its checks.",
+            _ => "Orchard could not tell whether somebody holds this merge.",
+        };
+        assert_eq!(may, Err(reason), "{what}");
+        let end = ActionEnd {
+            state: ActionState::Refused,
+            says: "Not ready.",
+            version: None,
+            entry: None,
+            made: None,
+        };
+        assert!(!store.end_action("home", &id, end, 9).await?);
+        let saved: String = sqlx::query_scalar(
+            "SELECT says FROM artifact_actions WHERE id=? AND merge_send='stopped'",
+        )
+        .bind(&id)
+        .fetch_one(&change.desk.raw)
+        .await?;
+        assert_eq!(saved, reason);
+        match what {
+            "another card cannot be read" => change.card_reads(&card, good("one")).await?,
+            "a card nobody read" => {
+                let other: String = sqlx::query_scalar("SELECT id FROM artifacts WHERE theirs='9'")
+                    .fetch_one(&change.desk.raw)
+                    .await?;
+                change.at(&other, ADDRESS, good("one")).await?;
+            }
+            "checks start again" => {}
+            _ => {
+                change
+                    .sql("UPDATE pauses SET ended_at=2, ended_by='Kim'")
+                    .await?
+            }
+        }
+        change.reads(&good("one")).await?;
+        goes(change.by_rule().await?);
+    }
+    Ok(())
+}
+
+/// A tap does not need a rule's checks. It still needs the last reading from every card.
+#[tokio::test]
+async fn the_final_permission_of_a_tap_needs_the_other_card_too() -> Result<()> {
+    let change = Change::open().await?;
+    let (_, card) = change.card(&change.task).await?;
+    change.card_reads(&card, good("one")).await?;
+    let operation = outside::request();
+    let id = done(change.taps_as(MERGE, &operation).await?);
+    change.cannot_read(&card).await?;
+    let store = &change.desk.store;
+    assert_eq!(
+        store
+            .may_still_merge("home", &id, &operation, &change.kind, None)
+            .await?,
+        Err("Orchard could not tell whether somebody holds this merge.")
+    );
+    change.card_reads(&card, good("one")).await?;
+    assert!(change.plan().await?.is_some());
+    Ok(())
+}
+
+async fn withdrawal(change: &Change) -> Result<Option<orchard_store::TakenBack>> {
+    Ok(change
+        .desk
+        .store
+        .merge_view("home", &change.id, ("letter", &change.kind))
+        .await?
+        .taken_back)
+}
+
+async fn accepted_by(change: &Change, result: &str, role: &str) -> Result<()> {
+    sqlx::query(
+        "UPDATE result_decisions SET role=?1, permission=iif(?1='owner','own_tap','setting'),
+        setting=iif(?1='owner',NULL,1) WHERE result=?2",
+    )
+    .bind(role)
+    .bind(result)
+    .execute(&change.desk.raw)
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_result_of_a_draft_can_change_twice_without_losing_the_first_commit() -> Result<()> {
+    let change = Change::open().await?;
+    let desk = &change.desk;
+    let first = change.sent("one").await?;
+    change.sql("UPDATE sendings SET by_design=1").await?;
+    desk.take_back(&change.task).await?;
+    assert_eq!(
+        withdrawal(&change).await?,
+        Some(orchard_store::TakenBack::Commit)
+    );
+
+    let second = desk.accept_all(&change.task).await?;
+    assert_ne!(first, second);
+    let current = async || {
+        sqlx::query_scalar::<_, String>("SELECT result FROM sendings WHERE id='s-1'")
+            .fetch_one(&desk.raw)
+            .await
+    };
+    assert_eq!(current().await?, second);
+    accepted_by(&change, &second, "checks").await?;
+    assert_eq!(
+        withdrawal(&change).await?,
+        Some(orchard_store::TakenBack::Commit)
+    );
+    assert!(change.plan().await?.is_none());
+    accepted_by(&change, &second, "owner").await?;
+    assert_eq!(withdrawal(&change).await?, None);
+
+    desk.take_back(&change.task).await?;
+    let third = desk.accept_all(&change.task).await?;
+    assert_eq!(current().await?, third);
+    let links: Vec<String> = sqlx::query_scalar(
+        "SELECT result FROM sending_results WHERE sending='s-1' AND commit_id='one' ORDER BY rowid",
+    )
+    .fetch_all(&desk.raw)
+    .await?;
+    assert_eq!(links, [first, second, third.clone()]);
+    accepted_by(&change, &third, "checks").await?;
+    assert_eq!(
+        withdrawal(&change).await?,
+        Some(orchard_store::TakenBack::Commit)
+    );
+    // The new commit has the very same files. Only its own history counts.
+    change
+        .sql(
+            "UPDATE sendings SET later='s-2';
+        INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,
+            parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,
+            branch_there,request_there,artifact,by_design)
+        SELECT space,'s-2',task,result,kind,host,repository,public,base,branch,
+            parent,files,author,title,text,credit,at,sent_by,'two',state,number,stood,
+            branch_there,request_there,artifact,by_design FROM sendings WHERE id='s-1'",
+        )
+        .await?;
+    assert_eq!(
+        withdrawal(&change).await?,
+        Some(orchard_store::TakenBack::Commit)
+    );
+    change.reads(&good("two")).await?;
+    assert_eq!(withdrawal(&change).await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn leaving_out_a_step_keeps_the_previous_result_of_the_draft() -> Result<()> {
+    let change = Change::open().await?;
+    let result = change.sent("one").await?;
+    change.sql("UPDATE sendings SET by_design=1").await?;
+    change.desk.take_back(&change.task).await?;
+    change
+        .sql(
+            "INSERT INTO left_out(space,id,task,result,publication,at,by)
+        SELECT p.space,'left',p.task,r.id,r.publication,1,'Kim' FROM results r
+        JOIN phases p ON p.space=r.space AND p.id=r.phase
+        WHERE NOT r.superseded AND r.decision='accepted' AND NOT p.designs
+        ORDER BY p.position DESC LIMIT 1",
+        )
+        .await?;
+    let new: String = sqlx::query_scalar("SELECT result FROM left_out")
+        .fetch_one(&change.desk.raw)
+        .await?;
+    assert_ne!(new, result);
+    let links: Vec<String> = sqlx::query_scalar(
+        "SELECT result FROM sending_results WHERE sending='s-1' AND commit_id='one' ORDER BY rowid",
+    )
+    .fetch_all(&change.desk.raw)
+    .await?;
+    assert_eq!(links, [result, new]);
+    assert_eq!(
+        withdrawal(&change).await?,
+        Some(orchard_store::TakenBack::Commit)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_older_draft_never_invents_the_commit_of_the_work_taken_back() -> Result<()> {
+    let mut change = Change::open().await?;
+    change.sent("one").await?;
+    change.sql("UPDATE sendings SET by_design=1").await?;
+    change.desk.take_back(&change.task).await?;
+    let second = change.desk.accept_all(&change.task).await?;
+    accepted_by(&change, &second, "checks").await?;
+    let before = before_holds::BEFORE_HOLDS.join("; ");
+    change
+        .sql(&format!(
+            "{before}; PRAGMA user_version = {};",
+            orchard_store::VERSION - 1
+        ))
+        .await?;
+    change.desk.restart().await?;
+    assert_eq!(
+        withdrawal(&change).await?,
+        Some(orchard_store::TakenBack::OlderDraft)
+    );
+    assert!(change.plan().await?.is_none());
+    let links: i64 = sqlx::query_scalar("SELECT count(*) FROM sending_results")
+        .fetch_one(&change.desk.raw)
+        .await?;
+    assert_eq!(links, 0);
+    accepted_by(&change, &second, "owner").await?;
+    assert_eq!(withdrawal(&change).await?, None);
+    Ok(())
 }

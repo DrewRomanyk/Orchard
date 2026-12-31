@@ -110,7 +110,7 @@ pub use findings::{
     ChangeReview, FindingAnswer, FindingBecame, FindingChoice, FindingChosen, ReviewedFinding,
     Sends,
 };
-pub use holds::{HeldElsewhere, HoldView, MergeSource, MergeView, Observation, merges};
+pub use holds::{HeldElsewhere, HoldView, MergeSource, MergeView, Observation, TakenBack, merges};
 pub use home::{Ranks, Step};
 pub use host::{
     Begun, Call, FeedbackView, Given, Handling, MOST_FEEDBACK, Made, NextCheck, Owed, Reported,
@@ -1005,6 +1005,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         if !include_str!("schema.sql").contains(&made) {
             tx.execute(&*format!("DROP VIEW {view}")).await?;
         }
+    }
+    let old = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='drafts_insert'
+        AND sql NOT LIKE '%sending_results%')";
+    if sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
+        tx.execute("DROP TRIGGER drafts_insert").await?;
     }
     let no_addresses = !known.contains_key("artifact_addresses");
     // Also for this version. One from before there were numbers can have used the data since.

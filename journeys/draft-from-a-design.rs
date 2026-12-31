@@ -878,6 +878,8 @@ fn a_link_while_the_draft_ends_names_what_acts() {
     let (desk, orchard, project, hold) = held("a kind did it");
     let task = drafts(&orchard, &project, "Alarms");
     let sent = has(&desk, &orchard, &task, &hands_in(&orchard, &task));
+    orchard.accept(&task, "Implement", true);
+    orchard.accept_all(&task);
     let other = orchard.add_task(&project, "Beside it");
     let mut rule = rule_by_itself(&orchard, "merge");
     rule["taskId"] = other.clone().into();
@@ -1666,4 +1668,237 @@ fn restarting_before_permission_knows_the_merge_never_left() {
     );
     until("one merge after release", || desk.merges() == 1);
     host.stop();
+}
+
+/// A merge that is ready, with the Host held at a point on its way.
+fn waiting_to_merge(point: &str) -> (Desk, Orchard, String, Hold, String) {
+    let (desk, host, project, hold) = held(point);
+    let task = drafts(&host, &project, "Alarms");
+    merges_by_itself(&host, &project);
+    let sent = has(&desk, &host, &task, &hands_in(&host, &task));
+    host.accept(&task, "Implement", true);
+    host.accept_all(&task);
+    let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+    at_github(&desk, |one| one["draft"] = false.into());
+    let page = host.tap(&format!("{at}/look"), &json!({}));
+    hold.on();
+    host.tap(
+        &format!("{at}/after-draft"),
+        &json!({"version":page["version"],"again":0,"byItself":page["afterDraft"]["byItself"]}),
+    );
+    hold.until_there();
+    (desk, host, project, hold, at)
+}
+
+#[test]
+fn needing_a_person_at_the_last_permission_leaves_a_question() {
+    let (desk, host, project, hold, at) = waiting_to_merge("a merge asks to send");
+    keeps_for_a_person(&host, &project, "merge");
+    hold.go_on();
+    until("it asks", || {
+        let now = host.tap(&format!("{at}/look"), &json!({}));
+        now["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|one| one["state"] == "asks")
+    });
+    assert_eq!(desk.merges(), 0);
+    let now = host.get(&at);
+    assert!(
+        now["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|one| one["state"] == "refused"
+                && one["says"] == "You chose that this needs a person here."),
+        "{now}"
+    );
+}
+
+/// The program asks to prepare first and then reads at its source, as the one for pull requests does.
+fn reads_before_sending(place: &Place) {
+    let file = place.data().join("kinds/pull/main.mjs");
+    let was = fs::read_to_string(&file).unwrap();
+    let now = was.replace(
+        "  case \"act\":\n",
+        "  case \"act\":\n    if (asked.action === \"merge\") {\n      say({ prepareMerge: true });\n      if (!line().ready) { say({ refused: \"Orchard said no.\" }); break; }\n      writeFileSync(here(\"kind-reads\"), \"\");\n      while (is(\"slow\")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);\n    }\n",
+    );
+    assert_ne!(was, now);
+    fs::write(&file, now).unwrap();
+}
+
+fn while_reading(what: &str) -> usize {
+    let (desk, host, project) = begun(|place| {
+        reads_before_sending(place);
+        Orchard::start(place)
+    });
+    let task = drafts(&host, &project, "Alarms");
+    merges_by_itself(&host, &project);
+    let sent = has(&desk, &host, &task, &hands_in(&host, &task));
+    host.accept(&task, "Implement", true);
+    host.accept_all(&task);
+    let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+    at_github(&desk, |one| one["draft"] = false.into());
+    let page = host.tap(&format!("{at}/look"), &json!({}));
+    if what != "control" {
+        desk.set("kind-slow", true);
+    }
+    host.tap(
+        &format!("{at}/after-draft"),
+        &json!({"version":page["version"],"again":0,"byItself":page["afterDraft"]["byItself"]}),
+    );
+    until("it reads", || desk.github.join("kind-reads").exists());
+    let host = match what {
+        "stop" => {
+            host.signal("-INT");
+            host.ended();
+            desk.set("kind-slow", false);
+            Orchard::start(&desk.place)
+        }
+        "kill" => {
+            host.stop_with("-KILL");
+            desk.set("kind-slow", false);
+            Orchard::start(&desk.place)
+        }
+        _ => host,
+    };
+    until("one merge after the reading", || {
+        host.tap(&format!("{at}/look"), &json!({}));
+        desk.merges() == 1
+    });
+    host.stop();
+    desk.merges()
+}
+
+#[test]
+fn stopping_while_the_program_reads_spends_no_try() {
+    let all = ["control", "kill", "stop"].map(|what| (what, while_reading(what)));
+
+    assert_eq!(all.map(|(_, merges)| merges), [1; 3]);
+}
+
+/// A workflow without a review cannot rely on a missing review to stop the old commit.
+#[test]
+fn taking_back_the_work_stops_the_old_commit_until_the_next_one_is_read() {
+    for point in ["accept recorded", "on its way"] {
+        let (desk, host, project, hold) = held("accept recorded");
+        fs::copy(
+            desk.place.scripts().join("implement.txt"),
+            desk.place.scripts().join("fix.txt"),
+        )
+        .unwrap();
+        let task = host.add_task_with(&project, "Alarms", "engineering/fix-a-bug");
+        let sends = |first: bool| {
+            if !first {
+                let file = desk.place.scripts().join("fix.txt");
+                let was = fs::read_to_string(&file).unwrap();
+                fs::write(
+                    &file,
+                    was.replace("append notes.txt x", "append notes.txt quieter"),
+                )
+                .unwrap();
+            }
+            let phases = if first {
+                host.task(&task)["phases"].as_array().unwrap().clone()
+            } else {
+                reopen(&host, &task, "Quieter.")
+            };
+            let last = phases.len() - 1;
+            for (place, phase) in phases.iter().enumerate() {
+                let name = text(&phase["name"]);
+                if first {
+                    host.start_phase(&task, name);
+                } else {
+                    host.resume(&task, name);
+                }
+                host.until_status(&task, name, "result");
+                if place < last {
+                    host.accept(&task, name, true);
+                }
+            }
+            let name = text(&phases[last]["name"]).to_owned();
+            let shown = host.until(&task, &name, checks_ended);
+            let id = text(&phase(&shown, &name)["result"]["id"]).to_owned();
+            let would = host.get(&format!("{}?result={id}", pull_request(&task)));
+            let (path, mut body) = decide(&shown, &name, "accept");
+            body["requestId"] = new_id().into();
+            body["despiteChecks"] = true.into();
+            body["sends"] = send_all(&would);
+            body["sends"]["draft"] = false.into();
+            if !would["wish"].is_null() {
+                body["sends"]["wish"] = would["wish"]["id"].clone();
+            }
+            (path, body)
+        };
+        let (path, body) = sends(true);
+        host.tap(&path, &body);
+        let sent = desk.is_there_once(&host, &task);
+        let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+        let number = host.tap(&format!("{at}/hold"), &json!({}))["hold"]["own"]["number"].clone();
+        merges_by_itself(&host, &project);
+        let (path, body) = sends(false);
+        let old = desk.read("all");
+        if point == "accept recorded" {
+            hold.on();
+        } else {
+            fs::write(desk.github.join("lags"), "").unwrap();
+            let _ = fs::remove_file(desk.github.join("arrived"));
+        }
+        std::thread::scope(|all| {
+            let tap = all.spawn(|| host.tap(&path, &body));
+            if point == "accept recorded" {
+                hold.until_there();
+            } else {
+                until("the push is there", || desk.github.join("arrived").exists());
+            }
+            let now = host.tap(&format!("{at}/look"), &json!({}));
+            let free = json!({"number":number,"afterHold":now["hold"]["afterHold"]});
+            host.tap(&format!("{at}/hold/end"), &free);
+            let now = host.tap(&format!("{at}/look"), &json!({}));
+            assert!(
+                text(&now["hold"]["takenBack"]).contains("You took this work back"),
+                "{point}: {now}"
+            );
+            assert_eq!(desk.merges(), 0);
+            assert_eq!(desk.read("all"), old);
+            if point == "accept recorded" {
+                hold.go_on();
+            } else {
+                fs::remove_file(desk.github.join("lags")).unwrap();
+            }
+            tap.join().unwrap();
+        });
+        until("it has the newer work", || desk.read("all") != old);
+        until("the new commit merges", || {
+            let now = host.tap(&format!("{at}/look"), &json!({}));
+            now["hold"]["takenBack"].is_null() && desk.merges() == 1
+        });
+        host.stop();
+        assert_eq!(desk.merges(), 1);
+    }
+}
+
+#[test]
+fn a_database_fault_at_the_last_permission_spends_no_try() {
+    let (desk, host, _, hold, at) = waiting_to_merge("a merge asks to send");
+    // Fail only the write that gives the first reservation its last permission.
+    desk.place.rows(
+        "CREATE TRIGGER cannot_send BEFORE UPDATE OF merge_send ON artifact_actions
+        WHEN new.merge_send='sent' AND NOT EXISTS
+            (SELECT 1 FROM artifact_actions WHERE merge_send='stopped')
+        BEGIN SELECT raise(ABORT,'could not save permission'); END",
+    );
+    hold.go_on();
+    until("the rule acts after the fault", || {
+        host.tap(&format!("{at}/look"), &json!({}));
+        desk.merges() == 1
+    });
+    host.stop();
+    assert_eq!(
+        desk.place
+            .rows("SELECT says FROM artifact_actions WHERE merge_send='stopped'"),
+        ["The last check failed."]
+    );
+    assert_eq!(desk.merges(), 1);
 }
