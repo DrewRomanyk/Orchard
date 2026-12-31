@@ -107,6 +107,12 @@ mod tests {
                 agent_account,agent_model)
             VALUES ('s','p','','','','','[]','theirs',1,'theirs','m'),
                 ('s','q','','','','','[]','own',1,'own','m');
+        INSERT INTO tasks(space,id,project,title,outcome,workflow,snapshot)
+            VALUES ('s','t','p','','','w','{}'), ('s','u','q','','','w','{}');
+        INSERT INTO revisions(space,task,number,text,author)
+            VALUES ('s','t',1,'Plan','owner'), ('s','u',1,'Plan','owner');
+        INSERT INTO publications(space,task,number,revision,by)
+            VALUES ('s','t',1,1,'owner'), ('s','u',1,1,'owner');
         INSERT INTO beforehand(space,task,at,by,account,publication,revision,plan)
             VALUES ('s','t',1,'','theirs',1,1,0), ('s','u',1,'','own',1,1,0);
         INSERT INTO limit_choices(space,account,step,onto,at,by) VALUES

@@ -176,18 +176,12 @@ fn generation(task: &Value) -> &Value {
     &phase(task, STEP)["run"]["generation"]
 }
 
-/// The owner sends what they accepted last, as the page shows it.
-fn sends(orchard: &Orchard, task: &str, as_a_draft: bool) -> Option<Value> {
-    let path = format!("/api/tasks/{task}/pull-request");
-    let mut all = send_all(&orchard.get(&path));
-    if as_a_draft {
-        all["draft"] = true.into();
-    }
-    Some(orchard.try_tap(&path, &all)?.1)
-}
-
 /// The change there, once it has this work.
 fn sent(orchard: &Orchard, service: &Service, task: &str) -> Value {
+    until("it goes there by itself", || {
+        let now = orchard.task(task);
+        now["pullRequest"]["work"] == phase(&now, STEP)["result"]["commit"]
+    });
     let sent = ended(orchard, task, 1);
     assert_eq!(sent["state"], "opened", "{sent:#}");
     until("it is linked", || {
@@ -233,17 +227,17 @@ fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
     // The owner's rule is looser than the repository. It does not ask for an approval.
     by_itself(&orchard, &project, "merge");
 
-    // 1. The owner approves a design, and a worker builds.
-    let task = &*orchard.add_task_with(&project, "Quiet at night", workflow);
-    orchard.accept_all(task);
-    // TODAY: no draft opens by itself, and the approval can allow none. Pull request 105 changes that.
-    let may_draft = orchard.try_get(&format!("/api/tasks/{task}/may-draft"));
-    assert_eq!(may_draft.unwrap().0, 404, "turn step 1 around");
+    // 1. The owner approves a design and lets the work out as a draft, and a worker builds.
+    let task = &*orchard.draft_task(&project, "Quiet at night", workflow, DESIGN);
+    let may = orchard.get(&format!("/api/tasks/{task}/may-draft"));
+    let mut yes = approval(&orchard.task(task));
+    yes["drafts"] = json!({ "says": may["says"], "shown": may["shown"] });
+    orchard.tap(&format!("/api/tasks/{task}/approve"), &yes);
     assert_eq!(orchard.task(task).get("pullRequest"), None);
     assert_eq!(service.questions("create").len(), 0);
     let page = &*format!("/api/tasks/{task}/pull-request");
-    let _ = sends(&orchard, task, true);
-    // 6. The Host is killed while the change is published. The service shows it only later, and until then the
+    orchard.start_phase(task, STEP);
+    // 6. The Host is killed while the draft is published. The service shows it only later, and until then the
     // next Host asks for no second one, although the owner wants it finished. This Host dies at the third
     // commit.
     orchard.died();
@@ -257,6 +251,8 @@ fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
     let arrives = "The pull request can still arrive, and asking again could open a second one.";
     assert!(why.starts_with(arrives), "{why}");
     fs::write(&all, there).unwrap();
+    orchard.until_status(task, STEP, "result");
+    orchard.accept(task, STEP, true);
     finds_it(&orchard, page);
     let first = sent(&orchard, &service, task);
     assert_eq!(
@@ -265,10 +261,7 @@ fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
     );
     let change = &*format!("/api/artifacts/{}", text(&first["artifactId"]));
     let there = look(&orchard, change);
-    let ready = json!({ "action": "make_ready", "input": [], "version": there["version"],
-        "reading": there["reading"], "shown": named(&there["can"], "make_ready")["shown"] });
-    let ready = orchard.tap(&format!("{change}/act"), &ready);
-    assert_eq!(ready["state"], "did", "{ready:#}");
+    assert_eq!(there["afterDraft"]["still"], true, "{there:#}");
 
     // 2. A reviewer asks for a change.
     service.comments("c1", &first["commit"], "Does an alarm still ring?");
@@ -276,15 +269,12 @@ fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
     let now = orchard.task(task);
     let held = &now["artifacts"][0]["held"];
     assert_eq!(held[0]["event"], "comment_written", "{held:#}");
-    // TODAY: the comment is there for the owner, and only their taps let the task take it up and update the
-    // change. Pull request 105 sends later work by itself, and row 5 in docs/proposals/many-changes.md,
-    // "Comments", lets a task take one up.
+    // TODAY: the comment is there for the owner, and only their tap lets the task take it up. Row 5 in
+    // docs/proposals/many-changes.md, "Comments", changes that. What comes of it goes onto the draft by itself.
     assert_eq!(phase(&now, STEP)["status"], "done");
     assert_eq!(*generation(&now), 1);
     better(&orchard, task, "Sam asks whether an alarm still rings.");
     assert_eq!(*generation(&orchard.task(task)), 2, "the same task goes on");
-    assert_eq!(service.head(&first["branch"]), first["commit"]);
-    sends(&orchard, task, false).unwrap();
     let second = sent(&orchard, &service, task);
     assert_ne!(second["commit"], first["commit"]);
     assert_eq!(second["artifactId"], first["artifactId"]);
@@ -387,34 +377,45 @@ fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
     orchard.refused(&path, &start);
     let (path, nights) = answer_and_go_on(&orchard, &now);
     orchard.tap(&path, &nights);
+
+    // 6 once more, for a later commit.
+    orchard.died();
+    let orchard = Orchard::start(&place);
     orchard.until_status(task, STEP, "result");
     orchard.accept(task, STEP, true);
     assert_eq!(*generation(&orchard.task(task)), 5);
-
-    // 6 once more, for a later commit.
-    let _ = sends(&orchard, task, false);
-    orchard.died();
-    let orchard = Orchard::start(&place);
     finds_it(&orchard, page);
     let third = sent(&orchard, &service, task);
     assert_ne!(third["commit"], second["commit"]);
     assert_eq!(third["artifactId"], first["artifactId"]);
 
-    // 7. The repository wants an approval of exactly this commit. The owner's rule does not ask for one, and
+    // 7. The checks of the repair passed long ago, and still no rule did anything, because it is a draft. The
+    // owner ends that with one tap, which names what acts from then on.
+    by_itself(&orchard, &project, "request_review");
+    let there = look(&orchard, change);
+    assert_eq!(service.acts(), [], "nothing acts at a draft");
+    let acts = &there["afterDraft"]["byItself"];
+    assert_eq!(acts.as_array().unwrap().len(), 2, "{acts:#}");
+    let ready = json!({ "action": "make_ready", "input": [], "version": there["version"],
+        "reading": there["reading"], "shown": named(&there["can"], "make_ready")["shown"],
+        "byItself": acts });
+    let ready = orchard.tap(&format!("{change}/act"), &ready);
+    assert_eq!(ready["state"], "did", "{ready:#}");
+
+    // The repository wants an approval of exactly this commit. The owner's rule does not ask for one, and
     // still Orchard asks for no merge before the repository allows it. The second rule shows that: Orchard
     // tries both in the order of their names, so once it asked for a review it had left the merge alone.
-    by_itself(&orchard, &project, "request_review");
     service.approves(&second["commit"]);
     service.passes(&third["commit"]);
     let there = look(&orchard, change);
     assert_eq!(*field(&there, "checks"), "passed");
-    let [first, third] = [&first, &third].map(|one| text(&one["commit"]).to_owned());
+    let third = text(&third["commit"]).to_owned();
     until("a review is asked for", || {
         let acts = service.acts();
         acts.iter().any(|(action, _)| action == "request_review")
     });
     let mut all = vec![
-        ("make_ready".into(), first),
+        ("make_ready".into(), third.clone()),
         ("request_review".into(), third.clone()),
     ];
     assert_eq!(service.acts(), all, "no merge before the approval");

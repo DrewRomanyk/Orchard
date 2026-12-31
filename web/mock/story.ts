@@ -288,6 +288,7 @@ export function story(now = Date.now()): World {
     purpose: packs[0]!.workflows[0]!.phases.find((p) => p.name === name)?.purpose ?? "",
     proof: packs[0]!.workflows[0]!.phases.find((p) => p.name === name)?.proof ?? "",
     readOnly: name === "Review", ...(name === "Review" && { review: true }), baseMoved: false, wentAhead: false, history: [], checks: [], evidence: [], earlier: [], waiting: [], takenUp: [],
+    yes: 0,
     ...(status === "blocked" ? { blockedBy: "Build has to be accepted first." } : {}),
     ...(status === "ready" ? { baseCommit: NEWEST } : {}),
     ...more,
@@ -308,6 +309,7 @@ export function story(now = Date.now()): World {
     };
     if (task.approved) {
       design.publication = { number: 1, revision: task.approved, by: "Drew", at: ago(task.age - task.approved * 9 - 3) };
+      for (const one of task.phases) one.yes = 1;
       if (last > task.approved) {
         design.edit = editOf(all.get(task.approved)!, all.get(last)!,
           (task.requests ?? []).filter((r) => r.state === "open").map((r) => r.id));

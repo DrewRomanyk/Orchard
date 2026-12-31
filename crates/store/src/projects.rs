@@ -520,6 +520,7 @@ impl Store {
         // An older Host could leave the right behind while disconnected.
         if new.is_none() || was.is_none() {
             crate::wishes::end_create_rule(&mut tx, tap, project, None).await?;
+            crate::draft_rights::disconnect(&mut tx, tap, project).await?;
         }
         sqlx::query("DELETE FROM upstreams WHERE space=? AND project=?")
             .bind(tap.space)

@@ -268,7 +268,7 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
     steered: ready.steered, offer: ready.offer, newest: task.design.edit && task.design.latest.number, older: olderOf(task, project),
   }, {
     result: "the result", design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)),
-    steered: steeredChanged, offer: "why you have this, and not the Lead", newest: "the newest revision of the brief", older: "the checks of the project",
+    steered: steeredChanged, offer: "why you have this, and not the Lead", newest: "the newest revision", older: "the checks of the project",
   });
   const asking = `${decides.focus}-asks`;
   const yes = useAccept({

@@ -45,8 +45,10 @@ export function FoundAt({ finding: { place, weight } }: { finding: Pick<Finding,
 }
 
 /** A single GitHub-style review comment: file, line, surrounding code lines, and comment words. */
-export function FindingCard({ finding, changes, action, body }: {
+export function FindingCard({ finding, id, changes, action, body }: {
   finding: Finding;
+  /** Of its words, for what can be done with it. */
+  id?: string;
   changes?: Changes | undefined;
   action?: ReactNode;
   body?: ReactNode;
@@ -55,17 +57,17 @@ export function FindingCard({ finding, changes, action, body }: {
   const snippet = place?.line !== undefined ? diffSnippet(changes, place.file, place.line) : undefined;
   return (
     <div className="overflow-clip rounded-lg border border-border bg-background">
-      <div className="flex items-center justify-between gap-2 border-b border-border bg-muted px-3 py-1.5 text-sm">
+      <div className="flex items-center justify-between gap-x-2 max-sm:flex-wrap border-b border-border bg-muted px-3 py-1.5 text-sm">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <FoundAt finding={finding} />
         </div>
-        {action && <div className="shrink-0">{action}</div>}
+        {action && <div className="ml-auto shrink-0">{action}</div>}
       </div>
       {snippet && <CodeSnippet lines={snippet} path={place!.file} />}
       <div className="grid gap-1.5 px-3 py-2.5 text-base">
         {body ?? (
           <>
-            <p><Prose text={text} /></p>
+            <p id={id}><Prose text={text} /></p>
             <p className="text-sm text-muted-foreground">Evidence: <Prose text={evidence} /></p>
           </>
         )}

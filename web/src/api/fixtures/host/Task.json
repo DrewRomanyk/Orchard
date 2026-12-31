@@ -302,7 +302,153 @@
         ]
       }
     },
+    "designing": {
+      "accepted": {
+        "at": "2026-12-21T22:20:00Z",
+        "by": "Drew",
+        "number": 1,
+        "revision": 1
+      },
+      "brief": {
+        "number": 1,
+        "text": "# Quiet hours"
+      },
+      "design": {
+        "number": 3,
+        "text": "# Quiet hours"
+      },
+      "needsReview": "p-0",
+      "reviewAgain": "p-0",
+      "template": "# Outcome",
+      "undoes": [
+        "p-1"
+      ],
+      "versions": [
+        {
+          "accepted": 1,
+          "at": "2026-12-21T22:20:00Z",
+          "by": "Drew",
+          "forBrief": false,
+          "review": {
+            "accountId": "a-1",
+            "at": "2026-12-21T22:20:00Z",
+            "findings": [
+              {
+                "found": {
+                  "evidence": "Acceptance has one case, about the switch.",
+                  "text": "No case says how anybody sees that it is quiet.",
+                  "weight": "matters"
+                }
+              },
+              {
+                "answer": {
+                  "became": "repaired",
+                  "revision": 3,
+                  "why": "Under Acceptance."
+                },
+                "found": {
+                  "evidence": "Acceptance has one case, about the switch.",
+                  "text": "No case says how anybody sees that it is quiet.",
+                  "weight": "matters"
+                }
+              },
+              {
+                "answer": {
+                  "became": "not_followed",
+                  "revision": 3,
+                  "why": "Under Acceptance."
+                },
+                "found": {
+                  "evidence": "Acceptance has one case, about the switch.",
+                  "text": "No case says how anybody sees that it is quiet.",
+                  "weight": "matters"
+                }
+              }
+            ],
+            "gaps": [
+              "Nobody can tell what a holiday is."
+            ],
+            "resultId": "r-2",
+            "summary": "It can be built, but not tried.",
+            "word": "findings"
+          },
+          "reviews": [
+            {
+              "generation": 1,
+              "phaseId": "p-0"
+            }
+          ],
+          "revision": 2
+        },
+        {
+          "accepted": 1,
+          "at": "2026-12-21T22:20:00Z",
+          "by": "Drew",
+          "forBrief": true,
+          "review": {
+            "accountId": "a-1",
+            "at": "2026-12-21T22:20:00Z",
+            "findings": [
+              {
+                "found": {
+                  "evidence": "Acceptance has one case, about the switch.",
+                  "text": "No case says how anybody sees that it is quiet.",
+                  "weight": "matters"
+                }
+              },
+              {
+                "answer": {
+                  "became": "repaired",
+                  "revision": 3,
+                  "why": "Under Acceptance."
+                },
+                "found": {
+                  "evidence": "Acceptance has one case, about the switch.",
+                  "text": "No case says how anybody sees that it is quiet.",
+                  "weight": "matters"
+                }
+              },
+              {
+                "answer": {
+                  "became": "not_followed",
+                  "revision": 3,
+                  "why": "Under Acceptance."
+                },
+                "found": {
+                  "evidence": "Acceptance has one case, about the switch.",
+                  "text": "No case says how anybody sees that it is quiet.",
+                  "weight": "matters"
+                }
+              }
+            ],
+            "gaps": [
+              "Nobody can tell what a holiday is."
+            ],
+            "resultId": "r-2",
+            "summary": "It can be built, but not tried.",
+            "word": "findings"
+          },
+          "reviews": [
+            {
+              "generation": 1,
+              "phaseId": "p-0"
+            }
+          ],
+          "revision": 3,
+          "wrote": {
+            "generation": 1,
+            "phaseId": "p-1"
+          }
+        }
+      ]
+    },
     "draftedBy": "Claude Code",
+    "drafts": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "number": 1,
+      "says": "As soon as the work of this task is handed in, Orchard opens it."
+    },
     "followed": [
       "t-4"
     ],
@@ -360,7 +506,8 @@
         "takenUp": [],
         "taskId": "t-1",
         "waiting": [],
-        "wentAhead": false
+        "wentAhead": false,
+        "yes": 3
       },
       {
         "afterLimit": {
@@ -448,6 +595,7 @@
           "state": "failed",
           "why": "The folder is not there."
         },
+        "designs": true,
         "earlier": [],
         "evidence": [
           {
@@ -719,7 +867,8 @@
           "since": "2026-12-21T22:20:00Z",
           "until": "2026-12-21T22:20:00Z"
         },
-        "wentAhead": false
+        "wentAhead": false,
+        "yes": 3
       }
     ],
     "phases": [
@@ -982,6 +1131,7 @@
         "opens": false,
         "title": "Pull request"
       },
+      "beforeYes": false,
       "branch": "orchard/t1-alarms",
       "changed": false,
       "commit": "c2",
@@ -1006,7 +1156,8 @@
         "tries": 1
       },
       "state": "half",
-      "title": "Alarms"
+      "title": "Alarms",
+      "work": "c1"
     },
     "requests": [
       {

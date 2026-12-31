@@ -202,6 +202,12 @@ export const comesNew = () => {
 /** For whatever holds buttons and goes as one, such as the bar at the bottom. Call it while the page draws that. */
 export const goes = () => { if (!owns) went = performance.now(); };
 
+/** When the owner's own tap brought another button that decides more than the one they tapped. */
+let brought = -Infinity;
+
+/** Call it in such a tap. Whatever then comes under the same finger rests, so that a second tap in haste is no second choice. */
+export const brings = () => { brought = performance.now(); };
+
 /**
  * Whether this button came a moment ago, or does something else or for somebody else since then. A key asks only this: it is
  * aimed at no place, but nobody has read yet who gets the words now.
@@ -223,13 +229,13 @@ const resting = new WeakMap<Element, Rest>();
  * It stands at the button itself, so that nothing is drawn again for it, and the tests can wait as a person does. One that is
  * new takes no tap either. Each has its own time, or a new one that moves again and again would never take a key.
  */
-const rests = (el: HTMLElement, isNew = false) => {
+const rests = (el: HTMLElement, isNew = false, long = SETTLES) => {
   const rest = resting.get(el) ?? {};
   resting.set(el, rest);
   for (const what of isNew ? ["moved", "new"] as const : ["moved"] as const) {
     clearTimeout(rest[what]);
     el.dataset[what] = "";
-    rest[what] = setTimeout(() => delete el.dataset[what], SETTLES);
+    rest[what] = setTimeout(() => delete el.dataset[what], long);
   }
 };
 
@@ -290,7 +296,8 @@ export function useMoved(button: RefObject<HTMLElement | null>, who?: string): M
     reaches.current = who;
   }, [who, button]);
   useLayoutEffect(() => {
-    if (button.current && (letsGo || !owns && (performance.now() - went < SETTLES || button.current.closest("[data-slot=decide], [data-slot=words], [data-slot=tray]")))) rests(button.current, true);
+    if (button.current && performance.now() - brought < SETTLES) rests(button.current, true, 2 * SETTLES);
+    else if (button.current && (letsGo || !owns && (performance.now() - went < SETTLES || button.current.closest("[data-slot=decide], [data-slot=words], [data-slot=tray]")))) rests(button.current, true);
     return goes;
   }, [button]);
   useEffect(() => {

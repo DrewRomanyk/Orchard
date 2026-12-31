@@ -29,7 +29,7 @@ import type { TaskView } from "./Task.tsx";
  * What stands for the task in the bar on top: the way to the next decision, what one looks up, and what one does seldom.
  * With large text on a small phone there is no room for the second, and it stands in the menu.
  */
-export function TaskBar(of: { task: Task; view: TaskView; phase: Phase | undefined; design: Reads }) {
+export function TaskBar(of: { task: Task; view: TaskView; phase: Phase | undefined; edits: boolean; design: Reads }) {
   const { task, view } = of;
   const work = useWork();
   return (
@@ -72,10 +72,10 @@ function NextDecision({ id }: { id: string }) {
 }
 
 /** How the design is read that is on the page, and the other way. */
-interface Reads { exact: boolean; turn: () => void }
+interface Reads { word: "brief" | "design"; /** Nobody wrote it yet if not. */ written: boolean; exact: boolean; turn: () => void }
 
 /** Whatever one does to a task now and then. What is a choice opens on the button, and all else beside the task. */
-function Menu({ task, view, phase, design }: Parameters<typeof TaskBar>[0]) {
+function Menu({ task, view, phase, edits, design }: Parameters<typeof TaskBar>[0]) {
   const button = useRef<HTMLButtonElement>(null);
   const [chooses, choose] = useState<"wait" | "initiative">();
   // An answer that comes late closes only its own menu.
@@ -84,8 +84,6 @@ function Menu({ task, view, phase, design }: Parameters<typeof TaskBar>[0]) {
   const change = useChange("task");
   usePriorityKey(() => setOpened(true));
   const merge = useMerge(task);
-  // Whoever edits it has the exact text in the field.
-  const [edits] = useDraft(`design ${task.id}`);
   const [listed] = useDraft(`waits ${task.id}`);
   const goes = task.stage === "open" || task.stage === "on_its_way";
   // Once there is a list, also one that is not saved, one more tap would not say what becomes of it.
@@ -96,7 +94,8 @@ function Menu({ task, view, phase, design }: Parameters<typeof TaskBar>[0]) {
   const item = ({ key, name, bad }: Thing) => <DropdownMenuItem key={key} variant={bad ? "destructive" : "default"} onClick={() => afterMenu(doPanel(task.id, key))}><Inert text={name} /></DropdownMenuItem>;
   const groups = [
     [
-      !edits && <DropdownMenuItem key="exact" onClick={design.turn}>{design.exact ? "Read the brief as usual" : "Show the exact text of the brief"}</DropdownMenuItem>,
+      // Whoever edits it has the exact text in the field.
+      !edits && design.written && <DropdownMenuItem key="exact" onClick={design.turn}>{design.exact ? "Read the text as usual" : `Show the exact text of the ${design.word}`}</DropdownMenuItem>,
       ...now!.map(item),
     ],
     [

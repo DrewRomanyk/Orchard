@@ -30,7 +30,7 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   await page.goto(`${orchard.url}#/packs?open=engineering/fix-a-bug`);
   await expect(page.getByRole("list", { name: "Phases of Fix a bug" }).getByRole("list", { name: "Steps of Build" }).getByRole("listitem")).toHaveText([/^ReproduceNew agent/, /^FixSame agent/, /^VerifyNew agent/]);
   // How a Lead comes to a task is in ask.spec.ts. Here nobody but the owner answers.
-  await newTask(page, project, { title: "Quiet hours", outcome: "At night nothing rings.", workflow: "Build a change" });
+  await newTask(page, project, { title: "Quiet hours", outcome: "At night nothing rings.", workflow: "Small change" });
   // One yes for the design and for its phases. It waits for what is in the way, and nobody taps again.
   const approve = page.getByRole("region", { name: "Approve r1" });
   // It is the only one that can start, so it stands there, and the tap names it.

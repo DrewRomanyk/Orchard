@@ -75,7 +75,7 @@ export function thingsFor(view: View, phase?: { is: Phase | undefined }): Thing[
       ...is(saysMerged(task), () => ({ key: "merged", name: "Say whether it is merged…", title: task.plan.flag === undefined ? "Is it merged?" : "Is it merged and on?", draw: () => <Merged task={task} bare /> })),
       ...is(left, (left) => ({ key: "back", name: `Bring ${left} back…`, title: `Bring ${left} back?`, draw: () => <BringItBack task={task} left={task.leftOut!} /> })),
       ...is(without, (without) => ({ key: "without", name: `Go on without ${without}…`, title: `Go on without ${without}?`, draw: () => <GoOn task={task} rest={task.rest!} /> })),
-      ...task.phaseDetails.filter((one) => stays && one.status === "done" && one.result).map((one): Thing => ({ key: `reopen.${one.id}`, name: `Reopen ${one.name}…`, title: `Reopen ${one.name}?`, draw: () => <Reopen phase={one} task={task} resultId={one.result!.id} /> })),
+      ...task.phaseDetails.filter((one) => stays && one.status === "done" && one.result && !one.designs).map((one): Thing => ({ key: `reopen.${one.id}`, name: `Reopen ${one.name}…`, title: `Reopen ${one.name}?`, draw: () => <Reopen phase={one} task={task} resultId={one.result!.id} /> })),
       ...is(goes, () => ({ key: "drop", name: "Drop this task…", title: "Drop this task?", bad: true, draw: () => <Drop task={task} /> })),
     ],
   ];

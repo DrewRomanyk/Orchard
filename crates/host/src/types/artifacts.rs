@@ -68,7 +68,7 @@ pub struct InputValue {
     pub value: Scalar,
 }
 
-/// What a rule of the owner lets happen by itself.
+/// What a rule of the owner lets happen without asking them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
@@ -77,6 +77,10 @@ pub struct ActsThen {
     pub title: String,
     /// Stands for exactly what it does there, so a yes is one to that.
     pub shown: String,
+    /// The Lead or the worker, if one of them may do it. Absent if it happens by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub who: Option<WhoMay>,
 }
 
 /// How a task wants one event. `event` is one of `Kind.events`.
@@ -342,6 +346,8 @@ sent! {
         unsure: String,
         /// Why nobody can do it, such as that the kind lost what it needs.
         rests: String,
+        /// It ends a draft, so it is always the owner's own tap. Offer no rule for it.
+        only_you: bool,
         /// What it cannot protect. Show it with each question and each rule.
         risk: String,
         /// It can only ask for the change, and what comes of that is known later.
@@ -489,6 +495,19 @@ sent! {
         place_before: String,
         /// What the owner's rules let happen by itself once they confirm it, for every task that it
         /// belongs to. Absent if that is nothing.
+        by_itself: Vec<ActsThen>,
+        /// It is a draft, or was one and the owner did not say yes to what is there now. No rule acts
+        /// until then.
+        after_draft: AfterDraft,
+    }
+
+    struct AfterDraft {
+        /// It is one now. The action with `KindAction.onlyYou` is the yes. Otherwise `YesAfterDraft` is.
+        still: bool,
+        /// How often it was made a draft again, as far as Orchard knows.
+        again: i64,
+        /// What the owner's rules let happen after that yes, for every task that it belongs to. With what
+        /// the Lead and the worker may do then.
         by_itself: Vec<ActsThen>,
     }
 
@@ -870,6 +889,18 @@ received! {
         by_itself: Option<Vec<ActsThen>>,
     }
 
+    /// Only without `AfterDraft.still`.
+    struct YesAfterDraft {
+        request_id: RequestId,
+        /// `ArtifactSummary.version` on screen. The yes is for that one alone.
+        version: String,
+        /// `AfterDraft.again` on screen. The yes ends once it was a draft more often.
+        again: i64,
+        /// `AfterDraft.by_itself` as on screen. If something else can happen by itself then, the Host
+        /// refuses. Absent like an empty list.
+        by_itself: Option<Vec<ActsThen>>,
+    }
+
     /// It also takes back the yes.
     struct TakeOutKind {
         request_id: RequestId,
@@ -950,6 +981,8 @@ received! {
         proposal: Option<Id>,
         /// An unsure one that is tried again, or a request without an answer. The question has to name the risk of doing it twice.
         again_of: Option<Id>,
+        /// `AfterDraft.by_itself` as on screen, for the action with `KindAction.onlyYou`.
+        by_itself: Option<Vec<ActsThen>>,
         /// The unsuccessful action whose text was brought back for a new attempt.
         retry_of: Option<Id>,
     }

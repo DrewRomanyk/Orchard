@@ -11,7 +11,7 @@ const wide = () => test.info().project.name === "desktop";
 for (const [address, at, by] of [
   ["t-late", "Result ready", "Codex"], ["t-pays", "Working", "Codex"],
   ["t-names", "The Lead is looking at a question", "Codex"],
-  ["t-guide", "Brief to approve", undefined], ["t-logs", "Ready to start", undefined], ["t-index", "Done", "Codex"],
+  ["t-guide", "Ready to approve", undefined], ["t-logs", "Ready to start", undefined], ["t-index", "Done", "Codex"],
 ] as const) {
   test(`the head of ${address} says what it is at, and its phase who worked on it last`, async ({ page, orchard }) => {
     await orchard.open(`tasks/${address}`);

@@ -564,7 +564,11 @@ fn an_open_flag_whose_kind_lost_its_yes_stays_in_the_inbox() {
     until_seen(&host, &task, |one| one.get("share").is_none());
     let told = waits_for_owner(&host);
     assert_eq!(told.len(), 1, "{told:?}");
-    assert!(told[0].contains("cannot be used any more"), "{told:?}");
+    assert_eq!(
+        told[0],
+        "The artifact type changed or is no longer available. Agree to it, approve another \
+         version, or move the flag yourself."
+    );
 
     // "Off" is there, and says that only the owner can do it now.
     let off = taps(&host, &rollout(&host, &task), "off");
@@ -844,8 +848,8 @@ fn a_flag_left_behind_is_allowed_again_alone() {
     assert!(other.contains(steps));
     let other = other.replace(steps, "steps: 100% for 1 hour");
     let design = format!("{one}\n```rollout{}", other.replace("#menu", "#strip"));
-    let task = json!({ "title": "A new menu", "outcome": "People see it.", "workflow": BUILD_A_CHANGE,
-        "fingerprint": host.fingerprint(BUILD_A_CHANGE), "design": design });
+    let task = json!({ "title": "A new menu", "outcome": "People see it.", "workflow": SMALL_CHANGE,
+        "fingerprint": host.fingerprint(SMALL_CHANGE), "design": design });
     let task = host.tap(&format!("/api/projects/{project}/tasks"), &task);
     let task = text(&task["id"]).to_owned();
     shop.link_all(&host, &task);
@@ -1110,4 +1114,28 @@ fn an_interrupted_turn_off_is_retried_if_the_flag_is_on_again() {
     assert!(!shop.flag().0);
     assert_eq!(shop.moves(), ["10.0 did", "0.0 unsure", "0.0 did"]);
     host.stop();
+}
+
+#[test]
+fn a_schedule_in_the_brief_waits_for_a_design_and_its_own_yes() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task_of(&host, BUILD_A_CHANGE);
+    let before = host.task(&task);
+    assert!(before["rolloutPlans"].is_null());
+    let (path, body) = accepting(&before);
+    let accepted = host.tap(&path, &body);
+    assert!(accepted["rolloutPlans"].is_null());
+    assert_eq!(accepted["rollouts"], json!([]));
+
+    let mine = json!({ "after": 1, "text": shop.design(), "isDesign": true, "accepted": 1 });
+    host.tap(&format!("/api/tasks/{task}/design"), &mine);
+    shop.link_all(&host, &task);
+    let shown = host.task(&task);
+    let mut yes = without_review(&shown);
+    yes["rollouts"] = read_plans(&shown);
+    assert_eq!(yes["rollouts"].as_array().unwrap().len(), 1);
+    let now = host.tap(&format!("/api/tasks/{task}/approve"), &yes);
+    assert!(now["rolloutPlans"].is_null());
+    assert_eq!(now["rollouts"].as_array().unwrap().len(), 1);
 }

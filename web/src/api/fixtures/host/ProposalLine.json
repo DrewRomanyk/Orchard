@@ -27,6 +27,7 @@
               "independent_review"
             ]
           },
+          "designs": true,
           "name": "Build",
           "optional": true,
           "partOf": "Check",
@@ -51,6 +52,7 @@
     "draft": 7,
     "flag": "new-export",
     "initiativeId": "i-1",
+    "isBrief": true,
     "key": "button",
     "optional": [
       {
@@ -105,6 +107,7 @@
               "independent_review"
             ]
           },
+          "designs": true,
           "name": "Build",
           "optional": true,
           "partOf": "Check",

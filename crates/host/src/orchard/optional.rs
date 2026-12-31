@@ -4,6 +4,7 @@
 use orchard_packs::{Snapshot, Workflow};
 use orchard_store::{self as store, Advice, Chosen, Fixed, OptionalView, Part};
 
+use crate::desk::OfferedOptional;
 use crate::types::{
     ChosenOptional, OffStep, Optional, OptionalAdvice, OptionalPart, WorkflowPhase,
 };
@@ -28,6 +29,26 @@ pub fn parts(workflow: &Workflow) -> Vec<store::Optional> {
         }
     }
     all
+}
+
+/// Those of a workflow as an agent reads them, each with the steps that it switches on.
+pub fn offered(workflow: &Workflow) -> Vec<OfferedOptional> {
+    let its = |one: &store::Optional| {
+        let steps = workflow.steps.iter();
+        let one = std::slice::from_ref(one);
+        steps
+            .filter(|step| is_optional(one, &step.name, step.phase.as_deref()))
+            .map(|step| step.name.clone())
+            .collect()
+    };
+    (parts(workflow).iter())
+        .map(|one| OfferedOptional {
+            part: shown(one.part),
+            name: one.name.clone(),
+            worth: one.worth.clone(),
+            phases: its(one),
+        })
+        .collect()
 }
 
 /// Whether a step needs a choice of the owner, for itself or for its phase.

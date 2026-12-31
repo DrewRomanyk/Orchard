@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use orchard_core::{
-    artifact::{ByShare, Contains, Measured, Value, Values},
+    artifact::{ByShare, Contains, Drafted, Measured, Value, Values},
     point::{Point, Reading, Source},
     rollout::{
         Ask, At, Crossed, Ended, Hold, Live, Next, Now, Off, Schedule, Tried, Why, is, may_be_open,
@@ -22,6 +22,7 @@ use crate::{
     board::Board,
     commands::{Refusal, Tap, Tapped, Touches},
     contained,
+    drafted::drafted,
     tasks::project_of,
     values::{from_json, json, new_id},
     waits::{By, NewWait, Plan, set},
@@ -1460,6 +1461,10 @@ impl Store {
             return Ok(FlagMove::Stale);
         }
         let flag: &str = row.try_get("artifact")?;
+        // Nothing is done to a draft by itself. No kind has both, but its files can change.
+        let is_draft = drafted(&mut tx, space, flag, looked.kind).await? != Drafted::No;
+        let way = looked.way.filter(|_| !is_draft);
+        let looked = Looked { way, ..looked };
         let seen = (looked.flag, looked.way);
         let Some(there) = there(&mut tx, space, flag, seen).await? else {
             return Ok(FlagMove::Stale);
@@ -1615,7 +1620,7 @@ impl Store {
             "SELECT EXISTS (SELECT 1 FROM publications p WHERE space=?1 AND task=?2 AND number=?3
                 AND revision=?4 AND NOT EXISTS (SELECT 1 FROM publications n
                     WHERE n.space=?1 AND n.task=?2 AND n.number>?3)
-                AND NOT EXISTS (SELECT 1 FROM revisions r
+                AND NOT EXISTS (SELECT 1 FROM approvable r
                     WHERE r.space=?1 AND r.task=?2 AND r.number>?4))",
         )
         .bind(space)

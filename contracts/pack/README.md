@@ -14,7 +14,7 @@ example/
 
 **SKILL.md** starts with `name`, equal to its folder, and a quoted one-line `description`. It is the only file in its folder, because a worker receives this text and nothing beside it.
 
-**[workflow.json](workflow.schema.json)** has ordered `phases`, and each has a `name` and ordered `steps`. A design is approved before the first step starts.
+**[workflow.json](workflow.schema.json)** has ordered `phases`, and each has a `name` and ordered `steps`. A design is approved before the first step starts, except in a phase that designs.
 
 ```json
 "phases": [
@@ -39,6 +39,17 @@ example/
 
 It is off for every task until the owner switches it on in the approval of the design, and that sentence never does. [Decision 003](../../docs/decisions/003-dispatch.md#optional-phases-and-steps) has the rules. While it is off, no agent gets it and nothing waits for it. An optional step inside an optional phase needs both. So that every choice leaves work that makes sense, a workflow needs a phase that is not optional, each phase a step that is not, and a review a change before it that is on whenever the review is. `accept` cannot ask for a review that could be off.
 
+**The first phase can be the one in which an agent designs.** Then it has `"designs": true`:
+
+```json
+{ "name": "Design", "designs": true, "steps": [
+  { "name": "Draft", "purpose": "…", "readOnly": true, "skills": ["design"], "proof": "…" },
+  { "name": "Read the design", "purpose": "…", "readOnly": true, "skills": [], "proof": "…", "review": true }
+] }
+```
+
+It starts once the brief has the owner's yes, and the next phase once they approved the design. [Decision 022](../../docs/decisions/022-design-phase.md) has the rules. Each of its steps only reads. None is optional or has `accept`, because only the owner's yes to a design ends the phase. Its first step writes the design, so one review can come after it, and that one reviews the design. The approval waits for it, unless the owner says that they want none. For later phases it counts as no review of a change. A phase that is not optional has to follow, with a step that is not optional either, because a design alone is no finished work.
+
 What the names of a step's fields do not say:
 
 | Field | Meaning |
@@ -55,6 +66,8 @@ What the names of a step's fields do not say:
 **A flat list still works.** Then `phases` holds the steps themselves, without `steps`, and each has an agent of its own. It means what it always meant, and a task keeps the same text. One file has one form.
 
 A workflow has at most 12 steps in all. No two have the same name, and no two phases. The tools of a worker and Orchard's own data call a step a phase, as in `finish_phase`, because that was its name before.
+
+**brief.md** is there exactly if a phase designs. The text of a new task starts from it, and `design.md` is then the form that the designing agent fills in. It needs only the heading `## Outcome`, and otherwise follows the same rules.
 
 **design.md** needs the headings `## Outcome`, `## Acceptance` and `## Scope`. It may add `## Money`, `## Permissions`, `## Personal data` and `## Release`. These seven are protected: the client says when an edit touches one. So each is written exactly like this, once, and whatever could hide or repeat one is refused: the same heading in another form, code blocks, HTML, a first line `---`, and text directly above a line of `-` or `=`. Other headings are allowed.
 

@@ -14,7 +14,7 @@ for (const which of ["first", "second"]) {
     await orchard.open("needs-you");
     const main = page.getByRole("main");
     await needsYou(page, 4);
-    for (const what of ["Question:", "Continue:", "Brief:"]) await expect(main.getByRole("link", { name: what })).toBeVisible();
+    for (const what of ["Question:", "Continue:", "Approval:"]) await expect(main.getByRole("link", { name: what })).toBeVisible();
 
     await main.getByRole("link", { name: "Result:" }).click();
     await page.getByRole("link", { name: "Open task" }).click();

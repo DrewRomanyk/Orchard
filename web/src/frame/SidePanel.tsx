@@ -19,8 +19,8 @@ export interface Panel {
   at: string;
   /** As the address has it, which can say more. */
   link: string;
-  /** What it is called, also while its title still loads. */
-  name: string;
+  /** What it is called, also while its title still loads. Without one it is called as its tab is. */
+  name?: string;
   body: ReactNode;
   /** Where `body` is. It goes with the panel when the room beside the page comes or goes. */
   box: PanelBox;
@@ -135,7 +135,7 @@ export function SidePanel({ panel: { at, name, box: stands, full, tabs }, walk, 
   // The title of the page would take the focus of an address that begins like this, and it cannot be seen.
   useEffect(() => { if (full && document.activeElement === document.body) box.current?.focus({ preventScroll: true }); }, [full, at]);
   return (
-    <aside ref={box} aria-label={name} tabIndex={-1} data-panel="" className={`fixed inset-y-0 right-0 flex flex-col bg-background font-sans text-base outline-none [--panel-top:0px] ${full ? "left-(--side)" : "w-(--panel) border-l border-border"}`}>
+    <aside ref={box} aria-label={name ?? tabs.all.find(({ key }) => key === tabs.at)?.name} tabIndex={-1} data-panel="" className={`fixed inset-y-0 right-0 flex flex-col bg-background font-sans text-base outline-none [--panel-top:0px] ${full ? "left-(--side)" : "w-(--panel) border-l border-border"}`}>
       {!full && <Edge of={box} />}
       {above}
       <Tabs value={tabs.at} onValueChange={tabs.show} className="flex min-h-0 flex-1 flex-col">

@@ -64,6 +64,7 @@ An [override](../../contracts/artifact/README.md#what-is-different-for-the-owner
 - **Only the newest run of a workflow meets a requirement,** and only if a push, a pull request, a review or a deployment started it. Runs that somebody started by hand are left out, as at GitHub.
 - **A merge although a check did not pass** needs its name in the input `despite`. The question begins with those names, and the program refuses if another one failed since.
 - **What it opened counts only once Orchard found it itself,** with the branch and the commit that Orchard pushed. So `create.mjs` tries nothing twice and looks for nothing.
+- **`was_draft` and `drafts_again` come from GitHub's own history,** because your rules rest at a pull request that ever was a draft until you say yes to it. The program asks for the number of entries and never counts a list that can be cut off. If GitHub keeps a part of that back, both are unknown, and nothing happens by itself. We have not seen the server of a company yet.
 - **An artifact is never `gone`.** GitHub answers the same for a deleted repository and for one that this account may not see.
 - **An entry stands where its comment was written.** The line where it is now is in `data`.
 - **An answer in a conversation has no `about`,** because it is about today, also if the conversation began at an older commit.

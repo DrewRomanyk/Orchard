@@ -17,8 +17,8 @@ use std::{
 use desk::*;
 use orchard_core::{
     artifact::{
-        Asker, Choice, Condition, FAILED, Field, Followed, HAPPENED, Look, NO_ANSWER, No, Of,
-        Reading, Test, Type, Value, Values, Who,
+        Asker, Choice, Condition, DraftOf, FAILED, Field, Followed, HAPPENED, Look, NO_ANSWER, No,
+        Of, Reading, Test, Type, Value, Values, Who,
     },
     effective::{Again, Later, Part, PartState},
     request::{State, Unmet, Why, in_the_way},
@@ -106,6 +106,9 @@ fn pulls(files: &str) -> OfKind {
         fields: vec![
             field_of("state", Type::Choice, false),
             field_of("checks", Type::Choice, true),
+            field_of("draft", Type::YesNo, false),
+            field_of("was_draft", Type::YesNo, false),
+            field_of("drafts_again", Type::Number, false),
         ],
         events: vec![],
         sets: BTreeMap::new(),
@@ -116,6 +119,12 @@ fn pulls(files: &str) -> OfKind {
         .into(),
         settings: Values::new(),
         over: 0,
+        draft: Some(DraftOf {
+            field: "draft".into(),
+            ever: "was_draft".into(),
+            again: "drafts_again".into(),
+            ends: "make_ready".into(),
+        }),
     }
 }
 
@@ -247,6 +256,12 @@ impl World {
             versions.map(|of| ((*name).to_owned(), of.clone()))
         });
         let fields = [("state", self.state.get()), ("checks", self.checks.get())];
+        let fields = fields.map(|(name, is)| (name.to_owned(), text(is)));
+        let never_a_draft = [
+            ("draft".to_owned(), Value::YesNo(false)),
+            ("was_draft".to_owned(), Value::YesNo(false)),
+            ("drafts_again".to_owned(), Value::Number(0.0)),
+        ];
         let runs = self.runs.borrow().clone();
         let look = Look {
             title: "New menu".into(),
@@ -255,7 +270,7 @@ impl World {
             reading: Reading {
                 version,
                 source_at: self.changed.get(),
-                fields: fields.map(|(name, is)| (name.to_owned(), text(is))).into(),
+                fields: fields.into_iter().chain(never_a_draft).collect(),
                 entries: vec![],
                 more: false,
             },
@@ -407,6 +422,8 @@ impl World {
             operation: &outside::request(),
             proposal: None,
             again_of,
+            names: &[],
+            tasks: &[],
             retry_of: None,
         };
         (self.desk.store)
@@ -1612,6 +1629,8 @@ async fn whoever_comes_at_the_same_moment_only_one_asks() -> Result<()> {
                     operation: &operation,
                     proposal: None,
                     again_of: None,
+                    names: &[],
+                    tasks: &[],
                     retry_of: None,
                 };
                 Ok(match store.begin_action(tap(), new, now).await? {

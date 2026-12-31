@@ -228,8 +228,8 @@ fn waits_for_the_owner(orchard: &Orchard, place: &Place) -> (String, [String; 3]
     let asks = orchard.add_task(&project, "Quiet hours");
     let ends = orchard.add_task(&project, "Alarms");
     let design = json!({
-        "title": "Snooze", "outcome": "It rings later.", "workflow": BUILD_A_CHANGE,
-        "fingerprint": orchard.fingerprint(BUILD_A_CHANGE), "design": DESIGN,
+        "title": "Snooze", "outcome": "It rings later.", "workflow": SMALL_CHANGE,
+        "fingerprint": orchard.fingerprint(SMALL_CHANGE), "design": DESIGN,
     });
     let design = orchard.tap(&format!("/api/projects/{project}/tasks"), &design);
     place.script(
@@ -913,7 +913,7 @@ fn a_connected_tool_leaves_a_draft_only_if_it_may() {
         json!({ "title": "Bells" }),
         json!({ "project": project, "title": " ", "outcome": "It rings." }),
         json!({ "project": project, "title": long, "outcome": "It rings." }),
-        json!({ "project": project, "title": "Bells", "outcome": "a", "workflow": BUILD_A_CHANGE }),
+        json!({ "project": project, "title": "Bells", "outcome": "a", "workflow": SMALL_CHANGE }),
     ] {
         assert_eq!(leave(&run, &new_id(), &wrong).0, 400, "{wrong}");
     }
@@ -1022,8 +1022,8 @@ fn only_the_owner_makes_a_task_of_a_draft() {
     }
 
     let task = json!({
-        "title": "Sirens", "outcome": "They ring.", "workflow": BUILD_A_CHANGE,
-        "fingerprint": orchard.fingerprint(BUILD_A_CHANGE), "design": DESIGN, "draft": 1,
+        "title": "Sirens", "outcome": "They ring.", "workflow": SMALL_CHANGE,
+        "fingerprint": orchard.fingerprint(SMALL_CHANGE), "design": DESIGN, "draft": 1,
     });
     let tasks = format!("/api/projects/{project}/tasks");
     let made = orchard.tap(&tasks, &task);
@@ -1154,8 +1154,8 @@ fn a_draft_that_nobody_opens_is_thrown_away_after_thirty_days() {
     assert_eq!(client.needs()["drafts"], 2);
     assert_eq!(orchard.refused(&open(1), &json!({})).0, 409);
     let task = json!({
-        "title": "Old", "outcome": "It rings.", "workflow": BUILD_A_CHANGE,
-        "fingerprint": orchard.fingerprint(BUILD_A_CHANGE), "design": DESIGN, "draft": 1,
+        "title": "Old", "outcome": "It rings.", "workflow": SMALL_CHANGE,
+        "fingerprint": orchard.fingerprint(SMALL_CHANGE), "design": DESIGN, "draft": 1,
     });
     let tasks = format!("/api/projects/{project}/tasks");
     assert_eq!(orchard.refused(&tasks, &task).0, 409);

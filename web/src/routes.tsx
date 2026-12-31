@@ -92,7 +92,7 @@ const ROUTES = [
 ];
 
 /** What can stand at the right beside a page: `panel=lead.prj-1` in its address draws the Lead of that project. These addresses are promises too. `same` leaves out what does not make it another panel. A page `spreads` that needs the room of the sidebar beside it. Without room beside it, the page that `unfolds` it shows it itself. */
-const PANELS: Record<string, { name: string; fills?: true; spreads?: true; same?: (of: string) => string; unfolds?: (of: string, path: string[]) => boolean; draw: (of: string) => ReactNode }> = {
+const PANELS: Record<string, { name?: string; fills?: true; spreads?: true; same?: (of: string) => string; unfolds?: (of: string, path: string[]) => boolean; draw: (of: string) => ReactNode }> = {
   lead: {
     name: "The Lead", fills: true, same: (of) => leadPanel(readLeadPanel(of).project),
     draw: (of) => { const { project, about } = readLeadPanel(of); return <LeadPanel key={project} id={project} about={about} />; },
@@ -109,7 +109,9 @@ const PANELS: Record<string, { name: string; fills?: true; spreads?: true; same?
   accepts: { name: "Who accepts results", draw: (of) => <AcceptsPanel key={of} of={of} /> },
   flow: { name: "A part of a workflow", spreads: true, unfolds: (of, [first, id]) => first === "packs" && id !== undefined && readFlowPanel(of)?.id === id, draw: (of) => <FlowPanel key={of} of={of} /> },
   artifact: { name: "Artifact", fills: true, draw: (of) => <ArtifactPanel key={of} of={of} /> },
-  design: { name: "Brief", fills: true, draw: (of) => <DesignPanel key={of} of={of} /> },
+  brief: { name: "Brief", fills: true, draw: (of) => <DesignPanel key={of} at="brief" of={of} /> },
+  // It can be the brief of a task where no agent designs, which only its tab knows.
+  design: { fills: true, draw: (of) => <DesignPanel key={of} at="design" of={of} /> },
   thread: { name: "Thread", fills: true, draw: (thread) => <ThreadPanel key={thread} id={thread} /> },
 };
 
@@ -124,7 +126,8 @@ function panelIn(place: Place): Omit<Panel, "tabs" | "box"> | undefined {
   const { kind, of } = partsOf(at);
   const { name, fills, spreads, same, draw } = PANELS[kind]!;
   const isOther = kind === "task" && !(place.path[0] === "tasks" && place.path[1] === of);
-  return { at: same?.(of) ?? at, link: at, name: isOther ? "Another task" : name, body: draw(of), ...(fills && { full: isFull(place) }), ...(spreads && { spreads }) };
+  const shown = isOther ? "Another task" : name;
+  return { at: same?.(of) ?? at, link: at, ...(shown !== undefined && { name: shown }), body: draw(of), ...(fills && { full: isFull(place) }), ...(spreads && { spreads }) };
 }
 
 /** Whether the page of this address shows what the panel would, once there is no room for it. */

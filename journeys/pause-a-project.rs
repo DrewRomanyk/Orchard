@@ -16,7 +16,7 @@ use cuts::cut_short;
 use desk::*;
 use orchard_core::{AccountKind, Budget, RoutePolicy, handoff::Blocked, lead::Skip, phase::Status};
 use orchard_store::{
-    Answered, Asks, Begins, ByItself, Choice, ENDED_BY_PAUSE, Ending, Handed, LeadShown,
+    Answered, Asks, Begins, ByItself, Choice, ENDED_BY_PAUSE, Ending, First, Handed, LeadShown,
     LeadStarted, Order, PauseShown, PauseView, Refusal, Running, Saving, Shown, StartsByItself,
     StartsShown, Store, TalkShown, Tap, Tapped, ToStart, Word, Worker,
 };
@@ -520,6 +520,7 @@ async fn a_page_that_missed_what_was_said_about_a_task_lets_nothing_go() -> Resu
             waiting: &[],
             newer: None,
             joins: None,
+            design: None,
         };
         let order = Order { pause, ..order() };
         store.resume(tap(), &run.phase, shown, order).await
@@ -657,7 +658,16 @@ async fn each_start_and_continue_of_the_owner_is_found_again() -> Result<()> {
             ..order()
         };
         let handed = match keep {
-            true => (store.start_and_keep(tap(), &phase, "base", &[], &[], order)).await?,
+            true => {
+                let first = First {
+                    base: "base",
+                    earlier: &[],
+                    waiting: &[],
+                    keep: true,
+                    design: None,
+                };
+                store.start_first(tap(), &phase, first, order).await?
+            }
             false => store.start(tap(), &phase, "base", &[], &[], order).await?,
         };
         let run = done(handed).worker;
@@ -672,6 +682,7 @@ async fn each_start_and_continue_of_the_owner_is_found_again() -> Result<()> {
             waiting: &[],
             newer: None,
             joins: None,
+            design: None,
         };
         let order = Order {
             pause: desk.sees(&task).await?,

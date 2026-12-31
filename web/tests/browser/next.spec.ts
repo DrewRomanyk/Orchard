@@ -147,7 +147,7 @@ test("a menu opened before a pull request appeared cannot choose how to open one
   await expect(draft).toBeEnabled();
   task.pullRequest = {
     shown: { id: "s-1", tries: 1 }, letBe: false, state: "opened", stands: "open", resultId: "res-older", host: "github.com", repository: "tide/timer", base: "next", branch: "orchard/t-late", commit: "8fb29250",
-    title: task.title, sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false, notLinked: false, number: 7, address: "https://github.com/tide/timer/pull/7",
+    title: task.title, sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false, notLinked: false, beforeYes: false, work: "8fb29250", number: 7, address: "https://github.com/tide/timer/pull/7",
   };
   orchard.mock.changed([task.id], [task.projectId]);
   await expect(accept(page)).toHaveText("Accept and send it to #7");
@@ -177,7 +177,7 @@ test("an older pull request does not take the place of the next phase", async ({
   // The phase was sent to GitHub once and reopened since.
   orchard.mock.task("t-late").pullRequest = {
     shown: { id: "s", tries: 1 }, letBe: false, state: "opened", stands: "closed", resultId: "res-older", host: "github.com", repository: "tide/timer",
-    base: "next", branch: "orchard/t-late", commit: "8fb29250", title: "Late saves", sentAt: "2026-12-20T10:00:00Z", left: [], changed: false, onto: false, draft: false, notLinked: false, number: 7,
+    base: "next", branch: "orchard/t-late", commit: "8fb29250", title: "Late saves", sentAt: "2026-12-20T10:00:00Z", left: [], changed: false, onto: false, draft: false, notLinked: false, beforeYes: false, work: "8fb29250", number: 7,
   };
   await orchard.open("tasks/t-late");
   await accept(page).click();

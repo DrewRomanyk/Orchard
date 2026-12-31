@@ -1800,6 +1800,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
             json!({ "accountId": STAND_IN, "plan": 99, "newest": 99, "startsFrom": "b99" })
         }
         "instead" => json!({ "id": "s99", "tries": 1 }),
+        "drafts" => json!({ "says": "It opens a draft.", "shown": "another" }),
         "more" => {
             json!([{ "questionId": "q99", "version": 1, "publication": 1, "note": "Wait." }])
         }
@@ -2103,6 +2104,8 @@ impl Taps<'_> {
             let all = match (&*field, route.ends_with("/proposals/accept")) {
                 // These have nothing to leave out, see `an_approval_has_one_choice_for_each_part`.
                 ("optional", false) => vec![another],
+                ("review", _) => vec![json!("r99")],
+                ("design", _) if route.ends_with("/reopen") => vec![json!({ "revision": 99 })],
                 ("optional", true) => vec![json!([{ "key": "t99", "chosen": another }])],
                 _ => wrong(&field, body.get(&field)),
             };
@@ -2260,6 +2263,50 @@ fn tap_the_storage(left: &mut Vec<taps::Tap>) {
     orchard.stop();
 }
 
+/// The owner accepts a brief, stops the agent that designs, and writes the design by hand. That agent
+/// saves nothing, so nothing of its own comes between two answers to the same tap.
+fn tap_a_design(left: &mut Vec<taps::Tap>) {
+    const WORKFLOW: &str = "engineering/build-a-change";
+    const DESIGNS: &str = "Draft the design";
+    let place = Place::new();
+    place.script("draft-the-design", "hang\n");
+    let orchard = Orchard::start(&place);
+    let mut taps = Taps {
+        orchard: &orchard,
+        left: std::mem::take(left),
+        sent: vec![],
+    };
+    orchard.allow_spending();
+    let project = orchard.add_project(&place);
+    let task = json!({
+        "title": "Quiet hours", "outcome": "Nothing rings.", "workflow": WORKFLOW,
+        "fingerprint": orchard.fingerprint(WORKFLOW), "design": DESIGN,
+    });
+    let task = orchard.tap(&format!("/api/projects/{project}/tasks"), &task);
+    let id = text(&task["id"]);
+    let (path, mut brief) = accepting(&task);
+    brief["startsItself"] = starts_itself(&orchard, &task, DESIGNS);
+    brief["text"] = "Nothing rings at night.".into();
+    taps.tap("POST /api/tasks/:id/accept-brief", &path, &brief);
+    let works = orchard.until_status(id, DESIGNS, "working");
+    assert_eq!(works["designing"]["accepted"]["number"], 1);
+    let designs = phase(&works, DESIGNS);
+    assert_eq!(designs["run"]["generation"], 1, "sent twice, it began once");
+    let stop = format!("/api/phases/{}/stop", text(&designs["id"]));
+    orchard.tap(&stop, &json!({ "generation": 1 }));
+    orchard.until_status(id, DESIGNS, "stopped");
+    let path = format!("/api/tasks/{id}/design");
+    let own = json!({ "text": "Two switches.", "after": 2, "isDesign": true, "accepted": 1 });
+    let task = taps.tap("POST /api/tasks/:id/design", &path, &own);
+    assert_eq!(
+        task["designing"]["brief"]["number"], 2,
+        "saved with the tap, once"
+    );
+    assert_eq!(task["designing"]["design"]["number"], 3);
+    *left = taps.left;
+    orchard.stop();
+}
+
 /// Only a kind can open something without a tap, so this has a project whose kind does that.
 fn tap_who_may_open(left: &mut Vec<taps::Tap>) {
     let desk = opening::Desk::new();
@@ -2305,6 +2352,20 @@ fn tap_who_may_open(left: &mut Vec<taps::Tap>) {
         (&said["wish"], &said["saidNo"]),
         (&Value::Null, &Value::Null)
     );
+
+    // The same with the approval of a design, for a draft.
+    let id = project.trim_start_matches("/api/projects/");
+    let task = orchard.draft_task(id, "Chimes", SMALL_CHANGE, DESIGN);
+    let may = orchard.get(&format!("/api/tasks/{task}/may-draft"));
+    let mut yes = approval(&orchard.task(&task));
+    yes["drafts"] = json!({ "says": may["says"], "shown": may["shown"] });
+    let said = orchard.tap(&format!("/api/tasks/{task}/approve"), &yes);
+    let said = taps.tap(
+        "POST /api/tasks/:id/end-drafts",
+        &format!("/api/tasks/{task}/end-drafts"),
+        &json!({ "number": said["drafts"]["number"] }),
+    );
+    assert_eq!(said["drafts"], Value::Null);
 
     // After a no the right counts for the task only once the owner lets it.
     let task = orchard.add_task(project.trim_start_matches("/api/projects/"), "Bells");
@@ -2397,6 +2458,19 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
             extra["title"] = title.into();
             kind["actions"].as_array_mut().unwrap().push(extra);
         }
+        // The owner's yes after a draft is a tap of its own.
+        kind["fields"].as_array_mut().unwrap().extend([
+            json!({ "name": "draft", "title": "Draft", "type": "yes_no" }),
+            json!({ "name": "ever", "title": "Ever a draft", "type": "yes_no" }),
+            json!({ "name": "again", "title": "Times a draft again", "type": "number" }),
+        ]);
+        kind["actions"].as_array_mut().unwrap().push(json!({
+            "name": "ready", "title": "Make it ready", "says": "It is no draft any more.",
+            "input": [], "changes": "It is ready.", "protects": "Nothing.", "sets": ["draft"],
+            "seenByOthers": true, "canBeUndone": true
+        }));
+        kind["draft"] =
+            json!({ "field": "draft", "ever": "ever", "again": "again", "ends": "ready" });
         kind.to_string()
     });
     outside.rewrite("main.mjs", |text| {
@@ -2409,6 +2483,10 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
             "title: own.title,",
             "title: own.title, place: own.place ?? \"cafe\",",
         )
+    });
+    outside.rewrite("main.mjs", |text| {
+        let more = "fields: { draft: own.draft ?? false, ever: own.draft !== undefined, again: 0, ";
+        text.replace("fields: { ", more)
     });
     outside.switch("other", 1, "Kim");
     let propose = |percent: u32| {
@@ -2501,6 +2579,17 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     let path = switch::at(&other, "/place");
     let there = json!({"place": "bakery", "byItself": moved["byItself"]});
     taps.tap("POST /api/artifacts/:id/place", &path, &there);
+    for draft in [true, false] {
+        outside.change("other", |switch| switch["draft"] = draft.into());
+        switch::look(&orchard, &other);
+    }
+    let ready = orchard.get(&switch::at(&other, ""));
+    let names = &ready["afterDraft"]["byItself"];
+    assert_eq!(names[0]["action"], "set_percent", "{ready:#}");
+    let path = switch::at(&other, "/after-draft");
+    let yes = json!({"version": ready["version"], "again": ready["afterDraft"]["again"], "byItself": names});
+    let ready = taps.tap("POST /api/artifacts/:id/after-draft", &path, &yes);
+    assert_eq!(ready["afterDraft"], Value::Null, "{ready:#}");
     let path = switch::at(&other, "/seen");
     taps.tap("POST /api/artifacts/:id/seen", &path, &json!({"newest": 0}));
 
@@ -2618,7 +2707,7 @@ fn tap_who_accepts(taps: &mut Taps, place: &Place) {
         json!({ "phase": phase, "who": who, "needs": [] })
     });
     let mut set = json!({
-        "workflow": BUILD_A_CHANGE, "fingerprint": orchard.fingerprint(BUILD_A_CHANGE),
+        "workflow": SMALL_CHANGE, "fingerprint": orchard.fingerprint(SMALL_CHANGE),
         "phases": phases, "leadAccountId": STAND_IN,
     });
     let path = format!("/api/projects/{project}/accepts");
@@ -3438,8 +3527,8 @@ finish
     let path = format!("{project}/lead");
     taps.tap(set_lead, &path, &lead);
     let task = json!({
-        "title": "Quiet hours", "outcome": "Nothing rings.", "workflow": BUILD_A_CHANGE,
-        "fingerprint": orchard.fingerprint(BUILD_A_CHANGE), "design": DESIGN,
+        "title": "Quiet hours", "outcome": "Nothing rings.", "workflow": SMALL_CHANGE,
+        "fingerprint": orchard.fingerprint(SMALL_CHANGE), "design": DESIGN,
     });
     for (field, most) in [("title", 200), ("design", 100_000)] {
         let mut long = task.clone();
@@ -3455,6 +3544,8 @@ finish
     let id = text(&task["id"]).to_owned();
     let path = format!("/api/tasks/{id}/design");
     let edit = json!({ "text": "## Scope\n\nBells.\n", "after": 1 });
+    // What a design is compared with is only there where an agent designs.
+    tap_a_design(&mut taps.left);
     let task = taps.tap("POST /api/tasks/:id/design", &path, &edit);
     let path = format!("/api/tasks/{id}/approve");
     let mut approve = approval(&task);
@@ -3815,7 +3906,7 @@ finish
     assert_eq!(asks["phases"][0]["status"], "asks");
     let workflows = ids("workflows");
     assert!(
-        workflows.contains(&"engineering/build-a-change"),
+        workflows.contains(&"engineering/small-change"),
         "{workflows:?}"
     );
     assert!(ids("accounts").contains(&STAND_IN), "{plan:#}");
@@ -4147,11 +4238,11 @@ fn the_host_looks_at_the_tap_on_a_list_before_it_makes_anything() {
         .collect();
     let expected = [
         (
-            "Implement waits until the brief of “Alarms” is approved. That is so already.",
+            "Implement waits until “Alarms” is approved. That is so already.",
             true,
         ),
         (
-            "Implement waits until the brief of “one” is approved. The same tap approves it.",
+            "Implement waits until “one” is approved. The same tap approves it.",
             true,
         ),
         ("Merging waits until “one” is merged.", false),
@@ -5072,7 +5163,7 @@ fn a_plan_that_cannot_work_says_why() {
     no(
         set(&bells, 1, None, &twice),
         "Another wait in the list holds this back for as long already: Merging of “Bells” waits \
-         until the brief of “Alarms” is approved.",
+         until “Alarms” is approved.",
     );
     let cannot = "A task cannot wait for itself.";
     no(
@@ -5338,7 +5429,7 @@ esac
         "\u{1f319}x".repeat(3_000)
     );
     let project = orchard.add_project(&place);
-    let task = orchard.add_task_of(&project, "Quiet hours", BUILD_A_CHANGE, &design);
+    let task = orchard.add_task_of(&project, "Quiet hours", SMALL_CHANGE, &design);
     let (path, mut body) = start(&orchard.task(&task), BUILD);
     orchard.choose(&mut body, "antigravity");
     orchard.tap(&path, &body);
@@ -5488,7 +5579,7 @@ fn three_tasks_can_start_with_an_independent_draft() {
     list["tasks"][0]["design"]["accept"] = false.into();
     list["tasks"].as_array_mut().unwrap().push(json!({
         "key":"shortcut", "title":"Keyboard shortcut", "outcome":"Export from the keyboard",
-        "workflow":BUILD_A_CHANGE, "design":{"accept":false,"text":"Use the same export as the button."},
+        "workflow":SMALL_CHANGE, "design":{"accept":false,"text":"Use the same export as the button."},
         "waits":[{"onNew":"button","why":"Invoke the button action."}]
     }));
     let path = format!("/api/projects/{project}/proposals");

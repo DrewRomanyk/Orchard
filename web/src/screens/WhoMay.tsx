@@ -25,6 +25,7 @@ export function WhoMayLine({ here, choose, ...about }: About & { here: RuleHere 
   const conditions = here ? standing(here) : [];
   // The request of this version that the rule goes on with, if there is one.
   const asked = about.artifact.actions.find(({ action, request, version }) => action === about.action.name && request && request.tries.length > 0 && version === about.artifact.version)?.request;
+  if (about.action.onlyYou && (!here || here.who === "owner")) return <p className="text-sm text-muted-foreground">Always only you.</p>;
   if (!here || here.who === "owner") {
     return <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">Only you. <button type="button" className="link min-h-6 touch:min-h-touch" aria-label={`Let somebody else: ${plain(about.action.title)}`} onClick={choose}>Let somebody else</button></p>;
   }
@@ -40,7 +41,7 @@ export function WhoMayLine({ here, choose, ...about }: About & { here: RuleHere 
       {!here.rests && here.who === "by_itself" && <p className="text-muted-foreground" role="status">{asked ? <Going of={asked} /> : conditions.every(({ holds: does }) => does) ? "All of it is so." : "It acts as soon as that is so."}</p>}
       <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
         <StopHere here={here} {...about} />
-        <button type="button" className="link min-h-8.5 touch:min-h-touch" aria-label={`Change this: ${plain(about.action.title)}`} onClick={choose}>Change this</button>
+        {!about.action.onlyYou && <button type="button" className="link min-h-8.5 touch:min-h-touch" aria-label={`Change this: ${plain(about.action.title)}`} onClick={choose}>Change this</button>}
       </div>
     </div>
   );

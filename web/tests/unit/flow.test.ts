@@ -47,6 +47,7 @@ test("a failed check sends only the last step back that changes files", () => {
   const rollout = { partOf: "Rollout" };
   assert.deepEqual(told(leaves({ Rollout: "phase" }, step("Build"), step("Flag", rollout), step("Switch", rollout))), ["check_unless_later", "end", "check"]);
   assert.deepEqual(told(leaves({ Rollout: "phase", Switch: "step" }, step("Build"), step("Flag", rollout), step("Switch", rollout))), ["check_unless_later", "check_unless_later", "check"]);
+  assert.deepEqual(told(flow(step("Draft", { readOnly: true, designs: true }), step("Build"))), ["end", "check"], "no check runs for a design");
   assert.equal(goesAgainFor({ ...flow(step("Review", { readOnly: true })), id: "orchard/review-a-pull-request" }, "Review"), "never");
 });
 

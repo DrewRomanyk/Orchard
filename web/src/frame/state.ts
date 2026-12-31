@@ -5,7 +5,7 @@ import { list, threadState, type ThreadStanding, phaseWord, stateWord, withoutOf
 export type State = Exclude<InboxItem["kind"], "lead_answered"> | "on_its_way" | "dropped";
 
 /** What holds up work comes first, so a task that needs several things shows the most urgent one. */
-const NEEDS: State[] = ["question", "result", "stopped", "rollout", "branch", "pull_request", "action", "wish", "to_open", "to_settle", "news", "approve_design", "continue", "start"];
+const NEEDS: State[] = ["question", "result", "stopped", "rollout", "branch", "pull_request", "action", "wish", "to_open", "to_settle", "news", "accept_brief", "approve_design", "continue", "start"];
 
 /** The most urgent first. */
 export const byUrgency = (a: State, b: State) => NEEDS.indexOf(a) - NEEDS.indexOf(b);

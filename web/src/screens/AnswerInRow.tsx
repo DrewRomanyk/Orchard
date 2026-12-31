@@ -9,6 +9,7 @@ import { useAnswered, useChange } from "../ui/use.ts";
 import { IfNew, NextAgent, useWhoGoesOn } from "./AgentLine.tsx";
 import { answering, follows, useAnswering, wentOn } from "./answer.ts";
 import { goesOnWithOlder } from "./facts.ts";
+import { newerIn } from "../ui/design.ts";
 import { useLittle } from "./Left.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { plainStart } from "./quick.ts";
@@ -51,6 +52,6 @@ const GoesOn = ({ task, phase, account }: { task: Task; phase: Phase; account: A
   <>
     <p>Then <Inert text={phase.name} /> goes on with <NextAgent account={account} asks={phase.run?.asks} goesOn={lastOfAgent(task, phase)} />{account.runsAs !== undefined && ", as whoever is signed in there"}.</p>
     <IfNew account={account} asks={phase.run?.asks} goesOn={lastOfAgent(task, phase)} />
-    {task.design.edit && <p>{goesOnWithOlder(task, true)}</p>}
+    {newerIn(task) && !(phase.designs && task.design.edit) && <p>{goesOnWithOlder(task, true)}</p>}
   </>
 );

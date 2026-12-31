@@ -1,5 +1,6 @@
 import type { Task } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
+import { textAt } from "../ui/design.ts";
 import { flagsOf, rolloutSteps } from "../ui/phases.ts";
 import type { Opens } from "./Artifacts.tsx";
 import { isOver, LetMoves, mayLetMove, MovedFlag } from "./MovedFlag.tsx";
@@ -17,7 +18,7 @@ export function Rollout({ task, artifacts }: { task: Task; artifacts: Opens }) {
     <Part id={ROLLOUT} title="Rollout">
       {rollouts.map((one) => <MovedFlag key={one.id} task={task} of={one} {...artifacts} />)}
       {plans.length > 0 && task.stage !== "dropped" && (!mayLetMove(task)
-        ? <p className="text-muted-foreground">The brief says how {plans.length === 1 ? <>the flag <Inert text={plans[0]!.flag} /> opens</> : `${plans.length} flags open`}. You decide about that when you approve it.</p>
+        ? <p className="text-muted-foreground">The {textAt(task, "design").word} says how {plans.length === 1 ? <>the flag <Inert text={plans[0]!.flag} /> opens</> : `${plans.length} flags open`}. You decide about that when you approve it.</p>
         : <LetMoves task={task} plans={plans} />)}
       {flags.length === 0 && rollouts.length === 0 && plans.length === 0 && flag !== undefined && (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-2">

@@ -24,7 +24,7 @@ function reading(one, version) {
   const merge = state === "open" && !one.draft && its.checks === "passed" && its.approvals > 0 ? "ready" : "not_allowed_yet";
   const commits = execFileSync("git", ["--git-dir", read("reviews.json").repository, "rev-list", "--count", version], { encoding: "utf8" });
   const changedAt = new Date(Number(commits) * 60_000).toISOString();
-  return { title: one.title, link: link(one), place, version, changedAt, fields: { state, draft: one.draft, ...its, merge }, entries, data: {} };
+  return { title: one.title, link: link(one), place, version, changedAt, fields: { state, draft: one.draft, was_draft: one.was_draft, drafts_again: 0, ...its, merge }, entries, data: {} };
 }
 
 function act({ artifact, action }) {
@@ -41,7 +41,7 @@ function act({ artifact, action }) {
 
 function create({ commit, input }) {
   const repo = { full_name: "tide/timer" }, number = read("all").length + 7;
-  const one = { number, title: input.title, body: input.text, user: { login: "kim" }, draft: input.draft, state: "open", merged_at: null, head: { sha: commit.id, repo }, base: { ref: commit.base, repo } };
+  const one = { number, title: input.title, body: input.text, user: { login: "kim" }, draft: input.draft, was_draft: input.draft, state: "open", merged_at: null, head: { sha: commit.id, repo }, base: { ref: commit.base, repo } };
   write("all", JSON.stringify([one, ...read("all")]));
   return { did: { says: "It is open.", made: { id: `change-${number}`, title: one.title, link: link(one), place } } };
 }

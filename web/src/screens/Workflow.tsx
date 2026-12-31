@@ -8,7 +8,7 @@ import { PanelLink, PanelTitle, useRoomForPanel } from "../frame/SidePanel.tsx";
 import { whatScrolls } from "../talk/follow.ts";
 import { plain } from "../text/inert.ts";
 import { Doc, Inert, Said } from "../text/Text.tsx";
-import { acceptsPanel, agentOf, flowPanel, goesAgainFor, isOfPullRequest, readFlowPanel, stepsOfFlow, type FlowPart, type FlowPhase, type FlowStep } from "../ui/flow.ts";
+import { acceptsPanel, agentOf, designsIn, flowPanel, goesAgainFor, isOfPullRequest, readFlowPanel, stepsOfFlow, type FlowPart, type FlowPhase, type FlowStep } from "../ui/flow.ts";
 import { toSettings } from "../ui/groups.ts";
 import { Facts, Missing, More, Title, Wait, WaitPage } from "../ui/parts.tsx";
 import { phasesOfFlow } from "../ui/phases.ts";
@@ -23,7 +23,7 @@ import { MOST } from "./Tries.tsx";
 const QUIET = "text-sm text-muted-foreground";
 const HEAD = "font-sans text-lg font-semibold tracking-normal";
 const LINK = "inline-flex min-h-8 items-center text-primary touch:min-h-touch";
-const BRIEF = "Approve the brief";
+const briefYes = (flow: Workflow) => (designsIn(flow) ? "Send the brief" : "Approve the brief");
 const ALL = href(["packs"]);
 
 interface Known {
@@ -123,8 +123,8 @@ function Lanes({ flow, pack, words, who }: Shown) {
           <Lane {...lane} first off={false} head={<h2 className="flex min-h-8 items-center px-1 text-base font-semibold touch:min-h-touch">Brief</h2>}>
             <ol aria-label="Steps of Brief" className="grid list-none grid-cols-[minmax(0,1fr)] gap-2">
               <li>
-                <Tap flow={flow} part={{ is: "design" }} className={CARD}><b className="font-semibold">{BRIEF}</b><span className={SMALL}>You</span></Tap>
-                <Below {...lane} part={{ is: "design" }} name={BRIEF} />
+                <Tap flow={flow} part={{ is: "design" }} className={CARD}><b className="font-semibold">{briefYes(flow)}</b><span className={SMALL}>You</span></Tap>
+                <Below {...lane} part={{ is: "design" }} name={briefYes(flow)} />
               </li>
             </ol>
           </Lane>
@@ -180,6 +180,8 @@ function agentWords(phase: FlowPhase, one: FlowStep, words: string | undefined):
 /** Orchard makes every step of its own review of a pull request one, which its pack does not say. */
 const isReview = (flow: Workflow, { step }: FlowStep) => step.review || isOfPullRequest(flow);
 
+const isLastDesigning = (flow: Workflow, { step }: FlowStep) => step.name === flow.phases.findLast(({ designs }) => designs)?.name;
+
 function StepCard({ flow, pack, words, who, phase, one }: Shown & { phase: FlowPhase; one: FlowStep }) {
   const { step, off } = one;
   const part: FlowPart = { is: "step", name: step.name };
@@ -191,7 +193,7 @@ function StepCard({ flow, pack, words, who, phase, one }: Shown & { phase: FlowP
         <span className={SMALL}><Inert text={about} /></span>
       </Tap>
       <Below {...{ flow, pack, words, part }} name={plain(step.name)} />
-      <p className={cn(SMALL, "flex items-center gap-1.5 pt-2 pl-3")}><ArrowDown className="size-3.5 shrink-0" />Then it waits for {whoseYes(who, step.name)}</p>
+      <p className={cn(SMALL, "flex items-center gap-1.5 pt-2 pl-3")}><ArrowDown className="size-3.5 shrink-0" />{step.designs ? isLastDesigning(flow, one) ? "Then you approve the design" : "Then the next step begins" : <>Then it waits for {whoseYes(who, step.name)}</>}</p>
     </li>
   );
 }
@@ -245,7 +247,7 @@ const GONE = "This workflow has no such part any more.";
 
 /** What a part is called. Absent if the workflow does not have it. */
 function nameOf(flow: Workflow, part: FlowPart): string | undefined {
-  if (part.is === "design") return isOfPullRequest(flow) ? undefined : BRIEF;
+  if (part.is === "design") return isOfPullRequest(flow) ? undefined : briefYes(flow);
   if (part.is === "phase") return phasesOfFlow(flow).find(({ word }) => word === part.name)?.word;
   return flow.phases.find(({ name }) => name === part.name)?.name;
 }
@@ -285,8 +287,10 @@ function Has({ name, children }: { name: string; children: ReactNode }) {
 
 function BriefBody({ flow, words }: { flow: Workflow; words: string | undefined }) {
   return <>
-    <p>No step begins before you approve the brief. That is also where you choose the account and the model, and how often Orchard may try again by itself.</p>
-    <Framed by={words}><Has name="A new brief starts from this text"><Doc text={flow.designTemplate} top={4} /></Has></Framed>
+    {designsIn(flow)
+      ? <p>No step begins before you send the brief, or accept the Lead’s list that it is on. Both show the whole workflow, the account and the model first. Nothing is built before you approve the design.</p>
+      : <p>No step begins before you approve the brief. That is also where you choose the account and the model, and how often Orchard may try again by itself.</p>}
+    <Framed by={words}><Has name="A new brief starts from this text"><Doc text={flow.briefTemplate ?? flow.designTemplate} top={4} /></Has></Framed>
   </>;
 }
 
@@ -295,7 +299,7 @@ function PhaseBody({ phase, words }: { phase: FlowPhase; words: string | undefin
   const agents = steps.filter(({ begins }) => begins).length;
   return <>
     {off && <Off of={off} />}
-    <p>{steps.length === 1 ? "It has one step, and a new agent does it." : `Its ${steps.length} steps follow each other. ${agents === 1 ? "One agent does all of them." : agents === steps.length ? "Each has an agent of its own." : `${agents} agents share them.`}`} The result of each step needs a yes before the next one begins.</p>
+    <p>{steps.length === 1 ? "It has one step, and a new agent does it." : `Its ${steps.length} steps follow each other. ${agents === 1 ? "One agent does all of them." : agents === steps.length ? "Each has an agent of its own." : `${agents} agents share them.`}`} {steps.some(({ step }) => step.designs) ? "Nothing is built before you approve the design." : "The result of each step needs a yes before the next one begins."}</p>
     <ol aria-label={`What ${plain(word)} does`} className="grid list-decimal gap-1 pl-5">
       {steps.map((one) => <li key={one.step.name}><Inert text={named(words, one.step.name)} /> <span className={QUIET}><Inert text={[one.off && "Optional", agentWords(phase, one, words)].filter(Boolean).join(" · ")} /></span></li>)}
     </ol>
@@ -319,6 +323,7 @@ function StepBody({ flow, pack, words, phase, one }: Known & { phase: FlowPhase;
     <Framed by={words}>
       <Has name="What it asks of the agent"><p><Inert text={step.purpose} /></p></Has>
       <Has name="Done when"><p><Inert text={step.proof} /></p></Has>
+      {step.designs && !step.review && <Has name="A new design starts from this text"><Doc text={flow.designTemplate} top={4} /></Has>}
       {step.skills.length > 0 && (
         <Has name="Skills it gets">
           {step.skills.map((name) => (pack.skills.some((skill) => skill.name === name)
@@ -333,7 +338,7 @@ function StepBody({ flow, pack, words, phase, one }: Known & { phase: FlowPhase;
       ...(isReview(flow, one) ? [["Review", "It reviews what others made, and ends with a word: clear, or what it found."] satisfies [string, string]] : []),
       ["Model", "You choose it for each task. A workflow cannot name one yet."],
       ["Tries", again === "never" ? "Orchard does not send it back by itself." : `${WHEN[again]} ${HOW_OFTEN}`],
-      ["Its result", isOfPullRequest(flow) ? "It always comes to you." : "It waits for you, unless you let the Lead of a project accept it."],
+      ["Its result", isOfPullRequest(flow) ? "It always comes to you." : step.designs ? isLastDesigning(flow, one) ? "You approve the design, and the Lead never does." : "It is done once its agent hands it in. You decide about the design, and the Lead never does." : "It waits for you, unless you let the Lead of a project accept it."],
       ...(step.accept ? [["Suggestion", `The workflow suggests: ${suggestionWords(step.accept)} That counts only if you choose it.`] satisfies [string, string]] : []),
     ]} />
   </>;

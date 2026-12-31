@@ -520,19 +520,22 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
                 "Its project is paused. A crossed limit still turns it off.".into()
             }
             Why::Hold(Hold::NewerDesign) => {
-                "There is a newer version of the brief, and you have not approved it yet.".into()
+                "There is a newer version that you have not approved yet.".into()
             }
             Why::Hold(Hold::TaskIsOver) => "Its task is over.".into(),
             Why::Hold(Hold::KindChanged) => {
-                "Its kind does something else for this flag than you agreed to, or cannot be used any \
-                 more. Agree to the kind, approve another version of the brief, or move the flag yourself."
+                "The artifact type changed or is no longer available. Agree to it, approve another \
+                 version, or move the flag yourself."
                     .into()
             }
             Why::Hold(Hold::LinkEnded) => {
                 "The flag, its place or a number is not linked to this task any more.".into()
             }
             Why::NotMerged => "It waits until this change is merged.".into(),
-            Why::NotLive(says) => format!("The change does not run there yet. There it says: {}", quoted(says)),
+            Why::NotLive(says) => format!(
+                "The change does not run there yet. There it says: {}",
+                quoted(says)
+            ),
             Why::CannotTellLive(says) => {
                 format!(
                     "Nobody can tell whether the change runs there. There it says: {}",
@@ -570,7 +573,8 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
                 title(*watch)
             ),
             Why::ClockWentBack => {
-                "The clock of this computer went back, so the time of this step begins again.".into()
+                "The clock of this computer went back, so the time of this step begins again."
+                    .into()
             }
         },
         Next::Asks(ask) => match ask {
@@ -753,7 +757,7 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
         _ if one.unwatched => nobody_watches(one),
         (None, RolloutState::Done) => "All of its steps are over.".into(),
         (None, RolloutState::Left) => "You move this flag yourself now.".into(),
-        (None, RolloutState::Replaced) => "You approved another brief.".into(),
+        (None, RolloutState::Replaced) => "You approved another version.".into(),
         (None, RolloutState::Over) => "Orchard does not move it any more.".into(),
         (None, _) => "Orchard has not looked at it yet.".into(),
     };
@@ -810,7 +814,7 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
 fn nobody_watches(one: &RolloutView) -> String {
     let who = one.seen.map_or_else(
         || {
-            "Nobody can say who has it now, so somebody can. If its kind waits for your yes, agree to that \
+            "Nobody can say who has it now, so somebody can. If its artifact type needs your approval, give it \
              first, and Orchard looks again."
                 .into()
         },
@@ -1200,12 +1204,19 @@ impl Orchard {
     pub(super) async fn with_rollouts(&self, mut task: Task) -> Reply<Task> {
         let id = task.summary.id.clone();
         let all = self.store.rollouts_of(SPACE, &id).await?;
-        let (design, approved) = (&task.design.latest, &task.design.publication);
-        let approved = approved
+        // A brief that an agent designs from opens no flag, whatever it says.
+        let design = match &task.designing {
+            Some(designing) => designing.design.as_ref(),
+            None => Some(&task.design.latest),
+        };
+        let approved = task
+            .design
+            .publication
             .as_ref()
-            .filter(|one| one.revision == design.number)
+            .filter(|one| design.is_some_and(|design| one.revision == design.number))
             .map(|one| one.number);
-        task.rollout_plans = match rule::named(&design.text) {
+        let text = design.map_or("", |design| design.text.as_str());
+        task.rollout_plans = match rule::named(text) {
             Ok(schedules) => {
                 let open = without_a_right(schedules, &all, approved);
                 let plans = self.planned(&id, open, &all).await?.into_iter();

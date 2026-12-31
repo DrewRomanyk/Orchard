@@ -406,6 +406,7 @@ impl Orchard {
             full.save.as_ref().map(|save| &*save.commit),
             position
                 .checked_sub(1)
+                .filter(|_| !view.begins(position))
                 .map(|before| &*view.summary.phases[before].name),
             full.base.as_deref(),
             base,
@@ -416,9 +417,12 @@ impl Orchard {
         let mut answered = BTreeSet::new();
         if !compared.unknown.is_empty() && position > 0 {
             let taps = self.store.start_taps(SPACE, &view.summary.id).await?;
+            // Only those that this one builds on, not the ones that designed.
+            let first = (0..=position).rfind(|at| view.begins(*at)).unwrap_or(0);
             let before: Vec<_> = view.phases[..position]
                 .iter()
                 .enumerate()
+                .skip(first)
                 .map(|(at, one)| (step_at(view, at), &*one.id, one.base.as_deref()))
                 .collect();
             let plan = view.summary.plan.version;

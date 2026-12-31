@@ -491,6 +491,30 @@
       "description": "It can say whether one contains a change that was made elsewhere, such as the commit of a merge. Orchard then asks with `contains`.",
       "type": "boolean"
     },
+    "draft": {
+      "description": "One of these can be a draft. Then no rule of the owner acts there, and after that only once the owner said yes to what is there. An artifact type with this cannot have `share`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field", "ever", "again", "ends"],
+      "properties": {
+        "field": {
+          "description": "The yes_no field that is true for a draft.",
+          "$ref": "#/$defs/name"
+        },
+        "ever": {
+          "description": "The yes_no field that is true for a draft, and for everything that was one at any time.",
+          "$ref": "#/$defs/name"
+        },
+        "again": {
+          "description": "The number field that says how often it was made a draft again. It never gets smaller.",
+          "$ref": "#/$defs/name"
+        },
+        "ends": {
+          "description": "The action that makes it no draft any more. It names the field in `sets`.",
+          "$ref": "#/$defs/name"
+        }
+      }
+    },
     "measures": {
       "description": "Each is one number that its source kept over time. Orchard can ask with `measure` how it was between two moments.",
       "type": "boolean"

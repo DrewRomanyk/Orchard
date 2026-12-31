@@ -15,10 +15,11 @@ use orchard_core::{
     wait::Step,
 };
 use orchard_store::{
-    Aim, Approve, Asked, Asking, Began, ByItself, Completing, Decide, Dropping, Finished, Handed,
-    Impossible, LetAct, NewPhase, NewProject, NewTask, NewWait, Order, PauseShown, Plan, PlanView,
-    ProjectView, Reach, Report, RestView, RestsAt, Saving, Says, Shown, StartsByItself,
-    StartsShown, Store, Taken, TakingUp, Tap, Tapped, Told, Undoes, Verdict, Wording, Worker,
+    Aim, Approve, Asked, Asking, Began, ByItself, Completing, Decide, DraftRight, Dropping,
+    Finished, First, Handed, Impossible, LetAct, NewPhase, NewProject, NewTask, NewWait, Order,
+    PauseShown, Plan, PlanView, ProjectView, Reach, Report, RestView, RestsAt, Saving, Says, Shown,
+    StartsByItself, StartsShown, Store, Taken, TakingUp, Tap, Tapped, TaskView, Told, Undoes,
+    Verdict, Wording, Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -29,6 +30,16 @@ static TAPS: AtomicU64 = AtomicU64::new(0);
 
 pub fn tap() -> Tap<'static> {
     named(TAPS.fetch_add(1, Ordering::Relaxed).to_string().leak())
+}
+
+/// The version of the design that this step would read, if it reviews one.
+pub fn reads(view: &TaskView, phase: &str) -> Option<i64> {
+    let now = view.summary.designing.as_ref()?;
+    let reviews = now.reviewers.iter().any(|one| one == phase);
+    now.versions
+        .last()
+        .filter(|_| reviews)
+        .map(|one| one.revision)
 }
 
 pub fn named(request: &str) -> Tap<'_> {
@@ -143,6 +154,7 @@ impl Desk {
             review: false,
             part_of: None,
             shares_agent: false,
+            designs: false,
             skills: &[],
         };
         let task = NewTask {
@@ -161,16 +173,36 @@ impl Desk {
     }
 
     pub async fn approve(&self, task: &str) -> Result<()> {
+        self.approve_with(task, None).await
+    }
+
+    /// The same with the right to open a draft of its work.
+    pub async fn approve_with(&self, task: &str, drafts: Option<DraftRight<'_>>) -> Result<()> {
+        self.approve_again(task, (1, 0), &[], drafts).await
+    }
+
+    /// This version of the design, on top of the approval that is there and of results that nobody
+    /// decided.
+    pub async fn approve_again(
+        &self,
+        task: &str,
+        (revision, publication): (i64, i64),
+        outdates: &[String],
+        drafts: Option<DraftRight<'_>>,
+    ) -> Result<()> {
         let shown = Approve {
-            revision: 1,
-            newest: 1,
-            publication: 0,
+            revision,
+            newest: revision,
+            publication,
             plan: self.plan(task).await?.version,
+            accepted: 0,
             closes: &[],
             stops: &[],
-            outdates: &[],
+            outdates,
             left_out: None,
+            review: None,
             starts: None,
+            drafts,
             optional: &[],
             rollouts: &[],
         };
@@ -277,7 +309,7 @@ impl Desk {
     }
 
     pub async fn start(&self, task: &str, position: usize) -> Result<Tapped<Handed>> {
-        self.start_with(task, position, order().publication).await
+        self.start_from(task, position, "base").await
     }
 
     /// The same with a later approval of the design.
@@ -290,6 +322,7 @@ impl Desk {
         self.start_ordered(
             task,
             position,
+            "base",
             Order {
                 publication,
                 ..order()
@@ -308,9 +341,30 @@ impl Desk {
         self.start_ordered(
             task,
             position,
+            "base",
             Order {
                 account,
                 asks,
+                ..order()
+            },
+        )
+        .await
+    }
+
+    pub async fn start_from(
+        &self,
+        task: &str,
+        position: usize,
+        base: &str,
+    ) -> Result<Tapped<Handed>> {
+        let view = self.store.task("home", task).await?.unwrap();
+        let publication = view.yes_for(position);
+        self.start_ordered(
+            task,
+            position,
+            base,
+            Order {
+                publication,
                 ..order()
             },
         )
@@ -321,31 +375,40 @@ impl Desk {
         &self,
         task: &str,
         position: usize,
+        base: &str,
         ordered: Order<'_>,
     ) -> Result<Tapped<Handed>> {
         let phases = self.phases(task).await?;
+        let view = self.store.task("home", task).await?.unwrap();
         let order = Order {
             pause: self.sees(task).await?,
             plan: self.plan(task).await?.version,
             ..ordered
         };
         let (phase, _, ran, _) = &phases[position];
+        let design = reads(&view, phase);
         if *ran == 0 {
-            let start = self.store.start(tap(), phase, "base", &[], &[], order);
-            return start.await;
+            let first = First {
+                base,
+                earlier: &[],
+                waiting: &[],
+                keep: false,
+                design,
+            };
+            return self.store.start_first(tap(), phase, first, order).await;
         }
-        let view = self.store.task("home", task).await?.unwrap();
         let view = &view.phases[position];
         let waiting: Vec<_> = view.waiting.iter().map(|message| message.id).collect();
         let shown = Shown {
             generation: *ran,
-            base: "base",
+            base,
             save: view.save.as_ref().map_or(0, |save| save.number),
             set_aside: None,
             earlier: &[],
             waiting: &waiting,
             newer: None,
             joins: None,
+            design,
         };
         self.store.resume(tap(), phase, shown, order).await
     }
@@ -424,7 +487,9 @@ impl Desk {
     }
 
     pub async fn decide(&self, store: &Store, tap: Tap<'_>, result: &str) -> Result<Tapped<()>> {
-        Self::decide_at(store, tap, result, "base").await
+        let commit = sqlx::query_scalar("SELECT files FROM results WHERE id=?");
+        let commit: String = commit.bind(result).fetch_one(&self.raw).await?;
+        Self::decide_at(store, tap, result, &commit).await
     }
 
     pub async fn decide_files(

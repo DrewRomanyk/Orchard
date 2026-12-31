@@ -130,6 +130,9 @@ const WAYS: &[(&str, Way)] = &[
     ("store/workers::hand_over", Helps),
     ("store/workers::replace", Helps),
     ("store/action_rules::allowed", Unrelated),
+    // There `follow` finds the pull request that a later commit goes onto.
+    ("store/sendings::send", Unrelated),
+    ("store/sendings::send_by_rule", Unrelated),
     ("store/talk::say", Unrelated),
 ];
 

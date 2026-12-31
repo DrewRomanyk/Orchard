@@ -188,6 +188,9 @@ words! {
     /// - `matters`: it should be repaired.
     /// - `small`: it can stay, also beside the word `clear`.
     enum Weight { Blocks, Matters, Small, }
+    /// - `repaired`: the next version of the design has it.
+    /// - `not_followed`: the agent that designs decided against it, and said why.
+    enum FindingBecame { Repaired, NotFollowed, }
     /// `lead_when_sure` is the Lead, and the owner if something hints at a doubt.
     enum SuggestedWho { LeadWhenSure, Lead, }
     enum PaceIs { Under, On, Over, }
@@ -246,9 +249,12 @@ words! {
     /// it happened. `news` is what somebody wrote there, which goes to no agent before the owner sends
     /// it. `rollout` is a flag that stands still until the owner answered, see `Task.rollouts`.
     enum InboxKind {
-        Question, Result, Stopped, Continue, ApproveDesign, Start, Working, Waiting, LeadAnswered,
+        Question, Result, Stopped, Continue, AcceptBrief, ApproveDesign, Start, Working, Waiting, LeadAnswered,
         Done, Branch, PullRequest, Action, News, Wish, ToOpen, Rollout, ToSettle,
     }
+    /// `changed`: somebody reviewed a version before it, and the owner can approve this one all the same.
+    /// `never`: no review of a design for this brief is complete, see `Designing.needsReview`.
+    enum Unreviewed { Changed, Never, }
     /// - `later`: its checks still run. If one fails, the work goes back.
     /// - `again`: it goes back as soon as it can.
     /// - `interrupted`: the run of a try ended for another reason. Continue goes on within the same try.
@@ -904,6 +910,8 @@ sent! {
         #[serde(flatten)]
         summary: TaskSummary,
         outcome: String,
+        /// If an agent designs in this task, its revisions are briefs and designs, and `designing` says
+        /// which ones are designs.
         design: Design,
         phase_details: Vec<Phase>,
         requests: Vec<HelpRequest>,
@@ -937,12 +945,27 @@ sent! {
         said_no: SaidNo,
         /// The task came back, and a rule of the owner would do something for it now. Absent while none would.
         rules_rest: RulesRest,
+        /// Set if an agent designs in it before anything is built.
+        designing: Designing,
         /// What its workflow leaves to the owner. Absent if that is nothing. `phases` has only what is on.
         optional: Vec<Optional>,
         /// The steps that are off because of that. Absent if there are none.
         off_steps: Vec<OffStep>,
         /// What the newest version of the design says about flags, as long as Orchard has no right for it.
         rollout_plans: RolloutPlans,
+        /// The owner allowed it with the design, and it counts now.
+        drafts: AllowsDrafts,
+    }
+
+    /// Orchard opens a draft of the work by itself, and puts later work of the task onto it. It ends with
+    /// another version of the design, with a pause, and with a no.
+    struct AllowsDrafts {
+        /// Send it back to end it.
+        number: i64,
+        /// What the owner said yes to.
+        says: String,
+        by: String,
+        at: String,
     }
 
     /// The owner took this task up again, or opened its initiative again. So what their rules would do outside now is
@@ -967,6 +990,77 @@ sent! {
         on: String,
         /// An agent proposed it, so it still waits for the owner's yes after that tap.
         still_asks: bool,
+    }
+
+    /// How far a task is in which an agent designs with the owner. See decision 022.
+    struct Designing {
+        /// The newest brief.
+        brief: DesignRevision,
+        /// The designs, oldest first. The owner counts them as v1, v2.
+        versions: Vec<DesignVersion>,
+        /// The steps that are done for the accepted brief. Another brief does them again.
+        undoes: Vec<Id>,
+        /// Markdown that a new design starts from.
+        template: String,
+        ;
+        /// The owner's newest yes to a brief. It lets agents design and approves nothing.
+        accepted: Publication,
+        /// The newest of `versions`, with its text.
+        design: DesignRevision,
+        /// The step of a review that is open only because the design changed after one. The owner can
+        /// approve the newest version without it, or start it.
+        review_again: Id,
+        /// The step of the workflow that reviews the design, while none is complete for the brief of the
+        /// newest version. An approval waits for it, or says that the owner wants none.
+        needs_review: Id,
+    }
+
+    /// A design that an agent or the owner wrote. Nobody approved it by that.
+    struct DesignVersion {
+        revision: i64,
+        /// The owner, or the account whose agent wrote it.
+        by: String,
+        at: String,
+        /// The number of the yes to the brief that it was written for.
+        accepted: i64,
+        /// That is the brief that is accepted now.
+        for_brief: bool,
+        /// The runs that got exactly this version to review, oldest first. Whether one ended with a word
+        /// says the result of that phase.
+        reviews: Vec<RunOfTask>,
+        ;
+        /// Absent if the owner wrote it.
+        wrote: RunOfTask,
+        /// The newest one that is over.
+        review: DesignReview,
+    }
+
+    /// What somebody who did not write a design found in exactly one version of it. It approves nothing.
+    struct DesignReview {
+        result_id: Id,
+        account_id: Id,
+        at: String,
+        word: ReviewWord,
+        summary: String,
+        /// What it should have looked at and could not.
+        gaps: Vec<String>,
+        /// The heaviest first. Everybody counts them from 1 in this order.
+        findings: Vec<DesignFinding>,
+    }
+
+    struct DesignFinding {
+        found: Finding,
+        ;
+        /// Absent as long as it is open.
+        answer: FindingAnswer,
+    }
+
+    /// Words of the agent that designs. Nobody checked them.
+    struct FindingAnswer {
+        became: FindingBecame,
+        why: String,
+        /// The version that it wrote with this.
+        revision: i64,
     }
 
     /// A phase or a step of the workflow that is off until the owner switches it on in an approval. No
@@ -1087,6 +1181,11 @@ sent! {
         onto: bool,
         /// It was opened as a draft, or should be.
         draft: bool,
+        /// The approved design let Orchard send it, and nobody accepted this work as it is there yet.
+        /// `result_id` can then be one that waits for its checks, or that was sent back.
+        before_yes: bool,
+        /// The save whose files it has, as in `PhaseResult.commit`.
+        work: String,
         /// It is open, and a kind that the owner allowed did not find it yet. Orchard tries again.
         not_linked: bool,
         ;
@@ -1479,6 +1578,10 @@ sent! {
         proof: String,
         /// True for a phase that reports findings and must not change files.
         read_only: bool,
+        /// The number of the owner's yes that a worker of it works from now, or 0: of
+        /// `Designing.accepted` if it `designs`, and else of `Design.publication`. Every tap about the
+        /// phase sends it as `publication`.
+        yes: i64,
         status: PhaseStatus,
         /// The project's base branch has newer commits than `baseCommit`.
         base_moved: bool,
@@ -1547,6 +1650,7 @@ sent! {
         /// See [`WorkflowPhase`]. Steps that follow each other with one name are one phase of the task.
         part_of: String,
         shares_agent: bool,
+        designs: bool,
         /// The run whose agent goes on here, with the model that it had, unless the owner chooses another
         /// account or model. Its tool can still refuse, and then a new one takes over. Also there while the
         /// step has to wait for the one before. Absent once it is done, and if it is known that a new one begins.
@@ -1940,10 +2044,15 @@ sent! {
         /// How many open questions of one run this stands for, if there is more than one. `requestId`
         /// is the first of them. Those that the Lead has are not counted while others wait for the owner.
         questions: i64,
+        /// Of `approve_design`, if nobody reviewed the newest version.
+        unreviewed: Unreviewed,
         /// Why somebody proposed the action, in the words of an agent or a kind. Show it as a quote.
         why: String,
         /// What the worker said or did last, while it is at work.
         step: LatestStep,
+        /// The yes is to a design, and not to the brief of a task where nobody designs. Only with
+        /// `approve_design`.
+        is_design: bool,
     }
 
     /// The first line of it, cut if it is long. `kind` is `said`, `ran` or `edited`.
@@ -2216,10 +2325,13 @@ sent! {
         workflow: ProposalWorkflow,
         /// Markdown.
         design: String,
-        /// Accepting the list approves this design too. Otherwise it becomes a draft.
+        /// Accepting the list approves this design too, or accepts this brief. Otherwise it becomes a draft.
         approves: bool,
         waits: Vec<ProposalWait>,
         ;
+        /// Present if `design` is a brief. Then the tap lets only an agent design, and `starts` has only
+        /// steps for that.
+        is_brief: bool,
         initiative_id: Id,
         flag: String,
         /// Absent if it takes that of its initiative or project.
@@ -2556,6 +2668,9 @@ sent! {
         design_template: String,
         phases: Vec<WorkflowPhase>,
         ;
+        /// Markdown a new brief starts from. Present exactly if an agent designs in this workflow. Then the
+        /// owner writes only this.
+        brief_template: String,
         /// What it leaves to the owner of each task, all of it off. Absent if that is nothing.
         optional: Vec<Optional>,
     }
@@ -2573,6 +2688,8 @@ sent! {
         /// Present if the agent of that phase does it, in one conversation with the other steps there that
         /// have this. Any other step has an agent of its own.
         shares_agent: bool,
+        /// Present if it comes before the approval: it designs, or reviews a design.
+        designs: bool,
         /// Present if it is the independent review, which ends with a word.
         review: bool,
         /// Present if it or its phase is off until the owner switches it on for a task.
@@ -2857,6 +2974,19 @@ sent! {
         ;
         now: MayCreateNow,
         why: String,
+    }
+
+    /// What the owner can allow with the approval of a design. Empty if no pull request comes of it.
+    #[derive(Default)]
+    struct MayDraft {
+        ;
+        /// What Orchard would do. Send it and `shown` back to allow it.
+        says: String,
+        shown: String,
+        /// Why nobody can allow it here.
+        why: String,
+        /// Orchard opens one by itself in this project anyway, once the owner accepted the work.
+        after_yes: bool,
     }
 
     struct CreateChoice {
@@ -3443,6 +3573,32 @@ received! {
         text: String,
         /// The revision on screen when editing started.
         after: i64,
+        /// Present for a design in a task that has [`Designing`]. Otherwise this is a brief.
+        is_design: Option<bool>,
+        /// With `isDesign`: `Designing.accepted.number` when the owner began to write.
+        accepted: Option<i64>,
+    }
+
+    /// The owner lets agents design from a brief. It approves nothing.
+    struct AcceptBrief {
+        request_id: RequestId,
+        /// `Designing.brief.number` on screen.
+        revision: i64,
+        /// What the owner wrote in its place. It is saved with this tap, and the agents get it.
+        text: Option<String>,
+        /// The newest revision on screen.
+        newest: i64,
+        /// `Designing.accepted.number` on screen, or 0.
+        accepted: i64,
+        /// `Task.plan.version` on screen.
+        plan: i64,
+        /// Every open question.
+        closes: Vec<SeenRequest>,
+        /// The workers this stops, and `Designing.undoes`.
+        stops: Vec<SeenWorker>,
+        undoes: Vec<Id>,
+        /// With the same tap: these steps start by themselves. Only steps that design.
+        starts_itself: Option<ByItself>,
     }
 
     struct Approval {
@@ -3453,6 +3609,8 @@ received! {
         newest: i64,
         /// The publication number on screen, or 0.
         publication: i64,
+        /// `Designing.accepted.number` on screen. Absent where nobody designs.
+        accepted: Option<i64>,
         /// `Task.plan.version` on screen. The flag and the waits are approved with the design.
         plan: i64,
         closes: Vec<SeenRequest>,
@@ -3461,6 +3619,12 @@ received! {
         outdates: Vec<Id>,
         /// `Task.leftOut.id`, which this ends.
         left_out: Option<Id>,
+        /// `review.resultId` of this version in `Task.designing`, or of the newest one before it that has one for
+        /// the same `accepted`. Then this one changed since, and the owner approves it all the same.
+        review: Option<Id>,
+        /// The owner wants no review. Only with `Designing.needsReview` on screen, and without this it is
+        /// refused then.
+        without_review: Option<bool>,
         /// With the same tap: these phases start by themselves from now on.
         starts_itself: Option<ByItself>,
         /// One for each of `Task.optional`. The approval holds for exactly these.
@@ -3469,6 +3633,18 @@ received! {
         /// Absent approves the design without that. If this version counts already, it has to be absent: what the
         /// owner agreed to for its flags stays.
         rollouts: Option<Vec<ReadPlan>>,
+        /// With the same tap: Orchard may open the work of this task as a draft.
+        drafts: Option<YesToDrafts>,
+    }
+
+    /// Both from `MayDraft`, as they were on screen. If one is another one now, the tap is outdated.
+    struct YesToDrafts { says: String, shown: String, }
+
+    /// Nothing more of the task goes to its place without a tap.
+    struct EndDrafts {
+        request_id: RequestId,
+        /// `AllowsDrafts.number` on screen.
+        number: i64,
     }
 
     struct ChosenOptional { part: OptionalPart, name: String, on: bool, }
@@ -3629,6 +3805,9 @@ received! {
         asks: Option<Asks>,
         /// As in `ByItself`.
         keep: Option<bool>,
+        /// `revision` of the newest version in `Task.designing`, which this worker would read. Only for a step
+        /// that reviews the design.
+        design: Option<i64>,
     }
 
     struct Continue {
@@ -3657,6 +3836,8 @@ received! {
         /// Orchard merges it. Where files conflict, the worker gets both sides and solves that. Then
         /// `baseCommit` is this one.
         newer_base: Option<String>,
+        /// As in `Start`.
+        design: Option<i64>,
     }
 
     struct Stop { request_id: RequestId, generation: i64, }
@@ -3770,8 +3951,13 @@ received! {
         opens: Option<SeenInitiative>,
         /// `Task.leftOut.id`, which this ends.
         left_out: Option<Id>,
+        /// The newest design on screen. Only for a step that designs.
+        design: Option<SeenDesign>,
         note: String,
     }
+
+    /// `review` is as in `Approval`.
+    struct SeenDesign { revision: i64, review: Option<Id>, }
 
     /// An initiative exactly as it was on screen.
     struct SeenInitiative { id: Id, version: i64, }
@@ -4111,6 +4297,9 @@ received! {
         pause: Option<i64>,
         /// As in `ByItself`, for each task of `starts`. Absent without one.
         tries: Option<i64>,
+        /// With the same tap: Orchard may open the work of each task as a draft whose design this
+        /// approves.
+        drafts: Option<YesToDrafts>,
         /// Each line whose design this approves and that has `optional`.
         optional: Option<Vec<LineOptional>>,
     }

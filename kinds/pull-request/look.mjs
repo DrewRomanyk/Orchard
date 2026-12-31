@@ -33,6 +33,8 @@ const LISTS = {
 };
 const MOST_FILES = 300;
 
+// Rules of the owner rest on whether it ever was a draft. filteredCount is about the whole history, whatever
+// part of it is asked for. totalCount would be wrong: it counts entries of every type.
 const ALL = `query($id: ID!) {
   viewer { login id }
   node(id: $id) { ... on PullRequest {
@@ -49,6 +51,8 @@ const ALL = `query($id: ID!) {
     autoMergeRequest { enabledAt }
     mergeQueueEntry { position state }
     labels(first: 100) { nodes { name } }
+    readied: timelineItems(itemTypes: READY_FOR_REVIEW_EVENT, last: 1) { filteredCount }
+    redrafted: timelineItems(itemTypes: CONVERT_TO_DRAFT_EVENT, last: 1) { filteredCount }
     reviewRequests(first: 100) { totalCount nodes { asCodeOwner requestedReviewer { ... on Actor { login } ... on Team { combinedSlug } } } }
     comments(last: 100) { pageInfo { hasPreviousPage } nodes { fullDatabaseId isMinimized body url createdAt author { ${WHO} } } }
     reviews(last: 100) { pageInfo { hasPreviousPage } nodes { ${REVIEW} body createdAt } }
@@ -229,6 +233,13 @@ async function followed(host, repository, follow) {
   }
 }
 
+/** Whether it ever was a draft, and how often it was made one again. All of it is unknown if a part is. */
+function drafts(pr, known) {
+  const [readied, again] = ["readied", "redrafted"].map((name) => known(name, pr[name]?.filteredCount));
+  if (![readied, again].every((count) => Number.isInteger(count) && count >= 0)) return { was_draft: null, drafts_again: null };
+  return { was_draft: pr.isDraft || readied > 0 || again > 0, drafts_again: again };
+}
+
 /** `room` is how many bytes Orchard takes for this one. */
 export async function look(host, id, room, follow = []) {
   const { viewer, node: pr, hidden } = await graphql(host, ALL, { id });
@@ -294,6 +305,7 @@ export async function look(host, id, room, follow = []) {
     fields: {
       state: pr.state.toLowerCase(),
       draft: pr.isDraft,
+      ...drafts(pr, known),
       checks: checksNow,
       checks_ended_well: checksNow && checksNow.startsWith("passed"),
       not_passed: notPassed(counted) || (status === "UNSTABLE" ? "one that GitHub does not show" : null),

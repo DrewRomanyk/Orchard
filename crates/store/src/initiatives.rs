@@ -273,6 +273,7 @@ impl Store {
         settle(&mut tx, space, &dropped, New::DROPPED).await?;
         let of_it = members.iter().filter(|(_, initiative)| *initiative == id);
         for (task, _) in of_it {
+            crate::draft_rights::end(&mut tx, (space, task), tap.owner).await?;
             ask_no_more(&mut tx, space, task, "Its initiative is complete.").await?;
         }
         sqlx::query(

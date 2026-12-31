@@ -24,7 +24,7 @@ use crate::{
     types::*,
 };
 
-const WORKFLOW: &str = "engineering/build-a-change";
+const WORKFLOW: &str = "engineering/small-change";
 const WEB: &str = "ridgeline-web";
 /// Orchard starts nothing by itself on a Claude plan, so the Lead works on this one.
 const LEAD: &str = "codex";
@@ -683,12 +683,16 @@ impl Visitor {
             revision: 1,
             newest: 1,
             publication: 0,
+            accepted: None,
             plan: task.plan.version,
             closes: vec![],
             stops: vec![],
             outdates: vec![],
             left_out: None,
+            review: None,
+            without_review: None,
             starts_itself: by_itself.then_some(first),
+            drafts: None,
             optional: None,
             rollouts: None,
         };
@@ -723,6 +727,7 @@ impl Visitor {
                 pace: None,
                 asks: asks.clone(),
                 keep: None,
+                design: None,
             };
             begun = self.orchard.start(&self.owner, &phase.id, start).await;
             match &begun {
@@ -758,6 +763,7 @@ impl Visitor {
             pace: None,
             asks: asks.clone(),
             newer_base: None,
+            design: None,
         };
         self.orchard.resume(&self.owner, &phase.id, resume).await?;
         Ok(())
@@ -845,6 +851,7 @@ impl Visitor {
             shown: merge.shown.clone(),
             proposal: None,
             again_of: None,
+            by_itself: None,
             retry_of: None,
         };
         desk.act(owner, artifact, act).await.map(drop)

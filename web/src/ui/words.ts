@@ -36,13 +36,18 @@ export const suggestionWords = ({ by, needs }: SuggestedAccept): string =>
 export const leadAccepts = (needs: AcceptNeed[]): string =>
   `You let the Lead accept the result${needs.length ? ` if ${list(needs.map((need) => needWord[need]))}` : ", also if nothing was tried"}. If Orchard or the Lead has a doubt, it comes to you.`;
 
+/** What an item of the inbox asks for. Only the Host knows whether the yes is to a design. */
+export const itemWord = ({ kind, isDesign }: Pick<InboxItem, "kind" | "isDesign">): string => (isDesign ? "Design to approve" : stateWord[kind]);
+
 /** What a task is at, or what it needs. */
 export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", string> = {
   question: "Question",
   result: "Result ready",
   stopped: "Stopped",
   continue: "Ready to continue",
-  approve_design: "Brief to approve",
+  accept_brief: "Brief to send",
+  // It can be the brief of a task where no agent designs.
+  approve_design: "Ready to approve",
   start: "Ready to start",
   working: "Working",
   waiting: "Waiting",
@@ -248,16 +253,20 @@ export function list(items: string[]): string {
   return items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
 
-/** What rules of the owner let happen without another tap, in one sentence. Two places can have the same title for it. */
+/** What rules of the owner let happen without another tap, in one sentence for each who does it. Two places can have the same title for it. */
 export function actsThen(all: ActsThen[]): string {
-  const titles = [...new Set(all.map(({ title }) => title))];
-  if (!titles.length) return "";
-  return `${list(titles)} can then happen by ${titles.length > 1 ? "themselves, by your rules" : "itself, by your rule"}, also right away.`;
+  const of = (who?: ActsThen["who"]) => [...new Set(all.filter((one) => one.who === who).map(({ title }) => title))];
+  const [itself, lead, worker] = [of(), of("lead"), of("worker")];
+  return [
+    itself.length && `${list(itself)} can then happen by ${itself.length > 1 ? "themselves, by your rules" : "itself, by your rule"}, also right away.`,
+    lead.length && `The Lead can then do this without asking you: ${list(lead)}.`,
+    worker.length && `The worker can then do this without asking you: ${list(worker)}.`,
+  ].filter(Boolean).join(" ");
 }
 
 /** Whether something can happen by itself that the owner did not read. One less is no news to whoever said yes to it. */
 export const actsMore = (read: ActsThen[], now: ActsThen[]): boolean =>
-  now.some(({ action, shown }) => !read.some((one) => one.action === action && one.shown === shown));
+  now.some(({ action, shown, who }) => !read.some((one) => one.action === action && one.shown === shown && one.who === who));
 
 /** Whether somebody else wrote to the agents of a result, which a plugin could let them do. No more than that: it says nothing about another session that changed the same files. */
 export function steeredSays({ word, products }: Steered): string {
@@ -265,8 +274,8 @@ export function steeredSays({ word, products }: Steered): string {
   return `${says} to this agent in ${word === "yes" ? list(products) : products.join(" or ")}.`;
 }
 
-/** What nobody has written yet in a design. Only a remark: whoever approves it may want it like that. */
-export const stillTemplate = ({ sections, all }: Untouched) => (all ? "This brief is still the template. The agent gets it as it is."
+/** What nobody has written yet in a brief or a design. Only a remark: whoever approves it may want it like that. */
+export const stillTemplate = ({ sections, all }: Untouched, word: "brief" | "design" = "brief") => (all ? `This ${word} is still the template. The agent gets it as it is.`
   : sections.length === 1 ? `${sections[0]} still has the words of the template. The agent gets it as it is.`
   : `${list(sections)} still have the words of the template. The agent gets them as they are.`);
 
@@ -292,8 +301,8 @@ export const lastToChange = <T extends { readOnly: boolean }>(phases: T[]): T | 
 export const UNNAMED = "Build";
 
 /** What the agent of these steps does with the task, beside its name. A phase with another name can change files only to save a document. */
-export const whatItDoes = (task: Pick<Task, "review">, steps: (Pick<Phase, "readOnly" | "partOf"> & { review?: boolean })[]): string =>
-  steps.some(({ readOnly, partOf = UNNAMED }) => !readOnly && partOf === UNNAMED) ? "Builds it" : task.review || (steps.length > 0 && steps.every(({ review }) => review)) ? "Reviews it" : "Works on it";
+export const whatItDoes = (task: Pick<Task, "review">, steps: (Pick<Phase, "readOnly" | "designs" | "partOf"> & { review?: boolean })[]): string =>
+  steps.some(({ readOnly, partOf = UNNAMED }) => !readOnly && partOf === UNNAMED) ? "Builds it" : steps.some(({ designs, review }) => designs && !review) ? "Designs it" : task.review || (steps.length > 0 && steps.every(({ review }) => review)) ? "Reviews it" : "Works on it";
 
 /** Every one of several. Nobody says "all 2". */
 export const every = (n: number) => (n === 2 ? "both" : `all ${n}`);

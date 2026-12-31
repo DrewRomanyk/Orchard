@@ -97,9 +97,13 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/news                         NewsLine[]   The newest 100, oldest first. See below.
  * GET    /api/tasks/:id/design/:revision   DesignRevision
  * POST   /api/tasks/:id/design   NewRevision → Task
+ * POST   /api/tasks/:id/accept-brief AcceptBrief → Task  Lets its agents design, and approves nothing
  * POST   /api/tasks/:id/approve  Approval → Task
  * POST   /api/tasks/:id/start-by-itself StartByItself → Task  Its phases then start without another tap
  * POST   /api/tasks/:id/ask-first AskFirst → Task  Takes that back
+ * GET    /api/tasks/:id/may-draft          MayDraft    What the owner can allow with the approval: a draft of the work by itself. Asks GitHub
+ * GET    /api/projects/:id/may-draft       MayDraft    The same for each task of a list
+ * POST   /api/tasks/:id/end-drafts EndDrafts → Task  Nothing more of it goes there without a tap
  * POST   /api/tasks/:id/checks   RenewChecks → Task    The project's present checks count for it from now on
  * POST   /api/phases/:id/start   Start → Task
  * POST   /api/phases/:id/continue Continue → Task
@@ -170,6 +174,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/artifacts/:id/seen SeeNews → Artifact   The page showed its news up to this one
  * POST   /api/artifacts/:id/look LookAgain → Artifact   Reads it now
  * POST   /api/artifacts/:id/place ConfirmPlace → Artifact   What is different at its new place counts from now on, and rules can act there at once
+ * POST   /api/artifacts/:id/after-draft YesAfterDraft → Artifact   It was a draft, and the owner's rules act at exactly this version from now on
  * POST   /api/artifacts/:id/act  ActOnArtifact → ArtifactAction   The owner's yes, from Orchard's own question. Answers once the program has ended
  * POST   /api/links/:id          ChangeLink → Artifact   What the task wants to hear. Also confirms a link of an agent
  * POST   /api/links/:id/unlink   Unlink → Artifact

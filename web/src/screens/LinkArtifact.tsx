@@ -15,7 +15,8 @@ import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead } from "../ui/use.ts";
 import { actsMore, count, list } from "../ui/words.ts";
-import { actsChanged, ActsThen, KindIcon } from "./Artifact.tsx";
+import { actsChanged, ActsThen } from "./ActsThen.tsx";
+import { KindIcon } from "./Artifact.tsx";
 import { OpenLink, OpenOutside } from "./OpenLink.tsx";
 
 // One shared panel for linking an artifact: live local kind recognition while typing, a guided choice without

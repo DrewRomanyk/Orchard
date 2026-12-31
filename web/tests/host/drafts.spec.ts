@@ -36,8 +36,8 @@ test("a tool leaves a draft over its own line, and the Lead makes a task of it w
   await expect(about).toContainText("Buy a bell.");
   await expect(page.getByText("Bells has no Lead yet.")).toBeVisible();
   await takes(page, /^Stand-in/);
-  // The Lead gives no text of its own for the design, so what the owner accepts is what the tool wrote.
-  const list = { message: 1, why: "You gave me this draft.", tasks: [{ key: "quiet", title: "Quiet hours", outcome: "At night nothing rings.", workflow: "engineering/build-a-change", waits: [], design: { draft: 1, accept: false } }] };
+  // The Lead gives no text of its own for the brief, so what the owner accepts is what the tool wrote.
+  const list = { message: 1, why: "You gave me this draft.", tasks: [{ key: "quiet", title: "Quiet hours", outcome: "At night nothing rings.", workflow: "engineering/small-change", waits: [], design: { draft: 1, accept: false } }] };
   orchard.script("lead", `call take_messages {}\ncall propose_tasks ${JSON.stringify(list)}\ncall reply_to_owner {"answers": 1, "text": "One task waits for you."}\ncall finish {"note": "Proposed one"}\nfinish\n`);
   await page.getByRole("button", { name: SEND }).click();
   await expect(page.getByText("One task waits for you.")).toBeVisible();

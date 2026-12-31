@@ -12,8 +12,10 @@ use crate::{
     Store,
     beforehand::add_answer,
     board::{New, settle, tick},
+    briefs::{open_reviews, sees_reviewed},
     checks::{CheckState, required_checks},
     commands::{Refusal, Tap, Tapped, Touches},
+    draft_rights,
     events::HostEvent,
     initiatives::open_for,
     interrupts::{Interrupting, give},
@@ -39,11 +41,13 @@ pub enum Finished {
     NotSaved(Progress),
     /// The same, because a review has to end with a word that fits, and nothing else may have one.
     Misfit(Misfit),
-    /// The same, because only the review of a pull request can have a list of findings.
+    /// The same, because only the review of a pull request or of a design can have a list of findings.
     NoList,
+    /// The same, because an agent that designs has not written a design yet.
+    NoDesign,
 }
 
-/// One thing that the review of a pull request found.
+/// One thing that the review of a pull request or of a design found.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finding {
     pub weight: Weight,
@@ -130,6 +134,8 @@ pub struct Undoes<'a> {
     pub opens: Option<(&'a str, i64)>,
     /// What the owner went on without, see [`crate::LeftOut`]. It ends with this.
     pub left_out: Option<&'a str>,
+    /// The newest design, and the result of the review that they read of it. Only for a step that designs.
+    pub design: Option<(i64, Option<&'a str>)>,
 }
 
 /// What a worker claims about its last save.
@@ -215,8 +221,8 @@ impl Store {
         (self.finish_review(worker, saving, summary, gaps, review, &[], None)).await
     }
 
-    /// The same, with what the review of a pull request found, and with how the owner could try the
-    /// result if their project does not say it yet.
+    /// The same, with what the review of a pull request or of a design found, and with how the owner
+    /// could try the result if their project does not say it yet.
     #[allow(clippy::too_many_arguments)]
     pub async fn finish_review(
         &self,
@@ -262,17 +268,25 @@ impl Store {
         let Some((facts, task)) = facts.as_ref().zip(task) else {
             return Ok(Finished::NotSaved(Progress::WrongRole));
         };
-        if !findings.is_empty() && !is_of_pull_request(&mut tx, space, task).await? {
+        // One that was written for a brief that counts no more is none.
+        let (is_review, designs, has_design): (bool, bool, bool) = sqlx::query_as(
+            "SELECT p.review, p.designs, EXISTS (SELECT 1 FROM design_versions d
+                WHERE d.space=p.space AND d.phase=p.id AND d.generation>p.redo_after)
+            FROM phases p WHERE p.space=? AND p.id=?",
+        )
+        .bind(space)
+        .bind(phase)
+        .fetch_one(&mut *tx)
+        .await?;
+        let has_list = designs && is_review || is_of_pull_request(&mut tx, space, task).await?;
+        if !findings.is_empty() && !has_list {
             return Ok(Finished::NoList);
         }
-        let is_review: bool =
-            sqlx::query_scalar("SELECT review FROM phases WHERE space=? AND id=?")
-                .bind(space)
-                .bind(phase)
-                .fetch_one(&mut *tx)
-                .await?;
         if let Err(misfit) = may_end(is_review, review, open) {
             return Ok(Finished::Misfit(misfit));
+        }
+        if designs && !is_review && !has_design {
+            return Ok(Finished::NoDesign);
         }
         let progress = save_in(&mut tx, worker, saving).await?;
         let Progress::Saved(save) = progress else {
@@ -300,7 +314,21 @@ impl Store {
         .bind(&how_to_try)
         .execute(&mut *tx)
         .await?;
+        if designs {
+            // Nobody accepts it, because only the owner's yes to a design ends this phase.
+            sqlx::query(
+                "UPDATE results SET decision='accepted', decided_by='orchard',
+                decided_at=strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE space=? AND id=?",
+            )
+            .bind(space)
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
+        }
         close_run(&mut tx, worker, Ending::Finished).await?;
+        if designs && is_review {
+            open_reviews(&mut tx, space, task).await?;
+        }
         tx.commit().await?;
         Ok(Finished::Proposed(id))
     }
@@ -403,6 +431,9 @@ impl Store {
         found
             .decide(&mut tx, space, decide.result, &decided)
             .await?;
+        if only_accept {
+            draft_rights::end(&mut tx, (space, found.task()), tap.owner).await?;
+        }
         if !accepted {
             tell_note(
                 &mut tx,
@@ -501,7 +532,8 @@ impl Store {
             ("reopen", result, undoes.publication),
             (&results, &closes, &saves, undoes.opens),
             note,
-        )) + &ends(undoes.left_out);
+        )) + &ends(undoes.left_out)
+            + &(undoes.design).map_or_else(String::new, |seen| json(&("design", seen)));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap
             .earlier(&mut tx, &what, Touches::Accepted(result))
@@ -524,6 +556,31 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
         if !found.is_accepted || found.facts.publication != undoes.publication {
+            return Ok(Refusal::Outdated.into());
+        }
+        // Building began from the approved design. Whoever wants another one writes it, and approves it.
+        let is_behind: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM phases p JOIN publications b ON b.space=p.space AND b.task=p.task
+                WHERE p.space=? AND p.id=? AND p.designs=1)",
+        )
+        .bind(space)
+        .bind(&found.phase)
+        .fetch_one(&mut *tx)
+        .await?;
+        if is_behind {
+            return Ok(Refusal::Outdated.into());
+        }
+        let designs: bool = sqlx::query_scalar("SELECT designs FROM phases WHERE space=? AND id=?")
+            .bind(space)
+            .bind(&found.phase)
+            .fetch_one(&mut *tx)
+            .await?;
+        // What the owner sends back is about what they read.
+        let same = match undoes.design {
+            Some(seen) if designs => sees_reviewed(&mut tx, space, found.task(), seen).await?,
+            seen => seen.is_none() && !designs,
+        };
+        if !same {
             return Ok(Refusal::Outdated.into());
         }
         if note.is_empty() {
@@ -875,7 +932,7 @@ impl Proposal {
             SELECT r.space, r.id, ?, ?, ?, ?, ?, ?, ?, ?,
                 (SELECT json_group_array(json_array(id,review)) FROM (SELECT o.id, o.review
                     FROM results o JOIN phases q ON q.space=o.space AND q.id=o.phase
-                    WHERE o.space=r.space AND q.task=p.task AND o.files=r.files
+                    WHERE o.space=r.space AND q.task=p.task AND q.designs=p.designs AND o.files=r.files
                     AND o.publication=r.publication AND o.review IS NOT NULL ORDER BY o.rowid))
             FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
             WHERE r.space=? AND r.id=?",
@@ -994,7 +1051,11 @@ async fn tell_note(
 }
 
 /// True if someone told this phase something that no worker was handed.
-async fn has_unread(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<bool> {
+pub(crate) async fn has_unread(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+) -> Result<bool> {
     sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM deliveries d JOIN events e USING(space,seq)
         WHERE d.space=? AND d.phase=? AND d.state='pending' AND e.kind IN (?,?,?,?))",

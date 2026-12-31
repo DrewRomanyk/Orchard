@@ -78,7 +78,7 @@ export function Decide({ about, next, above, children }: { about?: ReactNode; ne
     <Into id={useContext(Dock)}>
       <div className="mx-auto grid max-w-216 grid-cols-[minmax(0,1fr)] gap-3" data-slot="decide">
         {!covered && above}
-        <div className={`flex items-center justify-end gap-2 empty:hidden @max-3xl:flex-wrap-reverse @max-xl:items-start @max-xl:*:min-h-11 @max-xl:*:[button]:flex-auto ${ACTS}`}>
+        <div className={`flex items-center justify-end gap-2 empty:hidden @max-3xl:flex-wrap-reverse @max-xl:items-start @max-xl:*:min-h-11 @max-xl:*:[a]:flex-auto @max-xl:*:[button]:flex-auto ${ACTS}`}>
           {(next || !covered && about) && (
             <div className="grid min-w-40 flex-1 grid-cols-[minmax(0,1fr)] self-center text-sm touch:select-none @max-3xl:order-last @max-3xl:min-h-0! @max-3xl:basis-full @max-3xl:empty:hidden">
               {!covered && about && <p className="flex min-w-0 gap-1 whitespace-nowrap @max-3xl:justify-center [&>:first-child]:truncate">{about}</p>}

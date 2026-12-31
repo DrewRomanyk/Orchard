@@ -159,6 +159,7 @@ pub(crate) async fn cancel(
     note: &str,
     initiative: Option<&str>,
 ) -> Result<Vec<Worker>> {
+    crate::draft_rights::end(tx, (tap.space, task), tap.owner).await?;
     // Afterwards the queue has none of them, and the task can come back.
     to_owner(tx, tap.space, Which::OfTask(task), DROPPED).await?;
     sqlx::query("INSERT INTO drops(space,task,at,by,note,initiative) VALUES (?,?,?,?,?,?)")

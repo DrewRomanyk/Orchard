@@ -73,6 +73,10 @@ name = "tries-again"
 path = "../../journeys/tries-again.rs"
 
 [[test]]
+name = "ask-then-design"
+path = "../../journeys/ask-then-design.rs"
+
+[[test]]
 name = "one-agent-per-phase"
 path = "../../journeys/one-agent-per-phase.rs"
 
@@ -171,6 +175,10 @@ path = "../../journeys/build-on-others.rs"
 [[test]]
 name = "open-as-an-artifact"
 path = "../../journeys/open-as-an-artifact.rs"
+
+[[test]]
+name = "draft-from-a-design"
+path = "../../journeys/draft-from-a-design.rs"
 
 [[test]]
 name = "review-loop"

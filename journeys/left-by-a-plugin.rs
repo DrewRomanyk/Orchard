@@ -406,14 +406,14 @@ fn that_somebody_wrote_to_the_agent_of_a_plugin_stays_with_the_work() {
     let packs = orchard.get("/api/packs");
     let mut flows =
         (packs.as_array().unwrap().iter()).flat_map(|pack| pack["workflows"].as_array().unwrap());
-    let shown = flows.find(|one| one["id"] == BUILD_A_CHANGE).unwrap();
+    let shown = flows.find(|one| one["id"] == SMALL_CHANGE).unwrap();
     let phases = shown["phases"].as_array().unwrap().iter().map(|phase| {
         let is_leads = phase["name"] == BUILD;
         let who = if is_leads { "lead_when_sure" } else { "owner" };
         json!({ "phase": phase["name"], "who": who, "needs": [] })
     });
     let set = json!({
-        "workflow": BUILD_A_CHANGE, "fingerprint": shown["fingerprint"],
+        "workflow": SMALL_CHANGE, "fingerprint": shown["fingerprint"],
         "phases": phases.collect::<Vec<_>>(), "leadAccountId": STAND_IN,
     });
     orchard.tap(&format!("/api/projects/{project}/accepts"), &set);

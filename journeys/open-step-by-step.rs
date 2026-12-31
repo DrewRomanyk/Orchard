@@ -215,11 +215,14 @@ impl Menu {
             newest,
             publication,
             plan: self.desk.plan(&self.task).await?.version,
+            accepted: 0,
             closes: &[],
             stops: &[],
             outdates: &[],
             left_out: None,
+            review: None,
             starts: None,
+            drafts: None,
             optional: &[],
             rollouts: if moves { &rights } else { &[] },
         };
@@ -623,6 +626,7 @@ async fn new_task(desk: &Desk, design: &str) -> Result<String> {
         proof: "",
         read_only: false,
         review: false,
+        designs: false,
         part_of: None,
         shares_agent: false,
         skills: &[],
@@ -907,11 +911,14 @@ async fn a_first_step_that_nobody_saw_yet_counts_as_open() -> Result<()> {
         newest: 2,
         publication: 1,
         plan: menu.desk.plan(&menu.task).await?.version,
+        accepted: 0,
         closes: &[],
         stops: &[],
         outdates: &[],
         left_out: None,
+        review: None,
         starts: None,
+        drafts: None,
         optional: &[],
         rollouts: &[],
     };
@@ -1041,11 +1048,14 @@ async fn a_yes_counts_only_for_the_question_that_was_shown() -> Result<()> {
         newest: 1,
         publication: 0,
         plan: menu.desk.plan(&menu.task).await?.version,
+        accepted: 0,
         closes: &[],
         stops: &[],
         outdates: &[],
         left_out: None,
+        review: None,
         starts: None,
+        drafts: None,
         optional: &[],
         rollouts: &[right],
     };
@@ -2009,11 +2019,14 @@ async fn a_flag_left_behind_is_shown_beside_those_of_a_newer_approval() -> Resul
         newest: 2,
         publication: 1,
         plan: menu.desk.plan(&menu.task).await?.version,
+        accepted: 0,
         closes: &[],
         stops: &[],
         outdates: &[],
         left_out: None,
+        review: None,
         starts: None,
+        drafts: None,
         optional: &[],
         rollouts: &[],
     };
@@ -2443,11 +2456,14 @@ async fn a_design_that_leaves_something_out_is_not_approved() -> Result<()> {
         newest: 1,
         publication: 0,
         plan: menu.desk.plan(&menu.task).await?.version,
+        accepted: 0,
         closes: &[],
         stops: &[],
         outdates: &[],
         left_out: None,
+        review: None,
         starts: None,
+        drafts: None,
         optional: &[],
         rollouts: &rights,
     };
@@ -2492,11 +2508,14 @@ async fn a_design_that_leaves_something_out_is_not_approved() -> Result<()> {
         revision: 1,
         newest: 1,
         publication: 0,
+        accepted: 0,
         closes: &[],
         stops: &[],
         outdates: &[],
         left_out: None,
+        review: None,
         starts: None,
+        drafts: None,
         optional: &[],
         rollouts: &rights,
     };
@@ -2773,6 +2792,67 @@ async fn older_data_moves_nothing_until_the_owner_says_so() -> Result<()> {
     menu.look_at_place().await?;
     menu.tick().await?;
     assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}
+
+/// No kind has both `share` and `draft`, and nobody adds one that has. If its files change afterwards, its
+/// steps still do nothing to a draft.
+#[tokio::test]
+async fn a_schedule_moves_nothing_that_is_a_draft() -> Result<()> {
+    for unfinished in [false, true] {
+        let menu = Menu::open().await?;
+        let mut kind = flags();
+        let more = [
+            ("unfinished", Type::YesNo),
+            ("ever", Type::YesNo),
+            ("again", Type::Number),
+        ];
+        kind.fields.extend(more.map(|(name, of)| Field {
+            name: name.into(),
+            of,
+            per_version: false,
+        }));
+        kind.draft = Some(orchard_core::artifact::DraftOf {
+            field: "unfinished".into(),
+            ever: "ever".into(),
+            again: "again".into(),
+            ends: "finish".into(),
+        });
+        let place = AtPlace::Looked(menu.look_at_place().await?);
+        let fields = vec![
+            ("on", Value::YesNo(false)),
+            ("share", Value::Number(0.0)),
+            ("variant", Value::Text("old".into())),
+            ("unfinished", Value::YesNo(unfinished)),
+            ("ever", Value::YesNo(unfinished)),
+            ("again", Value::Number(0.0)),
+        ];
+        let read = look("menu", menu.outside.version.to_string(), fields, None);
+        let flag = menu.keep(&menu.flag, &kind, Seen::Reading(&read)).await?;
+        let one = menu.view().await?;
+        let share = by_share();
+        let with = Values::from([("variant".into(), Value::Text("new".into()))]);
+        let shows = BTreeMap::from([("variant".to_owned(), "variant".to_owned())]);
+        let looked = Looked {
+            rollout: &one.id,
+            turn: one.turn,
+            flag: Some(flag),
+            place,
+            measured: None,
+            way: Some(Way {
+                share: &share,
+                with: &with,
+                shows: &shows,
+            }),
+            kind: &kind,
+            digest: menu.digest,
+            operation: &outside::request(),
+            words: &|_, given, _| Ok((given.clone(), words())),
+        };
+        let moved = menu.desk.store.move_on("home", looked, menu.now).await?;
+        let begins = matches!(moved, FlagMove::Now { .. });
+        assert_eq!(begins, !unfinished, "{moved:?}");
+    }
     Ok(())
 }
 

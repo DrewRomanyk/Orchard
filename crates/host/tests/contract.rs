@@ -159,6 +159,23 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     });
     add("Optional", [vec![json(&optional())], parts].concat());
     add("OptionalAdvice", vec![json(&optional_advice())]);
+    let begun = Designing {
+        accepted: None,
+        design: None,
+        versions: vec![],
+        review_again: None,
+        needs_review: None,
+        ..designing()
+    };
+    add("Designing", vec![json(&designing()), json(&begun)]);
+    let mut versions = designing().versions;
+    versions[0].review = None;
+    add("DesignVersion", versions.iter().map(json).collect());
+    let review = design_review();
+    add("DesignReview", vec![json(&review)]);
+    add("DesignFinding", review.findings.iter().map(json).collect());
+    let answers = review.findings.iter().filter_map(|one| one.answer.as_ref());
+    add("FindingAnswer", answers.map(json).collect());
     let alone = OffStep {
         part_of: None,
         ..off_step()
@@ -567,7 +584,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         all(PackFrom::ALL, |from| json(&Pack { from, ..pack() })),
     );
     let mut plain = pack().workflows.remove(0);
-    plain.optional = None;
+    (plain.optional, plain.brief_template) = (None, None);
     add("Workflow", vec![json(&pack().workflows[0]), json(&plain)]);
     add("SkillText", vec![json(&skill_text())]);
     add("Bundles", vec![json(&bundles())]);
@@ -712,6 +729,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         began_again_at: None,
         place_before: None,
         by_itself: None,
+        after_draft: None,
         ..artifact()
     };
     let field = ArtifactField {
@@ -818,6 +836,10 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ("ArtifactAction", [actions, vec![json(&action)]].concat()),
         ("Rules", vec![json(&rules())]),
         ("MayCreate", vec![json(&may_create()), json(&nobody_yet)]),
+        (
+            "MayDraft",
+            vec![json(&may_draft()), json(&MayDraft::default())],
+        ),
         ("ActionRule", vec![json(&action_rule()), json(&rule)]),
     ]
 }
@@ -876,6 +898,7 @@ fn interfaces() -> BTreeMap<String, Fields> {
 const PARTS: &[&str] = &[
     "AcceptBy",
     "ActsThen",
+    "AfterDraft",
     "Again",
     "Answered",
     "AskedNews",
@@ -902,6 +925,7 @@ const PARTS: &[&str] = &[
     "KindPlace",
     "KindSetting",
     "KindUse",
+    "AllowsDrafts",
     "MayCreateNow",
     "NeededHere",
     "OverrideProblem",
@@ -1061,6 +1085,7 @@ fn the_host_reads_what_the_client_sends() {
             "SeenRequest" => reads::<SeenRequest>(name, &body, required),
             "SeenWorker" => reads::<SeenWorker>(name, &body, required),
             "SeenSave" => reads::<SeenSave>(name, &body, required),
+            "SeenDesign" => reads::<SeenDesign>(name, &body, required),
             "PauseProject" => reads::<PauseProject>(name, &body, required),
             "ArchiveProject" => reads::<ArchiveProject>(name, &body, required),
             "SeenPullRequest" => reads::<SeenPullRequest>(name, &body, required),
@@ -1145,12 +1170,14 @@ fn the_host_reads_what_the_client_sends() {
             "FinishPullRequest" => reads::<FinishPullRequest>(name, &body, required),
             "LeavePullRequest" => reads::<LeavePullRequest>(name, &body, required),
             "BringKind" => reads::<BringKind>(name, &body, required),
+            "AcceptBrief" => reads::<AcceptBrief>(name, &body, required),
             "TakeOutKind" => reads::<TakeOutKind>(name, &body, required),
             "AgreeToKind" => reads::<AgreeToKind>(name, &body, required),
             "LookAtOverride" => reads::<LookAtOverride>(name, &body, required),
             "SetOverride" => reads::<SetOverride>(name, &body, required),
             "RemoveOverride" => reads::<RemoveOverride>(name, &body, required),
             "ConfirmPlace" => reads::<ConfirmPlace>(name, &body, required),
+            "YesAfterDraft" => reads::<YesAfterDraft>(name, &body, required),
             "TakeBackKind" => reads::<TakeBackKind>(name, &body, required),
             "ChoosePerson" => reads::<ChoosePerson>(name, &body, required),
             "LinkArtifact" => reads::<LinkArtifact>(name, &body, required),
@@ -1164,6 +1191,8 @@ fn the_host_reads_what_the_client_sends() {
             "HandleNews" => reads::<HandleNews>(name, &body, required),
             "SetRule" => reads::<SetRule>(name, &body, required),
             "SetMayCreate" => reads::<SetMayCreate>(name, &body, required),
+            "EndDrafts" => reads::<EndDrafts>(name, &body, required),
+            "YesToDrafts" => reads::<YesToDrafts>(name, &body, required),
             "DeclineWish" => reads::<DeclineWish>(name, &body, required),
             "PutWishAway" => reads::<PutWishAway>(name, &body, required),
             "LetRuleCount" => reads::<LetRuleCount>(name, &body, required),

@@ -24,8 +24,8 @@ use orchard_runner::{
 };
 use orchard_store::{
     Arrived, CheckState, CheckView, Decided, FoundSending, GH, IN_LINE, LinkedSending, NewSending,
-    PhaseView, ProjectView, ResultView, RulesFor, SendingState, SendingView, Speaker, Stood, Tap,
-    TaskView, There as Has, UpstreamView, Worked, within,
+    PhaseSummary, PhaseView, ProjectView, ResultView, RulesFor, SendingState, SendingView, Speaker,
+    Stood, Tap, TaskView, There as Has, UpstreamView, Worked, within,
 };
 use tokio::{
     runtime::Handle,
@@ -171,12 +171,62 @@ pub(super) fn begins<'a>(creates: Option<&'a Effective>, name: &str) -> Option<(
 
 type Phase<'a> = (&'a str, &'a PhaseView, &'a ResultView);
 
+/// Which yes of the owner a sending rests on.
+#[derive(Clone, Copy)]
+pub(super) enum Of<'a> {
+    /// All of the task is accepted.
+    Accepted,
+    /// As if they had accepted this result too.
+    Accepting(&'a str),
+    /// The approved design lets this result be a draft, whoever accepts it later.
+    Draft(&'a str),
+}
+
+impl<'a> Of<'a> {
+    pub(super) fn once(accepting: Option<&'a str>) -> Self {
+        accepting.map_or(Self::Accepted, Self::Accepting)
+    }
+}
+
+// A designer can start at an older commit than the builder, or never start if the owner wrote
+// the design. A retry must use the same base as the first send.
+fn work_of(view: &TaskView) -> impl Iterator<Item = (&PhaseSummary, &PhaseView)> {
+    view.summary
+        .phases
+        .iter()
+        .zip(&view.phases)
+        .filter(|(summary, phase)| summary.status != Status::LeftOut && !phase.designs)
+}
+
+/// All the work of a task.
+struct Span {
+    /// Where it began.
+    parent: Commit,
+    files: Commit,
+}
+
+impl Span {
+    /// Of a draft that went out already. The task can have other work since.
+    fn of_draft(view: &TaskView, what: &NewSending) -> Reply<Self> {
+        let first = work_of(view)
+            .next()
+            .and_then(|(_, phase)| phase.base.as_ref());
+        let Some(parent) = first else {
+            return Err(blocked(NO_START));
+        };
+        Ok(Self {
+            parent: Commit::parse(parent)?,
+            files: Commit::parse(&what.files)?,
+        })
+    }
+}
+
+const NO_START: &str = "Orchard does not know where this task started.";
+
 /// A finished task, as far as Orchard alone can tell.
 struct Finished<'a> {
-    /// Where its work began.
-    parent: Commit,
+    span: Span,
     last: &'a ResultView,
-    files: Commit,
     /// The phases with their results, and those of them that changed files.
     done: Vec<Phase<'a>>,
     worked: Vec<Phase<'a>>,
@@ -198,10 +248,7 @@ impl<'a> Finished<'a> {
             ));
         }
         let mut done = Vec::new();
-        for (summary, phase) in view.summary.phases.iter().zip(&view.phases) {
-            if summary.status == Status::LeftOut {
-                continue;
-            }
+        for (summary, phase) in work_of(view) {
             let result = summary.result.as_ref();
             let accepted = result.filter(|r| r.decision.as_ref().is_some_and(|d| d.accepted));
             let Some(result) = accepted else {
@@ -221,12 +268,14 @@ impl<'a> Finished<'a> {
             return Err(blocked("This task is merged already."));
         }
         let Some(parent) = &first.base else {
-            return Err(blocked("Orchard does not know where this task started."));
+            return Err(blocked(NO_START));
         };
         let worked = done.iter().copied();
         Ok(Self {
-            parent: Commit::parse(parent)?,
-            files: Commit::parse(&last.commit)?,
+            span: Span {
+                parent: Commit::parse(parent)?,
+                files: Commit::parse(&last.commit)?,
+            },
             last,
             worked: worked
                 .filter(|(_, phase, result)| phase.base.as_ref() != Some(&result.commit))
@@ -283,7 +332,7 @@ impl<'a> Finished<'a> {
     }
 
     /// The same without a word of an agent, for one that the owner does not read before it is opened.
-    fn plain(&self, outcome: &str, credit: &str) -> String {
+    fn plain(&self, outcome: &str, credit: &str, is_draft: bool) -> String {
         let mut text = format!("{}\n\n", outcome.trim());
         if self.worked.len() > 1 {
             text += "**Done in these phases**\n\n";
@@ -292,7 +341,10 @@ impl<'a> Finished<'a> {
             }
             text += "\n";
         }
-        self.facts(&mut text);
+        match is_draft {
+            true => text += DRAFT_SAYS,
+            false => self.facts(&mut text),
+        }
         apart(&(text + &signed(credit)))
     }
 
@@ -319,6 +371,10 @@ impl<'a> Finished<'a> {
     }
 }
 
+/// This stays there when the work is accepted later, so it says when it was so.
+const DRAFT_SAYS: &str = "**Orchard opened this as a draft before anybody accepted the work.** Its checks and \
+                          its reviews can still change it.\n\n";
+
 fn said(state: CheckState) -> &'static str {
     match state {
         CheckState::Pass => "passed",
@@ -344,7 +400,11 @@ fn later_line(title: &str, finished: &Finished<'_>, made: &[Vec<Worked>]) -> Str
     let last = finished.worked.iter().map(|(.., result)| &*result.summary);
     let line = before.chain(last).find_map(short_line);
     let line = line.filter(|line| title_problem(line).is_none());
-    line.unwrap_or_else(|| format!("{title}: later changes"))
+    line.unwrap_or_else(|| later(title))
+}
+
+fn later(title: &str) -> String {
+    format!("{title}: later changes")
 }
 
 /// The first sentence of a text, as one line that git and GitHub show whole.
@@ -579,6 +639,8 @@ struct Earlier<'a> {
     named: Option<&'a String>,
     artifact: Option<&'a String>,
     as_sent: bool,
+    /// As it is now.
+    draft: bool,
     stood: Stood,
     says: Words,
 }
@@ -611,6 +673,20 @@ impl Earlier<'_> {
             Stood::Closed => "closed",
             Stood::Merged => "merged",
         }
+    }
+
+    /// Why nothing goes onto it that nobody accepted yet.
+    fn takes_no_draft(&self) -> Option<String> {
+        let Self { number, .. } = self;
+        let why = match self.stood {
+            Stood::Open if self.draft => return None,
+            Stood::Open => "is no draft any more",
+            Stood::Closed => "was closed",
+            Stood::Merged => "was merged",
+        };
+        Some(format!(
+            "Pull request #{number} {why}, so nothing more goes there before you accept it."
+        ))
     }
 
     /// Why nothing can be sent after it.
@@ -655,23 +731,30 @@ impl Orchard {
         task: &str,
         accepting: Option<&str>,
     ) -> Reply<PullRequest> {
-        Ok(self.ready_to_send(task, accepting).await?.shown)
+        Ok(self.ready_to_send(task, Of::once(accepting)).await?.shown)
     }
 
     /// The task, as it is once the owner accepted this result too.
-    async fn view_once(&self, task: &str, accepted: Option<&str>) -> Reply<TaskView> {
+    async fn view_once(&self, task: &str, of: Of<'_>) -> Reply<TaskView> {
         let mut view = self.task_view(task).await?;
-        let Some(result) = accepted else {
+        let (Of::Accepting(result) | Of::Draft(result)) = of else {
             return Ok(view);
         };
-        let phases = view.summary.phases.iter_mut();
-        let phase = { phases }.find(|phase| {
+        let place = view.summary.phases.iter().position(|phase| {
             let own = phase.result.as_ref();
-            phase.status == Status::Result && own.is_some_and(|own| own.id == result)
+            let is_open = phase.status == Status::Result;
+            let is_done = matches!(of, Of::Draft(_)) && phase.status == Status::Done;
+            (is_open || is_done) && own.is_some_and(|own| own.id == result)
         });
-        let Some(phase) = phase else {
+        let Some(place) = place else {
             return Err(outdated("This result does not wait for you any more."));
         };
+        if let Of::Draft(_) = of {
+            // Those after it only read, and nothing of them is in what is sent.
+            view.summary.phases.truncate(place + 1);
+            view.phases.truncate(place + 1);
+        }
+        let phase = &mut view.summary.phases[place];
         phase.status = Status::Done;
         if let Some(own) = &mut phase.result {
             own.decision = Some(Decided {
@@ -696,7 +779,7 @@ impl Orchard {
     async fn there<'a>(
         &self,
         project: &'a ProjectView,
-        finished: &Finished<'_>,
+        span: &Span,
         opened: &[Arrived],
         onto: Option<&Commit>,
     ) -> Reply<There<'a>> {
@@ -711,12 +794,12 @@ impl Orchard {
         let said = runner(move || gh.look_at(&of)).await?;
         let base = self.newest(project, upstream).await?;
         let read_at = self.asked(project).read_at.unwrap_or_else(now);
-        let from = self.goes_on_from(project, upstream, finished, &base, opened);
+        let from = self.goes_on_from(project, upstream, span, &base, opened);
         let (from, merged_unsure) = from.await?;
         let parent = onto.unwrap_or(&from).clone();
         let copy = self.copy_of(&project.id).await?;
-        let (start, below) = (finished.parent.clone(), parent.clone());
-        let to = finished.files.clone();
+        let (start, below) = (span.parent.clone(), parent.clone());
+        let to = span.files.clone();
         let (joined, programs) = runner(move || {
             let joined = (!copy.is_ancestor(&start, &below)?).then_some(start);
             let programs = copy.programs(joined.as_ref().unwrap_or(&below), &to)?;
@@ -725,7 +808,7 @@ impl Orchard {
         .await?;
         let way = (&from, &parent);
         let came = joined.as_ref().filter(|_| onto.is_some());
-        let conflicts = self.may_go_there(project, upstream, finished, &base, way, came);
+        let conflicts = self.may_go_there(project, upstream, span, &base, way, came);
         let conflicts = conflicts.await?;
         let changed = [&programs.run[..], &programs.removed].concat();
         if !changed.is_empty() && said.takes_workflows == Some(false) {
@@ -752,9 +835,9 @@ impl Orchard {
         })
     }
 
-    /// With `accepting`, as if the owner had accepted that result already.
-    pub(super) async fn ready_to_send(&self, task: &str, accepting: Option<&str>) -> Reply<Ready> {
-        let mut view = self.view_once(task, accepting).await?;
+    pub(super) async fn ready_to_send(&self, task: &str, of: Of<'_>) -> Reply<Ready> {
+        let is_draft = matches!(of, Of::Draft(_));
+        let mut view = self.view_once(task, of).await?;
         // Nothing outside is asked for an archived one.
         let project = self.project_view(&view.summary.project).await?;
         if let Some(one) = &view.sending
@@ -762,7 +845,7 @@ impl Orchard {
         {
             // It can be there after all. Then nothing takes its place.
             self.look_at_sending(&view.summary.project, one).await?;
-            view = self.view_once(task, accepting).await?;
+            view = self.view_once(task, of).await?;
         }
         let instead = view.sending.as_ref().map(show::sending);
         if let Some(one) = &view.sending {
@@ -797,6 +880,10 @@ impl Orchard {
         if let Some(why) = against {
             return Err(blocked(why));
         }
+        let takes_no_draft = earlier.as_ref().filter(|_| is_draft);
+        if let Some(why) = takes_no_draft.and_then(Earlier::takes_no_draft) {
+            return Err(blocked(why));
+        }
         if let Some(one) = earlier.as_ref().filter(|one| one.stood != Stood::Open) {
             let here = (&*to.host, &*to.repository);
             if let Some(why) = self.older_is_open(one.id, None, here).await? {
@@ -812,7 +899,7 @@ impl Orchard {
             .as_ref()
             .map(|one| Commit::parse(&one.what.commit))
             .transpose()?;
-        let there = self.there(&project, &finished, &opened, open.as_ref());
+        let there = self.there(&project, &finished.span, &opened, open.as_ref());
         let there = there.await?;
         let There {
             upstream,
@@ -892,7 +979,7 @@ impl Orchard {
             all.into_iter().next()
         });
         let creates = new.and_then(|one| one.creates);
-        let to = finished.files.clone();
+        let to = finished.span.files.clone();
         let changes = self.compare(
             copy,
             finished.last.commit.clone(),
@@ -912,10 +999,16 @@ impl Orchard {
         let before = before
             .map(|old| &old.what)
             .filter(|old| old.result == finished.last.id && old.onto.is_some() == onto.is_some());
-        let plain = finished.plain(&view.outcome, &credit);
+        let plain = match onto {
+            // What is open keeps its text.
+            Some(_) => String::new(),
+            None => finished.plain(&view.outcome, &credit, is_draft),
+        };
         let title = one_line(&seen(&view.summary.title));
         let (title, mut text) = match (before, &onto) {
             (Some(old), _) => (old.title.clone(), old.text.clone()),
+            // Nobody reads the words of an agent before a draft goes out.
+            (None, Some(_)) if is_draft => (later(&title), String::new()),
             // The two commits stand below each other there.
             (None, Some(_)) => (later_line(&title, &finished, &made), String::new()),
             (None, None) => (title, finished.text(&view.outcome, &made, &credit)),
@@ -953,8 +1046,12 @@ impl Orchard {
             text: after(text),
         };
         let own_draft = matches!(begins("draft"), Some((Value::YesNo(true), _)));
-        let wish = (self.wish_to_send(&view, &project, accepting.map(|_| finished.files.as_str())))
-            .await?;
+        let files = finished.span.files.as_str();
+        let wish = match of {
+            Of::Accepted => self.wish_to_send(&view, &project, None).await?,
+            Of::Accepting(_) => self.wish_to_send(&view, &project, Some(files)).await?,
+            Of::Draft(_) => None,
+        };
         let mut words = own.clone();
         let (mut draft, mut gave) = (own_draft, Vec::new());
         // Words of the owner stay, and what is open already keeps its text.
@@ -981,7 +1078,7 @@ impl Orchard {
             own_text: own.text,
             own_draft,
         });
-        self.still_the_same(&view, &project, accepting).await?;
+        self.still_the_same(&view, &project, of).await?;
         let Programs { run, removed } = there.programs.clone();
         let programs = [&run[..], &removed].concat();
         let unsure = !programs.is_empty() && there.said.takes_workflows.is_none();
@@ -1035,7 +1132,7 @@ impl Orchard {
             plain,
             programs,
             shown,
-            files: finished.files,
+            files: finished.span.files,
             chose,
             creates,
         })
@@ -1066,14 +1163,24 @@ impl Orchard {
         };
         let place = place_of_kinds(&what.host, &what.repository);
         let task = &*view.summary.id;
-        let by_itself = match artifact {
+        let there = match artifact {
+            Some(id) => self
+                .store
+                .artifact(SPACE, id)
+                .await?
+                .map(|there| there.artifact),
+            None => None,
+        };
+        let by_itself = match &there {
+            // Nothing acts at a draft, and the yes after it names what does then.
+            None if what.draft => vec![],
+            Some(there) if known.names_later(there) => vec![],
             None => {
                 (self.acts_then(known, vec![At::At(&place)], RulesFor::Task(task, None))).await?
             }
-            Some(id) => {
-                let there = self.store.artifact(SPACE, id).await?;
-                let of = there.map(|there| there.artifact.place).unwrap_or_default();
-                (self.acts_then(known, known.places(&of), RulesFor::Task(task, Some(id)))).await?
+            Some(there) => {
+                let at = RulesFor::Task(task, Some(&there.id));
+                (self.acts_then(known, known.places(&there.place), at)).await?
             }
         };
         Ok(Some(Becomes {
@@ -1266,7 +1373,7 @@ impl Orchard {
         }
         fault::point("send asked");
         // All of this can take long, so no other tap waits for it. The store looks again.
-        let ready = self.ready_to_send(task, accepting).await;
+        let ready = self.ready_to_send(task, Of::once(accepting)).await;
         let ready = ready.and_then(|ready| {
             let wish = ready.shown.wish.as_ref().map(|wish| &wish.id);
             let same = is_same(&send.sends, &ready.shown.sends)
@@ -1445,10 +1552,13 @@ impl Orchard {
             return Err(blocked(why));
         }
         let parent = Commit::parse(&one.what.parent)?;
-        let finished = Finished::of(view)?;
+        let span = match one.of_design {
+            true => Span::of_draft(view, &one.what)?,
+            false => Finished::of(view)?.span,
+        };
         let opened = self.store.opened_so_far(SPACE, &view.summary.id).await?;
         let onto = one.what.onto.map(|_| &parent);
-        let there = self.there(&project, &finished, &opened, onto).await?;
+        let there = self.there(&project, &span, &opened, onto).await?;
         // What came in is the same as long as the result is, and the store compares that.
         if there.parent != parent {
             return Err(outdated(&format!(
@@ -1527,7 +1637,13 @@ impl Orchard {
         let state = opened(one);
         self.store.stands(SPACE, id, &state).await?;
         self.changed();
-        let SendingState::Opened { as_sent, stood, .. } = state else {
+        let SendingState::Opened {
+            as_sent,
+            stood,
+            draft,
+            ..
+        } = state
+        else {
             return Ok(None);
         };
         Ok(Some(Earlier {
@@ -1537,6 +1653,7 @@ impl Orchard {
             named: named.as_ref(),
             artifact: artifact.as_ref(),
             as_sent,
+            draft,
             stood,
             says,
         }))
@@ -1619,6 +1736,10 @@ impl Orchard {
         } else if got == one.there && says == *seen {
             return Ok(());
         } else {
+            if let Found::Elsewhere { number, .. } = found {
+                let number = i64::try_from(number).unwrap_or_default();
+                within(IN_LINE, self.store.found_elsewhere(SPACE, &one.id, number)).await?;
+            }
             within(IN_LINE, self.store.looked(SPACE, one, got, &says)).await?;
         }
         self.changed();
@@ -1816,6 +1937,10 @@ impl Orchard {
             if let SendingState::Opened { .. } = state {
                 fault::point("sending kept");
                 orchard.link_sent().await;
+                // The agent can have handed in the next commit for the draft meanwhile.
+                if one.of_design {
+                    orchard.create_soon();
+                }
             }
         });
     }
@@ -2110,12 +2235,12 @@ impl Orchard {
         &self,
         project: &ProjectView,
         upstream: &UpstreamView,
-        finished: &Finished<'_>,
+        span: &Span,
         base: &Commit,
         opened: &[Arrived],
     ) -> Reply<(Commit, bool)> {
         let sent = sent_before(opened)?;
-        let start = finished.parent.clone();
+        let start = span.parent.clone();
         if sent.is_empty() {
             return Ok((start, false));
         }
@@ -2157,7 +2282,7 @@ impl Orchard {
         &self,
         project: &ProjectView,
         upstream: &UpstreamView,
-        finished: &Finished<'_>,
+        span: &Span,
         base: &Commit,
         (from, parent): (&Commit, &Commit),
         came: Option<&Commit>,
@@ -2165,11 +2290,11 @@ impl Orchard {
         let copy = self.copy_of(&project.id).await?;
         let sides = Sides {
             parent: from.clone(),
-            files: finished.files.clone(),
+            files: span.files.clone(),
             there: base.clone(),
         };
         let (of, below) = (sides.clone(), parent.clone());
-        let (start, came) = (finished.parent.clone(), came.cloned());
+        let (start, came) = (span.parent.clone(), came.cloned());
         let limit = fault::patience().unwrap_or(COMPARING);
         let (more, same, undone, in_history) = runner(move || {
             // What came later than the start is this task's own.
@@ -2183,7 +2308,7 @@ impl Orchard {
         })
         .await?;
         if same {
-            return Err(blocked(match *parent == finished.parent {
+            return Err(blocked(match *parent == span.parent {
                 true => "This task changed no files, so there is nothing to send.",
                 false => {
                     "This result has the same files as what you sent before, so there is nothing \
@@ -2238,14 +2363,17 @@ impl Orchard {
         &self,
         view: &TaskView,
         project: &ProjectView,
-        accepting: Option<&str>,
+        of: Of<'_>,
     ) -> Reply<()> {
-        let now = self.view_once(&view.summary.id, accepting).await?;
+        let now = self.view_once(&view.summary.id, of).await?;
         let place = self.project_view(&project.id).await?;
+        let is_draft = matches!(of, Of::Draft(_));
         let task = |view: &TaskView| {
             let phases = view.summary.phases.iter().zip(&view.phases);
+            // A draft leaves while the checks run, so what they say changes nothing about it.
+            let checks = |all: &[_]| if is_draft { vec![] } else { all.to_vec() };
             let phases = phases
-                .map(|(phase, full)| (phase.status, phase.result.clone(), full.checks.clone()));
+                .map(|(phase, full)| (phase.status, phase.result.clone(), checks(&full.checks)));
             let title = view.summary.title.clone();
             (title, view.summary.plan.stage, phases.collect::<Vec<_>>())
         };

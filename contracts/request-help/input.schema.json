@@ -14,10 +14,10 @@
     "canContinue": { "description": "What a worker can still do without the answer.", "$ref": "#/$defs/text" },
     "attempts": { "description": "What you tried or read already, one thing in each.", "type": "array", "items": { "$ref": "#/$defs/text" }, "maxItems": 50 },
     "evidenceRefs": { "description": "IDs or commits that support the question. They are shown as words.", "type": "array", "items": { "$ref": "#/$defs/ref" }, "maxItems": 200, "uniqueItems": true },
-    "subjectRevision": { "description": "Copy design.subjectRevision from get_brief. For older briefs use publication- plus design.publication. Keep it out of owner-facing text.", "$ref": "#/$defs/ref" },
+    "subjectRevision": { "description": "Copy it from `design` in get_brief, or from `brief` before there is an approved design. Keep it out of owner-facing text.", "$ref": "#/$defs/ref" },
     "textFormat": { "enum": ["plain", "markdown"] },
     "designRef": {
-      "description": "The part of the approved design that the question is about.",
+      "description": "The part of the approved design, or of the brief before there is one, that the question is about.",
       "type": "object",
       "additionalProperties": false,
       "required": ["artifactRef"],

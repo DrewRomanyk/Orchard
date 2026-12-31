@@ -50,6 +50,9 @@ const DISK: &str = "500000 1000000";
 /// The Host as an owner has it.
 pub const REAL_LIMITS: Option<(&str, &str)> = Some(("ORCHARD_LIMITS", ""));
 
+/// Three steps, and no agent designs first.
+pub const SMALL_CHANGE: &str = "engineering/small-change";
+/// An agent designs with the owner before the same three steps.
 pub const BUILD_A_CHANGE: &str = "engineering/build-a-change";
 
 pub const DESIGN: &str = "## Outcome\n\nAt night nothing rings.\n\n## Acceptance\n\n- Between 22 \
@@ -938,7 +941,7 @@ impl Orchard {
 
     /// An approved task.
     pub fn add_task(&self, project: &str, title: &str) -> String {
-        self.add_task_with(project, title, BUILD_A_CHANGE)
+        self.add_task_with(project, title, SMALL_CHANGE)
     }
 
     pub fn add_task_with(&self, project: &str, title: &str, workflow: &str) -> String {
@@ -946,6 +949,18 @@ impl Orchard {
     }
 
     pub fn add_task_of(&self, project: &str, title: &str, workflow: &str, design: &str) -> String {
+        let id = self.draft_task(project, title, workflow, design);
+        let approval = json!({
+            "revision": 1, "newest": 1, "publication": 0, "plan": 0, "closes": [], "stops": [],
+            "outdates": [],
+        });
+        let task = self.tap(&format!("/api/tasks/{id}/approve"), &approval);
+        assert_eq!(task["phaseDetails"][0]["status"], "ready");
+        id
+    }
+
+    /// One whose design nobody approved yet.
+    pub fn draft_task(&self, project: &str, title: &str, workflow: &str, design: &str) -> String {
         let task = json!({
             "title": title,
             "outcome": "At night nothing rings.",
@@ -954,15 +969,8 @@ impl Orchard {
             "design": design,
         });
         let task = self.tap(&format!("/api/projects/{project}/tasks"), &task);
-        let id = task["id"].as_str().unwrap();
         assert_eq!(task["phaseDetails"][0]["status"], "blocked");
-        let approval = json!({
-            "revision": 1, "newest": 1, "publication": 0, "plan": 0, "closes": [], "stops": [],
-            "outdates": [],
-        });
-        let task = self.tap(&format!("/api/tasks/{id}/approve"), &approval);
-        assert_eq!(task["phaseDetails"][0]["status"], "ready");
-        id.into()
+        text(&task["id"]).into()
     }
 
     pub fn task(&self, task: &str) -> Value {
@@ -1199,28 +1207,38 @@ pub fn receiver(phase: &Value) -> Value {
     receiver
 }
 
+/// The number of the yes that a worker of this phase works from. An older Orchard knew only approvals.
+fn yes(task: &Value, phase: &Value) -> Value {
+    let yes = phase.get("yes");
+    yes.unwrap_or(&task["design"]["publication"]["number"])
+        .clone()
+}
+
 /// A note as the page sends it, with the approval and the worker on screen.
 pub fn note(task: &Value, name: &str, words: &str) -> (String, Value) {
     let phase = phase(task, name);
     let mut note = receiver(phase);
     note["text"] = words.into();
-    note["publication"] = task["design"]["publication"]["number"].clone();
+    note["publication"] = yes(task, phase);
     (format!("/api/phases/{}/notes", text(&phase["id"])), note)
 }
 
 /// How a tap on Start would look, with everything that is on screen.
 pub fn start(task: &Value, name: &str) -> (String, Value) {
     let phase = phase(task, name);
-    let body = json!({
+    let mut body = json!({
         "accountId": STAND_IN,
         "signedIn": STAND_IN,
-        "publication": task["design"]["publication"]["number"],
+        "publication": yes(task, phase),
         "plan": task["plan"]["version"],
         "generation": phase["run"]["generation"].as_i64().unwrap_or(0),
         "baseCommit": phase["baseCommit"],
         "earlier": phase["earlier"],
         "waiting": waiting(phase),
     });
+    if phase["designs"] == true && phase["review"] == true {
+        body["design"] = seen_design(task)["revision"].clone();
+    }
     (format!("/api/phases/{}/start", text(&phase["id"])), body)
 }
 
@@ -1266,6 +1284,22 @@ pub fn waiting(phase: &Value) -> Vec<&Value> {
     waiting.map(|message| &message["id"]).collect()
 }
 
+/// The newest design on screen, with the review that says the most about it.
+pub fn seen_design(task: &Value) -> Value {
+    let versions = task["designing"]["versions"].as_array();
+    let Some((newest, all)) = versions.and_then(|all| Some((all.last()?, all))) else {
+        return Value::Null;
+    };
+    let mut seen = json!({ "revision": newest["revision"] });
+    let mut before = all.iter().rev();
+    if let Some(one) =
+        before.find(|one| one.get("review").is_some() && one["accepted"] == newest["accepted"])
+    {
+        seen["review"] = one["review"]["resultId"].clone();
+    }
+    seen
+}
+
 /// The approval of the newest revision, with everything on screen that it ends.
 pub fn approval(task: &Value) -> Value {
     let phases = task["phaseDetails"].as_array().unwrap();
@@ -1288,7 +1322,44 @@ pub fn approval(task: &Value) -> Value {
     if task.get("leftOut").is_some() {
         body["leftOut"] = task["leftOut"]["id"].clone();
     }
+    if let Some(review) = seen_design(task)["review"].as_str() {
+        body["review"] = review.into();
+    }
+    if let Some(accepted) = task["designing"]["accepted"]["number"].as_i64() {
+        body["accepted"] = accepted.into();
+    }
     body
+}
+
+/// The same by an owner who wants no review of the design, while none is complete.
+pub fn without_review(task: &Value) -> Value {
+    assert!(task["designing"]["needsReview"].is_string(), "{task:#}");
+    let mut body = approval(task);
+    body["withoutReview"] = true.into();
+    body
+}
+
+/// The yes to the newest brief, with everything on screen that it ends. Nothing starts by itself.
+pub fn accepting(task: &Value) -> (String, Value) {
+    let seen = approval(task);
+    let designing = &task["designing"];
+    let body = json!({
+        "revision": designing["brief"]["number"], "newest": seen["newest"],
+        "accepted": designing["accepted"]["number"].as_i64().unwrap_or(0), "plan": seen["plan"],
+        "closes": seen["closes"], "stops": seen["stops"], "undoes": designing["undoes"],
+    });
+    (
+        format!("/api/tasks/{}/accept-brief", text(&task["id"])),
+        body,
+    )
+}
+
+/// What an approval or a yes to a brief carries, so that this step starts by itself.
+pub fn starts_itself(orchard: &Orchard, task: &Value, name: &str) -> Value {
+    json!({
+        "accountId": STAND_IN, "signedIn": orchard.signed_in(STAND_IN), "before": before(task),
+        "phases": seen_phases(task, &[name]), "startsFrom": orchard.starts_from(task),
+    })
 }
 
 pub fn resume(task: &Value, name: &str) -> (String, Value) {

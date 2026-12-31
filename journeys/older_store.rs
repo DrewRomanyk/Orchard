@@ -94,6 +94,7 @@ impl Host {
             review: false,
             part_of: None,
             shares_agent: false,
+            designs: false,
             skills: &[],
         };
         let task = NewTask {
@@ -114,11 +115,14 @@ impl Host {
             newest: 1,
             publication: 0,
             plan: 0,
+            accepted: 0,
             closes: &[],
             stops: &[],
             outdates: &[],
             left_out: None,
+            review: None,
             starts: None,
+            drafts: None,
             optional: &[],
             rollouts: &[],
         };

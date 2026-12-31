@@ -172,6 +172,7 @@ pub fn phase() -> Phase {
         proof: s("The cases"),
         read_only: false,
         lead_accepts_if: None,
+        yes: 3,
         status: PhaseStatus::Ready,
         base_moved: false,
         went_ahead: false,
@@ -201,6 +202,7 @@ pub fn phase() -> Phase {
         handoff_blocked: None,
         part_of: None,
         shares_agent: None,
+        designs: None,
         same_agent: None,
     }
 }
@@ -322,6 +324,7 @@ pub fn full_phase() -> Phase {
         }),
         part_of: Some(s("Build")),
         shares_agent: Some(true),
+        designs: Some(true),
         same_agent: Some(RunOfTask {
             phase_id: s("p-0"),
             generation: 2,
@@ -774,15 +777,84 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         wish: None,
         said_no: None,
         rules_rest: None,
+        drafts: None,
         left_out: None,
         rest: None,
         drafted_by: None,
         came_from: None,
         review: None,
+        designing: None,
         optional: None,
         off_steps: None,
         rollouts: vec![],
         rollout_plans: None,
+    }
+}
+
+pub fn designing() -> Designing {
+    let run = |phase: &str| RunOfTask {
+        phase_id: s(phase),
+        generation: 1,
+        model: None,
+    };
+    let text = |number| DesignRevision {
+        number,
+        text: s("# Quiet hours"),
+    };
+    let version = |revision, wrote: Option<RunOfTask>| DesignVersion {
+        revision,
+        by: s("Drew"),
+        at: s(AT),
+        accepted: 1,
+        for_brief: wrote.is_some(),
+        reviews: vec![run("p-0")],
+        wrote,
+        review: Some(design_review()),
+    };
+    Designing {
+        brief: text(1),
+        versions: vec![version(2, None), version(3, Some(run("p-1")))],
+        undoes: vec![s("p-1")],
+        template: s("# Outcome"),
+        accepted: Some(Publication {
+            number: 1,
+            revision: 1,
+            by: s("Drew"),
+            at: s(AT),
+        }),
+        design: Some(text(3)),
+        review_again: Some(s("p-0")),
+        needs_review: Some(s("p-0")),
+    }
+}
+
+pub fn design_review() -> DesignReview {
+    let answer = |became| FindingAnswer {
+        became,
+        why: s("Under Acceptance."),
+        revision: 3,
+    };
+    let found = |answer| DesignFinding {
+        found: Finding {
+            weight: Weight::Matters,
+            text: s("No case says how anybody sees that it is quiet."),
+            evidence: s("Acceptance has one case, about the switch."),
+            place: None,
+        },
+        answer,
+    };
+    DesignReview {
+        result_id: s("r-2"),
+        account_id: s("a-1"),
+        at: s(AT),
+        word: ReviewWord::Findings,
+        summary: s("It can be built, but not tried."),
+        gaps: vec![s("Nobody can tell what a holiday is.")],
+        findings: vec![
+            found(None),
+            found(Some(answer(FindingBecame::Repaired))),
+            found(Some(answer(FindingBecame::NotFollowed))),
+        ],
     }
 }
 
@@ -1362,8 +1434,10 @@ pub fn inbox_item(section: Section, kind: InboxKind, full: bool) -> InboxItem {
         artifact_id: full.then(|| s("artifact-1")),
         action_id: full.then(|| s("action-1")),
         questions: full.then_some(3),
+        unreviewed: full.then_some(Unreviewed::Changed),
         why: full.then(|| s("The test passed.")),
         step: full.then(|| latest_step(LogKind::Ran)),
+        is_design: full.then_some(true),
     }
 }
 
@@ -1744,6 +1818,7 @@ pub fn pack() -> Pack {
             description: s("From design to review"),
             fingerprint: s("f1"),
             design_template: s("# Outcome"),
+            brief_template: Some(s("# What you want")),
             phases: vec![WorkflowPhase {
                 name: s("Build"),
                 purpose: s("Make it work"),
@@ -1752,6 +1827,7 @@ pub fn pack() -> Pack {
                 skills: vec![s("review")],
                 part_of: Some(s("Check")),
                 shares_agent: None,
+                designs: Some(true),
                 review: Some(true),
                 optional: Some(true),
                 accept: Some(SuggestedAccept {
@@ -1811,6 +1887,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "ConfirmPlace",
             json!({"requestId": "1", "place": "shop/new", "byItself": [acts_then()]}),
         ),
+        (
+            "YesAfterDraft",
+            json!({"requestId": "1", "version": "9c1d", "again": 1, "byItself": [acts_then()]}),
+        ),
         ("TakeBackKind", json!({"requestId": "1", "at": AT})),
         (
             "ChoosePerson",
@@ -1833,7 +1913,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "ActOnArtifact",
             json!({"requestId": "1", "action": "set_percent", "input": [{"name": "percent", "value": 25}],
-            "version": "9c1d", "reading": 3, "shown": "f1", "proposal": "action-1", "againOf": "action-0", "retryOf": "action-2"}),
+            "version": "9c1d", "reading": 3, "shown": "f1", "proposal": "action-1", "againOf": "action-0", "retryOf": "action-2",
+            "byItself": [acts_then()]}),
         ),
         (
             "SetRule",
@@ -1847,6 +1928,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "SetMayCreate",
             json!({"requestId": "1", "number": 0, "who": "worker", "draft": true, "words": false, "says": "s", "shown": "mark"}),
         ),
+        ("EndDrafts", json!({"requestId": "1", "number": 1})),
         ("DeclineWish", json!({"requestId": "1", "wish": "w"})),
         ("PutWishAway", json!({"requestId": "1", "wish": "w"})),
         (
@@ -1997,14 +2079,22 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "NewRevision",
-            json!({"requestId": "1", "text": "# d", "after": 1}),
+            json!({"requestId": "1", "text": "# d", "after": 1, "isDesign": true, "accepted": 1}),
+        ),
+        (
+            "AcceptBrief",
+            json!({"requestId": "1", "revision": 1, "text": "# d", "newest": 2, "accepted": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
+            "stops": [{"phaseId": "p", "generation": 3}], "undoes": ["p"],
+            "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
+            "asks": asks(), "startsFrom": "main", "tries": 0}}),
         ),
         (
             "Approval",
-            json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
-            "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "leftOut": "l",
+            json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "accepted": 1, "plan": 1, "closes": [{"id": "q", "version": 2}],
+            "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "review": "r2", "withoutReview": true, "leftOut": "l",
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
             "asks": asks(), "startsFrom": "main", "tries": 3},
+            "drafts": {"says": "s", "shown": "mark"},
             "optional": [{"part": "phase", "name": "Rollout", "on": true}],
             "rollouts": [{"says": "Orchard moves “menu” by itself.", "shown": "k1 k2"}]}),
         ),
@@ -2028,6 +2118,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "MoveRollout",
             json!({"requestId": "1", "does": "yes", "asks": "again 10% 1800000000000", "shown": "[4,2,0.0,true]"}),
         ),
+        ("YesToDrafts", json!({"says": "s", "shown": "mark"})),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
         ("SeenSetting", json!({"number": 2, "ended": true})),
         ("SeenTask", json!({"taskId": "t", "state": "[3]"})),
@@ -2156,6 +2247,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("SeenRequest", json!({"id": "q", "version": 2})),
         ("SeenWorker", json!({"phaseId": "p", "generation": 3})),
         ("SeenSave", json!({"phaseId": "p", "number": 3})),
+        ("SeenDesign", json!({"revision": 3, "review": "r2"})),
         (
             "PauseProject",
             json!({"requestId": "1", "newest": 0, "stops": [{"phaseId": "p", "generation": 3}],
@@ -2185,19 +2277,20 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "Start",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1, "generation": 0,
             "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "pause": 1, "pace": 2,
-            "asks": {"model": "big", "effort": "high"}, "keep": true}),
+            "asks": {"model": "big", "effort": "high"}, "keep": true, "design": 3}),
         ),
         (
             "Continue",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1,
-            "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "save": 1, "setAside": "refs/x", "newerBase": "c9",
+            "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "save": 1, "setAside": "refs/x", "newerBase": "c9", "design": 3,
             "pause": 1, "pace": 2, "asks": {"model": "big", "effort": "high"}}),
         ),
         (
             "Reopen",
             json!({"requestId": "1", "resultId": "r", "publication": 1, "undoes": ["r2"],
             "closes": [{"id": "q", "version": 2}], "saves": [{"phaseId": "p", "number": 3}],
-            "opens": {"id": "i", "version": 2}, "leftOut": "l", "note": "n"}),
+            "opens": {"id": "i", "version": 2}, "leftOut": "l",
+            "design": {"revision": 3, "review": "r2"}, "note": "n"}),
         ),
         (
             "ResultDecision",
@@ -2284,7 +2377,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "proposal": 4, "leaves": ["button"], "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
             "startsFrom": "main", "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}],
             "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3,
-            "optional": [{"key": "format", "chosen": [{"part": "phase", "name": "Rollout", "on": true}]}]}),
+            "optional": [{"key": "format", "chosen": [{"part": "phase", "name": "Rollout", "on": true}]}],
+            "drafts": {"says": "s", "shown": "mark"}}),
         ),
         (
             "UsualAgent",
@@ -2328,6 +2422,7 @@ pub fn proposal_line(full: bool) -> ProposalLine {
         },
         design: s("## Outcome"),
         approves: full,
+        is_brief: full.then_some(true),
         waits: vec![proposal_wait(None, Some(s("format")))],
         initiative_id: full.then(|| s("i-1")),
         flag: full.then(|| s("new-export")),
@@ -2630,6 +2725,8 @@ pub fn sent(state: SendingState) -> SentPullRequest {
         changed: false,
         onto: false,
         draft: open,
+        before_yes: open,
+        work: s("c1"),
         not_linked: false,
         allowed_by: open.then(|| s("Orchard opens a pull request by itself.")),
         wish: open.then(|| s("w1")),
@@ -2690,6 +2787,12 @@ pub fn full_task() -> Task {
             rule: Some(1),
             says: Some(s("Orchard opens a pull request by itself.")),
         }),
+        drafts: Some(AllowsDrafts {
+            number: 1,
+            says: s("As soon as the work of this task is handed in, Orchard opens it."),
+            by: s("Drew"),
+            at: s(AT),
+        }),
         left_out: Some(LeftOut {
             id: s("l-1"),
             phase_ids: vec![s("p-2")],
@@ -2704,6 +2807,7 @@ pub fn full_task() -> Task {
             last: Some(s("l-1")),
         }),
         drafted_by: Some(s("Claude Code")),
+        designing: Some(designing()),
         optional: Some(vec![optional()]),
         off_steps: Some(vec![off_step()]),
         came_from: Some(CameFrom {
@@ -2980,6 +3084,7 @@ pub fn kind_action() -> KindAction {
             "“Turn it up” then happens with whatever is there when it runs.",
         )),
         rests: Some(s("The kind has no action `set_percent`.")),
+        only_you: Some(true),
         risk: Some(s("If another program writes the file, one change is lost.")),
         later: Some(KindLater {
             minutes: 60,
@@ -3104,6 +3209,7 @@ fn merges() -> ActsThen {
         action: s("merge"),
         title: s("Merge"),
         shown: s("c04d"),
+        who: None,
     }
 }
 
@@ -3112,6 +3218,7 @@ pub fn acts_then() -> ActsThen {
         action: s("set_percent"),
         title: s("Change the switch"),
         shown: s("3f9a"),
+        who: None,
     }
 }
 
@@ -3203,6 +3310,17 @@ pub fn artifact() -> Artifact {
         began_again_at: Some(s(AT)),
         place_before: Some(s("shop/old")),
         by_itself: Some(vec![acts_then()]),
+        after_draft: Some(AfterDraft {
+            still: true,
+            again: 1,
+            by_itself: vec![
+                acts_then(),
+                ActsThen {
+                    who: Some(WhoMay::Lead),
+                    ..merges()
+                },
+            ],
+        }),
     }
 }
 
@@ -3322,6 +3440,17 @@ pub fn may_create() -> MayCreate {
             rests: Some(s("This project is paused.")),
         }),
         why: Some(s("Nobody opens anything there.")),
+    }
+}
+
+pub fn may_draft() -> MayDraft {
+    MayDraft {
+        says: Some(s(
+            "As soon as the work of this task is handed in, Orchard opens it.",
+        )),
+        shown: Some(s("mark")),
+        why: Some(s("GitHub does not answer.")),
+        after_yes: Some(true),
     }
 }
 
