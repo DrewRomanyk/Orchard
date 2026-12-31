@@ -524,6 +524,7 @@ test("the offline message stays in sight on every page of a task", async ({ page
 });
 
 test("a lost answer is not taken for success, and trying again does nothing twice", async ({ page, orchard }) => {
+  orchard.oneRequestPerConnection();
   await orchard.open("projects/new");
   await useRepository(page);
   await page.getByLabel("Repository folder").fill("/Users/drew/guide");
@@ -532,11 +533,12 @@ test("a lost answer is not taken for success, and trying again does nothing twic
   const add = page.getByRole("button", { name: "Add project" });
   await add.click();
   await expect(page.getByRole("alert")).toContainText("it is not known whether this happened");
+  expect(orchard.sent()).toHaveLength(1);
   orchard.mock.loseAnswers = false;
   await expect(add).toHaveAttribute("aria-disabled", "false", { timeout: 8000 });
   await add.click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Guide");
-  expect(orchard.sent().length).toBeGreaterThan(1);
+  expect(orchard.sent()).toHaveLength(2);
   expect(new Set(orchard.sent().map((s) => s.body.requestId)).size).toBe(1);
   expect(orchard.mock.world.projects.filter((p) => p.name === "Guide")).toHaveLength(1);
 });

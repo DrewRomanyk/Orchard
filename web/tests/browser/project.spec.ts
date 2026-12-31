@@ -1166,6 +1166,7 @@ test("new work starts from the branch that the folder stands on, unless the owne
 
 test("a lost answer is asked again for the same branch, also if the folder stands on another one by then", async ({ page, orchard }) => {
   const { mock } = orchard;
+  orchard.oneRequestPerConnection();
   await orchard.open("projects/new");
   await useRepository(page);
   await page.getByLabel("Repository folder").fill("/Users/drew/guide");
@@ -1174,6 +1175,7 @@ test("a lost answer is asked again for the same branch, also if the folder stand
   mock.loseAnswers = true;
   await add(page).click();
   await expect(page.getByRole("alert")).toContainText("not known whether this happened");
+  expect(orchard.sent()).toHaveLength(1);
   mock.loseAnswers = false;
   mock.standsOn.set("/Users/drew/guide", "topic");
   await page.goto(`${orchard.url}#/accounts`);
@@ -1181,6 +1183,7 @@ test("a lost answer is asked again for the same branch, also if the folder stand
   await expect(base(page)).toHaveValue("main");
   await add(page).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Guide");
+  expect(orchard.sent()).toHaveLength(2);
   const [first, again] = orchard.sent();
   expect(again!.body).toEqual(first!.body);
 });
