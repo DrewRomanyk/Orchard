@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { ALSO_ON_A_MAC } from "./on-a-mac.mjs";
 
 let root, repo, home;
-const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: "pipe" }).trim();
+const git = (...args) => execFileSync("git", args, { cwd: repo, env: env(), encoding: "utf8", stdio: "pipe" }).trim();
 const write = (path, text) => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
@@ -117,11 +117,10 @@ const trunk = (files, onto = "origin/trunk") => commit(files, { onto, branch: "t
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "merge-")));
   [repo, home] = [join(root, "repo"), join(root, "home")];
-  write(join(home, ".gitconfig"), "[user]\nname = Somebody\nemail = somebody@example.test\n");
-  execFileSync("git", ["init", "--quiet", "--bare", join(root, "origin")]);
-  execFileSync("git", ["init", "--quiet", "-b", "trunk", repo]);
-  git("config", "user.name", "Somebody");
-  git("config", "user.email", "somebody@example.test");
+  // Git can keep writing in either repository after the push or fetch has returned.
+  write(join(home, ".gitconfig"), "[user]\nname = Somebody\nemail = somebody@example.test\n[maintenance]\nauto = false\n");
+  execFileSync("git", ["init", "--quiet", "--bare", join(root, "origin")], { env: env() });
+  execFileSync("git", ["init", "--quiet", "-b", "trunk", repo], { env: env() });
   git("remote", "add", "origin", join(root, "origin"));
   write(join(repo, "shared.txt"), "first\n");
   // All of them, because a list lacks what one of them imports later.
@@ -137,7 +136,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-const env = () => ({ ...process.env, HOME: home, PATH: [join(root, "bin"), process.env.PATH].join(delimiter) });
+const env = () => ({ ...process.env, HOME: home, GIT_CONFIG_GLOBAL: join(home, ".gitconfig"), PATH: [join(root, "bin"), process.env.PATH].join(delimiter) });
 const AS_A_MAC = ["--import", 'data:text/javascript,Object.defineProperty(process, "platform", { value: "darwin" })'];
 function run(...args) {
   const { status, stdout, stderr } = spawnSync(process.execPath, [...AS_A_MAC, "scripts/merge.mjs", ...args], { cwd: repo, env: env(), encoding: "utf8" });
@@ -1068,6 +1067,12 @@ test("a Mac's part that somebody stops has no result, also on a Mac", async () =
   child.kill("SIGTERM");
   assert.equal(await ends, 1);
   assert.equal(ofMac(head)[0], "error No result: somebody stopped it");
+});
+
+test("neither temporary repository leaves Git maintenance to race cleanup, also on a Mac", () => {
+  for (const folder of [repo, join(root, "origin")]) {
+    assert.equal(git("-C", folder, "config", "--bool", "--default", "true", "maintenance.auto"), "false", folder);
+  }
 });
 
 test("each test here that plays the Mac's part runs on a Mac too", () => {
