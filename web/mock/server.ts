@@ -1919,7 +1919,7 @@ export class Mock {
       commit: commitOf(id), title: before ? phase.result.summary.split(". ")[0]!.replace(/\.$/, "") : task.title, sentAt: iso(), letBe: false, onto: before !== undefined, draft: true, beforeYes: true, allowedBy: task.drafts.says,
     };
     if (!before) this.#becomes.add(task.id);
-    task.afterAcceptance = { hasWork: true, accept: [], onlyAccept: [], send: [], nothing: "The draft is on its way." };
+    task.afterAcceptance = { hasWork: true, accept: [], onlyAccept: [], sendDraft: [], send: [], nothing: "The draft is on its way." };
     this.#later(3, () => this.sent(task));
   }
 
@@ -3298,6 +3298,9 @@ export class Mock {
       const result = phase.result;
       if (!result || result.decision || phase.status !== "result" || result.id !== b.resultId || result.commit !== b.commit) throw outdated("This is not the newest result any more.");
       if (b.publication !== publication) throw outdated("The brief was approved again after this result was made.");
+      const choice = b.sends ? b.sends.draft ? "sendDraft" : "send" : b.decision === "only_accept" ? "onlyAccept" : "accept";
+      const effects = task.afterAcceptance?.[choice].map(({ fact }) => fact) ?? [];
+      if (b.decision !== "send_back" && JSON.stringify(b.effects ?? []) !== JSON.stringify(effects)) throw outdated("This changed. Look again.");
       const now = this.#required(phase, task, b.commit);
       if (seenAs(b.checks) !== seenAs(now)) throw outdated("The checks changed after this was shown.");
       const passed = now.every((c) => c.state === "pass");

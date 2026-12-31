@@ -150,6 +150,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "Task",
         vec![json(&task(design(), vec![], vec![])), json(&full)],
     );
+    add("AcceptanceFact", vec![json(&acceptance_effect().fact)]);
     add("AcceptanceEffect", vec![json(&acceptance_effect())]);
     add("AfterAcceptance", vec![json(&full.after_acceptance)]);
     add("LeftOut", vec![json(&full.left_out)]);

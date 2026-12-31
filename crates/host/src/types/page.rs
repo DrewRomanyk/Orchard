@@ -165,6 +165,7 @@ fn the_page_has_the_types_of_the_host() {
     all.push(declared::<PaidByUse>(&cfg));
     all.push(declared::<AwaitedFlag>(&cfg));
     all.push(declared::<VersionOf>(&cfg));
+    all.push(declared::<AcceptanceFact>(&cfg));
     all.push(declared::<Sends>(&cfg));
     all.push(declared::<NotPassed>(&cfg));
     all.push(declared::<Becomes>(&cfg));

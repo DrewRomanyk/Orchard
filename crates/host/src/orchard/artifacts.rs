@@ -902,6 +902,58 @@ impl Orchard {
         Ok(all.collect())
     }
 
+    async fn merge_on(
+        &self,
+        id: &str,
+        all: &AllKinds,
+        artifact: &ArtifactView,
+    ) -> Reply<Option<(String, AcceptanceEffect)>> {
+        if let Some(known) = all.named(&artifact.kind)
+            && known.kind.icon.as_deref() == Some("pull_request")
+            && super::show::is_open_for(id, artifact)
+            && let Some(merge) = self.merging(known, artifact).await?
+        {
+            let at = artifact.link.as_deref().unwrap_or(&artifact.theirs);
+            let name = at
+                .strip_prefix("https://github.com/")
+                .unwrap_or(at)
+                .replace("/pull/", "#");
+            let effect = AcceptanceEffect {
+                fact: AcceptanceFact {
+                    kind: merge.kind,
+                    target: format!("{}@{}", artifact.id, artifact.version),
+                    later: merge.later,
+                    then: merge.rule.into_iter().collect(),
+                },
+                says: format!("{name} — {}", merge.says),
+            };
+            return Ok(Some((merge.says, effect)));
+        }
+        Ok(None)
+    }
+
+    pub(super) async fn linked_merges(&self, id: &str) -> Reply<Vec<AcceptanceEffect>> {
+        let linked = self
+            .store
+            .news_on_page_except(SPACE, id, false, super::show::QUIET)
+            .await?;
+        if linked.is_empty() {
+            return Ok(vec![]);
+        }
+        let all = self.all_kinds().await?;
+        let there = self.store.artifacts(SPACE).await?;
+        let mut merges = vec![];
+        for one in linked {
+            if let Some(artifact) = there.iter().find(|a| a.id == one.link.artifact)
+                && let Some((_, effect)) = self.merge_on(id, &all, artifact).await?
+            {
+                merges.push(effect);
+            }
+        }
+        merges.sort_by(|a, b| a.fact.target.cmp(&b.fact.target));
+        Ok(merges)
+    }
+
     /// What is linked to a task, and what its phases wait for.
     pub(super) async fn with_artifacts(
         &self,
@@ -937,12 +989,7 @@ impl Orchard {
                 let all = all.iter();
                 all.map(|one| news(known, artifact, one)).collect()
             };
-            if !over
-                && let Some(known) = known
-                && known.kind.icon.as_deref() == Some("pull_request")
-                && super::show::is_open_for(id, artifact)
-                && let Some(says) = self.merging(known, artifact).await?
-            {
+            if !over && let Some((says, effect)) = self.merge_on(id, &all, artifact).await? {
                 if task.merging.is_none()
                     || task
                         .pull_request
@@ -950,19 +997,9 @@ impl Orchard {
                         .and_then(|sent| sent.artifact_id.as_ref())
                         == Some(&artifact.id)
                 {
-                    task.merging = Some(says.clone());
+                    task.merging = Some(says);
                 }
-                let at = artifact.link.as_deref().unwrap_or(&artifact.theirs);
-                let name = at
-                    .strip_prefix("https://github.com/")
-                    .unwrap_or(at)
-                    .replace("/pull/", "#");
-                merges.push(AcceptanceEffect {
-                    kind: AcceptanceKind::Merge,
-                    target: format!("{}@{}", artifact.id, artifact.version),
-                    later: false,
-                    says: format!("{name} — {says}"),
-                });
+                merges.push(effect);
             }
             task.artifacts.push(TaskArtifact {
                 link_id: one.link.id.clone(),
@@ -972,7 +1009,7 @@ impl Orchard {
                 asks_again: one.asks_again,
             });
         }
-        merges.sort_by(|a, b| a.target.cmp(&b.target));
+        merges.sort_by(|a, b| a.fact.target.cmp(&b.fact.target));
         if waits.is_empty() {
             return Ok((task, merges));
         }

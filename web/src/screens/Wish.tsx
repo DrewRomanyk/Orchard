@@ -40,7 +40,7 @@ export function Asked({ task, wish: { id, by, state, why, problem, at } }: { tas
           <>
             {reason}
             {!problem && task.afterAcceptance && (
-              <p className="text-sm text-muted-foreground"><Effects after={task.afterAcceptance} tap="accept" /></p>
+              <div className="text-sm text-muted-foreground"><Effects after={task.afterAcceptance} tap="accept" /></div>
             )}
             {decline}
           </>
@@ -110,9 +110,21 @@ export function Theirs({ task, wish: { id, by, gave, why, problem }, own, busy, 
   );
 }
 
-export function Effects({ after, tap }: { after: AfterAcceptance; tap: "accept" | "onlyAccept" | "send" }) {
-  const effects = after[tap];
-  return effects.length ? effects.map(({ kind, target, says }) => (
-    <span key={kind + target} className="block wrap-anywhere"><Inert text={says} /></span>
-  )) : after.nothing;
+export function Effects({ after, tap }: { after: AfterAcceptance; tap: "accept" | "onlyAccept" | "send" | "sendDraft" }) {
+  const anyway = after.onlyAccept;
+  const chosen = after[tap].slice(anyway.length);
+  const list = (title: string, items: AfterAcceptance["accept"]) => (
+    <div>
+      <div className="font-medium text-foreground">{title}</div>
+      <ul aria-label={title} className="list-disc space-y-1 pl-4">
+        {items.map(({ fact, says }) => <li key={fact.kind + fact.target} className="wrap-anywhere"><Inert text={says} /></li>)}
+      </ul>
+    </div>
+  );
+  return (
+    <div className="space-y-2 text-left">
+      {chosen.length ? list("After you accept", chosen) : !anyway.length && after.nothing}
+      {anyway.length > 0 && list("Happens anyway", anyway)}
+    </div>
+  );
 }

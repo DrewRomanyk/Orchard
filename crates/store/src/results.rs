@@ -349,7 +349,10 @@ impl Store {
     /// The owner accepts exactly this commit for the current approval, or sends it back. Only
     /// an accepted result makes a phase done. This starts nothing.
     pub async fn decide(&self, tap: Tap<'_>, decide: Decide<'_>) -> Result<Tapped<()>> {
-        self.decided(tap, decide, Sends::default()).await
+        self.decided(tap, decide, Sends::default(), None, |_| {
+            std::future::ready(true)
+        })
+        .await
     }
 
     /// The owner sends it back, and the phase goes on once, as after
@@ -364,7 +367,8 @@ impl Store {
             goes_on: Some(goes_on),
             ..Sends::default()
         };
-        self.decided(tap, decide, sends).await
+        self.decided(tap, decide, sends, None, |_| std::future::ready(true))
+            .await
     }
 
     /// The same, with what they chose for the findings of the review of this change.
@@ -374,14 +378,30 @@ impl Store {
         decide: Decide<'_>,
         sends: Sends<'_>,
     ) -> Result<Tapped<()>> {
-        self.decided(tap, decide, sends).await
+        self.decided(tap, decide, sends, None, |_| std::future::ready(true))
+            .await
     }
 
-    async fn decided(
+    /// Compare the Host's prediction under the same writer lock as the acceptance.
+    /// The Host may read the committed before-image here. Nothing has been written yet.
+    pub async fn decide_after<F: Future<Output = bool>>(
+        &self,
+        tap: Tap<'_>,
+        decide: Decide<'_>,
+        effects: &str,
+        agrees: impl FnOnce(Option<crate::ToCreate>) -> F,
+    ) -> Result<Tapped<()>> {
+        self.decided(tap, decide, Sends::default(), Some(effects), agrees)
+            .await
+    }
+
+    async fn decided<F: Future<Output = bool>>(
         &self,
         tap: Tap<'_>,
         decide: Decide<'_>,
         sends: Sends<'_>,
+        effects: Option<&str>,
+        agrees: impl FnOnce(Option<crate::ToCreate>) -> F,
     ) -> Result<Tapped<()>> {
         let space = tap.space;
         let note = decide.note.trim();
@@ -402,6 +422,10 @@ impl Store {
             (decision, despite_checks, note, named),
         ));
         let what = sends.told(what);
+        let what = match effects {
+            None | Some("[]") => what,
+            Some(list) => json(&(what, list)),
+        };
         let goes_on = sends.goes_on;
         let mut tx = self.write().await?;
         if let Some(earlier) = tap
@@ -426,6 +450,13 @@ impl Store {
             return Ok(Refusal::NoteNeeded.into());
         }
         let accepted = decide.verdict != Verdict::SendBack;
+        if accepted && effects.is_some() {
+            let due =
+                crate::wishes::due(&mut tx, space, Some(found.task()), Some(decide.result)).await?;
+            if !agrees(due.into_iter().last()).await {
+                return Ok(Refusal::EffectsChanged.into());
+            }
+        }
         let last = found.generation;
         if let Some(on) = goes_on {
             let of = (found.task(), &*found.phase);

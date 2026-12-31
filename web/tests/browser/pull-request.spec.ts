@@ -1057,10 +1057,11 @@ for (const where of ["local", "send", "open", "automatic", "offline", "waiting",
       merging: "The merge is in progress.",
     }[where];
     task.afterAcceptance = {
-      accept: task.merging || where === "offline" ? [{ kind: task.merging ? "merge" : "open", target: "tide/timer", later: false, says: next }] : [],
-      nothing: where === "send" ? "Accepting sends nothing." : next,
-      send: [{ kind: "send", target: "tide/timer", later: false, says: "Orchard will try to send the change to GitHub." }],
-      onlyAccept: [],
+      accept: task.merging || where === "offline" ? [{ fact: { kind: task.merging ? "merge" : "open", target: "tide/timer", later: false, then: [] }, says: next }] : [],
+      nothing: where === "send" || task.merging ? "Accepting sends nothing." : next,
+      sendDraft: [],
+      send: [{ fact: { kind: "send", target: "tide/timer", later: false, then: [] }, says: "Orchard will try to send the change to GitHub." }],
+      onlyAccept: task.merging ? [{ fact: { kind: "merge", target: "tide/timer", later: false, then: [] }, says: next }] : [],
       hasWork: !!task.pullRequest,
     };
     await orchard.open("tasks/t-index");
@@ -1108,7 +1109,8 @@ test("a passing check on a linked pull request does not change what Accept does"
   delete last.result!.offer;
   last.result!.gaps = [];
   const show = (row: typeof cases.linked[number]) => {
-    task.afterAcceptance = { accept: row.effect === "merges" ? [{ kind: "merge", target: "tide/timer#42", later: false, says: row.before }] : [], nothing: row.before, send: [], onlyAccept: [], hasWork: false };
+    const merges = row.effect === "merges" ? [{ fact: { kind: "merge" as const, target: "tide/timer#42", later: false, then: [] }, says: row.before }] : [];
+    task.afterAcceptance = { accept: merges, nothing: row.before, sendDraft: merges, send: merges, onlyAccept: merges, hasWork: false };
     orchard.mock.changed([task.id], [task.projectId]);
   };
   show(cases.linked[1]!);
@@ -1124,7 +1126,7 @@ test("a passing check on a linked pull request does not change what Accept does"
   await expect(dock(page)).toContainText("what accepting does");
 });
 
-for (const change of ["time", "draft", "destination", "second request"] as const) {
+for (const change of ["time", "draft", "destination", "automatic merge", "second request"] as const) {
   test(`Accept waits for another look after a change of ${change}`, async ({ page, orchard }) => {
     const task = accepted(orchard);
     delete orchard.mock.project(task.projectId).upstream;
@@ -1134,12 +1136,13 @@ for (const change of ["time", "draft", "destination", "second request"] as const
     delete last.result!.decision;
     delete last.result!.offer;
     last.result!.gaps = [];
-    const opening = { kind: "open", target: "tide/timer/main", later: false, says: "Can open a pull request in tide/timer." } as const;
-    const merge = { kind: "merge", target: "tide/timer#42", later: false, says: "The merge of #42 is in progress." } as const;
-    const before = change === "time" ? { ...opening, later: true, says: "It waits for the project to go on." }
-      : change === "draft" ? { ...opening, kind: "draft" as const, says: "It can open a draft." }
-      : { ...opening, target: "tide/clock/main", says: "It can open a pull request in tide/clock." };
-    task.afterAcceptance = { accept: change === "second request" ? [merge] : [merge, before], send: [], onlyAccept: [merge], nothing: "Accepting sends nothing.", hasWork: false };
+    const opening = { fact: { kind: "open" as const, target: "tide/timer/main", later: false, then: [] }, says: "Can open a pull request in tide/timer." };
+    const merge = { fact: { kind: "merge" as const, target: "tide/timer#42", later: false, then: [] }, says: "The merge of #42 is in progress." };
+    const before = change === "time" ? { ...opening, fact: { ...opening.fact, later: true }, says: "It waits for the project to go on." }
+      : change === "automatic merge" ? { ...opening, fact: { ...opening.fact, then: [{ action: "merge", shown: "merge-v1", title: "merge it" }] }, says: "Opens and merges a pull request." }
+      : change === "draft" ? { ...opening, fact: { ...opening.fact, kind: "draft" as const }, says: "It can open a draft." }
+      : { ...opening, fact: { ...opening.fact, target: "tide/clock/main" }, says: "It can open a pull request in tide/clock." };
+    task.afterAcceptance = { accept: change === "second request" ? [merge] : [merge, before], sendDraft: [], send: [], onlyAccept: [merge], nothing: "Accepting sends nothing.", hasWork: false };
     await orchard.open("tasks/t-index");
     const accept = dock(page).getByRole("button", { name: "Accept", exact: true });
     await expect(accept).toBeEnabled();
@@ -1147,7 +1150,33 @@ for (const change of ["time", "draft", "destination", "second request"] as const
     orchard.mock.changed([task.id]);
     await expect(accept).toBeDisabled();
     await expect(dock(page)).toContainText("what accepting does");
+    await expect(dock(page).getByRole("list", { name: "After you accept" })).toContainText(opening.says);
+    await expect(dock(page).getByRole("list", { name: "Happens anyway" })).toContainText(merge.says);
     await expect(dock(page).getByText(merge.says, { exact: true })).toBeInViewport();
     await expect(dock(page).getByText(opening.says, { exact: true })).toBeInViewport();
   });
 }
+
+test("a stale acceptance shows the new list and keeps the result for another look", async ({ page, orchard }) => {
+  const task = accepted(orchard);
+  delete orchard.mock.project(task.projectId).upstream;
+  task.stage = "open";
+  const last = task.phaseDetails.at(-1)!;
+  last.status = "result";
+  delete last.result!.decision;
+  delete last.result!.offer;
+  last.result!.gaps = [];
+  const fact = { kind: "draft" as const, target: "tide/timer/main", later: true, then: [] };
+  task.afterAcceptance = { accept: [{ fact, says: "Opens a draft when the project goes on." }], sendDraft: [], send: [], onlyAccept: [], nothing: "Accepting sends nothing.", hasWork: false };
+  await orchard.open("tasks/t-index");
+  const accept = dock(page).getByRole("button", { name: "Accept", exact: true });
+  await expect(accept).toBeEnabled();
+  await expect(dock(page)).toContainText("Opens a draft when the project goes on.");
+  // No event reaches this page before the POST.
+  task.afterAcceptance.accept = [{ fact: { ...fact, later: false }, says: "Opens a draft now." }];
+  await accept.click();
+  await expect(page.getByText("This changed. Look again.", { exact: true })).toBeVisible();
+  await expect(dock(page)).toContainText("Opens a draft now.");
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ effects: [fact] });
+  expect(last.result!.decision).toBeUndefined();
+});

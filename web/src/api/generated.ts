@@ -132,13 +132,19 @@ export type AcceptWho = "owner" | "lead_when_sure";
 
 /** The target and timing are part of the decision. Progress towards it changes only the sentence. */
 export type AcceptanceEffect = {
-  kind: AcceptanceKind,
-  target: string,
-  later: boolean,
+  fact: AcceptanceFact,
   says: string,
 };
 
-export type AcceptanceKind = "open" | "draft" | "merge" | "send";
+/** What the tap rests on. Progress words (for example which checks have passed) can change. */
+export type AcceptanceFact = {
+  kind: AcceptanceKind,
+  target: string,
+  later: boolean,
+  then: Array<ActsThen>,
+};
+
+export type AcceptanceKind = "open" | "draft" | "add" | "merge" | "queued" | "auto_merge" | "uncertain" | "merged" | "send" | "send_draft";
 
 export type Account = {
   id: string,
@@ -299,6 +305,7 @@ export type AfterAcceptance = {
   accept: Array<AcceptanceEffect>,
   onlyAccept: Array<AcceptanceEffect>,
   send: Array<AcceptanceEffect>,
+  sendDraft: Array<AcceptanceEffect>,
   nothing: string,
   /** This exact work is in a draft or on its way there already. */
   hasWork: boolean,
@@ -4423,6 +4430,8 @@ export type ResultDecision = {
   publication: number,
   /** Every required check and its state as shown. "outdated" if any of them differs now. */
   checks: Array<SeenCheck>,
+  /** The effects of this choice on the final result. Absent means none. */
+  effects?: Array<AcceptanceFact>,
   /** Needed to accept while a check failed, is missing or is still running. */
   despiteChecks?: boolean,
   decision: Verdict,
@@ -6566,8 +6575,9 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent", drafts: "YesToDrafts", optional: "LineOptional" },
   AcceptSetting: { phases: "AcceptBy", since: "SinceSet", changes: "WorkflowChange" },
   AcceptWho: ["owner", "lead_when_sure"],
-  AcceptanceEffect: { kind: "AcceptanceKind" },
-  AcceptanceKind: ["open", "draft", "merge", "send"],
+  AcceptanceEffect: { fact: "AcceptanceFact" },
+  AcceptanceFact: { kind: "AcceptanceKind", then: "ActsThen" },
+  AcceptanceKind: ["open", "draft", "add", "merge", "queued", "auto_merge", "uncertain", "merged", "send", "send_draft"],
   Account: { kind: "AccountKind", billed: "Billed", budget: "Budget", starts: "Starts", cannot: "Cannot", kept: "KeptAnswer", limit: "UsageLimit", atLimit: "LimitChoice", keeps: "KeepsRest", byUse: "PaidByUse" },
   AccountKind: ["stand_in", "codex", "antigravity", "claude"],
   ActOnArtifact: { input: "InputValue", byItself: "ActsThen" },
@@ -6575,7 +6585,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ActionRule: { who: "WhoMay", conditions: "Condition", input: "InputLimit", again: "Again", kept: "KeptForPerson" },
   ActionState: ["asks", "declined", "outdated", "running", "asked", "did", "refused", "unsure", "did_not"],
   ActsThen: { who: "WhoMay" },
-  AfterAcceptance: { accept: "AcceptanceEffect", onlyAccept: "AcceptanceEffect", send: "AcceptanceEffect" },
+  AfterAcceptance: { accept: "AcceptanceEffect", onlyAccept: "AcceptanceEffect", send: "AcceptanceEffect", sendDraft: "AcceptanceEffect" },
   AfterDraft: { byItself: "ActsThen" },
   AfterLimit: { next: "NextAtLimit", step: "LimitStep", asks: "Asks" },
   Agent: { asks: "Asks" },
@@ -6788,7 +6798,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   RenewChecks: { checks: "CheckCommand", was: "CheckCommand" },
   Reopen: { closes: "SeenRequest", saves: "SeenSave", opens: "SeenInitiative", design: "SeenDesign", findings: "SendFindings", continues: "Continues" },
   Repository: { checks: "CheckCommand", howToTry: "HowToTry" },
-  ResultDecision: { checks: "SeenCheck", decision: "Verdict", findings: "SendFindings", continues: "Continues", sends: "SendsThen" },
+  ResultDecision: { checks: "SeenCheck", effects: "AcceptanceFact", decision: "Verdict", findings: "SendFindings", continues: "Continues", sends: "SendsThen" },
   ResultVerdict: ["accepted", "sent_back"],
   Review: { id: "VersionOf", whose: "Whose" },
   ReviewText: { parts: "ReviewPart" },

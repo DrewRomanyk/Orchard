@@ -645,7 +645,7 @@ impl Visitor {
                 self.start(&now, position, account, &asks).await?;
             }
             let done = self.wait(&task, position, is_proposed).await?;
-            self.accept(&done.phase_details[position]).await?;
+            Box::pin(self.accept(&done, position)).await?;
             if told.is_small {
                 self.leave_out_the_rest(&task).await?;
                 break;
@@ -777,7 +777,8 @@ impl Visitor {
         Ok(())
     }
 
-    async fn accept(&self, phase: &Phase) -> Reply<()> {
+    async fn accept(&self, shown: &Task, position: usize) -> Reply<()> {
+        let phase = &shown.phase_details[position];
         let Some(result) = &phase.result else {
             return Ok(());
         };
@@ -787,6 +788,10 @@ impl Visitor {
             attempt: check.attempt,
         };
         let accept = ResultDecision {
+            effects: shown
+                .after_acceptance
+                .as_ref()
+                .map(|after| after.facts(super::super::owner::Acceptance::Plain)),
             request_id: Self::tap(),
             result_id: result.id.clone(),
             commit: result.commit.clone(),

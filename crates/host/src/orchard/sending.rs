@@ -1336,7 +1336,10 @@ impl Orchard {
             // A right to open must not send it first, without the words that the owner saw.
             lock(&orchard.accepting).insert(task.clone());
             let done = async {
-                orchard.decide(&owner, &phase, decision).await?;
+                let choice = super::owner::Acceptance::Send {
+                    draft: send.draft.unwrap_or_default(),
+                };
+                orchard.decide(&owner, &phase, decision, choice).await?;
                 let sent = orchard.record(&owner, &task, send, new).await;
                 sent.map_err(accepted)
             };

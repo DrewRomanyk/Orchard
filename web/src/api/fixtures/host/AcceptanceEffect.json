@@ -1,8 +1,11 @@
 [
   {
-    "kind": "draft",
-    "later": true,
-    "says": "Orchard can open a draft when the project goes on.",
-    "target": "github.com/tide/timer/main@abcdef"
+    "fact": {
+      "kind": "draft",
+      "later": true,
+      "target": "github.com/tide/timer/main@abcdef",
+      "then": []
+    },
+    "says": "Orchard can open a draft when the project goes on."
   }
 ]

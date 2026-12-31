@@ -444,11 +444,19 @@ impl Orchard {
         one: &ToCreate,
         project: &ProjectView,
     ) -> Reply<Option<AcceptanceKind>> {
-        if one.needs.is_some() || one.came_back.is_some() {
-            return Ok(None);
-        }
         let current = self.how_now(project).await.ok();
-        if !one.opens_with(current.as_ref().map(|(how, _)| how.as_str())) {
+        self.opening_with(one, current.as_ref()).await
+    }
+
+    async fn opening_with(
+        &self,
+        one: &ToCreate,
+        current: Option<&(String, Option<New>)>,
+    ) -> Reply<Option<AcceptanceKind>> {
+        if one.needs.is_some()
+            || one.came_back.is_some()
+            || !one.opens_with(current.map(|(how, _)| how.as_str()))
+        {
             return Ok(None);
         }
         let Some(rule) = self.selected_rule(one).await? else {
@@ -457,21 +465,60 @@ impl Orchard {
         let Some((how, Some(new))) = current else {
             return Ok(None);
         };
-        let Some(creates) = new.creates else {
+        let Some(creates) = &new.creates else {
             return Ok(None);
         };
-        if new.known.kind.name != rule.kind || new.known.shown(&creates) != rule.digest {
+        if new.known.kind.name != rule.kind || new.known.shown(creates) != rule.digest {
             return Ok(None);
         }
         let wish = self.store.wish(SPACE, &one.task).await?;
         let wish = wish
             .as_ref()
-            .filter(|wish| one.wish.as_ref() == Some(&wish.id) && wish.how == how);
-        Ok(Some(if as_draft(&rule.right, wish, Some(&creates)) {
+            .filter(|wish| one.wish.as_ref() == Some(&wish.id) && &wish.how == how);
+        Ok(Some(if as_draft(&rule.right, wish, Some(creates)) {
             AcceptanceKind::Draft
         } else {
             AcceptanceKind::Open
         }))
+    }
+
+    pub(super) async fn openings(
+        &self,
+        task: &str,
+        project: &ProjectView,
+        due: Option<&ToCreate>,
+    ) -> Reply<(Option<AcceptanceKind>, Vec<ActsThen>)> {
+        let current = self.how_now(project).await.ok();
+        let by_rule = match due {
+            Some(one) => self.opening_with(one, current.as_ref()).await?,
+            None => None,
+        };
+        let Some((_, Some(new))) = current else {
+            return Ok((by_rule, vec![]));
+        };
+        let to = named(project)?;
+        let place = place_of_kinds(&to.host, &to.repository);
+        let kind = new.known.of_kind_in(Place::At(&place));
+        let rules = self
+            .store
+            .without_asking(
+                SPACE,
+                RulesFor::Task(task, None),
+                (&new.known.kind.name, &kind),
+                &[Who::ByItself],
+            )
+            .await?;
+        let mut then = Vec::new();
+        for action in rules {
+            let title = new
+                .known
+                .action_in(Place::At(&place), &action.action)
+                .map(|a| a.title)
+                .unwrap_or_default();
+            then.push(super::who_may::follows_rule(&action, &title));
+        }
+        then.sort_by(|a, b| a.action.cmp(&b.action));
+        Ok((by_rule, then))
     }
 
     async fn is_covered(&self, task: &str) -> Reply<bool> {

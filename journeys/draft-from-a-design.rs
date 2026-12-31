@@ -903,13 +903,47 @@ fn the_last_yes_names_a_draft_that_the_design_can_open() {
     let sent = desk.is_there_once(&orchard, &task);
     assert_eq!(sent["draft"], true);
     assert_eq!(effects.as_array().unwrap().len(), 1);
-    assert_eq!(effects[0]["kind"], "draft");
-    assert_eq!(effects[0]["later"], false);
+    assert_eq!(effects[0]["fact"]["kind"], "draft");
+    assert_eq!(effects[0]["fact"]["later"], false);
     assert_eq!(
         effects[0]["says"],
         format!(
-            "Orchard can open a draft for {} in tide/timer if its conditions are met.",
+            "Can open a draft for {} in tide/timer.",
             text(&shown["shortName"])
         )
     );
+}
+
+#[test]
+fn accepting_more_work_names_the_draft_that_gets_it() {
+    let (desk, orchard, project, hold) = held("create chosen");
+    let task = drafts(&orchard, &project, "Alarms");
+    has(&desk, &orchard, &task, &hands_in(&orchard, &task));
+    hold.on();
+    let repair = again(&orchard, &task, "Quieter.");
+    hold.until_there();
+    orchard.accept(&task, "Implement", true);
+    orchard.start_phase(&task, "Verify");
+    orchard.until_status(&task, "Verify", "result");
+    orchard.accept(&task, "Verify", true);
+    orchard.start_phase(&task, "Review");
+    let shown = orchard.until_status(&task, "Review", "result");
+    let effects = &shown["afterAcceptance"]["accept"];
+    orchard.accept(&task, "Review", true);
+    hold.go_on();
+    until("the draft has the new work", || {
+        let sent = &orchard.task(&task)["pullRequest"];
+        sent["state"] == "opened" && sent["work"] == repair["commit"]
+    });
+    let sent = desk.is_there_once(&orchard, &task);
+    assert_eq!(sent["number"], 7);
+    assert_eq!(desk.asked("create").len(), 1);
+    assert_eq!(effects.as_array().unwrap().len(), 1);
+    assert_eq!(effects[0]["fact"]["kind"], "add");
+    assert!(text(&effects[0]["fact"]["target"]).contains("tide/timer#7@"));
+    assert!(
+        text(&effects[0]["says"]).contains("Adds this work to #7"),
+        "{effects}"
+    );
+    orchard.stop();
 }

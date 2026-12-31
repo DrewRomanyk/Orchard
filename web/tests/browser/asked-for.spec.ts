@@ -74,13 +74,13 @@ test("what an agent asks for is in the form as its own words, and the owner send
 test("the owner says no, and reads why one waits or is out of date", async ({ page, orchard }) => {
   const { mock } = orchard;
   const task = accepted(orchard);
-  task.afterAcceptance = { nothing: "Accepting sends nothing.", accept: [], onlyAccept: [], send: [], hasWork: false };
+  task.afterAcceptance = { nothing: "Accepting sends nothing.", accept: [], onlyAccept: [], sendDraft: [], send: [], hasWork: false };
   mock.asks(task, WORDS, { state: "waits" });
   await orchard.open("tasks/t-index");
   await expect(await open(asked(page))).toContainText("Accepting sends nothing.");
-  task.afterAcceptance.accept = [{ kind: "open", target: "tide/timer/main", later: false, says: "Your rule can open a pull request if GitHub answers and the change meets its conditions." }];
+  task.afterAcceptance.accept = [{ fact: { kind: "open", target: "tide/timer/main", later: false, then: [] }, says: "Opens a pull request in tide/timer." }];
   mock.asks(task, WORDS, { state: "waits", allowed: true });
-  await expect(asked(page)).toContainText("Your rule can open a pull request if GitHub answers and the change meets its conditions.");
+  await expect(asked(page)).toContainText("Opens a pull request in tide/timer.");
   mock.asks(task, {}, { by: "rule", problem: "No check ran on it." });
   await expect(card(page)).toContainText("Project rule waiting for you: No check ran on it.");
   await expect(card(page).getByRole("button", { name: "Use Orchard’s wording" })).toHaveCount(0);
@@ -258,12 +258,15 @@ const result = (page: Page) => page.getByRole("region", { name: /^Result of / })
 test("the tap that accepts sends the words of the agent, and only if they stand there", async ({ page, orchard }) => {
   const { mock } = orchard;
   const task = handedIn(orchard);
+  const draft = { kind: "send_draft" as const, target: "tide/timer/main", later: false, then: [] };
+  task.afterAcceptance = { accept: [], onlyAccept: [], send: [], sendDraft: [{ fact: draft, says: "Opens a draft in tide/timer." }], nothing: "Accepting sends nothing.", hasWork: false };
   mock.asks(task, WORDS, { state: "waits" });
   await orchard.open("tasks/t-index");
   await expect(result(page)).toContainText("The worker proposed this pull request. Its title and text are filled in below. Draft setting is its own.");
   await expect(asked(page)).toContainText("The worker requests a pull request");
   const go = dock(page).getByRole("button", { name: /^Accept and open/ });
   await expect(go).toHaveText("Accept and open a draft");
+  await expect(dock(page)).toContainText("Opens a draft in tide/timer.");
   await audit(page);
   mock.asks(task, { ...WORDS, title: "Something else" }, { id: "wish-2", state: "waits" });
   await expect(dock(page)).toContainText("Changed while you were here: the title that is proposed and what somebody asked for");
@@ -271,7 +274,7 @@ test("the tap that accepts sends the words of the agent, and only if they stand 
   await dock(page).getByRole("button", { name: "I read what changed" }).click();
   await go.click();
   await expect(card(page)).toContainText("Opening on tide/timer…");
-  expect(orchard.sent().at(-1)!.body).toMatchObject({ decision: "accept", sends: { wish: "wish-2", title: "Something else", draft: true } });
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ decision: "accept", effects: [draft], sends: { wish: "wish-2", title: "Something else", draft: true } });
   await expect(asked(page)).toHaveCount(0);
 });
 

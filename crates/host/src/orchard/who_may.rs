@@ -103,58 +103,110 @@ fn by_itself(one: &store::RuleHere, kind: &store::OfKind) -> Result<Values, No> 
     )
 }
 
-fn merge_by_rule(one: &store::RuleHere, may: Result<Values, No>) -> Option<String> {
+fn condition_words(condition: &OfCore) -> String {
+    match (&*condition.of.key(), &condition.test) {
+        ("checks_ended_well", Test::Is(Value::YesNo(true))) => {
+            "the checks finish without failure".into()
+        }
+        ("checks", Test::Is(Value::Text(value))) if value == "passed" => "the checks pass".into(),
+        ("approvals", Test::AtLeast(1.0)) => "a reviewer approves".into(),
+        ("asked_without_approval", Test::AtMost(0.0)) => "every requested reviewer approves".into(),
+        ("open_conversations", Test::AtMost(0.0)) => "all conversations are resolved".into(),
+        _ => condition_says(condition, &[]),
+    }
+}
+
+pub(super) fn follows_rule(rule: &RuleView, title: &str) -> ActsThen {
+    let mut title = if rule.action == "merge" {
+        "merge it".to_owned()
+    } else {
+        format!("run “{title}”")
+    };
+    let waits: Vec<_> = rule.choice.conditions.iter().filter(|condition| {
+        let field = condition.of.key();
+        !matches!((&*field, &condition.test), ("state", Test::Is(Value::Text(state))) if state == "open")
+    }).map(condition_words).collect();
+    if !waits.is_empty() {
+        title.push_str(" when ");
+        title.push_str(&waits.join(" and "));
+    }
+    ActsThen {
+        action: rule.action.clone(),
+        shown: rule.digest.clone(),
+        title,
+        who: None,
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) struct Merge {
+    pub kind: AcceptanceKind,
+    pub later: bool,
+    pub says: String,
+    pub rule: Option<ActsThen>,
+}
+
+impl Merge {
+    fn new(kind: AcceptanceKind, says: &str) -> Self {
+        Self {
+            kind,
+            says: says.into(),
+            later: false,
+            rule: None,
+        }
+    }
+}
+
+fn merge_by_rule(one: &store::RuleHere, may: Result<Values, No>) -> Option<Merge> {
     if one.needs.is_some() || one.came_back.is_some() || one.asked_owner && !one.asks_anew {
         return None;
     }
-    let waiting = match may {
-        Ok(_) => return Some("Orchard will merge it automatically.".into()),
-        Err(No::Pause) => return Some("Orchard will try the merge again.".into()),
-        Err(No::Condition(_)) => one
-            .rule
-            .choice
-            .conditions
-            .iter()
-            .filter(|c| c.holds(&one.fields) != Some(true)),
+    let says = match may {
+        Ok(_) => "Orchard will merge it automatically.".to_owned(),
+        Err(No::Pause) => "Orchard will try the merge again.".into(),
+        Err(No::Condition(_)) => {
+            let mut why = vec![];
+            for condition in one
+                .rule
+                .choice
+                .conditions
+                .iter()
+                .filter(|c| c.holds(&one.fields) != Some(true))
+            {
+                if matches!(&*condition.of.key(), "checks" | "checks_ended_well")
+                    && matches!(one.fields.get("checks"),Some(Value::Text(value)) if value == "none")
+                {
+                    return None;
+                }
+                why.push(condition_words(condition));
+            }
+            format!("It merges by itself once {}.", why.join(" and "))
+        }
         _ => return None,
     };
-    let mut why: Vec<String> = Vec::new();
-    for condition in waiting {
-        let what = match (&*condition.of.key(), &condition.test) {
-            ("checks" | "checks_ended_well", _) if matches!(one.fields.get("checks"), Some(Value::Text(value)) if value == "none") =>
-            {
-                return None;
-            }
-            ("checks_ended_well", Test::Is(Value::YesNo(true))) => {
-                "the checks finish without failure".into()
-            }
-            ("checks", Test::Is(Value::Text(value))) if value == "passed" => {
-                "the checks pass".into()
-            }
-            ("approvals", Test::AtLeast(1.0)) => "a reviewer approves".into(),
-            ("asked_without_approval", Test::AtMost(0.0)) => {
-                "every requested reviewer approves".into()
-            }
-            ("open_conversations", Test::AtMost(0.0)) => "all conversations are resolved".into(),
-            _ => return Some("It merges by itself once the rule’s conditions are met.".into()),
-        };
-        why.push(what);
-    }
-    Some(format!("It merges by itself once {}.", why.join(" and ")))
+    Some(Merge {
+        rule: Some(follows_rule(&one.rule, "Merge")),
+        ..Merge::new(AcceptanceKind::Merge, &says)
+    })
 }
 
 fn merge_progress(
-    automatic: Option<String>,
+    automatic: Option<Merge>,
     progress: Option<store::ActionProgress>,
-) -> Option<String> {
+) -> Option<Merge> {
     match progress {
-        Some(store::ActionProgress::Done) => {
-            Some("Merged. Waiting for a new reading from GitHub.".into())
-        }
-        Some(store::ActionProgress::Unknown) => {
-            Some("It is not yet known whether the merge happened.".into())
-        }
-        Some(store::ActionProgress::Running) => Some("The merge is in progress.".into()),
+        Some(store::ActionProgress::Done) => Some(Merge::new(
+            AcceptanceKind::Merged,
+            "Merged. Waiting for a new reading from GitHub.",
+        )),
+        Some(store::ActionProgress::Unknown) => Some(Merge::new(
+            AcceptanceKind::Uncertain,
+            "It is not yet known whether the merge happened.",
+        )),
+        Some(store::ActionProgress::Running) => Some(Merge::new(
+            AcceptanceKind::Merge,
+            "The merge is in progress.",
+        )),
         None => automatic,
     }
 }
@@ -165,14 +217,20 @@ impl Orchard {
         &self,
         known: &Known,
         there: &ArtifactView,
-    ) -> Reply<Option<String>> {
+    ) -> Reply<Option<Merge>> {
         let automatic = if there.why.is_some() {
             // A failed refresh cannot disprove a receipt, or establish that a rule can still act.
             None
         } else if there.fields.get("in_queue") == Some(&Value::YesNo(true)) {
-            Some("It is in the merge queue.".into())
+            Some(Merge::new(
+                AcceptanceKind::Queued,
+                "It is in the merge queue.",
+            ))
         } else if there.fields.get("auto_merge") == Some(&Value::YesNo(true)) {
-            Some("GitHub can merge it automatically.".into())
+            Some(Merge::new(
+                AcceptanceKind::AutoMerge,
+                "GitHub can merge it automatically.",
+            ))
         } else {
             self.merge_rule_for(known, there).await?
         };
@@ -181,7 +239,7 @@ impl Orchard {
         Ok(merge_progress(automatic, pending))
     }
 
-    async fn merge_rule_for(&self, known: &Known, there: &ArtifactView) -> Reply<Option<String>> {
+    async fn merge_rule_for(&self, known: &Known, there: &ArtifactView) -> Reply<Option<Merge>> {
         let mut automatic = None;
         if known.may_run()
             && let Some(action) = known.action_at(there, "merge")
@@ -192,10 +250,17 @@ impl Orchard {
                 .store
                 .rules_here(SPACE, &there.id, &kind, now())
                 .await?;
-            for one in here.iter().filter(|one| one.rule.action == "merge") {
+            for mut one in here.into_iter().filter(|one| one.rule.action == "merge") {
                 if action.impossible(&one.fields).is_none() {
-                    automatic = merge_by_rule(one, by_itself(one, &kind));
-                    if automatic.is_some() {
+                    let later = one.standing.paused;
+                    one.standing.paused = false;
+                    automatic = merge_by_rule(&one, by_itself(&one, &kind));
+                    if let Some(effect) = &mut automatic {
+                        if later && let Some(rule) = &effect.rule {
+                            effect.later = true;
+                            effect.says =
+                                format!("When the project goes on, Orchard can {}.", rule.title);
+                        }
                         break;
                     }
                 }
@@ -1237,7 +1302,11 @@ mod tests {
                     (!draft && rule == "merging").then_some(store::ActionProgress::Running),
                 );
                 let expected = (!draft).then(|| row["merging"].as_str()).flatten();
-                assert_eq!(state.as_deref(), expected, "{rule} draft={draft}");
+                assert_eq!(
+                    state.as_ref().map(|one| one.says.as_str()),
+                    expected,
+                    "{rule} draft={draft}"
+                );
                 let fields = Values::from([
                     ("merge".into(), Value::Text("ready".into())),
                     ("draft".into(), Value::YesNo(draft)),

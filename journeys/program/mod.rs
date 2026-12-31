@@ -1386,6 +1386,17 @@ pub fn seen_checks(phase: &Value) -> Vec<Value> {
     checks.map(seen).collect()
 }
 
+pub fn effects(task: &Value, choice: &str) -> Value {
+    Value::Array(
+        task["afterAcceptance"][choice]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|one| one["fact"].clone())
+            .collect(),
+    )
+}
+
 pub fn decide(task: &Value, name: &str, decision: &str) -> (String, Value) {
     let phase = phase(task, name);
     let body = json!({
@@ -1393,6 +1404,7 @@ pub fn decide(task: &Value, name: &str, decision: &str) -> (String, Value) {
         "commit": phase["result"]["commit"],
         "publication": phase["result"]["publication"],
         "checks": seen_checks(phase),
+        "effects": effects(task, if decision == "only_accept" { "onlyAccept" } else { decision }),
         "decision": decision,
     });
     (format!("/api/phases/{}/result", text(&phase["id"])), body)

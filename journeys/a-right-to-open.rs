@@ -4632,7 +4632,14 @@ async fn linked_request(office: &Office, task: &str, state: &str) -> Result<Opti
     let store = &office.desk.store;
     let id = office.adds(task, KIND, task, ADDRESS).await?;
     office.reads(&id, ADDRESS, "linked", Some(false)).await?;
-    if state != "open" {
+    if state == "queued" {
+        let mut look = outside::Letter::default().look();
+        look.reading.version = "linked".into();
+        look.reading
+            .fields
+            .insert("in_queue".into(), Value::YesNo(true));
+        outside::see_as(store, ("home", &id), 6001, &kind(), &look).await?;
+    } else if state != "open" && state != "waiting" {
         let mut kind = kind();
         kind.acts.insert(
             "merge".into(),
@@ -4658,12 +4665,35 @@ async fn linked_request(office: &Office, task: &str, state: &str) -> Result<Opti
             retry_of: None,
         };
         let action = done(store.begin_action(tap(), new, 9).await?);
+        if state == "uncertain" {
+            office.ends(&action, ActionState::Unsure).await?;
+        }
         if state == "merged" {
             office.ends(&action, ActionState::Did).await?;
             office.reads(&id, ADDRESS, "merged", Some(false)).await?;
         }
     }
     Ok(Some(id))
+}
+
+async fn last_result(office: &Office, task: &str) -> Result<String> {
+    let desk = &office.desk;
+    let store = &desk.store;
+    let mut result = String::new();
+    let mut commit = "base";
+    for position in 0..PHASES.len() {
+        let worker = done(desk.start_from(task, position, commit).await?);
+        store.lease(&worker.worker, order().policy).await?;
+        if position == 0 {
+            office.asks(&worker.worker, task, "Open it.").await?;
+        }
+        commit = "changed";
+        result = desk.propose_files(&worker, commit).await?;
+        if position + 1 < PHASES.len() {
+            done(desk.decide(store, tap(), &result).await?);
+        }
+    }
+    Ok(result)
 }
 
 async fn in_progress(store: &Store, id: Option<&str>) -> Result<bool> {
@@ -4700,20 +4730,7 @@ async fn every_combination_of_opening_and_merging_matches_the_real_selection() -
                     } else {
                         desk.ready(&title).await?
                     };
-                    let mut commit = "base";
-                    let mut result = String::new();
-                    for position in 0..PHASES.len() {
-                        let worker = done(desk.start_from(&task, position, commit).await?);
-                        store.lease(&worker.worker, order().policy).await?;
-                        if position == 0 {
-                            office.asks(&worker.worker, &task, "Open it.").await?;
-                        }
-                        commit = "changed";
-                        result = desk.propose_files(&worker, commit).await?;
-                        if position + 1 < PHASES.len() {
-                            done(desk.decide(store, tap(), &result).await?);
-                        }
-                    }
+                    let result = last_result(&office, &task).await?;
                     let id = linked_request(&office, &task, linked).await?;
                     cases.push((title, task, result, id, linked, only));
                 }
@@ -4752,7 +4769,7 @@ async fn every_combination_of_opening_and_merging_matches_the_real_selection() -
                 };
                 done(
                     store
-                        .decide(
+                        .decide_after(
                             tap(),
                             Decide {
                                 result,
@@ -4762,6 +4779,8 @@ async fn every_combination_of_opening_and_merging_matches_the_real_selection() -
                                 verdict,
                                 note: "",
                             },
+                            "[]",
+                            |due| std::future::ready(due == projected),
                         )
                         .await?,
                 );
@@ -4804,5 +4823,230 @@ async fn every_combination_of_opening_and_merging_matches_the_real_selection() -
         }
     }
     assert_eq!((rows, lists.len()), (288, 10));
+    Ok(())
+}
+
+#[tokio::test]
+async fn acceptance_keeps_the_destination_and_each_merge_state() -> Result<()> {
+    for row in [
+        "ready",
+        "draft",
+        "both rights",
+        "own draft",
+        "own request",
+        "waiting",
+        "queued",
+        "uncertain",
+        "came back",
+        "kept",
+    ] {
+        let office = Office::open(Who::Owner).await?;
+        let desk = &office.desk;
+        let store = &desk.store;
+        let project = &desk.project;
+        let mut kind = kind();
+        kind.acts.insert(
+            "merge".into(),
+            outside::as_the_kind_has_it("merge", "files"),
+        );
+        let rule = matches!(row, "ready" | "draft" | "waiting");
+        if rule {
+            let choice = Choice {
+                who: Who::ByItself,
+                conditions: vec![Condition {
+                    of: Of::Field("signed".into()),
+                    test: Test::Is(Value::YesNo(true)),
+                }],
+                input: Default::default(),
+                every_hours: None,
+                ready: None,
+                again: None,
+            };
+            let new = NewRule {
+                kind: KIND,
+                action: "merge",
+                place: RulePlace::Project,
+                choice: Some(&choice),
+                says: "Merge once signed",
+                digest: "files",
+                was: 0,
+            };
+            done(store.set_rule(tap(), project, new, 1).await?);
+        }
+        let linked = matches!(row, "waiting" | "queued" | "uncertain");
+        if !linked {
+            office.allow_form(Who::ByItself, row == "draft").await?;
+        }
+        let design = matches!(row, "both rights" | "own draft" | "own request");
+        let task = if design {
+            office.drafts(row).await?
+        } else {
+            desk.ready(row).await?
+        };
+        let own = matches!(row, "own draft" | "own request");
+        if own {
+            let (first, id) = office.opens_one(&task).await?;
+            if row == "own request" {
+                office.stands(&id, Stood::Open, (true, false)).await?;
+            }
+            office.send_back(&first, "one").await?;
+        }
+        let result = last_result(&office, &task).await?;
+        if row == "came back" {
+            desk.drop(&task).await?;
+            desk.take_up(&task).await?;
+        }
+        if row == "kept" {
+            done(
+                store
+                    .always_needs_person(tap(), NeedsAt::Project(project), Action::Push)
+                    .await?,
+            );
+        }
+        let id = if linked {
+            linked_request(&office, &task, row).await?
+        } else {
+            None
+        };
+        let projected = store.on_acceptance("home", &task, &result).await?;
+        let verdict = Verdict::Accept {
+            despite_checks: false,
+        };
+        let decide = Decide {
+            result: &result,
+            commit: "changed",
+            publication: 1,
+            checks: &[],
+            verdict,
+            note: "",
+        };
+        for accepted in [false, true] {
+            let at = store.task("home", &task).await?.unwrap();
+            if own {
+                let sent = at.sending.unwrap();
+                assert!(
+                    matches!(sent.state, SendingState::Opened { number: 7, .. }),
+                    "{row}"
+                );
+            }
+            let due = if accepted {
+                office.due(&task).await?
+            } else {
+                projected.clone()
+            };
+            if let Some(one) = &due {
+                assert_eq!(one.rule.is_design(), design, "{row}");
+                assert_eq!(one.needs.is_some(), row == "kept", "{row}");
+                assert_eq!(one.came_back.is_some(), row == "came back", "{row}");
+            }
+            assert_eq!(due.is_some(), !linked, "{row}");
+            if rule {
+                let rules = store
+                    .without_asking(
+                        "home",
+                        RulesFor::Task(&task, None),
+                        (KIND, &kind),
+                        &[Who::ByItself],
+                    )
+                    .await?;
+                assert_eq!(rules.len(), 1);
+                assert_eq!(rules[0].action, "merge");
+                if row != "waiting" {
+                    let right = store.create_rule("home", project).await?.unwrap();
+                    assert_eq!(right.right.draft, row == "draft");
+                }
+            }
+            if let Some(id) = id.as_deref() {
+                let there = store.artifact("home", id).await?.unwrap().artifact;
+                match row {
+                    "waiting" => {
+                        let rules = store.rules_here("home", id, &kind, 9).await?;
+                        assert_eq!(rules.len(), 1);
+                        assert_eq!(
+                            rules[0].rule.choice.conditions[0].holds(&rules[0].fields),
+                            Some(false)
+                        );
+                    }
+                    "queued" => assert_eq!(there.fields.get("in_queue"), Some(&Value::YesNo(true))),
+                    "uncertain" => assert_eq!(
+                        store.action_progress("home", &there, "merge").await?,
+                        Some(orchard_store::ActionProgress::Unknown)
+                    ),
+                    _ => unreachable!(),
+                }
+            }
+            if !accepted {
+                done(
+                    store
+                        .decide_after(tap(), decide, "[]", |due| {
+                            std::future::ready(due == projected)
+                        })
+                        .await?,
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_effects_are_checked_under_the_writer_lock_and_never_after_a_receipt() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let desk = &office.desk;
+    let store = &desk.store;
+    let task = desk.ready("Before the tap").await?;
+    let result = last_result(&office, &task).await?;
+    let decide = Decide {
+        result: &result,
+        commit: "changed",
+        publication: 1,
+        checks: &[],
+        verdict: Verdict::Accept {
+            despite_checks: false,
+        },
+        note: "",
+    };
+    let mut other = desk.raw.acquire().await?;
+    sqlx::query("PRAGMA busy_timeout=0")
+        .execute(&mut *other)
+        .await?;
+    let request = tap();
+    let before = store.on_acceptance("home", &task, &result).await?;
+    assert!(before.is_some());
+    let expected = before.clone();
+    let stale = store
+        .decide_after(request, decide, "[]", |due| async move {
+            assert_eq!(due, expected);
+            let busy = sqlx::query("BEGIN IMMEDIATE")
+                .execute(&mut *other)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                busy.as_database_error().unwrap().code().as_deref(),
+                Some("5")
+            );
+            false
+        })
+        .await?;
+    assert_eq!(stale, Tapped::Refused(Refusal::EffectsChanged));
+    assert_eq!(store.on_acceptance("home", &task, &result).await?, before);
+    assert!(!store.was_made(request).await?);
+    let effects = r#"["draft"]"#;
+    done(
+        store
+            .decide_after(request, decide, effects, |due| {
+                std::future::ready(due == before)
+            })
+            .await?,
+    );
+    let never = |_| -> std::future::Ready<bool> { panic!("the first tap already decided") };
+    assert_eq!(
+        store.decide_after(request, decide, effects, never).await?,
+        Tapped::Repeat(result.clone())
+    );
+    assert_eq!(
+        store.decide_after(request, decide, "[]", never).await?,
+        Tapped::Refused(Refusal::Conflict)
+    );
     Ok(())
 }

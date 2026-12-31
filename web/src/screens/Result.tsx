@@ -265,8 +265,8 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   const [chose, choose] = useState<{ about: string; only: boolean }>();
   const only = chose?.about === result.id ? chose.only : last && task.saidNo !== undefined;
   const sends = last && !only && !one.refusal;
-  const choice = sends ? "send" : only ? "onlyAccept" : "accept";
-  const effects = (shown: AfterAcceptance | undefined) => shown?.[choice].map(({ kind, target, later }) => ({ kind, target, later }));
+  const choice = sends ? isReady(one) && one.draft ? "sendDraft" : "send" : only ? "onlyAccept" : "accept";
+  const effects = (shown: AfterAcceptance | undefined) => shown?.[choice].map(({ fact }) => fact) ?? [];
   // Where that ends, the page is at another step already.
   const change = useChange("task");
   const { run } = phase;
@@ -294,11 +294,12 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   const sending = useShown<Read>(isReady(one) ? factsOf(one.of) : undefined, SENDS);
   const all = both(about, sending);
   const shown = sends ? all : about;
-  type Was = Pick<NonNullable<typeof about.facts>, "result" | "checks">;
+  type Was = Pick<NonNullable<typeof about.facts>, "result" | "checks" | "after">;
   const send = (was: Was, body: Pick<ResultDecision, "decision" | "note" | "despiteChecks" | "continues" | "sends">, say: string | ((now: Task) => string), sent: string) => {
     if (body.decision === "send_back") goes(body.note!);
     void change.send<Task, ResultDecision>(paths.phase(phase.id) + "/result", {
-      resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks, ...body,
+      resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks,
+      ...(body.decision !== "send_back" && { effects: effects(was.after) }), ...body,
     }, { say, shows: paths.read.task(task.id), sent, done: () => { if (body.decision !== "send_back") forgetTested(); else over(); }, refused: over, next: () => view.open() });
   };
   const accept = (was: Was & Partial<Read>, more: Pick<ResultDecision, "despiteChecks"> = {}) => {

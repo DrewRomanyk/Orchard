@@ -169,6 +169,7 @@ fn last_of(orchard: &Orchard, project: &str) -> (String, String, Value) {
     let would = orchard.get(&format!("{}?result={result}", pull_request(&task)));
     let (path, mut body) = decide(&shown, "Review", "accept");
     body["requestId"] = new_id().into();
+    body["effects"] = effects(&shown, "send");
     body["sends"] = send_all(&would);
     body["sends"]["wish"] = would["wish"]["id"].clone();
     (task, path, body)
@@ -2225,6 +2226,7 @@ fn only_accept_leaves_publication_to_the_owner() {
     allow(&orchard, &project, ("by_itself", true, false));
     let (task, path, mut tap) = last_of(&orchard, &project);
     tap["decision"] = "only_accept".into();
+    tap["effects"] = effects(&orchard.task(&task), "onlyAccept");
     assert!(tap.as_object_mut().unwrap().remove("sends").is_some());
     hold.on();
     orchard.tap(&path, &tap);
@@ -2250,6 +2252,7 @@ fn only_accept_keeps_a_worker_request_for_a_later_manual_send() {
     allow(&orchard, &project, ("by_itself", true, false));
     let (task, path, mut body) = last_of(&orchard, &project);
     body["decision"] = "only_accept".into();
+    body["effects"] = effects(&orchard.task(&task), "onlyAccept");
     assert!(orchard.refused(&path, &body).1.contains("Only accept"));
     assert_eq!(orchard.task(&task)["stage"], "open");
     body.as_object_mut().unwrap().remove("sends");
@@ -2388,6 +2391,7 @@ fn opening_cases(include: impl Fn(&Value) -> bool) {
             let plan = json!({"version": orchard.task(&other)["plan"]["version"], "waits": [
                 {"on":task,"step":"phase","phase":"Implement","until":"merged"}]});
             orchard.tap(&format!("/api/tasks/{other}/waits"), &plan);
+            body["effects"] = effects(&orchard.task(&task), tap);
             orchard.tap(&path, &body);
             desk.is_there_once(&orchard, &task);
             at_github(&desk, |one| one["state"] = "closed".into());
@@ -2425,6 +2429,7 @@ fn opening_cases(include: impl Fn(&Value) -> bool) {
         }
         let shown = orchard.task(&task);
         let preview = &shown["afterAcceptance"];
+        body["effects"] = effects(&shown, tap);
         let effects = preview[tap].as_array().unwrap();
         let sentence = effects
             .first()
@@ -2434,11 +2439,11 @@ fn opening_cases(include: impl Fn(&Value) -> bool) {
         assert_eq!(effects.len(), usize::from(opens), "{row}");
         if opens {
             assert_eq!(
-                effects[0]["kind"],
+                effects[0]["fact"]["kind"],
                 if tap == "send" { "send" } else { "open" }
             );
-            assert_eq!(effects[0]["later"], row["paused"] == true);
-            assert!(text(&effects[0]["target"]).ends_with(text(&body["commit"])));
+            assert_eq!(effects[0]["fact"]["later"], row["paused"] == true);
+            assert!(text(&effects[0]["fact"]["target"]).ends_with(text(&body["commit"])));
         }
         orchard.tap(&path, &body);
         if row["paused"] == true {
@@ -2466,7 +2471,7 @@ fn opening_cases(include: impl Fn(&Value) -> bool) {
             "{row}"
         );
         if tap == "onlyAccept" {
-            assert_eq!(preview["accept"][0]["kind"], "open");
+            assert_eq!(preview["accept"][0]["fact"]["kind"], "open");
         }
         orchard.stop();
     }
@@ -2491,10 +2496,7 @@ fn accept_beside_merge(draft: bool, paused: bool, linked: bool) {
     let desk = Desk::new();
     follows_its_branch(&desk.there, &desk.github);
     works(&desk, "", None);
-    let kind = desk.place.data().join("kinds/pull/kind.json");
-    let mut says_kind: Value = serde_json::from_str(&fs::read_to_string(&kind).unwrap()).unwrap();
-    says_kind["icon"] = "pull_request".into();
-    fs::write(&kind, says_kind.to_string()).unwrap();
+    pull_kind(&desk);
     let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, "a rule began");
     agree(&orchard);
     let project = project(&orchard, &desk, PASSES);
@@ -2502,14 +2504,7 @@ fn accept_beside_merge(draft: bool, paused: bool, linked: bool) {
     let (task, path, mut body) = last_of(&orchard, &project);
     body.as_object_mut().unwrap().remove("sends");
     if linked {
-        let repo = json!({ "full_name": "tide/timer" });
-        let other = json!([{ "number": 42, "title": "By hand", "body": "", "draft": false,
-            "state": "open", "merged_at": null, "user": { "login": "kim" },
-            "head": { "sha": "1".repeat(40), "repo": repo }, "base": { "ref": "main", "repo": repo } }]);
-        fs::write(desk.github.join("all"), other.to_string()).unwrap();
-        let new = json!({ "kindId": KIND, "theirs": "node-42", "taskId": task, "wants": [],
-            "role": "Opened by hand", "place": "github.com/tide/timer" });
-        let there = orchard.tap("/api/artifacts", &new);
+        let there = linked_request(&desk, &orchard, &task, false);
         let mut rule = rule_by_itself(&orchard, "merge");
         rule["artifactId"] = there["id"].clone();
         hold.on();
@@ -2521,6 +2516,7 @@ fn accept_beside_merge(draft: bool, paused: bool, linked: bool) {
     }
     let shown = orchard.task(&task);
     let preview = &shown["afterAcceptance"];
+    body["effects"] = effects(&shown, "accept");
     orchard.tap(&path, &body);
     if linked {
         hold.go_on();
@@ -2536,7 +2532,7 @@ fn accept_beside_merge(draft: bool, paused: bool, linked: bool) {
     assert_eq!(orchard.task(&task)["pullRequest"]["draft"], draft);
     if linked {
         until("the other request merged", || desk.merges() == 1);
-        assert_eq!(preview["accept"][0]["kind"], "merge", "{preview}");
+        assert_eq!(preview["accept"][0]["fact"]["kind"], "merge", "{preview}");
         assert!(text(&preview["accept"][0]["says"]).contains("#42"));
     }
     let at = usize::from(linked);
@@ -2546,9 +2542,211 @@ fn accept_beside_merge(draft: bool, paused: bool, linked: bool) {
     );
     assert_eq!(preview["accept"].as_array().unwrap().len(), at + 1);
     let opening = &preview["accept"][at];
-    assert_eq!(opening["kind"], if draft { "draft" } else { "open" });
-    assert_eq!(opening["later"], paused);
-    assert!(text(&opening["target"]).ends_with(text(&body["commit"])));
+    assert_eq!(
+        opening["fact"]["kind"],
+        if draft { "draft" } else { "open" }
+    );
+    assert_eq!(opening["fact"]["later"], paused);
+    assert!(text(&opening["fact"]["target"]).ends_with(text(&body["commit"])));
     assert!(text(&opening["says"]).contains("tide/timer"));
+    orchard.stop();
+}
+
+#[test]
+fn accepting_after_a_pause_needs_another_look() {
+    older_page("paused");
+}
+
+#[test]
+fn accepting_after_an_opening_right_needs_another_look() {
+    older_page("nothing");
+}
+
+#[test]
+fn accepting_a_draft_that_would_open_ready_needs_another_look() {
+    older_page("draft");
+}
+
+fn older_page(before: &str) {
+    let (desk, orchard, project) = begun(None);
+    if before != "nothing" {
+        allow(&orchard, &project, ("by_itself", before == "draft", false));
+    }
+    let (task, path, _) = last_of(&orchard, &project);
+    if before == "paused" {
+        pause(&orchard, &project);
+    }
+    let old = orchard.task(&task);
+    let (_, stale) = decide(&old, "Review", "accept");
+    if before == "paused" {
+        go_on(&orchard, &project);
+    } else {
+        allow(&orchard, &project, ("by_itself", false, false));
+    }
+    let mut missing = stale.clone();
+    missing.as_object_mut().unwrap().remove("effects");
+    for tap in [stale, missing] {
+        let (status, why) = orchard.refused(&path, &tap);
+        assert_eq!(status, 409);
+        assert_eq!(why, "This changed. Look again.");
+        assert_eq!(phase(&orchard.task(&task), "Review")["status"], "result");
+        assert!(desk.asked("create").is_empty());
+    }
+    let (_, fresh) = decide(&orchard.task(&task), "Review", "accept");
+    let tap = with_id(&fresh);
+    orchard.tap(&path, &tap);
+    desk.is_there_once(&orchard, &task);
+    orchard.tap(&path, &tap);
+    assert_eq!(desk.asked("create").len(), 1);
+    orchard.stop();
+}
+
+#[test]
+fn a_ready_opening_names_the_merge_that_follows() {
+    let (desk, orchard, project) = begun(None);
+    merges_by_itself(&orchard, &project);
+    allow(&orchard, &project, ("by_itself", false, false));
+    let (task, path, _) = last_of(&orchard, &project);
+    let shown = orchard.task(&task);
+    let one = &shown["afterAcceptance"]["accept"][0];
+    let (_, body) = decide(&shown, "Review", "accept");
+    assert_eq!(body["effects"][0]["then"][0]["action"], "merge");
+    let mut missing = body.clone();
+    missing["effects"][0]["then"] = json!([]);
+    assert_eq!(orchard.refused(&path, &missing).0, 409);
+    assert!(desk.asked("create").is_empty());
+    orchard.tap(&path, &body);
+    until("the new request merged", || desk.merges() == 1);
+    assert!(text(&one["says"]).contains("merge"), "{one}");
+    orchard.stop();
+}
+
+fn pull_kind(desk: &Desk) {
+    let kind = desk.place.data().join("kinds/pull/kind.json");
+    let mut says_kind: Value = serde_json::from_str(&fs::read_to_string(&kind).unwrap()).unwrap();
+    says_kind["icon"] = "pull_request".into();
+    says_kind["fields"].as_array_mut().unwrap().extend([
+        json!({"name":"in_queue","title":"In the merge queue","type":"yes_no"}),
+        json!({"name":"approvals","title":"Reviews","type":"number"}),
+    ]);
+    fs::write(&kind, says_kind.to_string()).unwrap();
+}
+
+fn linked_request(desk: &Desk, orchard: &Orchard, task: &str, queued: bool) -> Value {
+    let repo = json!({ "full_name": "tide/timer" });
+    let other = json!([{ "number": 42, "extra": {"in_queue":queued,"approvals":0}, "title": "By hand", "body": "", "draft": false,
+            "state": "open", "merged_at": null, "user": { "login": "kim" },
+            "head": { "sha": "1".repeat(40), "repo": repo }, "base": { "ref": "main", "repo": repo } }]);
+    fs::write(desk.github.join("all"), other.to_string()).unwrap();
+    let new = json!({ "kindId": KIND, "theirs": "node-42", "taskId": task, "wants": [],
+            "role": "Opened by hand", "place": "github.com/tide/timer" });
+    orchard.tap("/api/artifacts", &new)
+}
+
+#[test]
+fn only_accept_names_each_independent_merge_even_during_a_pause() {
+    for state in ["waiting", "paused", "queued", "uncertain"] {
+        let desk = Desk::new();
+        follows_its_branch(&desk.there, &desk.github);
+        works(&desk, "", None);
+        pull_kind(&desk);
+        let orchard = Orchard::start(&desk.place);
+        agree(&orchard);
+        let project = project(&orchard, &desk, PASSES);
+        let (task, path, _) = last_of(&orchard, &project);
+        let there = linked_request(&desk, &orchard, &task, state == "queued");
+        if state != "queued" {
+            let mut rule = rule_by_itself(&orchard, "merge");
+            rule["artifactId"] = there["id"].clone();
+            if state == "uncertain" {
+                desk.set("kind-lost-merge", true);
+            } else {
+                rule["conditions"] = json!([{"field":"approvals","atLeast":1}]);
+            }
+            orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
+        }
+        if state == "paused" {
+            pause(&orchard, &project);
+        }
+        if state == "uncertain" {
+            until("no answer to the merge", || {
+                orchard.task(&task)["afterAcceptance"]["accept"][0]["fact"]["kind"] == "uncertain"
+            });
+        }
+        let shown = orchard.task(&task);
+        let after = &shown["afterAcceptance"];
+        assert_eq!(after["accept"], after["onlyAccept"]);
+        let kind = match state {
+            "waiting" | "paused" => "merge",
+            _ => state,
+        };
+        let one = &after["accept"][0];
+        assert_eq!(one["fact"]["kind"], kind, "{state}: {after}");
+        assert_eq!(one["fact"]["later"], state == "paused");
+        if kind == "merge" {
+            assert!(text(&one["says"]).contains("a reviewer approves"), "{one}");
+        }
+        let (_, tap) = decide(&shown, "Review", "only_accept");
+        let mut stale = tap.clone();
+        stale["effects"] = json!([]);
+        assert_eq!(orchard.refused(&path, &stale).0, 409);
+        orchard.tap(&path, &tap);
+        assert_eq!(desk.merges(), usize::from(state == "uncertain"));
+        assert!(desk.asked("create").is_empty());
+        orchard.stop();
+    }
+}
+
+#[test]
+fn sending_a_draft_with_accept_does_not_also_merge_it() {
+    let (desk, orchard, project) = begun(None);
+    merges_by_itself(&orchard, &project);
+    let (task, path, mut tap) = last_of(&orchard, &project);
+    let shown = orchard.task(&task);
+    assert_eq!(tap["effects"][0]["then"][0]["action"], "merge");
+    tap["sends"]["draft"] = true.into();
+    assert_eq!(orchard.refused(&path, &tap).0, 409);
+    assert_eq!(phase(&orchard.task(&task), "Review")["status"], "result");
+    assert!(desk.asked("create").is_empty());
+    tap["effects"] = effects(&shown, "sendDraft");
+    assert_eq!(tap["effects"][0]["then"], json!([]));
+    orchard.tap(&path, &tap);
+    let draft = desk.is_there_once(&orchard, &task);
+    assert_eq!(draft["draft"], true);
+    assert_eq!(desk.merges(), 0);
+    orchard.stop();
+}
+
+#[test]
+fn sending_to_a_ready_request_with_accept_adds_to_that_number() {
+    let (desk, orchard, project) = begun(None);
+    let (task, path, first) = last_of(&orchard, &project);
+    orchard.tap(&path, &first);
+    let sent = desk.is_there_once(&orchard, &task);
+    for step in reopen(&orchard, &task, "Quieter.") {
+        let name = text(&step["name"]);
+        orchard.resume(&task, name);
+        orchard.until_status(&task, name, "result");
+        if name != "Review" {
+            orchard.accept(&task, name, true);
+        }
+    }
+    let shown = orchard.until(&task, "Review", checks_ended);
+    let (path, mut again) = decide(&shown, "Review", "accept");
+    let result = text(&again["resultId"]);
+    let would = orchard.get(&format!("{}?result={result}", pull_request(&task)));
+    assert_eq!(would["sends"]["onto"], 7);
+    again["sends"] = send_all(&would);
+    again["sends"]["wish"] = would["wish"]["id"].clone();
+    again["effects"] = effects(&shown, "send");
+    assert_eq!(again["effects"][0]["kind"], "add");
+    assert!(text(&again["effects"][0]["target"]).contains("tide/timer#7@"));
+    orchard.tap(&path, &again);
+    until("the new work arrived", || {
+        let now = &orchard.task(&task)["pullRequest"];
+        now["state"] == "opened" && now["commit"] != sent["commit"]
+    });
+    assert_eq!(desk.is_there_once(&orchard, &task)["number"], 7);
+    assert_eq!(desk.asked("create").len(), 1);
     orchard.stop();
 }

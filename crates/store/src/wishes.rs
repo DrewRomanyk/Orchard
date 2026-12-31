@@ -717,7 +717,7 @@ async fn needs(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Opt
 
 /// Those for which a right can open something now, or the one of this task. What waits for the owner
 /// already stays so.
-async fn due(
+pub(crate) async fn due(
     tx: &mut SqliteConnection,
     space: &str,
     task: Option<&str>,

@@ -468,6 +468,19 @@ test("Open stands at the end of every row, also beside its own buttons, and is n
 });
 
 const LATE = "Refuse late saves";
+test("the Home row accepts exactly the effects it shows", async ({ page, orchard }) => {
+  plain(orchard.mock);
+  const task = orchard.mock.task("t-late");
+  const merge = { fact: { kind: "queued" as const, target: "tide/timer#42", later: false, then: [] }, says: "tide/timer#42 — It is in the merge queue." };
+  task.afterAcceptance = { accept: [merge], onlyAccept: [merge], sendDraft: [], send: [], hasWork: false, nothing: "Accepting sends nothing." };
+  await orchard.open();
+  const result = row(page, LATE);
+  await expect(result.getByRole("list", { name: "Happens anyway" })).toContainText(merge.says);
+  await result.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(result.getByRole("status")).toHaveText("Accepted");
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ decision: "accept", effects: [merge.fact] });
+});
+
 test("a result with nothing against it is accepted with one tap", async ({ page, orchard }) => {
   plain(orchard.mock);
   await orchard.open();

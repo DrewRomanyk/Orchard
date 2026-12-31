@@ -313,7 +313,7 @@ words! {
     /// `half` did not get to the end. It goes on only with Finish. Of one that was `opened`,
     /// `stands` says how it is now.
     enum SendingState { Sending, Half, Opened, }
-    enum AcceptanceKind { Open, Draft, Merge, Send, }
+    enum AcceptanceKind { Open, Draft, Add, Merge, Queued, AutoMerge, Uncertain, Merged, Send, SendDraft, }
     enum Stands { Open, Closed, Merged, }
     /// Who wants to open a pull request. `rule` means that nobody asked: a right of the owner lets it
     /// happen by itself, and something spoke against it.
@@ -975,9 +975,7 @@ sent! {
 
     /// The target and timing are part of the decision. Progress towards it changes only the sentence.
     struct AcceptanceEffect {
-        kind: AcceptanceKind,
-        target: String,
-        later: bool,
+        fact: AcceptanceFact,
         says: String,
     }
 
@@ -986,6 +984,7 @@ sent! {
         accept: Vec<AcceptanceEffect>,
         only_accept: Vec<AcceptanceEffect>,
         send: Vec<AcceptanceEffect>,
+        send_draft: Vec<AcceptanceEffect>,
         nothing: String,
         /// This exact work is in a draft or on its way there already.
         has_work: bool,
@@ -3204,6 +3203,17 @@ sent! {
     }
 }
 
+/// What the tap rests on. Progress words (for example which checks have passed) can change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AcceptanceFact {
+    pub kind: AcceptanceKind,
+    pub target: String,
+    pub later: bool,
+    pub then: Vec<ActsThen>,
+}
+
 /// All that would leave this computer, besides the files, the title and the text.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
@@ -4079,6 +4089,8 @@ received! {
         publication: i64,
         /// Every required check and its state as shown. "outdated" if any of them differs now.
         checks: Vec<SeenCheck>,
+        /// The effects of this choice on the final result. Absent means none.
+        effects: Option<Vec<AcceptanceFact>>,
         /// Needed to accept while a check failed, is missing or is still running.
         despite_checks: Option<bool>,
         decision: Verdict,

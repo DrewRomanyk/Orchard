@@ -618,7 +618,7 @@ fn a_linked_merge_comes_before_the_missing_project_repository() {
     host.accept(task, last, true);
     hold.go_on();
     assert_eq!(effects.as_array().unwrap().len(), 1);
-    assert_eq!(effects[0]["kind"], "merge");
+    assert_eq!(effects[0]["fact"]["kind"], "merge");
     assert_eq!(
         effects[0]["says"],
         format!(
