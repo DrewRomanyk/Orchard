@@ -3473,7 +3473,7 @@ export class Mock {
     const design = { ...task.design, ...(!task.review && untouchedOf(this.#template((flow) => flow.name === task.workflow), task.design.latest.text)) };
     const afterAcceptance = task.afterAcceptance?.hasWork && task.pullRequest?.draft && task.pullRequest.state === "opened"
       ? { ...task.afterAcceptance, nothing: "The draft on GitHub has this work already. Accepting sends nothing." } : task.afterAcceptance;
-    return { ...task, ...(afterAcceptance && { afterAcceptance }), ...this.#summary(task), design, plan: { ...task.plan, merged: this.#merged(task) }, phaseDetails, artifacts: this.artifacts.of(task.id), ...this.#says(task), ...(task.changes ? { changes: this.#lines(task) } : this.#rest(task)) };
+    return { ...task, ...(afterAcceptance && { afterAcceptance }), ...this.#summary(task), design, plan: { ...task.plan, merged: this.#merged(task) }, phaseDetails, artifacts: this.artifacts.of(task.id), ...this.#says(task), ...(task.changes ? { changes: this.#lines(task) } : this.#rest(task)), ...this.reviews.of(task, isReview) };
   }
 
   #template(is: (flow: T.Workflow) => boolean): string {
