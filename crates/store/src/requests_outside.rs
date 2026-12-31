@@ -832,7 +832,11 @@ async fn next(
             return Ok(Err(Stopped::Kind));
         }
         let rules = rules_by_itself(tx, here, kind).await?;
-        if !rules.iter().any(|rule| BoundRule::from(rule) == *bound) {
+        // Dropping a task holds its retry. Once it comes back the rule must ask the owner.
+        let still_there = rules.iter().any(|(rule, stopped)| {
+            matches!(stopped, None | Some(crate::Stops::Dropped)) && BoundRule::from(rule) == *bound
+        });
+        if !still_there {
             return Ok(Err(Stopped::Rule));
         }
     }

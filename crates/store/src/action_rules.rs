@@ -1229,12 +1229,12 @@ async fn save(
     Ok(Allowed::Now { id, version, input })
 }
 
-/// Every rule that lets this action happen here by itself, for any of the tasks.
+/// The rule on each confirmed link and what keeps its task from acting now.
 pub(crate) async fn rules_by_itself(
     tx: &mut SqliteConnection,
     (space, artifact, action): (&str, &str, &str),
     of_kind: &OfKind,
-) -> Result<Vec<RuleView>> {
+) -> Result<Vec<(RuleView, Option<crate::Stops>)>> {
     let tasks: Vec<(String, String, String)> = sqlx::query_as(
         "SELECT l.task, t.project, a.kind FROM artifact_links l
         JOIN tasks t ON t.space=l.space AND t.id=l.task
@@ -1255,10 +1255,9 @@ pub(crate) async fn rules_by_itself(
             action,
         };
         let rule = counts(tx, place, &kind, of_kind).await?;
-        if let Some(rule) = rule.filter(|rule| rule.choice.who == Who::ByItself)
-            && !is_over(tx, space, &task, Who::ByItself).await?
-        {
-            all.push(rule);
+        if let Some(rule) = rule.filter(|rule| rule.choice.who == Who::ByItself) {
+            let stopped = Touches::Task(&task).stops_request(tx, space).await?;
+            all.push((rule, stopped));
         }
     }
     Ok(all)
@@ -1270,7 +1269,9 @@ pub(crate) async fn rule_by_itself(
     kind: &OfKind,
 ) -> Result<Option<RuleView>> {
     let all = rules_by_itself(tx, here, kind).await?;
-    Ok(all.into_iter().next())
+    Ok(all
+        .into_iter()
+        .find_map(|(rule, stopped)| stopped.is_none().then_some(rule)))
 }
 
 /// One action at one artifact, for one of its tasks.

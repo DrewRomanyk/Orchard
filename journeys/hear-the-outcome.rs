@@ -411,6 +411,34 @@ fn no_next_try_waits_for_what_is_not_possible_any_more() {
     desk.stop();
 }
 
+#[test]
+fn a_failure_seen_while_dropped_keeps_its_next_try_only_until_the_rule_ends() {
+    let desk = Desk::open(with_a_bot(), Orchard::start);
+    let (host, task) = (&desk.host, &desk.task);
+    host.tap(&desk.rules(), &desk.rule(json!({"when": "tested"})));
+    desk.passes();
+    desk.until_asked(1, "asked");
+    host.tap(
+        &format!("/api/tasks/{task}/drop"),
+        &dropping(&host.task(task)),
+    );
+    desk.bot("failed");
+    let dropped = desk.look();
+    assert!(
+        dropped["actions"][0]["request"]["nextAt"].is_string(),
+        "{dropped}"
+    );
+    assert_eq!(dropped["rules"], json!([]), "{dropped}");
+
+    host.tap(&format!("{}/end", desk.rules()), &json!({}));
+    let ended = desk.look();
+    let request = &ended["actions"][0]["request"];
+    assert_eq!(request["stopped"], "rule", "{request}");
+    assert!(request["nextAt"].is_null(), "{request}");
+    assert_eq!(desk.wishes(), 1);
+    desk.stop();
+}
+
 /// Its question can stand for days, and an agent that waits for the next try hears that it takes longer. A no holds it back
 /// for the other tasks of the project too.
 #[test]
@@ -427,10 +455,16 @@ fn waits_and_says_so(says_no: bool) {
     desk.passes();
     desk.until_asked(1, "asked");
     desk.bot("failed");
-    desk.look();
+    let failed = desk.look();
+    let request = &failed["actions"][0]["request"];
+    assert_eq!(request["state"], "failed", "{request}");
+    assert!(request["nextAt"].is_string(), "{request}");
     let there = host.task(task);
     let path = format!("/api/tasks/{task}");
     host.tap(&format!("{path}/drop"), &dropping(&there));
+    let dropped = desk.look();
+    let still = &dropped["actions"][0]["request"];
+    assert_eq!(still["nextAt"], request["nextAt"], "{still}");
     let up = json!({"publication": approval(&there)["publication"]});
     host.tap(&format!("{path}/take-up"), &up);
     let due = |minutes: u32| {
