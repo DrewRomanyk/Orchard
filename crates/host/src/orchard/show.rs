@@ -2639,6 +2639,7 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
         threads: more.threads.into_iter().map(|one| one.id).collect(),
         drafts: more.drafts.iter().map(|draft| draft.number).collect(),
         paused: waits.into_values().collect(),
+        earlier: None,
     }
 }
 
@@ -2781,7 +2782,7 @@ fn asks_for(news: &store::ForOwner, stage: Stage) -> Option<(i64, i64)> {
     }
 }
 
-fn item(task: &store::TaskSummary) -> InboxItem {
+pub(super) fn item(task: &store::TaskSummary) -> InboxItem {
     InboxItem {
         id: task.id.clone(),
         section: Section::Settled,

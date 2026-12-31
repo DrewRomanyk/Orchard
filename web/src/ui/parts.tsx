@@ -33,8 +33,9 @@ const LOOKS = { go: "default", plain: "outline", first: "outline", stop: "destru
  * few seconds, for something that can take long. `second` is for a button beside another one with the same `shown` and
  * `change`: that one already says what changed and what the Host refused. `hush` keeps the reason for a screen reader, where nobody has to be told, and "all" does so also with what holds for every button.
  */
-export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false, hush = false, className, button: given, beside, means: more, who }: {
+export function Act<T extends object>({ checked, children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false, hush = false, className, button: given, beside, means: more, who }: {
   children: ReactNode;
+  checked?: boolean;
   shown: Shown<T>;
   onAct: (was: T) => void;
   change: Change;
@@ -84,6 +85,8 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
       type="button"
       title={title}
       className={cn(buttonVariants({ variant: disabled ? "outline" : LOOKS[look], size }), look === "first" && "border-primary bg-accent text-primary", "font-sans transition-none", IS_OFF, className)}
+      role={checked === undefined ? undefined : "switch"}
+      aria-checked={checked}
       aria-disabled={disabled}
       aria-describedby={[about, reason && id].filter(Boolean).join(" ") || undefined}
       // A key that is still held down was meant for whatever had the focus before.

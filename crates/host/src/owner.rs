@@ -204,6 +204,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/tasks/{id}/log-readers", let_logs_go),
         tap!("/api/rollouts/{id}", move_rollout),
         tap!("/api/links/{id}", change_link),
+        change(
+            "/api/links/earlier",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(new)| {
+                app.desk.allow_earlier(&by.owner, new).await.map(Json)
+            },
+        ),
         tap!("/api/links/{id}/access", set_task_access),
         tap!("/api/links/{id}/unlink", unlink),
         tap!("/api/links/{id}/news", handle_news),

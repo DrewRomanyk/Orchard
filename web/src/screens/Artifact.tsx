@@ -39,6 +39,7 @@ import { reopenPanel } from "./OnTask.tsx";
 import { RestingRules } from "./RulesRest.tsx";
 import { Wrong } from "./Wrong.tsx";
 import { ChooseWhoMay, WhoMayLine } from "./WhoMay.tsx";
+import { TaskPermissions } from "./TaskAccess.tsx";
 import { Why } from "./NeedsPerson.tsx";
 
 const ICONS: Record<string, typeof Thing> = { "pull-request": PullRequest, pull_request: PullRequest, switch: Switch, flag: Switch, ticket: Ticket, issue: Ticket, page: Page, document: Page, build: Build, check: Build, deployment: Deployed, chart: Chart, metric: Chart };
@@ -318,6 +319,7 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
       {kind?.agreedAt === undefined && <KindRests kind={kind} name={artifact.kind} id={artifact.kindId} />}
       {artifact.placeBefore !== undefined && artifact.place !== undefined && <Moved artifact={artifact} place={artifact.place} was={artifact.placeBefore} />}
       {here && !here.confirmed && <Confirm link={here} artifact={artifact} />}
+      {here?.access && <TaskPermissions artifact={artifact} link={here} />}
       {wasDraft && <WasDraft artifact={artifact} after={wasDraft} primary={!asksFirst} />}
       {unsure.map((one) => <Unsure key={one.id} action={one} of={of(one.action)} kind={kind} ask={ask} open={open} />)}
       {drafts.map((one, i) => <Draft key={one.id} draft={one} artifact={artifact} kind={kind} action={of(one.action)} ask={ask} tell={(says) => setCame({ key: says + Date.now(), at: "happened", says })} primary={!movedOrConfirm && unsure.length === 0 && i === 0} />)}

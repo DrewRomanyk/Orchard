@@ -1653,6 +1653,19 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         .set_access(tap(), &access, &orchard_store::OfKind::default(), 4)
         .await?;
     check("set_access", said == Tapped::Refused(NO)).await?;
+    let earlier = orchard_store::AccessAnswer {
+        link: letter.link.clone(),
+        shown: String::new(),
+        allow: true,
+    };
+    let said = store
+        .allow_earlier(tap(), &[earlier], &Default::default(), 4)
+        .await?;
+    check(
+        "allow_earlier",
+        said == Tapped::Done(vec![letter.link.clone()]),
+    )
+    .await?;
     let said = store.unlink(tap(), &letter.link, 1, 4).await?;
     check("unlink", said == Tapped::Refused(NO)).await?;
     let said = store.handle_news(tap(), &letter.link, &held, true);

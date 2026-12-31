@@ -343,6 +343,7 @@ impl OwnerDesk for Desk {
         tap act(ActOnArtifact) -> ArtifactAction = samples::artifact_action(ActionState::Did);
         tap decline_action(DeclineAction) -> ArtifactAction = samples::artifact_action(ActionState::Did);
         tap settle_action(SettleAction) -> ArtifactAction = samples::artifact_action(ActionState::Did);
+        tap set_task_access(SetTaskAccess) -> Artifact = samples::artifact();
         tap change_link(ChangeLink) -> Artifact = samples::artifact();
         tap unlink(Unlink) -> Artifact = samples::artifact();
         tap handle_news(HandleNews) -> Artifact = samples::artifact();
@@ -459,6 +460,11 @@ impl OwnerDesk for Desk {
             no.request_id.as_str()
         ));
         Ok(vec![samples::needs_person(KeptAction::Start)])
+    }
+
+    async fn allow_earlier(&self, owner: &str, new: AllowEarlier) -> Reply<AccessResult> {
+        self.note(format!("{owner} allow_earlier {}", new.request_id.as_str()));
+        Ok(AccessResult { skipped: vec![] })
     }
 
     async fn sort_inbox(&self, owner: &str, sort: SortInbox) -> Reply<Inbox> {

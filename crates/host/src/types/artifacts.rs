@@ -633,6 +633,21 @@ sent! {
         access: TaskAccess,
     }
 
+    struct EarlierPublication {
+        link_id: Id,
+        artifact_id: Id,
+        task_id: Id,
+        task: String,
+        title: String,
+        comment: bool,
+        change: bool,
+        shown: String,
+    }
+
+    struct AccessResult {
+        skipped: Vec<Id>,
+    }
+
     struct TaskAccess {
         shown: String,
         ;
@@ -778,6 +793,8 @@ sent! {
         /// Those that do not hold now, or of which nobody knows.
         waits_for: Vec<NeededHere>,
         ;
+        /// Permission this rule still needs from the task.
+        missing: String,
         /// Absent for a rule of the project.
         from: FromYou,
         /// Why it does nothing here now, although its conditions may hold.
@@ -966,6 +983,17 @@ received! {
         phase_id: Option<Id>,
         /// `ArtifactLink.byItself` as on screen, for one that is not confirmed yet.
         by_itself: Option<Vec<ActsThen>>,
+    }
+
+    struct AllowEarlier {
+        request_id: RequestId,
+        links: Vec<EarlierLink>,
+    }
+
+    struct EarlierLink {
+        link_id: Id,
+        shown: String,
+        allow: bool,
     }
 
     struct SetTaskAccess {

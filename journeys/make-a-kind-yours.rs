@@ -192,6 +192,14 @@ impl Desk {
         all.map(|one| text(&one["text"]).to_owned()).collect()
     }
 
+    fn allow_comment(&self, ticket: &Value) {
+        let shown = self.host.get(&at(ticket, ""));
+        let link = &shown["links"][0];
+        assert_eq!(link["access"]["comment"], false, "{link}");
+        let route = format!("/api/links/{}/access", text(&link["id"]));
+        self.host.tap(&route,&json!({"number":link["number"],"shown":link["access"]["shown"],"action":"comment","allow":true}));
+    }
+
     fn link(&self, name: &str) -> Value {
         self.host.tap("/api/artifacts", &self.to_link(name, true))
     }
@@ -308,6 +316,7 @@ fn the_page_names_what_counts_where_the_link_says_and_nothing_else_happens() {
     assert_eq!(desk.host.refused("/api/artifacts", &less).0, 404);
     let soup = desk.link("soup");
     assert_eq!(soup.get("placeBefore"), None, "{soup}");
+    desk.allow_comment(&soup);
     until("the kitchen heard of it", || {
         (desk.comments("soup") == ["/kitchen"]).then_some(())
     });
@@ -335,6 +344,7 @@ fn the_page_names_what_counts_where_the_link_says_and_nothing_else_happens() {
     there["byItself"] = still["byItself"].clone();
     let shown = desk.host.tap(&place, &there);
     assert_eq!(shown.get("byItself"), None, "{shown}");
+    desk.allow_comment(&moved);
     until("the kitchen heard of this one", || {
         (desk.comments("moved") == ["/kitchen"]).then_some(())
     });
@@ -371,6 +381,7 @@ fn the_page_names_what_counts_where_the_link_says_and_nothing_else_happens() {
         .host
         .tap("/api/artifacts", &desk.to_link("secret", false));
     assert_eq!(secret.get("placeBefore"), None, "{secret}");
+    desk.allow_comment(&secret);
     until("the shop heard of it", || {
         (desk.comments("secret") == ["/shop"]).then_some(())
     });
@@ -464,6 +475,7 @@ fn what_an_action_makes_waits_for_the_owner() {
     let makes = |name: &str, place: &str| json!({"agreed": true, "makes": {"id": desk.file(name), "place": place}});
     desk.write("menu", makes("next", "acme/kitchen"));
     let menu = desk.link("menu");
+    desk.allow_comment(&menu);
     let next = until("the next one is there", || {
         let all = desk.host.get("/api/artifacts");
         let mut all = all.as_array().unwrap().iter();
@@ -496,6 +508,7 @@ fn what_an_action_makes_waits_for_the_owner() {
     // One that the owner linked before stays confirmed.
     desk.write("again", makes("mine", "acme/kitchen"));
     let again = desk.link("again");
+    desk.allow_comment(&again);
     until("it was made", || {
         let now = desk.host.get(&at(&again, ""));
         (now["actions"][0]["made"] == mine["id"]).then_some(())
@@ -506,7 +519,7 @@ fn what_an_action_makes_waits_for_the_owner() {
     // Its kind said another place than the first reading.
     desk.write("other", kitchen);
     desk.write("third", makes("other", "acme/shop"));
-    desk.link("third");
+    desk.allow_comment(&desk.link("third"));
     let other = until("the other one is there", || {
         let all = desk.host.get("/api/artifacts");
         let mut all = all.as_array().unwrap().iter();
@@ -775,6 +788,7 @@ fn by_itself_it_happens_only_where_nothing_speaks_against_it() {
     );
     let (menu, nowhere) = (desk.link("menu"), desk.link("nowhere"));
     desk.set(&over(by_bot(json!({"may": "by_itself"})), json!({})));
+    desk.allow_comment(&menu);
     // Somebody does not agree yet, and of the other one nobody knows where it is.
     let shown = desk.waits(&menu);
     assert_eq!(
@@ -901,6 +915,7 @@ fn an_agent_cannot_go_around_what_the_owner_changed() {
     assert_eq!(propose("thank", words("/finish")).unwrap()["state"], "asks");
     assert_eq!(propose("finish", json!([])).unwrap()["state"], "asks");
     assert_eq!(desk.comments("menu"), [""; 0]);
+    desk.allow_comment(&ticket);
     let polite = propose("comment", words("I would finish it.")).unwrap();
     assert_eq!(polite["state"], "did", "{polite}");
     // Its own words are its own, and nobody else's.
@@ -1075,12 +1090,16 @@ fn what_an_update_takes_away_rests_alone_and_a_rule_only_for_what_changed() {
 fn after_a_crash_orchard_asks_about_what_it_sent_and_not_about_what_counts_now() {
     let desk = Desk::open(|place| Orchard::start_and_die_at(place, Some("a rule began")));
     desk.write("menu", json!({"ready": true, "agreed": true}));
-    desk.link("menu");
+    let ticket = desk.link("menu");
     let mut mine = by_bot(json!({"may": "by_itself"}));
     mine["settings"] = json!({"column_done": "Shipped"});
     // It can be gone before it answers.
     let new = desk.new_text(&over(mine, json!({})));
-    desk.host.try_tap(&format!("{KIND}/override"), &new);
+    desk.host.tap(&format!("{KIND}/override"), &new);
+    let shown = desk.host.get(&at(&ticket, ""));
+    let link = &shown["links"][0];
+    let route = format!("/api/links/{}/access", text(&link["id"]));
+    desk.host.try_tap(&route,&json!({"number":link["number"],"shown":link["access"]["shown"],"action":"comment","allow":true}));
     let Desk { place, host, .. } = desk;
     host.died();
     let other = over(
@@ -1365,6 +1384,8 @@ fn what_is_known_not_to_work_is_refused_for_everybody() {
     );
     assert_eq!(desk.looks_at(&mine)["atOnce"], json!([]));
     desk.set(&mine);
+    desk.allow_comment(&menu);
+    desk.allow_comment(&plain);
     for ticket in [&menu, &plain] {
         let now = desk.waits(ticket);
         let sent = yes(&now, "finish", json!([]));

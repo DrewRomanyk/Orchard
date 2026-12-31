@@ -109,6 +109,7 @@ desk! {
         move_rollout(owner: &str, rollout: &str, new: MoveRollout) -> Task;
         /// What the task wants to hear of it. It also confirms a link of an agent.
         change_link(owner: &str, link: &str, new: ChangeLink) -> Artifact;
+        allow_earlier(owner: &str, new: AllowEarlier) -> AccessResult;
         set_task_access(owner: &str, link: &str, set: SetTaskAccess) -> Artifact;
         unlink(owner: &str, link: &str, un: Unlink) -> Artifact;
         /// Held news goes to the next agent, or to nobody.

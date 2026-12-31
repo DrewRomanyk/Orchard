@@ -1487,6 +1487,7 @@ pub fn empty_inbox() -> Inbox {
         threads: vec![],
         drafts: vec![],
         paused: vec![],
+        earlier: None,
     }
 }
 
@@ -1938,6 +1939,14 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}],
             "lead": [{"action": "merge", "title": "Merge", "shown": "c04d"}],
             "worker": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
+        ),
+        (
+            "SetTaskAccess",
+            json!({"requestId":"1","number":1,"shown":"link-1","action":"comment","allow":true}),
+        ),
+        (
+            "AllowEarlier",
+            json!({"requestId":"1","links":[{"linkId":"link-1","shown":"old","allow":true}]}),
         ),
         (
             "ChangeLink",
@@ -3276,6 +3285,7 @@ pub fn artifact_link() -> ArtifactLink {
         phase_id: Some(s("p-1")),
         by_itself: Some(vec![acts_then()]),
         made_by: Some(made_by()),
+        access: None,
     }
 }
 
@@ -3365,6 +3375,7 @@ pub fn artifact() -> Artifact {
         can: kind().actions,
         actions: vec![artifact_action(ActionState::Did)],
         rules: vec![RuleHere {
+            missing: None,
             project_id: s("pr-1"),
             number: 1,
             action: s("set_percent"),

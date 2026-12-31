@@ -2164,6 +2164,9 @@ sent! {
         /// The paused projects in which something waits that would ask otherwise. None of it is in
         /// the numbers and lists above.
         paused: Vec<WaitsThere>,
+        ;
+        /// One question about automatic actions on open pull requests published before the update.
+        earlier: Vec<EarlierPublication>,
     }
 
     struct WaitsThere {

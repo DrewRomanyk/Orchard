@@ -397,6 +397,25 @@ impl Linked {
         standing.map(|known| known.kind.name.clone()).collect()
     }
 
+    pub fn for_access(&self) -> BTreeMap<String, OfKind> {
+        self.artifacts
+            .iter()
+            .filter_map(|one| {
+                let known = self.kinds.as_ref()?.named(&one.kind)?;
+                known
+                    .may_run()
+                    .then(|| (one.id.clone(), known.of_kind(one)))
+            })
+            .collect()
+    }
+
+    pub fn title(&self, artifact: &str) -> Option<&str> {
+        self.artifacts
+            .iter()
+            .find(|one| one.id == artifact)
+            .map(|one| one.title.as_str())
+    }
+
     pub fn pull_requests(&self) -> impl Iterator<Item = &ArtifactView> {
         self.artifacts.iter().filter(|one| {
             let known = self.kinds.as_ref().and_then(|all| all.named(&one.kind));

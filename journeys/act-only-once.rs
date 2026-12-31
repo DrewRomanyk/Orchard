@@ -99,7 +99,38 @@ impl Post {
             ids,
         };
         post.see(&signed(1)).await?;
+        done(
+            post.desk
+                .store
+                .agree_to_kind(tap(), "letter", "files", &BTreeMap::new())
+                .await?,
+        );
+        post.allow_changes().await?;
         Ok(post)
+    }
+
+    async fn allow_changes(&self) -> Result<()> {
+        let store = &self.desk.store;
+        let before = store
+            .artifact("home", &self.ids.artifact)
+            .await?
+            .unwrap()
+            .artifact;
+        let link = before.links.iter().find(|l| l.task == self.task).unwrap();
+        let access = store
+            .link_access("home", &self.ids.artifact, &self.task, &self.kind)
+            .await?
+            .unwrap();
+        assert_eq!(access.change, Some(false));
+        let grant = orchard_store::AccessChange {
+            link: link.id.clone(),
+            number: link.number,
+            shown: access.shown,
+            action: "change".into(),
+            allow: true,
+        };
+        done(store.set_access(tap(), &grant, &self.kind, 1).await?);
+        Ok(())
     }
 
     async fn see(&self, letter: &Letter) -> Result<()> {
@@ -1027,7 +1058,8 @@ async fn who_may_still_act_once_a_task_is_over() -> Result<()> {
         ),
     ] {
         for who in [Who::ByItself, Who::Lead, Who::Worker] {
-            let post = Post::open().await?;
+            let mut post = Post::open().await?;
+            post.kind.acts.get_mut(SEND).unwrap().runs = "merge".into();
             let Post { desk, task, .. } = &post;
             let lead = post.lead().await?;
             post.let_act(who).await?;
@@ -1055,7 +1087,7 @@ async fn who_may_still_act_once_a_task_is_over() -> Result<()> {
                     desk.drop(task).await?;
                 }
                 End::Unlinked => {
-                    done(desk.store.unlink(tap(), &post.ids.link, 1, 1).await?);
+                    done(desk.store.unlink(tap(), &post.ids.link, 2, 1).await?);
                 }
                 _ => {
                     desk.finish(&handed).await?;
@@ -1115,7 +1147,10 @@ enum Returns {
 }
 
 async fn rests_after(way: Returns) -> Result<()> {
-    let post = Post::open().await?;
+    let mut post = Post::open().await?;
+    if way == Returns::OpenedAgain {
+        post.kind.acts.get_mut(SEND).unwrap().runs = "merge".into();
+    }
     let Post { desk, task, .. } = &post;
     let store = &desk.store;
     post.let_act(Who::ByItself).await?;
@@ -1165,6 +1200,13 @@ async fn rests_after(way: Returns) -> Result<()> {
     assert_eq!(post.by_rule(None, 3).await?, asked);
     done(store.let_rules_act(tap(), at, &shown).await?);
     assert_eq!(post.question().await?, None, "nobody has to answer it");
+    if way == Returns::TakenUp {
+        assert_eq!(
+            post.by_rule(None, 3).await?,
+            Allowed::No(NotNow::Rule(No::NotTheirs))
+        );
+        post.allow_changes().await?;
+    }
     let id = began(post.by_rule(None, 3).await?);
     post.ends(&id, ActionState::Did).await?;
     assert!(matches!(post.by_rule(None, 4).await?, Allowed::No(_)));
@@ -3310,5 +3352,79 @@ async fn a_task_that_is_taken_up_again_does_not_hear_its_own_words() -> Result<(
     post.desk.drop(&post.task).await?;
     post.desk.take_up(&post.task).await?;
     assert_eq!(heard().await?, before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_prepared_action_loses_its_permission_even_if_the_owner_gives_it_again() -> Result<()> {
+    let post = Post::open().await?;
+    post.let_act(Who::ByItself).await?;
+    let store = &post.desk.store;
+    let look = sqlx::query_scalar("SELECT kept FROM artifacts WHERE id=?")
+        .bind(&post.ids.artifact)
+        .fetch_one(&post.desk.raw)
+        .await?;
+    let wanted = ByRule {
+        look,
+        what: ToActFor {
+            artifact: &post.ids.artifact,
+            action: SEND,
+            task: &post.task,
+            draft: None,
+        },
+        kind: &post.kind,
+        operation: &outside::request(),
+        words: &|given, _| Ok((given.clone(), words())),
+    };
+    let ready = store.prepare_action("home", wanted, 3).await?.unwrap();
+    let access = store
+        .link_access("home", &post.ids.artifact, &post.task, &post.kind)
+        .await?
+        .unwrap();
+    assert_eq!(access.change, Some(true));
+    let revoke = orchard_store::AccessChange {
+        link: post.ids.link.clone(),
+        number: 2,
+        shown: access.shown,
+        action: "change".into(),
+        allow: false,
+    };
+    let token = tap();
+    done(store.set_access(token, &revoke, &post.kind, 4).await?);
+    assert_eq!(
+        post.by_rule(None, 5).await?,
+        Allowed::No(NotNow::Rule(No::NotTheirs))
+    );
+    post.allow_changes().await?;
+    assert!(matches!(
+        store.set_access(token, &revoke, &post.kind, 6).await?,
+        Tapped::Repeat(_)
+    ));
+    assert!(store.send_prepared("home", &ready, 7).await?.is_err());
+    assert!(matches!(post.by_rule(None, 8).await?, Allowed::Now { .. }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn acceptance_ends_a_grant_and_reopening_cannot_return_it() -> Result<()> {
+    let post = Post::open().await?;
+    post.let_act(Who::ByItself).await?;
+    let store = &post.desk.store;
+    let access = async || {
+        store
+            .link_access("home", &post.ids.artifact, &post.task, &post.kind)
+            .await
+    };
+    assert_eq!(access().await?.unwrap().change, Some(true));
+    post.desk.accept_all(&post.task).await?;
+    assert!(access().await?.is_none());
+    assert_eq!(
+        post.by_rule(None, 2).await?,
+        Allowed::No(NotNow::Rule(No::NotTheirs))
+    );
+    post.desk.merged(&post.task, true).await?;
+    let (id, version) = post.desk.completes(&post.task).await?;
+    done(store.open_initiative(tap(), &id, version).await?);
+    assert!(access().await?.is_none());
     Ok(())
 }

@@ -309,6 +309,7 @@ impl Orchard {
             let from = action.and_then(|one| from_you(*one.from.get("who")?));
             let ends_the_draft = action.is_some_and(|one| known.is_yes_after_draft(one));
             all.push(RuleHere {
+                missing: missing.map(str::to_string),
                 from: from.filter(|_| rule.number == 0),
                 conditions: conditions.collect(),
                 waits_for,

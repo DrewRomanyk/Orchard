@@ -1,13 +1,17 @@
 //! The owner's permission on one link limits a rule. It never replaces a rule or the owner's own tap.
 
-use orchard_core::{artifact::Values, needs_person::Action};
+use orchard_core::{
+    artifact::{Values, Who},
+    needs_person::Action,
+};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use sqlx::{Executor, Result, Row, SqliteConnection};
+use std::collections::BTreeMap;
 
 use crate::{
     OfKind, Refusal, Store, Tap, Tapped,
-    action_rules::{kind_allowed, what_it_is},
+    action_rules::{RulesFor, kind_allowed, what_it_is, without_asking},
     artifact_links::shown_link,
     commands::Touches,
     overrides,
@@ -27,6 +31,9 @@ pub(crate) async fn upgrade(tx: &mut SqliteConnection) -> Result<()> {
          JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
          WHERE l.ended IS NULL AND l.confirmed AND NOT EXISTS
              (SELECT 1 FROM task_results r WHERE r.space=l.space AND r.task=l.task)
+         AND NOT EXISTS (SELECT 1 FROM plans p WHERE p.space=l.space AND p.task=l.task AND p.done IS NOT NULL)
+         AND NOT EXISTS (SELECT 1 FROM members m JOIN initiatives i ON i.space=m.space AND i.id=m.initiative
+             WHERE m.space=l.space AND m.task=l.task AND i.confirmed IS NOT NULL)
          AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=l.space AND d.task=l.task AND d.taken_up IS NULL)
          AND EXISTS (SELECT 1 FROM sendings s WHERE s.space=l.space AND s.artifact=l.artifact
              AND s.task=l.task AND s.state='opened' AND s.stood='open' AND s.onto IS NULL)"
@@ -87,9 +94,12 @@ pub(crate) async fn read(
     kind: &OfKind,
 ) -> Result<Option<LinkAccess>> {
     let row = sqlx::query(
-        "SELECT l.id,l.number,a.kind,a.version,a.place,a.gone,l.confirmed,
+        "SELECT l.id,l.number,a.kind,a.version,a.place,a.reading,a.title,t.title AS task_title,a.gone,l.confirmed,
          (SELECT count(*) FROM drops d WHERE d.space=l.space AND d.task=l.task) AS drops,
          (SELECT max(number) FROM action_rules WHERE space=l.space AND project=t.project) AS rules,
+         (SELECT max(ended_at) FROM action_rules WHERE space=l.space AND project=t.project) AS ended,
+         (SELECT number FROM kind_yes WHERE space=l.space AND kind=a.kind AND ended_at IS NULL) AS agreed,
+         (SELECT max(number) FROM pauses WHERE space=l.space AND project=t.project) AS paused,
          (SELECT through FROM earlier_publications e WHERE e.space=l.space AND e.link=l.id
             AND e.kind_number=?4 AND EXISTS (SELECT 1 FROM sendings s WHERE s.space=l.space
                 AND s.task=l.task AND s.artifact=l.artifact AND s.stood='open')) AS published,
@@ -144,9 +154,15 @@ pub(crate) async fn read(
         id,
         row.try_get::<i64, _>("number")?,
         row.try_get::<i64, _>("drops")?,
+        row.try_get::<i64, _>("reading")?,
+        row.try_get::<&str, _>("title")?,
+        row.try_get::<&str, _>("task_title")?,
         row.try_get::<Option<&str>, _>("version")?,
         row.try_get::<Option<&str>, _>("place")?,
         row.try_get::<Option<i64>, _>("rules")?,
+        row.try_get::<Option<i64>, _>("ended")?,
+        row.try_get::<Option<i64>, _>("agreed")?,
+        row.try_get::<Option<i64>, _>("paused")?,
         &scopes,
     ));
     Ok(Some(LinkAccess {
@@ -260,4 +276,168 @@ async fn write(
         .execute(tx)
         .await?;
     Ok(())
+}
+
+#[derive(Debug, Serialize)]
+pub struct AccessAnswer {
+    pub link: String,
+    pub shown: String,
+    pub allow: bool,
+}
+
+pub struct WaitingForAccess {
+    pub task: String,
+    pub artifact: String,
+    pub link: String,
+    pub comment: bool,
+    pub change: bool,
+    pub earlier: Option<String>,
+}
+
+async fn waiting(
+    tx: &mut SqliteConnection,
+    space: &str,
+    link: &str,
+    kinds: &BTreeMap<String, OfKind>,
+) -> Result<Option<(WaitingForAccess, LinkAccess)>> {
+    let found: Option<(String, String, String)> = sqlx::query_as(
+        "SELECT l.task,l.artifact,a.kind FROM artifact_links l JOIN artifacts a
+        ON a.space=l.space AND a.id=l.artifact WHERE l.space=? AND l.id=?
+        AND l.ended IS NULL AND l.confirmed AND NOT a.gone",
+    )
+    .bind(space)
+    .bind(link)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((task, artifact, name)) = found else {
+        return Ok(None);
+    };
+    let Some(kind) = kinds.get(&artifact) else {
+        return Ok(None);
+    };
+    let rules = without_asking(
+        tx,
+        space,
+        RulesFor::Task(&task, Some(&artifact)),
+        (&name, kind),
+        &[Who::ByItself],
+    )
+    .await?;
+    if rules.is_empty() {
+        return Ok(None);
+    }
+    let Some(access) = read(tx, space, &artifact, &task, kind).await? else {
+        return Ok(None);
+    };
+    if access.shown.is_empty()
+        || !kind_allowed(tx, space, &artifact, &kind.digest).await?
+        || overrides::counts(tx, space, &name).await?.unwrap_or(0) != kind.over
+    {
+        return Ok(None);
+    }
+    let mut wanted = [false; 2];
+    let mut old = [false; 2];
+    for rule in rules {
+        if let Some(i) = class(&name, kind, &rule.action)
+            && [access.comment, access.change][i] == Some(false)
+        {
+            wanted[i] = true;
+            if access
+                .published
+                .is_some_and(|through| rule.number <= through)
+            {
+                old[i] = true;
+            }
+        }
+    }
+    if !wanted.contains(&true) {
+        return Ok(None);
+    }
+    let earlier = old
+        .contains(&true)
+        .then(|| fingerprint(&(&access.shown, old)));
+    let [comment, change] = if earlier.is_some() { old } else { wanted };
+    let question = WaitingForAccess {
+        task,
+        artifact,
+        link: link.into(),
+        comment,
+        change,
+        earlier,
+    };
+    Ok(Some((question, access)))
+}
+
+impl Store {
+    pub async fn waiting_for_access(
+        &self,
+        space: &str,
+        kinds: &BTreeMap<String, OfKind>,
+    ) -> Result<Vec<WaitingForAccess>> {
+        let mut tx = self.0.begin().await?;
+        let links: Vec<String> = sqlx::query_scalar(
+            "SELECT l.id FROM artifact_links l JOIN tasks t ON t.space=l.space AND t.id=l.task
+             JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
+             WHERE l.space=? AND l.confirmed AND l.ended IS NULL AND NOT a.gone
+             AND (EXISTS (SELECT 1 FROM action_rules r WHERE r.space=l.space AND r.project=t.project
+                 AND r.kind=a.kind AND r.who='by_itself' AND r.ended_at IS NULL)
+                OR EXISTS (SELECT 1 FROM kind_overrides o WHERE o.space=l.space AND o.kind=a.kind
+                    AND o.ended_at IS NULL))
+             ORDER BY l.at,l.id",
+        )
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut questions = vec![];
+        for link in links {
+            if let Some((one, _)) = waiting(&mut tx, space, &link, kinds).await? {
+                questions.push(one);
+            }
+        }
+        Ok(questions)
+    }
+
+    /// The client chooses links. Only the Host chooses which classes their old rules used.
+    pub async fn allow_earlier(
+        &self,
+        tap: Tap<'_>,
+        answers: &[AccessAnswer],
+        kinds: &BTreeMap<String, OfKind>,
+        now: i64,
+    ) -> Result<Tapped<Vec<String>>> {
+        let mut tx = self.write().await?;
+        let what = json(&("earlier publications", answers));
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let mut skipped = vec![];
+        for answer in answers {
+            let one = waiting(&mut tx, tap.space, &answer.link, kinds).await?;
+            let Some((one, access)) =
+                one.filter(|(q, _)| q.earlier.as_ref() == Some(&answer.shown))
+            else {
+                skipped.push(answer.link.clone());
+                continue;
+            };
+            if answer.allow {
+                for (i, grant) in [one.comment, one.change].into_iter().enumerate() {
+                    if grant && let Some(scope) = &access.scopes[i] {
+                        write(&mut tx, tap, &one.link, i, true, scope, now).await?;
+                    }
+                }
+            } else {
+                sqlx::query("DELETE FROM earlier_publications WHERE space=? AND link=?")
+                    .bind(tap.space)
+                    .bind(&answer.link)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+        if skipped.len() == answers.len() {
+            return Ok(Tapped::Done(skipped));
+        }
+        tap.record(&mut tx, &what, &json(&skipped), None).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(skipped))
+    }
 }

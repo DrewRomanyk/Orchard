@@ -622,58 +622,60 @@ impl Store {
         .fetch_all(&mut *tx)
         .await?;
         let mut all = Vec::new();
-        let which = tasks
-            .iter()
-            .flat_map(|of| kind.acts.keys().map(move |action| (of, action)));
-        let which: Vec<_> = which.collect();
-        for ((task, project), action) in which {
-            let place = Place {
-                space,
-                project,
-                task,
-                artifact,
-                action,
-            };
-            let Some(rule) = counts(&mut tx, place, &there.kind, kind).await? else {
-                continue;
-            };
-            if is_over(&mut tx, space, task, rule.choice.who).await? {
-                continue;
-            }
-            let standing = standing(&mut tx, place, &rule, &there, kind, now).await?;
-            let next_try = match standing.last.and_then(|last| last.next_in) {
-                Some(0) => requests_outside::due(&mut tx, (space, artifact, action), now).await?,
-                _ => None,
-            };
-            let came_back = match rule.choice.who {
-                Who::ByItself => {
-                    let what = (ByItself::Act(artifact, action), rule.number);
-                    still_asks(&mut tx, space, task, what).await?
-                }
-                _ => came_back(&mut tx, space, task).await?,
-            };
-            let here = (space, artifact, action.as_str());
-            let of = (&**task, &*rule.says);
-            let asked = asked_owner(&mut tx, here, &there.reading.version, of).await?;
+        for (task, project) in &tasks {
             let access = crate::artifact_access::read(&mut tx, space, artifact, task, kind).await?;
-            all.push(RuleHere {
-                missing: access.and_then(|access| access.missing(&there.kind, kind, action)),
-                asked_owner: !asked.is_empty(),
-                asks_anew: !asked.is_empty() && !is_settled(&asked),
-                came_back,
-                needs: needs(
-                    &mut tx,
-                    here,
-                    (task, &rule.choice.says_already()),
-                    (&there.kind, kind),
-                )
-                .await?,
-                next_try,
-                rule,
-                task: task.clone(),
-                standing,
-                fields: there.reading.fields.clone(),
-            });
+            for action in kind.acts.keys() {
+                let place = Place {
+                    space,
+                    project,
+                    task,
+                    artifact,
+                    action,
+                };
+                let Some(rule) = counts(&mut tx, place, &there.kind, kind).await? else {
+                    continue;
+                };
+                if is_over(&mut tx, space, task, rule.choice.who).await? {
+                    continue;
+                }
+                let standing = standing(&mut tx, place, &rule, &there, kind, now).await?;
+                let next_try = match standing.last.and_then(|last| last.next_in) {
+                    Some(0) => {
+                        requests_outside::due(&mut tx, (space, artifact, action), now).await?
+                    }
+                    _ => None,
+                };
+                let came_back = match rule.choice.who {
+                    Who::ByItself => {
+                        let what = (ByItself::Act(artifact, action), rule.number);
+                        still_asks(&mut tx, space, task, what).await?
+                    }
+                    _ => came_back(&mut tx, space, task).await?,
+                };
+                let here = (space, artifact, action.as_str());
+                let of = (&**task, &*rule.says);
+                let asked = asked_owner(&mut tx, here, &there.reading.version, of).await?;
+                all.push(RuleHere {
+                    missing: access
+                        .as_ref()
+                        .and_then(|access| access.missing(&there.kind, kind, action)),
+                    asked_owner: !asked.is_empty(),
+                    asks_anew: !asked.is_empty() && !is_settled(&asked),
+                    came_back,
+                    needs: needs(
+                        &mut tx,
+                        here,
+                        (task, &rule.choice.says_already()),
+                        (&there.kind, kind),
+                    )
+                    .await?,
+                    next_try,
+                    rule,
+                    task: task.clone(),
+                    standing,
+                    fields: there.reading.fields.clone(),
+                });
+            }
         }
         Ok(all)
     }
@@ -688,39 +690,7 @@ impl Store {
         whose: &[Who],
     ) -> Result<Vec<RuleView>> {
         let mut tx = self.0.begin().await?;
-        let (project, task, artifact) = match at {
-            RulesFor::Project(project) => (project.to_owned(), "", None),
-            RulesFor::Task(task, artifact) => {
-                let Some(project) = project_of(&mut tx, space, task).await? else {
-                    return Ok(vec![]);
-                };
-                (project, task, artifact)
-            }
-        };
-        let mut all = Vec::new();
-        let acts = of_kind.acts.iter();
-        for (action, act) in
-            acts.filter(|(_, act)| !act.may_differ && !of_kind.ends_draft(&act.runs))
-        {
-            let place = Place {
-                space,
-                project: &project,
-                task,
-                artifact: artifact.unwrap_or_default(),
-                action,
-            };
-            let rule = counts(&mut tx, place, name, of_kind).await?;
-            let Some(rule) =
-                rule.filter(|rule| whose.contains(&rule.choice.who) && rule.digest == act.digest)
-            else {
-                continue;
-            };
-            // Opening accepted work again ends each yes to it, and nothing else that comes back does.
-            if rule.choice.who == Who::ByItself || !is_accepted(&mut tx, space, task).await? {
-                all.push(rule);
-            }
-        }
-        Ok(all)
+        without_asking(&mut tx, space, at, (name, of_kind), whose).await
     }
 
     /// Save an action as running, if the owner's rule allows exactly this now. For a draft that is what
@@ -2044,4 +2014,44 @@ mod tests {
         assert_eq!(choice("by_itself", &stored(&new))?, new);
         Ok(())
     }
+}
+
+pub(crate) async fn without_asking(
+    tx: &mut SqliteConnection,
+    space: &str,
+    at: RulesFor<'_>,
+    (name, of_kind): (&str, &OfKind),
+    whose: &[Who],
+) -> Result<Vec<RuleView>> {
+    let (project, task, artifact) = match at {
+        RulesFor::Project(project) => (project.to_owned(), "", None),
+        RulesFor::Task(task, artifact) => {
+            let Some(project) = project_of(tx, space, task).await? else {
+                return Ok(vec![]);
+            };
+            (project, task, artifact)
+        }
+    };
+    let mut all = Vec::new();
+    let acts = of_kind.acts.iter();
+    for (action, act) in acts.filter(|(_, act)| !act.may_differ && !of_kind.ends_draft(&act.runs)) {
+        let place = Place {
+            space,
+            project: &project,
+            task,
+            artifact: artifact.unwrap_or_default(),
+            action,
+        };
+        let rule = counts(tx, place, name, of_kind).await?;
+        let Some(rule) =
+            rule.filter(|rule| whose.contains(&rule.choice.who) && rule.digest == act.digest)
+        else {
+            continue;
+        };
+        // Opening accepted work again ends each yes to it, and nothing else that comes back does.
+        if rule.choice.who == Who::ByItself || !is_accepted(tx, space, task).await? {
+            all.push(rule);
+        }
+    }
+    Ok(all)
 }

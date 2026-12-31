@@ -725,7 +725,13 @@ export class Artifacts {
     if (kind === "links") {
       const one = this.#found([...this.all.values()].find((each) => each.links.some((link) => link.id === id)));
       const link = one.links.find((each) => each.id === id)!;
-      if (part === "news") {
+      if (part === "access") {
+        const { number, action, allow, shown } = body as T.SetTaskAccess;
+        if (!link.access || link.number !== number || link.access.shown !== shown || (action !== "comment" && action !== "change") || link.access[action] !== !allow) throw this.#refuse("outdated", "This has changed since the page showed it.");
+        link.access[action] = allow;
+        link.access.shown = randomUUID();
+        link.number++;
+      } else if (part === "news") {
         const { news, send } = body as T.HandleNews;
         for (const n of news) this.settled.add(send ? `${id} sent ${n}` : `${id} ${n}`);
       } else {

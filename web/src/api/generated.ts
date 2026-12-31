@@ -130,6 +130,10 @@ export type AcceptSetting = {
 /** `lead_when_sure` is the Lead, and the owner as soon as something speaks against it. */
 export type AcceptWho = "owner" | "lead_when_sure";
 
+export type AccessResult = {
+  skipped: Array<string>,
+};
+
 export type Account = {
   id: string,
   name: string,
@@ -386,6 +390,11 @@ export type AgreeToKind = {
   shown: string,
   /** `KindOverride.number` beside them. The yes is for both. */
   override?: number,
+};
+
+export type AllowEarlier = {
+  requestId: string,
+  links: Array<EarlierLink>,
 };
 
 export type AllowReader = {
@@ -1720,6 +1729,23 @@ export type DroppedTask = {
   note?: string,
 };
 
+export type EarlierLink = {
+  linkId: string,
+  shown: string,
+  allow: boolean,
+};
+
+export type EarlierPublication = {
+  linkId: string,
+  artifactId: string,
+  taskId: string,
+  task: string,
+  title: string,
+  comment: boolean,
+  change: boolean,
+  shown: string,
+};
+
 export type EarlierReview = {
   taskId: string,
   title: string,
@@ -2187,6 +2213,8 @@ export type Inbox = {
    * the numbers and lists above.
    */
   paused: Array<WaitsThere>,
+  /** One question about automatic actions on open pull requests published before the update. */
+  earlier?: Array<EarlierPublication>,
 };
 
 export type InboxItem = {
@@ -4591,6 +4619,8 @@ export type RuleHere = {
   conditions: Array<ConditionHere>,
   /** Those that do not hold now, or of which nobody knows. */
   waitsFor: Array<NeededHere>,
+  /** Permission this rule still needs from the task. */
+  missing?: string,
   /** Absent for a rule of the project. */
   from?: FromYou,
   /** Why it does nothing here now, although its conditions may hold. */
@@ -6491,6 +6521,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AgentStep: { does: "AgentDoes", state: "AgentStepState", edits: "AgentEdit", plan: "AgentTodo" },
   AgentStepState: ["running", "done", "failed"],
   AgentTodo: { state: "AgentStepState" },
+  AllowEarlier: { links: "EarlierLink" },
   Allowing: { starts: "StartsThen", goesOn: "GoesOnThen" },
   AlwaysNeedsPerson: { action: "KeptAction" },
   Answer: { continues: "Continues", more: "MoreAnswer" },
@@ -6587,7 +6618,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   HelpState: ["open", "answered", "closed"],
   How: ["observe", "batch", "wake"],
   InPause: { waits: "SeenWorker" },
-  Inbox: { items: "InboxItem", sorted: "Sorted", lines: "InboxLine", proposals: "ListWaits", paused: "WaitsThere" },
+  Inbox: { items: "InboxItem", sorted: "Sorted", lines: "InboxLine", proposals: "ListWaits", paused: "WaitsThere", earlier: "EarlierPublication" },
   InboxItem: { section: "Section", kind: "InboxKind", unreviewed: "Unreviewed", step: "LatestStep" },
   InboxKind: ["question", "result", "stopped", "continue", "accept_brief", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "action", "news", "wish", "to_open", "rollout", "to_settle"],
   InboxLine: { of: "LineOf", priority: "Priority" },

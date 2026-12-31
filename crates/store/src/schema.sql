@@ -3791,7 +3791,9 @@ CREATE TRIGGER IF NOT EXISTS access_dropped AFTER INSERT ON drops BEGIN
 END;
 
 CREATE TRIGGER IF NOT EXISTS access_accepted AFTER UPDATE OF decision, superseded ON results WHEN new.decision IS 'accepted' AND new.superseded=0 BEGIN
-    UPDATE artifact_links SET number=number+1 WHERE space=new.space AND ended IS NULL AND task IN (SELECT task FROM task_results WHERE space=new.space AND result=new.id);
+    UPDATE artifact_links SET number=number+1 WHERE space=new.space AND ended IS NULL
+        AND id IN (SELECT link FROM link_access WHERE space=new.space)
+        AND task IN (SELECT task FROM task_results WHERE space=new.space AND result=new.id);
     DELETE FROM link_access WHERE space=new.space AND link IN
         (SELECT id FROM artifact_links WHERE space=new.space AND task IN (SELECT task FROM task_results WHERE space=new.space AND result=new.id));
     DELETE FROM earlier_publications WHERE space=new.space AND link IN
@@ -3808,7 +3810,9 @@ CREATE TRIGGER IF NOT EXISTS access_done AFTER UPDATE OF done ON plans WHEN new.
 END;
 
 CREATE TRIGGER IF NOT EXISTS access_completed AFTER UPDATE OF confirmed ON initiatives WHEN new.confirmed IS NOT NULL AND old.confirmed IS NULL BEGIN
-    UPDATE artifact_links SET number=number+1 WHERE space=new.space AND ended IS NULL AND task IN (SELECT task FROM members WHERE space=new.space AND initiative=new.id);
+    UPDATE artifact_links SET number=number+1 WHERE space=new.space AND ended IS NULL
+        AND id IN (SELECT link FROM link_access WHERE space=new.space)
+        AND task IN (SELECT task FROM members WHERE space=new.space AND initiative=new.id);
     DELETE FROM link_access WHERE space=new.space AND link IN
         (SELECT id FROM artifact_links WHERE space=new.space AND task IN (SELECT task FROM members WHERE space=new.space AND initiative=new.id));
     DELETE FROM earlier_publications WHERE space=new.space AND link IN

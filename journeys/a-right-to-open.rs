@@ -2278,7 +2278,7 @@ impl Office {
             stood,
             merged_as: None,
             by_us: true,
-            created: false,
+            created: true,
         };
         let there = There {
             branch: Some(true),

@@ -580,7 +580,7 @@ impl Orchard {
     pub(super) async fn needs(&self) -> Reply<(store::InboxView, Inbox)> {
         let known = self.store.inbox(SPACE).await?;
         let linked = self.linked().await?;
-        let items = show::inbox(
+        let mut items = show::inbox(
             &known,
             &self.around(None).await?,
             &self.half_sent().await?,
@@ -597,7 +597,44 @@ impl Orchard {
             kinds: linked.standing(),
             threads: (talks.filter(|one| threads::needs_a_tap(one, now))).collect(),
         };
-        let inbox = show::needs(&known, items, more);
+        let kinds = linked.for_access();
+        let mut earlier = vec![];
+        if !kinds.is_empty() {
+            for one in self.store.waiting_for_access(SPACE, &kinds).await? {
+                let Some(task) = known.tasks.iter().find(|task| task.id == one.task) else {
+                    continue;
+                };
+                let Some(title) = linked.title(&one.artifact) else {
+                    continue;
+                };
+                if let Some(shown) = one.earlier {
+                    if !task.plan.held {
+                        earlier.push(crate::types::EarlierPublication {
+                            link_id: one.link,
+                            task_id: one.task,
+                            artifact_id: one.artifact,
+                            title: title.into(),
+                            task: task.title.clone(),
+                            comment: one.comment,
+                            change: one.change,
+                            shown,
+                        });
+                        continue;
+                    }
+                }
+                items.push(InboxItem {
+                    id: format!("{}:access:{}", task.id, one.link),
+                    section: Section::NeedsYou,
+                    kind: InboxKind::Action,
+                    title: title.into(),
+                    detail: "Needs permission for this task.".into(),
+                    artifact_id: Some(one.artifact),
+                    ..show::item(task)
+                });
+            }
+        }
+        let mut inbox = show::needs(&known, items, more);
+        inbox.earlier = (!earlier.is_empty()).then_some(earlier);
         Ok((known, inbox))
     }
 

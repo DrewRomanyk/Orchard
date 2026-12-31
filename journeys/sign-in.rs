@@ -894,6 +894,8 @@ const DOES: &[(&str, &str)] = &[
         "Drew yes_after_draft x 1",
     ),
     ("POST /api/artifacts/:id/act", "Drew act x 1"),
+    ("POST /api/links/earlier", "Drew allow_earlier 1"),
+    ("POST /api/links/:id/access", "Drew set_task_access x 1"),
     ("POST /api/links/:id", "Drew change_link x 1"),
     ("POST /api/links/:id/unlink", "Drew unlink x 1"),
     ("POST /api/links/:id/news", "Drew handle_news x 1"),
@@ -1202,6 +1204,7 @@ fn body_of(route: &str, about: &str) -> String {
 fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
         "Inbox" => json!(samples::empty_inbox()),
+        "AccessResult" => json!({"skipped":[]}),
         "Pausing" => json!(samples::pausing()),
         "Allowing" => json!(samples::allowing()),
         "Archiving" => json!(samples::archiving()),

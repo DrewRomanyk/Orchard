@@ -11,6 +11,7 @@ import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { AGAIN, alsoOrders, conditionSaid, counting, holds, partOf, ruleSaid, scopeWord, standing, starts, valueSaid, whereWord, whoIn, whoWord, withWho, type Choosing, type Scope } from "../ui/kinds.ts";
 import { Act, Wait, When } from "../ui/parts.tsx";
+import { Permission } from "./TaskAccess.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead } from "../ui/use.ts";
 import { requestSaid } from "../ui/asked.ts";
@@ -24,6 +25,7 @@ interface About { artifact: Artifact; kind: Kind; action: KindAction; projectId:
 /** Who may trigger one action, and what it waits for now. One line for the usual case, that only the owner may. */
 export function WhoMayLine({ here, choose, ...about }: About & { here: RuleHere | undefined; choose: () => void }) {
   const conditions = here ? standing(here) : [];
+  const link = about.artifact.links.find(({ taskId }) => taskId === about.taskId);
   // The request of this version that the rule goes on with, if there is one.
   const asked = about.artifact.actions.find(({ action, request, version }) => action === about.action.name && request && request.tries.length > 0 && version === about.artifact.version)?.request;
   if (about.action.onlyYou && (!here || here.who === "owner")) return <p className="text-sm text-muted-foreground">Always only you.</p>;
@@ -42,6 +44,7 @@ export function WhoMayLine({ here, choose, ...about }: About & { here: RuleHere 
         )}
       {!here.rests && !here.kept && here.who === "by_itself" && <p className="text-muted-foreground" role="status">{asked ? <Going of={asked} /> : conditions.every(({ holds: does }) => does) ? "All of it is so." : "It acts as soon as that is so."}</p>}
       <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
+        {link && (here.missing === "comment" || here.missing === "change") && <Permission artifact={about.artifact} link={link} action={here.missing} />}
         <StopHere here={here} {...about} />
         {!about.action.onlyYou && <button type="button" className="link min-h-8.5 touch:min-h-touch" aria-label={`Change this: ${plain(about.action.title)}`} onClick={choose}>Change this</button>}
       </div>

@@ -28,6 +28,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let mut samples = BTreeMap::new();
     let mut add = |name, values: Vec<Value>| assert!(samples.insert(name, values).is_none());
     add(
+        "AccessResult",
+        vec![json(&AccessResult {
+            skipped: vec!["link-1".into()],
+        })],
+    );
+    add(
         "Session",
         vec![
             json(&Session {
@@ -453,19 +459,32 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Ranked", by.iter().map(json).collect());
     add(
         "Inbox",
-        vec![json(&Inbox {
-            sorted: Sorted::Priority,
-            lines: waiting,
-            items,
-            asks: vec!["i-1".into()],
-            left_runs: 1,
-            kinds: vec!["example/switch-file".into()],
-            leads: vec!["project-1".into()],
-            proposals: lists.clone(),
-            threads: vec!["h1".into()],
-            drafts: vec![7],
-            paused: vec![waits_there()],
-        })],
+        vec![
+            json(&empty_inbox()),
+            json(&Inbox {
+                sorted: Sorted::Priority,
+                lines: waiting,
+                items,
+                asks: vec!["i-1".into()],
+                left_runs: 1,
+                kinds: vec!["example/switch-file".into()],
+                leads: vec!["project-1".into()],
+                proposals: lists.clone(),
+                threads: vec!["h1".into()],
+                drafts: vec![7],
+                paused: vec![waits_there()],
+                earlier: Some(vec![EarlierPublication {
+                    link_id: "link-1".into(),
+                    artifact_id: "a-1".into(),
+                    task_id: "t-1".into(),
+                    task: "New menu".into(),
+                    title: "Menu changes".into(),
+                    comment: true,
+                    change: false,
+                    shown: "old".into(),
+                }]),
+            }),
+        ],
     );
     add("Pausing", vec![json(&pausing())]);
     add("Allowing", vec![json(&allowing())]);
@@ -798,6 +817,11 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ..artifact_news()
     };
     let link = ArtifactLink {
+        access: Some(TaskAccess {
+            shown: "link-1".into(),
+            comment: Some(false),
+            change: Some(true),
+        }),
         phase_id: None,
         by_itself: None,
         made_by: None,
@@ -969,6 +993,9 @@ const PARTS: &[&str] = &[
     "OverrideProblem",
     "PanelAt",
     "RuleEverywhere",
+    "EarlierPublication",
+    "EarlierLink",
+    "TaskAccess",
     "RuleHere",
     "TaskAtOnce",
     "WaitsOn",
@@ -1223,6 +1250,8 @@ fn the_host_reads_what_the_client_sends() {
             "TakeBackKind" => reads::<TakeBackKind>(name, &body, required),
             "ChoosePerson" => reads::<ChoosePerson>(name, &body, required),
             "LinkArtifact" => reads::<LinkArtifact>(name, &body, required),
+            "AllowEarlier" => reads::<AllowEarlier>(name, &body, required),
+            "SetTaskAccess" => reads::<SetTaskAccess>(name, &body, required),
             "ChangeLink" => reads::<ChangeLink>(name, &body, required),
             "ActOnArtifact" => reads::<ActOnArtifact>(name, &body, required),
             "DeclineAction" => reads::<DeclineAction>(name, &body, required),

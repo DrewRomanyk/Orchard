@@ -27,6 +27,11 @@
     ]
   },
   {
+    "access": {
+      "change": true,
+      "comment": false,
+      "shown": "link-1"
+    },
     "by": "agent",
     "confirmed": false,
     "id": "link-1",

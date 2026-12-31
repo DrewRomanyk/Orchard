@@ -1010,6 +1010,42 @@ impl OwnerDesk for Orchard {
         self.set_link(owner, link, new).await
     }
 
+    async fn allow_earlier(&self, owner: &str, new: AllowEarlier) -> Reply<AccessResult> {
+        let turn = self.owner_turn.lock().await;
+        let kinds = self.linked().await?.for_access();
+        let answers: Vec<_> = new
+            .links
+            .into_iter()
+            .map(|one| store::AccessAnswer {
+                link: one.link_id,
+                shown: one.shown,
+                allow: one.allow,
+            })
+            .collect();
+        let reply = did(self
+            .store
+            .allow_earlier(tap(owner, &new.request_id), &answers, &kinds, now())
+            .await?)?;
+        drop(turn);
+        let skipped = match reply {
+            Did::Before(about) => serde_json::from_str(&about)
+                .map_err(|_| outdated("The earlier answer is missing."))?,
+            Did::Now(skipped) => {
+                self.changed();
+                for answer in answers
+                    .iter()
+                    .filter(|a| a.allow && !skipped.contains(&a.link))
+                {
+                    if let Ok(id) = self.store.artifact_of_link(SPACE, &answer.link).await {
+                        self.rules_soon(&id);
+                    }
+                }
+                skipped
+            }
+        };
+        Ok(AccessResult { skipped })
+    }
+
     async fn set_task_access(
         &self,
         owner: &str,

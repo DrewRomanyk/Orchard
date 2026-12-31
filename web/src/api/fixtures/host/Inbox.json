@@ -1,10 +1,35 @@
 [
   {
+    "asks": [],
+    "drafts": [],
+    "items": [],
+    "kinds": [],
+    "leads": [],
+    "leftRuns": 0,
+    "lines": [],
+    "paused": [],
+    "proposals": [],
+    "sorted": "blocking",
+    "threads": []
+  },
+  {
     "asks": [
       "i-1"
     ],
     "drafts": [
       7
+    ],
+    "earlier": [
+      {
+        "artifactId": "a-1",
+        "change": false,
+        "comment": true,
+        "linkId": "link-1",
+        "shown": "old",
+        "task": "New menu",
+        "taskId": "t-1",
+        "title": "Menu changes"
+      }
     ],
     "items": [
       {
