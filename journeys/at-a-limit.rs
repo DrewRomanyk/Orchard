@@ -2046,3 +2046,51 @@ async fn an_approved_start_after_news_is_a_new_beginning() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn one_answer_can_go_on_while_another_change_waits_for_its_account() -> Result<()> {
+    let desk = desk().await?;
+    let task = desk.ready("Alarms").await?;
+    desk.another_change(&task).await?;
+    let mut phases = Vec::new();
+    for (position, account) in [(0, "codex"), (3, "codex-2")] {
+        let worker = done(
+            desk.start_on(&task, position, account, &Asks::NOTHING)
+                .await?,
+        )
+        .worker;
+        desk.store.runs_for(&worker, "drew").await?;
+        owner_answers(&desk, &worker, Order { account, ..order() }).await?;
+        phases.push(worker.phase);
+    }
+    let due = desk.store.to_start("home").await?;
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].phase, phases[0]);
+
+    let other = desk.ready("Bells").await?;
+    let worker = desk.starts_as(&other, "drew").await?;
+    desk.hits(&worker, desk.soon().await?).await?;
+    let due = desk.store.to_start("home").await?;
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].phase, phases[1]);
+    assert!(!due[0].limited);
+    let on = Order {
+        account: "codex-2",
+        ..order()
+    };
+    let next = desk
+        .store
+        .start_approved("home", &phases[1], "base", on, Some("drew"))
+        .await?
+        .unwrap();
+    assert!(desk.store.to_start("home").await?.is_empty());
+    desk.store
+        .end_run(&next.worker, Ending::Failed, "", None)
+        .await?;
+    desk.store.confirm_stopped(&next.worker).await?;
+    let due = desk.store.to_start("home").await?;
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].phase, phases[0]);
+    assert!(due[0].limited);
+    Ok(())
+}

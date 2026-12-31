@@ -19,7 +19,10 @@ export function changeNow(task: T.Task, change: T.TaskChange, merged: string[]):
   const word = { working: "is being worked on", waits: "is being worked on", result: "has a result", asks: "has a question", ready: "can start" }[next.status as string];
   if (next.status === "blocked") {
     const below = task.changes!.find(({ id }) => id === change.standsOn);
-    return is("waits", below ? `Waits until “${below.title}” is merged.` : "Next, once its agent is done with the other one.");
+    if (below) return is("waits", `Waits until “${below.title}” is merged.`);
+    const first = task.changes!.find((one) => !one.out && !one.standsOn &&
+      task.phaseDetails.find((step) => one.phaseIds.includes(step.id) && !isFinished(step))?.status === "blocked");
+    return is("waits", first?.id === change.id ? "Next, once the agent is free." : "Waits for the agent.");
   }
   return is(next.status === "working" || next.status === "waits" ? "working" : "yours", `${next.name} ${word ?? "is not finished"}.`);
 }

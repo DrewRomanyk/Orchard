@@ -431,7 +431,12 @@ impl Store {
         found
             .decide(&mut tx, space, decide.result, &decided)
             .await?;
-        if only_accept {
+        if only_accept
+            && crate::lines::of_task(&mut tx, space, found.task())
+                .await?
+                .len()
+                < 2
+        {
             draft_rights::end(&mut tx, (space, found.task()), tap.owner).await?;
         }
         if !accepted {

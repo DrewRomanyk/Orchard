@@ -245,6 +245,29 @@ pub(crate) async fn named(
 }
 
 impl Store {
+    /// Confirmed links to steps, including a second kind's entry for the same pull request.
+    pub async fn linked_changes(
+        &self,
+        space: &str,
+        requests: &[&str],
+    ) -> Result<BTreeMap<String, BTreeSet<String>>> {
+        let mut found = BTreeMap::<String, BTreeSet<String>>::new();
+        if !requests.is_empty() {
+            let rows: Vec<(String, String)> = sqlx::query_as(
+                "SELECT artifact,line FROM linked_changes WHERE space=? AND artifact IN
+                    (SELECT value FROM json_each(?))",
+            )
+            .bind(space)
+            .bind(json(&requests))
+            .fetch_all(&self.0)
+            .await?;
+            for (artifact, line) in rows {
+                found.entry(artifact).or_default().insert(line);
+            }
+        }
+        Ok(found)
+    }
+
     /// The pull requests of only the other changes of its task, under each kind that knows them. They are not for
     /// whoever works on this step. One that designs is of no change, so all of them are for it.
     pub async fn of_other_changes(&self, space: &str, phase: &str) -> Result<BTreeSet<String>> {

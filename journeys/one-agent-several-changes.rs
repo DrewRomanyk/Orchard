@@ -261,3 +261,27 @@ fn the_words_for_each_change_match_what_a_tap_does() {
         assert_eq!(now["changes"][1]["stage"], "open", "{name}");
     }
 }
+
+#[test]
+fn only_one_of_three_changes_is_next() {
+    let place = Place::new();
+    place.script("implement", "hang\n");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let mut design = TWO_CHANGES.replace("stands on: data", "stands on: nothing");
+    design.push_str("\n\n```change\nname: tests\ntitle: The tests\nstands on: nothing\n```\n");
+    let id = orchard.draft_task(&project, "Three", SMALL_CHANGE, &design);
+    let before = orchard.task(&id);
+    let mut seen = approval(&before);
+    seen["changes"] = read_changes(&before);
+    let task = orchard.tap(&format!("/api/tasks/{id}/approve"), &seen);
+    let (begin, body) = start(&of(&task, 0), "Implement");
+    orchard.tap(&begin, &body);
+    until("the first is at work", || {
+        states(&orchard.task(&id))[0] == "working"
+    });
+    let task = orchard.task(&id);
+    assert_eq!(task["changes"][1]["says"], "Next, once the agent is free.");
+    assert_eq!(task["changes"][2]["says"], "Waits for the agent.");
+    orchard.stop();
+}

@@ -1891,6 +1891,8 @@ impl Orchard {
         let projects = self.store.projects(SPACE).await?;
         let noes = self.store.noes_to_wishes(SPACE).await?;
         let requests: Vec<_> = linked.pull_requests().collect();
+        let ids: Vec<_> = requests.iter().map(|one| one.id.as_str()).collect();
+        let by_hand = self.store.linked_changes(SPACE, &ids).await?;
         for (task, change) in changes {
             let Some(result) = show::last_result(task, change) else {
                 continue;
@@ -1911,8 +1913,14 @@ impl Orchard {
                 said_no: noes.contains(change),
                 opens_itself: due.iter().any(|one| covers(one, change))
                     || accepting.contains(change),
-                has_other: (requests.iter())
-                    .any(|one| !own.contains(&&one.id) && show::is_open_for(&task.id, one)),
+                has_other: requests.iter().any(|one| {
+                    !own.contains(&&one.id)
+                        && show::is_open_for(&task.id, one)
+                        && by_hand.get(&one.id).map_or_else(
+                            || task.plan.changes.len() == 1,
+                            |lines| lines.contains(change),
+                        )
+                }),
                 not_merged: by_owner.next().is_some_and(|word| !word.reached),
                 looked: last
                     .zip(project)

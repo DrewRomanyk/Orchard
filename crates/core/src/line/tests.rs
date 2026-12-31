@@ -56,6 +56,8 @@ fn nothing_that_looks_like_a_change_is_passed_over() {
     }
     for other in [
         "```js change.js\nconst change = 1;\n```",
+        "```rust change the label\nlet change = 1;\n```",
+        "```text a change\nThe button moved.\n```",
         "This stands on: the shoulders of others.",
         "Each change is a line.",
     ] {

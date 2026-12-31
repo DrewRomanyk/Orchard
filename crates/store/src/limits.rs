@@ -988,8 +988,10 @@ async fn read(
                         FROM design_versions w WHERE w.space=p.space AND w.task=p.task))
                 OR r.publication<>(SELECT max(b.number) FROM step_yeses b
                     WHERE b.space=p.space AND b.phase=p.id) OR EXISTS (SELECT 1 FROM drops d WHERE d.space=p.space
-                AND d.task=p.task AND d.at>a.at) OR EXISTS (SELECT 1 FROM left_out o WHERE o.space=p.space
-                AND o.task=p.task AND o.at>a.at) AS changed
+                AND d.task=p.task AND d.at>a.at) OR EXISTS (SELECT 1 FROM left_out o
+                JOIN results x ON x.space=o.space AND x.id=o.result
+                JOIN phases h ON h.space=x.space AND h.id=x.phase
+                WHERE o.space=p.space AND o.task=p.task AND h.line=p.line AND o.at>a.at) AS changed
         FROM after_limits a JOIN limit_choices c ON c.number=a.choice
         JOIN runs r ON r.space=a.space AND r.phase=a.phase AND r.generation=a.generation
         JOIN phases p ON p.space=a.space AND p.id=a.phase
