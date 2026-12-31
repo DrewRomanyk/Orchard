@@ -963,6 +963,20 @@ async fn an_agent_goes_on_once_when_its_news_came() -> Result<()> {
         note: "",
         handled: &[],
     };
+    let other = Saving {
+        files: "changed",
+        ..saving
+    };
+    let mut watches = on.clone();
+    watches[0].events = vec!["wrong".into()];
+    for (work, watch) in [(other, &on), (saving, &watches)] {
+        let refused = desk.wait_for(&worker, work, watch, 7, 1).await?;
+        assert_eq!(
+            refused,
+            Waiting::NotSaved(Progress::Fenced),
+            "{work:?} {watch:?}"
+        );
+    }
     let again = desk.wait_for(&worker, saving, &on, 7, 1).await?;
     assert_eq!(again, Waiting::Already, "it lost the answer");
     assert_eq!(desk.save(&worker, 1, "y", &[]).await?, Progress::Fenced);
@@ -1931,6 +1945,53 @@ async fn an_old_yes_counts_no_more_once_nobody_can_read_it() -> Result<()> {
     // It is there again, as before.
     assert_eq!(desk.see(&ids, 5, &with(Contains::Yes)).await?, 0);
     assert_eq!(desk.see(&ids, 6, &with(Contains::No)).await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_merge_found_after_a_lost_reply_gets_its_number_once() -> Result<()> {
+    let (desk, raw, ids) = merged("c1").await?;
+    let task = task_of(&desk, "home", "write").await?;
+    sent(&raw, &task, "s2", 2).await?;
+    sqlx::query(
+        "UPDATE sendings SET state='half', number=NULL, stood=NULL,
+        request_there='maybe', unsure_since=1 WHERE id='s2'",
+    )
+    .execute(&raw)
+    .await?;
+    let found = SendingState::Opened {
+        number: 2,
+        as_sent: true,
+        stood: Stood::Merged,
+        merged_as: Some("c2".into()),
+        draft: false,
+        by_us: true,
+    };
+    let there = orchard_store::There {
+        branch: Some(true),
+        request: Some(true),
+    };
+    desk.sent("home", ("s2", 1), &found, there).await?;
+    let numbers = async || {
+        sqlx::query_scalar::<_, Option<i64>>("SELECT merge FROM sendings ORDER BY id")
+            .fetch_all(&raw)
+            .await
+    };
+    let before = numbers().await?;
+    assert!(
+        matches!(before.as_slice(), [Some(first), Some(next)] if next > first),
+        "{before:?}"
+    );
+    let all = desk.changes_for("home", &ids.artifact).await?;
+    assert_eq!(
+        all.into_iter().map(|one| one.version).collect::<Vec<_>>(),
+        ["c2", "c1"]
+    );
+    sqlx::query("UPDATE sendings SET as_sent=0 WHERE id='s2'")
+        .execute(&raw)
+        .await?;
+    desk.stands("home", "s2", &found).await?;
+    assert_eq!(numbers().await?, before);
     Ok(())
 }
 
