@@ -424,14 +424,10 @@ impl Store {
             Seen::Unknown(why, not_before) => {
                 let not_before = not_before.map(|at| at.min(now + LONGEST_REST));
                 // A flag can be restored. Keep the new reason even after an absence.
-                let flag = before.gone
-                    && sqlx::query_scalar::<_, bool>(
-                        "SELECT EXISTS(SELECT 1 FROM rollouts WHERE space=? AND artifact=?)",
-                    )
-                    .bind(space)
-                    .bind(id)
-                    .fetch_one(&mut *tx)
-                    .await?;
+                let flag = before.gone && (kind.share.is_some() || sqlx::query_scalar::<_, bool>(
+                        "SELECT EXISTS(SELECT 1 FROM rollouts WHERE space=?1 AND artifact=?2
+                            UNION ALL SELECT 1 FROM flag_sources WHERE space=?1 AND artifact=?2 AND is_flag)",
+                    ).bind(space).bind(id).fetch_one(&mut *tx).await?);
                 sqlx::query(
                     "UPDATE artifacts SET gone=gone AND NOT ?8, why=iif(gone=1 AND NOT ?8,why,?1),
                     why_since=min(coalesce(why_since,?2),?2), not_before=?3,
@@ -483,8 +479,32 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        if !matches!(seen, Seen::Reading(_)) {
-            flag_ends::lost(&mut tx, space, id).await?;
+        if let Some(share) = &kind.share {
+            let percent = match seen {
+                Seen::Reading(read) => share.now(&read.reading.fields),
+                _ => None,
+            };
+            sqlx::query(
+                "INSERT INTO flag_sources(space,artifact,is_flag,look,share)
+                VALUES(?,?,1,?,?) ON CONFLICT(space,artifact) DO UPDATE SET
+                is_flag=1,look=excluded.look,share=excluded.share",
+            )
+            .bind(space)
+            .bind(id)
+            .bind(look)
+            .bind(percent)
+            .execute(&mut *tx)
+            .await?;
+        }
+        // Even an identical answer can be the first usable one after a restart.
+        let watching: Vec<String> = sqlx::query_scalar(
+            "SELECT r.id FROM rollouts r WHERE r.space=?1 AND (r.ended IS NULL OR r.ended='done')
+            AND (r.artifact=?2 OR EXISTS (SELECT 1 FROM artifact_links l JOIN flag_ends e ON e.space=l.space
+                WHERE l.space=r.space AND l.artifact=?2 AND l.ended IS NULL AND l.task=r.task
+                    AND e.rollout=r.id AND e.begun IS NOT NULL))"
+        ).bind(space).bind(id).fetch_all(&mut *tx).await?;
+        for rollout in watching {
+            crate::rollouts::report_flags(&mut tx, space, &rollout).await?;
         }
         let links = artifact_links::open_links(&mut tx, space, id).await?;
         let place = (space, id, &*before.kind, reading);

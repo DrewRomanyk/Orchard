@@ -1841,6 +1841,9 @@ fn going_back_before_flag_ends_restores_the_rollout_schema() {
         "DROP TRIGGER flag_ends_update",
         "DROP TABLE flag_deletes",
         "DROP TABLE flag_ends",
+        "DROP TABLE flag_sources",
+        "ALTER TABLE rollouts DROP COLUMN seen_look",
+        "ALTER TABLE rollouts DROP COLUMN expects",
         "ALTER TABLE rollouts DROP COLUMN as_agreed",
     ] {
         place.rows(change);
@@ -1848,7 +1851,7 @@ fn going_back_before_flag_ends_restores_the_rollout_schema() {
     let schema = || {
         place.rows(
             "SELECT sql FROM sqlite_schema WHERE name IN
-            ('rollouts','flag_ends','flag_deletes','flag_ends_update','only_the_owner_deletes')
+            ('rollouts','flag_ends','flag_sources','flag_deletes','flag_ends_update','only_the_owner_deletes')
             ORDER BY name",
         )
     };
@@ -1857,8 +1860,12 @@ fn going_back_before_flag_ends_restores_the_rollout_schema() {
     let orchard = Orchard::start(&place);
     assert_eq!(copies(&place), [format!("data-{previous}")].into());
     assert_eq!(number(&place), today);
-    assert_eq!(schema().len(), 5);
-    assert!(place.rows("SELECT as_agreed FROM rollouts").is_empty());
+    assert_eq!(schema().len(), 6);
+    assert!(
+        place
+            .rows("SELECT as_agreed,seen_look,expects FROM rollouts")
+            .is_empty()
+    );
     assert_eq!(orchard.task(&task)["id"], task);
     orchard.stop();
     went_back(&place, &[], &format!("{previous}\n"));

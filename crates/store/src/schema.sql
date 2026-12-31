@@ -799,6 +799,9 @@ CREATE TABLE IF NOT EXISTS rollouts (
     seen REAL,
     -- Whether that is what the design says, and not another variant. If it is not, nobody counts as having it.
     as_agreed INTEGER NOT NULL DEFAULT 1 CHECK (as_agreed IN (0, 1)),
+    -- The interpretation of this look, and which fields of this kind show the agreed variant.
+    seen_look INTEGER,
+    expects TEXT,
     since INTEGER NOT NULL,
     read_to INTEGER NOT NULL,
     is_off INTEGER NOT NULL DEFAULT 0 CHECK (is_off IN (0, 1)),
@@ -852,6 +855,19 @@ CREATE TABLE IF NOT EXISTS rollout_moves (
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_open_move ON rollout_moves (space, rollout) WHERE closed = 0;
 
+-- A flag need not have a schedule. A deployment can be shared by several schedules.
+-- A reply on its way when the Host stopped or the task came back cannot count.
+CREATE TABLE IF NOT EXISTS flag_sources (
+    space TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    is_flag INTEGER NOT NULL,
+    after_look INTEGER NOT NULL DEFAULT 0,
+    look INTEGER,
+    share REAL,
+    PRIMARY KEY (space, artifact),
+    FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id) ON DELETE CASCADE
+) STRICT;
+
 -- What is left to do once everyone has a flag: out of the code, live without it, and gone at its source.
 -- One for each rollout whose design wants that, from its approval on. The task is not done before it is
 -- over. Rollouts of tasks that were done before Orchard knew this have none, so those stay done.
@@ -882,8 +898,6 @@ CREATE TABLE IF NOT EXISTS flag_ends (
     ran TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(ran)),
     -- The owner said that it runs, because no place can say so.
     is_live INTEGER NOT NULL DEFAULT 0 CHECK (is_live IN (0, 1)),
-    -- By the last look no code asks for the flag any more, so who gets it says nothing now.
-    is_out INTEGER NOT NULL DEFAULT 0 CHECK (is_out IN (0, 1)),
     -- The files that still have its name. NULL if nobody could look.
     names TEXT CHECK (json_valid(names)),
     -- What the page showed the last time. A tap has to bring back exactly this.
