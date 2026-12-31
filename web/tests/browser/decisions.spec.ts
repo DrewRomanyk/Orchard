@@ -462,8 +462,10 @@ test("the newest base branch comes in only if the owner wants it", async ({ page
   const [phase] = orchard.mock.phase("t-drafts-build");
   phase.newerBase = "bbbbbbb12345";
   const looked = page.waitForResponse((answer) => answer.url().includes("of=bbbbbbb12345"));
+  orchard.mock.wouldBring = { ...orchard.mock.wouldBring, commits: 4 };
   orchard.mock.changed();
   await looked;
+  await expect(panel).toContainText("has 4 commits that this work does not include");
   await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
   await go.click();
   await expect.poll(() => orchard.sent().length).toBe(1);
@@ -1835,11 +1837,15 @@ test("a change of the project's agent changes nothing for whoever took another o
     const part = page.getByRole("region", { name: region });
     const news = dock(page).getByRole("group", { name: "What changed" });
     await takes(part, /Codex/);
-    await Promise.all([page.waitForResponse((one) => one.url().endsWith("/api/projects")), Promise.resolve().then(() => changes({ accountId: "acc-claude", asks: { effort: "high" } }))]);
+    project.name = "Changed effort";
+    changes({ accountId: "acc-claude", asks: { effort: "high" } });
+    await expect(page.getByText(project.name, { exact: true }).first()).toBeVisible();
     await expect(chosen(part)).toHaveAccessibleName("Agent and model: Codex chooses the model");
     await expect(news).toHaveCount(0);
     // Another window gives the same account to the project, with an effort that the owner did not choose here.
-    await Promise.all([page.waitForResponse((one) => one.url().endsWith("/api/projects")), Promise.resolve().then(() => changes({ accountId: "acc-codex", asks: { effort: "low" } }))]);
+    project.name = "Changed account";
+    changes({ accountId: "acc-codex", asks: { effort: "low" } });
+    await expect(page.getByText(project.name, { exact: true }).first()).toBeVisible();
     await expect(chosen(part)).toHaveAccessibleName("Agent and model: Codex chooses the model");
     await expect(news).toHaveCount(0);
   }
@@ -1998,7 +2004,8 @@ const COMES: Record<string, { at: string; before: (o: Orchard) => void; was: str
 const accepted = (o: Orchard) => o.sent().filter((sent) => sent.path.endsWith("/result"));
 
 /** Lets one of these happen, and gives the middle of the button as soon as it is there. */
-async function comes(page: Page, o: Orchard, { at, before, was, change }: (typeof COMES)[string]): Promise<{ x: number; y: number }> {
+async function comes(page: Page, o: Orchard, { at, before, was, change }: (typeof COMES)[string], onArrival = false): Promise<{ x: number; y: number }> {
+  if (onArrival) await page.clock.install();
   before(o);
   await o.open(at);
   if (was === undefined) {
@@ -2009,6 +2016,8 @@ async function comes(page: Page, o: Orchard, { at, before, was, change }: (typeo
     await expect(old).toBeVisible();
     await expect(old).not.toHaveAttribute("data-moved");
   }
+  // Stop page time near arrival so a delay before the real mouse click cannot spend the refusal interval.
+  if (onArrival) await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
   const there = page.evaluate(() => new Promise<{ x: number; y: number }>((done) => {
     const look = () => {
       const now = [...document.querySelectorAll("#dock button")].find((one) => one.textContent === "Accept")?.getBoundingClientRect();
@@ -2019,13 +2028,23 @@ async function comes(page: Page, o: Orchard, { at, before, was, change }: (typeo
   }));
   change(o);
   o.mock.changed();
+  if (onArrival) {
+    let ready = false;
+    const position = there.then(point => { ready = true; return point; });
+    await expect.poll(async () => {
+      await page.clock.runFor(16);
+      return ready;
+    }, { intervals: [20] }).toBe(true);
+    return position;
+  }
   return there;
 }
 
 for (const [name, one] of Object.entries(COMES)) {
   test(`a tap meant for what stood there does not accept: ${name}`, async ({ page, orchard }) => {
-    const { x, y } = await comes(page, orchard, one);
+    const { x, y } = await comes(page, orchard, one, true);
     await page.mouse.click(x, y);
+    await page.clock.resume();
     await expect(page.getByText(NOTHING_SENT)).toBeVisible();
     expect(accepted(orchard)).toEqual([]);
 
@@ -2041,9 +2060,10 @@ for (const [name, one] of Object.entries(COMES)) {
   test(`what a refused tap says moves no button, also where letters are wide: ${name}`, async ({ page, orchard }) => {
     // Letters take more room on Linux, and on a Mac nobody would notice.
     if (process.platform === "darwin") await page.addInitScript(() => addEventListener("DOMContentLoaded", () => { document.body.style.letterSpacing = "1px"; }));
-    const { x, y } = await comes(page, orchard, one);
+    const { x, y } = await comes(page, orchard, one, true);
     const before = await accept(page).boundingBox();
     await page.mouse.click(x, y);
+    await page.clock.resume();
     await expect(page.getByText(NOTHING_SENT)).toBeVisible();
     expect(await accept(page).boundingBox()).toEqual(before);
   });

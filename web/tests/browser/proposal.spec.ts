@@ -140,10 +140,11 @@ test("a budget that goes away is read first, and the list can still be accepted"
   for (const name of ["Write a month as CSV", "Name the kept edits in the export"]) await takes(line(page, name), /Ask me first/);
   await expect(acceptAll(page)).toHaveAccessibleDescription("");
   // What an account costs that nothing uses here is no news.
-  mock.world.accounts.find(({ id }) => id === "acc-codex")!.pays = "Your own card.";
-  const read = page.waitForResponse("**/api/accounts");
+  const account = mock.world.accounts.find(({ id }) => id === "acc-codex")!;
+  account.pays = "Your own card.";
+  account.name = "Other plan";
   mock.changed();
-  await (await read).finished();
+  await expect(page.getByText("The Lead, with Other plan")).toBeVisible();
   await expect(changed(page)).toHaveCount(0);
   await acceptAll(page).click();
   await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
