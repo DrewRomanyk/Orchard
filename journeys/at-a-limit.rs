@@ -692,6 +692,7 @@ async fn after_a_failed_resume(confirmed: bool) -> Result<()> {
     let who = BOTH.own.unwrap();
     let now = Now {
         keeps: true,
+        lists_models: false,
         person: Some(who),
         had: Some("large"),
     };
@@ -862,6 +863,7 @@ async fn talks(desk: &Desk, agent: &Worker, who: &str) -> Result<Agent> {
     let store = &desk.store;
     let same = Now {
         keeps: true,
+        lists_models: false,
         person: Some(who),
         had: Some("best"),
     };

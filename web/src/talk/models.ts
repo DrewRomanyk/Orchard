@@ -80,11 +80,11 @@ export const nextAs = (asks: Asks | undefined): Knows => ({ next: true, ...(asks
 export type LastRun = Run & { model?: string | undefined };
 
 /**
- * Whether the agent of `run` goes on if this is asked for. Another account or model gets a new one, another effort does not, nor
- * the full name of the model that it has already. The Host has the same rule.
+ * Whether the agent of `run` goes on if this is asked for. A choice can supply a missing name. When a model was recorded,
+ * either that full name or the original request keeps the conversation.
  */
 export const isSameAgent = (run: Pick<LastRun, "accountId" | "asks" | "model">, accountId: Id | undefined, asks: Asks | undefined): boolean =>
-  run.accountId === accountId && ((!run.asks?.model && !run.model) || run.asks?.model === asks?.model || (asks?.model !== undefined && run.model === asks.model));
+  run.accountId === accountId && (run.model === undefined || run.asks?.model === asks?.model || run.model === asks?.model);
 
 /** The same conversation keeps its recorded model even if a short name now points elsewhere. */
 export const goesOnAs = (asks: Asks | undefined, { model, asks: before }: LastRun): Knows =>
