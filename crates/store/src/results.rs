@@ -20,7 +20,7 @@ use crate::{
     findings::{self, FindingAnswer, Sends, With},
     initiatives::open_for,
     interrupts::{Interrupting, give},
-    left_out::{back_to_earlier, ends},
+    left_out::{OPENED, back_to_earlier, ends},
     pauses::For,
     read::HowToTry,
     requests::GoesOn,
@@ -687,9 +687,7 @@ impl Store {
         let Some(found) = Proposal::read(&mut tx, space, result).await? else {
             return Ok(Refusal::Missing.into());
         };
-        if !open_for(&mut tx, space, found.task(), undoes.opens).await?
-            || !back_to_earlier(&mut tx, space, found.task(), result, undoes.left_out).await?
-        {
+        if !open_for(&mut tx, space, found.task(), undoes.opens).await? {
             return Ok(Refusal::Outdated.into());
         }
         if !found.is_accepted || found.facts.publication != undoes.publication {
@@ -718,6 +716,15 @@ impl Store {
             seen => seen.is_none() && !designs,
         };
         if !same {
+            return Ok(Refusal::Outdated.into());
+        }
+        if designs {
+            // Before building, the design belongs to the whole task and no change can have steps left out.
+            if undoes.left_out.is_some() {
+                return Ok(Refusal::Outdated.into());
+            }
+            crate::artifact_links::ends_waits(&mut tx, space, found.task(), None, OPENED).await?;
+        } else if !back_to_earlier(&mut tx, space, found.task(), result, undoes.left_out).await? {
             return Ok(Refusal::Outdated.into());
         }
         if note.is_empty() {

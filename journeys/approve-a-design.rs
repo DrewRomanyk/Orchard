@@ -1005,6 +1005,14 @@ async fn a_design_goes_back_to_its_agent_until_building_began_from_it() -> Resul
         left_out: None,
         design: Some((2, None)),
     };
+    let stale = Undoes {
+        left_out: Some("not a design step"),
+        ..undoes
+    };
+    assert_eq!(
+        store.reopen(named("stale"), &result, stale, note).await?,
+        no(Refusal::Outdated)
+    );
     let back = async |name: &str| store.reopen(named(name), &result, undoes, note).await;
     done(back("back").await?);
     assert_eq!(back("back").await?, Tapped::Repeat(result.clone()));
