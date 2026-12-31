@@ -61,6 +61,24 @@ function comparedBy(text, system, files, ...args) {
   }
 }
 
+test("the flag-file checks for concurrent saves run once in each Linux plan", () => {
+  const file = "kinds/flag-file/main.py";
+  for (const plan of [changed("linux", file), compared("linux", [file], "--quick", "HEAD"), list("linux", "--browser")]) {
+    assert.equal(plan.status, 0, plan.stderr);
+    assert.equal(plan.said.split("kinds/flag-file/check.mjs").length - 1, 1, plan.said);
+    assert.doesNotMatch(plan.leftOut, /own tests of the kinds .*flag-file/);
+  }
+  assert.match(changed("linux", "README.md").leftOut, /own tests of the kinds .*flag-file/);
+  const fileOf = join(root, "kinds/flag-file/check.py");
+  try {
+    writeFileSync(fileOf, "import sys\nassert sys.dont_write_bytecode\nassert open('kind.json').read()\nsys.exit(42)\n");
+    const result = spawnSync(process.execPath, ["kinds/flag-file/check.mjs"], { cwd: root, encoding: "utf8", env: own });
+    assert.equal(result.status, 42, result.stderr);
+  } finally {
+    git("checkout", "--quiet", "--", "kinds/flag-file/check.py");
+  }
+});
+
 test("a Mac's part has the marked tests, the compiler and Safari's engine, and counts what it leaves out", () => {
   const { steps, leftOut, status } = list("darwin", "--mac");
   assert.equal(status, 0);
@@ -384,6 +402,26 @@ test("a test that failed runs again beside itself once all else has ended, and a
   assert.deepEqual([tries, commit.length, Object.keys(load)], [{ of: 5, passed: 5 }, 40, ["then", "again"]]);
 });
 
+test("a whole Linux run tries a failed page in order even when the original failure counts", () => {
+  for (const [code, before, status, verdict] of [
+    [1, "expected", "unexpected", "real"],
+    [0, "expected", "skipped", "real"],
+    [0, "skipped", "expected", "real"],
+    [0, "expected", "expected", "held"],
+  ]) {
+    const file = [code, pageReport([[MAY, "good", before], [MAY, "a (tap)", status]])];
+    const { status: exit, said, began, again } = failsOnce({ flags: [], known: null, file });
+    assert.deepEqual([exit, again[0].is], [1, verdict], said);
+    assert.equal(began.filter(line => /^pnpm .*settings\.spec\.ts --project=phone --workers 1 /.test(line)).length, 1);
+    if (verdict === "real") assert.match(said, /failed again, which is real/);
+    else {
+      assert.match(said, /no check passes with a test that failed/);
+      assert.match(said, /^The verdict: FAILED: 1 test passed in all tries, and still counts$/m);
+      assert.match(said, /Passed 5 of 5\. It counts/);
+    }
+  }
+});
+
 test("if one try fails, hangs or does not run, the failure is real, also on a Mac", () => {
   for (const [tries, why] of [[[1, 4, 1], /Passed 4 of 5\./], [[0, 4], /Passed 4 of 5\./], [[1, 5], /Passed 4 of 5\. It ended with 1\./], [[0, 0], /Passed 0 of 5\./], [[0, 5, 0, { errors: [{ message: "x" }] }], /Passed 0 of 5\./]]) {
     const { status, said, failed, again } = failsOnce({ tries });
@@ -418,7 +456,6 @@ test("a joint check stays red although all tries passed, where a failure by chan
     [{ changes: "Cargo.lock" }, /Cargo\.lock changed, which can reach every test/],
     [{ known: null }, /nobody could read which tests/],
     [{ known: { open: [{ key: `${MAY} › group › a (tap)`, number: 12 }], seen: [] } }, /see #12/],
-    [{ flags: [] }, /no check passes with a test that failed/],
     [{ page: [[MAY, "a (tap)", "unexpected"], [MAY, "a (tap)", "unexpected", "desktop"]], tries: [0, 5, 0, { both: true }] }, /it failed on more than one screen/],
   ]) {
     const { status, said, began, again } = failsOnce(how);
@@ -1103,7 +1140,12 @@ test("the parts of all of trunk run together exactly what one computer runs, and
     // Playwright names only files of this part. One whose tests stay together can be in the other one.
     const itsFiles = [...new Set(ranOf(before).map(one => /^\[\w+\] (\S+) /.exec(one)[1]))];
     assert(itsFiles.includes(MAY) && itsFiles.length < names.length);
-    const pages = partOf("pages:1/2", [" --grep ", 0, pageReport(Array(5).fill([MAY, "a", "expected"]))], ["test:browser", 1, pageReport([...itsFiles.map(file => [file, "good", "expected"]), [MAY, "a", "unexpected"]])]);
+    const isolated = [" --grep ", 0, pageReport(Array(5).fill([MAY, "a", "expected"]))];
+    const inOrder = fails => ["--workers 1 --output test-results/again", fails ? 1 : 0, pageReport([[MAY, "good", "expected"], [MAY, "a", fails ? "unexpected" : "expected"]])];
+    const initial = ["test:browser", 1, pageReport([...itsFiles.map(file => [file, "good", "expected"]), [MAY, "a", "unexpected"]])];
+    const wrong = partOf("pages:1/2", isolated, inOrder(true), initial);
+    assert.deepEqual([wrong.status, wrong.told.failures[0].is], [1, "real"]);
+    const pages = partOf("pages:1/2", isolated, inOrder(false), initial);
     const ofRust = partOf("rust:1/2", [" --limit ", 0, rustReport([[HELD, [], 6]])], rust(1, ["it_breaks"]));
     for (const [its, name] of [[pages, "group › a"], [ofRust, "it_breaks"]]) {
       assert.equal(its.status, 1, its.said);
@@ -1124,7 +1166,7 @@ test("the parts of all of trunk run together exactly what one computer runs, and
       assert.equal(JSON.parse(readFileSync(tell, "utf8")).failures[0].tries.passed, 19);
       runWith(more, [[" --limit ", 0, rustReport([[HELD, [], 20]]), "Not tried: Claude Code is not installed."], rust(1, ["it_breaks"])], "--row", "--part", "rust:1/2", "--tell", tell);
       assert.equal(JSON.parse(readFileSync(tell, "utf8")).failures[0].is, "real", "twenty exits cannot replace a missing client");
-      const replay = runWith(more, [[" --grep ", 0, pageReport(Array(20).fill([MAY, "a", "expected"]))], ["test:browser", 1, pageReport([...itsFiles.map(file => [file, "good", "expected"]), [MAY, "a", "unexpected"]])]], "--row", "--part", "pages:1/2", "--tell", tell);
+      const replay = runWith(more, [[" --grep ", 0, pageReport(Array(20).fill([MAY, "a", "expected"]))], inOrder(false), initial], "--row", "--part", "pages:1/2", "--tell", tell);
       assert.match(replay.began.find(line => line.includes(" --grep ")), / --repeat-each 20 /);
       assert.equal(JSON.parse(readFileSync(tell, "utf8")).failures[0].tries.passed, 20);
     } finally {

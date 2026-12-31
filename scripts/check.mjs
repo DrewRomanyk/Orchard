@@ -760,7 +760,10 @@ function judge(one, isGood, file, said) {
 function readReport(one, file) {
   if (!existsSync(file)) return undefined;
   const said = JSON.parse(readFileSync(file, "utf8"));
-  if (!one.isPlaywright) return said;
+  return one.isPlaywright ? pageResults(said) : said;
+}
+
+function pageResults(said) {
   const files = {}, tests = [];
   let isCut = false;
   const look = (suite, above) => {
@@ -908,7 +911,13 @@ async function tryAgain(failures, hold) {
     if (left() < 1) test.why = "no time was left to run it again";
     else await tryOne(test, one, left());
     // By itself it passes also if one before it in its file leaves something behind.
-    if (!stopped && one.isPlaywright && test.tries && test.tries.passed === test.tries.of && !hold(test)) await tryFile(test, one, Math.max(1, left()));
+    if (stopped || !one.isPlaywright || !test.tries || test.tries.passed !== test.tries.of) continue;
+    // A whole Linux check stays red either way, but only a clean replay can support a chance verdict.
+    if (flags.browser && !flags.joint || !hold(test)) {
+      const limit = left();
+      if (limit < 1) Object.assign(test.tries, { isFileWrong: true, why: "No time was left to run its whole file" });
+      else await tryFile(test, one, limit);
+    }
   }
 }
 
@@ -987,7 +996,11 @@ function passedAgain(one, test, file, times = 1) {
     if (!its || !said.isWhole || said.isCut || its.ran > times) return 0;
     return Math.max(0, its.ran - its.wrong);
   }
-  if (said.errors.length > 0) return 0;
+  if (said?.errors?.length !== 0 || !Array.isArray(said.suites)) return 0;
+  if (times === 1) {
+    const { isCut, tests } = pageResults(said);
+    if (isCut || tests.length > 0) return 0;
+  }
   const look = (suite, above) => [
     ...(suite.specs ?? []).filter(({ title, file }) => keyOf({ file: relative(cwd, resolve(said.config.rootDir, file)), name: [...above, title].join(" › ") }) === keyOf(test)).flatMap(one => one.tests),
     ...(suite.suites ?? []).flatMap(inner => look(inner, [...above, inner.title])),

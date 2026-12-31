@@ -347,6 +347,27 @@ test("a review counts after trunk was merged in without a conflict, and after no
 });
 
 const DATA = { "crates/store/src/schema.sql": "CREATE TABLE a (b);\n" }, STRICT = "Passed the quick check, all of data, repeated 1 of 2: 12 tests, 1 skipped, in 39 min. Without the Mac's part";
+for (const side of [false, true]) test(`taking an old commit of ${side ? "a side branch" : "trunk"} cannot drop a reviewed edit and keep a Mac pass, also on a Mac`, () => {
+  const base = git("rev-parse", "origin/trunk"), guard = { "shared.txt": "first\nguard\n" };
+  const check = STRICT.replace("data", "start"), strict = { kind: "Strict review", strict: "Strict: start" };
+  const read = pull({ ...guard, "crates/host/src/orchard/runs.rs": "fn a() {}\n" }, { check, isRead: false });
+  review(read, strict);
+  says(read, "success", "Passed the Mac's part: 5 tests", { context: "Mac" });
+  const branch = side ? "side" : "trunk", old = commit(guard, { onto: base, branch });
+  const back = commit({ "shared.txt": "first\n" }, { onto: old, branch });
+  if (side) {
+    git("merge", "--quiet", "--no-ff", "-m", "Join side", back);
+    git("push", "--quiet", "origin", "HEAD:refs/heads/trunk");
+    git("fetch", "--quiet", "origin");
+  }
+  const head = merged(read, old, undefined, check);
+  const joined = at => git("show", `${git("merge-tree", "--write-tree", "origin/trunk", at)}:shared.txt`);
+  assert.deepEqual([joined(read), joined(head)], ["first\nguard", "first"]);
+  refuses(/Somebody has to read/);
+  review(head, strict);
+  refuses(/no Mac ran its part/);
+});
+
 test("a strict change needs a check with every guard of its area, and a strict review", () => {
   const head = pull(DATA);
   refuses(/^#1 is strict, and its check did not run all that guards data\. Put the line "Strict: data" into its text, /);
@@ -788,6 +809,28 @@ test("a run that only broke is no result, and may run again, also on a Mac", () 
     [stepOf(build, cargo) + stepOf("Rust: the Mac's part", RUST("process a_guard")) + tableOf(build, "Rust: the Mac's part"), "exit 1", "failure Failed: process a_guard"],
     [stepOf("Rust: the Mac's part", RUST("process a_guard")), "git -c user.name=A -c user.email=a@example.com commit --quiet --allow-empty -m Other; exit 1", "error No result: somebody took ~/.cache/orchard/mac to another commit"],
   ]);
+});
+
+test("a full disk excuses only its own test in the same Rust step, also on a Mac", () => {
+  const head = pull(), step = "Rust: the Mac's part";
+  const disk = ["process writes", "No space left on device"], wrong = ["process guard", "assertion failed"];
+  const log = (...tests) => stepOf(step, tests.map(([name, error]) => `---- ${name} stdout ----\n${error}\n`).join("") + RUST(...tests.map(([name]) => name))) + tableOf(step);
+  const room = 'data:text/javascript,import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module"; fs.statfsSync = () => ({ bavail: 0, bsize: 1 }); syncBuiltinESMExports();';
+  const play = text => {
+    macSays(text, "exit 1");
+    const result = spawnSync(process.execPath, [...AS_A_MAC, "--import", room, "scripts/merge.mjs", "mac", "1"], { cwd: repo, env: env(), encoding: "utf8" });
+    assert.equal(result.status, 1);
+    return result.stderr;
+  };
+  const before = hub();
+  for (const tests of [[disk, wrong], [wrong, disk]]) {
+    write(join(root, "hub.json"), JSON.stringify(before));
+    play(log(disk, ["process creates", "ENOSPC"]));
+    assert.equal(ofMac(head)[0], "error No result: the disk was full");
+    play(log(...tests));
+    assert.equal(ofMac(head)[0], "failure Failed: process guard");
+    assert.match(play(log(disk)), /is red.*process guard/);
+  }
 });
 
 test("one step without room on the disk excuses no other, also on a Mac", () => {

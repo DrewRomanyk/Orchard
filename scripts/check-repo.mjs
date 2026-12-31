@@ -144,7 +144,7 @@ function checkChoice() {
   const all = Object.keys(uses).sort();
   const some = (...names) => names.map(name => "orchard-" + name);
   assert.ok(["host", "task", "work"].every(name => EVERY_SPEC.includes(name)));
-  assert.ok(["jira-ticket", "pull-request"].every(name => EVERY_KIND.includes(name)));
+  assert.ok(["flag-file", "jira-ticket", "pull-request"].every(name => EVERY_KIND.includes(name)));
   for (const [files, rust, others, specs, kinds = []] of [
     [[], [], []],
     [["README.md", "docs/handoff.md", "web/AGENTS.md"], [], []],
@@ -165,7 +165,7 @@ function checkChoice() {
     [["packs/orchard/skills/project-lead/SKILL.md"], some("host", "packs"), ["contracts", "pack"]],
     [["kinds/jira-ticket/words.mjs"], some("host", "packs"), ["contracts", "web"], EVERY_SPEC, ["jira-ticket"]],
     [["kinds/pull-request/README.md", "kinds/jira-ticket/cases/find.json"], some("host", "packs"), ["contracts", "web"], EVERY_SPEC, ["jira-ticket", "pull-request"]],
-    [["kinds/flag-file/main.mjs", "kinds/gone/check.mjs", "kinds/README.md"], some("host", "packs"), ["contracts", "web"], EVERY_SPEC],
+    [["kinds/flag-file/main.py", "kinds/gone/check.mjs", "kinds/README.md"], some("host", "packs"), ["contracts", "web"], EVERY_SPEC, ["flag-file"]],
     [["web/tests/browser/work.spec.ts"], [], ["web"], ["work"]],
     [["web/src/frame/find.ts"], [], ["web"], EVERY_SPEC],
     [["web/src/text/inert.ts"], [], ["page", "web"], EVERY_SPEC],
