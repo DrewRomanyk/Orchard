@@ -298,13 +298,19 @@ impl Orchard {
         let (view, position) = self.phase_in_task(bound.phase).await?;
         let name = &view.summary.phases[position].name;
         let previous = view.phases[position].same_agent.as_ref();
+        let recorded;
         let conversation = if let Some(last) = previous
             && bound.asks.model.is_none()
             && last.account == bound.account.id
             && last.person.is_some()
             && last.person == self.signed_in_now(bound.account).await?
         {
-            Some(last.model.as_deref())
+            if last.model.is_some() {
+                Some(last.model.as_deref())
+            } else {
+                recorded = self.recorded_model(bound.phase, &last.account).await?;
+                Some(recorded.as_deref())
+            }
         } else {
             None
         };

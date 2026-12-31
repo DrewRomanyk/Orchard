@@ -89,6 +89,7 @@ impl Adapter for StandIn {
     fn reader(&self) -> Box<dyn Reader> {
         Box::new(StandInReader {
             model: self.model.clone(),
+            asks: self.model.clone(),
             ..StandInReader::default()
         })
     }
@@ -115,6 +116,7 @@ impl Adapter for StandIn {
         };
         let reader = StandInReader {
             model: self.model.clone(),
+            asks: self.model.clone(),
             listens: true,
             ..StandInReader::default()
         };
@@ -132,6 +134,7 @@ struct StandInReader {
     last_error: String,
     /// Until it was said.
     model: Option<String>,
+    asks: Option<String>,
     /// The tool whose recorded lines it repeats, with the reader of that tool.
     repeats: Option<(String, Box<dyn Reader>)>,
     listens: bool,
@@ -243,6 +246,10 @@ impl Reader for StandInReader {
 
     fn did_nothing(&self) -> bool {
         !self.did_something
+    }
+
+    fn asks_for(&mut self) -> Option<String> {
+        self.asks.take()
     }
 
     fn answered(&mut self) -> Option<Answered> {

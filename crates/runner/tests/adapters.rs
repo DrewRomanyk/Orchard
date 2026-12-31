@@ -1626,6 +1626,10 @@ fn a_stand_in_names_the_model_that_it_plays() {
         goes_on: true,
         home: "/conversation".into(),
     };
+    let mut reader = plays(Some(opus)).reader();
+    reader.line(Stream::Out, b"{}");
+    assert_eq!(reader.asks_for().as_deref(), Some(opus));
+    assert_eq!(reader.asks_for(), None);
     assert_eq!(plays(Some(opus)).model_of(&last), None);
     assert_eq!(plays(None).model_of(&last).as_deref(), Some("stand-in"));
 }
