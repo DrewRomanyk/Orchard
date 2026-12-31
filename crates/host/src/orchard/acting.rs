@@ -407,7 +407,11 @@ impl Orchard {
         // It can be gone before Orchard looks again, and what was held waits for a tap all the same.
         if let Acted::Held(_, version) = &acted {
             self.store
-                .held_there(SPACE, artifact, version.as_deref())
+                .observe_merge(
+                    SPACE,
+                    artifact,
+                    orchard_store::Observation::Held(version.as_deref()),
+                )
                 .await?;
         }
         if let Some(plan) = pending {

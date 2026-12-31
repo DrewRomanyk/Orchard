@@ -147,11 +147,12 @@ test("holding a queued pull request still points to the place to stop it", async
 
 test("a repeated tap reports the hold as it is now", async ({ page, orchard }) => {
   await orchard.open(PULL);
-  await page.route("**/art-pull/hold", async (route) => {
-    // A repeat returns today's state without writing the hold a second time.
-    // Sending it to the mock would announce a new hold on the live stream too.
-    await route.fulfill({ json: orchard.mock.artifacts.shown("art-pull") });
-  });
+  // A repeat returns today's state and does not announce a new hold on the live stream.
+  const { artifacts } = orchard.mock;
+  const change = artifacts.change.bind(artifacts);
+  artifacts.change = (path, body, project) => path.join("/") === "artifacts/art-pull/hold"
+    ? artifacts.shown("art-pull")
+    : change(path, body, project);
   await menu(page).click();
   await page.getByRole("menuitem", { name: "Hold the merge" }).click();
   await expect(page.getByText("The hold was taken away since.")).toBeAttached();

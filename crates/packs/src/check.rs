@@ -702,7 +702,7 @@ impl<'a> Play<'a> {
         // The Host makes an unknown of an answer that it cannot use. Here that is a mistake.
         let unknown = lines.iter().filter(|line| line.contains_key("unknown"));
         let unknown = unknown.count();
-        let seen = self.kind.looked(&all, lines)?;
+        let seen = self.kind.looked(&all, lines, |_, _| {})?;
         let mut events = vec![];
         let mut unread = vec![];
         for (id, seen) in seen {

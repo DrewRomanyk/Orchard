@@ -23,7 +23,7 @@ use crate::{
     came_back::{ByItself, CameBack, asked_there, came_back, still_asks},
     commands::{Refusal, Tap, Tapped, Touches},
     drafted::{HAS_YES, kept_of},
-    holds::{merges, merging, says_now, stops_tap, was_held},
+    holds::{MergeBy, merge_gate, merges, merging, says_now, was_held},
     leads::may_act,
     needs_person::{About, NeedsPerson, held},
     overrides::{self, BY_ITSELF},
@@ -916,10 +916,10 @@ impl Store {
                             (plan.input.clone(), plan.words.clone()),
                         )
                         .await?;
-                        let Allowed::Now { id, .. } = started else {
-                            unreachable!()
-                        };
-                        return Ok(Ok(id));
+                        if let Allowed::Now { id, .. } = started {
+                            return Ok(Ok(id));
+                        }
+                        "Somebody holds this merge, or nobody can tell."
                     }
                 }
                 Err(NotNow::Rule(No::Paused)) => "The project is paused.",
@@ -974,10 +974,15 @@ impl Store {
             let says = values(&input)?;
             let what = (&*action, &says);
             // Only a merge waits for a hold, and not the comment that says why it has to.
-            if held && merges((&name, kind), &action, &says)
-                || stops_tap(tx, (space, &artifact), (&name, kind), what)
-                    .await?
-                    .is_some()
+            if merge_gate(
+                tx,
+                (space, &artifact),
+                (&name, kind),
+                what,
+                MergeBy::Running { held },
+            )
+            .await?
+            .is_some()
             {
                 return Ok(false);
             }
@@ -1014,39 +1019,46 @@ impl Store {
         operation: &str,
         kind: &OfKind,
     ) -> Result<bool> {
-        let mut tx = self.0.begin().await?;
-        type Row = (String, String, String, String, String, bool, Option<String>);
-        let row: Option<Row> = sqlx::query_as(
-            "SELECT a.id,a.kind,x.action,x.input,x.version,x.rule IS NOT NULL,x.task
+        self.before_request(async |tx| {
+            type Row = (String, String, String, String, String, bool, Option<String>);
+            let row: Option<Row> = sqlx::query_as(
+                "SELECT a.id,a.kind,x.action,x.input,x.version,x.rule IS NOT NULL,x.task
             FROM artifact_actions x JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
             WHERE x.space=? AND x.id=? AND x.operation=? AND x.state='running' AND x.digest=?
             AND x.version=a.version AND a.gone=0 AND x.held=0",
-        )
-        .bind(space)
-        .bind(id)
-        .bind(operation)
-        .bind(&kind.digest)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some((artifact, name, action, input, version, by_rule, task)) = row else {
-            return Ok(false);
-        };
-        let (says, here) = (values(&input)?, (space, &*artifact));
-        let (of_kind, what) = ((&*name, kind), (&*action, &says));
-        if stops_tap(&mut tx, here, of_kind, what).await?.is_some() {
-            return Ok(false);
-        }
-        if !by_rule {
-            return Ok(true);
-        }
-        let now = says_now(&mut tx, space, &artifact).await?;
-        let free = merging(&mut tx, here, of_kind, what, (&version, &now)).await?;
-        let Some(task) = task.filter(|_| free == Merging::Free) else {
-            return Ok(false);
-        };
-        let at = (space, &*artifact, &*action);
-        let kept = needs(&mut tx, at, (&task, &says), of_kind).await?;
-        Ok(kept.is_none())
+            )
+            .bind(space)
+            .bind(id)
+            .bind(operation)
+            .bind(&kind.digest)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let Some((artifact, name, action, input, version, by_rule, task)) = row else {
+                return Ok(false);
+            };
+            let (says, here) = (values(&input)?, (space, &*artifact));
+            let (of_kind, what) = ((&*name, kind), (&*action, &says));
+            let by = if by_rule {
+                MergeBy::Rule(&version)
+            } else {
+                MergeBy::Running { held: false }
+            };
+            if merge_gate(tx, here, of_kind, what, by).await?.is_some() {
+                return Ok(false);
+            }
+            if !by_rule {
+                return Ok(true);
+            }
+            let now = says_now(tx, space, &artifact).await?;
+            let free = merging(tx, here, of_kind, what, (&version, &now)).await?;
+            let Some(task) = task.filter(|_| free == Merging::Free) else {
+                return Ok(false);
+            };
+            let at = (space, &*artifact, &*action);
+            let kept = needs(tx, at, (&task, &says), of_kind).await?;
+            Ok(kept.is_none())
+        })
+        .await
     }
 
     /// Its next try is due, and this is in its way. That passes, or it is the end. Says whether
@@ -1224,6 +1236,23 @@ async fn save(
     let runs = (wanted.kind.acts.get(wanted.what.action)).map(|act| &act.runs);
     let settings = values_json(&wanted.kind.settings);
     let artifact = wanted.what.artifact;
+    let what = (wanted.what.action, &input);
+    if let Some(no) = merge_gate(
+        tx,
+        (space, artifact),
+        (&there.kind, wanted.kind),
+        what,
+        MergeBy::Rule(&version),
+    )
+    .await?
+    {
+        let why = if no == Refusal::Held {
+            Merging::Held
+        } else {
+            Merging::HoldUnknown
+        };
+        return Ok(Allowed::No(NotNow::Rule(No::Merging(why))));
+    }
     sqlx::query("UPDATE artifacts SET in_a_row=in_a_row+1 WHERE space=? AND id=?")
         .bind(space)
         .bind(artifact)

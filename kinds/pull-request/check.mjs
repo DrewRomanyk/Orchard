@@ -110,7 +110,17 @@ async function play(step, folder = HERE, reply = { yes: true }) {
 }
 
 async function playCase(name, folder) {
-  for (const [at, step] of read(name).steps.entries()) {
+  const steps = read(name).steps;
+  if (name === "merge.json") {
+    // The extra look at failed checks may be the only one that sees the hold.
+    const held = structuredClone(steps.find(({ ask, answers }) => ask.input.despite && answers[0].did));
+    held.outside.splice(2);
+    const pr = held.outside[1].body.data.node;
+    pr.labels = { nodes: [{ name: "hold" }], totalCount: 1 };
+    held.answers = [{ held: { version: pr.headRefOid, says: "It is on hold: the label “hold”, and GitHub does not say who set it. Nothing was merged." } }];
+    steps.push(held);
+  }
+  for (const [at, step] of steps.entries()) {
     await play(step, folder).then((lines) => assert.deepEqual(lines, step.answers)).catch((error) => {
       throw new Error(`${name}, step ${at + 1}: ${error.message}`);
     });
@@ -119,6 +129,7 @@ async function playCase(name, folder) {
 
 /** Without each of these a case has to fail. The first three are those that nobody noticed once. */
 const FAULTS = [
+  ["merge.json", "look.mjs", "checkHold?.(hold, pr?.headRefOid);", ""],
   ["merge-queue.json", "act.mjs", "  await stillFree();\n  written = true;\n  return graphql", "  written = true;\n  return graphql"],
   ["merge-queue.json", "act.mjs", ", expectedHeadOid: $head", ""],
   ["conversations.json", "look.mjs", "id isResolved isOutdated", "id isOutdated"],
