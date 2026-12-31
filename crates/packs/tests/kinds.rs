@@ -121,6 +121,46 @@ fn a_kind_that_the_contract_refuses_does_not_load() {
 }
 
 #[test]
+fn only_a_program_that_checks_the_comparison_can_act_on_it() {
+    let folder = example();
+    let here = contract().join("../../kinds/pull-request/kind.json");
+    let file = folder.path().join("kind.json");
+    fs::copy(here, &file).unwrap();
+    let head = "ab".repeat(20);
+    let answer = json!({"comparison":{"number":1,"repository":"a/b","base":"main","head":head,"tip":"cd".repeat(20),"from":"ef".repeat(20),"queue":false}});
+    fs::write(
+        folder.path().join("main.mjs"),
+        format!(r#"console.log('{answer}\n{{"done":true}}')"#),
+    )
+    .unwrap();
+    let kind = Kind::load(folder.path()).unwrap();
+    let read =
+        |kind: &Kind, at: &str| asked(|ask| kind.comparison(ask, "github.com/pr", at, "one"));
+    let seen = read(&kind, &head).unwrap();
+    assert!(read(&kind, &"ff".repeat(20)).is_err());
+    change(&folder, "kind.json", |value| {
+        value.as_object_mut().unwrap().remove("comparison");
+    });
+    let older = Kind::load(folder.path()).unwrap();
+    assert!(read(&older, &head).is_err());
+    let act = Act {
+        artifact: "github.com/pr",
+        version: &head,
+        action: "merge",
+        input: &Values::new(),
+        operation: "op-1",
+        settings: &Values::new(),
+        merges: true,
+    };
+    let (acted, _) = asked(|ask| {
+        older.act_at(ask, &act, Some("one"), Some(&seen), &mut |_| {
+            panic!("never asks")
+        })
+    });
+    assert!(matches!(acted, Acted::Refused(why) if why.contains("cannot check")));
+}
+
+#[test]
 fn a_kind_can_say_what_stands_in_the_way_of_a_merge() {
     let folder = example();
     let merge = json!({"hold": "held", "heldBy": "by",

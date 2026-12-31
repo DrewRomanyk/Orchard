@@ -69,6 +69,7 @@ pub struct Reading<'a> {
     pub reviewed: Reviewed<'a>,
     pub repository: Repository,
     pub merging: Merging,
+    pub scope: crate::review::Scope,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,6 +125,11 @@ impl Reviewed<'_> {
         if let Some(why) = self.changed(now.reviewed) {
             return Next::AskAgain(why);
         }
+        match now.scope {
+            crate::review::Scope::Unknown => return Next::Wait,
+            crate::review::Scope::Outside => return Next::AskAgain(Changed::Evidence),
+            crate::review::Scope::Inside => {}
+        }
         match now.repository {
             Repository::Merged => Next::End,
             Repository::Closed => Next::AskAgain(Changed::Closed),
@@ -164,7 +170,23 @@ mod tests {
         reviewed: YES,
         repository: Repository::Ready,
         merging: Merging::Free,
+        scope: crate::review::Scope::Inside,
     };
+
+    #[test]
+    fn a_review_must_still_say_that_the_change_is_in_scope() {
+        use crate::review::Scope;
+        for repository in [Repository::Draft, Repository::Ready] {
+            let mut now = Reading {
+                repository,
+                scope: Scope::Unknown,
+                ..OPEN
+            };
+            assert_eq!(YES.next(Pending, Some(now)), Wait);
+            now.scope = Scope::Outside;
+            assert_eq!(YES.next(Pending, Some(now)), AskAgain(Changed::Evidence));
+        }
+    }
 
     #[test]
     fn only_the_reviewed_change_can_go_on() {
