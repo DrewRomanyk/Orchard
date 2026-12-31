@@ -234,7 +234,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 83; // logs before a step
+pub const VERSION: i64 = 86; // missing rollout numbers
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -800,6 +800,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("rollouts", "next_turn", "INTEGER"),
         ("rollouts", "waited_for", "REAL"),
+        ("rollouts", "missing_since", "TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(missing_since))"),
         ("interrupts", "turn", "INTEGER"),
         (
             "workers",

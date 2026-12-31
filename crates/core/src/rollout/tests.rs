@@ -1128,3 +1128,21 @@ fn a_yes_in_spite_of_the_logs_is_over_once_the_time_begins_again() {
         assert!(!next(&schedule, &given).0.next, "{what}");
     }
 }
+
+#[test]
+fn each_number_has_one_allowance_even_when_the_step_begins_again() {
+    let mut last = Measured {
+        highest: 0.0,
+        lowest: 0.0,
+        samples: 1.0,
+        from: 0,
+        until: 1,
+    };
+    let absent = missing_since(None, None, 1);
+    assert_eq!(absent, Some(1));
+    assert_eq!(missing_since(absent, None, FRESH + 2), absent);
+    assert_eq!(missing_since(None, Some(last), FRESH + 2), absent);
+    last.until = FRESH + 2;
+    assert_eq!(missing_since(absent, Some(last), FRESH + 2), None);
+    assert_eq!(missing_since(absent, None, 0), Some(0));
+}

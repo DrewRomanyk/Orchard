@@ -64,6 +64,8 @@ One rule in [core](../../crates/core/src/rollout.rs) decides, and it gets everyt
 | Somebody else moved the flag, or it gives another variant | Stands still and asks. A crossed limit still turns it off, also if the first step had not come yet. |
 | The owner paused it, the project is paused, or a newer version of the design is there | Stands still. A crossed limit still turns it off. |
 
+**Each missing number gets 15 minutes once.** While somebody can have the flag, a pause, a new step or a restart does not start that time again. A fresh reading ends it for that number. Seeing the flag off for everyone ends it for all of them.
+
 **Where a person opens every flag** ([021](021-needs-a-person.md)), it goes on looking and asks before each step. Off still happens by itself.
 
 **Turning off needs less than going up.** It is the direction that harms nobody more, and the owner agreed to it with the schedule. So a pause and a move by hand do not stop it. If it does not work, it is tried again and again, and from the second try on it stands in the Inbox.

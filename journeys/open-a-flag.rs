@@ -1140,3 +1140,80 @@ fn a_schedule_in_the_brief_waits_for_a_design_and_its_own_yes() {
     assert!(now["rolloutPlans"].is_null());
     assert_eq!(now["rollouts"].as_array().unwrap().len(), 1);
 }
+
+#[test]
+fn a_pause_keeps_its_warning_when_a_number_is_lost_across_a_restart() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    let first = until_share(&shop, &host, &task, 10);
+    shop.passes(HOUR, 0.01);
+    until_seen(&host, &task, |one| one["numbers"][0]["is"] == "good");
+    taps(&host, &first, "pause");
+    until_seen(&host, &task, |one| {
+        one["paused"] == true && text(&one["now"]).starts_with("It is paused.")
+    });
+    let withdraw = |host: &Orchard| {
+        let kinds = host.get("/api/kinds");
+        let kind = kinds["attached"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|one| one["id"] == NUMBER)
+            .unwrap();
+        let to = format!("/api/kinds/{}/take-back", NUMBER.replace('/', "%2F"));
+        host.tap(&to, &json!({ "at": kind["yesAt"] }));
+        shop.waits(MINUTE);
+        until_seen(host, &task, |one| {
+            one["numbers"][0]["is"] == "unknown" && text(&one["now"]).contains("unavailable")
+        });
+    };
+    withdraw(&host);
+    host.stop();
+    shop.waits(14 * MINUTE);
+    let after = shop.now();
+    let host = shop.host();
+    until_seen(&host, &task, |one| {
+        one["paused"] == true
+            && one["numbers"][0]["is"] == "unknown"
+            && !shop
+                .place
+                .rows(&format!(
+                    "SELECT id FROM rollouts WHERE asked_at >= {after}"
+                ))
+                .is_empty()
+    });
+    assert!(waits_for_owner(&host).is_empty());
+    shop.waits(2 * MINUTE);
+    let warned = until_seen(&host, &task, |one| {
+        waits_for_owner(&host).len() == 1 && text(&one["now"]).contains("unavailable")
+    });
+    assert_eq!(warned["paused"], true);
+    let told = waits_for_owner(&host);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].contains("errors.jsonl") && told[0].contains("paused"),
+        "{told:?}"
+    );
+    agree(&host, NUMBER);
+    shop.passes(HOUR, 0.01);
+    until_seen(&host, &task, |one| one["numbers"][0]["is"] == "good");
+    assert!(waits_for_owner(&host).is_empty());
+    assert_eq!(shop.flag(), (true, 10));
+    taps(&host, &rollout(&host, &task), "go_on");
+    shop.passes(2 * DAY, 0.01);
+    until_share(&shop, &host, &task, 100);
+    withdraw(&host);
+    shop.waits(16 * MINUTE);
+    until_seen(&host, &task, |_| waits_for_owner(&host).len() == 1);
+    assert_eq!(waits_for_owner(&host).len(), 1);
+    agree(&host, NUMBER);
+    shop.passes(HOUR, 0.4);
+    until_state(&host, &task, "asks");
+    assert!(!shop.flag().0);
+    host.stop();
+}

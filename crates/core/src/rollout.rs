@@ -768,6 +768,21 @@ pub fn may_be_open(share: Option<f64>, at: &At, tried: Option<&Tried>) -> bool {
     open_at_most(share, at, tried) > SAME
 }
 
+/// Whether a number has been unavailable longer than its allowance.
+pub fn overdue(since: i64, now: i64) -> bool {
+    now.saturating_sub(since) > FRESH
+}
+
+/// The first missed reading of each number. The watch continues during a pause and across
+/// changes of step. A source still returning an old reading has been silent since that reading.
+pub fn missing_since(previous: Option<i64>, measured: Option<Measured>, now: i64) -> Option<i64> {
+    match measured {
+        Some(last) if !overdue(last.until, now) => None,
+        Some(last) => Some(previous.map_or(last.until, |since| since.min(last.until))),
+        None => Some(previous.unwrap_or(now).min(now)),
+    }
+}
+
 /// Where the rollout is then, and what comes next. Whoever keeps the first does it in one step with
 /// writing down the second.
 pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
