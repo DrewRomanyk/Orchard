@@ -1371,8 +1371,8 @@ sent! {
         at: String,
         /// False once it ended. `says` then has the reason.
         holds: bool,
-        /// How often Orchard may send work back by itself, for all the phases together, and how many
-        /// of them were used. It can still hold for them when every phase has begun.
+        /// How often Orchard may send each change back by itself, across its phases.
+        /// The count used is for the next change with a try left, or the first pending one if none has any.
         tries: i64,
         tries_used: i64,
         /// When the next of them starts and what comes after a no, in sentences.

@@ -47,7 +47,7 @@ pub struct ByItself<'a> {
     pub keep: bool,
     /// [`crate::ProjectView::starts_from`] on screen.
     pub starts_from: &'a str,
-    /// How often Orchard may send work back by itself, for all the phases together. See
+    /// How often Orchard may send work back by itself, for all phases of each change together. See
     /// [`orchard_core::tries`].
     pub tries: i64,
 }
@@ -220,13 +220,22 @@ impl Beforehand {
             .filter(|phase| phase.used < self.tries)
     }
 
+    /// The first change with a try left, in the same order as the scheduler.
+    pub fn tries_for(&self) -> Option<&Named> {
+        self.may_try()
+            .or_else(|| self.phases.iter().find(|p| !p.over && p.used < self.tries))
+    }
+
     /// What its tries lead to, or nothing without one.
     pub fn says_tries(&self) -> Option<String> {
-        let mut open = (self.begun.iter().chain(&self.phases)).filter(|phase| !phase.over);
-        let used = (self.may_try().or(self.phases.first())).map_or(self.used, |phase| phase.used);
-        let left = self.tries - used;
-        let change = open.find(|phase| phase.is_change);
-        (left > 0).then(|| says(change.map(|phase| &*phase.name), left, used))
+        let next = self.tries_for()?;
+        let mut open = self.begun.iter().chain(&self.phases);
+        let change = open.find(|phase| phase.line == next.line && !phase.over && phase.is_change);
+        Some(says(
+            change.map(|phase| &*phase.name),
+            self.tries - next.used,
+            next.used,
+        ))
     }
 
     /// Something can still start because of it.

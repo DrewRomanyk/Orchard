@@ -597,6 +597,8 @@ async fn approve(
 ) -> Result<Tapped<()>> {
     let view = desk.store.task("home", task).await?.unwrap();
     let shown = Approve {
+        accepted: 0,
+        review: None,
         revision: seen.revision,
         newest: seen.revision,
         publication: view.summary.publication.map_or(0, |one| one.number),
@@ -893,25 +895,7 @@ async fn another_version_takes_a_change_out_and_brings_it_back_with_its_work() -
 /// The owner agreed to a start of each step, and an agent begins the first change and nothing else.
 #[tokio::test]
 async fn a_yes_to_start_begins_one_change_after_the_other() -> Result<()> {
-    let desk = Desk::open().await?;
-    let task = desk.task("Alarms").await?;
-    let seen = writes(&desk, &task, &design(&THREE)).await?;
-    let phases = desk.phases(&task).await?;
-    let phases: Vec<_> = phases.iter().map(|phase| (phase.0.clone(), 0)).collect();
-    let from = desk.starts_from().await?;
-    let starts = ByItself {
-        account: "codex",
-        phases: &phases,
-        policy: order().policy,
-        signed_in: Some("drew"),
-        before: StartsShown::default(),
-        asks: &orchard_store::Asks::NOTHING,
-        pause: desk.sees(&task).await?,
-        keep: false,
-        starts_from: &from,
-        tries: 1,
-    };
-    done(approve(&desk, &task, &seen, Some(starts)).await?);
+    let (desk, task) = starts_with_one_retry().await?;
     let next = async || -> Result<Vec<usize>> {
         let steps = desk.phases(&task).await?;
         let due = desk.store.to_start("home").await?;
@@ -925,7 +909,7 @@ async fn a_yes_to_start_begins_one_change_after_the_other() -> Result<()> {
             plan: desk.plan(&task).await?.version,
             ..order()
         };
-        let start = (desk.store).start_approved("home", &one.phase, "base", order, Some("drew"));
+        let start = (desk.store).start_approved("home", &one.phase, "base", order, Some("Pat"));
         Ok(start.await?.expect("it may start"))
     };
     let first = begin(0).await?;
@@ -1342,5 +1326,77 @@ async fn the_agent_of_the_next_change_hears_nothing_that_was_for_the_last_one() 
     let back = back.bind(&first.worker.phase).execute(&desk.raw).await;
     let back = back.unwrap_err().to_string();
     assert!(back.contains("a worker of their own"), "{back}");
+    Ok(())
+}
+
+async fn starts_with_one_retry() -> Result<(Desk, String)> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Alarms").await?;
+    let seen = writes(&desk, &task, &design(&THREE)).await?;
+    let phases = desk.phases(&task).await?;
+    let phases: Vec<_> = phases.iter().map(|phase| (phase.0.clone(), 0)).collect();
+    let from = desk.starts_from().await?;
+    let starts = ByItself {
+        account: "codex",
+        phases: &phases,
+        policy: order().policy,
+        signed_in: Some("Pat"),
+        before: StartsShown::default(),
+        asks: &orchard_store::Asks::NOTHING,
+        pause: desk.sees(&task).await?,
+        keep: false,
+        starts_from: &from,
+        tries: 1,
+    };
+    done(approve(&desk, &task, &seen, Some(starts)).await?);
+    Ok((desk, task))
+}
+
+/// Each change gets its own retry. A retry has priority over beginning the next change.
+#[tokio::test]
+async fn one_retry_for_each_change_is_neither_shared_nor_renewed() -> Result<()> {
+    let (desk, task) = starts_with_one_retry().await?;
+    let steps = desk.phases(&task).await?;
+    let store = &desk.store;
+    let again = async |at: usize| -> Result<()> {
+        let phase = &steps[at].0;
+        for turn in 0..2 {
+            let due = store.to_start("home").await?;
+            assert_eq!(due.len(), 1);
+            assert_eq!(&due[0].phase, phase);
+            let order = Order {
+                plan: desk.plan(&task).await?.version,
+                ..order()
+            };
+            let one = store
+                .start_approved("home", phase, "base", order, Some("Pat"))
+                .await?
+                .unwrap();
+            store.runs_for(&one.worker, "Pat").await?;
+            let no = Some(orchard_store::Reason::NoResult);
+            assert!(
+                store
+                    .end_run_for(&one.worker, Ending::Failed, no, "", None)
+                    .await?
+            );
+            store.confirm_stopped(&one.worker).await?;
+            let view = store.task("home", &task).await?.unwrap();
+            let tries = &view.summary.phases[at].tries;
+            assert_eq!((tries.used, tries.allowed), (turn, 1));
+            if turn == 1 {
+                assert_eq!(tries.all[0].n, 1);
+                assert!(!tries.is_due());
+            } else {
+                assert!(tries.is_due(), "{tries:?}");
+            }
+        }
+        Ok(())
+    };
+    again(0).await?;
+    let next = desk.plan(&task).await?.starts.unwrap();
+    assert_eq!(next.used, 0);
+    assert!(next.says.contains("once at most"), "{}", next.says);
+    again(6).await?;
+    assert!(store.to_start("home").await?.is_empty());
     Ok(())
 }

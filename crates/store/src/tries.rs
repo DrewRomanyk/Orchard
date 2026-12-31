@@ -34,7 +34,7 @@ pub struct TriesView {
 pub struct TryView {
     /// The run that Orchard started for it.
     pub generation: i64,
-    /// Which one of how many, counted over all phases of its yes.
+    /// Which one of how many, counted over the phases of this change under the same approval.
     pub n: i64,
     pub of: i64,
     pub at: String,

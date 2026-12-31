@@ -1014,7 +1014,7 @@ impl<'a> Look<'a> {
             used,
             ..
         } = next.or(one.may_try())?;
-        let (position, used) = (*position, *used);
+        let (position, used) = (*position, one.tries_for().map_or(*used, |phase| phase.used));
         let says = match one.ended {
             Some(why) => {
                 let what = match next {
