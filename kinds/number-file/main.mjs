@@ -51,7 +51,10 @@ function between(all, from, until, apart) {
   for (const value of values) [highest, lowest] = [Math.max(highest, value), Math.min(lowest, value)];
   // A line that straddles the start can still turn the flag off. Only a whole interval
   // can supply traffic or show that the step went well.
-  const start = all[first - 1]?.at === from ? 0 : 1;
+  let start = 0;
+  if (all[first - 1]?.at !== from) {
+    while (inside[start]?.at === inside[0].at) start++;
+  }
   let hasValue = false;
   for (let i = start; i < inside.length; i++) {
     samples += inside[i].count;
