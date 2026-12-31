@@ -1849,7 +1849,14 @@ fn what_the_system_does_not_remove_at_once_goes_later_and_is_counted() {
     let fail = world.place.path("fail");
     let at = format!("old removed={}", fail.display());
     let limits = format!("{LIMITS}|just asked=0");
-    world.start(&[("ORCHARD_LIMITS", &limits), ("ORCHARD_FAIL_AT", &at)]);
+    let (point, hold) = Hold::at(&world.place, "clean-up begins");
+    hold.on();
+    world.start(&[
+        ("ORCHARD_LIMITS", &limits),
+        ("ORCHARD_FAIL_AT", &at),
+        ("ORCHARD_HOLD_AT", &point),
+    ]);
+    hold.until_there();
     let shown = storage(&world);
     let of = shown["measured"]["clearable"].as_array().unwrap();
     let mut taps = vec![];
@@ -1875,10 +1882,12 @@ fn what_the_system_does_not_remove_at_once_goes_later_and_is_counted() {
             .count()
     };
     assert_eq!(halves(&world), 2);
-    world.stop();
+    // Leave both folders for the next Host. Releasing the startup clean-up here could remove them.
+    world.kill();
     let limits = format!("{LIMITS}|clean up=300");
     world.start(&[("ORCHARD_LIMITS", &limits)]);
     until("the rest is removed", || halves(&world) == 0);
+    world.stop();
 }
 
 /// The page does not go on saying that it takes room, and hears when it is gone.
