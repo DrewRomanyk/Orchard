@@ -4621,3 +4621,27 @@ fn a_copy_keeps_history_that_the_owner_cannot_read_in_full() {
         assert!(can_go().unwrap());
     }
 }
+
+#[test]
+fn the_own_difference_includes_unprinted_bytes_and_modes_and_ignores_a_moving_target() {
+    let desk = Desk::new();
+    let own = |from: &Commit, to: &Commit| desk.project.own_difference(from, to).unwrap();
+    desk.write("part", "one\0two");
+    let work = desk.save();
+    let before = own(&desk.base, &work);
+    desk.write("part", "one\0three");
+    let other = desk.save();
+    assert_ne!(before, own(&desk.base, &other));
+    fs::set_permissions(desk.folder.join("part"), fs::Permissions::from_mode(0o755)).unwrap();
+    let executable = desk.save();
+    assert_ne!(own(&desk.base, &other), own(&desk.base, &executable));
+    fs::write(desk.owner.join("outside"), "elsewhere").unwrap();
+    git(&desk.owner, &["add", "outside"]);
+    git(&desk.owner, &["commit", "-qm", "Elsewhere"]);
+    let tip = desk.project.fetch_base(&desk.owner, "main").unwrap();
+    let repo = desk.root().join("private/project.git");
+    let base = git(&repo, &["merge-base", tip.as_str(), work.as_str()]);
+    assert_ne!(tip, desk.base);
+    assert_eq!(before, own(&Commit::parse(base.trim()).unwrap(), &work));
+    assert_ne!(before, own(&work, &work));
+}

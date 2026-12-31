@@ -1,5 +1,7 @@
 //! What a merge needs that nobody taps for, and what stops every merge of one change. See decision 023.
 
+pub mod confirmed;
+
 use crate::artifact::{Condition, Value, Values};
 
 /// How a kind says what stands at its source about a merge of one of its artifacts.

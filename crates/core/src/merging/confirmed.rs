@@ -1,0 +1,319 @@
+//! The owner's permission to make one reviewed change ready and merge it once.
+
+use super::Merging;
+
+/// The exact comparison the owner saw. A moving target matters through its
+/// branch and the difference from the merge base, never through its tip alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reviewed<'a> {
+    pub task: &'a str,
+    pub change: &'a str,
+    pub publication: &'a str,
+    pub repository: &'a str,
+    pub number: i64,
+    pub head: &'a str,
+    pub base: &'a str,
+    pub difference: &'a str,
+    pub result: &'a str,
+    pub design: &'a str,
+    /// Covers the published attempt, proof and required workflow reviews.
+    pub evidence: &'a str,
+    /// Covers the account, kind, effective rights, merge method and queue.
+    pub terms: &'a str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    MakeReady,
+    Merge,
+}
+
+/// A started operation has an action receipt. Losing the answer never
+/// returns that operation to the list of things Orchard may start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Progress {
+    Pending,
+    Running(Step),
+    Unsure(Step),
+    MadeReady,
+    InQueue,
+    Ended,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Changed {
+    Change,
+    Head,
+    Base,
+    Difference,
+    Design,
+    Result,
+    Evidence,
+    Terms,
+    DraftAgain,
+    Closed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Repository {
+    Draft,
+    Waiting,
+    Ready,
+    Queued,
+    Closed,
+    Merged,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reading<'a> {
+    pub reviewed: Reviewed<'a>,
+    pub repository: Repository,
+    pub merging: Merging,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    Wait,
+    AskAgain(Changed),
+    Start(Step),
+    Reconcile(Step),
+    End,
+}
+
+impl Reviewed<'_> {
+    fn changed(self, now: Reviewed<'_>) -> Option<Changed> {
+        if (
+            self.task,
+            self.change,
+            self.publication,
+            self.repository,
+            self.number,
+        ) != (
+            now.task,
+            now.change,
+            now.publication,
+            now.repository,
+            now.number,
+        ) {
+            return Some(Changed::Change);
+        }
+        [
+            (self.head, now.head, Changed::Head),
+            (self.base, now.base, Changed::Base),
+            (self.difference, now.difference, Changed::Difference),
+            (self.design, now.design, Changed::Design),
+            (self.result, now.result, Changed::Result),
+            (self.evidence, now.evidence, Changed::Evidence),
+            (self.terms, now.terms, Changed::Terms),
+        ]
+        .into_iter()
+        .find_map(|(was, is, why)| (was != is).then_some(why))
+    }
+
+    /// Only the owner can create a pending confirmation. A missing reading,
+    /// including incomplete proof or scope, can never advance it.
+    pub fn next(self, progress: Progress, fresh: Option<Reading<'_>>) -> Next {
+        match progress {
+            Progress::Running(_) => return Next::Wait,
+            Progress::Unsure(step) => return Next::Reconcile(step),
+            Progress::InQueue => return Next::Reconcile(Step::Merge),
+            Progress::Ended => return Next::End,
+            Progress::Pending | Progress::MadeReady => {}
+        }
+        let Some(now) = fresh else { return Next::Wait };
+        if let Some(why) = self.changed(now.reviewed) {
+            return Next::AskAgain(why);
+        }
+        match now.repository {
+            Repository::Merged => Next::End,
+            Repository::Closed => Next::AskAgain(Changed::Closed),
+            Repository::Queued => Next::Reconcile(Step::Merge),
+            Repository::Draft if progress == Progress::MadeReady => {
+                Next::AskAgain(Changed::DraftAgain)
+            }
+            _ if matches!(now.merging, Merging::Held | Merging::HoldUnknown) => Next::Wait,
+            Repository::Draft => Next::Start(Step::MakeReady),
+            Repository::Ready if now.merging == Merging::Free => Next::Start(Step::Merge),
+            Repository::Waiting | Repository::Ready => Next::Wait,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Next::{AskAgain, End, Reconcile, Start, Wait};
+    use Progress::{Ended, InQueue, MadeReady, Pending, Running, Unsure};
+    use Step::{MakeReady, Merge};
+
+    const YES: Reviewed<'static> = Reviewed {
+        task: "t1",
+        change: "t1-1",
+        publication: "s1",
+        repository: "github.com/tide/timer",
+        number: 42,
+        head: "work",
+        base: "main",
+        difference: "files",
+        result: "result",
+        design: "design",
+        evidence: "checks and reviews",
+        terms: "squash",
+    };
+    const OPEN: Reading<'static> = Reading {
+        reviewed: YES,
+        repository: Repository::Ready,
+        merging: Merging::Free,
+    };
+
+    #[test]
+    fn only_the_reviewed_change_can_go_on() {
+        for (reviewed, why) in [
+            (
+                Reviewed {
+                    task: "other",
+                    ..YES
+                },
+                Changed::Change,
+            ),
+            (
+                Reviewed {
+                    change: "t1-2",
+                    ..YES
+                },
+                Changed::Change,
+            ),
+            (
+                Reviewed {
+                    publication: "s2",
+                    ..YES
+                },
+                Changed::Change,
+            ),
+            (
+                Reviewed {
+                    repository: "github.com/shore/timer",
+                    ..YES
+                },
+                Changed::Change,
+            ),
+            (Reviewed { number: 43, ..YES }, Changed::Change),
+            (Reviewed { head: "new", ..YES }, Changed::Head),
+            (
+                Reviewed {
+                    base: "stable",
+                    ..YES
+                },
+                Changed::Base,
+            ),
+            (
+                Reviewed {
+                    difference: "other",
+                    ..YES
+                },
+                Changed::Difference,
+            ),
+            (
+                Reviewed {
+                    result: "other",
+                    ..YES
+                },
+                Changed::Result,
+            ),
+            (
+                Reviewed {
+                    design: "other",
+                    ..YES
+                },
+                Changed::Design,
+            ),
+            (
+                Reviewed {
+                    evidence: "review withdrawn",
+                    ..YES
+                },
+                Changed::Evidence,
+            ),
+            (
+                Reviewed {
+                    terms: "rebase",
+                    ..YES
+                },
+                Changed::Terms,
+            ),
+        ] {
+            for merging in [Merging::Free, Merging::Held] {
+                assert_eq!(
+                    YES.next(
+                        Pending,
+                        Some(Reading {
+                            reviewed,
+                            merging,
+                            ..OPEN
+                        })
+                    ),
+                    AskAgain(why)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_hold_pauses_both_steps_and_a_fresh_reading_can_resume_them() {
+        let draft = Reading {
+            repository: Repository::Draft,
+            ..OPEN
+        };
+        for reading in [OPEN, draft] {
+            for merging in [Merging::Held, Merging::HoldUnknown] {
+                assert_eq!(
+                    YES.next(Pending, Some(Reading { merging, ..reading })),
+                    Wait
+                );
+            }
+        }
+        assert_eq!(YES.next(Pending, None), Wait);
+        assert_eq!(YES.next(Pending, Some(draft)), Start(MakeReady));
+        assert_eq!(
+            YES.next(MadeReady, Some(draft)),
+            AskAgain(Changed::DraftAgain)
+        );
+        for merging in [Merging::Opposed, Merging::Unchecked, Merging::Unreviewed] {
+            assert_eq!(YES.next(MadeReady, Some(Reading { merging, ..OPEN })), Wait);
+        }
+        assert_eq!(
+            YES.next(
+                MadeReady,
+                Some(Reading {
+                    repository: Repository::Waiting,
+                    ..OPEN
+                })
+            ),
+            Wait
+        );
+        assert_eq!(YES.next(MadeReady, Some(OPEN)), Start(Merge));
+        assert_eq!(YES.next(Pending, Some(OPEN)), Start(Merge));
+    }
+
+    #[test]
+    fn no_second_send_after_a_lost_answer_or_a_queue_entry() {
+        for step in [Merge, MakeReady] {
+            for now in [None, Some(OPEN)] {
+                assert_eq!(YES.next(Running(step), now), Wait);
+                assert_eq!(YES.next(Unsure(step), now), Reconcile(step));
+                assert_eq!(YES.next(InQueue, now), Reconcile(Merge));
+                assert_eq!(YES.next(Ended, now), End);
+            }
+        }
+        for (repository, next) in [
+            (Repository::Queued, Reconcile(Merge)),
+            (Repository::Merged, End),
+            (Repository::Closed, AskAgain(Changed::Closed)),
+        ] {
+            assert_eq!(
+                YES.next(Pending, Some(Reading { repository, ..OPEN })),
+                next
+            );
+        }
+    }
+}
