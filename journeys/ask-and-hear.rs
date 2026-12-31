@@ -335,10 +335,7 @@ impl World {
             let part = self.kind.acts[action]
                 .later
                 .as_ref()
-                .unwrap()
-                .later
-                .part
-                .as_deref();
+                .and_then(|request| request.later.part.as_deref());
             let none = Values::new();
             let may =
                 (here.rule.choice).allows(Asker::Orchard, &none, &here.fields, here.standing, part);
