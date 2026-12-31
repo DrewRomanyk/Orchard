@@ -192,9 +192,7 @@ impl Store {
         }
         let own = sqlx::query(
             "SELECT r.*, EXISTS(SELECT 1 FROM beforehand_phases b WHERE b.space=r.space
-                AND b.phase=r.phase AND b.keep_model=r.generation) OR
-                (r.asked_model IS NOT NULL AND EXISTS (SELECT 1 FROM workers w WHERE w.space=r.space
-                 AND w.phase=r.phase AND w.generation=r.generation AND w.automatic=0)) AS keep_model, p.task IS NULL AS stands_alone, EXISTS (SELECT 1 FROM interrupts i
+                AND b.phase=r.phase AND b.keep_model=r.generation) AS keep_model, p.task IS NULL AS stands_alone, EXISTS (SELECT 1 FROM interrupts i
                 WHERE i.space=r.space AND i.phase=r.phase AND i.started=r.generation) AS interrupts
             FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
             WHERE r.space=? AND r.phase=? AND r.generation=?",

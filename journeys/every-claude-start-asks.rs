@@ -842,6 +842,107 @@ fn a_yes_from_before_starts_what_it_names_and_nothing_else() {
     }
 }
 
+#[test]
+fn work_under_way_at_the_upgrade_keeps_the_recorded_name_behind_opus() {
+    for way in ["answer", "interrupt", "restart", "limit"] {
+        let mut world = World::new();
+        if way == "limit" {
+            world.scripts("limit 3600");
+        }
+        let task = world.task("Quiet hours");
+        let host = world.host();
+        let shown = host.until(&task, BUILD, |p| p["baseCommit"].is_string());
+        let (path, mut body) = start(&shown, BUILD);
+        host.choose(&mut body, CLAUDE);
+        body["asks"] = json!({"model": "opus"});
+        host.tap(&path, &body);
+        world.until_began(&[CLAUDE]);
+        let launch = || fs::read_to_string(world.place().path("tools/launch")).unwrap();
+        assert!(launch().contains("--model\0opus\0"));
+        world.asks(&task, BUILD, "get_brief", &json!({}));
+        let (_, hold) = world.hold();
+        match way {
+            "answer" => {
+                let ask = json!({
+                    "kind": "clarification", "goal": "Test it", "situation": "One file.",
+                    "ask": "Where do the cases go?", "blocking": true, "safeDefault": "Wait.",
+                });
+                world.asks(&task, BUILD, "request_help", &ask);
+                world.ends();
+                host.until_status(&task, BUILD, "asks");
+            }
+            "interrupt" => {
+                hold.on();
+                let (path, mut note) = note(&host.task(&task), BUILD, "Leave the alarm alone.");
+                note["interrupt"] = true.into();
+                note["requestId"] = new_id().into();
+                host.tap(&path, &note);
+                hold.until_there();
+            }
+            "limit" => {
+                world.ends();
+                host.until_status(&task, BUILD, "stopped");
+                world.place().sql(
+                    "UPDATE runs SET limited_until=limited_until-7200,
+                    ended_at=strftime('%Y-%m-%dT%H:%M:%fZ',ended_at,'-2 hours')",
+                );
+            }
+            _ => {}
+        }
+        let old = world.host.take().unwrap();
+        if way == "interrupt" {
+            old.signal("-KILL");
+            old.died();
+            hold.go_on();
+        } else {
+            assert!(old.stop().success());
+        }
+        let place = world.place();
+        assert_eq!(
+            place.rows("SELECT model FROM conversations"),
+            ["claude-opus-5-6"],
+            "{way}"
+        );
+        for (table, columns) in [
+            ("runs", "approved_by"),
+            ("beforehand", "exact_models lost_phase"),
+            (
+                "beforehand_phases",
+                "retired unidentified keep_model agent person model effort",
+            ),
+        ] {
+            for column in columns.split_whitespace() {
+                place.rows(&format!("ALTER TABLE {table} DROP COLUMN {column}"));
+            }
+        }
+        place.rows("PRAGMA user_version=96");
+        assert_eq!(place.number("PRAGMA user_version"), Some(96));
+        world.start();
+        let host = world.host();
+        if way == "answer" {
+            let shown = host.until_status(&task, BUILD, "asks");
+            let (path, mut body) = answer_and_go_on(host, &shown);
+            host.choose(&mut body["continues"], CLAUDE);
+            host.tap(&path, &body);
+        } else if way != "interrupt" {
+            // Even after its limit a Claude plan still needs this tap.
+            let shown = host.until_status(&task, BUILD, "stopped");
+            let (path, mut body) = resume(&shown, BUILD);
+            host.choose(&mut body, CLAUDE);
+            body["asks"] = json!({"model":"opus"});
+            host.tap(&path, &body);
+        }
+        world.until_began(&[CLAUDE, CLAUDE]);
+        let launch = fs::read_to_string(world.place().path("tools/launch")).unwrap();
+        assert!(launch.contains("--resume\0"), "{way}: {launch:?}");
+        assert!(
+            launch.contains("--model\0claude-opus-5-6\0"),
+            "{way}: {launch:?}"
+        );
+        assert!(!launch.contains("\0opus\0"), "{way}");
+    }
+}
+
 /// Orchard was killed while an agent worked. What it left is no reason to begin another.
 #[test]
 fn a_run_that_was_lost_starts_no_other() {
