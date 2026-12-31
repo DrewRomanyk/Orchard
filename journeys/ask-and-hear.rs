@@ -1594,7 +1594,18 @@ async fn retry_after(change: Change, shared: bool, heard: bool) -> Result<()> {
             desk.drop(task).await?;
         }
     }
-    let notices = usize::from(heard || shared || change == EndRule);
+    let notices = if change == EndRule {
+        if heard {
+            assert_eq!(
+                world.told().await?,
+                [told(FAILED, Some("flaky")), told(FAILED, Some("waits"))],
+                "{case}"
+            );
+        }
+        1 + usize::from(heard)
+    } else {
+        usize::from(heard || shared)
+    };
     assert_eq!(world.told().await?.len(), notices, "{case}");
     assert!(!waits().await?, "old reading, {case}");
     if let Some(other) = &other {
@@ -1604,7 +1615,7 @@ async fn retry_after(change: Change, shared: bool, heard: bool) -> Result<()> {
             .iter()
             .filter(|one| one.event == FAILED)
             .count();
-        assert_eq!(heard, 1, "{case}");
+        assert_eq!(heard, notices, "{case}");
     }
     if !heard && change != EndRule {
         assert!(store.news_for_owner("home").await?.is_empty(), "{case}");
@@ -1649,6 +1660,82 @@ async fn retry_after(change: Change, shared: bool, heard: bool) -> Result<()> {
     assert_eq!(world.asks(MERGE).await?, None, "{case}");
     assert_eq!(world.asks(MERGE).await?, None, "{case}");
     assert_eq!(world.told().await?, [told(FAILED, Some("waits"))], "{case}");
+    if change == TakeUp {
+        world.checks.set("failed");
+        for _ in 0..2 {
+            assert_eq!(world.asks(MERGE).await?, None, "{case}");
+        }
+        assert_eq!(
+            world.told().await?,
+            [told(FAILED, Some("real")), told(FAILED, Some("waits"))],
+            "{case}"
+        );
+        let end = world.news().await?[0].id;
+        for link in std::iter::once(task).chain(other.as_ref()) {
+            let news = store.news_of_task("home", link).await?;
+            assert_eq!(
+                news[0].waiting.iter().filter(|one| one.id == end).count(),
+                1,
+                "{case}, task {link}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_waiting_notice_never_hides_how_the_request_ends() -> Result<()> {
+    for restart in [false, true] {
+        for works in [false, true] {
+            let mut world = World::by_itself().await?;
+            let id = world.asks(MERGE).await?.unwrap();
+            world.job("1", PartState::Failed, Some("timed_out")).await?;
+            world.wait(66);
+            let here = world.found_for_each_task().await?.remove(0);
+            for first in [true, false] {
+                if !first && restart {
+                    world.desk.restart().await?;
+                }
+                let sent = world
+                    .desk
+                    .store
+                    .next_try_waits(
+                        "home",
+                        &here,
+                        &world.ids.artifact,
+                        Unmet::Passes,
+                        world.now.get(),
+                    )
+                    .await?;
+                assert_eq!(sent, first);
+                assert_eq!(world.told().await?, [told(FAILED, Some("waits"))]);
+            }
+            let end = if works {
+                world.state.set("merged");
+                world.look().await?;
+                assert_eq!(world.is(&id).await?, State::Happened);
+                told(HAPPENED, None)
+            } else {
+                world.checks.set("failed");
+                assert_eq!(world.asks(MERGE).await?, None);
+                assert_eq!(world.request(&id).await?.stopped, Some(Stopped::Condition));
+                told(FAILED, Some("real"))
+            };
+            world.look().await?;
+            assert_eq!(world.told().await?, [end, told(FAILED, Some("waits"))]);
+            let news = world.desk.store.news_of_task("home", &world.task).await?;
+            for notice in world.news().await?.iter().filter(|one| one.event == FAILED) {
+                assert_eq!(
+                    news[0]
+                        .waiting
+                        .iter()
+                        .filter(|one| one.id == notice.id)
+                        .count(),
+                    1
+                );
+            }
+        }
+    }
     Ok(())
 }
 

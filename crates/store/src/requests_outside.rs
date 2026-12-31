@@ -589,7 +589,7 @@ pub(crate) async fn read_on(
 }
 
 /// After an hour an old answer still cannot say how a request went, even one that failed.
-/// End a pending retry once. Whoever already heard of a failure gets no second notice.
+/// Only a pending retry can end here, even if we already said it was waiting.
 pub(crate) async fn needs_answer(
     tx: &mut SqliteConnection,
     here: (&str, &str),
@@ -879,7 +879,7 @@ async fn failed(
         Retry::Ended => false,
     };
     if waits {
-        failure_once(tx, here, one, Some("waits"), now).await?;
+        tell_waits_once(tx, here, one, now).await?;
     }
     Ok(())
 }
@@ -977,14 +977,13 @@ pub(crate) async fn cannot_ask(
     if one.next_at.is_none_or(|at| now < at + patience) {
         return Ok(false);
     }
-    failure_once(tx, here, one, Some("waits"), now).await
+    tell_waits_once(tx, here, one, now).await
 }
 
-async fn failure_once(
+async fn tell_waits_once(
     tx: &mut SqliteConnection,
     here: (&str, &str),
     one: &Stored,
-    why: Option<&str>,
     now: i64,
 ) -> Result<bool> {
     let first = sqlx::query(
@@ -996,7 +995,7 @@ async fn failure_once(
     .await?;
     let is_first = first.rows_affected() == 1;
     if is_first {
-        tell(tx, here, one, FAILED, why, now).await?;
+        tell(tx, here, one, FAILED, Some("waits"), now).await?;
     }
     Ok(is_first)
 }
@@ -1019,8 +1018,8 @@ async fn tell_failed(
         Stopped::LastTry => Some("last_try"),
         _ => one.known.why.map(Why::name),
     };
-    failure_once(tx, here, one, why, now).await?;
-    Ok(())
+    // Stopping consumes the retry in this transaction. Only the earlier waiting notice uses told.
+    tell(tx, here, one, FAILED, why, now).await
 }
 
 async fn tell_no_answer(
@@ -1067,13 +1066,19 @@ async fn tell(
         outcome: run.and_then(|run| run.outcome.clone()),
         asked_for: (version != one.version).then(|| one.version.clone()),
     });
+    // Waiting and stopping can share a timestamp and the same request.failed event name.
+    let delivery = if event == FAILED && why != Some("waits") {
+        format!("{} {event} final {now}", one.action)
+    } else {
+        format!("{} {event} {now}", one.action)
+    };
     let seq: i64 = sqlx::query_scalar(
         "INSERT INTO events(space,connection,delivery,artifact,kind,revision,key,value,required,
             author)
         SELECT space, kind, ?1, id, ?2, version, ?3, '', 1, '' FROM artifacts
         WHERE space=?4 AND id=?5 RETURNING seq",
     )
-    .bind(format!("{} {event} {now}", one.action))
+    .bind(delivery)
     .bind(NEWS)
     .bind(event)
     .bind(space)
