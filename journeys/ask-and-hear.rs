@@ -123,6 +123,7 @@ fn pulls(files: &str) -> OfKind {
         .into(),
         settings: Values::new(),
         share: None,
+        rollout_inputs: None,
         over: 0,
         draft: Some(DraftOf {
             field: "draft".into(),
@@ -1622,6 +1623,20 @@ async fn retry_after(change: Change, shared: bool, heard: bool) -> Result<()> {
     }
     if change == NeverBack {
         if let Some(other) = &other {
+            // The other task still needs the source. Looking again cannot resume this retry.
+            let again = world.now.get() + 2 * MINUTE;
+            world
+                .look_in_vain(Seen::Unknown("Busy", Some(again)))
+                .await?;
+            let looks = store.to_look("home", world.now.get()).await?;
+            assert_eq!(looks.len(), 1, "{case}");
+            assert_eq!(looks[0].id, world.ids.artifact, "{case}");
+            assert!(!looks[0].due(MINUTE, again - 1, None), "{case}");
+            assert!(looks[0].due(MINUTE, again, None), "{case}");
+            world.wait(2);
+            assert_eq!(world.asks(MERGE).await?, None, "{case}");
+            assert!(world.request(&id).await?.retry_waits, "{case}");
+            assert_eq!(store.next_of_requests("home").await?, [], "{case}");
             desk.accept_all(other).await?;
             desk.merged(other, true).await?;
         }

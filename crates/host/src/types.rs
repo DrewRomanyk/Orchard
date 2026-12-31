@@ -1010,8 +1010,11 @@ sent! {
         phase_details: Vec<Phase>,
         requests: Vec<HelpRequest>,
         artifacts: Vec<TaskArtifact>,
-        /// The flags of the newest approval that has some.
+        /// The flags of the newest approval that has some, and those of older ones that still have to go.
         rollouts: Vec<Rollout>,
+        /// What the work of now takes back for good, a sentence for each flag. The owner reads it before
+        /// they accept or send that.
+        takes_out: Vec<String>,
         plan: TaskPlan,
         /// What always needs a person here.
         kept: Vec<KeptForPerson>,

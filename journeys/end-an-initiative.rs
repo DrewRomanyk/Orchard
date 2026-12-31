@@ -1268,6 +1268,7 @@ const STILL: &[(&str, &str)] = &[
     ("decline_action", "only says no"),
     ("wait_for", "needs a worker that is not cut off"),
     ("end_waits", "how a wait ended, and nobody starts for it"),
+    ("deployment_kinds", "about the Host"),
     ("forget_reads", "about the Host"),
     ("end_first_look", "about the Host"),
     ("hand_up_overdue", "leaves out dropped tasks, see below"),
@@ -1281,6 +1282,14 @@ const STILL: &[(&str, &str)] = &[
         "saw_flag",
         "only says who has a flag, see `open-step-by-step`",
     ),
+    ("take_back", "inside reopen or tap_flag_end, both refused"),
+    ("tap_flag_end", "refused, see `end-of-a-flag`"),
+    ("may_still_delete", "refused, see `end-of-a-flag`"),
+    (
+        "watch_flag_end",
+        "what a look says, and the Host asks for none of a dropped task, see `end-of-a-flag`",
+    ),
+    ("report_flags", "a word about what is outside"),
 ];
 
 /// The work on a task as it goes to `tide/timer`.

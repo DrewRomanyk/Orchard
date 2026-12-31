@@ -157,6 +157,7 @@ pub fn letters(digest: &str) -> OfKind {
             .into(),
         settings: Values::new(),
         share: None,
+        rollout_inputs: None,
         over: 0,
         draft: None,
     }

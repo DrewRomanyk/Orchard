@@ -125,10 +125,9 @@ impl Store {
             return Ok(Refusal::AlreadySent.into());
         }
         let board = Board::read(&mut tx, space).await?;
-        let words = board.words();
         // Somebody can have merged the branch in the owner's folder.
-        let merged = board.look(&words).find(task);
-        if merged.is_some_and(|known| known.stands(Point::Merged)) {
+        let known = board.find(task).ok_or(sqlx::Error::RowNotFound)?;
+        if known.task(&known.words()).stands(Point::Merged) {
             return Ok(Refusal::AlreadyMerged.into());
         }
         let at = tick(&mut tx).await?;

@@ -60,7 +60,7 @@ export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", str
   to_open: "Pull request to open",
   to_merge: "Ready to merge",
   to_settle: "Merged or not",
-  rollout: "Flag stands still",
+  rollout: "Flag waits for you",
   action: "Something to send",
   news: "Updates",
   dropped: "Dropped",

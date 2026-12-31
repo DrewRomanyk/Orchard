@@ -21,7 +21,7 @@ use serde_json::{Map, Value as Json, json};
 use crate::{
     Invalid, ensure,
     kind::{
-        Acted, Ask, CREATE, Find, Follow, Kind, Line, MOST_ASKED, MOST_CHANGES, MOST_FOLLOWED,
+        Acted, Ask, CREATE, END, Find, Follow, Kind, Line, MOST_ASKED, MOST_CHANGES, MOST_FOLLOWED,
         MOST_LOGS, Moment, Seen, ToLook, values_of,
     },
     outside::{Exchange, Outside},
@@ -84,6 +84,11 @@ enum Question {
     },
     Act(Action),
     DidIt(Action),
+    End {
+        artifact: At,
+        operation: String,
+        settings: Option<Json>,
+    },
     Create {
         place: String,
         #[allow(dead_code, reason = "only has to be there")]
@@ -351,6 +356,15 @@ impl Shown {
             let refused = "that `create` is refused for a place that is not there";
             need(self.refused.contains(CREATE), refused.into());
         }
+        if kind.ends.is_some() {
+            need(self.did.contains(END), "that `end` did it".into());
+            let refused = "that `end` is refused for an older version";
+            need(self.refused.contains(END), refused.into());
+            let did = "`did_it` for `end` after it happened";
+            need(self.did_it.contains(END), did.into());
+            let did_not = "`did_it` for `end` without a trace of it";
+            need(self.did_not.contains(END), did_not.into());
+        }
         for moment in &kind.moments {
             need(
                 self.moments.contains(moment),
@@ -362,6 +376,8 @@ impl Shown {
 }
 
 struct Play<'a> {
+    /// Only the very next step, without changing any file, can ask about this exact deletion.
+    ended: Option<(String, String, String)>,
     kind: &'a Kind,
     /// Where the files of the case are.
     folder: PathBuf,
@@ -395,6 +411,7 @@ impl<'a> Play<'a> {
             env.push(("ORCHARD_TOKEN".into(), TOKEN.into()));
         }
         Ok(Self {
+            ended: None,
             kind,
             folder: work.join("files"),
             env,
@@ -408,6 +425,9 @@ impl<'a> Play<'a> {
 
     fn step(&mut self, step: Step, shown: &mut Shown) -> Result<(), String> {
         let here = self.folder.display().to_string();
+        if !step.files.is_empty() {
+            self.ended = None;
+        }
         for (name, content) in step.files {
             let place = self.place(&name)?;
             let written = match filled(content, &here) {
@@ -555,7 +575,11 @@ impl<'a> Play<'a> {
             }
             Question::Act(act) | Question::DidIt(act) => {
                 self.has_settings(act.settings.as_ref())?;
-                let action = self.kind.action(&act.action);
+                // Only the question whether it happened names it as an action.
+                let ends = self.kind.ends.as_ref().map(|one| &one.action);
+                let ends = ends
+                    .filter(|one| matches!(question, Question::DidIt(_)) && one.name == act.action);
+                let action = self.kind.action(&act.action).or(ends);
                 let action = action.ok_or("ask has an action that kind.json does not have")?;
                 let can = !matches!(question, Question::DidIt(_)) || action.did_it;
                 ensure(can, || {
@@ -573,6 +597,10 @@ impl<'a> Play<'a> {
                     // By then it can be gone.
                     _ => Ok(()),
                 }
+            }
+            Question::End { settings, .. } => {
+                self.has_settings(settings.as_ref())?;
+                ensure(self.kind.ends.is_some(), || "kind.json has no ends".into())
             }
             Question::Create {
                 input, settings, ..
@@ -612,6 +640,7 @@ impl<'a> Play<'a> {
         lines: Vec<Line>,
         shown: &mut Shown,
     ) -> Result<Vec<String>, String> {
+        let ended = self.ended.take();
         let refused = |why: String| format!("Orchard refuses the answer: {why}.");
         match question {
             Question::Find { .. } => {
@@ -638,9 +667,38 @@ impl<'a> Play<'a> {
                     .map_err(refused)?
                 {
                     Acted::Did { .. } => shown.did_it.insert(name),
+                    // A case can prove a deletion even when its source keeps no receipt.
+                    Acted::Unsure(_)
+                        if name == END
+                            && ended.as_ref().is_some_and(|(id, version, operation)| {
+                                *id == act.artifact.id
+                                    && *version == act.artifact.version
+                                    && *operation == act.operation
+                            }) =>
+                    {
+                        shown.did_it.insert(name)
+                    }
                     // Without proof an unsure one is the right answer.
                     Acted::DidNot(_) | Acted::Unsure(_) => shown.did_not.insert(name),
                     Acted::AccountChanged(_) | Acted::Refused(_) => false,
+                };
+            }
+            Question::End {
+                artifact,
+                operation,
+                ..
+            } => {
+                match self.kind.acted_as(END, "act", lines).map_err(refused)? {
+                    Acted::Did { .. } => {
+                        self.ended = Some((
+                            artifact.id.clone(),
+                            artifact.version.clone(),
+                            operation.clone(),
+                        ));
+                        shown.did.insert(END.into())
+                    }
+                    Acted::Refused(_) => shown.refused.insert(END.into()),
+                    Acted::AccountChanged(_) | Acted::Unsure(_) | Acted::DidNot(_) => false,
                 };
             }
             Question::Create { place, .. } => {

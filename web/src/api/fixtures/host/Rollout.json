@@ -60,6 +60,44 @@
       "leave"
     ],
     "cleanUp": "14 days after everyone has it",
+    "end": {
+      "asks": true,
+      "at": "2026-12-21T22:20:00Z",
+      "can": [
+        "take_out",
+        "keep",
+        "is_live",
+        "delete"
+      ],
+      "delete": {
+        "changes": "The flag is no longer in the file.",
+        "protects": "Other flags stay.",
+        "risk": "An edit of another program may be lost.",
+        "title": "Delete the flag"
+      },
+      "deleted": "next",
+      "keepShown": "keep-4",
+      "kept": false,
+      "names": [
+        "src/menu.rs"
+      ],
+      "now": "No code that runs asks for the flag any more. Delete it?",
+      "outOfCode": "next",
+      "over": false,
+      "places": [
+        {
+          "artifactId": "a-4",
+          "is": "taken_back",
+          "says": "It runs release 7.",
+          "title": "production"
+        }
+      ],
+      "reads": "No, says its source.",
+      "shown": "[4,2]",
+      "tells": "Take the flag “menu” out of the code.",
+      "until": "2026-12-21T22:20:00Z",
+      "wrong": false
+    },
     "flag": "menu",
     "id": "o-1",
     "kept": {
@@ -140,6 +178,44 @@
       "leave"
     ],
     "cleanUp": "14 days after everyone has it",
+    "end": {
+      "asks": true,
+      "at": "2026-12-21T22:20:00Z",
+      "can": [
+        "take_out",
+        "keep",
+        "is_live",
+        "delete"
+      ],
+      "delete": {
+        "changes": "The flag is no longer in the file.",
+        "protects": "Other flags stay.",
+        "risk": "An edit of another program may be lost.",
+        "title": "Delete the flag"
+      },
+      "deleted": "next",
+      "keepShown": "keep-4",
+      "kept": false,
+      "names": [
+        "src/menu.rs"
+      ],
+      "now": "No code that runs asks for the flag any more. Delete it?",
+      "outOfCode": "next",
+      "over": false,
+      "places": [
+        {
+          "artifactId": "a-4",
+          "is": "taken_back",
+          "says": "It runs release 7.",
+          "title": "production"
+        }
+      ],
+      "reads": "No, says its source.",
+      "shown": "[4,2]",
+      "tells": "Take the flag “menu” out of the code.",
+      "until": "2026-12-21T22:20:00Z",
+      "wrong": false
+    },
     "flag": "menu",
     "id": "o-1",
     "kept": {
@@ -220,6 +296,44 @@
       "leave"
     ],
     "cleanUp": "14 days after everyone has it",
+    "end": {
+      "asks": true,
+      "at": "2026-12-21T22:20:00Z",
+      "can": [
+        "take_out",
+        "keep",
+        "is_live",
+        "delete"
+      ],
+      "delete": {
+        "changes": "The flag is no longer in the file.",
+        "protects": "Other flags stay.",
+        "risk": "An edit of another program may be lost.",
+        "title": "Delete the flag"
+      },
+      "deleted": "next",
+      "keepShown": "keep-4",
+      "kept": false,
+      "names": [
+        "src/menu.rs"
+      ],
+      "now": "No code that runs asks for the flag any more. Delete it?",
+      "outOfCode": "next",
+      "over": false,
+      "places": [
+        {
+          "artifactId": "a-4",
+          "is": "taken_back",
+          "says": "It runs release 7.",
+          "title": "production"
+        }
+      ],
+      "reads": "No, says its source.",
+      "shown": "[4,2]",
+      "tells": "Take the flag “menu” out of the code.",
+      "until": "2026-12-21T22:20:00Z",
+      "wrong": false
+    },
     "flag": "menu",
     "id": "o-1",
     "kept": {
@@ -300,6 +414,44 @@
       "leave"
     ],
     "cleanUp": "14 days after everyone has it",
+    "end": {
+      "asks": true,
+      "at": "2026-12-21T22:20:00Z",
+      "can": [
+        "take_out",
+        "keep",
+        "is_live",
+        "delete"
+      ],
+      "delete": {
+        "changes": "The flag is no longer in the file.",
+        "protects": "Other flags stay.",
+        "risk": "An edit of another program may be lost.",
+        "title": "Delete the flag"
+      },
+      "deleted": "next",
+      "keepShown": "keep-4",
+      "kept": false,
+      "names": [
+        "src/menu.rs"
+      ],
+      "now": "No code that runs asks for the flag any more. Delete it?",
+      "outOfCode": "next",
+      "over": false,
+      "places": [
+        {
+          "artifactId": "a-4",
+          "is": "taken_back",
+          "says": "It runs release 7.",
+          "title": "production"
+        }
+      ],
+      "reads": "No, says its source.",
+      "shown": "[4,2]",
+      "tells": "Take the flag “menu” out of the code.",
+      "until": "2026-12-21T22:20:00Z",
+      "wrong": false
+    },
     "flag": "menu",
     "id": "o-1",
     "kept": {
@@ -380,6 +532,44 @@
       "leave"
     ],
     "cleanUp": "14 days after everyone has it",
+    "end": {
+      "asks": true,
+      "at": "2026-12-21T22:20:00Z",
+      "can": [
+        "take_out",
+        "keep",
+        "is_live",
+        "delete"
+      ],
+      "delete": {
+        "changes": "The flag is no longer in the file.",
+        "protects": "Other flags stay.",
+        "risk": "An edit of another program may be lost.",
+        "title": "Delete the flag"
+      },
+      "deleted": "next",
+      "keepShown": "keep-4",
+      "kept": false,
+      "names": [
+        "src/menu.rs"
+      ],
+      "now": "No code that runs asks for the flag any more. Delete it?",
+      "outOfCode": "next",
+      "over": false,
+      "places": [
+        {
+          "artifactId": "a-4",
+          "is": "taken_back",
+          "says": "It runs release 7.",
+          "title": "production"
+        }
+      ],
+      "reads": "No, says its source.",
+      "shown": "[4,2]",
+      "tells": "Take the flag “menu” out of the code.",
+      "until": "2026-12-21T22:20:00Z",
+      "wrong": false
+    },
     "flag": "menu",
     "id": "o-1",
     "kept": {
@@ -460,6 +650,44 @@
       "leave"
     ],
     "cleanUp": "14 days after everyone has it",
+    "end": {
+      "asks": true,
+      "at": "2026-12-21T22:20:00Z",
+      "can": [
+        "take_out",
+        "keep",
+        "is_live",
+        "delete"
+      ],
+      "delete": {
+        "changes": "The flag is no longer in the file.",
+        "protects": "Other flags stay.",
+        "risk": "An edit of another program may be lost.",
+        "title": "Delete the flag"
+      },
+      "deleted": "next",
+      "keepShown": "keep-4",
+      "kept": false,
+      "names": [
+        "src/menu.rs"
+      ],
+      "now": "No code that runs asks for the flag any more. Delete it?",
+      "outOfCode": "next",
+      "over": false,
+      "places": [
+        {
+          "artifactId": "a-4",
+          "is": "taken_back",
+          "says": "It runs release 7.",
+          "title": "production"
+        }
+      ],
+      "reads": "No, says its source.",
+      "shown": "[4,2]",
+      "tells": "Take the flag “menu” out of the code.",
+      "until": "2026-12-21T22:20:00Z",
+      "wrong": false
+    },
     "flag": "menu",
     "id": "o-1",
     "kept": {
@@ -540,6 +768,44 @@
       "leave"
     ],
     "cleanUp": "14 days after everyone has it",
+    "end": {
+      "asks": true,
+      "at": "2026-12-21T22:20:00Z",
+      "can": [
+        "take_out",
+        "keep",
+        "is_live",
+        "delete"
+      ],
+      "delete": {
+        "changes": "The flag is no longer in the file.",
+        "protects": "Other flags stay.",
+        "risk": "An edit of another program may be lost.",
+        "title": "Delete the flag"
+      },
+      "deleted": "next",
+      "keepShown": "keep-4",
+      "kept": false,
+      "names": [
+        "src/menu.rs"
+      ],
+      "now": "No code that runs asks for the flag any more. Delete it?",
+      "outOfCode": "next",
+      "over": false,
+      "places": [
+        {
+          "artifactId": "a-4",
+          "is": "taken_back",
+          "says": "It runs release 7.",
+          "title": "production"
+        }
+      ],
+      "reads": "No, says its source.",
+      "shown": "[4,2]",
+      "tells": "Take the flag “menu” out of the code.",
+      "until": "2026-12-21T22:20:00Z",
+      "wrong": false
+    },
     "flag": "menu",
     "id": "o-1",
     "kept": {
@@ -620,6 +886,44 @@
       "leave"
     ],
     "cleanUp": "14 days after everyone has it",
+    "end": {
+      "asks": true,
+      "at": "2026-12-21T22:20:00Z",
+      "can": [
+        "take_out",
+        "keep",
+        "is_live",
+        "delete"
+      ],
+      "delete": {
+        "changes": "The flag is no longer in the file.",
+        "protects": "Other flags stay.",
+        "risk": "An edit of another program may be lost.",
+        "title": "Delete the flag"
+      },
+      "deleted": "next",
+      "keepShown": "keep-4",
+      "kept": false,
+      "names": [
+        "src/menu.rs"
+      ],
+      "now": "No code that runs asks for the flag any more. Delete it?",
+      "outOfCode": "next",
+      "over": false,
+      "places": [
+        {
+          "artifactId": "a-4",
+          "is": "taken_back",
+          "says": "It runs release 7.",
+          "title": "production"
+        }
+      ],
+      "reads": "No, says its source.",
+      "shown": "[4,2]",
+      "tells": "Take the flag “menu” out of the code.",
+      "until": "2026-12-21T22:20:00Z",
+      "wrong": false
+    },
     "flag": "menu",
     "id": "o-1",
     "kept": {
@@ -700,6 +1004,44 @@
       "leave"
     ],
     "cleanUp": "14 days after everyone has it",
+    "end": {
+      "asks": true,
+      "at": "2026-12-21T22:20:00Z",
+      "can": [
+        "take_out",
+        "keep",
+        "is_live",
+        "delete"
+      ],
+      "delete": {
+        "changes": "The flag is no longer in the file.",
+        "protects": "Other flags stay.",
+        "risk": "An edit of another program may be lost.",
+        "title": "Delete the flag"
+      },
+      "deleted": "next",
+      "keepShown": "keep-4",
+      "kept": false,
+      "names": [
+        "src/menu.rs"
+      ],
+      "now": "No code that runs asks for the flag any more. Delete it?",
+      "outOfCode": "next",
+      "over": false,
+      "places": [
+        {
+          "artifactId": "a-4",
+          "is": "taken_back",
+          "says": "It runs release 7.",
+          "title": "production"
+        }
+      ],
+      "reads": "No, says its source.",
+      "shown": "[4,2]",
+      "tells": "Take the flag “menu” out of the code.",
+      "until": "2026-12-21T22:20:00Z",
+      "wrong": false
+    },
     "flag": "menu",
     "id": "o-1",
     "kept": {

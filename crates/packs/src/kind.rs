@@ -55,6 +55,8 @@ const PATIENCE: Duration = Duration::from_secs(2);
 
 /// What the owner, rules and overrides call the way in which a kind creates an artifact.
 pub const CREATE: &str = "create";
+/// The same for the way in which it takes one away for good.
+pub const END: &str = "end";
 
 /// How many characters Orchard keeps.
 const TITLE: usize = 300;
@@ -141,6 +143,9 @@ pub struct Kind {
     pub asks_before: BTreeSet<String>,
     /// Opens a new one from a commit. It is not among the actions, because those need an artifact.
     pub creates: Option<KindAction>,
+    /// Takes away for good what everyone has. It is not among the actions, because only a tap of the
+    /// owner for exactly this one can do it.
+    pub ends: Option<Ends>,
     /// It says for each artifact where that is, and the owner can want something else at one place.
     pub place: Option<PlaceOfKind>,
     /// What its program needs and only the owner knows, each with the value that counts otherwise.
@@ -158,6 +163,14 @@ pub struct Finds {
     pub says: String,
     pub example: String,
     pub starts: Vec<String>,
+}
+
+/// How a kind takes one away for good.
+#[derive(Clone, Debug)]
+pub struct Ends {
+    pub action: KindAction,
+    /// The field with how often it is still read. Without it nobody can say.
+    pub reads: Option<String>,
 }
 
 /// The kind can say how something stands that has a name of its own, such as one automatic check.
@@ -378,6 +391,7 @@ struct KindFile {
     #[serde(default)]
     actions: Vec<ActionFile>,
     creates: Option<CreatesFile>,
+    ends: Option<EndsFile>,
     place: Option<PlaceOfKind>,
     #[serde(default)]
     settings: Vec<SettingFile>,
@@ -574,6 +588,17 @@ struct CreatesFile {
     risk: Option<String>,
     seen_by_others: bool,
     can_be_undone: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EndsFile {
+    title: String,
+    says: String,
+    changes: String,
+    protects: String,
+    risk: Option<String>,
+    reads: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -778,6 +803,14 @@ impl Kind {
             format!("a kind with creates cannot have an action with the name {CREATE}")
         })?;
         let creates = file.creates.map(creates).transpose()?;
+        let taken = actions.iter().any(|one| one.name == END);
+        ensure(file.ends.is_none() || !taken, || {
+            format!("a kind with ends cannot have an action with the name {END}")
+        })?;
+        ensure(file.ends.is_none() || share.is_some(), || {
+            "ends needs share, because only what everyone has can be taken away".into()
+        })?;
+        let ends = file.ends.map(|one| ends(one, &fields)).transpose()?;
         if let Some(place) = &file.place {
             check_line("title", &place.title, 60)?;
             check_line("example", &place.example, PLACE)?;
@@ -814,6 +847,7 @@ impl Kind {
             asks_before,
             actions,
             creates,
+            ends,
             place: file.place,
             settings,
             moments,
@@ -870,10 +904,13 @@ impl Kind {
         self.actions.iter().find(|action| action.name == name)
     }
 
-    /// The same, or how it opens a new one.
+    /// The same, or how it opens a new one or takes one away. For words only: what this finds
+    /// besides an action has a way of its own.
     pub fn described(&self, name: &str) -> Option<&KindAction> {
-        let creates = self.creates.as_ref().filter(|one| one.name == name);
-        self.action(name).or(creates)
+        let ends = self.ends.as_ref().map(|one| &one.action);
+        let mut others = self.creates.iter().chain(ends);
+        self.action(name)
+            .or_else(|| others.find(|one| one.name == name))
     }
 
     pub fn event(&self, name: &str) -> Option<&KindEvent> {
@@ -1037,6 +1074,20 @@ impl Kind {
             None,
             |lines| self.acted_as(act.action, "did_it", lines),
         )
+    }
+
+    /// Takes this one away for good. The question has no action and no input, so nothing that can
+    /// choose those ever asks it.
+    pub fn end(&self, ask: Ask<'_>, act: &Act<'_>) -> (Acted, String) {
+        let mut body = json!({
+            "question": END,
+            "artifact": {"id": act.artifact, "version": act.version},
+            "operation": act.operation,
+        });
+        self.tell(&mut body, act.settings);
+        self.outcome(ask, &body, true, None, |lines| {
+            self.acted_as(END, "act", lines)
+        })
     }
 
     fn action_body(&self, act: &Act<'_>, question: &str) -> Json {
@@ -1949,6 +2000,39 @@ fn creates(file: CreatesFile) -> Result<KindAction, String> {
         can_ask: false,
     };
     action(as_action, &[], &[])
+}
+
+/// What nobody can undo has to be looked up after a lost answer, so `did_it` is no choice here.
+fn ends(file: EndsFile, fields: &[Titled]) -> Result<Ends, String> {
+    let field = |name: &String| fields.iter().find(|one| one.field.name == *name);
+    let number = |name: &String| field(name).is_some_and(|one| one.field.of == Type::Number);
+    ensure(file.reads.as_ref().is_none_or(number), || {
+        "ends.reads needs a field of the type number".into()
+    })?;
+    let as_action = ActionFile {
+        name: END.into(),
+        title: file.title,
+        says: file.says,
+        input: vec![],
+        changes: file.changes,
+        protects: file.protects,
+        risk: file.risk,
+        did_it: true,
+        asks_before: false,
+        seen_by_others: true,
+        can_be_undone: false,
+        suggests: vec![],
+        always: vec![],
+        possible_if: vec![],
+        sets: vec![],
+        later: None,
+        choices: vec![],
+        can_ask: false,
+    };
+    Ok(Ends {
+        action: action(as_action, &[], &[])?,
+        reads: file.reads,
+    })
 }
 
 fn action(
