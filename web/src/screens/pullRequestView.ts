@@ -107,10 +107,12 @@ const objects = <T>(of: unknown, texts: (keyof T & string)[]): T[] => (Array.isA
 const number = (of: unknown): number | undefined => (typeof of === "number" ? of : undefined);
 
 /** What the kind's program handed in. It is a stranger's text, so whatever has another shape is left out. */
-export function parsePrData(raw: string | undefined): PrData | undefined {
+export function parsePrData(raw: string | undefined, dataLinks?: string[]): PrData | undefined {
   if (!raw) return undefined;
   try {
-    const parsed = JSON.parse(raw) as Partial<PrData> | null;
+    const allowed = new Set(dataLinks);
+    const parsed = JSON.parse(raw, (key, value: unknown) =>
+      key !== "link" || (typeof value === "string" && allowed.has(value)) ? value : undefined) as Partial<PrData> | null;
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
     const position = number(parsed.queue?.position);
     return {

@@ -604,6 +604,8 @@ export type Artifact = {
   rulesRest: Array<RulesRest>,
   /** What always needs a person in one of its tasks. */
   kept: Array<KeptForPerson>,
+  /** Only these whole values of `data` may open outside. The rest stays text. */
+  dataLinks?: Array<string>,
   /** Absent if the kind has none, or if its files changed. */
   panel?: PanelAt,
   /**

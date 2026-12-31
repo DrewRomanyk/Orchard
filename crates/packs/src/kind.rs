@@ -1461,7 +1461,7 @@ impl Kind {
                 version: version.clone(),
                 is: is.ok_or("contains needs yes, no or cannot_tell")?,
                 says: one_line(&says(one.get("says").unwrap_or(&Json::Null))?),
-                link: link_of(one.get("link"))?,
+                link: beside_text(one.get("link"))?,
                 last: None,
                 asked: true,
             };
@@ -1558,7 +1558,7 @@ impl Kind {
                 run: line_of(one.get("run"), "run", 200)?,
                 state: state.ok_or("a part must be running, passed, failed or skipped")?,
                 outcome: outcome.map(Into::into),
-                link: link_of(one.get("link"))?,
+                link: beside_text(one.get("link"))?,
             };
             let is_asked = |one: &Follow| one.name == part.name && one.version == part.version;
             ensure(follow.iter().any(is_asked), || {
@@ -1718,7 +1718,7 @@ impl Kind {
             by_id: by_id.map(|_| line_of(by_id, "by", 200)).transpose()?,
             by: name.map(|name| one_line(&name)),
             at: one.get("at").map(time_of).transpose()?,
-            link: link_of(one.get("link"))?,
+            link: beside_text(one.get("link"))?,
             place: one
                 .get("where")
                 .map(|_| line_of(one.get("where"), "where", 300))
@@ -1821,21 +1821,33 @@ fn says(value: &Json) -> Result<String, String> {
     Ok(said)
 }
 
+// A link beside a comment, run or deployment is just for display. Keep
+// its words even when the address cannot be offered.
+fn beside_text(value: Option<&Json>) -> Result<Option<String>, String> {
+    let link = value.map(|v| text_of(Some(v), "link")).transpose()?;
+    Ok(link.filter(|s| is_kind_link(s)).map(str::to_owned))
+}
+
 fn link_of(value: Option<&Json>) -> Result<Option<String>, String> {
     let Some(value) = value else {
         return Ok(None);
     };
     let link = text_of(Some(value), "link")?;
+    ensure(is_kind_link(link), || {
+        "link must start with http:// or https://".into()
+    })?;
+    Ok(Some(link.into()))
+}
+
+/// Whether a whole string from a kind may be offered as an outside address.
+pub fn is_kind_link(link: &str) -> bool {
     let place = link
         .strip_prefix("https://")
         .or_else(|| link.strip_prefix("http://"));
     let fits = place.is_some_and(|place| {
         !place.is_empty() && place.bytes().all(|b| (b'!'..=b'~').contains(&b))
     });
-    ensure(fits && link.len() <= 2000, || {
-        "link must start with http:// or https://".into()
-    })?;
-    Ok(Some(link.into()))
+    fits && link.len() <= 2000
 }
 
 fn time_of(value: &Json) -> Result<String, String> {

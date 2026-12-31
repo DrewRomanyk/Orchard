@@ -345,3 +345,14 @@ test("onItsWay reports live pull request or flag status when known, and nothing 
   assert.equal(onItsWay("t1", [flag, pr(open, "unknown")]), undefined);
   assert.deepEqual(onItsWay("t1", [flag, pr([{ name: "state", value: "merged" }])]), { says: "25% live" });
 });
+
+test("check and review names stay when the Host offers no link", () => {
+  const link = "https://shop.test/result";
+  const raw = JSON.stringify({ checks: [{ name: "Build", state: "passed", link }], reviews: [{ by: "A", state: "approved", link }] });
+  const plain = parsePrData(raw);
+  assert.deepEqual(plain?.checks, [{ name: "Build", state: "passed" }]);
+  assert.deepEqual(plain?.reviews, [{ by: "A", state: "approved" }]);
+  const shown = parsePrData(raw, [link]);
+  assert.equal(shown?.checks[0]?.link, link);
+  assert.equal(shown?.reviews[0]?.link, link);
+});
