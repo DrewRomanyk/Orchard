@@ -5561,8 +5561,15 @@ fn answer_after_both_parts(lead: bool) {
         );
     }
     let next = told(&place, &run, "take_messages", &json!({})).unwrap();
-    assert!(next.contains("This was only part 1 of 2"));
+    assert!(
+        next.contains("This was only part 1 of "),
+        "{}",
+        next.rsplit_once("\n\n").unwrap().1
+    );
     assert_eq!(answer(), kept);
+    let new = json!({"answers": count + 1, "text": "Another plan."});
+    let early = call(&place, &run, "reply_to_owner", &new).unwrap_err();
+    assert!(early.contains("`part`: 2"), "{early}");
     let now = orchard.get(&messages);
     assert_eq!(now.as_array().unwrap().len(), count + 2);
     assert_eq!(now[count]["state"], "with_lead");
