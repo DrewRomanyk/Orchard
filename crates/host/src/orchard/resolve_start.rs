@@ -189,14 +189,23 @@ pub(super) fn resolve_start(
             effort: None,
         })
     };
+    let named = asked.model.is_some();
     let recorded =
-        !proposal && asked.model.is_none() && step.conversation.is_some() && payer == Payer::Same;
+        !proposal && (!named || step.same) && step.conversation.is_some() && payer == Payer::Same;
+    let unknown = || {
+        let choose = orchard_core::beforehand::choose_model(name);
+        if named {
+            format!("The last run did not record a full model name. {choose}")
+        } else {
+            choose
+        }
+    };
     if recorded {
         asked.model = step.conversation.flatten().map(str::to_owned);
     }
     if (step.same || recorded) && asked.model.is_none() {
         return Err(Wait {
-            why: orchard_core::beforehand::choose_model(name),
+            why: unknown(),
             model: Some(Model::Unreadable),
             attempted: None,
         });
@@ -217,8 +226,16 @@ pub(super) fn resolve_start(
     let model = match (at, model) {
         (_, Model::Unreadable) if recorded => Model::Known,
         (_, Model::Missing | Model::Alias) if recorded => {
+            let why = match (model, named, asked.model.as_deref()) {
+                (Model::Missing, true, Some(old)) => format!(
+                    "{} no longer lists {old}. {}",
+                    account.name,
+                    orchard_core::beforehand::choose_model(name)
+                ),
+                _ => unknown(),
+            };
             return Err(Wait {
-                why: orchard_core::beforehand::choose_model(name),
+                why,
                 model: Some(Model::Unreadable),
                 attempted: None,
             });
@@ -341,16 +358,12 @@ impl Orchard {
         let id = &bound.account.id;
         let current = self.tools.show(bound.account, &[]);
         let mut asks = bound.asks.clone();
-        let mut chosen = asks.clone();
         if let Some(recorded) = conversation {
-            // The retained conversation supplies the name, including when an earlier request used
-            // a short name. Keep its effort. A fresh start cannot rely on this evidence.
-            chosen.model = None;
             asks.model = recorded.map(str::to_owned);
         }
         let agent = Agent {
             account_id: id.clone(),
-            asks: asks::shown(&chosen),
+            asks: asks::shown(bound.asks),
         };
         let list = if asks == orchard_store::Asks::NOTHING
             || (at == When::Tap && conversation.is_none())
@@ -375,7 +388,7 @@ impl Orchard {
             payer: Some(bound.person),
             paused,
             limited: bound.limited,
-            same: bound.same,
+            same: bound.same || conversation.is_some(),
             conversation,
             ..Step::default()
         };
@@ -563,6 +576,60 @@ mod tests {
         account.billed = Billed::ByUse;
         assert_eq!(model_state(&account, &list, "opus"), Model::Alias);
         assert_eq!(model_state(&account, &list, "claude-opus-5"), Model::Known);
+    }
+
+    #[test]
+    fn the_recorded_model_counts_even_after_the_short_name_moves() {
+        let (account, mut list) = claude();
+        let agent = Agent {
+            account_id: account.id.clone(),
+            asks: Some(Asks {
+                model: Some("opus".into()),
+                effort: None,
+            }),
+        };
+        let go = |models: &[OfferedModel], recorded, at| {
+            resolve_start(
+                Step {
+                    name: "Build",
+                    own: Some(&agent),
+                    same: true,
+                    conversation: Some(recorded),
+                    ..Step::default()
+                },
+                at,
+                &[(account.clone(), models.to_vec())],
+            )
+        };
+        let old = Some("claude-opus-5");
+        let mut new = list[0].clone();
+        new.stands_for = Some("claude-opus-6".into());
+        list[0].name = "claude-opus-5".into();
+        list[0].stands_for = None;
+        list.push(new);
+        for at in [
+            When::Tap,
+            When::Legacy(Moment::Retry),
+            When::Approved(Moment::Answer),
+            When::Resume(Moment::Start),
+        ] {
+            for offered in [&list[..], &[]] {
+                let kept = go(offered, old, at).unwrap();
+                assert_eq!(kept.agent.asks.unwrap().model.as_deref(), old);
+            }
+            assert!(
+                go(&list, None, at)
+                    .unwrap_err()
+                    .why
+                    .contains("did not record")
+            );
+            assert!(
+                go(&list[1..], old, at)
+                    .unwrap_err()
+                    .why
+                    .contains("no longer lists claude-opus-5")
+            );
+        }
     }
 
     #[test]

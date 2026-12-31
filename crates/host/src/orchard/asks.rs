@@ -181,9 +181,9 @@ pub(super) fn model_issue(
 
 fn model_refusal(state: Model, account: &str, name: &str) -> Refusal {
     let why = match state {
-        Model::Unreadable => {
-            format!("Orchard cannot read the models of {account} now. It will try again.")
-        }
+        Model::Unreadable => orchard_core::beforehand::Decision::Refuse(state)
+            .reason(Moment::Start, account, name)
+            .expect("a refusal gives a reason"),
         Model::Alias => format!("{name} is a short name on {account}. Choose its full name."),
         _ => format!("{account} does not list the model {name}."),
     };
