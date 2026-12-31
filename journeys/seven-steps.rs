@@ -2658,3 +2658,100 @@ fn a_result_that_nobody_can_read_holds_up_no_other() {
     let told = call(&place, &lead_at_work(&place), "take_messages", &json!({})).unwrap();
     assert_eq!(told["results"][0]["task"], "Quiet at noon", "{told:#}");
 }
+
+#[test]
+fn a_copy_grants_nothing_even_when_restoring_the_same_text() {
+    let place = Place::new();
+    let host = Orchard::start(&place);
+    let project = host.add_project(&place);
+    let path = format!("/api/projects/{project}/accepts");
+    host.tap(
+        &format!("/api/projects/{project}/lead"),
+        &json!({"accountId":STAND_IN,"startsItself":false}),
+    );
+    let set = accepts(&host, BUILD_A_CHANGE, &["Verify"]);
+    host.tap(&path, &set);
+    let supplied = host.fingerprint(BUILD_A_CHANGE);
+    let mut base = supplied.clone();
+    let save = "/api/workflow-copies/all";
+    let project_save = format!("/api/workflow-copies/{project}");
+    let mut steps = vec![];
+    let packs = host.get("/api/packs");
+    let flow = packs
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|p| p["workflows"].as_array().unwrap())
+        .find(|w| w["id"] == BUILD_A_CHANGE)
+        .unwrap();
+    for step in flow["phases"].as_array().unwrap() {
+        steps.push(json!({"name":step["name"],"lane":step["partOf"],"purpose":step["purpose"],"proof":step["proof"]}));
+    }
+    for (at, field, bad) in [
+        (1, "review", json!(false)),
+        (4, "ownAgent", json!(false)),
+        (3, "optional", json!("skip")),
+        (2, "readOnly", json!(true)),
+        (2, "accountId", json!("other")),
+    ] {
+        let mut forged = steps.clone();
+        forged[at][field] = bad;
+        assert_ne!(
+            host.try_tap(save, &json!({"base":base,"steps":forged}))
+                .unwrap()
+                .0,
+            200
+        );
+    }
+    for at in 0..steps.len() {
+        let mut fewer = steps.clone();
+        let missing = fewer.remove(at);
+        let (_, why) = host.refused(save, &json!({"base":base,"steps":fewer}));
+        assert!(why.contains(text(&missing["name"])), "{why}");
+    }
+    let mut early = steps.clone();
+    early.swap(2, 4);
+    assert!(
+        host.refused(save, &json!({"base":base,"steps":early}))
+            .1
+            .contains("Review")
+    );
+    steps[2]["purpose"] = json!("Keep both doors open.");
+    let mut before = json!({"base":base,"steps":steps});
+    for (index, scope) in [save, save, project_save.as_str(), project_save.as_str()]
+        .into_iter()
+        .enumerate()
+    {
+        let mut body = if index == 0 {
+            before.clone()
+        } else {
+            json!({"base":base,"restore":supplied})
+        };
+        body["requestId"] = json!(new_id());
+        let saved = host.tap(scope, &body);
+        assert_eq!(host.tap(scope, &body), saved);
+        assert_eq!(host.refused(scope, &before).0, 409);
+        if index == 0 {
+            assert_eq!(host.refused(&project_save, &before).0, 409);
+        }
+        before = json!({"base":base,"steps":steps});
+        let copy = &saved
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["scope"] == if index < 2 { "all" } else { &project })
+            .unwrap();
+        assert_eq!(copy["revision"], index % 2 + 1);
+        let next = &copy["flow"]["fingerprint"];
+        assert!(next != &base && next != &supplied);
+        base = next.clone();
+        assert_eq!(host.get(&path)["settings"][0]["since"], "changed");
+        assert_eq!(host.refused(&path, &set).0, 409);
+        assert!(place.rows("SELECT id FROM tasks").is_empty());
+        assert!(place.rows("SELECT phase FROM runs").is_empty());
+    }
+    assert_eq!(
+        place.rows("SELECT snapshot FROM workflow_versions").len(),
+        4
+    );
+}

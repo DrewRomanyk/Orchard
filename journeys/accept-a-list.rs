@@ -2258,3 +2258,44 @@ async fn only_approved_work_in_a_mixed_list_gets_the_right_to_open_a_draft() -> 
     assert_eq!(brief.summary.publication, None);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_concurrent_copy_stops_both_a_proposal_and_its_acceptance() -> Result<()> {
+    for scope in ["all", "project"] {
+        let desk = Desk::open().await?;
+        let lead = desk.lead().await?;
+        let list = says_nothing_of_starts();
+        let number = desk.sends(&lead, "first", &list).await?;
+        let project = if scope == "all" {
+            None
+        } else {
+            Some(desk.project.as_str())
+        };
+        let new = orchard_store::NewWorkflowVersion {
+            workflow: CHANGE,
+            project,
+            base: None,
+            source: "pack",
+            snapshot: r#"{"copy":1}"#,
+        };
+        done(desk.store.save_workflow(tap(), "first", new).await?);
+        assert_eq!(
+            desk.store
+                .propose(&lead, "first", None, &list, &workflows())
+                .await?,
+            Proposed::Open(number)
+        );
+        assert_eq!(
+            desk.store
+                .propose(&lead, "second", None, &list, &workflows())
+                .await?,
+            Proposed::WorkflowChanged
+        );
+        assert_eq!(
+            desk.accepts(tap(), number).await?,
+            Err(NotAccepted::WorkflowChanged(CHANGE.into()))
+        );
+        assert_eq!(desk.count().await?, 0);
+    }
+    Ok(())
+}
