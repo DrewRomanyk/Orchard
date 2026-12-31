@@ -731,7 +731,7 @@ impl Store {
             let needs_answer = !asked.is_empty()
                 || merges && took_it_back(&mut tx, here, &there.reading.version).await?;
             let merges_by_itself = merges
-                && standing.merging != Merging::TakenBack
+                && !matches!(standing.merging, Merging::TakenBack | Merging::Sending)
                 && questions.always.is_none()
                 && came_back.is_none()
                 && !needs_answer
@@ -1191,6 +1191,7 @@ async fn last_permission(
             }
             Merging::Opposed => return Ok(Err("Somebody may still want changes in this commit.")),
             Merging::Unchecked => return Ok(Err("This commit needs to pass its checks.")),
+            Merging::Sending => return Ok(Err("Orchard is still checking what reached GitHub.")),
             Merging::TakenBack => return Ok(Err("You took this work back.")),
             Merging::Unreviewed => return Ok(Err("This commit still needs a review.")),
         }

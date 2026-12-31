@@ -1061,6 +1061,13 @@ impl Proposal {
         .execute(&mut *tx)
         .await?;
         if decided.verdict == "accepted" {
+            // sent_once allows just one current sending for this task.
+            let current: Option<String> = sqlx::query_scalar(
+                "SELECT id FROM sendings WHERE space=? AND task=? AND state='opened' AND later IS NULL",
+            ).bind(space).bind(self.task()).fetch_optional(&mut *tx).await?;
+            if let Some(sending) = current {
+                crate::holds::record_acceptance(tx, space, &sending, result).await?;
+            }
             settle(tx, space, &[self.task()], New::default()).await?;
         }
         Ok(())

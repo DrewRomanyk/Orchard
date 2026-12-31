@@ -1784,7 +1784,12 @@ fn stopping_while_the_program_reads_spends_no_try() {
 /// A workflow without a review cannot rely on a missing review to stop the old commit.
 #[test]
 fn taking_back_the_work_stops_the_old_commit_until_the_next_one_is_read() {
-    for point in ["accept recorded", "on its way"] {
+    for point in [
+        "accept recorded",
+        "on its way",
+        "the same files",
+        "another pull request",
+    ] {
         let (desk, host, project, hold) = held("accept recorded");
         fs::copy(
             desk.place.scripts().join("implement.txt"),
@@ -1839,7 +1844,84 @@ fn taking_back_the_work_stops_the_old_commit_until_the_next_one_is_read() {
         let sent = desk.is_there_once(&host, &task);
         let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
         let number = host.tap(&format!("{at}/hold"), &json!({}))["hold"]["own"]["number"].clone();
+        if point == "another pull request" {
+            let mut all: Value = serde_json::from_str(&desk.read("all")).unwrap();
+            let mut other = all[0].clone();
+            other["number"] = 8.into();
+            all.as_array_mut().unwrap().push(other);
+            fs::write(desk.github.join("all"), all.to_string()).unwrap();
+            let card = host.tap(
+                "/api/artifacts",
+                &json!({"kindId":KIND,"theirs":"node-8",
+                "taskId":task,"role":"Another change","wants":[]}),
+            );
+            let other = format!("/api/artifacts/{}", text(&card["id"]));
+            let eight = host.tap(&format!("{other}/look"), &json!({}));
+            assert_eq!(eight["version"], host.get(&at)["version"]);
+            let _ = reopen(&host, &task, "One more look.");
+            let seven = host.tap(&format!("{at}/look"), &json!({}));
+            assert!(seven["hold"]["takenBack"].is_string());
+            let eight = host.tap(&format!("{other}/look"), &json!({}));
+            assert_eq!(eight["hold"]["takenBack"], Value::Null);
+            assert_eq!(eight["hold"]["own"], Value::Null);
+            merges_by_itself(&host, &project);
+            until("only the other pull request merges", || {
+                host.tap(&format!("{other}/look"), &json!({}));
+                desk.merges() == 1
+            });
+            host.stop();
+            assert_eq!(desk.read("merges"), "node-8\n");
+            continue;
+        }
         merges_by_itself(&host, &project);
+        if point == "the same files" {
+            let file = desk.place.scripts().join("fix.txt");
+            let script = fs::read_to_string(&file).unwrap();
+            fs::write(&file, script.replace("append notes.txt x", "")).unwrap();
+            let phases = host.task(&task)["phaseDetails"].as_array().unwrap().clone();
+            let end = phases.last().unwrap();
+            host.tap(&format!("/api/phases/{}/reopen", text(&end["id"])), &json!({
+                "resultId": end["result"]["id"], "publication": 1, "undoes": [], "closes": [], "saves": [], "note": "Check again.",
+            }));
+            let name = text(&end["name"]);
+            host.resume(&task, name);
+            host.until_status(&task, name, "result");
+            host.until(&task, name, checks_ended);
+            let now = host.tap(&format!("{at}/look"), &json!({}));
+            assert!(now["hold"]["takenBack"].is_string());
+            host.accept(&task, name, true);
+            let now = host.tap(&format!("{at}/look"), &json!({}));
+            assert!(now["hold"]["takenBack"].is_null(), "{}", now["hold"]);
+            assert_eq!(
+                desk.place
+                    .rows("SELECT CAST(count(*) AS TEXT) FROM sendings"),
+                ["1"]
+            );
+            assert_eq!(
+                desk.place
+                    .rows("SELECT CAST(count(*) AS TEXT) FROM sending_results"),
+                ["2"]
+            );
+            fs::write(
+                desk.github.join("kind-squashes"),
+                desk.there.canonicalize().unwrap().to_str().unwrap(),
+            )
+            .unwrap();
+            let free = json!({"number":number,"afterHold":now["hold"]["afterHold"]});
+            host.tap(&format!("{at}/hold/end"), &free);
+            until("the accepted commit merges", || {
+                host.tap(&format!("{at}/look"), &json!({}));
+                desk.merges() == 1
+            });
+            until("GitHub squashed the accepted files", || {
+                let pull = &serde_json::from_str::<Value>(&desk.read("all")).unwrap()[0];
+                pull["merge_commit_sha"].is_string()
+                    && pull["merge_commit_sha"] != pull["head"]["sha"]
+            });
+            host.stop();
+            assert_eq!(desk.merges(), 1);
+            continue;
+        }
         let (path, body) = sends(false);
         let old = desk.read("all");
         if point == "accept recorded" {
