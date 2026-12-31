@@ -25,6 +25,7 @@ export function IdentityPart({ project }: { project: Project }) {
   const withoutEmoji = ({ emoji: _, ...rest }: ProjectIdentity) => rest;
   const mark = usePreference<Pick<ProjectIdentity, "icon" | "emoji">>(project, "icon", {
     path: "identity", read: ({ identity: { icon, emoji } }) => ({ icon, ...(emoji && { emoji }) }),
+    apply: (one, value) => ({ ...one, identity: { ...withoutEmoji(one.identity), ...value } }),
     body: (value, was) => ({ identity: { ...withoutEmoji(identity), ...value }, was: { ...withoutEmoji(identity), ...was } }),
     // The Host adds variation selectors for the full emoji.
     equal: (a, b) => a.icon === b.icon && a.emoji?.replaceAll("\uFE0F", "") === b.emoji?.replaceAll("\uFE0F", ""),
@@ -33,6 +34,7 @@ export function IdentityPart({ project }: { project: Project }) {
   });
   const colorChoice = usePreference(project, "color", {
     path: "identity", read: (one) => one.identity.color,
+    apply: (one, color) => ({ ...one, identity: { ...one.identity, color } }),
     body: (color, was) => ({ identity: { ...identity, color }, was: { ...identity, color: was } }), describe: String,
   });
   const now = { ...withoutEmoji(identity), ...mark.value, key: draft ?? identity.key, color: colorChoice.value };

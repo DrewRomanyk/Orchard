@@ -64,6 +64,7 @@ function Form({ project, group, at }: { project: Project; group: SettingsGroup; 
   }, saved) : typedOf(saved);
   const name = usePreference(project, "name", {
     path: "name", read: (one) => one.name, body: (name, was) => ({ name, was }), describe: String,
+    apply: (one, name) => ({ ...one, name }),
     clean: (text) => text.trim(),
     invalid: (text) => !text.trim() ? "Give the project a name." : [...text.trim()].length > 100 ? "Use at most 100 characters." : undefined,
   });

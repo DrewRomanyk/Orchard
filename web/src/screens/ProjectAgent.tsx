@@ -15,6 +15,7 @@ export function ProjectAgentPart({ project }: { project: Project }) {
   const { agent } = project;
   const choice = usePreference<Agent | null>(project, "agent", {
     path: "agent", read: (one) => one.agent ?? null,
+    apply: ({ agent: _, ...one }, next) => next ? { ...one, agent: next } : one,
     body: (agent, was) => ({ ...(agent && { agent }), ...(was && { was }) }),
     describe: (one) => one ? [accounts?.find((account) => account.id === one.accountId)?.name ?? one.accountId, one.asks?.model, one.asks?.effort].filter(Boolean).join(" · ") : "Ask me each time",
   });

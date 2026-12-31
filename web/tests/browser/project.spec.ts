@@ -1477,3 +1477,50 @@ test("a refused name goes with a deleted project even away from its settings", a
   expect(await mayClose()).toBe(true);
   expect(orchard.sent()).toEqual([]);
 });
+
+test("a name stays with a project brought back between the list and archive reads", async ({ page, orchard }) => {
+  await settings(orchard, page, "General");
+  await page.route("**/api/projects/*/name", (route) => route.fulfill({ status: 422, json: { error: "invalid", message: "Choose another name." } }), { times: 1 });
+  const name = page.getByLabel("Name", { exact: true });
+  await name.fill("Refused");
+  await expect(page.getByText("Choose another name.")).toBeVisible();
+  await page.goto(orchard.url + "#/projects/prj-pack/settings");
+  await expect(name).toHaveValue("Engineering pack");
+  const projects = orchard.mock.world.projects;
+  const one = project(orchard);
+  await page.route("**/api/archived-projects", async (route) => {
+    projects.push(one);
+    await route.continue();
+  }, { times: 1 });
+  const archived = page.waitForResponse("**/api/archived-projects");
+  projects.splice(projects.indexOf(one), 1);
+  orchard.mock.changed([], [one.id]);
+  await (await archived).finished();
+  await page.reload();
+  await expect(name).toHaveValue("Engineering pack");
+  await page.goto(orchard.url + "#/projects/prj-orchard/settings");
+  await expect(name).toHaveValue("Refused");
+  await expect(page.getByText("Choose another name.")).toBeVisible();
+});
+
+test("an answered rename still shows the saved name during a lost refresh", async ({ page, orchard }) => {
+  await settings(orchard, page, "General");
+  const { mock } = orchard;
+  mock.loseNews = true;
+  const rename = mock.holdChange();
+  const name = page.getByLabel("Name", { exact: true });
+  await name.fill("One");
+  await rename.asked;
+  await page.route("**/api/projects", async (route) => {
+    mock.up = false;
+    await route.abort();
+  }, { times: 1 });
+  rename.release();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expect(name).toHaveValue("One");
+  await expect(page.locator("h1")).toHaveText("Settings of One");
+  mock.up = true;
+  await expect(page.getByText("Orchard is not answering.")).toHaveCount(0, { timeout: 15000 });
+  await expect(name).toHaveValue("One");
+  expect(orchard.sent()).toHaveLength(1);
+});

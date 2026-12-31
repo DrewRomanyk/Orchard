@@ -863,8 +863,15 @@ export class Host {
     if (!archived || archived === "signed_out" || this.peek(read.projects).value !== projects) return;
     const all = archived.value;
     if (!Array.isArray(all)) return;
-    for (const { key, id } of missing) {
-      if (all.some((one) => one.id === id)) continue;
+    const gone = missing.filter(({ id }) => !all.some((one) => one.id === id));
+    if (!gone.length) return;
+    // A project brought back between the two reads could be absent from both.
+    const again = await this.#read(read.projects, this.#line.signal).catch(() => undefined);
+    if (!again || again === "signed_out" || this.peek(read.projects).value !== projects) return;
+    const active = again.value;
+    if (!Array.isArray(active)) return;
+    for (const { key, id } of gone) {
+      if (active.some((one) => one.id === id)) continue;
       this.forget(key);
       this.setDraft(key, undefined);
     }

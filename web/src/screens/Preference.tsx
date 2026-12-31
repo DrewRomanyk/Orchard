@@ -9,6 +9,7 @@ import { useDraft, useHost, useStatus } from "../ui/use.ts";
 type Request = Omit<RenameProject, "requestId"> | Omit<SetIdentity, "requestId"> | Omit<SetAgent, "requestId">;
 interface Field<T> {
   read: (project: Project) => T;
+  apply: (project: Project, value: T) => Project;
   path: "name" | "identity" | "agent";
   body: (value: T, was: T) => Request;
   describe: (value: T) => string;
@@ -82,6 +83,10 @@ export function usePreference<T>(project: Project, field: string, spec: Field<T>
         ? host.peek(paths.read.projects).value?.find((one) => one.id === project.id) : undefined;
       // A repeated request returns the project as it stands now, even if another window undid this edit.
       const actual = current ?? (outcome.kind === "done" ? outcome.value : undefined);
+      if (!current && outcome.kind === "done") {
+        const answered = spec.read(outcome.value);
+        host.renew(paths.read.projects, (all) => all.map((one) => one.id === project.id ? spec.apply(one, answered) : one));
+      }
       const confirmed = actual && equal(spec.read(actual), sent.value);
       const was = confirmed ? spec.read(actual) : edit.was;
       if (outcome.kind === "done" && !confirmed) {
