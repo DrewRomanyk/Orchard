@@ -79,6 +79,7 @@ fn flags() -> OfKind {
     };
     OfKind {
         digest: "files".into(),
+        share: Some(by_share()),
         fields: vec![
             field("on", Type::YesNo),
             field("share", Type::Number),
@@ -2840,6 +2841,12 @@ async fn others_hear_of_a_flag_again_once_it_is_allowed_again() -> Result<()> {
     assert!(!is_known(&menu).await?, "nobody watches it");
     done(lets(&menu, (1, 1), &[(&menu.flag, &block(STEPS))]).await?);
     assert!(is_known(&menu).await?);
+    menu.outside.variant = "other";
+    menu.look_at_flag().await?;
+    assert!(
+        !is_known(&menu).await?,
+        "the new right is for the agreed variant only"
+    );
     Ok(())
 }
 

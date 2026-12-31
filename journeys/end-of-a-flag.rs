@@ -1566,6 +1566,10 @@ async fn a_flag_that_was_back_between_two_looks_begins_its_days_again() -> Resul
             shop.look_at_flag("menu").await?;
         }
         shop.desk.restart().await?;
+        let end = shop.view("menu").await?;
+        assert!(end.awaiting_look);
+        assert_eq!(end.next, Some(Next::Stands(Why::FlagUnknown)));
+        shop.look_at_flag("menu").await?;
         let Some(Next::Stands(Why::Waits(until))) = shop.view("menu").await?.next else {
             panic!("{what}: its days begin again")
         };

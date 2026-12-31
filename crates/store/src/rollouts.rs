@@ -783,9 +783,12 @@ pub(crate) async fn begin(
         sqlx::query(
             "INSERT INTO rollouts(space,id,task,publication,newest,artifact,place,numbers,schedule,
                 says,digest,set_by,set_at,seen,share,since,read_to,asked_at,is_off,off_by_owner,paused,
-                as_agreed,waited_for,found)
+                as_agreed,waited_for,found,expects)
             SELECT ?1,?2,?3,?4,max(number),?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,
-                iif(?20,0,NULL),0,?21,?22 FROM revisions WHERE space=?1 AND task=?3",
+                iif(?20,0,NULL),0,?21,?22,
+                (SELECT expects FROM rollouts WHERE space=?1 AND task=?3 AND artifact=?5
+                    AND id=?23 AND schedule=?8 AND digest=?10)
+            FROM revisions WHERE space=?1 AND task=?3",
         )
         .bind(space)
         .bind(&id)
@@ -809,6 +812,7 @@ pub(crate) async fn begin(
         .bind(before.is_some_and(|before| before.paused))
         .bind(waits)
         .bind(before.and_then(|before| before.unanswered(one.share)))
+        .bind(before.map(|before| &before.rollout))
         .execute(&mut *tx)
         .await?;
         if let Some(logs) = one.logs {
@@ -1695,10 +1699,8 @@ impl Store {
                 .bind(way.map(|way|way.expects(digest)))
                 .execute(&mut *tx)
                 .await?;
-            {
-                // In the same step, or whoever waits for the flag could still begin.
-                report_flags(&mut tx, space, rollout).await?;
-            }
+            // In the same step, or whoever waits for the flag could still begin.
+            report_flags(&mut tx, space, rollout).await?;
             tx.commit().await?;
             return Ok(is_news);
         }
