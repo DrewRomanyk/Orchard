@@ -23,7 +23,7 @@ export function OnHold({ artifact, hold }: { artifact: Artifact; hold: MergeHold
       {warning}
       {hold.there !== undefined && <p><b className="font-semibold">On hold where it is{hold.there && <>: <Inert text={hold.there} /></>}.</b> Orchard does not merge it before somebody takes that away there.</p>}
       {unknown && <p><b className="font-semibold">Nobody can tell now whether somebody holds this merge.</b> Orchard does not merge it before that is known.</p>}
-      {hold.underWay && <p className="note bad">It can still merge outside Orchard. Stop it there.{address && <> <LinkOutside className="link" url={address}>{artifact.kindId === "orchard/pull-request" ? "Open the pull request" : "Open outside"}</LinkOutside></>}</p>}
+      {hold.underWay && <p className="note bad">It can still be merged outside Orchard. Stop it there.{address && <> <LinkOutside className="link" url={address}>{artifact.kindId === "orchard/pull-request" ? "Open the pull request" : "Open outside"}</LinkOutside></>}</p>}
       {hold.own && <p><b className="font-semibold">On hold since <When at={hold.own.at} />, by <Inert text={hold.own.by} />.</b> Nothing in Orchard merges this.</p>}
       {hold.own?.on && <p>Also on “<Inert text={hold.own.on} />”, the same change.</p>}
       {hold.own?.on === "" && <p>This is the same change in a project that is deleted now.</p>}
