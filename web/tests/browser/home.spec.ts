@@ -708,7 +708,7 @@ for (const [kind, name, key] of [
   ["short", "Refuse late saves"],
   ["long", "Refuse late saves after a worker stops and another one takes over"],
   ["with a ticket", "Refuse late saves from a stopped worker after a restart", "WEB-142"],
-  ["working with a long ticket", "Show who pays before every start", "WEB-ACCESSIBILITY-123456"],
+  ["working with a long ticket", "Show who pays before every start and when it changes", "WEB-ACCESSIBILITY-123456"],
 ] as const) {
   test(`the Home menu stays beside the first line of a task title, ${kind}`, async ({ page, orchard }) => {
     const working = kind === "working with a long ticket";
@@ -722,6 +722,19 @@ for (const [kind, name, key] of [
     if (key) await expect(result.getByRole("link", { name: "Ticket " + key })).toBeVisible();
     const menu = result.getByRole("button", { name: "More about " + task.title, exact: true });
     if (!phone()) return expect(menu).toBeHidden();
+
+    if (working) {
+      const work = page.getByRole("table", { name: "Working" });
+      const other = work.getByRole("link", { name: "Name branches the same way everywhere" });
+      const chip = result.getByRole("link", { name: "Ticket " + key }).locator(".inert");
+      for (const width of [320, 390, 360]) {
+        await page.setViewportSize({ width, height: 740 });
+        const plain = (await other.boundingBox())!;
+        expect.soft(plain.width).toBeGreaterThanOrEqual(143);
+        expect.soft(await other.locator(".inert").evaluate((el) => el.getClientRects().length)).toBeLessThanOrEqual(2);
+        expect.soft(await chip.evaluate((el) => el.parentElement!.scrollHeight - el.parentElement!.clientHeight)).toBe(0);
+      }
+    }
 
     await expect(menu).toBeVisible();
     const button = (await menu.boundingBox())!;
