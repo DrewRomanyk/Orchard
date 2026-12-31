@@ -1276,6 +1276,7 @@ const STILL: &[(&str, &str)] = &[
         "saw_flag",
         "only says who has a flag, see `open-step-by-step`",
     ),
+    ("take_back", "inside reopen or tap_flag_end, both refused"),
     ("tap_flag_end", "refused, see `end-of-a-flag`"),
     ("may_still_delete", "refused, see `end-of-a-flag`"),
     (
