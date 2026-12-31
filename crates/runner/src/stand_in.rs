@@ -20,7 +20,7 @@
 //! | `if WORD STEP`, `unless WORD STEP` | Does the step only if the last answer has this word as the name of something or as a text, or only if not |
 //! | `wish KIND STEP` | Does the step only if the oldest message of the owner that waits, as `take_messages` last had it, is of this kind: `handed` came with a thread, `question` ends with a question mark, `short` has fewer than four words, and `clear` is any other. |
 //! | `about WORDS STEP`, `unless-about WORDS STEP` | Does the step if that message has one of these words, such as `late\|cancel`, or if it has none |
-//! | `among LIST WORDS STEP` | Does the step for the first entry of this list in the last answer that has one of these words, as if that entry were the answer |
+//! | `among LIST WORDS STEP` | Does the step for the first entry of this list in the last answer that has one of these words, as if that entry were the answer. `goal:word` looks only in its goal |
 //! | `from-here`, `again WORD` | Goes back to that place if the last answer has this word, but not for ever. A call that Orchard refused has the word `refused`. |
 //! | `write PATH TEXT`, `append PATH TEXT`, `remove PATH` | Changes a file in the folder |
 //! | `bring NAME PATH` | Copies a file that lies beside the script into the folder, such as a picture |
@@ -549,7 +549,7 @@ fn has_one(text: &str, words: &str) -> bool {
     (text.split(|c| !letter(c))).any(|word| words.split('|').any(|one| one == word.to_lowercase()))
 }
 
-/// The first entry of the list with this name that says one of these words anywhere.
+/// The first entry with one of these words, in the named field or anywhere in the entry.
 fn among(answer: &Value, list: &str, words: &str) -> Option<Value> {
     fn says(value: &Value, words: &str) -> bool {
         match value {
@@ -562,7 +562,13 @@ fn among(answer: &Value, list: &str, words: &str) -> Option<Value> {
     let mut lists = Vec::new();
     collect(list, answer, &mut lists);
     let mut entries = lists.iter().filter_map(Value::as_array).flatten();
-    entries.find(|one| says(one, words)).cloned()
+    match words.split_once(':') {
+        Some((field, words)) => {
+            entries.find(|one| one.get(field).is_some_and(|value| says(value, words)))
+        }
+        None => entries.find(|one| says(one, words)),
+    }
+    .cloned()
 }
 
 /// An empty list is nothing.
@@ -756,6 +762,18 @@ mod tests {
         });
         assert_eq!(given, expected);
         assert_eq!(cut("äöü", 2), "äö…");
+    }
+
+    #[test]
+    fn the_lead_picks_the_question_by_its_own_words() {
+        let answer = json!({"questions": [
+            {"id": "fee", "kind": "decision", "goal": "Choose a fee", "design": {"text": "Acceptance cases"}},
+            {"id": "case", "kind": "decision", "goal": "Choose the first acceptance case", "brief": {"text": "Address and ledger"}}
+        ]});
+        let pick = |words| among(&answer, "questions", words).map(|one| one["id"].clone());
+        assert_eq!(pick("goal:acceptance"), Some(json!("case")));
+        assert_eq!(pick("kind:decision"), Some(json!("fee")));
+        assert_eq!(pick("ask:address|ledger"), None);
     }
 
     #[test]
