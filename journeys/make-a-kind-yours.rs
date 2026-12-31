@@ -1,4 +1,6 @@
 // Guards rights, tap, data: who may trigger an action that the owner changed, and what was sent stays what it was
+// Runs with: kinds
+// In Orchard: yes
 //! What is different for one owner at a kind that somebody else wrote: other names, fixed words, an action
 //! that takes the place of another one, and who may trigger it, everywhere or at one place. Through the
 //! real Host, with the tickets of a made-up company.
@@ -1684,5 +1686,176 @@ fn a_label_that_another_kind_sees_says_who_set_it() {
     let end = json!({"number": own["number"]});
     let free = desk.host.tap(&at(&ticket, "/hold/end"), &end);
     assert!(free["hold"].get("own").is_none(), "{free}");
+    desk.host.stop();
+}
+
+/// Two tasks have different tickets for the same change. Only the first can ask its bot.
+#[test]
+fn releasing_from_the_other_task_says_when_the_bot_will_merge() {
+    for (name, agreed) in [("waiting", false), ("now", true)] {
+        let desk = Desk::open(|place| {
+            let ticket = place.data().join("kinds/ticket");
+            let main = ticket.join("main.mjs");
+            let program = fs::read_to_string(&main).unwrap().replace(
+                "data: {},",
+                r#"data: {}, link: "https://acme.example/menu","#,
+            );
+            let program = program.replace(
+                "fields: { state, ready, agreed }",
+                "fields: { state, ready, agreed, held: false }",
+            );
+            let program = program.replace(
+                r#"const asked = JSON.parse(readFileSync(0, "utf8"));"#,
+                r#"import { createInterface } from "node:readline";
+const input = createInterface({ input: process.stdin });
+const lines = input[Symbol.asyncIterator]();
+const asked = JSON.parse((await lines.next()).value);
+if (asked.question === "act") {
+  say({ mayI: true });
+  if (!JSON.parse((await lines.next()).value).yes) throw Error("No permission");
+}
+input.close();"#,
+            );
+            fs::write(main, program).unwrap();
+            let path = ticket.join("kind.json");
+            let mut kind: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            for action in kind["actions"].as_array_mut().unwrap() {
+                action["asksBefore"] = true.into();
+            }
+            kind["fields"][1]["perVersion"] = true.into();
+            let ready = json!([{"field":"ready","is":true}]);
+            kind["fields"].as_array_mut().unwrap().extend([
+                json!({"name":"held","title":"Held","type":"yes_no"}),
+                json!({"name":"held_by","title":"Held by","type":"text"}),
+            ]);
+            kind["merge"] = json!({"hold":"held","heldBy":"held_by","unopposed":ready,"checked":ready,"reviewed":ready});
+            fs::write(path, kind.to_string()).unwrap();
+            Orchard::start(place)
+        });
+        desk.set(&finish_says("/merge"));
+        desk.agree();
+        let other = desk.host.add_task(&desk.project, "Another menu");
+        desk.write(name, json!({"ready":true,"agreed":agreed}));
+        desk.write("copy", json!({"ready":true,"agreed":true}));
+        let ticket = desk.link(name);
+        let held = desk.host.tap(&at(&ticket, "/hold"), &no_more());
+        let copy = desk
+            .host
+            .tap("/api/artifacts", &desk.to_link_to(&other, "copy", true));
+        let number = &held["hold"]["own"]["number"];
+        assert_eq!(copy["hold"]["own"]["number"], *number);
+        assert!(copy["hold"]["afterHold"].is_null(), "{copy}");
+        let action = can(&ticket, "finish").unwrap();
+        let rule = desk.rule(action, "by_itself", json!({"artifactId":ticket["id"]}));
+        desk.host.tap(&desk.rules(""), &rule);
+        let end = at(&copy, "/hold/end");
+        assert_eq!(desk.host.refused(&end, &json!({"number":number})).0, 409);
+        let page = desk.host.get(&at(&copy, ""));
+        let words = &page["hold"]["afterHold"];
+        let expected = if agreed {
+            "Without the hold it merges by itself once checks and reviews are good."
+        } else {
+            "Without the hold it merges by itself once checks and reviews are good and “All agreed” is “yes”."
+        };
+        assert_eq!(words, expected, "{page}");
+        desk.host
+            .tap(&end, &json!({"number":number,"afterHold":words}));
+        desk.look(&ticket);
+        if !agreed {
+            desk.waits(&ticket);
+            assert!(desk.comments(name).is_empty());
+            desk.change(name, json!({"agreed":true}));
+            desk.look(&ticket);
+        }
+        until("one merge on the first ticket", || {
+            (desk.comments(name) == ["/merge"]).then_some(())
+        });
+        assert!(desk.comments("copy").is_empty());
+        desk.host.stop();
+    }
+}
+
+#[test]
+fn both_projects_show_the_inherited_rule_that_can_act_on_the_same_ticket() {
+    for reverse in [false, true] {
+        let desk = Desk::open(Orchard::start);
+        let other = Place::new();
+        let project = desk.host.add_project(&other);
+        let task = desk.host.add_task(&project, "Another menu");
+        desk.set(&over(by_bot(json!({"may": "by_itself"})), json!({})));
+        desk.write("menu", json!({"ready": true, "agreed": false}));
+        let (a, b) = if reverse {
+            (&task, &desk.task)
+        } else {
+            (&desk.task, &task)
+        };
+        let ticket = desk
+            .host
+            .tap("/api/artifacts", &desk.to_link_to(a, "menu", true));
+        let second = desk.to_link_to(b, "menu", true);
+        assert_eq!(titles(&second), ["Finish with the bot"]);
+        assert_eq!(desk.host.tap("/api/artifacts", &second)["id"], ticket["id"]);
+        let pending = desk.look(&ticket);
+        assert!(desk.comments("menu").is_empty());
+        let shown = |artifact: &Value, project: &str, task: &str| {
+            let rules = artifact["rules"].as_array().unwrap();
+            let mut here = rules.iter().filter(|one| {
+                one["action"] == "finish" && one["projectId"] == project && one["taskId"] == task
+            });
+            let found = here.next().cloned();
+            assert!(here.next().is_none());
+            found
+        };
+        for (project, task) in [(&desk.project, &desk.task), (&project, &task)] {
+            let rule = shown(&pending, project, task)
+                .unwrap_or_else(|| panic!("{project} {task}: {}", pending["rules"]));
+            assert_eq!(rule["who"], "by_itself");
+            assert_eq!(rule["number"], 0);
+            assert!(!rule["waitsFor"].as_array().unwrap().is_empty());
+        }
+
+        let finish = can(&pending, "finish").unwrap();
+        let stop = desk.rule(finish, "owner", json!({"artifactId": ticket["id"]}));
+        desk.host.tap(&desk.rules(""), &stop);
+        let after = desk.look(&ticket);
+        assert!(shown(&after, &desk.project, &desk.task).is_none());
+        assert_eq!(shown(&after, &project, &task).unwrap()["who"], "by_itself");
+        desk.change("menu", json!({"agreed": true}));
+        desk.look(&ticket);
+        until("the other project still acts", || {
+            (desk.comments("menu") == ["/finish"]).then_some(())
+        });
+        desk.host.stop();
+    }
+}
+
+#[test]
+fn two_tasks_in_one_project_show_their_own_choices_until_the_ticket_is_stopped() {
+    let desk = Desk::open(Orchard::start);
+    let task = desk.host.add_task(&desk.project, "Another menu");
+    desk.write("menu", json!({"ready": true, "agreed": false}));
+    let ticket = desk.link("menu");
+    desk.host
+        .tap("/api/artifacts", &desk.to_link_to(&task, "menu", true));
+    let finish = can(&ticket, "finish").unwrap();
+    for (id, who) in [(&desk.task, "worker"), (&task, "by_itself")] {
+        desk.host.tap(
+            &desk.rules(""),
+            &desk.rule(finish, who, json!({"taskId": id})),
+        );
+    }
+    let pending = desk.look(&ticket);
+    let rules = pending["rules"].as_array().unwrap();
+    for (id, who) in [(&desk.task, "worker"), (&task, "by_itself")] {
+        assert!(
+            rules
+                .iter()
+                .any(|one| one["taskId"] == *id && one["action"] == "finish" && one["who"] == who),
+            "{rules:?}"
+        );
+    }
+    let stop = desk.rule(finish, "owner", json!({"artifactId": ticket["id"]}));
+    desk.host.tap(&desk.rules(""), &stop);
+    assert!(desk.look(&ticket)["rules"].as_array().unwrap().is_empty());
     desk.host.stop();
 }

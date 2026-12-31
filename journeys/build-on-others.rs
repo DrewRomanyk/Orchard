@@ -1,4 +1,6 @@
 // Guards rights, tap, data: no phase starts before what it waits for, and no work is lost on the way
+// Runs with: slow start
+// In Orchard: no, A local port, and to start a sandbox for a project's checks
 //! One task builds on another one, from waiting to a complete initiative. The real program, git and
 //! the owner's repository. The agents follow scripts, and the owner merges by hand, as they would.
 

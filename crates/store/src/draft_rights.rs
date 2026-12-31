@@ -48,6 +48,10 @@ const RESERVED: &str = "SELECT h.line FROM result_decisions d
     JOIN phases h ON h.space=r.space AND h.id=r.phase
     WHERE d.space=a.space AND h.task=a.task AND r.publication=a.publication
         AND d.only_accept=1 AND h.line IS NOT NULL";
+// The owner's acceptance can be for a later phase than the draft, even when the files are the same.
+const OWNER_SENDS: &str =
+    "EXISTS (SELECT 1 FROM task_results t JOIN result_decisions d USING(space,result)
+    WHERE t.space=a.space AND t.task=a.task AND t.line=p.line AND d.pending_send IS NOT NULL)";
 
 /// The project is paused since before the right was given, so it waits until the project goes on.
 const PAUSED: &str = "EXISTS (SELECT 1 FROM pauses p JOIN tasks t ON t.space=p.space
@@ -131,6 +135,7 @@ pub(crate) async fn due(
     tx: &mut SqliteConnection,
     space: &str,
     task: Option<&str>,
+    after_pause: bool,
 ) -> Result<Vec<(ToCreate, String)>> {
     let rows = sqlx::query(&format!(
         "SELECT p.project, p.task, p.line, r.id AS result, r.files, a.number
@@ -141,7 +146,8 @@ pub(crate) async fn due(
                 AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=l.space AND x.phase=l.id))
         JOIN results r ON r.space=p.space AND r.phase=p.id AND r.superseded=0
             AND r.publication=a.publication AND r.decision IS NOT 'sent_back'
-        WHERE a.space=?1 AND (?2 IS NULL OR a.task=?2) AND {COUNT} AND NOT {PAUSED}
+        WHERE a.space=?1 AND (?2 IS NULL OR a.task=?2) AND {COUNT} AND (?3 OR NOT {PAUSED})
+        AND NOT {OWNER_SENDS}
         AND p.line NOT IN ({RESERVED})
         AND NOT EXISTS (SELECT 1 FROM phase_facts f JOIN phases b ON b.space=f.space AND b.id=f.phase
             WHERE f.space=p.space AND f.task=p.task AND f.is_first AND b.line=p.line
@@ -158,6 +164,7 @@ pub(crate) async fn due(
     ))
     .bind(space)
     .bind(task)
+    .bind(after_pause)
     .fetch_all(tx)
     .await?;
     let one = |row: &sqlx::sqlite::SqliteRow| {
@@ -168,6 +175,7 @@ pub(crate) async fn due(
             result: row.try_get("result")?,
             rule: Gives::Design(row.try_get("number")?),
             wish: None,
+            required_how: None,
             is_new: true,
             came_back: None,
             needs: None,
@@ -183,15 +191,16 @@ pub(crate) async fn rests(
     space: &str,
     task: &str,
     number: i64,
-    line: &str,
+    result: &str,
 ) -> Result<Option<Stops>> {
     let found: Option<(bool, bool)> = sqlx::query_as(&format!(
-        "SELECT {COUNT} AND ?4 NOT IN ({RESERVED}), {PAUSED} FROM draft_rights a WHERE a.space=?1 AND a.task=?2 AND a.number=?3"
+        "SELECT {COUNT} AND NOT {OWNER_SENDS} AND p.line NOT IN ({RESERVED}), {PAUSED} FROM draft_rights a JOIN phases p ON p.space=a.space AND p.task=a.task JOIN results r ON r.space=p.space AND r.phase=p.id AND r.id=?4
+        WHERE a.space=?1 AND a.task=?2 AND a.number=?3"
     ))
     .bind(space)
     .bind(task)
     .bind(number)
-    .bind(line)
+    .bind(result)
     .fetch_optional(tx)
     .await?;
     Ok(match found {

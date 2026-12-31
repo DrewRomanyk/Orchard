@@ -562,6 +562,7 @@ fn message(view: TalkView) -> ThreadMessage {
     let read = view.read.as_ref().map(read_at);
     let told = show::talk(view);
     ThreadMessage {
+        receipt: told.receipt,
         n: told.n,
         from: match told.from {
             With::Owner => Speaker::Owner,
@@ -672,6 +673,7 @@ fn a_snooze_ends_in_time_and_within_a_year() {
 #[test]
 fn an_agent_gets_the_newest_messages_that_fit_and_every_one_that_waits() {
     let line = |seq, long: usize, state| TalkView {
+        receipt: None,
         seq,
         by: "one".into(),
         says: "ä".repeat(long),

@@ -352,7 +352,7 @@ pub(crate) async fn named(
 }
 
 impl Store {
-    /// Confirmed links to steps, including a second kind's entry for the same pull request.
+    /// Pull requests sent or linked to steps, including a second kind's entry for the same pull request.
     pub async fn linked_changes(
         &self,
         space: &str,
@@ -361,8 +361,10 @@ impl Store {
         let mut found = BTreeMap::<String, BTreeSet<String>>::new();
         if !requests.is_empty() {
             let rows: Vec<(String, String)> = sqlx::query_as(
-                "SELECT artifact,line FROM linked_changes WHERE space=? AND artifact IN
-                    (SELECT value FROM json_each(?))",
+                "SELECT artifact,line FROM linked_changes WHERE space=?1 AND artifact IN
+                    (SELECT value FROM json_each(?2))
+                UNION ALL SELECT artifact,line FROM changes_of_artifacts WHERE space=?1 AND artifact IN
+                    (SELECT value FROM json_each(?2))",
             )
             .bind(space)
             .bind(json(&requests))

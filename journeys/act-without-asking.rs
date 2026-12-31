@@ -1,4 +1,6 @@
 // Guards rights, tap, leaves, data: only what the owner allowed happens by itself, and once, and no token shows
+// Runs with: outside
+// In Orchard: yes
 //! What the owner allowed beforehand happens without a tap, and nothing else does: exactly once, for
 //! exactly what Orchard saw right before, and only as long as the right is there. Through the real
 //! Host with the kind of a stranger.
@@ -262,8 +264,12 @@ fn an_agent_does_what_it_may_and_the_rest_is_a_draft() {
     assert_eq!(propose(&other["artifact"], "20")["state"], "asks");
     let theirs = host.get(&format!("/api/artifacts/{}", text(&other["artifact"])));
     let link = &theirs["links"][0];
-    let seen = json!({"number": link["number"], "role": link["role"], "wants": []});
-    host.tap(&format!("/api/links/{}", text(&link["id"])), &seen);
+    let mut seen = json!({"number": link["number"], "role": link["role"], "wants": []});
+    let path = format!("/api/links/{}", text(&link["id"]));
+    assert_eq!(host.refused(&path, &seen).0, 409);
+    assert_eq!(link["worker"][0]["action"], "set_percent", "{link}");
+    seen["worker"] = link["worker"].clone();
+    host.tap(&path, &seen);
     assert_eq!(propose(&other["artifact"], "21")["state"], "did");
 
     // The kind says what every rule needs. Nobody chose it here, and the owner reads it.

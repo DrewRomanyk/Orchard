@@ -1,4 +1,6 @@
 // Guards rights, tap, data: nobody builds without the owner's yes to a design, and a yes counts once
+// Runs with: rights
+// In Orchard: yes
 //! An agent designs first, and only the owner's yes to a design lets another one build. Each case runs
 //! over real connections to one SQLite file. The Host and the agents are stand-ins.
 
@@ -18,10 +20,10 @@ use orchard_core::{
 };
 use orchard_store::{
     AcceptBrief, Advice, Approve, Asked, Asking, Asks, ByItself, ChangesShown, Designed, Ending,
-    Finding, FindingAnswer, Finished, First, Handed, Impossible, KnownAs, MayMove, NewLimitChoice,
-    NewPhase, NewTask, NewWait, NextAfterLimit, Optional, Order, Part, PauseShown, Published,
-    Refusal, Reviewed, Saving, Shown, StartsByItself, StartsShown, Store, Tap, Tapped, TaskView,
-    Undoes, Weight, WhyAsks, Wording, Worker,
+    Finding, FindingAnswer, FindingBecame, Finished, First, Handed, Impossible, KnownAs, MayMove,
+    NewLimitChoice, NewPhase, NewTask, NewWait, NextAfterLimit, Optional, Order, Part, PauseShown,
+    Published, Refusal, Reviewed, Saving, Shown, StartsByItself, StartsShown, Store, Tap, Tapped,
+    TaskView, Undoes, Weight, WhyAsks, Wording, Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -277,8 +279,10 @@ impl Work {
                 "Read",
                 &[],
                 Some(word),
+                None,
                 found,
                 None,
+                &[],
             )
             .await?;
         self.desk.store.confirm_stopped(&by.worker).await?;
@@ -1096,7 +1100,17 @@ async fn what_became_of_a_finding_stands_with_the_version_that_says_it() -> Resu
     done(work.accepts(tap(), &[]).await?);
     let designer = done(work.desk.start(&work.task, DESIGN).await?);
     let light = [found(Weight::Small, "A word")];
-    let wrong = store.finish_review(&designer.worker, saving(0), "", &[], None, &light, None);
+    let wrong = store.finish_review(
+        &designer.worker,
+        saving(0),
+        "",
+        &[],
+        None,
+        None,
+        &light,
+        None,
+        &[],
+    );
     assert_eq!(wrong.await?, Finished::NoList, "it reviews nothing");
     work.designs(&designer, 1, "v1").await?;
     work.hands_in(&designer).await?;
@@ -1137,7 +1151,10 @@ async fn what_became_of_a_finding_stands_with_the_version_that_says_it() -> Resu
     let says = |finding, repaired, why: &str| FindingAnswer {
         review: review.clone(),
         finding,
-        repaired,
+        became: match repaired {
+            true => FindingBecame::Repaired,
+            false => FindingBecame::NotFollowed,
+        },
         why: why.into(),
     };
     let elsewhere = FindingAnswer {
@@ -1194,12 +1211,12 @@ async fn what_became_of_a_finding_stands_with_the_version_that_says_it() -> Resu
         .map(|(_, became)| {
             became
                 .as_ref()
-                .map(|(one, with)| (&*one.why, one.repaired, *with))
+                .map(|(one, with)| (&*one.why, one.became, *with))
         })
         .collect();
     let last = [
-        Some(("In Scope", true, 5)),
-        Some(("Acceptance", true, 6)),
+        Some(("In Scope", FindingBecame::Repaired, 5)),
+        Some(("Acceptance", FindingBecame::Repaired, 6)),
         None,
     ];
     assert_eq!(
@@ -1259,7 +1276,7 @@ async fn a_version_after_a_review_can_be_reviewed_and_starts_nobody() -> Result<
     store.confirm_stopped(&designer).await?;
     let reviewer = work.starts(1).await?.remove(0);
     let clear = Some(Word::Clear);
-    let read = store.finish_review(&reviewer, saving(0), "", &[], clear, &[], None);
+    let read = store.finish_review(&reviewer, saving(0), "", &[], clear, None, &[], None, &[]);
     assert!(matches!(read.await?, Finished::Proposed(_)));
     store.confirm_stopped(&reviewer).await?;
     assert_eq!(work.status(REVIEW).await?, Status::Done);

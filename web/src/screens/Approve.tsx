@@ -15,6 +15,7 @@ import { chosenOf, everyStep, isLapsed, isOn, switchingOf, type Switched, type S
 import { useChange, useDraft } from "../ui/use.ts";
 import { isSent } from "../ui/way.ts";
 import { accountName, count, isRunning, list, stillTemplate } from "../ui/words.ts";
+import { Effects, endingFacts } from "./Wish.tsx";
 import { Plan } from "./Begin.tsx";
 import { NamedInDesign } from "./ChangeLines.tsx";
 import { Starting, starting, startingFacts, startingNames, unfinished, useStarting, whyNotStarting } from "./ByItself.tsx";
@@ -116,6 +117,10 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const named = new Set(names?.changes.flatMap(({ id, merged }) => (id === undefined || merged ? [] : [id])));
   const out = new Set(names?.out.flatMap(({ id }) => task.changes?.find((one) => one.id === id)?.phaseIds ?? []));
   const on = steps.filter((step) => isOn(optional, step) && !out.has(step.id));
+  const endings = (task.changes?.map(({ id }) => ofChange(task, id)) ?? [ofChange(task, undefined)]).flatMap((one) => {
+    const last = on.filter(({ id }) => one.phaseDetails.some((p) => p.id === id) || task.offSteps?.some((p) => p.id === id && p.changeId === one.change?.id)).at(-1);
+    return last && "result" in last && last.result && last.result.id === one.afterEnding?.endsWith && one.afterEnding ? [{ after: one.afterEnding, change: one.change }] : [];
+  });
   const phases = unfinished(task).filter(({ id }) => !out.has(id) && steps.some((step) => step.id === id));
   const itself = useStarting(view, phases.filter(({ id }) => on.some((step) => step.id === id)));
   const known = commandsOf({ task, project, projectUnread });
@@ -134,7 +139,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
     closes: (edit?.closes ?? task.requests.filter((r) => r.state === "open").map((r) => r.id)).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
     running: publication || designing ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: stepIn(task, p), accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: stepIn(task, p) }] : []; }) : [],
-    leftOut: leftOut(task), names,
+    effects: endings.flatMap(({ after }) => endingFacts(after)), leftOut: leftOut(task), names,
     skipped: (task.changes ?? []).filter(({ id, state }) => (names ? named.has(id) : state !== "merged" && state !== "out")).flatMap(({ id }) => leftOut(ofChange(task, id)) ?? []), optional: task.optional, found: reviewOf(task, revision), unread: designing?.needsReview,
     drafts: drafts.facts,
     rollouts: plans.map(({ says, shown, before, missing }) => ({ says, shown, before, missing })), wrong, readers: readers.takes,
@@ -155,7 +160,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
     checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked), ...(!begins && { agent: () => undefined, takes: () => undefined }),
     closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT, skipped: LEFT_OUT, names: "what becomes of its changes", optional: OPTIONAL_CHANGED, found: "what the review found", unread: (was, now) => (was && !now ? "that a review of it is complete" : "that no review of it is complete"),
-    drafts: draftsChanged,
+    effects: "what approving does", drafts: draftsChanged,
     rollouts: "what Orchard would do with a flag", wrong: "what Orchard reads of the flags in it", readers: (was, now) => (moves ? readers.news(was, now) : undefined),
   }, before);
   const hasRead = before !== undefined && shown.facts !== undefined && !shown.changed.length;
@@ -175,7 +180,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const approve = (was: typeof now, startsItself?: ByItself) => {
     setRefused(false);
     void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
-      revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, ...(was.accepted && { accepted: was.accepted.number }), plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
+      ...(endings.length > 0 && { effects: was.effects }), revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, ...(was.accepted && { accepted: was.accepted.number }), plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
       stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id), ...(was.leftOut && { leftOut: was.leftOut.id }),
       ...((was.names || was.skipped.length > 0) && { changes: { named: (was.names?.changes ?? []).map(({ name, id, merged }) => ({ name, ...(id !== undefined && { id }), ...(merged && { merged }) })), out: (was.names?.out ?? []).map(({ id, pullRequest, unfinished }) => ({ id, ...(pullRequest !== undefined && { pullRequest }), ...(unfinished && { unfinished }) })), leftOut: was.skipped.map(({ id }) => id) } }),
       // It can be about a version before, and the page says so.
@@ -236,7 +241,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
       {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} all={on} fresh={names?.changes.filter(({ anew }) => anew).length} of={itself} />}
       <OpensDraft of={drafts} busy={change.busy} />
       {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched, word)} /></p>}
-      <Decide about={<span>{designing ? "Design" : "Brief"} {name}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={!again && <Follows view={view} begins={phases.find(({ id }) => on.some((step) => step.id === id))?.name} />}
+      <Decide showNext={endings.length > 0} about={<span>{designing ? "Design" : "Brief"} {name}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={endings.length > 0 ? endings.map(({ after, change }) => <Effects key={after.endsWith} after={after} tap="accept" title={change ? "After you approve · " + change.title : "After you approve"} />) : !again && <Follows view={view} begins={phases.find(({ id }) => on.some((step) => step.id === id))?.name} />}
          above={(running.length > 0 || ticked.length > 0) && <><Stops running={running} /><StaysHere ticked={ticked} /></>}>
         {again ? <Button variant="outline" onClick={again.leave}>Leave it as it is</Button> : write && <Button variant="outline" onClick={write}>Edit the {word}</Button>}
         {starts ? <Ways of={{ now: "Approve and start", later: "Approve, start later" }} value={later ? "later" : "now"} onValue={(way) => setLater(way === "later")}>{button}</Ways> : button}

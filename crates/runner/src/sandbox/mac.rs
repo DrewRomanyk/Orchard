@@ -40,10 +40,6 @@ pub(super) fn facts(_room: &CheckRoom) -> Result<Vec<String>> {
     Ok(Vec::new())
 }
 
-pub(super) fn try_agent(_: &Sandbox, _: &GuardCommand) -> Result<()> {
-    refused(NEEDS_LINUX)
-}
-
 pub(super) fn try_tool(_: &Sandbox, _: &GuardCommand) -> Result<()> {
     refused(NEEDS_LINUX)
 }
@@ -54,18 +50,6 @@ pub(super) fn tool_command(_: &Sandbox, _: &Path) -> (PathBuf, Vec<PathBuf>) {
 }
 
 const NEEDS_LINUX: &str = "that needs Linux with bubblewrap.";
-
-pub(super) fn agent_command(
-    _: &[(&'static str, &Path)],
-    _: &Path,
-    _: &Sandbox,
-    _: &Path,
-) -> Result<(PathBuf, Vec<PathBuf>, Ids)> {
-    refused(NEEDS_LINUX)
-}
-
-/// Each path with the disk and the number on it.
-pub(crate) type Ids = Vec<(PathBuf, (u64, u64))>;
 
 impl CheckRoom {
     fn sandboxed(&self, program: &Path, args: &[String]) -> Result<Vec<String>> {

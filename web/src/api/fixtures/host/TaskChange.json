@@ -11,6 +11,61 @@
     "title": "Quiet hours on the phone"
   },
   {
+    "afterAcceptance": {
+      "accept": [
+        {
+          "fact": {
+            "kind": "open",
+            "later": true,
+            "target": "github.com/tide/timer/main@abcdef",
+            "then": [
+              {
+                "action": "merge",
+                "conditions": [],
+                "shown": "m1"
+              }
+            ]
+          },
+          "rules": [
+            "Merge after the release."
+          ],
+          "says": "Orchard can open a pull request when the project goes on and merge it after the release."
+        }
+      ],
+      "hasWork": false,
+      "nothing": "Accepting sends nothing.",
+      "onlyAccept": [],
+      "send": [],
+      "sendDraft": []
+    },
+    "afterEnding": {
+      "accept": [
+        {
+          "fact": {
+            "kind": "open",
+            "later": true,
+            "target": "github.com/tide/timer/main@abcdef",
+            "then": [
+              {
+                "action": "merge",
+                "conditions": [],
+                "shown": "m1"
+              }
+            ]
+          },
+          "rules": [
+            "Merge after the release."
+          ],
+          "says": "Orchard can open a pull request when the project goes on and merge it after the release."
+        }
+      ],
+      "endsWith": "r",
+      "hasWork": false,
+      "nothing": "Accepting sends nothing.",
+      "onlyAccept": [],
+      "send": [],
+      "sendDraft": []
+    },
     "id": "t-1-2",
     "leftOut": {
       "at": "2026-12-21T22:20:00Z",
@@ -21,6 +76,7 @@
       ],
       "sent": true
     },
+    "merging": "The merge is in progress.",
     "out": true,
     "phaseIds": [
       "p-4",
@@ -99,6 +155,61 @@
     }
   },
   {
+    "afterAcceptance": {
+      "accept": [
+        {
+          "fact": {
+            "kind": "open",
+            "later": true,
+            "target": "github.com/tide/timer/main@abcdef",
+            "then": [
+              {
+                "action": "merge",
+                "conditions": [],
+                "shown": "m1"
+              }
+            ]
+          },
+          "rules": [
+            "Merge after the release."
+          ],
+          "says": "Orchard can open a pull request when the project goes on and merge it after the release."
+        }
+      ],
+      "hasWork": false,
+      "nothing": "Accepting sends nothing.",
+      "onlyAccept": [],
+      "send": [],
+      "sendDraft": []
+    },
+    "afterEnding": {
+      "accept": [
+        {
+          "fact": {
+            "kind": "open",
+            "later": true,
+            "target": "github.com/tide/timer/main@abcdef",
+            "then": [
+              {
+                "action": "merge",
+                "conditions": [],
+                "shown": "m1"
+              }
+            ]
+          },
+          "rules": [
+            "Merge after the release."
+          ],
+          "says": "Orchard can open a pull request when the project goes on and merge it after the release."
+        }
+      ],
+      "endsWith": "r",
+      "hasWork": false,
+      "nothing": "Accepting sends nothing.",
+      "onlyAccept": [],
+      "send": [],
+      "sendDraft": []
+    },
     "id": "t-1-2",
     "leftOut": {
       "at": "2026-12-21T22:20:00Z",
@@ -109,6 +220,7 @@
       ],
       "sent": true
     },
+    "merging": "The merge is in progress.",
     "out": true,
     "phaseIds": [
       "p-4",
@@ -187,6 +299,61 @@
     }
   },
   {
+    "afterAcceptance": {
+      "accept": [
+        {
+          "fact": {
+            "kind": "open",
+            "later": true,
+            "target": "github.com/tide/timer/main@abcdef",
+            "then": [
+              {
+                "action": "merge",
+                "conditions": [],
+                "shown": "m1"
+              }
+            ]
+          },
+          "rules": [
+            "Merge after the release."
+          ],
+          "says": "Orchard can open a pull request when the project goes on and merge it after the release."
+        }
+      ],
+      "hasWork": false,
+      "nothing": "Accepting sends nothing.",
+      "onlyAccept": [],
+      "send": [],
+      "sendDraft": []
+    },
+    "afterEnding": {
+      "accept": [
+        {
+          "fact": {
+            "kind": "open",
+            "later": true,
+            "target": "github.com/tide/timer/main@abcdef",
+            "then": [
+              {
+                "action": "merge",
+                "conditions": [],
+                "shown": "m1"
+              }
+            ]
+          },
+          "rules": [
+            "Merge after the release."
+          ],
+          "says": "Orchard can open a pull request when the project goes on and merge it after the release."
+        }
+      ],
+      "endsWith": "r",
+      "hasWork": false,
+      "nothing": "Accepting sends nothing.",
+      "onlyAccept": [],
+      "send": [],
+      "sendDraft": []
+    },
     "id": "t-1-2",
     "leftOut": {
       "at": "2026-12-21T22:20:00Z",
@@ -197,6 +364,7 @@
       ],
       "sent": true
     },
+    "merging": "The merge is in progress.",
     "out": true,
     "phaseIds": [
       "p-4",
@@ -275,6 +443,61 @@
     }
   },
   {
+    "afterAcceptance": {
+      "accept": [
+        {
+          "fact": {
+            "kind": "open",
+            "later": true,
+            "target": "github.com/tide/timer/main@abcdef",
+            "then": [
+              {
+                "action": "merge",
+                "conditions": [],
+                "shown": "m1"
+              }
+            ]
+          },
+          "rules": [
+            "Merge after the release."
+          ],
+          "says": "Orchard can open a pull request when the project goes on and merge it after the release."
+        }
+      ],
+      "hasWork": false,
+      "nothing": "Accepting sends nothing.",
+      "onlyAccept": [],
+      "send": [],
+      "sendDraft": []
+    },
+    "afterEnding": {
+      "accept": [
+        {
+          "fact": {
+            "kind": "open",
+            "later": true,
+            "target": "github.com/tide/timer/main@abcdef",
+            "then": [
+              {
+                "action": "merge",
+                "conditions": [],
+                "shown": "m1"
+              }
+            ]
+          },
+          "rules": [
+            "Merge after the release."
+          ],
+          "says": "Orchard can open a pull request when the project goes on and merge it after the release."
+        }
+      ],
+      "endsWith": "r",
+      "hasWork": false,
+      "nothing": "Accepting sends nothing.",
+      "onlyAccept": [],
+      "send": [],
+      "sendDraft": []
+    },
     "id": "t-1-2",
     "leftOut": {
       "at": "2026-12-21T22:20:00Z",
@@ -285,6 +508,7 @@
       ],
       "sent": true
     },
+    "merging": "The merge is in progress.",
     "out": true,
     "phaseIds": [
       "p-4",
@@ -363,6 +587,61 @@
     }
   },
   {
+    "afterAcceptance": {
+      "accept": [
+        {
+          "fact": {
+            "kind": "open",
+            "later": true,
+            "target": "github.com/tide/timer/main@abcdef",
+            "then": [
+              {
+                "action": "merge",
+                "conditions": [],
+                "shown": "m1"
+              }
+            ]
+          },
+          "rules": [
+            "Merge after the release."
+          ],
+          "says": "Orchard can open a pull request when the project goes on and merge it after the release."
+        }
+      ],
+      "hasWork": false,
+      "nothing": "Accepting sends nothing.",
+      "onlyAccept": [],
+      "send": [],
+      "sendDraft": []
+    },
+    "afterEnding": {
+      "accept": [
+        {
+          "fact": {
+            "kind": "open",
+            "later": true,
+            "target": "github.com/tide/timer/main@abcdef",
+            "then": [
+              {
+                "action": "merge",
+                "conditions": [],
+                "shown": "m1"
+              }
+            ]
+          },
+          "rules": [
+            "Merge after the release."
+          ],
+          "says": "Orchard can open a pull request when the project goes on and merge it after the release."
+        }
+      ],
+      "endsWith": "r",
+      "hasWork": false,
+      "nothing": "Accepting sends nothing.",
+      "onlyAccept": [],
+      "send": [],
+      "sendDraft": []
+    },
     "id": "t-1-2",
     "leftOut": {
       "at": "2026-12-21T22:20:00Z",
@@ -373,6 +652,7 @@
       ],
       "sent": true
     },
+    "merging": "The merge is in progress.",
     "out": true,
     "phaseIds": [
       "p-4",
@@ -451,6 +731,61 @@
     }
   },
   {
+    "afterAcceptance": {
+      "accept": [
+        {
+          "fact": {
+            "kind": "open",
+            "later": true,
+            "target": "github.com/tide/timer/main@abcdef",
+            "then": [
+              {
+                "action": "merge",
+                "conditions": [],
+                "shown": "m1"
+              }
+            ]
+          },
+          "rules": [
+            "Merge after the release."
+          ],
+          "says": "Orchard can open a pull request when the project goes on and merge it after the release."
+        }
+      ],
+      "hasWork": false,
+      "nothing": "Accepting sends nothing.",
+      "onlyAccept": [],
+      "send": [],
+      "sendDraft": []
+    },
+    "afterEnding": {
+      "accept": [
+        {
+          "fact": {
+            "kind": "open",
+            "later": true,
+            "target": "github.com/tide/timer/main@abcdef",
+            "then": [
+              {
+                "action": "merge",
+                "conditions": [],
+                "shown": "m1"
+              }
+            ]
+          },
+          "rules": [
+            "Merge after the release."
+          ],
+          "says": "Orchard can open a pull request when the project goes on and merge it after the release."
+        }
+      ],
+      "endsWith": "r",
+      "hasWork": false,
+      "nothing": "Accepting sends nothing.",
+      "onlyAccept": [],
+      "send": [],
+      "sendDraft": []
+    },
     "id": "t-1-2",
     "leftOut": {
       "at": "2026-12-21T22:20:00Z",
@@ -461,6 +796,7 @@
       ],
       "sent": true
     },
+    "merging": "The merge is in progress.",
     "out": true,
     "phaseIds": [
       "p-4",

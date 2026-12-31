@@ -1,4 +1,4 @@
--- Restore the schema before changes of a task, from data version 85.
+-- Restore the schema before changes of a task, including data from before the history of a sending.
 -- The columns and the table go separately for the partial upgrades.
 DROP INDEX one_name;
 ALTER TABLE still_resting RENAME TO waits_by_change;

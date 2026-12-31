@@ -85,6 +85,12 @@ pub(crate) enum About<'a> {
     Phase(&'a str),
     Task(&'a str),
     Project(&'a str),
+    /// What the owner agrees to. An unconfirmed link can block an action,
+    /// but removing it must never broaden what was on the approval card.
+    Terms {
+        artifact: &'a str,
+        task: &'a str,
+    },
     /// Done for this task. It also changes what every other task sees that has the artifact, so theirs
     /// count too.
     Artifact {
@@ -109,6 +115,13 @@ async fn holders(
         ),
         About::Task(id) => ("SELECT ?3", "NULL", id, ""),
         About::Project(id) => ("NULL", "SELECT ?3", id, ""),
+        About::Terms { artifact, task } => (
+            "SELECT ?4 UNION SELECT task FROM artifact_links
+                WHERE space=?1 AND artifact=?3 AND ended IS NULL AND confirmed",
+            "NULL",
+            artifact,
+            task,
+        ),
         About::Artifact { artifact, task } => (
             "SELECT ?4 UNION SELECT task FROM artifact_links
                 WHERE space=?1 AND artifact=?3 AND ended IS NULL",

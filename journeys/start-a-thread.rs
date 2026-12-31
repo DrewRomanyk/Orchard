@@ -1,4 +1,6 @@
 // Guards rights, tap, data: an agent in a thread has no way to a project, and a tap starts one once
+// Runs with: start
+// In Orchard: no, A local port
 //! The owner thinks something over with an agent, in a thread that belongs to no project. The real
 //! `orchard` program over real HTTP, with real processes. Only the agent's thinking is a script.
 #![cfg(unix)]
@@ -960,6 +962,9 @@ fn the_same_tap_twice_at_once_is_one_thread_and_one_message() {
     let mut more = write(&done, Some("And now?"));
     more["requestId"] = json!("one-message");
     twice(&at(&thread, "/messages"), &more);
+    let messages = orchard.get(&at(&thread, "/messages"));
+    assert_eq!(messages[0]["receipt"], "one-start");
+    assert_eq!(messages[2]["receipt"], "one-message");
     until(&orchard, &thread, "idle");
     let said = says(&orchard, &thread);
     assert_eq!(said.len(), 4, "{said:?}");

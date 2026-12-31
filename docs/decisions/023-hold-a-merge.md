@@ -1,39 +1,19 @@
-# 023 · A hold on one merge, and what a merge by itself needs
+# 023 · Holding one merge
 
-**Decided by the owner** ([many changes](../proposals/many-changes.md#the-way-of-one-change)): something can hold back the merge of one change, with a button in Orchard or a label at the pull request. The page says what holds and who set it. Whoever takes a hold away starts nothing that nobody approved. How it is built stands below.
+An owner can [hold a change](../proposals/many-changes.md#the-way-of-one-change) in Orchard. A label on the pull request can also hold it. While either holds, or nobody can tell, every merge waits. This includes a queue request, a retry and a comment that tells a bot to merge. A tap is refused with the reason and discarded.
 
-## What holds
+## Which change
 
-- **The owner, in Orchard:** a row for that one change in the table of [what always needs a person](021-needs-a-person.md). It is a question of its own and no fourth level there, because it stops more: also the owner's own tap. A setting asks for a person, a hold says "not now" to everybody.
-- **Anybody who may set a label where it is.** The kind says in each reading whether somebody does. For a pull request that is a label with one of the owner's words in it: `hold`, `on hold`, `do not merge`, `don't merge` and `dnm` to begin with, and others for each repository if they like.
-- **A hold is about the change, not about its commit.** A later commit is on hold too. If two kinds know the same link, a hold at one of them counts for both. For the other one that is what the last look said, and if that one did not say anything yet or cannot be read now, it is unknown.
-  - An entry says nothing any more if its link ended, its task was dropped, its project is archived, or its source says that it is gone. Nobody looks at it then, so its last word would hold the change for ever. Every other one is looked at as long as the change is, also if its own task is finished.
-  - The owner's own hold stays all the same, also when the project goes in which it was set. It belongs to the entry where they set it. The page of each other one that is the same change says which one that is, and can end it too. If the owner set two holds, each of them has an end of its own.
-  - **Two entries are the same change if they ever named the same address, or each of them did with a third one.** That stays so. If the change gets another address, such as after its repository moved, one of its entries can hear of that later than the other, or never, and the hold still counts.
-  - **Nobody can tell which of the two went elsewhere since,** so this holds too much rather than too little. A card that names one pull request today and another one tomorrow holds both, until its own hold or label is gone or nobody needs the card any more. But what holds one of the two pull requests holds nothing at the other one.
-  - **Two entries of one kind are never the same change,** because their kind gave them two IDs. A new repository can have the old name of one that moved, and its pull request with the same number is another one. So a hold on one card is none for the merges of another card, but each of the two holds the pull request that they name.
+- The owner's hold stays on the card where they set it, across commits and changes of address. It counts on every card at the same address now. A previous address creates no link between two changes.
+- When the owner deletes a project, only an active hold survives. Orchard keeps who set it and when, and hashes of the card identity and current address so the owner can still remove it. No list of commits is kept.
+- A label counts on a card that Orchard still reads. A failure to read it leaves a known hold in place. An entry that is gone, unlinked or only in dropped or archived work no longer supplies a reading. The pull request program recognizes the owner's label words for that repository.
+- A hold can be set from an old page. Taking it away names the hold on screen so that a newer hold stays in place.
 
-**Unknown is no "no".** If GitHub does not answer, or shows only a part of the labels, nothing merges, whoever wants it.
+## After the last hold
 
-## When it is asked
+A complete reading that began after the release must establish the newest commit and its checks and reviews. A fresh reading can itself establish that a label went away. A merge tap from before the hold cannot be used again. The hold gives no right and ends no approval after a draft.
 
-1. In the transaction that writes a merge down, by a rule, by an agent with the right to it, or by the owner's tap. A look right before that says what is there now.
-2. Once more in the store when the program has everything ready. A kind that can tell about merges has to ask for that in every action, or Orchard does not take it. For the program of another kind, which asks nothing, Orchard does it as the last thing before it starts it.
-3. The program reads the labels and the newest commit itself as the last thing before it merges, or before it writes the comment that has a bot merge. That comes after the yes of the store, which can take a minute while the database is busy. If it finds a hold, it says so with an answer of its own, also if the commit is another one by then. What was there counts as held, and for whatever else knows the change it is on hold until the next look.
-
-What counts as a merge is what [021](021-needs-a-person.md#what-counts-as-a-merge-and-as-a-flag) counts as one, so a comment with `/merge` is on hold too. The version in the owner's own words is filled in before that. A schedule for a flag asks none of this, so none of its steps may count as a merge, also not the one that turns the flag off.
-
-**Two gaps stay open.** A label that somebody sets in the moment between the last question and the merge comes too late: GitHub compares the commit, and knows no such condition for a label. For a comment that a bot waits for it compares the commit neither, so a push in that moment is missed there too. The bot does its part whenever it gets to it, and if the words name no commit, that can be a later one. And once a merge waits in GitHub's own line, or GitHub merges by itself, Orchard has no part in it. The page says so beside the hold.
-
-## The end of a hold merges nothing
-
-Every version that was there while it was on hold is remembered as a hash, including one seen only on the first of two looks or in the last check before a write, whichever entry of the change saw it, and also one that came unseen during that time. So a look that was on its way when the hold ended is not enough: the first one that begins after the end is the last whose version counts as held. The same holds for an entry that is linked only after the hold ended, however long ago that was, because it can call the same version by another name: what its first look finds counts too. A rule asks the owner for each of those instead of acting. From the next version on it acts again. While something is on hold, nobody is asked about its merge, so Home stays quiet.
-
-**A tap from before a hold does not outlive it.** Setting a hold gives every entry of the change a new reading, even if the files are the same. A merge or a yes after a draft has to name a reading from then or later, because its tap can be on its way without an action yet. A yes after a draft already given ends too. If its program has not asked for the last time yet, it does not merge, also if the hold is over by then. If the program asks nothing itself, Orchard asks right before it starts it, after everything else that can take a while. Other taps go on, such as a comment that says why this has to wait.
-
-**A hold also outlives every project that knew the change.** An entry that goes with its project goes on counting for the others if it was ever held, or if it is the same change as one that stays. So deleting a project neither puts something on hold nor frees anything, and a hold stays the one that it was: it is copied nowhere, and it ends once. Orchard keeps hashes of the entry's addresses, of its ID and kind and of the versions that were held, and who holds it and when they set that. Nothing else stays. If the same entry is added again, all of that is its own again, and what was held only once waits for a tap.
-
-A hold is set at once, also from an old page, because it only takes away. Its end names it by its number, so an old page ends no newer one.
+If an existing rule covers the change, it can now merge by itself. When the owner removes a hold, the page says so before the tap. A draft approval still has to cover that commit and those terms. Without permission the owner decides as usual.
 
 ## What a merge needs that nobody taps for
 
@@ -45,7 +25,8 @@ The conditions of a rule are the owner's. These come on top, and no rule can lea
 | Checked | All checks ended for exactly this commit, and none failed | Only if the source has no check at all: every check of the project passed on these files |
 | Reviewed | Somebody who may write there approved exactly this commit | Every review that the workflow asks for found nothing in these files. If it asks for none, the owner accepted them |
 
-- **What Orchard knows counts for a commit that Orchard sent to this pull request,** because that has exactly the files of the result. Somebody else's commit on top has none of it.
+- **For a change that Orchard sent, the current result must be accepted in Orchard.** The owner, Lead or checks can accept it where allowed. A rule or bot needs the exact sending and accepted result when it reserves a merge and again before it goes out. A replacement ends that reservation even when the commit stays the same. An approval at the source can satisfy review only. A pull request linked by hand alone still follows its own rule.
+- **Taking a result back bars its commit from automatic merging.** Reopening accepted work or sending it back does this. A new run that replaces an undecided result after a note or a failed check leaves the decision to the workflow. A push in progress gives the old commit no right. Until Orchard knows whether the new commit reached GitHub, that one waits too. The next commit needs its own checks and reviews. If the task uses the very same commit again, only the owner's own new acceptance counts. The owner can still merge it with a tap when nothing holds it. A request already with GitHub can still go through and the card says so.
 - **Every review counts, not the newest one.** While one that the workflow asks for has not ended with "clear" on exactly this commit, nothing merges it by itself, also with an approval at GitHub. A step that is off or was left out asks for nothing. If the owner accepted a review that found something, the merge waits for their tap.
 - **What an agent says about its own work counts for nothing,** and neither does a Lead's yes to a result.
 - A kind that says nothing about merges gets no merge by itself, except with both from Orchard.
@@ -53,10 +34,12 @@ The conditions of a rule are the owner's. These come on top, and no rule can lea
 
 The rule is in [core](../../crates/core/src/merging.rs) and what it is asked about in the [store](../../crates/store/src/holds.rs).
 
-## Where Orchard checks
+## When Orchard checks
 
-- The Host records each answer in `observe` before another look can replace it. This includes a batch, each single retry, a second look for parts, a late answer and a hold reported by the action itself. A label or an Orchard hold covers the commit in that answer.
-- `changed_hold` ends earlier taps, pending merges and draft approvals across the known addresses. It runs when a hold starts or ends, when an entry stops being read and when a link or reading first connects entries with a history of holds.
-- `merge_gate` checks the final input in the write for a tap or a rule, including proposals and retries, and before a waiting program may send or start. A rollout refuses merges. The pull request program checks labels both in the extra look at failed checks and just before a merge, a queue request or a comment to a bot.
+A complete reading can report a hold even if the rest of the batch fails or another look follows for parts. An answer rejected as older changes nothing. The store checks the final action and input in the transaction that starts it and once more before sending. A rollout refuses merges.
 
-The journey `every_way_to_see_a_hold_or_start_a_merge_is_known` lists the callers and writes.
+A draft can change results without changing files. Each sending keeps the results it named, in the same write that changes them. When the owner accepts the same files again without sending, that acceptance goes in the history of just the pull request and commit that already have those files. An older draft has no such record. If its files were taken back and Orchard cannot tell which commit that was, it waits for the owner's new acceptance and says why. A change linked from outside has no such result to check.
+
+A pending merge reserves its place until the last permission. A hold, a stop or a failed last check cancels the reservation in the same write that restores any previous retry. Only the program's own refusal can spend a try before permission. The operation that saw a label keeps its words. Other cards say only that a hold stopped them. Those words never decide what can happen. The cancelled request spends no try. A program that breaks before permission leaves its reason even if it never asked. To keep a broken program from starting over and over, a rule waits five minutes, then fifteen. After three failures for the same action and commit the owner gets one question and can try again. A hold, a pause and stopping Orchard do not count as failures. When an unconfirmed link alone makes a rule ask, a replacement question lasts only as long as the link too. An explicit decline still counts.
+
+The pull request program reads the labels and commit itself just before sending. Orchard can miss a label that comes and goes between readings, or a change after that last look. A hold cannot recall a request already with a bot or a queue. The page shows where to stop one that Orchard knows about.

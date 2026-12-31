@@ -1,5 +1,5 @@
 {
-  "why": "The original path no longer exists",
+  "why": "The original path no longer exists, and the flag can be in the file that was moved",
   "steps": [
     {
       "files": {"flags.json": "{\"flags\":{\"menu\":{\"state\":\"ENABLED\",\"variants\":{\"a\":true,\"b\":false},\"defaultVariant\":\"b\",\"targeting\":{\"fractional\":[[\"a\",1],[\"b\",3]]}},\"other\":{\"state\":\"DISABLED\",\"variants\":{\"x\":1}}}}"},
@@ -9,9 +9,9 @@
     },
     {
       "files": {"flags.json": null},
-      "events": ["gone"],
+      "events": [],
       "ask": {"question": "look", "artifacts": [{"id": "{folder}/flags.json#menu"}]},
-      "answers": [{"id": "{folder}/flags.json#menu", "gone": "The file is absent at this path."}]
+      "answers": [{"id": "{folder}/flags.json#menu", "unknown": "The file is absent at this path."}]
     }
   ]
 }

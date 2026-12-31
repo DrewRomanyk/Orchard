@@ -2,7 +2,7 @@
 //! says. It only ever takes away. See decision 021.
 
 use crate::{
-    artifact::{ByShare, Condition, Of, Test, Value, Values},
+    artifact::{ByShare, Choice, Condition, Of, Test, Value, Values},
     effective::Later,
 };
 
@@ -109,9 +109,18 @@ impl Does<'_> {
     /// off, and only the merge if turning it off merges too. **What nobody can be sure about is more of them, never less.** A comment can make a bot merge,
     /// and that both writes and merges.
     pub fn all(self) -> Vec<Action> {
+        self.effects(false)
+    }
+
+    /// What the rule could do before the exact input is known.
+    pub fn for_choice(self, choice: &Choice) -> Vec<Action> {
+        self.effects(choice.leaves_open())
+    }
+
+    fn effects(self, open: bool) -> Vec<Action> {
         let is_words = |name: &str| self.kind == PULL_REQUEST && WORDS.contains(&name);
         let writes = is_words(self.runs) || is_words(self.name);
-        if self.turns_off() {
+        if !open && self.turns_off() {
             return self
                 .merges(writes)
                 .then_some(Action::Merge)
@@ -121,7 +130,7 @@ impl Does<'_> {
         let is_flag = self.share.is_some() || self.kind == FLAG;
         let is_known = is_words(self.runs) || self.kind == PULL_REQUEST && merge(self.runs);
         [
-            (self.merges(writes), Action::Merge),
+            (open || self.merges(writes), Action::Merge),
             (writes, Action::Answer),
             (is_flag, Action::Flag),
             (!is_flag && !is_known, Action::Outside),

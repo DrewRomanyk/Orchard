@@ -1,5 +1,5 @@
 // Guards tap, data: a row of a menu takes no tap that was meant for another one, and no answer reads as not sent
-import { audit, choices, dock, doing, expect, more, NOTHING_SENT, presses, reads, tapsBeside, test, UNCLEAR } from "./orchard.ts";
+import { audit, choices, dock, doing, expect, holdRequest, more, NOTHING_SENT, presses, reads, tapsBeside, test, UNCLEAR } from "./orchard.ts";
 import type { Locator, Page } from "@playwright/test";
 
 // What the owner chooses on a task: a list opens on its button, and what needs words beside the task. Nothing opens in the middle.
@@ -267,6 +267,45 @@ for (const [which, name] of [["first", "Write the first-run guide"], ["last", "S
   });
 }
 
+test("typing while a late list settles still lets a tap choose a filtered row afterwards", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs");
+  const list = holdRequest(orchard.mock, "GET", "/api/tasks/t-logs/waits");
+  const menu = await choices(page, WAIT);
+  await list.asked;
+  const field = menu.getByRole("combobox");
+  await field.focus();
+  // Type as soon as the rows arrive, even when the test runner is busy.
+  await menu.evaluate((box, name) => {
+    let typed = false;
+    const look = new MutationObserver(() => {
+      if (!typed) {
+        if (!box.querySelector("[data-moved]")) return;
+        typed = true;
+        document.execCommand("insertText", false, "late saves");
+        return;
+      }
+      const rows = [...box.querySelectorAll("[role=option]")];
+      if (rows.some((one) => one.textContent!.includes("first-run guide"))) return;
+      look.disconnect();
+      const choice = rows.find((one) => one.textContent!.includes(name))!;
+      choice.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    });
+    look.observe(box, { subtree: true, attributes: true, childList: true });
+  }, LATE);
+  await page.waitForTimeout(400);
+  list.release();
+  await expect(field).toHaveValue("late saves");
+  await expect(row(menu, /first-run guide/)).toHaveCount(0);
+  await expect(menu).toContainText("The list had just moved, so nothing was sent.");
+  expect(orchard.sent()).toEqual([]);
+  // Give the guard its full half second. A single tap must work now.
+  await page.waitForTimeout(600);
+  const { x, y, width, height } = (await row(menu, new RegExp(LATE)).boundingBox())!;
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await expect(menu).toHaveCount(0);
+  expect(orchard.sent()).toMatchObject([{ path: "/api/tasks/t-logs/waits", body: { waits: [{ on: "t-late" }] } }]);
+});
+
 test("a finger that was down before the list came chooses no row by going up, however long it rests", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
   const { mock } = orchard;
@@ -378,11 +417,12 @@ test("a new initiative is made beside the task and takes it at once", async ({ p
   await calendar.locator("[data-day]", { hasText: /^15$/ }).click();
   await expect(calendar).toHaveCount(0);
   await audit(page);
-  orchard.mock.slow = 500;
+  const pendingChange = orchard.mock.holdChange();
   await form.getByRole("button", { name: "Create initiative" }).click();
+  await pendingChange.asked;
   for (const one of [name, form.getByLabel("What is it about?"), form.getByLabel("Reached when")]) await expect(one).toBeDisabled();
+  pendingChange.release();
   await expect(form).toHaveCount(0);
-  orchard.mock.slow = 0;
   if (phone()) await page.getByRole("link", { name: "About this task" }).click();
   await expect((phone() ? page : page.getByRole("navigation", { name: "Where you are" })).getByRole("link", { name: "Logs", exact: true })).toBeVisible();
   const { initiativeId } = orchard.mock.task("t-logs");
@@ -557,9 +597,11 @@ test("a panel for something that is over by now says so", async ({ page, orchard
 test("an answer that comes late closes only its own panel", async ({ page, orchard }) => {
   await orchard.open("tasks/t-aside");
   const form = await more(page, "Drop this task…");
-  orchard.mock.slow = 600;
+  const pendingChange = orchard.mock.holdChange();
   await form.getByRole("button", { name: "Drop this task" }).click();
+  await pendingChange.asked;
   await page.goto(`${orchard.url}#/tasks/t-aside?panel=task.t-aside`);
+  pendingChange.release();
   await expect.poll(() => orchard.mock.task("t-aside").stage).toBe("dropped");
   await page.waitForTimeout(700);
   await expect(page).toHaveURL(/panel=task\.t-aside/);
@@ -643,12 +685,14 @@ test("however much a menu has to say, none of its rows lies over the words", asy
 
 test("an answer that comes late closes only its own menu", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
-  orchard.mock.slow = 1500;
+  const pendingChange = orchard.mock.holdChange();
   let menu = await choices(page, WAIT);
   await row(menu, new RegExp(LATE)).click();
+  await pendingChange.asked;
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
   menu = await choices(page, "Put it into an initiative…");
+  pendingChange.release();
   await expect.poll(() => orchard.mock.task("t-logs").plan.waits.length).toBe(1);
   await page.waitForTimeout(1700);
   await expect(row(menu, "New initiative…")).toBeVisible();
@@ -659,10 +703,12 @@ test("a new initiative takes the task also if the panel is closed before it is t
   const form = doing(page);
   await form.getByLabel("Name").fill("Logs that people read");
   await form.getByLabel("What is it about?").fill("Nobody scrolls for an error.");
-  orchard.mock.slow = 600;
+  const pendingChange = orchard.mock.holdChange();
   await form.getByRole("button", { name: "Create initiative" }).click();
+  await pendingChange.asked;
   await page.getByRole("button", { name: "Close the panel" }).click();
   await expect(form).toHaveCount(0);
+  pendingChange.release();
   await expect.poll(() => orchard.mock.task("t-logs").initiativeId).not.toBe(undefined);
 });
 

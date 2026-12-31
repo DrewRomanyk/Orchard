@@ -35,9 +35,9 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 - A guard that somebody killed. The Host then ends what it surely knows, and names other programs that could be the run's without ending them, because they can be the owner's. The stop stays unconfirmed until they are gone or the computer started again, which is the only way if the system hides processes (`hidepid`). A program that left the guard's control group is missed, and so is one that was moved together with a guard that could not notice it any more.
 - In a container, start it with `--init`, so that something collects what has ended.
 
-**On a Mac it means that Orchard found nothing more.** It looks every two seconds and at the stop. A program that detached between two looks is ended if it has the run's `TMPDIR`, also in the form that Claude Code gives its commands. If it only works in the run's folders, or nobody can tell for certain whose `TMPDIR` it has, it stays and the log names it. One with neither trace is [not found](../../docs/decisions/008-runner-contract.md#2-what-the-built-in-runner-can-promise).
+**On a Mac it means that Orchard found nothing more.** It looks every two seconds and at the stop. A program that detached between two looks is ended if it has the run's `TMPDIR`, also in the form that Claude Code gives its commands. If it only works in the run's folders, or nobody can tell for certain whose `TMPDIR` it has, it stays and the log names it. One with neither trace is [not found](../../docs/decisions/008-runner-contract.md#what-the-built-in-runner-can-promise).
 
-**Limits:** no file over 8 GB, and 1,000 more processes than when the run began, on Linux 4,000 more threads. The system counts all programs of the owner together, so other work on the computer can use this up, and then the agent sees "Resource temporarily unavailable". Only a closed room for an agent counts for itself, from Linux 5.14 on: 1,000 for each. In a container `pids.max` counts too.
+**Limits:** no file over 8 GB, and 1,000 more processes than when the run began, on Linux 4,000 more threads. The system counts all programs of the owner together, so other work on the computer can use this up, and then the agent sees "Resource temporarily unavailable". In a container `pids.max` counts too.
 
 **Memory has no limit.** If it runs out on Linux, the kernel ends something of an agent or a check before Orchard, as long as Orchard needs less than half of the memory itself (`oom_score_adj`, 500 higher than its own). It also ends them before the owner's other programs that need less than half. This is against accidents: a program can undo it for itself. A Mac has no such order.
 
@@ -160,33 +160,19 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 
 ## Only the gateway
 
-`OnlyGateway` holds a run on an account that is paid by use to one server. Linux only. Its program gets a network of its own with one way out, the same as in the closed room below. Files, variables and processes stay as they are.
+`OnlyGateway` holds a run on an account that is paid by use to one server. Linux only. Its program gets a network of its own with a proxy in the Host that accepts `CONNECT` for the confirmed name and port. The tool keeps its files, input and process list. Its own sandbox still has to protect its commands.
 
 - **`try_out`** builds one, and a second network in it as a tool does. If that fails, no run starts on such an account. Ubuntu 24.04 needs [one more step by an administrator](../../docs/start-on-linux.md#one-sandbox-inside-another), and root is refused.
 - **What stays open:** other programs on this computer, through a socket that is a file, such as Docker's or systemd's. Those of `systemd-resolved` and `nscd` are covered as they are at the start, but not after a restart of the service, and no other service that looks up names is.
 - **Behind a proxy** (`Route::Proxy`) Orchard asks the proxy for the gateway by name, and the proxy decides where that leads. A proxy with a sign-in does not work yet.
-
-## A closed room for an agent
-
-`AgentRoom` builds a room for a whole agent and holds it with a guard. Linux only. Nothing in Orchard starts an agent in one any more, only the tests here. It goes too ([#285](https://github.com/Zulbi-Labs/Orchard/issues/285)). `sh scripts/try-linux-sandbox.sh` says whether a computer can build one. `try_out`, `start` and `end_room` are for the Host alone, and nothing here checks who asks.
-
-- **It holds what the owner confirmed,** looked at again before each start, and a network with nothing but one way out: a small proxy in the Host's process that knows `CONNECT name:port` for the confirmed servers.
-- **A server is on the internet, in the owner's own network or on this computer.** The owner confirms which. A name may change its address, but not its kind. Addresses such as 169.254.169.254 are never reached.
-- **The Host's port leads only to the tools of this run,** and only for the session that calls one first.
-- **The log names each connection,** its time and its size, and never its content.
-- **A room cannot hold up the connections of another.** All rooms together use half of the files that the Host may open, and one at most a sixteenth of that and 100 connections. With a limit of 1,024 files some eight rooms are too many. `orchard serve` raises it to 8,192 where it may.
+- **For direct connections** the owner confirms whether the gateway is on the internet, in their network or on this computer. Orchard checks the addresses again when connecting. It refuses addresses such as 169.254.169.254.
+- **The Host's port** serves only this run's worker routes, including its token helper. Each request needs the run's token.
+- **The log** reports connections and byte counts without reading the content.
+- **All runs together** can use half of the files the Host may open. Each gets a sixteenth of that share for connections, with a minimum of one and a maximum of 100. `orchard serve` raises the file limit to 8,192 where it may.
 - **A program that left gives its place back** after about a minute, and after about seven if a server takes nothing. One that waits for its answer keeps its place. The server still gets the rest of an upload, as long as it takes something every 60 seconds. Otherwise it sees a connection that broke off, never a normal end.
-- **A run gets one room at most,** and it ends with its guard. After a restart of the computer every room counts as ended.
-- The kernel refuses an agent what it refuses a check, except namespaces and the limit for copies of memory, which Codex needs for its own sandbox.
-
-What stays open:
-
 - **A confirmed server can receive anything that the agent can read,** and Orchard does not look into the connection. A large provider has many names behind one address.
 - Orchard knows only the networks that this computer is in. An address behind another router counts as on the internet.
-- A folder from inside a closed one that is mounted elsewhere is not recognized. The owner confirms each path.
-- An agent reaches more of the kernel than a check, through namespaces of its own.
-- `/tmp` is memory without a limit, so a room can fill the computer's memory.
-- If the guard is killed in its first milliseconds, half of bubblewrap can stay behind. The place then stays taken until somebody ends that process.
+- The filter for system calls differs from the one for checks. A tool may create namespaces for its commands and set the limit for copies of its memory, which Codex needs. This exposes more of the kernel than a check can reach.
 
 ## Checks
 
@@ -219,11 +205,11 @@ Orchard takes `/usr/bin/bwrap`, or the first one from its `PATH` that works, and
 |---|---|
 | Bubblewrap is missing | `sudo apt install bubblewrap` or `sudo dnf install bubblewrap` |
 | AppArmor forbids it, as on Ubuntu 24.04 | [Three commands](../../docs/start-on-linux.md#1-install-what-is-missing). There is no clean way without an administrator. |
-| AppArmor forbids a second sandbox inside the first | [One sandbox inside another](../../docs/start-on-linux.md#one-sandbox-inside-another), only for an account that is paid by use and a closed room |
+| AppArmor forbids a second sandbox inside the first | [One sandbox inside another](../../docs/start-on-linux.md#one-sandbox-inside-another), only for an account paid by use |
 | User namespaces are switched off | `echo user.max_user_namespaces=10000 \| sudo tee /etc/sysctl.d/60-orchard.conf && sudo sysctl --system`, or the same with `kernel.unprivileged_userns_clone=1`. Orchard says which. |
 | A container forbids it | Whoever starts the container has to allow user namespaces. Podman does by default, Docker does not. |
 
-**Try a computer first.** `sh scripts/try-linux-sandbox.sh` attacks the same room and says what was kept. It changes nothing, needs no administrator, and what it prints names no person and no folder.
+**Try a computer first.** `sh scripts/try-linux-sandbox.sh` tests the check sandbox. The script changes nothing, needs no administrator, and what it prints names no person and no folder. Orchard tests the network of a gateway separately when it checks the account and again before the run.
 
 **In a container without a process list of its own,** as Podman and Docker start one, a check can read the names and command lines of all programs there, with any password in them. Orchard says so at its start and in every result. `--security-opt unmask=ALL`, and with SELinux also `--security-opt label=disable`, close this, but the container itself is then kept apart less strictly. A folder that Podman mounts from the computer around cannot be shown to a check without `label=disable`.
 

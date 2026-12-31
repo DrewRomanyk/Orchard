@@ -177,6 +177,14 @@ test("a test that only a Mac has, and one that asks for the system, needs a mark
   assert.deepEqual(wrong("crates/a/src/one.rs"), []);
 });
 
+for (const after of [' /* formerly #[path = "old.rs"] */', '\n#[doc = "a \\" b"]']) {
+  test('a module keeps its path and gate across' + after, () => {
+    write("crates/a/src/old.rs", "");
+    write("crates/a/src/lib.rs", '#[cfg(target_os = "macos")]\n#[path = "one.rs"]' + after + '\nmod other;\n');
+    assert.match(wrong("crates/a/src/one.rs")[0], /has the test works/);
+  });
+}
+
 test("where code differs by system, a test beside it or the named one elsewhere has a mark", () => {
   const code = 'fn a() { if cfg!(target_os = "linux") {} }\n';
   const said = (file, text) => {

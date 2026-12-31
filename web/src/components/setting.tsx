@@ -52,7 +52,7 @@ export function Fold({ written = false, also, called, children, ...of }: Omit<Pa
   return (
     <Setting {...of} end={
       <div className="flex items-center gap-1">
-        {!written && <Button variant="outline" size="sm" className="touch:min-h-touch" aria-expanded={open} aria-label={`${open ? "Close" : "Change"} ${called}`} onClick={() => unfold(!open)}>{open ? "Close" : "Change"}</Button>}
+        <Button disabled={written} variant="outline" size="sm" className="touch:min-h-touch" aria-expanded={open} aria-label={`${open ? "Close" : "Change"} ${called}`} onClick={() => unfold(!open)}>{open ? "Close" : "Change"}</Button>
         {also}
       </div>
     }>

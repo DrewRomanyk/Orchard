@@ -9,13 +9,25 @@ pub const BEFORE_HOLDS: &[&str] = &[
     WHERE r.replaced = 0 AND (r.state = 'no_answer'
         OR (r.state = 'failed' AND r.stopped = 'last_try'
             AND ((a.gone = 0 AND a.version = r.version) OR a.older_held = 1)))",
+    "DROP TABLE merge_failures",
+    "DROP TRIGGER sending_result_changed",
+    "DROP TRIGGER drafts_insert",
+    "DROP TABLE sending_results",
+    "CREATE TRIGGER drafts_insert AFTER INSERT ON sendings WHEN new.by_design IS NOT NULL BEGIN
+        UPDATE sendings SET result = coalesce((SELECT t.result FROM task_results t
+            WHERE t.space = new.space AND t.task = new.task AND t.files = new.files), result)
+        WHERE space = new.space AND id = new.id;
+    END",
     "DROP VIEW same_changes",
     "DROP TABLE artifact_addresses",
-    "DROP TABLE held_versions",
+    "ALTER TABLE artifacts DROP COLUMN queue_seen",
     "ALTER TABLE artifacts DROP COLUMN hold",
-    "ALTER TABLE artifacts DROP COLUMN held_until",
+    "ALTER TABLE artifacts DROP COLUMN look_after_hold",
     "ALTER TABLE artifacts DROP COLUMN merge_after",
-    "ALTER TABLE artifact_actions DROP COLUMN held",
+    "ALTER TABLE artifact_actions DROP COLUMN merge_send",
+    "ALTER TABLE artifact_actions DROP COLUMN merge_grounds",
+    "ALTER TABLE artifact_actions DROP COLUMN only_link",
+    "ALTER TABLE action_requests DROP COLUMN previous_try",
     "DROP TRIGGER needs_person_insert",
     "DROP TRIGGER needs_person_update",
     "DROP INDEX needs_person_once",

@@ -1,6 +1,6 @@
 // Guards data: a project is added once
 import type { Page } from "@playwright/test";
-import { useRepository, expect, more, SEND, test, type Orchard } from "./orchard.ts";
+import { useRepository, expect, more, rested, SEND, test, type Orchard } from "./orchard.ts";
 
 // "Send it again to find out. It will not be created twice." That is a promise, whatever changed since the first tap.
 
@@ -191,6 +191,84 @@ for (const [what, meanwhile] of Object.entries({
   });
 }
 
+for (const how of ["tap", "Enter", "double tap", "double tap when the first arrived", "Space held across reconnect"]) test(`a quick retry by ${how} after a lost answer never goes unexplained`, async ({ page, orchard }) => {
+  await orchard.open("threads/h2");
+  const words = page.getByRole("textbox", { name: "Write back" });
+  const send = button(page, SEND);
+  await words.fill("Count the rows");
+  await expect(send).toHaveAttribute("aria-disabled", "false");
+
+  // Hold the reconnect until the second press. A normal Playwright click waits for it and retries a missed tap.
+  const arrived = how === "double tap when the first arrived";
+  orchard.mock.loseNews = arrived;
+  const back = Promise.withResolvers<void>();
+  const attempts: unknown[] = [];
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    if (request.method() === "POST" && request.url().endsWith("/messages")) {
+      attempts.push(request.postDataJSON());
+      if (attempts.length === 1) {
+        if (arrived) expect((await route.fetch()).ok()).toBe(true);
+        return route.abort();
+      }
+    }
+    if (attempts.length) await back.promise;
+    await route.fallback();
+  });
+  const held = how === "Space held across reconnect";
+  const missed = page.getByText(held ? "The page had just changed here. The second tap sent nothing." : "The second tap sent nothing.", { exact: true });
+  try {
+    await send.click();
+    await expect(page.getByText(/^It is not known whether this arrived/)).toBeVisible();
+    await expect(send).toHaveAttribute("aria-disabled", "true");
+    if (held) {
+      await send.focus();
+      await page.keyboard.down("Space");
+    } else if (how === "Enter") {
+      await send.focus();
+      await page.keyboard.down("Enter");
+      await page.keyboard.up("Enter");
+    } else if (how === "tap") {
+      const box = (await send.boundingBox())!;
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    }
+    if (arrived) {
+      expect(orchard.mock.thread("h2").talk.filter((one) => one.text === "Count the rows")).toHaveLength(1);
+      const box = (await send.boundingBox())!;
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 4, { clickCount: 2 });
+    }
+    if (!held && how !== "double tap") {
+      await expect(missed).toBeVisible();
+      await expect(page.getByText(/^It is not known whether this arrived/)).toBeVisible();
+    }
+  } finally {
+    orchard.mock.loseNews = false;
+    back.resolve();
+  }
+  if (arrived) {
+    await expect(words).toHaveValue("");
+    await expect(missed).toHaveCount(0);
+    expect(attempts).toHaveLength(1);
+    return;
+  }
+  await expect(send).toHaveAttribute("aria-disabled", "false");
+  if (held) await page.keyboard.up("Space");
+  if (how === "double tap") {
+    const box = (await send.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+  }
+  await expect(missed).toBeVisible();
+  expect(attempts).toHaveLength(1);
+  await expect(words).toHaveValue("Count the rows");
+  await rested(send);
+  await send.click();
+  await expect(words).toHaveValue("");
+  await expect(missed).toHaveCount(0);
+  expect(attempts).toEqual([attempts[0], attempts[0]]);
+});
+
 const SAVE = "Save as a new revision";
 const BEHIND = /was saved while you were editing/;
 /** The owner saves an edit, and nobody knows whether it was saved. Then the page reads the task again. */
@@ -325,4 +403,33 @@ test("an edit that never arrived is not saved over one that somebody saved meanw
   await expect(text).toHaveValue("# Mine");
   await expect(button(page, SAVE)).toHaveAttribute("aria-disabled", "true");
   expect(revisions(orchard)).toEqual([1, 2]);
+});
+
+test("another session leaving the same note cannot settle a pending send", async ({ page, browser, orchard }) => {
+  const route = "tasks/t-pays?show=log&phase=t-pays-review";
+  const field = (on: Page) => on.getByRole("textbox", { name: "Tell the worker something" });
+  await orchard.open(route);
+  await field(page).fill(NOTE);
+  await page.route("**/notes", (route) => route.abort());
+  const first = page.waitForRequest("**/notes");
+  await button(page, SEND).click();
+  const body = (await first).postDataJSON();
+  await expect(page.getByRole("alert")).toContainText("will not happen twice");
+  await page.unroute("**/notes");
+  const other = await browser.newPage();
+  try {
+    await other.goto(`${orchard.url}#code=${orchard.mock.code}`);
+    await expect(other.locator("#main")).toBeVisible();
+    await other.goto(`${orchard.url}#/${route}`);
+    await field(other).fill(NOTE);
+    await sends(orchard, other, SEND);
+    await expect(field(other)).toHaveValue("");
+  } finally {
+    await other.close();
+  }
+  await expect(page.getByText(NOTE, { exact: true }).first()).toBeVisible();
+  await expect(field(page)).toHaveValue(NOTE);
+  expect(await sends(orchard, page, SEND)).toEqual(body);
+  await expect(field(page)).toHaveValue("");
+  expect(orchard.mock.phase("t-pays-review")[0].waiting.map(({ text }) => text)).toEqual([NOTE, NOTE]);
 });

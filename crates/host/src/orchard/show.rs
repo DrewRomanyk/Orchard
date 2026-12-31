@@ -21,7 +21,7 @@ use orchard_core::{
     point::{Point as Reached, Reading, Stage},
     priority::{self, Turn, held_up},
     question::{Kind, State},
-    review::Word as Says,
+    review::{Scope, Word as Says},
     tries::{Next, No, capital},
     wait::{Step, accepted},
 };
@@ -29,11 +29,11 @@ use orchard_packs as packs;
 use orchard_store::{self as store, NextAfterLimit};
 
 use super::{
-    Reply, asks, brief, checks::Now, left_by_plugins::of_plugin, limits, merges::StartsWithout,
-    newer, optional, quoted, rollouts, upstream::Asked,
+    Reply, asks, brief, checks::Now, flag_ends::EndAsks, left_by_plugins::of_plugin, limits,
+    merges::StartsWithout, newer, optional, quoted, rollouts, upstream::Asked,
 };
 use crate::{
-    desk::{HandedThread, TalkLine},
+    desk::{AnsweredFinding, HandedThread, TalkLine},
     panel::Panels,
     types::*,
 };
@@ -42,8 +42,7 @@ use crate::{
 pub struct Around {
     /// The name of each account, by ID.
     pub accounts: BTreeMap<String, String>,
-    /// The accounts that are at a limit now, by ID, with when it is over in Unix seconds, if a tool said that.
-    pub limited: BTreeMap<String, Option<i64>>,
+    pub limits: store::LimitWaits,
     /// The commit that new work in the project starts from, or why there is none. Empty if nobody
     /// asked, or it takes long.
     pub head: Option<Reply<String>>,
@@ -79,6 +78,8 @@ pub struct Around {
     pub actions: Vec<store::ActionView>,
     /// The flags that Orchard moves.
     pub rollouts: Vec<store::RolloutView>,
+    /// Those that everyone has and that still have to go.
+    pub ends: Vec<EndAsks>,
     /// The title of each artifact, by ID.
     pub outside: BTreeMap<String, String>,
     /// What a phase would start without, by phase.
@@ -543,6 +544,7 @@ fn mark(mark: store::Mark) -> LeadMark {
 
 pub fn talk(message: store::TalkView) -> LeadMessage {
     LeadMessage {
+        receipt: message.receipt,
         n: message.seq,
         from: match message.state {
             Some(_) => With::Owner,
@@ -656,6 +658,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         artifacts: vec![],
         rollouts: vec![],
         rollout_plans: None,
+        takes_out: vec![],
         phase_details: (0..view.phases.len())
             .map(|position| phase(view, position, snapshot.as_ref().ok(), around))
             .collect(),
@@ -702,6 +705,8 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         }),
         optional: optional::of_task(view, snapshot.as_ref().ok()),
         off_steps: optional::off(design),
+        change_reviews: (!view.change_reviews.is_empty())
+            .then(|| view.change_reviews.iter().map(change_review).collect()),
     }
 }
 
@@ -724,6 +729,9 @@ fn change_facts(line: &store::LineView, around: &Around) -> ChangeFacts {
         }),
         // Only who knows the kinds can tell whether it is out of date.
         wish: None,
+        merging: None,
+        after_acceptance: None,
+        after_ending: None,
         said_no: None,
     }
 }
@@ -1072,6 +1080,7 @@ fn phase(
     around: &Around,
 ) -> Phase {
     let (line, full) = (&view.summary.phases[position], &view.phases[position]);
+    let ask = around.limits.ask(line);
     // The steps that design changed nothing, so where they began says nothing about the work.
     let first = (0..=position).rfind(|at| view.begins(*at));
     let first = first.and_then(|first| view.phases[first].base.as_ref());
@@ -1181,8 +1190,11 @@ fn phase(
         }),
         after_limit: (line.after_limit.as_ref())
             .map(|one| limits::after(one, around.stuck(&line.id))),
-        asks_at: waits_to_ask(&view.summary, line, around).map(|at| moment(at * 1000)),
-        limit_is_over: limit_is_over(&view.summary, line, around).then_some(true),
+        asks_at: match ask {
+            Some(store::AskAfterLimit::At(at)) => Some(moment(at * 1000)),
+            _ => None,
+        },
+        limit_is_over: (ask == Some(store::AskAfterLimit::Over)).then_some(true),
         tries: tries(line),
         run: runs.next(),
         history: runs.collect(),
@@ -1430,6 +1442,7 @@ fn result(result: &store::ResultView) -> PhaseResult {
         gaps: result.gaps.clone(),
         at: result.at.clone(),
         decision: result.decision.as_ref().map(|decision| Decided {
+            receipt: decision.receipt.clone(),
             kind: if decision.accepted {
                 ResultVerdict::Accepted
             } else {
@@ -1474,6 +1487,16 @@ fn result(result: &store::ResultView) -> PhaseResult {
         review: result.review.map(|word| Reviewed {
             word: review_word(word),
             generation: result.generation,
+            scope: result.scope.map(review_scope),
+        }),
+        outside: (!result.outside.is_empty()).then(|| {
+            let claims = result.outside.iter().map(|one| OutsideClaim {
+                result_id: one.result.clone(),
+                phase_id: one.phase.clone(),
+                generation: one.generation,
+                parts: one.parts.clone(),
+            });
+            claims.collect()
         }),
     }
 }
@@ -1503,9 +1526,75 @@ pub fn named(plugins: &[String], products: &BTreeMap<String, String>) -> Vec<Str
 }
 
 pub fn became(one: &store::FindingAnswer) -> FindingBecame {
-    match one.repaired {
-        true => FindingBecame::Repaired,
-        false => FindingBecame::NotFollowed,
+    match one.became {
+        store::FindingBecame::Repaired => FindingBecame::Repaired,
+        store::FindingBecame::NotFollowed => FindingBecame::NotFollowed,
+        store::FindingBecame::Answered => FindingBecame::Answered,
+    }
+}
+
+pub fn answered(one: AnsweredFinding) -> store::FindingAnswer {
+    store::FindingAnswer {
+        review: one.review,
+        finding: one.finding,
+        became: match one.became {
+            FindingBecame::Repaired => store::FindingBecame::Repaired,
+            FindingBecame::NotFollowed => store::FindingBecame::NotFollowed,
+            FindingBecame::Answered => store::FindingBecame::Answered,
+        },
+        why: one.why.trim().into(),
+    }
+}
+
+pub fn choice(one: store::FindingChoice) -> FindingChoice {
+    match one {
+        store::FindingChoice::Follow => FindingChoice::Follow,
+        store::FindingChoice::SetAside => FindingChoice::SetAside,
+        store::FindingChoice::Ask => FindingChoice::Ask,
+    }
+}
+
+pub fn chosen(one: FindingChosen) -> store::FindingChosen {
+    store::FindingChosen {
+        finding: one.finding,
+        choice: match one.choice {
+            FindingChoice::Follow => store::FindingChoice::Follow,
+            FindingChoice::SetAside => store::FindingChoice::SetAside,
+            FindingChoice::Ask => store::FindingChoice::Ask,
+        },
+        words: one.words,
+    }
+}
+
+fn change_review(one: &store::ChangeReview) -> ChangeReview {
+    let findings = one.findings.iter().map(|one| ChangeFinding {
+        found: finding(&one.found),
+        chosen: one.chosen.as_ref().map(|chosen| FindingChosen {
+            finding: chosen.finding,
+            choice: choice(chosen.choice),
+            words: chosen.words.clone(),
+        }),
+        answer: one.answer.as_ref().map(|(answer, commit)| ChangeAnswer {
+            became: became(answer),
+            why: answer.why.clone(),
+            commit: commit.clone(),
+        }),
+    });
+    ChangeReview {
+        phase_id: one.phase.clone(),
+        result_id: one.result.clone(),
+        commit: one.commit.clone(),
+        account_id: one.by.clone(),
+        generation: one.generation,
+        at: one.at.clone(),
+        // The store takes no review without one.
+        word: one.word.map_or(ReviewWord::Findings, review_word),
+        scope: review_scope(one.scope),
+        outside: one.outside.clone(),
+        summary: one.summary.clone(),
+        gaps: one.gaps.clone(),
+        findings: findings.collect(),
+        made_by: one.of.clone(),
     }
 }
 
@@ -1619,6 +1708,7 @@ pub fn message(message: &store::MessageView, designs: bool) -> Message {
         _ => (MessageKind::Note, text.clone()),
     };
     Message {
+        receipt: None,
         id: message_id(message.id),
         kind,
         text,
@@ -1644,6 +1734,7 @@ fn for_owner(message: &store::MessageView, designs: bool) -> Message {
         check,
         fate: message.fate.clone().map(fate),
         first: message.first.map(message_id),
+        receipt: message.receipt.clone(),
         // The news of a yes says that itself.
         outdated: (message.outdated && message.kind != DESIGN).then_some(true),
         has_it: message.has_it.then_some(true),
@@ -1654,6 +1745,14 @@ fn for_owner(message: &store::MessageView, designs: bool) -> Message {
             },
             designs,
         )
+    }
+}
+
+fn review_scope(scope: Scope) -> ReviewScope {
+    match scope {
+        Scope::Inside => ReviewScope::Inside,
+        Scope::Outside => ReviewScope::Outside,
+        Scope::Unknown => ReviewScope::Unknown,
     }
 }
 
@@ -2464,6 +2563,13 @@ pub fn other_name(branch: &str, result: &str) -> String {
     format!("{}-{result}", branch.replace('/', "-"))
 }
 
+// A successful check is history. A merge decision comes from current state, even after dismissal.
+pub(super) const QUIET: &[(&str, &str)] = &[
+    ("orchard/pull-request", "checks_passed"),
+    ("orchard/pull-request", "checks_passed_some_skipped"),
+    ("orchard/pull-request", "ready_to_merge"),
+];
+
 /// Everything that waits for the owner or goes on without them, in no order yet. Nothing about a
 /// task that was dropped, but for a flag that nobody watches.
 pub fn inbox(
@@ -2598,6 +2704,12 @@ pub fn inbox(
                 InboxKind::ToOpen,
                 "What you accepted last is not in its pull request yet.",
             ),
+            AfterYes::Merge(number) => new(
+                "to-merge",
+                Section::NeedsYou,
+                InboxKind::ToMerge,
+                &format!("Pull request #{number} is ready for you to merge."),
+            ),
             AfterYes::Settles { number, base } => new(
                 "to-settle",
                 Section::NeedsYou,
@@ -2626,6 +2738,8 @@ pub enum AfterYes {
     Opens,
     /// It is open without what was accepted since, and only their tap adds that.
     Adds,
+    /// The pull request has the latest work and waits for the owner to merge it.
+    Merge(i64),
     /// Somebody is at it, here or at GitHub.
     GoesOn,
     /// GitHub says that it is merged and Orchard does not find it, so only the owner can say whether
@@ -2638,6 +2752,9 @@ pub enum AfterYes {
 /// What is known about the way of accepted work to the project's branch.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Way {
+    pub owner_merges: bool,
+    /// A confirmed pull request opened outside Orchard has no sending record.
+    pub linked_merge: Option<i64>,
     /// The project names a place for pull requests.
     pub has_place: bool,
     pub said_no: bool,
@@ -2674,6 +2791,13 @@ pub struct LastSent<'a> {
 }
 
 pub fn after_yes(sent: Option<LastSent<'_>>, way: Way) -> AfterYes {
+    match (own_request(sent, way), way.linked_merge) {
+        (AfterYes::GoesOn | AfterYes::Rests, Some(number)) => AfterYes::Merge(number),
+        (own, _) => own,
+    }
+}
+
+fn own_request(sent: Option<LastSent<'_>>, way: Way) -> AfterYes {
     use store::{SendingState, Stood};
     if way.opens_itself {
         return AfterYes::GoesOn;
@@ -2692,8 +2816,11 @@ pub fn after_yes(sent: Option<LastSent<'_>>, way: Way) -> AfterYes {
     match sent.state {
         SendingState::Sending => AfterYes::GoesOn,
         SendingState::Opened {
-            stood: Stood::Open, ..
+            stood: Stood::Open,
+            number,
+            ..
         } => match sent.newest {
+            true if way.owner_merges => AfterYes::Merge(*number),
             true => AfterYes::GoesOn,
             false => AfterYes::Adds,
         },
@@ -3138,6 +3265,16 @@ fn flag_asks(task: &store::TaskSummary, one: &store::RolloutView, detail: String
     }
 }
 
+fn flag_ends(task: &store::TaskSummary, one: &EndAsks) -> InboxItem {
+    let title = super::flag_ends::named_flag(&one.rollout);
+    let ended = one.rollout.ended.as_ref();
+    InboxItem {
+        title: format!("The end of the flag {title} waits for you"),
+        at: moment(ended.map_or(one.rollout.set_at, |(.., at)| *at)),
+        ..flag_asks(task, &one.rollout, one.detail.clone())
+    }
+}
+
 fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around) -> Vec<InboxItem> {
     let approved = task.publication.as_ref().map(|p| p.revision);
     let mut items = Vec::new();
@@ -3165,7 +3302,9 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
     for position in 0..task.phases.len() {
         items.extend(phase_item(task, position, all, around));
     }
-    let moves = rollouts::own_actions(&around.rollouts);
+    let mut moves = rollouts::own_actions(&around.rollouts);
+    let ends = around.ends.iter().filter(|one| one.rollout.task == task.id);
+    moves.extend(ends.clone().filter_map(|one| one.own_action.as_deref()));
     let mine = |one: &&store::ActionView| {
         one.for_task.as_ref() == Some(&task.id) && !moves.contains(&*one.id)
     };
@@ -3179,6 +3318,9 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
             kind: InboxKind::Action,
             title: if same { title } else { &one.of }.clone(),
             detail: match one.state {
+                _ if one.merge_stopped => {
+                    "Merge not sent. The program stopped three times. You can try again.".into()
+                }
                 store::ActionState::Unsure if same => "Nobody knows whether this happened.".into(),
                 store::ActionState::Unsure => {
                     format!("Nobody knows whether this happened: {title}")
@@ -3223,6 +3365,7 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
             rollouts::asks_owner(one, &around.outside).map(|detail| flag_asks(task, one, detail)),
         );
     }
+    items.extend(ends.filter(|one| one.asks).map(|one| flag_ends(task, one)));
     for news in around.news.iter().filter(|news| news.task == task.id) {
         let Some((many, since)) = asks_for(news, task.plan.stage) else {
             continue;
@@ -3338,40 +3481,6 @@ fn goes_on_after_limit(task: &store::TaskSummary, phase: &str) -> bool {
     after.is_some_and(|one| matches!(one.next, NextAfterLimit::GoesOn(_)))
 }
 
-/// When the limit resets that this run ended at, in Unix seconds. `None` if no calendar has it.
-fn resets(run: &store::RunView) -> Option<i64> {
-    let at = (run.limited_until).filter(|_| run.ending == Some(store::Ending::Failed));
-    at.filter(|at| (1..=253_402_300_799).contains(at))
-}
-
-/// By default nothing asks the owner before the reset, because nothing can go on there until then. If
-/// they chose something else that cannot happen, they are asked at once. In Unix seconds.
-///
-/// Another run on the account can have reached a limit since then that takes longer.
-fn waits_to_ask(
-    task: &store::TaskSummary,
-    phase: &store::PhaseSummary,
-    around: &Around,
-) -> Option<i64> {
-    let is_default = |after: &store::AfterLimitView| {
-        // As it would go on by itself at the reset, but for the owner's setting.
-        let needs = after.needs.is_some() && after.step == After::Reset;
-        needs || matches!(after.next, NextAfterLimit::Asks(store::WhyAsks::Over(_)))
-    };
-    let rests = match phase.status {
-        Status::Stopped => true,
-        // Something came for the next worker, and that changes nothing about the limit.
-        Status::Continue => !is_about_to(task, &phase.id),
-        _ => false,
-    };
-    let asks = rests && phase.after_limit.as_ref().is_none_or(is_default);
-    let resets = phase.run.as_ref().and_then(|run| {
-        let longer = around.limited.get(&run.account).copied().flatten();
-        Some(resets(run)?.max(longer.unwrap_or(0)))
-    });
-    resets.filter(|at| asks && at * 1000 > super::runs::now())
-}
-
 /// What a phase waits for that goes on after a limit, or what the owner does there.
 fn after_limit(one: &store::AfterLimitView, held: bool, around: &Around) -> String {
     let name = around.account(&one.account);
@@ -3406,20 +3515,8 @@ fn is_about_to(task: &store::TaskSummary, phase: &Id) -> bool {
             .is_some_and(|one| holds(one.ended) && one.phases.contains(phase))
 }
 
-/// Whether the limit has reset that the last run ended at, and the owner is asked. A time that had passed
-/// when the run ended says nothing.
-fn limit_is_over(task: &store::TaskSummary, phase: &store::PhaseSummary, around: &Around) -> bool {
-    let rests = matches!(phase.status, Status::Stopped | Status::Continue);
-    let reset = phase.run.as_ref().and_then(|run| {
-        let ended = run.ended_at.as_ref()?;
-        if around.limited.contains_key(&run.account) {
-            return None;
-        }
-        resets(run).filter(|at| *ended < moment(at * 1000))
-    });
-    rests
-        && !is_about_to(task, &phase.id)
-        && reset.is_some_and(|at| at * 1000 <= super::runs::now())
+pub(super) fn reached_limit(name: &str) -> String {
+    format!("{name} has reached its limit for now.")
 }
 
 fn phase_item(
@@ -3454,6 +3551,18 @@ fn phase_item(
         .clone()
         .or(ended)
         .unwrap_or_else(|| "It ended without a result.".into());
+    if let Some(account) = around.limits.held_start(phase)
+        && is_about_to(task, &phase.id)
+    {
+        let name = around.account(account);
+        return Some(InboxItem {
+            section: Section::Waiting,
+            kind: InboxKind::Waiting,
+            detail: reached_limit(&name),
+            at: run.and_then(|run| run.ended_at.clone()).unwrap_or(base.at),
+            ..base
+        });
+    }
     // Orchard looks at it before the owner has to, unless it cannot go on.
     if let Next::Later | Next::Again(_) = &phase.tries.next
         && (!phase.tries.is_due() || around.stuck(&phase.id).is_none())
@@ -3505,7 +3614,8 @@ fn phase_item(
             ..base
         });
     }
-    if waits_to_ask(task, phase, around).is_some()
+    let ask = around.limits.ask(phase);
+    if let Some(store::AskAfterLimit::At(_)) = ask
         && let Some(run) = run
     {
         let name = around.account(&run.account);
@@ -3520,8 +3630,8 @@ fn phase_item(
     let what = |after| after_limit(after, task.plan.held, around);
     // What to do about a limit stands in what follows, and not in what the tool said about it.
     let left = match run {
-        Some(run) if limit_is_over(task, phase, around) => format!(
-            "The limit of {} has reset. {}",
+        Some(run) if ask == Some(store::AskAfterLimit::Over) => format!(
+            "The limit of {} no longer applies. {}",
             around.account(&run.account),
             after.map_or("Continue when you want.".into(), what)
         ),
@@ -3705,6 +3815,53 @@ mod tests {
         };
         let says = |state, let_be, newest| says_with(state, let_be, newest, there);
         assert_eq!(after_yes(None, there), AfterYes::Opens);
+        assert_eq!(
+            after_yes(
+                None,
+                Way {
+                    has_other: true,
+                    linked_merge: Some(7),
+                    ..there
+                }
+            ),
+            AfterYes::Merge(7)
+        );
+        let ready = Way {
+            owner_merges: true,
+            ..there
+        };
+        let linked = Way {
+            linked_merge: Some(8),
+            has_other: true,
+            ..ready
+        };
+        assert_eq!(
+            says_with(opened(Stood::Open), false, false, linked),
+            AfterYes::Adds
+        );
+        assert_eq!(
+            says_with(merged(true), false, true, linked),
+            AfterYes::Settles {
+                number: 7,
+                base: "main".into()
+            }
+        );
+        assert_eq!(
+            says_with(opened(Stood::Open), false, true, linked),
+            AfterYes::Merge(7)
+        );
+        assert_eq!(
+            says_with(opened(Stood::Open), false, true, ready),
+            AfterYes::Merge(7)
+        );
+        assert_eq!(
+            says_with(opened(Stood::Open), false, false, ready),
+            AfterYes::Adds
+        );
+        assert_ne!(
+            says_with(opened(Stood::Merged), false, true, ready),
+            AfterYes::Merge(7)
+        );
         assert_eq!(says(opened(Stood::Open), false, false), AfterYes::Adds);
         // What was accepted since is in none that is over, however that ended.
         for stood in [Stood::Merged, Stood::Closed] {
@@ -3943,6 +4100,7 @@ mod tests {
             at: String::new(),
             fate: None,
             first: None,
+            receipt: None,
             has_it: false,
         };
         let agent = message(&ended, false);
@@ -3972,6 +4130,7 @@ mod tests {
             at: String::new(),
             fate: None,
             first: None,
+            receipt: None,
             has_it: false,
         };
         let note = |outdated| message(&old(outdated), false).text;

@@ -1,4 +1,6 @@
 // Guards data, rights: one agent builds the changes of a task after each other, each from what is accepted
+// Runs with: rights, start
+// In Orchard: no, A local port and Node
 //! One task with several changes, the second on top of the first, from the design to all merges. The real
 //! program, git and the owner's repository. The agents follow scripts, and the owner merges by hand. A
 //! folder and a script stand in for GitHub.
@@ -49,8 +51,19 @@ fn builds(orchard: &Orchard, id: &str, change: usize, began: bool) -> String {
         until("it has a result", || {
             phase(&of(&orchard.task(id), change), name)["status"] == "result"
         });
-        let (path, mut body) = decide(&of(&orchard.task(id), change), name, "accept");
+        let task = orchard.task(id);
+        let (path, mut body) = decide(&of(&task, change), name, "accept");
         body["despiteChecks"] = true.into();
+        if name == "Review" {
+            assert!(task["afterAcceptance"].is_null());
+            assert!(task["changes"][change]["afterAcceptance"].is_object());
+            assert!(task["changes"][1 - change]["afterAcceptance"].is_null());
+            let mut stale = body.clone();
+            stale["effects"] = json!([{
+                "kind": "open", "target": "another change", "later": false, "then": [],
+            }]);
+            assert_eq!(orchard.refused(&path, &stale).0, 409);
+        }
         orchard.tap(&path, &body);
     }
     until("its branch is there", || {

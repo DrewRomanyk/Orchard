@@ -30,6 +30,7 @@ import { NEEDS_PERSON, NeedsPersonGroup } from "./NeedsPerson.tsx";
 import { PacksSection } from "./Packs.tsx";
 import { StorageSection } from "./Storage.tsx";
 import { Wrong } from "./Wrong.tsx";
+import { REVIEW_VIEWS, showReviews } from "./ReviewView.ts";
 
 export type Section = "appearance" | "notifications" | "accounts" | "connected-tools" | "packs" | "kinds" | "person" | "projects" | "storage";
 
@@ -134,7 +135,7 @@ function hourChoices(): Record<"12" | "24", string> {
 }
 
 function Appearance() {
-  const { scheme, theme = "orchard", states, text, motion, hours } = useSettings();
+  const { scheme, theme = "orchard", states, text, motion, hours, review } = useSettings();
   const group = useId();
   return (
     <div className="grid divide-y divide-border">
@@ -182,6 +183,9 @@ function Appearance() {
       <Setting name="Time">
         {(names) => <Segmented {...names} options={hourChoices()} value={`${hours ?? usualHours()}`} onValueChange={(next) => choose({ hours: next === "12" ? 12 : 24 })} />}
       </Setting>
+      <Setting name="Findings of a review">
+        {(names) => <Segmented {...names} options={REVIEW_VIEWS} value={review ?? "beside"} onValueChange={showReviews} />}
+      </Setting>
     </div>
   );
 }
@@ -189,7 +193,7 @@ function Appearance() {
 const NOTIFY = [
   { key: "off", label: "Off" },
   { key: "bare", label: "Private", about: "Hides project and task names.", preview: "Something needs you" },
-  { key: "all", label: "Show details", about: "Shows what needs you.", preview: "Review: refunds go back to the card" },
+  { key: "all", label: "Show details", preview: "Review: refunds go back to the card" },
 ] as const;
 
 /** Off until the owner chooses otherwise here. Then the browser asks them, and its answer counts. */
@@ -228,8 +232,8 @@ function Notifications() {
           <Choices>
             {NOTIFY.map((one) => (
               <Choice key={one.key} group={group} title={one.label} checked={value === one.key} onChoose={() => void pick(one.key)}>
-                {"about" in one && <>
-                  {one.about}
+                {"preview" in one && <>
+                  {"about" in one && one.about}
                   <span aria-hidden="true" className="mt-1.5 flex w-fit items-center gap-2 rounded-md border border-border bg-popover px-3 py-2 text-foreground">
                     <Glyph state="result" />{one.preview}
                   </span>

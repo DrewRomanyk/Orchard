@@ -21,7 +21,7 @@ function gh(words) {
   asked.push(isSame ? `${path} free` : path);
   const budget = { "X-Ratelimit-Limit": 5000, "X-Ratelimit-Remaining": more.left, "X-Ratelimit-Reset": more.reset > 0 ? Math.round(more.reset / 1000) : more.reset ?? NOW / 1000, "X-Ratelimit-Resource": "core" };
   if (more.date) budget.Date = new Date(more.date).toUTCString();
-  if (status) throw Object.assign(new Error("no"), { stderr: status === 404 ? "gh: Not Found (HTTP 404)" : `gh: API rate limit exceeded (HTTP ${status})`, stdout: `${head(`${status} No`, { ...budget, ...(more.retry !== "" && { "Retry-After": more.retry ?? 90 }) })}{"message":"no"}` });
+  if (status) throw Object.assign(new Error("no"), { stderr: status === 404 ? "gh: Not Found (HTTP 404)" : status === 429 ? "gh: Too Many Requests (HTTP 429)" : `gh: API rate limit exceeded (HTTP ${status})`, stdout: `${head(`${status} No`, { ...budget, ...(more.retry !== "" && { "Retry-After": more.retry ?? 90 }) })}{"message":"no"}` });
   if (isSame) throw Object.assign(new Error("same"), { stderr: "gh: HTTP 304", stdout: head("304 Not Modified", { ...(!more.hasNoTag && { Etag: tag }), ...budget }) });
   return `${head("200 OK", { ...(!more.hasNoTag && { Etag: tag }), ...budget })}${text}`;
 }
@@ -119,17 +119,21 @@ test("how long an hour of GitHub still lasts goes by GitHub's clock", ({ mock })
 test("an answer counts as heard from its question, so what another script asked while it came is news", ({ mock }) => {
   mock.timers.enable({ apis: ["Date"], now: Date.now() });
   answers.a = { text: '{"at":1}' };
+  let newer;
   const slow = askerOf((words) => {
     const said = gh(words);
     mock.timers.tick(5000);
-    if (answers.a.text === '{"at":1}') { answers.a = { text: '{"at":2}' }; asker().get("a"); }
+    if (answers.a.text === '{"at":1}') {
+      answers.a = { text: '{"at":2}' };
+      asker().get("a");
+      newer = readFileSync(join(folder, readdirSync(folder)[0]));
+    }
     mock.timers.tick(5000);
     return said;
   }, folder);
   slow.get("a");
-  // Its own answer went over the newer one, so the other script says it once more.
-  mock.timers.tick(1);
-  asker().get("a");
+  // The other script publishes the answer it got while the first was waiting.
+  writeFileSync(join(folder, readdirSync(folder)[0]), newer);
   const before = asked.length;
   assert.deepEqual([slow.get("a", { maxAge: 30_000 }).at, asked.length], [2, before]);
 });
@@ -147,7 +151,9 @@ test("an answer without a tag is kept without one, and one that did not change k
   assert.deepEqual([one.get("a"), one.get("a"), one.get("a")], [[], [], []]);
   answers.a = { text: '{"at":2}', hasNoTag: true };
   assert.deepEqual([one.get("a"), one.get("a")], [{ at: 2 }, { at: 2 }]);
-  assert.deepEqual(asked, ["a", "a free", "a free", "a free", "a", "a"]);
+  answers.a = { text: "[]" };
+  assert.deepEqual(one.get("a"), []);
+  assert.deepEqual(asked, ["a", "a free", "a free", "a free", "a", "a", "a"]);
 });
 
 test("whoever reads a kept answer while a new one comes reads one of them whole", () => {
@@ -213,6 +219,22 @@ test("whoever is refused comes back when GitHub says so, or when there are new q
   answers.a = { status: 429, left: 20 };
   await assert.rejects(its.answered(one => one.get("a")), /no/);
   assert(sum(its.paused) > HOUR && sum(its.paused) < 75 * MINUTE, `${sum(its.paused)}`);
+});
+
+test("setting the clock back during a rest cannot cost a second hour before an order", async ({ mock }) => {
+  mock.timers.enable({ apis: ["Date"], now: NOW });
+  answers.a = { left: 20, reset: NOW + 40 * MINUTE };
+  const one = asker();
+  one.get("a");
+  let waited = 0;
+  const hub = patientOf(one, { every: 30_000, pause: async ms => {
+    if (!waited) mock.timers.setTime(NOW - 5 * HOUR);
+    mock.timers.tick(ms);
+    waited += ms;
+  } });
+  await hub.untilNext();
+  await hub.questions();
+  assert(waited >= HOUR && waited <= HOUR + MINUTE, String(waited));
 });
 
 test("no word of GitHub and no clock makes a pause vanish or last longer than an hour", async ({ mock }) => {

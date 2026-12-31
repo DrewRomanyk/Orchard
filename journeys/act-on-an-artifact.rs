@@ -1,4 +1,6 @@
 // Guards rights, tap, data: a kind runs and acts only after a yes, and once
+// Runs with: outside, kinds
+// In Orchard: yes
 //! Something outside of Orchard through the real Host: a folder with a kind that a stranger wrote, the
 //! owner's yes to its files, a link to a task, its news, and an action with one tap.
 
@@ -1512,5 +1514,82 @@ fn what_git_detached_goes_on_after_its_end() {
     assert!(runs(&pid), "it was ended with Git");
     let ended = std::process::Command::new("/bin/kill").arg(&pid).status();
     assert!(ended.unwrap().success());
+    host.stop();
+}
+
+#[test]
+fn fifty_newer_drafts_in_a_paused_project_leave_the_old_question_on_home() {
+    let outside = Outside::new();
+    outside.rewrite("kind.json", |text| {
+        text.replace("[\"result_accepted\"]", "[\"linked\"]")
+    });
+    outside.rewrite("main.mjs", |text| {
+        text.replace("say(act(asked));", "say({ unsure: 'No reply.' });")
+            .replace(
+                "case \"did_it\": {",
+                "case \"did_it\": { say({ unsure: 'Still unknown.' }); break;",
+            )
+            .replace(
+                "case \"moment\":",
+                "case \"moment\": if (asked.artifact.id.endsWith('new-menu.switch.json')) { say({ proposals: [] }); break; }",
+            )
+    });
+    let host = Orchard::start(&outside.place);
+    let task = a_task(&host, &outside);
+    agree(&host);
+    let first = link(&host, &outside, "new-menu", &task);
+    let lost = host.tap(&at(&first, "/act"), &to(&host, &first, 30));
+    assert_eq!(lost["state"], "unsure");
+    let asks = |host: &Orchard| {
+        let inbox = host.get("/api/inbox");
+        inbox["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|one| one["actionId"] == lost["id"])
+    };
+    assert!(asks(&host));
+    let other = Place::new();
+    let project = host.add_project(&other);
+    let work = host.add_task(&project, "More switches");
+    for i in 0..50 {
+        let name = format!("switch-{i}");
+        outside.switch(&name, 50, "running");
+        link(&host, &outside, &name, &work);
+    }
+    until("all fifty drafts", || {
+        (outside
+            .place
+            .number("SELECT count(*) FROM artifact_actions WHERE state='asks'")
+            == Some(50))
+        .then_some(())
+    });
+    host.tap(
+        &format!("/api/projects/{project}/pause"),
+        &json!({"newest": 0}),
+    );
+    let before_restart = asks(&host);
+    host.stop();
+    let inquiries = || outside.asked().iter().filter(|q| *q == "did_it").count();
+    let before = inquiries();
+    let host = Orchard::start(&outside.place);
+    assert_eq!(host.get(&at(&first, ""))["actions"][0]["state"], "unsure");
+    let visible = asks(&host);
+    if visible {
+        until("the recovery inquiry", || {
+            (inquiries() > before).then_some(())
+        });
+    }
+    assert_eq!(
+        (before_restart, visible, inquiries() - before),
+        (true, true, 1)
+    );
+    assert_eq!(outside.asked().iter().filter(|q| *q == "act").count(), 1);
+    let settle = format!("/api/actions/{}/settle", text(&lost["id"]));
+    assert_eq!(
+        host.tap(&settle, &json!({"happened": true}))["state"],
+        "did"
+    );
+    assert!(!asks(&host));
     host.stop();
 }

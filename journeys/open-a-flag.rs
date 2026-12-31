@@ -1,4 +1,6 @@
 // Guards rights, tap, data: a flag opens only by its approved schedule, each step once
+// Runs with: any
+// In Orchard: no, A local port, and to start a sandbox for a project's checks, with Node and Python
 //! A flag in a file opens by the schedule of its design, through the whole program. A file is the flag,
 //! another one has its number, and a small kind says what runs. The test turns the clock.
 
@@ -70,6 +72,46 @@ fn a_flag_opens_by_its_schedule_and_goes_off_when_a_number_turns_bad() {
         shop.moves(),
         ["10.0 did", "100.0 did", "0.0 did", "10.0 did", "0.0 did"]
     );
+    host.stop();
+}
+
+#[test]
+fn requests_from_before_the_step_cannot_open_the_flag_further() {
+    use orchard_core::moment::moment;
+
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+    let since = shop.place.rows("SELECT CAST(since AS TEXT) FROM rollouts");
+    let start: i64 = since[0].parse().unwrap();
+    let mut lines = String::new();
+    for minute in 0..=DAY / MINUTE + 1 {
+        let time = moment(start - MINUTE / 2 + minute * MINUTE);
+        let (value, count) = if minute == 1 {
+            ("0.01", 500)
+        } else {
+            ("null", 0)
+        };
+        lines.push_str(&format!(
+            r#"{{"time":"{time}","value":{value},"count":{count}}}"#
+        ));
+        lines.push('\n');
+    }
+    fs::write(shop.path("errors.jsonl"), lines).unwrap();
+    shop.waits(DAY + MINUTE);
+    let after = until_seen(&host, &task, |one| {
+        one["moves"].as_array().unwrap().len() > 1
+            || text(&one["now"]).contains("unknown for a part")
+    });
+    assert_eq!(after["moves"].as_array().unwrap().len(), 1, "{after}");
+    assert_eq!(shop.flag(), (true, 10));
+    shop.passes(DAY + HOUR, 0.01);
+    until_share(&shop, &host, &task, 100);
     host.stop();
 }
 
@@ -399,7 +441,22 @@ fn a_flag_that_is_off_stays_off_when_its_task_is_taken_up_again() {
     }
     host.tap(&format!("/api/tasks/{task}/take-up"), &body);
 
-    let shown = host.task(&task);
+    // Taking the task up invalidates the previous reading. Until the new
+    // one arrives the owner cannot approve the schedule at all.
+    let end = Instant::now() + Duration::from_secs(60);
+    let shown = loop {
+        let shown = host.task(&task);
+        let plan = &shown["rolloutPlans"]["plans"][0];
+        if plan["missing"] == json!([]) {
+            break shown;
+        }
+        assert!(plan.get("shown").is_none(), "{plan}");
+        assert!(
+            text(&plan["missing"][0]).contains("Nobody knows who gets it now"),
+            "{plan}"
+        );
+        assert!(Instant::now() < end, "no new flag reading: {plan}");
+    };
     let says = text(&shown["rolloutPlans"]["plans"][0]["says"]);
     assert!(says.contains("This flag is off and stays off"), "{says}");
     let body = json!({ "publication": 1, "revision": 1, "rollouts": read_plans(&shown) });
@@ -1064,6 +1121,365 @@ fn a_source_that_hangs_holds_up_no_tap_and_the_owner_hears_the_way_out() {
     host.stop();
 }
 
+const EVERY_DAY: i64 = 14 * DAY;
+
+/// A worker changes the menu and the owner accepts the result. The pull
+/// request reports the merge before the local repository sees it.
+fn builds_and_sends(shop: &Shop, host: &Orchard, task: &str, menu: &str) -> String {
+    let done = r#"call finish_phase {"summary": "Done", "gaps": [], "handled": "$ids"}"#;
+    let ends = format!("{done}\nfinish\n");
+    shop.place
+        .script("default", &format!("call take_messages {{}}\n{ends}"));
+    shop.place.script(
+        "implement",
+        &format!("call take_messages {{}}\nwrite menu.txt {menu}\n{ends}"),
+    );
+    let phases = host.task(task)["phases"].clone();
+    for one in phases.as_array().unwrap() {
+        let name = text(&one["name"]);
+        // It waits for the one before, and only after that one it goes on.
+        let now = host.task(task);
+        if phase(&now, name)["status"] == "continue" {
+            host.resume(task, name);
+        } else {
+            host.start_phase(task, name);
+        }
+        host.until_status(task, name, "result");
+        host.accept(task, name, true);
+    }
+    let shown = host.until(task, "Implement", |phase| {
+        phase["delivery"]["state"] == "delivered"
+    });
+    let branch = text(&phase(&shown, "Implement")["branch"]);
+    let commit = shop.place.git(&["rev-parse", branch]).trim().to_owned();
+    // As if a pull request had been merged, so that a place can be asked about its commit. The second one
+    // follows the first, as it does when a change is sent after a merge.
+    let before = format!("SELECT id FROM sendings WHERE task='{task}' AND later IS NULL");
+    for id in shop.place.rows(&before) {
+        shop.place.sql(&format!(
+            "UPDATE sendings SET later='{commit}' WHERE id='{id}'"
+        ));
+    }
+    shop.place.merged(task, &commit);
+    shop.place.sql(&format!(
+        "UPDATE sendings SET commit_id='{commit}', merge=(SELECT count(*) FROM sendings WHERE task='{task}'),
+            result=(SELECT r.id FROM results r JOIN phases p ON p.space=r.space
+            AND p.id=r.phase WHERE p.task='{task}' AND r.decision='accepted' AND r.superseded=0
+            ORDER BY p.position DESC LIMIT 1) WHERE id='{commit}'"
+    ));
+    commit
+}
+
+fn repository_sees_merge(shop: &Shop, commit: &str) {
+    shop.place.git(&["update-ref", "refs/heads/main", commit]);
+    let seen = format!(
+        "SELECT EXISTS(SELECT 1 FROM words w JOIN sendings s
+         ON w.space=s.space AND w.task=s.task AND w.result=s.result
+         WHERE s.id='{commit}' AND w.source='repository' AND w.point='merged' AND w.reached AND w.fresh)"
+    );
+    let end = Instant::now() + Duration::from_secs(60);
+    while shop.place.number(&seen) != Some(1) {
+        assert!(Instant::now() < end, "no repository report for {commit}");
+        sleep(Duration::from_millis(50));
+    }
+}
+
+/// The same as [`OFTEN`], and it also reads the repository each second. Only that says that a change is merged.
+const REPOSITORY_TOO: (&str, &str) = ("ORCHARD_LIMITS", "look around=200|sweep=1000");
+
+/// This runs in the shop now, and the owner lets Orchard look there. By itself it looks once a minute.
+fn runs_now(shop: &Shop, host: &Orchard, task: &str, has: &[&str]) {
+    shop.runs(has);
+    let merged = until_seen(host, task, |one| one["end"]["places"][0].is_object());
+    let place = text(&merged["end"]["places"][0]["artifactId"]);
+    host.tap(&format!("/api/artifacts/{place}/look"), &json!({}));
+}
+
+fn end_tap(shown: &Value, does: &str) -> (String, Value) {
+    let body = json!({ "does": does, "shown": shown["end"]["shown"] });
+    (format!("{}/end", flag_path(shown)), body)
+}
+
+fn until_end(host: &Orchard, task: &str, says: &str) -> Value {
+    // A new deployment answer does not hurry the flag's next look.
+    let flag = text(&rollout(host, task)["artifactId"]).to_owned();
+    host.tap(&format!("/api/artifacts/{flag}/look"), &json!({}));
+    until_seen(host, task, |one| text(&one["end"]["now"]).contains(says))
+}
+
+/// The flag has gone to everyone, its days are over, and an agent took it out of the code. That is merged
+/// and does not run yet. Gives the commit.
+fn is_out_of_the_code(shop: &Shop, host: &Orchard, task: &str) -> String {
+    let commit = builds_and_sends(shop, host, task, "if on(menu)");
+    repository_sees_merge(shop, &commit);
+    shop.runs(&[&commit]);
+    shop.passes(HOUR, 0.01);
+    // The time of a step begins with the look that saw it, and not with the file.
+    let seen = |share: &str| {
+        until_seen(host, task, |one| {
+            one["share"] == share && one["moves"][0]["seen"] == true
+        })
+    };
+    seen("10%");
+    shop.passes(DAY, 0.01);
+    seen("100%");
+    shop.passes(DAY, 0.01);
+    // The card is made of two reads, and the last step can end between them.
+    until_seen(host, task, |one| {
+        let says = text(&one["end"]["now"]);
+        one["state"] == "done" && says.contains("The schedule leaves it there for 14 days.")
+    });
+    assert_ne!(host.task(task)["stage"], "done", "its flag is still there");
+    assert_eq!(waits_for_owner(host), [""; 0]);
+    shop.waits(EVERY_DAY);
+    // The files that name the flag belong to the question, and the Host searches them a moment later.
+    let asks = until_seen(host, task, |one| {
+        let says = text(&one["end"]["now"]);
+        says.contains("Shall an agent take the flag out of the code?")
+            && one["end"]["names"].is_array()
+    });
+    assert_eq!(waits_for_owner(host).len(), 1);
+    let (path, body) = end_tap(&asks, "take_out");
+    let after = host.tap(&path, &body);
+    let says = text(&after["takesOut"][0]);
+    assert!(says.contains("going back takes a new change"), "{after}");
+    let commit = builds_and_sends(shop, host, task, "always");
+    repository_sees_merge(shop, &commit);
+    commit
+}
+
+#[test]
+fn a_merge_report_before_the_first_increase_refuses_it_once_then_retries() {
+    let shop = Shop::new();
+    let (at, hold) = Hold::at(&shop.place, "a flag moves");
+    let program = own(env!("CARGO_BIN_EXE_orchard"));
+    let host = Orchard::start_with(
+        &program,
+        &shop.place,
+        &[REPOSITORY_TOO, ("ORCHARD_HOLD_AT", &at)],
+    );
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    let commit = builds_and_sends(&shop, &host, &task, "if on(menu)");
+    hold.on();
+    shop.runs(&[&commit]);
+    shop.passes(HOUR, 0.01);
+    hold.until_there();
+    // Keep the poller from refreshing the deployment between the new merge
+    // report and the last check. Its successful answer is still on file.
+    let place = format!("WHERE kind='{PLACE}'");
+    shop.place.sql(&format!(
+        "UPDATE artifacts SET not_before={} {place}",
+        shop.now() + HOUR
+    ));
+    repository_sees_merge(&shop, &commit);
+    hold.go_on();
+    let card = until_seen(&host, &task, |one| one["nextAt"].is_string());
+    assert!(
+        text(&card["now"]).contains("Something changed before it could be sent."),
+        "{card}"
+    );
+    assert!(
+        text(&card["now"]).contains("Orchard tries again."),
+        "{card}"
+    );
+    assert_eq!(shop.flag(), (false, 0));
+    assert_eq!(shop.moves(), ["10.0 refused"]);
+    shop.place
+        .sql(&format!("UPDATE artifacts SET not_before=NULL {place}"));
+    shop.passes(2 * MINUTE, 0.01);
+    until_share(&shop, &host, &task, 10);
+    assert_eq!(shop.moves(), ["10.0 refused", "10.0 did"]);
+    host.stop();
+}
+
+/// The question for the delete, with what the Host found in the code that is there now. It stands there a
+/// moment earlier with the files from before, and refuses a tap at that.
+fn until_delete(host: &Orchard, task: &str) -> Value {
+    look_at_both(host, task);
+    until_seen(host, task, |one| {
+        text(&one["end"]["now"]).contains("Delete it?") && one["end"]["names"] == json!([])
+    })
+}
+
+// The owner asks both sources instead of waiting a minute after a restart.
+// Neither answer may hurry the other one.
+fn look_at_both(host: &Orchard, task: &str) {
+    let card = until_seen(host, task, |one| one["end"]["places"][0].is_object());
+    for id in [&card["end"]["places"][0]["artifactId"], &card["artifactId"]] {
+        host.tap(&format!("/api/artifacts/{}/look", text(id)), &json!({}));
+    }
+}
+
+fn until_done(host: &Orchard, task: &str) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while host.task(task)["stage"] != "done" {
+        assert!(Instant::now() < end, "{}", rollout(host, task));
+        sleep(Duration::from_millis(50));
+    }
+}
+
+fn has_flag(shop: &Shop) -> bool {
+    let all = fs::read_to_string(shop.path("flags.json")).unwrap();
+    let all: Value = serde_json::from_str(&all).unwrap();
+    // The other flag of the file is none of its business.
+    assert_eq!(all["flags"]["banner"]["state"], "DISABLED", "{all}");
+    all["flags"].get("menu").is_some()
+}
+
+fn ends(shop: &Shop) -> Vec<String> {
+    shop.place.rows(
+        "SELECT x.runs||' '||x.state||' '||x.by FROM flag_deletes d
+        JOIN artifact_actions x ON x.space=d.space AND x.id=d.action ORDER BY d.rowid",
+    )
+}
+
+/// From a flag that everyone has to none, with the real kind and a shop that gets each change later.
+#[test]
+fn a_flag_that_everyone_has_goes_out_of_the_code_and_the_owner_deletes_it() {
+    let shop = Shop::new();
+    let host = Orchard::start_as(&shop.place, Some(REPOSITORY_TOO));
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    let commit = is_out_of_the_code(&shop, &host, &task);
+    runs_now(&shop, &host, &task, &[]);
+    let merged = until_end(&host, &task, "does not run at “The shop” yet");
+    assert_eq!(merged["end"]["places"][0]["is"], "not_yet", "{merged}");
+    let (path, body) = end_tap(&merged, "delete");
+    assert_eq!(host.refused(&path, &body).0, 409, "merged is not live");
+
+    runs_now(&shop, &host, &task, &[&commit]);
+    let asks = until_delete(&host, &task);
+    // A file never says who reads its flags.
+    let reads = text(&asks["end"]["reads"]);
+    assert!(reads.starts_with("Unknown."), "{asks}");
+    let artifact = text(&asks["artifactId"]);
+    let page = host.get(&format!("/api/artifacts/{artifact}"));
+    // An ordinary button cannot name it, whatever somebody sends.
+    let act = json!({ "action": "end", "version": page["version"], "reading": page["reading"],
+        "shown": "k", "input": [] });
+    let (status, says) = host.refused(&format!("/api/artifacts/{artifact}/act"), &act);
+    assert!((400..500).contains(&status), "{status} {says}");
+
+    assert_ne!(
+        shop.place.rows("SELECT ran FROM flag_ends WHERE ran<>'[]'"),
+        [""; 0]
+    );
+    // The shop takes its release back while the page is open. Nobody told Orchard.
+    shop.runs(&[]);
+    let (path, body) = end_tap(&asks, "delete");
+    assert_eq!(host.refused(&path, &body).0, 409, "it does not run now");
+    assert!(has_flag(&shop));
+    let back = until_end(&host, &task, "somebody took it back there");
+    assert_eq!(back["end"]["wrong"], true, "{back}");
+    // Nobody can look at the place at all.
+    let there = fs::read_to_string(shop.path("shop.json")).unwrap();
+    fs::write(shop.path("shop.json"), "?").unwrap();
+    assert!((400..500).contains(&host.refused(&path, &body).0));
+    fs::write(shop.path("shop.json"), there).unwrap();
+    assert_eq!(ends(&shop), [""; 0]);
+
+    runs_now(&shop, &host, &task, &[&commit]);
+    let asks = until_delete(&host, &task);
+    // Somebody turns it down in the file, and the page is a moment old.
+    let file = fs::read_to_string(shop.path("flags.json")).unwrap();
+    let other = file.replace("ENABLED", "DISABLED");
+    assert_ne!(other, file);
+    fs::write(shop.path("flags.json"), &other).unwrap();
+    let (path, body) = end_tap(&asks, "delete");
+    assert_eq!(host.refused(&path, &body).0, 409, "it is another flag now");
+    assert!(has_flag(&shop));
+
+    let asks = until_seen(&host, &task, |one| {
+        one["end"]["shown"] != body["shown"] && !one["end"]["delete"].is_null()
+    });
+    let (path, body) = end_tap(&asks, "delete");
+    let gone = host.tap(&path, &body);
+    assert!(!has_flag(&shop), "{gone}");
+    assert_eq!(gone["rollouts"][0]["end"]["over"], true, "{gone}");
+    until_done(&host, &task);
+    assert_eq!(ends(&shop), ["end did owner"]);
+    assert_eq!(waits_for_owner(&host), [""; 0]);
+    host.stop();
+}
+
+/// What happens between the tap of the owner and the end of the program, one after the other: the release is
+/// taken back right before it would run, and Orchard dies before it and after it. One tap deletes the flag
+/// once or not at all, and nobody has to guess which.
+#[test]
+fn what_comes_between_a_tap_and_its_program_deletes_a_flag_once_or_not_at_all() {
+    let shop = Shop::new();
+    let host = Orchard::start_as(&shop.place, Some(REPOSITORY_TOO));
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    let commit = is_out_of_the_code(&shop, &host, &task);
+    runs_now(&shop, &host, &task, &[&commit]);
+    until_delete(&host, &task);
+    host.stop();
+    let program = own(env!("CARGO_BIN_EXE_orchard"));
+
+    let (at, hold) = Hold::at(&shop.place, "a flag is deleted");
+    let held = Orchard::start_with(
+        &program,
+        &shop.place,
+        &[REPOSITORY_TOO, ("ORCHARD_HOLD_AT", &at)],
+    );
+    let (path, body) = end_tap(&until_delete(&held, &task), "delete");
+    hold.on();
+    std::thread::scope(|scope| {
+        let taps = scope.spawn(|| held.try_tap(&path, &body));
+        hold.until_there();
+        runs_now(&shop, &held, &task, &[]);
+        until_seen(&held, &task, |one| {
+            one["end"]["places"][0]["is"] == "taken_back"
+        });
+        hold.go_on();
+        taps.join().unwrap();
+    });
+    until_end(&held, &task, "somebody took it back there");
+    assert!(has_flag(&shop), "its program did not run");
+    assert_eq!(ends(&shop), ["end refused owner"]);
+    runs_now(&shop, &held, &task, &[&commit]);
+    until_delete(&held, &task);
+    held.stop();
+
+    let dies = |point| {
+        let dying = Orchard::start_with(
+            &program,
+            &shop.place,
+            &[REPOSITORY_TOO, ("ORCHARD_DIE_AT", point)],
+        );
+        let (path, body) = end_tap(&until_delete(&dying, &task), "delete");
+        assert!(dying.try_tap(&path, &body).is_none(), "{point}: it died");
+        dying.died();
+    };
+    dies("a flag is deleted");
+    assert!(has_flag(&shop));
+    let host = Orchard::start_as(&shop.place, Some(REPOSITORY_TOO));
+    // It looks first, and asks again once a source would show it.
+    shop.passes(10 * MINUTE, 0.01);
+    until_delete(&host, &task);
+    assert!(has_flag(&shop));
+    assert_eq!(ends(&shop).len(), 2, "nothing was tried again");
+    assert_eq!(waits_for_owner(&host).len(), 1);
+    host.stop();
+
+    dies("a kind did it");
+    assert!(!has_flag(&shop));
+    let host = Orchard::start_as(&shop.place, Some(REPOSITORY_TOO));
+    look_at_both(&host, &task);
+    until_done(&host, &task);
+    // The flag is gone, but neither interrupted attempt left a receipt.
+    assert_eq!(
+        ends(&shop),
+        ["end refused owner", "end unsure owner", "end unsure owner"]
+    );
+    host.stop();
+}
+
 #[test]
 fn a_restored_flag_waits_for_the_owner_after_an_interrupted_increase() {
     let shop = Shop::new();
@@ -1139,4 +1555,280 @@ fn a_schedule_in_the_brief_waits_for_a_design_and_its_own_yes() {
     let now = host.tap(&format!("/api/tasks/{task}/approve"), &yes);
     assert!(now["rolloutPlans"].is_null());
     assert_eq!(now["rollouts"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_pause_keeps_its_warning_when_a_number_is_lost_across_a_restart() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    let first = until_share(&shop, &host, &task, 10);
+    shop.passes(HOUR, 0.01);
+    until_seen(&host, &task, |one| one["numbers"][0]["is"] == "good");
+    taps(&host, &first, "pause");
+    until_seen(&host, &task, |one| {
+        one["paused"] == true && text(&one["now"]).starts_with("It is paused.")
+    });
+    let withdraw = |host: &Orchard| {
+        let kinds = host.get("/api/kinds");
+        let kind = kinds["attached"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|one| one["id"] == NUMBER)
+            .unwrap();
+        let to = format!("/api/kinds/{}/take-back", NUMBER.replace('/', "%2F"));
+        host.tap(&to, &json!({ "at": kind["yesAt"] }));
+        shop.waits(MINUTE);
+        until_seen(host, &task, |one| {
+            one["numbers"][0]["is"] == "unknown" && !text(&one["now"]).contains("unavailable")
+        });
+    };
+    let before = shop.now();
+    withdraw(&host);
+    host.stop();
+    // The allowance runs from the last line, even when a tap causes an extra look.
+    let since = shop
+        .place
+        .rows("SELECT CAST(value AS TEXT) FROM rollouts, json_each(missing_since)");
+    let since: i64 = since[0].parse().unwrap();
+    assert!((before - MINUTE..=shop.now()).contains(&since));
+    shop.waits(since + 14 * MINUTE - shop.now());
+    let after = shop.now();
+    let host = shop.host();
+    until_seen(&host, &task, |one| {
+        one["paused"] == true
+            && one["numbers"][0]["is"] == "unknown"
+            && !shop
+                .place
+                .rows(&format!(
+                    "SELECT id FROM rollouts WHERE asked_at >= {after}"
+                ))
+                .is_empty()
+    });
+    assert_eq!(waits_for_owner(&host), [""; 0]);
+    shop.waits(2 * MINUTE);
+    let warned = until_seen(&host, &task, |one| {
+        waits_for_owner(&host).len() == 1 && text(&one["now"]).contains("unavailable")
+    });
+    assert_eq!(warned["paused"], true);
+    let told = waits_for_owner(&host);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].contains("errors.jsonl") && told[0].contains("paused"),
+        "{told:?}"
+    );
+    agree(&host, NUMBER);
+    shop.passes(HOUR, 0.01);
+    until_seen(&host, &task, |one| one["numbers"][0]["is"] == "good");
+    assert!(waits_for_owner(&host).is_empty());
+    assert_eq!(shop.flag(), (true, 10));
+    taps(&host, &rollout(&host, &task), "go_on");
+    shop.passes(2 * DAY, 0.01);
+    until_share(&shop, &host, &task, 100);
+    withdraw(&host);
+    shop.waits(16 * MINUTE);
+    until_seen(&host, &task, |_| waits_for_owner(&host).len() == 1);
+    assert_eq!(waits_for_owner(&host).len(), 1);
+    agree(&host, NUMBER);
+    shop.passes(HOUR, 0.4);
+    until_state(&host, &task, "asks");
+    assert!(!shop.flag().0);
+    host.stop();
+}
+
+#[test]
+fn a_new_step_has_time_for_its_first_number_on_the_page_too() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+    let after = shop.now();
+    shop.waits(2 * MINUTE);
+    let early = seen_after(&shop, &host, &task, after + MINUTE);
+    assert!(!text(&early["now"]).contains("unavailable"), "{early}");
+    assert_eq!(waits_for_owner(&host), [""; 0]);
+    shop.passes(5 * MINUTE, 0.01);
+    until_seen(&host, &task, |one| one["numbers"][0]["is"] == "good");
+    host.stop();
+}
+
+fn seen_after(shop: &Shop, host: &Orchard, task: &str, after: i64) -> Value {
+    let query = format!("SELECT id FROM rollouts WHERE asked_at > {after}");
+    until_seen(host, task, |one| {
+        !shop.place.rows(&query).is_empty() && &rollout(host, task) == one
+    })
+}
+
+#[test]
+fn a_quiet_file_keeps_a_paused_flag_watched_until_the_lines_stop() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    let first = until_share(&shop, &host, &task, 10);
+    taps(&host, &first, "pause");
+    until_seen(&host, &task, |one| {
+        text(&one["now"]).starts_with("It is paused.")
+    });
+    let after = shop.now();
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(shop.path("errors.jsonl"))
+        .unwrap();
+    for minute in 1..=17 {
+        let time = orchard_core::moment::moment(after + minute * MINUTE);
+        writeln!(file, r#"{{"time":"{time}","value":null,"count":0}}"#).unwrap();
+    }
+    shop.waits(17 * MINUTE);
+    let quiet = seen_after(&shop, &host, &task, after + 16 * MINUTE);
+    assert_eq!(waits_for_owner(&host), [""; 0]);
+    assert!(!text(&quiet["now"]).contains("unavailable"), "{quiet}");
+    assert_eq!(quiet["paused"], true);
+    assert_eq!(shop.flag(), (true, 10));
+    shop.waits(14 * MINUTE);
+    let before = seen_after(&shop, &host, &task, after + 30 * MINUTE);
+    assert!(!text(&before["now"]).contains("unavailable"), "{before}");
+    assert_eq!(waits_for_owner(&host), [""; 0]);
+    shop.waits(2 * MINUTE);
+    let lost = seen_after(&shop, &host, &task, after + 32 * MINUTE);
+    assert!(text(&lost["now"]).contains("unavailable"), "{lost}");
+    assert_eq!(waits_for_owner(&host).len(), 1);
+    host.stop();
+}
+
+#[test]
+fn two_silent_sources_never_call_each_other_back() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    until_state(&host, &task, "waits");
+    let id = |name: &str| {
+        shop.place.rows(&format!(
+            "SELECT id FROM artifacts WHERE theirs LIKE '%{name}%'"
+        ))[0]
+            .clone()
+    };
+    let (flag, place) = (id("flags.json"), id("shop.json"));
+    let look = |id: &str| host.tap(&format!("/api/artifacts/{id}/look"), &json!({}));
+    let looks = || {
+        shop.place.rows(&format!(
+            "SELECT id||' '||looks FROM artifacts WHERE id IN ('{flag}','{place}') ORDER BY id"
+        ))
+    };
+    let saved = fs::read(shop.path("shop.json")).unwrap();
+    let flags = fs::read(shop.path("flags.json")).unwrap();
+    fs::write(shop.path("shop.json"), "?").unwrap();
+    look(&place);
+    fs::write(shop.path("flags.json"), "?").unwrap();
+    look(&flag);
+    // The Host looks around every 200 ms. Neither kind is due for a minute.
+    sleep(Duration::from_secs(1));
+    let silent = looks();
+    sleep(Duration::from_secs(3));
+    assert_eq!(
+        looks(),
+        silent,
+        "each failure must wait for its own interval"
+    );
+    fs::write(shop.path("shop.json"), saved).unwrap();
+    look(&place);
+    let recovered = looks();
+    assert_ne!(recovered, silent);
+    sleep(Duration::from_secs(1));
+    assert_eq!(
+        looks(),
+        recovered,
+        "one healthy source cannot hurry the silent one"
+    );
+    fs::write(shop.path("flags.json"), flags).unwrap();
+    look(&flag);
+    let known = shop.place.rows(&format!(
+        "SELECT id FROM artifacts WHERE id IN ('{flag}','{place}') AND why IS NULL AND kept=looks"
+    ));
+    assert_eq!(known.len(), 2, "one good look at each is enough");
+    host.stop();
+}
+
+#[test]
+fn sources_that_are_back_after_hours_are_asked_at_their_usual_interval() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    until_state(&host, &task, "waits");
+    host.stop();
+    for since in [120, 10_800] {
+        let changed = shop.place.rows(&format!(
+            "UPDATE artifacts SET why='Offline', gone=0, not_before=NULL,
+             why_since=unixepoch()*1000-{since}*1000, asked_at=unixepoch()*1000-120000 RETURNING id"
+        ));
+        assert_eq!(changed.len(), 3);
+        let host = shop.host();
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            let waiting = shop
+                .place
+                .rows("SELECT kind FROM artifacts WHERE why IS NOT NULL");
+            if waiting.is_empty() {
+                break;
+            }
+            assert!(Instant::now() < end, "after {since} seconds: {waiting:?}");
+            sleep(Duration::from_millis(50));
+        }
+        host.stop();
+    }
+}
+
+#[test]
+fn a_retry_date_in_the_past_never_calls_a_source_back_at_once() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    until_state(&host, &task, "waits");
+    fs::write(shop.path("shop.json"), "?").unwrap();
+    let id = shop
+        .place
+        .rows(&format!("SELECT id FROM artifacts WHERE kind='{PLACE}'"))[0]
+        .clone();
+    let looks = || {
+        shop.place
+            .number(&format!("SELECT looks FROM artifacts WHERE id='{id}'"))
+            .unwrap()
+    };
+    for wait in [None, Some("-30"), Some("3600")] {
+        if let Some(seconds) = wait {
+            fs::write(shop.path("shop.json.until"), seconds).unwrap();
+        }
+        host.tap(&format!("/api/artifacts/{id}/look"), &json!({}));
+        let before = looks();
+        let date = shop
+            .place
+            .number(&format!("SELECT not_before FROM artifacts WHERE id='{id}'"));
+        match wait {
+            None => assert!(date.is_none()),
+            Some("-30") => assert!(date.unwrap() < shop.now()),
+            _ => assert!(date.unwrap() > shop.now()),
+        }
+        // The Host has several rounds in two seconds. The place's own interval is a minute.
+        sleep(Duration::from_secs(2));
+        assert_eq!(looks(), before, "retry date {wait:?}");
+    }
+    host.stop();
 }

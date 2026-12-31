@@ -103,6 +103,11 @@ pub struct Seen<'a> {
     pub review: Option<Word>,
     /// Any review that still counts found something.
     pub found_something: bool,
+    /// Any review of this commit says so, also one that counts no more. A no is stronger than a
+    /// later yes.
+    pub outside_design: bool,
+    /// A review step left the scope unknown and has not since said it was inside.
+    pub scope_unknown: bool,
     /// The Lead answered a question of that review or wrote to it.
     pub review_steered: bool,
     pub names_gaps: bool,
@@ -126,6 +131,8 @@ pub enum Doubt {
     NoReview,
     ReviewSteered,
     ReviewFound,
+    OutsideDesign,
+    ScopeUnknown,
     Gaps,
     LeadAnswered,
     DesignSays(Vec<String>),
@@ -158,6 +165,16 @@ impl Doubt {
                     .into()
             }
             Self::ReviewFound => "A review of this commit found something.".into(),
+            Self::OutsideDesign => {
+                "A review of this commit says that a part of the change is outside what you \
+                 approved."
+                    .into()
+            }
+            Self::ScopeUnknown => {
+                "A review of this commit did not say whether the change stayed inside what you \
+                 approved."
+                    .into()
+            }
             Self::Gaps => "The result names a gap.".into(),
             Self::LeadAnswered => {
                 "The Lead answered a question of this phase, so it would accept its own reading."
@@ -222,6 +239,8 @@ pub fn doubts(needs: &[Need], seen: &Seen<'_>) -> Vec<Doubt> {
         (needs_review && not_clear, Doubt::NoReview),
         (needs_review && seen.review_steered, Doubt::ReviewSteered),
         (seen.found_something, Doubt::ReviewFound),
+        (seen.outside_design, Doubt::OutsideDesign),
+        (seen.scope_unknown, Doubt::ScopeUnknown),
         (seen.names_gaps, Doubt::Gaps),
         (seen.lead_answered, Doubt::LeadAnswered),
         (!says.is_empty(), Doubt::DesignSays(about(says))),
@@ -349,6 +368,8 @@ mod tests {
             checks: Checks::Passed,
             review: Some(Word::Clear),
             found_something: false,
+            outside_design: false,
+            scope_unknown: false,
             review_steered: false,
             names_gaps: false,
             lead_answered: false,
@@ -364,7 +385,7 @@ mod tests {
         );
         type Change<'a> = fn(&mut Seen<'a>);
         // The last is whether it counts also without a named condition.
-        let cases: [(Change<'_>, Doubt, bool); 11] = [
+        let cases: [(Change<'_>, Doubt, bool); 13] = [
             (|s| s.of_pull_request = true, Doubt::OfPullRequest, true),
             (|s| s.checks = Checks::None, Doubt::NoChecks, false),
             (
@@ -375,6 +396,8 @@ mod tests {
             (|s| s.review = None, Doubt::NoReview, false),
             (|s| s.review_steered = true, Doubt::ReviewSteered, false),
             (|s| s.found_something = true, Doubt::ReviewFound, true),
+            (|s| s.outside_design = true, Doubt::OutsideDesign, true),
+            (|s| s.scope_unknown = true, Doubt::ScopeUnknown, true),
             (|s| s.names_gaps = true, Doubt::Gaps, true),
             (|s| s.lead_answered = true, Doubt::LeadAnswered, true),
             (|s| s.same_account = false, Doubt::OtherAccount, true),

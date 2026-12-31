@@ -1,12 +1,14 @@
 //! What is or was a draft, and the owner's yes to what is there after that. See
 //! [`orchard_core::artifact::Drafted`].
 
-use orchard_core::artifact::{DraftKept, Drafted, Value, Values, is_pull_request};
+use orchard_core::artifact::{DraftKept, Drafted, Value, Values, Who, is_pull_request};
 use sha2::{Digest, Sha256};
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
+use std::collections::BTreeSet;
 
 use crate::{
-    OfKind, Store,
+    OfKind, RulesFor, Store,
+    action_rules::{rules_for, what_rule_covers},
     artifact_actions::{count_anew, only_archived},
     artifacts::values,
     commands::{Refusal, Tap, Tapped, Touches},
@@ -36,12 +38,56 @@ macro_rules! overtaken {
     };
 }
 
-/// The same for [`DraftKept::given`]. One day something else than a tap may give it, and that counts only
-/// once somebody lets it.
+/// The rule numbers are immutable within their project. Keep the live ones and a count or the last
+/// number issued, so adding and then withdrawing a rule cannot bring an old yes back.
+/// Include the changes at a shared task. Inserting at an occupied index leaves a
+/// single-change task's previous terms byte for byte as they were.
+/// Only the owner changes the terms. A pending link may still hold an action at send time.
+macro_rules! terms {
+    ($actions:literal) => { terms!($actions, "") };
+    ($actions:literal, $change:literal) => {
+        concat!("(WITH linked AS MATERIALIZED (
+            SELECT t.id, t.project FROM artifact_links l
+            JOIN tasks t ON t.space=l.space AND t.id=l.task
+            WHERE l.space=a.space AND l.artifact=a.id AND l.ended IS NULL AND l.confirmed ", $change, "
+        ), changes AS (
+            SELECT DISTINCT c.line FROM changes_of_artifacts c JOIN linked t ON t.id=c.task
+            WHERE c.space=a.space AND c.artifact=a.id
+                AND EXISTS (SELECT 1 FROM lines o WHERE o.space=c.space AND o.task=c.task AND o.id<>c.line)
+        ), rules AS (
+            SELECT r.project, r.number, r.ended_at FROM action_rules r
+            WHERE r.space=a.space AND r.kind=a.kind AND r.binds IS NULL
+            AND (r.artifact IS NULL OR r.artifact=a.id)
+            AND EXISTS (SELECT 1 FROM linked l WHERE r.project=l.project
+                AND (r.task IS NULL OR r.task=l.id))
+        ), personal AS (
+            SELECT n.number, n.ended_at FROM needs_person n
+            WHERE n.space=a.space AND n.artifact IS NULL AND n.action IN (SELECT value FROM json_each(", $actions, "))
+            AND (n.project IS NULL
+                OR n.initiative IS NULL AND n.project IN (SELECT project FROM linked)
+                OR n.initiative IN (SELECT initiative FROM members
+                    WHERE space=a.space AND task IN (SELECT id FROM linked)))
+        )
+        SELECT json_insert(json_array(
+            (SELECT json_group_array(json_array(project,number) ORDER BY project,number)
+                FROM rules WHERE ended_at IS NULL),
+            (SELECT count(*) FROM rules),
+            (SELECT json_group_array(number ORDER BY number) FROM personal WHERE ended_at IS NULL),
+            (SELECT max(number) FROM personal),
+            (SELECT json_array(number,digest) FROM kind_yes WHERE space=a.space AND kind=a.kind AND ended_at IS NULL),
+            (SELECT number FROM kind_overrides WHERE space=a.space AND kind=a.kind AND ended_at IS NULL),
+            (SELECT max(number) FROM kind_overrides WHERE space=a.space AND kind=a.kind)),
+            CASE WHEN EXISTS (SELECT 1 FROM changes) THEN '$[#]' ELSE '$[0]' END,
+            (SELECT json_group_array(line ORDER BY line) FROM changes)))")
+    };
+}
+
+/// A yes from before Orchard kept the terms has only titles and must be given again.
 macro_rules! given {
     () => {
-        "EXISTS (SELECT 1 FROM draft_yeses y WHERE y.space=a.space AND y.artifact=a.id
-            AND y.version=a.version AND y.again=a.drafted_again AND y.by='owner' AND y.ended IS NULL)"
+        concat!("EXISTS (SELECT 1 FROM draft_yeses y WHERE y.space=a.space AND y.artifact=a.id
+            AND y.version=a.version AND y.again=a.drafted_again AND y.by='owner' AND y.ended IS NULL
+            AND y.names->'terms'=", terms!("y.names->'actions'"), ")")
     };
 }
 pub(crate) const GIVEN: &str = given!();
@@ -83,9 +129,100 @@ pub struct DraftYes<'a> {
     /// The tasks whose rules they read.
     pub tasks: &'a [String],
     pub kind: &'a OfKind,
+    /// When the place is uncertain, the kinds at all the places the owner read.
+    pub places: &'a [OfKind],
+}
+
+/// Resolve the same rules as the card, including what a fixed input makes an action do.
+async fn actions(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    places: &[OfKind],
+) -> Result<String> {
+    let name: String = sqlx::query_scalar("SELECT kind FROM artifacts WHERE space=? AND id=?")
+        .bind(space)
+        .bind(artifact)
+        .fetch_one(&mut *tx)
+        .await?;
+    let tasks: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT task FROM artifact_links
+        WHERE space=? AND artifact=? AND confirmed AND ended IS NULL",
+    )
+    .bind(space)
+    .bind(artifact)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut names = BTreeSet::new();
+    for task in tasks {
+        let at = RulesFor::Task(&task, Some(artifact));
+        let whose = [Who::ByItself, Who::Lead, Who::Worker];
+        for place in places {
+            let kind = (name.as_str(), place);
+            for rule in rules_for(tx, space, at, kind, &whose).await? {
+                for action in what_rule_covers(kind, &rule) {
+                    names.insert(action.name());
+                }
+            }
+        }
+    }
+    Ok(json(&names))
 }
 
 impl Store {
+    /// Whether adding or confirming this task, or taking it away, changes what the owner agreed to.
+    pub async fn link_ends_yes(
+        &self,
+        space: &str,
+        artifact: &str,
+        task: &str,
+        add: bool,
+    ) -> Result<bool> {
+        sqlx::query_scalar(concat!(
+            "SELECT EXISTS (SELECT 1 FROM artifacts a JOIN draft_yeses y ON y.space=a.space AND y.artifact=a.id
+            WHERE a.space=?1 AND a.id=?2 AND y.ended IS NULL AND ", given!(),
+            " AND y.names->'terms'<>", terms!("y.names->'actions'", "AND t.id<>?3
+            UNION ALL SELECT id,project FROM tasks WHERE space=?1 AND id=?3 AND ?4"), ")"
+        )).bind(space).bind(artifact).bind(task).bind(add).fetch_one(&self.0).await
+    }
+
+    /// The last yes for this reading had only titles.
+    pub async fn draft_before_update(&self, space: &str, artifact: &str) -> Result<bool> {
+        let earlier = sqlx::query_scalar(
+            "SELECT json_type(y.names)='array' AND (y.ended IS NULL OR y.ended='terms')
+            FROM draft_yeses y JOIN artifacts a ON a.space=y.space AND a.id=y.artifact
+            WHERE y.space=? AND y.artifact=? AND y.version=a.version AND y.again=a.drafted_again
+            ORDER BY y.number DESC LIMIT 1",
+        )
+        .bind(space)
+        .bind(artifact)
+        .fetch_optional(&self.0)
+        .await?;
+        Ok(earlier.unwrap_or(false))
+    }
+
+    /// Part of what stands for each action on the after-draft page.
+    pub async fn draft_terms(
+        &self,
+        space: &str,
+        artifact: &str,
+        places: &[OfKind],
+    ) -> Result<String> {
+        let mut tx = self.0.begin().await?;
+        let actions = actions(&mut tx, space, artifact, places).await?;
+        let terms: String = sqlx::query_scalar(concat!(
+            "SELECT ",
+            terms!("?3"),
+            " FROM artifacts a WHERE a.space=?1 AND a.id=?2"
+        ))
+        .bind(space)
+        .bind(artifact)
+        .bind(actions)
+        .fetch_one(&mut *tx)
+        .await?;
+        Ok(mark(&terms))
+    }
+
     /// It was a draft, and somebody else than the owner ended that, or it is another version since. The
     /// owner lets their rules act at exactly this one.
     pub async fn say_yes_after_draft(
@@ -129,6 +266,7 @@ impl Store {
             || !on_screen
             || !read
             || is != Drafted::Unapproved
+            || !can_name_actions(&mut tx, tap.space, yes.artifact, yes.kind).await?
         {
             return Ok(Refusal::Outdated.into());
         }
@@ -169,6 +307,27 @@ impl Store {
     }
 }
 
+/// Undoing a link change, even before the next reading, must not restore a yes.
+pub(crate) async fn end_changed_terms(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+) -> Result<()> {
+    sqlx::query(concat!(
+        "UPDATE draft_yeses AS y SET ended='terms'
+        WHERE y.space=?1 AND y.artifact=?2 AND y.ended IS NULL
+        AND EXISTS (SELECT 1 FROM artifacts a WHERE a.space=?1 AND a.id=?2
+            AND y.names->'terms' IS NOT ",
+        terms!("y.names->'actions'"),
+        ")"
+    ))
+    .bind(space)
+    .bind(artifact)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
 /// As the last reading says it.
 pub(crate) async fn drafted(
     tx: &mut SqliteConnection,
@@ -204,6 +363,20 @@ pub(crate) async fn is_overtaken(
     .bind(artifact)
     .fetch_one(tx)
     .await
+}
+
+/// The files and settings that named the actions must still be the agreed ones.
+pub(crate) async fn can_name_actions(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    kind: &OfKind,
+) -> Result<bool> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM artifacts a JOIN kind_yes y USING(space,kind)
+        WHERE a.space=? AND a.id=? AND y.ended_at IS NULL AND y.digest=? AND a.digest=y.digest
+        AND a.read_at IS NOT NULL AND a.why IS NULL AND a.gone=0
+        AND coalesce((SELECT number FROM kind_overrides WHERE space=a.space AND kind=a.kind AND ended_at IS NULL),0)=?)")
+        .bind(space).bind(artifact).bind(&kind.digest).bind(kind.over).fetch_one(tx).await
 }
 
 /// Whether no other task has it by now, because nobody told the owner what the rules of that one do.
@@ -267,10 +440,18 @@ pub(crate) async fn keep_yes(
     .bind(yes.artifact)
     .execute(&mut *tx)
     .await?;
-    sqlx::query(
+    let places = if yes.places.is_empty() {
+        std::slice::from_ref(yes.kind)
+    } else {
+        yes.places
+    };
+    let actions = actions(tx, tap.space, yes.artifact, places).await?;
+    sqlx::query(concat!(
         "INSERT INTO draft_yeses(space,artifact,version,again,by,who,names,action,at)
-        VALUES (?,?,?,?,'owner',?,?,?,?)",
-    )
+        SELECT ?1,?2,?3,?4,'owner',?5,json_object('read',json(?6),'actions',json(?9),'terms',json(",
+        terms!("?9"),
+        ")),?7,?8 FROM artifacts a WHERE a.space=?1 AND a.id=?2"
+    ))
     .bind(tap.space)
     .bind(yes.artifact)
     .bind(yes.version)
@@ -279,6 +460,7 @@ pub(crate) async fn keep_yes(
     .bind(json(&yes.names))
     .bind(action)
     .bind(now)
+    .bind(actions)
     .execute(tx)
     .await?;
     Ok(())

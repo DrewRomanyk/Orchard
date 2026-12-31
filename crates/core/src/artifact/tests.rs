@@ -185,6 +185,7 @@ const GOOD: Standing = Standing {
     same_grounds: false,
     last_ago: None,
     in_a_row: 0,
+    interrupted: None,
     last: None,
     at_work: false,
 };

@@ -17,12 +17,13 @@
 //
 //   node scripts/try.mjs --waits    how many tries of this computer had to wait for checks, and how long
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { take } from "./failed-pages.mjs";
 import { askerOf, patientOf } from "./github/asks.mjs";
 import { macBusy, placeFor, request } from "./github/whole.mjs";
 import { logOf, plain } from "./github/logs.mjs";
@@ -66,9 +67,7 @@ export function readWhat({ tests, times = 1, project, ...others }) {
 const inPattern = (text) => text.replaceAll(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
 /** The commands of a try, each as a list and never as one text for a shell. `packages` is what Cargo says of the workspace. */
 export function commandsOf({ kind, tests, times, project }, packages = []) {
-  const files = [...new Set(tests.map(one => one.file))], names = tests.map(one => one.name).filter(Boolean), node = process.execPath;
-  // A file that stands there without a name is meant whole.
-  const isPart = tests.every(one => one.name);
+  const files = [...new Set(tests.map(one => one.file))], node = process.execPath;
   if (kind === "script") return { install: [], build: [], play: files.flatMap((file) => {
     const its = tests.filter(one => one.file === file);
     return Array(times).fill([node, "--test", "--test-reporter=tap", ...(its.every(one => one.name) ? its.map(one => `--test-name-pattern=${inPattern(one.name)}`) : []), file]);
@@ -82,8 +81,15 @@ export function commandsOf({ kind, tests, times, project }, packages = []) {
     return { install: [], build: [["cargo", "test", "--no-run", "--locked", ...chosen, "--all-features"]],
       play: [[node, "scripts/rust-tests.mjs", "--limit", "600", "--times", String(times), ...tests.flatMap(one => ["--only", one.name ? `${one.file} ${one.name}` : one.file]), "--", ...chosen, "--all-features"]] };
   }
-  return { install: [["pnpm", "--dir", "web", "install", "--frozen-lockfile"]], build: kind === "host" ? [["cargo", "build", "--locked", "-p", "orchard-host", "--bins", "--examples"]] : [],
-    play: [["pnpm", "--dir", "web", kind === "host" ? "test:host" : "test:browser", ...files.map(file => file.slice("web/".length)), ...(isPart ? [`--grep=${names.map(inPattern).join("|")}`] : []), ...(project ? [`--project=${project}`] : []), `--repeat-each=${times}`, "--reporter=list"]] };
+  // Playwright applies one grep to every file on its command line.
+  const groups = Map.groupBy(files, file => {
+    const names = tests.filter(one => one.file === file).map(one => one.name);
+    return names.every(Boolean) ? names.map(inPattern).join("|") : "";
+  });
+  const build = kind === "host" ? [["cargo", "build", "--locked", "-p", "orchard-host", "--bins", "--examples"]] : [];
+  if (groups.size > 1) build.push(["pnpm", "--dir", "web", "built"]);
+  return { install: [["pnpm", "--dir", "web", "install", "--frozen-lockfile"]], build,
+    play: [...groups].map(([grep, some]) => ["pnpm", "--dir", "web", kind === "host" ? "test:host" : "test:browser", ...some.map(file => file.slice("web/".length)), ...(grep ? ["--grep=" + grep] : []), ...(project ? [`--project=${project}`] : []), `--repeat-each=${times}`, "--reporter=list"]) };
 }
 
 /**
@@ -106,12 +112,22 @@ async function play() {
   // No test may have the job's token, nor words such as CI, which change what tools do.
   delete env.WHAT; delete env.COMMIT;
   const packages = what.kind === "rust" ? JSON.parse(execFileSync("cargo", ["metadata", "--format-version=1", "--locked", "--no-deps"], { encoding: "utf8", env, maxBuffer: 1 << 28 })).packages : [];
-  const stages = Object.entries(commandsOf(what, packages)), took = {};
+  const stages = commandsOf(what, packages), took = {};
+  // Only a page with a stand-in. Each Playwright command clears its own output before it starts.
+  let results;
+  if (what.kind === "page" && process.env.GITHUB_OUTPUT && process.env.RUNNER_TEMP) {
+    try {
+      results = mkdtempSync(join(process.env.RUNNER_TEMP, "pages-"));
+      stages.play.forEach((command, i) => {
+        command.push(`--output=${join(results, "Browser-test-browser-" + (i + 1) + "-times")}`);
+      });
+    } catch { console.log("Could not prepare a folder for failed page tests."); }
+  }
   // What a test says could look like an order to the runner. Until it hears this word, it takes none.
   const word = crypto.randomUUID();
   console.log(`::stop-commands::${word}`);
   let ended = { is: "tried" };
-  for (const [stage, commands] of stages) {
+  for (const [stage, commands] of Object.entries(stages)) {
     const from = performance.now(), said = [], outputs = [];
     let code = 0;
     for (const [command, ...args] of commands) {
@@ -125,6 +141,7 @@ async function play() {
       }) || code;
       outputs.push({ command: [command, ...args], text: Buffer.concat(said.slice(before)).toString() });
       if (stage !== "play" && code !== 0) break;
+      if (stage === "build" && command === "pnpm") env.ORCHARD_PAGE_IS_BUILT = "1";
     }
     took[stage] = Math.round((performance.now() - from) / 1000);
     const text = Buffer.concat(said).toString();
@@ -137,6 +154,14 @@ async function play() {
       ended = { is: stage, why: whyFailed(text).text.slice(0, 2500) };
       break;
     }
+  }
+  if (results) {
+    try {
+      const folder = mkdtempSync(join(process.env.RUNNER_TEMP, "failed-"));
+      const { taken, without } = take(results, folder, { isPublic: true });
+      if (taken) appendFileSync(process.env.GITHUB_OUTPUT, `folder=${folder}\n`);
+      if (without) console.log(`Could not keep ${without} files of failed page tests.`);
+    } catch { console.log("Could not keep files of failed page tests."); }
   }
   // Before the word, because the words of a test in it can be an order too.
   console.log(`\n${TRIED}${JSON.stringify({ ...ended, took })}\n::${word}::`);
@@ -342,17 +367,16 @@ async function stop(id) {
     }
   }
 }
-async function start(commit, what) {
+async function start(commit, what, order) {
   const from = Date.now();
   leaves = await door();
-  // The place of an order whose answer was lost, so its try can play there. GitHub lets only one play in a place, so the next order goes to no other.
-  let perhaps;
   try {
     for (let told; ;) {
       await hub().questions();
       // If GitHub refuses the order, others can have the place by the next time, so it looks again as well.
       const { place, why, by, isFull, id } = await hub().answered(async (its) => {
         const seen = look(its, false), { runs, checks, ofMain } = seen;
+        const perhaps = order.lostAt;
         const free = freePlace(perhaps ? runs.filter(run => placeOf(run) !== perhaps) : runs, checks, ofMain);
         await Promise.all(toStop(its, seen).map(stop));
         if (!free.place) return free;
@@ -361,7 +385,7 @@ async function start(commit, what) {
         try {
           said = its.send("--method", "POST", `${A}/workflows/try.yml/dispatches`, "-f", `ref=${TRUNK}`, "-F", "return_run_details=true", "-f", `inputs[commit]=${commit}`, "-f", `inputs[what]=${JSON.stringify(what)}`, "-f", `inputs[place]=${place}`);
         } catch (error) {
-          if (!/HTTP 4\d\d/.test(error.stderr ?? "")) perhaps = place;
+          if (!/HTTP 4\d\d/.test(error.stderr ?? "")) order.lostAt = place;
           throw error;
         }
         if (!said?.workflow_run_id) throw Object.assign(new Error("GitHub took the order and does not say which run it is."), { isOver: true });
@@ -494,10 +518,12 @@ async function main() {
     process.exit(3);
   });
 
+  // A lost order can still run even if its replacement was cancelled. GitHub lets only one run in that place.
+  const order = {};
   let run;
   for (let left = 3; !run; left--) {
     if (left === 0) return end(3, "NO RESULT: three times something else needed the computer.");
-    const id = await start(commit, what);
+    const id = await start(commit, what, order);
     console.log(`Tries ${commit.slice(0, 7)}: https://github.com/${(await get(`${A}/runs/${id}`)).repository.full_name}/actions/runs/${id}`);
     run = await wait(id);
     if (!run) console.log("It lost its place, most likely to a check, and waits for one again.");

@@ -32,8 +32,7 @@ export function TryIt({ result, phase, view, waits }: { result: PhaseResult; pha
     if (project!.proposedToTry) return <p>A worker proposes how you can open this project’s page. You can agree in {settings}.</p>;
     return (
       <p className="text-sm text-muted-foreground">
-        To open the page of this project as a result changes it, name the program that serves it
-        in {settings}.
+        Set the command to preview this change in {settings}.
       </p>
     );
   }

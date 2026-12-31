@@ -4,7 +4,7 @@ Proposed on 2026-12-23 for the first part of issue old-21. Drew decided: Orchard
 
 **The case.** Orchard runs on a computer that stays. The agents run on others, for example Linux boxes that lose everything when they stop. If a box vanishes, little is lost and another one goes on from there. Whoever was replaced can change nothing in Orchard any more, also if it comes back. Going on through a long gap in the connection comes later, and only if it is needed.
 
-**Pick: Orchard reaches out over SSH,** as a second place for the built-in runner. It starts the runner on the box, leads the tools back and carries Git. If the boxes allow no SSH from Orchard's computer, a helper on the box calls in instead, which needs a door that the network can reach and a review of it. Omnigent in between would still need one of the two for the tools and the code.
+**Pick: Orchard reaches out over SSH,** as a second place for the built-in runner. It starts the runner on the box, leads the tools back and carries Git. If the boxes allow no SSH from Orchard's computer, a helper on the box calls in instead, which needs a door that the network can reach and a review of it.
 
 ## Step 1: the run ends with the connection
 
@@ -49,7 +49,7 @@ No agent, no change to Orchard and no box in the cloud: a Linux container with S
 
 It cannot show a real restart, nor how Orchard takes the files of a hostile commit.
 
-**Then, in this order:** the socket for `/worker`, which is useful on one computer too, the files of a commit instead of a folder, and the built-in runner on another machine. The contract gets a word for a folder that is not on Orchard's disk. An Orchard without a lasting disk is the second part of the issue.
+**Then, in this order:** the socket for `/worker`, which is useful on one computer too, the files of a commit instead of a folder, and the built-in runner on another machine. The Host will need to identify a working folder on the other machine. An Orchard without a lasting disk is the second part of the issue.
 
 ## Not chosen
 

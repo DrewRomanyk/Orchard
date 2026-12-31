@@ -211,6 +211,41 @@ function laneRuns() {
 }
 
 const SIX = ["one", "two", "three", "four", "five", "six"];
+test("light --no-wait takes a place or leaves without running, even at a busy gate", async () => {
+  const little = { ...ROOMY, LIGHT_LEAST_MEMORY: "100000" };
+  const now = (env, ...args) => spawnSync(LIGHT, ["--no-wait", ...args], { env: { ...process.env, HOME: home, ...env }, encoding: "utf8", timeout: 5000 });
+  const busy = (env) => {
+    const result = now(env, "touch", file("unexpected"));
+    assert.equal(result.status, 75, result.stderr);
+    assert.match(result.stderr, /busy.*nothing ran/);
+    assert(!existsSync(file("unexpected")));
+  };
+  const first = light("first", little);
+  await there("first");
+  busy(little);
+  const next = light("next", little);
+  await until(() => /^sleep /.test(child(next)), "the next one holds the gate");
+  // There would be room if it went around the one who came first.
+  busy(ROOMY);
+  letGo("first");
+  await there("next");
+  letGo("next");
+  assert.deepEqual(await Promise.all([first.ends, next.ends]), [0, 0]);
+  assert.equal(now(little, LIGHT, "--no-wait", "true").status, 0);
+  assert.equal(now(little, "bash", "-c", "exit 17").status, 17);
+  assert.equal(now(little, "bash", "-c", "exit 75").status, 1);
+  assert.equal(spawnSync(LIGHT, ["bash", "-c", "exit 75"], { env: { ...process.env, HOME: home, ...little } }).status, 75);
+  assert.equal(now(little).status, 2);
+  for (const lock of ["light-6.lock", "light-gate.lock"]) {
+    const path = file(`.cache/orchard/${lock}`);
+    rmSync(path);
+    mkdirSync(path);
+    assert.equal(now(little, "touch", file("unexpected")).status, 1);
+    assert(!existsSync(file("unexpected")));
+    rmSync(path, { recursive: true });
+  }
+});
+
 test("light has six places, the seventh waits, and one inside another takes none", async () => {
   const six = SIX.map(name => start(LIGHT, ["bash", "-c", `${HOLD}; ${LIGHT} true`, name], ROOMY));
   await Promise.all(SIX.map(there));
@@ -314,4 +349,5 @@ test("light keeps to the processors that the lane leaves free, and only while a 
 test("light does nothing if the disk is too full", () => {
   const env = { LIGHT_MOST_USED: "100000" };
   assert.equal(spawnSync(LIGHT, ["true"], { env: { ...process.env, HOME: home, ...env, LIGHT_LEAST_FREE: "1000000" } }).status, 73);
+  assert.equal(spawnSync(LIGHT, ["--no-wait", "true"], { env: { ...process.env, HOME: home, ...env, LIGHT_LEAST_FREE: "1000000" } }).status, 73);
 });

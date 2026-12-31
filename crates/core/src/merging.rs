@@ -21,6 +21,17 @@ pub struct MergeOf {
     pub reviewed: Vec<Condition>,
 }
 
+/// The result behind this exact head of a pull request sent by Orchard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Work {
+    #[default]
+    LinkedOnly,
+    Accepted,
+    Replaced,
+    Unaccepted,
+    Unknown,
+}
+
 /// What Orchard itself knows about exactly this version.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InOrchard {
@@ -30,6 +41,11 @@ pub struct InOrchard {
     pub hold_unknown: bool,
     /// A reviewer found something, or the owner sent it back.
     pub opposed: bool,
+    /// Orchard sent this exact commit for a result that the owner took back.
+    pub taken_back: bool,
+    pub work: Work,
+    /// The push of this head has no certain answer yet.
+    pub sending: bool,
     /// Every check of its project passed on it.
     pub checked: bool,
     /// Every review that its workflow asks for found nothing. If it asks for none, the owner accepted it.
@@ -100,6 +116,10 @@ pub enum Merging {
     OnAnother,
     Unchecked,
     Unreviewed,
+    TakenBack,
+    Replaced,
+    Unaccepted,
+    Sending,
 }
 
 impl MergeOf {
@@ -125,6 +145,12 @@ pub fn held_there(kind: Option<&MergeOf>, now: &Values) -> HeldThere {
 }
 
 impl Merging {
+    pub const ON_OPEN: &str = "Merge the change below this one first.";
+    pub const ON_ANOTHER: &str = "Orchard cannot confirm that these changes were checked together. Only you can merge this change.";
+    pub const OUT: &str = "The design no longer includes this change. Only you can merge it.";
+    pub const REPLACED: &str = "Newer work replaced this result.";
+    pub const UNACCEPTED: &str = "This result still needs acceptance in Orchard.";
+
     /// `now` is empty if nobody could read it. What nobody knows is never a yes.
     pub fn of(kind: Option<&MergeOf>, now: &Values, here: InOrchard) -> Self {
         let all = |of: fn(&MergeOf) -> &Vec<Condition>| {
@@ -144,6 +170,18 @@ impl Merging {
         if here.place == Place::Out {
             return Self::Out;
         }
+        if here.taken_back {
+            return Self::TakenBack;
+        }
+        if here.sending {
+            return Self::Sending;
+        }
+        if here.work == Work::Replaced {
+            return Self::Replaced;
+        }
+        if here.work == Work::Unaccepted {
+            return Self::Unaccepted;
+        }
         if here.opposed || kind.is_some() && !all(|kind| &kind.unopposed) {
             return Self::Opposed;
         }
@@ -153,6 +191,9 @@ impl Merging {
         let only_here = kind.is_none() || all(|kind| &kind.no_checks);
         if !(all(|kind| &kind.checked) || only_here && here.checked) {
             return Self::Unchecked;
+        }
+        if here.work == Work::Unknown {
+            return Self::Unreviewed;
         }
         match !here.awaited && (all(|kind| &kind.reviewed) || here.reviewed) {
             true => Self::Free,
@@ -211,6 +252,9 @@ mod tests {
         held: false,
         hold_unknown: false,
         opposed: false,
+        taken_back: false,
+        work: Work::LinkedOnly,
+        sending: false,
         checked: false,
         reviewed: false,
         awaited: false,
@@ -220,6 +264,9 @@ mod tests {
         held: false,
         hold_unknown: false,
         opposed: false,
+        taken_back: false,
+        work: Work::LinkedOnly,
+        sending: false,
         checked: true,
         reviewed: true,
         awaited: false,
@@ -258,6 +305,99 @@ mod tests {
         let against = with("against", Some(Value::Number(1.0)));
         let both = Merging::of(Some(&kind), &against, at(Place::OnAnother, false));
         assert_eq!(both, Merging::Opposed);
+    }
+
+    #[test]
+    fn only_a_hold_an_open_dependency_or_removal_comes_before_withdrawal() {
+        let back = InOrchard {
+            taken_back: true,
+            ..NOTHING
+        };
+        for (also, expected) in [
+            (InOrchard { held: true, ..back }, Merging::Held),
+            (
+                InOrchard {
+                    hold_unknown: true,
+                    ..back
+                },
+                Merging::HoldUnknown,
+            ),
+            (
+                InOrchard {
+                    place: Place::OnOpen,
+                    ..back
+                },
+                Merging::OnOpen,
+            ),
+            (
+                InOrchard {
+                    place: Place::Out,
+                    ..back
+                },
+                Merging::Out,
+            ),
+            (
+                InOrchard {
+                    place: Place::OnAnother,
+                    ..back
+                },
+                Merging::TakenBack,
+            ),
+            (
+                InOrchard {
+                    sending: true,
+                    ..back
+                },
+                Merging::TakenBack,
+            ),
+            (
+                InOrchard {
+                    work: Work::Replaced,
+                    ..back
+                },
+                Merging::TakenBack,
+            ),
+            (
+                InOrchard {
+                    work: Work::Unaccepted,
+                    ..back
+                },
+                Merging::TakenBack,
+            ),
+            (
+                InOrchard {
+                    work: Work::Unknown,
+                    ..back
+                },
+                Merging::TakenBack,
+            ),
+            (
+                InOrchard {
+                    opposed: true,
+                    ..back
+                },
+                Merging::TakenBack,
+            ),
+            (
+                InOrchard {
+                    awaited: true,
+                    ..back
+                },
+                Merging::TakenBack,
+            ),
+        ] {
+            assert_eq!(
+                Merging::of(Some(&kind()), &good(), also),
+                expected,
+                "{also:?}"
+            );
+        }
+        for field in ["green", "approvals"] {
+            assert_eq!(
+                Merging::of(Some(&kind()), &with(field, None), back),
+                Merging::TakenBack
+            );
+        }
     }
 
     #[test]

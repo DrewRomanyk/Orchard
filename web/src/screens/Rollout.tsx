@@ -16,7 +16,7 @@ export function Rollout({ task, accounts, artifacts }: { task: Task; accounts: A
   const plans = rolloutPlans?.plans ?? [];
   return (
     <Part id={ROLLOUT} title="Rollout">
-      {rollouts.map((one) => <MovedFlag key={one.id} task={task} of={one} accounts={accounts} {...artifacts} />)}
+      {rollouts.map((one) => <MovedFlag key={one.id} task={task} of={one} alone={rollouts.length === 1} accounts={accounts} {...artifacts} />)}
       {plans.length > 0 && task.stage !== "dropped" && (!mayLetMove(task)
         ? <p className="text-muted-foreground">The {textAt(task, "design").word} says how {plans.length === 1 ? <>the flag <Inert text={plans[0]!.flag} /> opens</> : `${plans.length} flags open`}. You decide about that when you approve it.</p>
         : <LetMoves task={task} plans={plans} accounts={accounts} />)}

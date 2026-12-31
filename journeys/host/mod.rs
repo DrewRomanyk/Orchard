@@ -12,8 +12,8 @@ use std::{
 };
 
 use orchard_host::{
-    Door, Feed, Files, Host, HostKey, Limits, RoomTools, RunFile, Settings, Tool, by_use::Token,
-    desk::*, hash, own_name, types::*,
+    Door, Feed, Files, Host, HostKey, Limits, RunFile, Settings, Tool, by_use::Token, desk::*,
+    hash, own_name, types::*,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -377,10 +377,12 @@ impl OwnerDesk for Desk {
         tap interrupt_lead(InterruptWith) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
         tap accept_proposal(AcceptProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap decline_proposal(DeclineProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
+        tap rename_project(RenameProject) -> Project = samples::project(None);
         tap change_project(ChangeProject) -> Project = samples::project(None);
         tap let_move(LetMove) -> Task = samples::full_task();
         tap let_logs_go(LetLogsGo) -> Task = samples::full_task();
         tap move_rollout(MoveRollout) -> Task = samples::full_task();
+        tap end_flag(EndFlag) -> Task = samples::full_task();
         tap set_agent(SetAgent) -> Project = samples::project(None);
         tap set_upstream(SetUpstream) -> Project = samples::project(None);
         tap set_identity(SetIdentity) -> Project = samples::project(None);
@@ -662,6 +664,7 @@ impl WorkerDesk for Desk {
             designing: None,
             last_save: None,
             base_commit: None,
+            findings: vec![],
             newer_base: None,
             earlier: vec![],
             taken_up: vec![],
@@ -973,7 +976,6 @@ pub struct Running {
     pub desk: Arc<Desk>,
     pub door: Arc<Door>,
     pub feed: Arc<Feed>,
-    pub room_tools: RoomTools,
     stop: Option<oneshot::Sender<()>>,
     stopped: mpsc::Receiver<bool>,
     runtime: Option<tokio::runtime::Runtime>,
@@ -1010,8 +1012,7 @@ impl Running {
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
             };
-            tell.send((host.port(), host.door(), host.feed(), host.room_tools()))
-                .unwrap();
+            tell.send((host.port(), host.door(), host.feed())).unwrap();
             let told = async {
                 if stopping.await.is_err() {
                     std::future::pending().await
@@ -1019,13 +1020,12 @@ impl Running {
             };
             let _ = done.send(host.run(told).await);
         });
-        let (port, door, feed, room_tools) = started.recv().unwrap();
+        let (port, door, feed) = started.recv().unwrap();
         Self {
             port,
             desk,
             door,
             feed,
-            room_tools,
             stop: Some(stop),
             stopped,
             runtime: Some(runtime),

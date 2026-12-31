@@ -116,7 +116,7 @@ function shown(number, all, like) {
   const newest = [E2E, JOB].flatMap((name) => runsOf(jobs, name).slice(-1));
   const passed = (name) => newest.some((job) => job.name === name && job.conclusion === "SUCCESS");
   const merged = passed(JOB);
-  const tests = isReviewed && !chosenAt() ? null : "SUCCESS";
+  const tests = all.checking || (isReviewed && !chosenAt()) ? null : "SUCCESS";
   const merges = merged ? "UNKNOWN" : demands && !passed(demands) ? "BLOCKED" : !tests || newest.some(({ conclusion }) => conclusion !== "SUCCESS") ? "UNSTABLE" : "CLEAN";
   const check = ({ name, conclusion, at, id }) => ({
     name, status: conclusion ? "COMPLETED" : "IN_PROGRESS", conclusion, isRequired: name === demands, detailsUrl: `${url}/checks?check_run_id=${id}`, url: `${url}/checks`, startedAt: at, completedAt: conclusion && at,
@@ -125,13 +125,13 @@ function shown(number, all, like) {
   const began = like.createdAt;
   return {
     ...like, id: idOf(number), number, title, url, body: "In this repository only the bot merges, once somebody writes `/merge`.", headRefOid: head, headRefName: `doors/${number}`, isDraft: false,
-    state: merged ? "MERGED" : "OPEN", mergeStateStatus: merges, reviewDecision: null,
+    state: merged ? "MERGED" : "OPEN", isInMergeQueue: !!all.queued, mergeStateStatus: merges, reviewDecision: null,
     headRepositoryOwner: { login: "ridgeline" }, repository: { ...like.repository, nameWithOwner: PLACE },
     baseRef: { ...like.baseRef, branchProtectionRule: demands ? { requiredStatusChecks: [{ context: demands, app: null }] } : null }, ...labels(all.labels, like),
-    reviewRequests: list([]), asked: list([]), threads: list([]), ...reviewed(url, PULLS[number], like),
+    reviewRequests: list([]), asked: list([]), threads: list([]), ...(all.unreviewed ? { reviews: list([]), opinions: list([]) } : reviewed(url, PULLS[number], like)),
     comments: list(comments.map((one) => ({ ...one, isMinimized: false, url: `${url}#issuecomment-${one.fullDatabaseId}`, author: { __typename: "User", login: "you", databaseId: 4100 }, viewerDidAuthor: true }))),
     statusCheckRollup: { commit: { checkSuites: list([]) }, contexts: list([
-      check({ name: "Tests", conclusion: tests, at: began, id: 1 }),
+      ...all.unchecked ? [] : [check({ name: "Tests", conclusion: tests, at: began, id: 1 })],
       ...newest.map(check),
     ]) },
   };

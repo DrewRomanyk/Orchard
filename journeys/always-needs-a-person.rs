@@ -1,4 +1,6 @@
 // Guards rights, tap, data: what the owner keeps for a person is never done without one, and only they give it back
+// Runs with: rights, start
+// In Orchard: yes
 //! The owner keeps an action for a person, in the whole space, a project or an initiative. Whatever they
 //! allowed before then rests, and only they give it back. Each case runs over real connections to one
 //! SQLite file. The Host, its Leads and workers are stand-ins. What each of the other actions does about it
@@ -797,6 +799,10 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
         ],
     ),
     (ByItself::Asks(&[Action::Accept]), &["accept_as_lead"]),
+    (
+        ByItself::No("checks for a past reply and fences an overdue run"),
+        &["prior_reply"],
+    ),
     // Opening one pushes first, so each of these asks both.
     (
         ByItself::Asks(&[Action::Push, Action::Open]),
@@ -807,6 +813,10 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
         ByItself::Asks(&[Action::Answer, Action::Merge, Action::Flag, Action::Outside]),
         &["begin_by_rule", "prepare_action", "send_prepared"],
     ),
+    (
+        ByItself::Asks(&[Action::Merge, Action::Outside]),
+        &["may_still_merge"],
+    ),
     (ByItself::Asks(&[Action::Flag]), &["may_still_move"]),
     (ByItself::Asks(&[Action::Flag, Action::Start]), &["move_on"]),
     (
@@ -815,7 +825,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
     ),
     (
         ByItself::No("the owner's own tap, a moment later"),
-        &["send_tapped", "start_interrupted"],
+        &["send_tapped", "start_interrupted", "may_still_delete"],
     ),
     (
         ByItself::No("checks of the project that the owner set up, inside Orchard"),
@@ -841,7 +851,6 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "person_is_unknown",
             "end_interrupt",
             "observe_merge",
-            "may_still_merge",
         ],
     ),
     (
@@ -887,10 +896,13 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "begin_look",
             "read_again",
             "end_first_look",
+            "deployment_kinds",
             "forget_reads",
             "renew_reader",
             "looked",
             "saw_flag",
+            "watch_flag_end",
+            "report_flags",
             "stands",
             "report",
             "cannot_read",
@@ -926,6 +938,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
         SAYS,
         &[
             "account_changed",
+            "merge_interrupted",
             "answer_logs",
             "end_action",
             "cut_off_actions",

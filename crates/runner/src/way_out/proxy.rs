@@ -63,7 +63,7 @@ fn parts(server: &str) -> (String, &str) {
 
 /// Refuses the proxy itself as a server, because it would connect whoever reaches it to anything.
 /// Only the name counts here. [`super::LeadsTo::meets`] knows more.
-pub(crate) fn is_another(server: &str, proxy: &str) -> Result<()> {
+fn is_another(server: &str, proxy: &str) -> Result<()> {
     if parts(server) != parts(proxy) {
         return Ok(());
     }

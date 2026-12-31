@@ -61,11 +61,12 @@ test("the owner opens the page of a result, and stops it", async ({ page, orchar
   mock.previewIs("open");
   await expect(link(page)).toBeVisible();
 
-  mock.slow = 1500;
+  const pendingChange = mock.holdChange();
   await stop(page).click();
+  await pendingChange.asked;
   // Before anybody answers, the owner is done with it.
   await expect(link(page)).toHaveCount(0, { timeout: 1000 });
-  mock.slow = 0;
+  pendingChange.release();
   await expect(part(page)).toContainText("It is being stopped.");
   await expect(stop(page)).toHaveCount(0);
   await expect(go(page)).toHaveCount(0);
@@ -269,7 +270,7 @@ test("a project that does not say how leads to its settings, and an open questio
   const had = structuredClone(project(orchard).howToTry!);
   delete project(orchard).howToTry;
   await orchard.open("tasks/t-late");
-  await expect(card(page)).toContainText("To open the page of this project as a result changes it, name the program that serves it in the settings of the project.");
+  await expect(card(page)).toContainText("Set the command to preview this change in the settings of the project.");
   await expect(part(page)).toHaveCount(0);
   await audit(page);
   await card(page).getByRole("link", { name: "the settings of the project" }).click();
