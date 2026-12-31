@@ -253,12 +253,10 @@ async fn within(
     known: Touched,
     read: impl Future<Output = Reply<Touched>>,
 ) -> Reply<Touched> {
-    timeout_at(end, read).await.unwrap_or_else(|_| {
-        Ok(Touched {
-            incomplete: true,
-            ..known
-        })
-    })
+    timeout_at(end, read).await.unwrap_or(Ok(Touched {
+        incomplete: true,
+        ..known
+    }))
 }
 
 impl Orchard {
