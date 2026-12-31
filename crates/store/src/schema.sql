@@ -1639,6 +1639,17 @@ CREATE TABLE IF NOT EXISTS results (
 CREATE UNIQUE INDEX IF NOT EXISTS one_accepted ON results (space, phase)
 WHERE decision = 'accepted' AND superseded = 0;
 
+-- Empty scope means all projects. Only a new revision can replace a copy.
+CREATE TABLE IF NOT EXISTS workflow_versions (
+    space TEXT NOT NULL,
+    workflow TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    source TEXT NOT NULL,
+    snapshot TEXT NOT NULL CHECK (json_valid(snapshot)),
+    PRIMARY KEY (space, workflow, scope, revision)
+) STRICT;
+
 -- Who accepts each phase of a workflow in a project, as the owner set it. `snapshot` is the workflow
 -- as it was on the screen, and only tasks that keep exactly this one fall under it. `phases` is a JSON
 -- list of name, who and what has to hold, in order. `lead_account` is the account of the project's Lead
@@ -2121,6 +2132,10 @@ END;
 
 CREATE TRIGGER IF NOT EXISTS how_to_try_delete AFTER DELETE ON how_to_try BEGIN
     INSERT INTO changes (space, project) VALUES (old.space, old.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS workflow_versions_insert AFTER INSERT ON workflow_versions BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.scope);
 END;
 
 CREATE TRIGGER IF NOT EXISTS who_accepts_insert AFTER INSERT ON who_accepts BEGIN
@@ -3870,14 +3885,3 @@ SELECT t.space, t.id, CASE
             AND r.decision = 'accepted' AND r.superseded = 0)) THEN 'design_approved'
     ELSE 'accepted' END
 FROM tasks t WHERE NOT EXISTS (SELECT 1 FROM plans p WHERE p.space = t.space AND p.task = t.id);
-
--- Empty scope means all projects. Only a new revision can replace a copy.
-CREATE TABLE IF NOT EXISTS workflow_versions (
-    space TEXT NOT NULL,
-    workflow TEXT NOT NULL,
-    scope TEXT NOT NULL,
-    revision INTEGER NOT NULL CHECK (revision > 0),
-    source TEXT NOT NULL,
-    snapshot TEXT NOT NULL CHECK (json_valid(snapshot)),
-    PRIMARY KEY (space, workflow, scope, revision)
-) STRICT;

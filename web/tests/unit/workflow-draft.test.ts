@@ -1,4 +1,4 @@
-// Guards nothing
+// Guards tap: a comparison keeps the edits and the required roles
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Workflow } from "../../src/api/types.ts";

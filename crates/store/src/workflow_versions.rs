@@ -1,3 +1,4 @@
+// Decides: data, rights, start
 //! Copies only affect future tasks. An existing task never joins this table.
 use sqlx::{Result, SqliteConnection};
 

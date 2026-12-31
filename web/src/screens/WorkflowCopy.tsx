@@ -92,7 +92,7 @@ export function WorkflowCopy({ flow, project, copy, close }: { flow: Workflow; p
             <Compared rows={was === undefined ? now.split("\n").map((text) => ({ kind: "line", line: { kind: "added", text } })) : condense(compare(was, now), 1)} />
           </div>
         ))}
-          {stale ? <Button onClick={() => keep({ base: flow.fingerprint, draft: latest })}>Use the latest version as the base</Button> :
+          {stale ? <Button onClick={() => { shown.read(shown.round); keep({ base: flow.fingerprint, draft: latest }); }}>Use the latest version as the base</Button> :
             <Act look="go" change={save} shown={shown} onAct={({ scope, ...body }) => void save.send<Copy[], SaveWorkflow>(paths.saveWorkflow(scope), body, {
               shows: paths.read.workflowCopies, say: "Workflow saved. Current tasks stay as they are.", sent: key, refused: ({ message }) => tell(message), next: close,
             })}>Save new version</Act>}

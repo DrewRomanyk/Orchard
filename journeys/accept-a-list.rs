@@ -2278,7 +2278,14 @@ async fn a_concurrent_copy_stops_both_a_proposal_and_its_acceptance() -> Result<
             source: "pack",
             snapshot: r#"{"copy":1}"#,
         };
+        let before = desk.store.changes("home", None).await?.cursor;
         done(desk.store.save_workflow(tap(), "first", new).await?);
+        let seen = desk.store.changes("home", Some(before)).await?;
+        assert!(seen.cursor > before);
+        assert_eq!(seen.everything, project.is_none());
+        if let Some(project) = project {
+            assert_eq!(seen.projects, [project]);
+        }
         assert_eq!(
             desk.store
                 .propose(&lead, "first", None, &list, &workflows())

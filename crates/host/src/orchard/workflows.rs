@@ -1,3 +1,4 @@
+// Decides: data, rights, start
 //! The supplied pack must still be available. Its newer text never replaces a kept copy.
 use orchard_packs::{
     Pack, Snapshot,
@@ -83,9 +84,10 @@ impl Workflows {
                 "This workflow is unavailable. Enable its pack and ask the Lead for a new list."
                     .into(),
             ),
-            Some(now) if now.text != then => {
-                Some("This workflow changed. Ask the Lead for a new list.".into())
-            }
+            Some(now) if now.text != then => Some(format!(
+                "The workflow {} has changed. Ask the Lead for a new list.",
+                now.workflow.name
+            )),
             _ => None,
         }
     }
@@ -227,7 +229,6 @@ impl Orchard {
     }
 }
 
-// Guards rights, data: the page and the tap agree even when the pack changed or disappeared.
 #[cfg(test)]
 mod tests {
     use super::*;

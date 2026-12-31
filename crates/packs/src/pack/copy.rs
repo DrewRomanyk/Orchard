@@ -137,7 +137,6 @@ impl Snapshot {
     }
 }
 
-// Guards rights: changes to a pack cannot make a required review optional or part of the writer's conversation.
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -3617,14 +3617,6 @@ received! {
         steps: Option<Vec<EditedStep>>,
     }
 
-    #[serde(try_from = "StepFields")]
-    struct EditedStep {
-        name: String,
-        lane: String,
-        purpose: String,
-        proof: String,
-    }
-
     /// Starts nothing. It is only for results that come after it, of tasks that keep exactly this
     /// text of the workflow. Without a Lead nobody can choose it.
     struct SetAccepts {
@@ -4810,28 +4802,38 @@ received! {
     }
 }
 
-#[derive(Deserialize)]
-struct StepFields {
-    name: String,
-    lane: String,
-    purpose: String,
-    proof: String,
-    #[serde(flatten)]
-    other: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct EditedStep {
+    pub name: String,
+    pub lane: String,
+    pub purpose: String,
+    pub proof: String,
 }
 
-impl TryFrom<StepFields> for EditedStep {
-    type Error = String;
-    fn try_from(fields: StepFields) -> Result<Self, String> {
-        let StepFields {
+// Keep the step name in refusals for fields (such as roles) that the owner cannot edit.
+impl<'de> Deserialize<'de> for EditedStep {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Fields {
+            name: String,
+            lane: String,
+            purpose: String,
+            proof: String,
+            #[serde(flatten)]
+            other: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
+        }
+        let Fields {
             name,
             lane,
             purpose,
             proof,
             other,
-        } = fields;
+        } = Fields::deserialize(d)?;
         if let Some(field) = other.keys().next() {
-            return Err(format!("{name} cannot change {field}"));
+            return Err(serde::de::Error::custom(format!(
+                "{name} cannot change {field}"
+            )));
         }
         Ok(Self {
             name,

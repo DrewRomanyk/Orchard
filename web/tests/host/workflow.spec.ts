@@ -42,20 +42,20 @@ test("edit a copy, compare two editors and restore the supplied steps", async ({
   await button("Edit a copy").click();
   await expect(button("Add a read-only step to Design")).toHaveCount(0);
   await button(/^Implement/).click();
-  await page.getByLabel("Instruction", { exact: true }).fill("Keep both doors open.");
+  await page.getByRole("textbox", { name: "Instruction", exact: true }).fill("Keep both doors open.");
   await button("Add a read-only step to Build").click();
-  await page.getByLabel("Instruction", { exact: true }).fill("Read the tests.");
-  await page.getByLabel("Done when", { exact: true }).fill("Name the tests.");
+  await page.getByRole("textbox", { name: "Instruction", exact: true }).fill("Read the tests.");
+  await page.getByRole("textbox", { name: "Done when", exact: true }).fill("Name the tests.");
   await button("Move up").click();
   await page.getByText("Compare with the original", { exact: true }).click();
-  await expect(page.getByText("Read the tests.", { exact: true })).toBeVisible();
+  await expect(page.locator("details").getByText("Read the tests.", { exact: true })).toBeVisible();
   await button("Save new version").click();
   await expect(page.getByText(/All projects · Version 1/)).toBeVisible();
   await button("Edit a copy").click();
   await button(/^Read through/).click();
   await button("Remove").click();
   await button(/^Implement/).click();
-  await page.getByLabel("Instruction", { exact: true }).fill("Keep my edit.");
+  await page.getByRole("textbox", { name: "Instruction", exact: true }).fill("Keep my edit.");
 
   const other = await page.context().newPage();
   try {
@@ -64,7 +64,7 @@ test("edit a copy, compare two editors and restore the supplied steps", async ({
     await other.getByRole("button", { name: "Restore supplied version" }).click();
     await expect(other.getByText(/All projects · Version 2/)).toBeVisible();
     await expect(page.getByText(/Your edits are here/)).toBeVisible();
-    await expect(page.getByLabel("Instruction", { exact: true })).toHaveValue("Keep my edit.");
+    await expect(page.getByRole("textbox", { name: "Instruction", exact: true })).toHaveValue("Keep my edit.");
     await page.getByText("Compare with the latest version", { exact: true }).click();
     await button("Use the latest version as the base").click();
     await button("Save new version").click();

@@ -82,7 +82,7 @@ function Unavailable({ copy }: { copy: Copy }) {
 
 function FlowDetail({ flow: supplied, pack, bundles, words, copy, scope }: Known & { bundles: Bundles; copy: Copy | undefined; scope: string }) {
   const flow = copy?.flow ?? supplied;
-  const who = useWhoAccepts(flow);
+  const who = useWhoAccepts(flow, scope);
   const [editing, edit] = useState(false);
   const place = usePlace();
   const restore = useChange();
@@ -407,13 +407,14 @@ interface Who {
   byLead: Set<string> | undefined;
 }
 
-function useWhoAccepts(flow: Workflow): Who {
+function useWhoAccepts(flow: Workflow, scope: string): Who {
   const own = isOfPullRequest(flow);
   const projects = useRead(paths.read.projects);
   const all = useReads(own ? [] : (projects.value ?? []).map(({ id }) => paths.read.accepts(id)));
-  const each = projects.value?.map(({ lead }, i) => {
+  const each = projects.value?.map(({ lead, id }, i) => {
+    if (flow.id === BUILD && scope !== "all" && scope !== id) return [];
     const accepts = all[i]?.value;
-    const setting = accepts?.settings.find(({ workflow }) => workflow === flow.id);
+    const setting = accepts?.settings.find(({ workflow, fingerprint }) => workflow === flow.id && (workflow !== BUILD || fingerprint === flow.fingerprint));
     return accepts && (setting && !accepts.onlyByTap && stateOf(setting, lead) === "counts" ? setting.phases.filter(isForLead).map(({ phase }) => phase) : []);
   });
   const byLead = own ? [] : each?.every((one) => one !== undefined) ? each.flat() : undefined;
@@ -422,7 +423,6 @@ function useWhoAccepts(flow: Workflow): Who {
 
 const whoseYes = ({ byLead }: Who, step: string) => (!byLead ? "a yes" : byLead.has(step) ? "you or a Lead" : "you");
 
-/** The only thing about a workflow that one can change so far. It is a choice for each project. */
 function WhoAcceptsIt({ flow, words, who: { projects, all } }: Omit<Shown, "pack">) {
   return (
     <Section name="Who accepts results">
