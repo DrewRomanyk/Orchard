@@ -42,6 +42,13 @@ const COUNT: &str = "a.ended_at IS NULL
     AND NOT EXISTS (SELECT 1 FROM pauses p JOIN tasks t ON t.space=p.space AND t.project=p.project
         WHERE t.space=a.space AND t.id=a.task AND p.number>a.pause)";
 
+/// Only accept reserves the rest of this change under this approval, including a draft already on its way.
+const RESERVED: &str = "SELECT h.line FROM result_decisions d
+    JOIN results r ON r.space=d.space AND r.id=d.result
+    JOIN phases h ON h.space=r.space AND h.id=r.phase
+    WHERE d.space=a.space AND h.task=a.task AND r.publication=a.publication
+        AND d.only_accept=1 AND h.line IS NOT NULL";
+
 /// The project is paused since before the right was given, so it waits until the project goes on.
 const PAUSED: &str = "EXISTS (SELECT 1 FROM pauses p JOIN tasks t ON t.space=p.space
     AND t.project=p.project WHERE t.space=a.space AND t.id=a.task AND p.ended_at IS NULL)";
@@ -135,6 +142,7 @@ pub(crate) async fn due(
         JOIN results r ON r.space=p.space AND r.phase=p.id AND r.superseded=0
             AND r.publication=a.publication AND r.decision IS NOT 'sent_back'
         WHERE a.space=?1 AND (?2 IS NULL OR a.task=?2) AND {COUNT} AND NOT {PAUSED}
+        AND p.line NOT IN ({RESERVED})
         AND NOT EXISTS (SELECT 1 FROM phase_facts f JOIN phases b ON b.space=f.space AND b.id=f.phase
             WHERE f.space=p.space AND f.task=p.task AND f.is_first AND b.line=p.line
             AND f.started_from IS r.files)
@@ -175,13 +183,15 @@ pub(crate) async fn rests(
     space: &str,
     task: &str,
     number: i64,
+    line: &str,
 ) -> Result<Option<Stops>> {
     let found: Option<(bool, bool)> = sqlx::query_as(&format!(
-        "SELECT {COUNT}, {PAUSED} FROM draft_rights a WHERE a.space=? AND a.task=? AND a.number=?"
+        "SELECT {COUNT} AND ?4 NOT IN ({RESERVED}), {PAUSED} FROM draft_rights a WHERE a.space=?1 AND a.task=?2 AND a.number=?3"
     ))
     .bind(space)
     .bind(task)
     .bind(number)
+    .bind(line)
     .fetch_optional(tx)
     .await?;
     Ok(match found {
@@ -196,13 +206,16 @@ pub(crate) async fn rule(
     space: &str,
     task: &str,
     number: i64,
+    line: Option<&str>,
 ) -> Result<Option<CreateRule>> {
     let row = sqlx::query(&format!(
-        "SELECT a.* FROM draft_rights a WHERE a.space=? AND a.task=? AND a.number=? AND {COUNT}"
+        "SELECT a.* FROM draft_rights a WHERE a.space=? AND a.task=? AND a.number=? AND {COUNT}
+            AND (?4 IS NULL OR ?4 NOT IN ({RESERVED}))"
     ))
     .bind(space)
     .bind(task)
     .bind(number)
+    .bind(line)
     .fetch_optional(tx)
     .await?;
     let Some(row) = row else { return Ok(None) };

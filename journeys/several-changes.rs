@@ -1515,3 +1515,57 @@ async fn a_later_step_waits_once_its_change_stands_on_an_open_one() -> Result<()
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn leaving_the_rest_of_one_change_keeps_what_follows_a_limit_of_another() -> Result<()> {
+    use orchard_store::{Asks, KnownAs, NewLimitChoice, NextAfterLimit};
+    for leaves in [false, true] {
+        let desk = Desk::open().await?;
+        let task = desk.ready("Alarms").await?;
+        sqlx::query("UPDATE phases SET read_only=1 WHERE position>1")
+            .execute(&desk.raw)
+            .await?;
+        desk.another_change(&task).await?;
+        desk.accept(&task, 0).await?;
+        sqlx::query("UPDATE accounts SET balanced=1")
+            .execute(&desk.raw)
+            .await?;
+        let known = KnownAs {
+            own: Some("drew"),
+            onto: Some("drew"),
+        };
+        let reset = NewLimitChoice {
+            step: orchard_core::limit::Step::Reset,
+            onto: "codex",
+            asks: &Asks::NOTHING,
+            person: Some("drew"),
+            onto_person: Some("drew"),
+            known,
+        };
+        done(
+            desk.store
+                .choose_at_limit(tap(), "codex", StartsShown::default(), Some(reset))
+                .await?,
+        );
+        let second = done(desk.start(&task, 3).await?);
+        desk.store.runs_for(&second.worker, "drew").await?;
+        let soon: i64 = sqlx::query_scalar("SELECT unixepoch()+1800")
+            .fetch_one(&desk.raw)
+            .await?;
+        desk.store
+            .end_run(&second.worker, Ending::Failed, "Limit", Some(soon))
+            .await?;
+        desk.store.confirm_stopped(&second.worker).await?;
+        if leaves {
+            let rest = lines(&desk, &task).await?.remove(0).rest.unwrap();
+            done(desk.store.leave_out(tap(), &task, &rest).await?);
+        }
+        let view = desk.store.task("home", &task).await?.unwrap();
+        let next = view.summary.phases[3].after_limit.clone().unwrap().next;
+        assert!(
+            matches!(next, NextAfterLimit::GoesOn(_)),
+            "leaves {leaves}: {next:?}"
+        );
+    }
+    Ok(())
+}

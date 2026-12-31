@@ -31,7 +31,7 @@ const CHANGE: block::Sort = block::Sort {
         };
         let on = line.strip_prefix(STANDS_ON).map(str::trim_start);
         let on = on.and_then(|on| on.strip_prefix(':')).map(str::trim);
-        words.any(is_it) || on.is_some_and(is_name)
+        words.next().is_some_and(is_it) || on.is_some_and(is_name)
     },
 };
 

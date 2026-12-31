@@ -5139,3 +5139,36 @@ async fn a_draft_right_never_outlives_a_person_setting() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn only_accept_of_one_change_keeps_drafts_of_the_other() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let task = office.drafts("A").await?;
+    desk.another_change(&task).await?;
+    let first = done(desk.start(&task, 0).await?);
+    store.lease(&first.worker, order().policy).await?;
+    let result = desk.propose_files(&first, "one").await?;
+    let decide = Decide {
+        result: &result,
+        commit: "one",
+        publication: 1,
+        checks: &[],
+        verdict: Verdict::OnlyAccept {
+            despite_checks: false,
+        },
+        note: "",
+    };
+    done(store.decide(tap(), decide).await?);
+    assert_eq!(
+        office.due(&task).await?,
+        None,
+        "only accept reserved the first one"
+    );
+    let second = done(desk.start(&task, 3).await?);
+    store.lease(&second.worker, order().policy).await?;
+    desk.propose_files(&second, "two").await?;
+    let of = office.due(&task).await?;
+    assert_eq!(of.map(|of| of.line), Some(format!("{task}-2")));
+    Ok(())
+}

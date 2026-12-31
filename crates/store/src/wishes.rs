@@ -793,10 +793,10 @@ pub(crate) async fn stops(
     (task, result, sending): (&str, &str, &str),
     (rule, wish): (Gives, &str),
 ) -> Result<Option<Stops>> {
-    let said_no = match lines::of_result(tx, space, result).await? {
-        Some(line) => no(tx, space, &line).await?.is_some(),
-        None => return Ok(Some(Stops::Changed)),
+    let Some(line) = lines::of_result(tx, space, result).await? else {
+        return Ok(Some(Stops::Changed));
     };
+    let said_no = no(tx, space, &line).await?.is_some();
     let number = match rule {
         Gives::Project(number) => number,
         // The no also ended the right.
@@ -807,7 +807,7 @@ pub(crate) async fn stops(
             if needs(tx, space, task).await?.is_some() {
                 return Ok(Some(Stops::NeedsPerson));
             }
-            return draft_rights::rests(tx, space, task, number).await;
+            return draft_rights::rests(tx, space, task, number, &line).await;
         }
     };
     let row = sqlx::query(&format!(
@@ -867,7 +867,7 @@ pub(crate) async fn right_for(
     of: &ToCreate,
 ) -> Result<Option<CreateRule>> {
     if let Gives::Design(number) = of.rule {
-        return draft_rights::rule(tx, space, &of.task, number).await;
+        return draft_rights::rule(tx, space, &of.task, number, Some(&of.line)).await;
     }
     let by_owner: bool = sqlx::query_scalar(
         "SELECT NOT EXISTS (SELECT 1 FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
@@ -1310,7 +1310,7 @@ impl Store {
     pub async fn draft_rule(&self, space: &str, task: &str) -> Result<Option<CreateRule>> {
         let mut tx = self.0.begin().await?;
         match draft_rights::view(&mut tx, space, task).await? {
-            Some(there) => draft_rights::rule(&mut tx, space, task, there.number).await,
+            Some(there) => draft_rights::rule(&mut tx, space, task, there.number, None).await,
             None => Ok(None),
         }
     }

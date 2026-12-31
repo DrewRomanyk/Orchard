@@ -587,15 +587,31 @@ pub(crate) async fn ready(
             let Some((phase, follows, again)) = next else {
                 continue;
             };
-            if found.iter().any(|other| other.task == task.id) {
-                continue;
-            }
             let (about, tapped) = (About::Phase(&phase), one.answers.then_some(one.at));
+            let needs = held_since(&mut *tx, space, Action::Start, about, tapped).await?;
+            let waits = limited.contains_key(&one.account);
+            if let Some(other) = found.last().filter(|other| other.task == task.id) {
+                // A waiting answer keeps its turn within its own change.
+                let line = |id: &str| {
+                    task.phases
+                        .iter()
+                        .find(|p| p.id == id)
+                        .and_then(|p| p.line.as_ref())
+                };
+                if (!other.limited && other.needs.is_none())
+                    || waits
+                    || needs.is_some()
+                    || line(&other.phase) == line(&phase)
+                {
+                    continue;
+                }
+                found.pop();
+            }
             found.push(ToStart {
-                needs: held_since(&mut *tx, space, Action::Start, about, tapped).await?,
+                needs,
                 task: task.id.clone(),
                 phase,
-                limited: limited.contains_key(&one.account),
+                limited: waits,
                 follows,
                 again,
                 answers: one.answers,
@@ -1152,6 +1168,9 @@ pub(crate) async fn started_on(
     sqlx::query(
         "UPDATE beforehand SET ended='account' WHERE space=?1 AND ended IS NULL AND account<>?3
         AND task=(SELECT task FROM phases WHERE space=?1 AND id=?2)
+        AND (answers IS NULL OR EXISTS (SELECT 1 FROM beforehand_phases s
+            JOIN phases p ON p.space=s.space AND p.id=s.phase WHERE s.number=beforehand.number
+            AND p.line IS (SELECT line FROM phases WHERE space=?1 AND id=?2)))
         AND NOT EXISTS (SELECT 1 FROM after_limits a WHERE a.space=?1 AND a.phase=?2
             AND a.next=(SELECT max(generation) FROM workers WHERE space=?1 AND phase=?2))
         AND NOT EXISTS (SELECT 1 FROM interrupts i WHERE i.space=?1 AND i.phase=?2

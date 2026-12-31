@@ -805,7 +805,21 @@ fn how_it_stands(
                 }
                 (Blocker::MergeUnconfirmed, _) => MERGE_UNCONFIRMED.into(),
                 (Blocker::OtherChange, _) => {
-                    "Next, once its agent is done with the other one.".into()
+                    let first = task.plan.changes.iter().find(|other| {
+                        !other.is_merged
+                            && other.result.is_none()
+                            && task
+                                .steps_of(&other.id)
+                                .find(|step| !matches!(step.status, Status::Done | Status::LeftOut))
+                                .is_some_and(|step| {
+                                    step.status == Status::Blocked(Blocker::OtherChange)
+                                })
+                    });
+                    if first.is_some_and(|other| other.id == line.id) {
+                        "Next, once the agent is free.".into()
+                    } else {
+                        "Waits for the agent.".into()
+                    }
                 }
                 _ => (task.plan.says.clone()).unwrap_or_else(|| "Waits for its turn.".into()),
             };

@@ -20,7 +20,11 @@ export function changeNow(task: T.Task, change: T.TaskChange, merged: string[]):
   const next = steps.find((step) => !isFinished(step))!;
   const word = { working: "is being worked on", waits: "is being worked on", result: "has a result", asks: "has a question", ready: "can start" }[next.status as string];
   if (next.status === "blocked") {
-    return is("waits", below ? `Waits until “${below.title}” is accepted.` : "Next, once its agent is done with the other one.");
+    const waitsForWork = (lower?: T.TaskChange) => lower && lower.state !== "accepted" && lower.state !== "merged";
+    if (below && waitsForWork(below)) return is("waits", `Waits until “${below.title}” is accepted.`);
+    const first = task.changes!.find((one) => !one.out && !waitsForWork(task.changes!.find(({ id }) => id === one.standsOn)) &&
+      task.phaseDetails.find((step) => one.phaseIds.includes(step.id) && !isFinished(step))?.status === "blocked");
+    return is("waits", first?.id === change.id ? "Next, once the agent is free." : "Waits for the agent.");
   }
   return is(next.status === "working" || next.status === "waits" ? "working" : "yours", `${next.name} ${word ?? "is not finished"}.`);
 }
