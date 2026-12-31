@@ -2517,7 +2517,9 @@ fn a_tool_says_whether_its_answer_is_definite() {
     };
     let known = r#"{"loggedIn": true, "authMethod": "claude.ai", "email": "a@b.c", "orgId": "7"}"#;
     assert_eq!(who(known).as_deref(), Some("a@b.c 7"));
-    assert_eq!(who(&known.replace("orgId", "org")), None, "half is nobody");
+    let partial = known.replace("orgId", "org");
+    assert_eq!(who(&partial), None, "half is nobody");
+    assert_eq!(claude(&format!("echo '{partial}'")), None);
     let out = "Claude Code is signed out. Run claude auth login";
     assert_eq!(claude(r#"echo '{"loggedIn": false}'"#), definite(out));
     let unclear = "Claude Code did not say whether it is signed in";

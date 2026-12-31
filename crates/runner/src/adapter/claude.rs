@@ -347,8 +347,11 @@ impl Adapter for Claude {
             Some(s)
                 if s["loggedIn"] == true
                     && at(&s, "/authMethod") == "claude.ai"
-                    && (who.is_some()
-                        || (s.get("email").is_none() && s.get("orgId").is_none())) =>
+                    // A tap may start on a confirmed login even when the tool omits
+                    // the team. Only the pair above can prove a payer for a later start.
+                    && ["email", "orgId"].iter().all(|key| {
+                        s.get(key).is_none_or(|v| v.as_str().is_some_and(|x| !x.trim().is_empty()))
+                    }) =>
             {
                 None
             }
