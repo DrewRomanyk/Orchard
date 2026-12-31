@@ -183,7 +183,7 @@ function Appearance() {
       <Setting name="Time">
         {(names) => <Segmented {...names} options={hourChoices()} value={`${hours ?? usualHours()}`} onValueChange={(next) => choose({ hours: next === "12" ? 12 : 24 })} />}
       </Setting>
-      <Setting name="Findings of a review" about="You can also switch at each review.">
+      <Setting name="Findings of a review">
         {(names) => <Segmented {...names} options={REVIEW_VIEWS} value={review ?? "beside"} onValueChange={showReviews} />}
       </Setting>
     </div>
