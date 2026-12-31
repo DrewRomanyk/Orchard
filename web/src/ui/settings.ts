@@ -21,6 +21,8 @@ export interface Settings extends Look {
   folded?: string[];
   /** How work is shown at a place, where that is not a list. */
   views?: Record<string, OtherView>;
+  /** Where the findings of a review stand, if not beside the code. */
+  review?: "inside";
   /** What is open at the right of a task, a project or another page, as the addresses say it. The place that changed last is at the end. */
   tabs?: Record<string, string[]>;
 }
@@ -44,6 +46,7 @@ export function known(text: string | null): Settings {
     // theme.css keeps it within the window.
     ...(typeof all.panel === "number" && all.panel > 0 ? { panel: all.panel } : {}),
     ...(Array.isArray(all.folded) && all.folded.length && all.folded.every((one) => typeof one === "string") ? { folded: all.folded } : {}),
+    ...(all.review === "inside" ? { review: all.review } : {}),
     ...(views.length ? { views: Object.fromEntries(views) } : {}),
     ...(tabs.length ? { tabs: Object.fromEntries(tabs) } : {}),
   };

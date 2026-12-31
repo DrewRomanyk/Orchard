@@ -657,6 +657,7 @@ impl WorkerDesk for Desk {
             designing: None,
             last_save: None,
             base_commit: None,
+            findings: vec![],
             newer_base: None,
             earlier: vec![],
             taken_up: vec![],

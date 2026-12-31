@@ -28,16 +28,16 @@ use crate::{
     by_use::Token,
     desk::*,
     types::{
-        Finding, FindingBecame, HelpKind, HelpState, Id, NOT_ANSWERED, NOT_READ, Problem, Refusal,
-        ReviewWord, TaskStage, TaskSummary, Weight, With,
+        Finding, HelpKind, HelpState, Id, NOT_ANSWERED, NOT_READ, Problem, Refusal, ReviewWord,
+        TaskStage, TaskSummary, Weight, With,
     },
 };
 
 const NO_SUCH_RESULT: &str = "No result with this ID waits for you, so nothing was accepted. Call \
     take_messages and use the `resultId` of one of the `results`.";
 
-const NO_LIST: &str = "Only the review of a pull request or of a design has the list `findings`. Leave \
-    it out, and name each finding in `gaps`.";
+const NO_LIST: &str = "This phase is no review, so it has no list `findings`. Leave it out, and name what is \
+    missing in `gaps`.";
 
 const NO_DESIGN: &str = "There is no design that belongs to this brief yet. Save one with \
     write_design, then finish the step.";
@@ -200,19 +200,18 @@ fn does_not_fit(misfit: Misfit) -> Refusal {
     let why = match misfit {
         Misfit::Missing => {
             "This phase is the independent review, and `review` is missing. Add `clear` if \
-             nothing has to be repaired before going on. Otherwise add `findings`, and name each \
-             one in `gaps`."
+             nothing has to be repaired before going on. Otherwise add `findings`, and put each \
+             one into the list `findings`."
         }
         Misfit::NoReview => "This phase is not the independent review. Leave `review` out.",
         Misfit::ClearWithGaps => {
-            "`clear` goes only with empty `gaps`, and in the review of a pull request also without a \
-             finding that is more than `small`. If something has to be repaired before going on, \
-             or could not be checked, keep it and say `findings`. Something small that can stay \
-             belongs in `summary`."
+            "`clear` goes only with empty `gaps` and without a finding that is more than `small`. If \
+             something has to be repaired before going on, or could not be checked, keep it and say \
+             `findings`."
         }
         Misfit::FindingsWithoutText => {
-            "`findings` needs text, and `gaps` is empty. Name each finding there, or in the review \
-             of a pull request in the list `findings`. A `small` one alone goes with `clear`."
+            "The word `findings` needs one that is more than `small` in the list `findings`, or in \
+             `gaps` something that you could not check. A `small` one alone goes with `clear`."
         }
     };
     not_proposed(why)
@@ -221,6 +220,16 @@ fn does_not_fit(misfit: Misfit) -> Refusal {
 fn not_proposed(why: &str) -> Refusal {
     let rest = "Then call finish_phase again. Nothing was proposed, and your run goes on.";
     refuse(Problem::Invalid, &format!("{why} {rest}"))
+}
+
+fn no_such_finding(answered: &[store::FindingAnswer], at: usize, from: &str) -> Refusal {
+    let one = &answered[at];
+    let (nth, finding, review) = (at + 1, one.finding, one_name(&one.review));
+    let why = format!(
+        "Entry {nth} of `answered` names finding {finding} of the review {review}, which is not there or is \
+         named twice. {from}, and try again."
+    );
+    refuse(Problem::Invalid, &why)
 }
 
 /// The name of a file as one word of a sentence, however long it is and whatever stands in it.
@@ -1064,13 +1073,7 @@ impl WorkerDesk for Orchard {
         let snapshot = brief::snapshot(&view.await?)?;
         let advice = lists::advice(design.advice);
         advised(&optional::parts(&snapshot.workflow), &advice)?;
-        let answered = design.answered.into_iter().map(|one| store::FindingAnswer {
-            review: one.review,
-            finding: one.finding,
-            repaired: one.became == FindingBecame::Repaired,
-            why: one.why.trim().into(),
-        });
-        let answered: Vec<_> = answered.collect();
+        let answered: Vec<_> = design.answered.into_iter().map(show::answered).collect();
         let kept = (self.store)
             .write_design(&worker, design.after, &design.text, &advice, &answered)
             .await?;
@@ -1079,18 +1082,9 @@ impl WorkerDesk for Orchard {
             Designed::Fenced => return Err(over()),
             Designed::NotForThis => return Err(not_saved(&Progress::WrongRole)),
             Designed::NoSuchFinding(at) => {
-                let one = &answered[at];
-                return Err(refuse(
-                    Problem::Invalid,
-                    &format!(
-                        "Entry {} of `answered` names finding {} of the review {}, which is not there or \
-                         is named twice. Nothing was saved. Copy both from `review` in `designSoFar` of \
-                         get_brief, and try again.",
-                        at + 1,
-                        one.finding,
-                        one_name(&one.review)
-                    ),
-                ));
+                let from =
+                    "Nothing was saved. Copy both from `review` in `designSoFar` of get_brief";
+                return Err(no_such_finding(&answered, at, from));
             }
             Designed::Unread => {
                 return Err(refuse(
@@ -1156,8 +1150,8 @@ impl WorkerDesk for Orchard {
         let note = "Proposed as the result.";
         let written = self.write(&worker, note, &finish.handled).await?;
         // The store asks again. Here nobody first repairs a place in a list that they may not have.
-        let has_list = written.standing.designs && written.standing.review;
-        if !finish.findings.is_empty() && !has_list && written.standing.before.is_none() {
+        let has_list = written.standing.review || written.standing.before.is_some();
+        if !finish.findings.is_empty() && !has_list {
             return Err(not_proposed(NO_LIST));
         }
         self.is_solved(
@@ -1169,6 +1163,7 @@ impl WorkerDesk for Orchard {
         let findings: Vec<_> = finish.findings.into_iter().map(found).collect();
         self.has_places(project_of(&written.standing)?, &written.commit, &findings)
             .await?;
+        let answered: Vec<_> = finish.answered.into_iter().map(show::answered).collect();
         let how_to_try = finish.how_to_try.map(show::stored_how_to_try);
         if let Some(how) = &how_to_try {
             check_how_to_try(how)?;
@@ -1193,6 +1188,7 @@ impl WorkerDesk for Orchard {
                 word,
                 &findings,
                 how_to_try.as_ref(),
+                &answered,
             )
             .await?;
         match finished {
@@ -1200,6 +1196,11 @@ impl WorkerDesk for Orchard {
             Finished::Misfit(misfit) => return Err(does_not_fit(misfit)),
             Finished::NoList => return Err(not_proposed(NO_LIST)),
             Finished::NoDesign => return Err(not_proposed(NO_DESIGN)),
+            Finished::NoSuchFinding(at) => {
+                let from = "Nothing was proposed, and your run goes on. Copy both from `findings` of \
+                            get_brief, and leave `answered` out if it has none";
+                return Err(no_such_finding(&answered, at, from));
+            }
             Finished::Proposed(_) | Finished::Already(_) => {}
         }
         fault::point("finished");
@@ -1431,6 +1432,15 @@ impl WorkerDesk for Orchard {
     ) -> Reply<Replied> {
         // The message keeps the call itself, so there is nothing to begin.
         let worker = holder(worker);
+        if let Err(missing) = self.has_read(&worker, Tool::TakeMessages) {
+            // A retry of an earlier answer need not read a later delivery.
+            return self
+                .store
+                .prior_reply(&worker, call)
+                .await?
+                .map(|message| Replied { message })
+                .ok_or(missing);
+        }
         let said = self
             .store
             .reply_to_owner(&worker, call, reply.answers, &reply.text);

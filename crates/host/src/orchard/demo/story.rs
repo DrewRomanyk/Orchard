@@ -796,6 +796,7 @@ impl Visitor {
             checks: phase.checks.iter().map(seen).collect(),
             despite_checks: None,
             decision: Verdict::Accept,
+            findings: None,
             note: None,
             continues: None,
             sends: None,

@@ -236,6 +236,7 @@ impl Orchard {
             earlier: vec![],
             taken_up: vec![],
             told_before: vec![],
+            findings: vec![],
             commands: None,
             project_files: None,
             artifacts: vec![],

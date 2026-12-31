@@ -1,5 +1,5 @@
-import type { Account, Answer, HelpRequest, MoreAnswer, Phase, Project, Task } from "../api/types.ts";
-import { same, useShown } from "../ui/shown.ts";
+import type { Account, Answer, Continues, HelpRequest, MoreAnswer, Phase, Project, Task } from "../api/types.ts";
+import { same, useShown, type Names } from "../ui/shown.ts";
 import { list } from "../ui/words.ts";
 import { accountsChanged, BRANCHES_CHANGED, branchesOf, chosenAccount, pauseChanged, pauseFor, terms, undecided, worker, workerChanged } from "./facts.ts";
 
@@ -45,6 +45,32 @@ export function goesOn(from: number, { run, status }: Phase, account: Account | 
   const same = account.signedIn === undefined ? run.signedIn !== undefined || account.runsAs !== undefined : run.signedIn === account.signedIn;
   return same ? "continues" : "asks";
 }
+
+/** What letting the last worker of this phase go on rests on, beside the words that it gets. */
+export function factsToGoOn(phase: Phase, task: Task, project: Project | undefined, accounts: Account[] | undefined) {
+  const { run } = phase;
+  const account = accounts?.find(({ id }) => id === run?.accountId);
+  // Before the project is there, nobody knows whether a pause holds it or which branches it goes on from.
+  const loaded = accounts !== undefined && project !== undefined;
+  return {
+    run: run && { accountId: run.accountId, ...(run.asks && { asks: run.asks }) }, plan: task.plan.version, account: account && terms(account),
+    newest: task.design.latest.number, without: phase.startsWithout?.says, pause: loaded ? { now: pauseFor(project, task) } : undefined, from: loaded ? branchesOf(project) : undefined,
+  };
+}
+type ToGoOn = ReturnType<typeof factsToGoOn>;
+
+/** Without `goes` the tap lets nobody go on, so only who made it counts. */
+export const namesToGoOn = (goes: boolean, word: string): Names<ToGoOn> => ({
+  run: "the last worker", plan: () => (goes ? "what this task waits for" : undefined),
+  account: (was, now) => (goes && was && now ? accountsChanged([was], [now]) : undefined),
+  newest: () => (goes ? `the newest revision of the ${word}` : undefined), without: (_, now) => (goes && now !== undefined ? "which merged code it may not get" : undefined),
+  pause: (was, now) => (goes && was && now ? pauseChanged(was.now, now.now) : undefined),
+  from: (was, now) => (goes && was && now ? BRANCHES_CHANGED : undefined),
+});
+
+/** The same tap lets the worker go on. */
+export const continuing = ({ run, account, plan, newest, without, pause, from }: ToGoOn): { continues: Continues } | undefined =>
+  (run && account && from && { continues: { ...run, ...chosenAccount(account), plan, newest, ...(without !== undefined && { without }), ...pause?.now, ...from } });
 
 /** What became of the phase that the tap let go on. */
 export function wentOn(now: Task, { id, name }: Phase): string {
@@ -128,6 +154,6 @@ export function answering({ questions, receiver, outdates, run, plan, newest, wi
   });
   return {
     ...first!.says, ...receiver, ...(more.length > 0 && { more: more.map(({ id, says }) => ({ questionId: id, ...says })) }), ...(replaces && outdates && { outdates: outdates.id }),
-    ...(next === "continues" && run && account && from && { continues: { ...run, ...chosenAccount(account), plan, newest, ...(without !== undefined && { without }), ...pause?.now, ...from } }),
+    ...(next === "continues" && continuing({ run, account, plan, newest, without, pause, from })),
   };
 }
