@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use desk::*;
 use orchard_core::{
-    artifact::{Asker, Choice, Condition, Drafted, No, Of, Test, Value, Values, Who},
+    artifact::{Asker, Choice, Condition, Drafted, Limit, No, Of, Test, Value, Values, Who},
     effective::Later,
     may_create::{Bound, Right},
     needs_person::Action,
@@ -41,6 +41,13 @@ impl Office {
     async fn open(who: Who) -> Result<Self> {
         let desk = Desk::open().await?;
         let store = &desk.store;
+        for name in [KIND, OTHER_KIND] {
+            done(
+                store
+                    .agree_to_kind(tap(), name, "files", &BTreeMap::new())
+                    .await?,
+            );
+        }
         done(store.set_balanced(tap(), "codex", true, false).await?);
         let lead = store.set_lead(tap(), &desk.project, Some("codex"), true, None, None);
         done(lead.await?);
@@ -818,8 +825,6 @@ async fn what_an_agent_asked_for_waits_for_the_owner_after_their_rules_act_again
             let office = Office::open(who).await?;
             let (desk, store) = (&office.desk, &office.desk.store);
             let kind = (store.create_rule("home", &desk.project).await?.unwrap()).kind;
-            let agreed = BTreeMap::new();
-            done((store.agree_to_kind(tap(), &kind, "files", &agreed)).await?);
             if decided_anew == 2 {
                 // This one ends what the first one began.
                 sqlx::query(DECIDED_ANEW[0])
@@ -1389,7 +1394,6 @@ async fn what_was_left_with_the_owner_holds_back_no_later_run() -> Result<()> {
         let office = Office::open(Who::ByItself).await?;
         let (desk, store) = (&office.desk, &office.desk.store);
         let kind = (store.create_rule("home", &desk.project).await?.unwrap()).kind;
-        done((store.agree_to_kind(tap(), &kind, "files", &BTreeMap::new())).await?);
         if decided_anew == 2 {
             // This one ends what the first one began.
             let first = sqlx::query(DECIDED_ANEW[0]).bind(&kind);
@@ -1453,8 +1457,6 @@ async fn the_question_goes_when_the_kind_that_opens_is_decided_anew() -> Result<
     let office = Office::open(Who::ByItself).await?;
     let (desk, store) = (&office.desk, &office.desk.store);
     let kind = (store.create_rule("home", &desk.project).await?.unwrap()).kind;
-    let agreed = BTreeMap::new();
-    done((store.agree_to_kind(tap(), &kind, "files", &agreed)).await?);
     let task = office.accepted("A").await?;
     desk.drop(&task).await?;
     desk.take_up(&task).await?;
@@ -1610,6 +1612,7 @@ async fn the_right_does_nothing_with_what_is_there_already() -> Result<()> {
         proposal: None,
         again_of: None,
         names: &[],
+        places: &[],
         tasks: &[],
         retry_of: None,
     };
@@ -2024,6 +2027,7 @@ impl Office {
             version: commit,
             again,
             names: &["Print it".into()],
+            places: &[],
             tasks,
             kind: &kind(),
         };
@@ -2065,6 +2069,7 @@ impl Office {
             proposal: None,
             again_of,
             names: &["Print it".into()],
+            places: &[],
             tasks,
             retry_of: None,
         };
@@ -2896,7 +2901,7 @@ async fn the_tap_that_ends_the_draft_is_the_yes_if_it_happened() -> Result<()> {
     office.reads(&id, ADDRESS, "sent", Some(true)).await?;
     let ends = done(office.finishes(&id).await?);
     office.nothing_acts("it is one still").await?;
-    let kept = sqlx::query_as("SELECT version, by, who, names, action FROM draft_yeses");
+    let kept = sqlx::query_as("SELECT version, by, who, names->'read', action FROM draft_yeses");
     let kept: Vec<(String, String, String, String, String)> = kept.fetch_all(raw).await?;
     let one = ["sent", "owner", "drew", r#"["Print it"]"#, &ends].map(String::from);
     let [version, by, who, names, action] = one;
@@ -3579,7 +3584,9 @@ async fn the_yes_names_what_agents_may_do_from_then_on() -> Result<()> {
         let named = async |whose: &[Who]| -> Result<Vec<_>> {
             let all = store.without_asking("home", at, (KIND, &kind), whose);
             let all = all.await?.into_iter();
-            Ok(all.map(|rule| (rule.action, rule.choice.who)).collect())
+            Ok(all
+                .map(|(rule, _)| (rule.action, rule.choice.who))
+                .collect())
         };
         let everybody = [Who::ByItself, Who::Lead, Who::Worker];
         let names = named(&everybody).await?;
@@ -4620,6 +4627,86 @@ async fn a_draft_right_never_outlives_a_person_setting() -> Result<()> {
     Ok(())
 }
 
+/// The same action can belong to a different rule. The old yes was for the earlier one.
+#[tokio::test]
+async fn a_draft_yes_names_the_rule_even_when_its_action_stays_the_same() -> Result<()> {
+    let (office, task, other) = with_a_rule().await?;
+    let (_, id) = office.has_a_draft(&task).await?;
+    office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+    done(office.says_yes(&id, "sent").await?);
+    let store = &office.desk.store;
+    let rule = store
+        .rules_here("home", &id, &kind(), 9)
+        .await?
+        .remove(0)
+        .rule;
+    for at in [&other, &task] {
+        let new = NewRule {
+            kind: KIND,
+            action: PRINT,
+            place: RulePlace::Task(at),
+            choice: Some(&rule.choice),
+            says: &rule.says,
+            digest: &rule.digest,
+            was: 0,
+        };
+        done(store.set_rule(tap(), &office.desk.project, new, 10).await?);
+        if at == &other {
+            assert_eq!(office.acts().await?, std::slice::from_ref(&task));
+        }
+    }
+    office
+        .nothing_acts("a new rule for the same action")
+        .await?;
+    let no = Allowed::No(NotNow::Rule(No::Draft(Drafted::Unapproved)));
+    assert_eq!(office.begins(&task, &id).await?, no);
+    let live: i64 = sqlx::query_scalar("SELECT count(*) FROM draft_yeses WHERE ended IS NULL")
+        .fetch_one(&office.desk.raw)
+        .await?;
+    assert_eq!(live, 0, "the earlier yes cannot come back");
+    done(office.says_yes(&id, "sent").await?);
+    assert_eq!(office.acts().await?, std::slice::from_ref(&task));
+    assert!(!store.draft_before_update("home", &id).await?);
+    // A copy from before the terms were kept has titles alone.
+    sqlx::query("UPDATE draft_yeses SET names='[\"Print it\"]' WHERE ended IS NULL")
+        .execute(&office.desk.raw)
+        .await?;
+    office.nothing_acts("titles carry no terms").await?;
+    assert_eq!(office.begins(&task, &id).await?, no);
+    assert!(store.draft_before_update("home", &id).await?);
+    done(office.says_yes(&id, "sent").await?);
+    assert!(!store.draft_before_update("home", &id).await?);
+    assert_eq!(office.acts().await?, [task]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_draft_yes_counts_only_settings_for_its_actions() -> Result<()> {
+    for action in [Action::Flag, Action::Outside] {
+        let (office, task, _) = with_a_rule().await?;
+        let (_, id) = office.has_a_draft(&task).await?;
+        office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+        done(office.says_yes(&id, "sent").await?);
+        let store = &office.desk.store;
+        let here = NeedsAt::Project(&office.desk.project);
+        let number = done(store.always_needs_person(tap(), here, action).await?);
+        if action == Action::Flag {
+            assert_eq!(office.acts().await?, std::slice::from_ref(&task));
+        }
+        done(
+            store
+                .needs_no_person(tap(), here, number, (&[], &[]))
+                .await?,
+        );
+        if action == Action::Outside {
+            office.nothing_acts("the setting for Print changed").await?;
+            done(office.says_yes(&id, "sent").await?);
+        }
+        assert_eq!(office.acts().await?, [task]);
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_older_acceptance_has_no_pending_send_after_upgrade() -> Result<()> {
     for version in [83, 91] {
@@ -4634,6 +4721,160 @@ async fn an_older_acceptance_has_no_pending_send_after_upgrade() -> Result<()> {
         office.desk.restart().await?;
         assert_eq!(office.due(&task).await?, Some(before));
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_terms_include_the_agreed_version_of_the_kind() -> Result<()> {
+    let (office, task, _) = with_a_rule().await?;
+    let (_, id) = office.has_a_draft(&task).await?;
+    office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+    let store = &office.desk.store;
+    let files = BTreeMap::new();
+    done(store.agree_to_kind(tap(), KIND, "files", &files).await?);
+    done(office.says_yes(&id, "sent").await?);
+    done(
+        store
+            .agree_to_kind(tap(), OTHER_KIND, "files", &files)
+            .await?,
+    );
+    assert_eq!(office.acts().await?, std::slice::from_ref(&task));
+    done(store.agree_to_kind(tap(), KIND, "files", &files).await?);
+    office.nothing_acts("the agreed version").await?;
+    done(office.says_yes(&id, "sent").await?);
+    assert_eq!(office.acts().await?, [task]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_draft_yes_ends_even_if_a_new_rule_was_withdrawn_before_the_next_look() -> Result<()> {
+    let (office, task, _) = with_a_rule().await?;
+    let (_, id) = office.has_a_draft(&task).await?;
+    office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+    done(office.says_yes(&id, "sent").await?);
+    let store = &office.desk.store;
+    let project = &office.desk.project;
+    let rule = store
+        .rules_here("home", &id, &kind(), 9)
+        .await?
+        .remove(0)
+        .rule;
+    let new = NewRule {
+        kind: KIND,
+        action: PRINT,
+        place: RulePlace::Task(&task),
+        choice: Some(&rule.choice),
+        says: &rule.says,
+        digest: &rule.digest,
+        was: 0,
+    };
+    done(store.set_rule(tap(), project, new, 10).await?);
+    let was = store.rules("home", project).await?[0].number;
+    let withdraw = NewRule {
+        choice: None,
+        was,
+        ..new
+    };
+    done(store.set_rule(tap(), project, withdraw, 11).await?);
+    office
+        .nothing_acts("the owner has not read the rules since")
+        .await?;
+    done(office.says_yes(&id, "sent").await?);
+    assert_eq!(office.acts().await?, [task]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn draft_terms_cover_the_inputs_the_owner_leaves_open() -> Result<()> {
+    for who in [Who::Lead, Who::Worker] {
+        for limit in [
+            Limit::Open,
+            Limit::Is(Value::Text("Done".into())),
+            Limit::Within {
+                at_least: None,
+                at_most: Some(10.),
+            },
+            Limit::Step {
+                from: "count".into(),
+                step: 1.,
+                at_least: None,
+                at_most: None,
+            },
+        ] {
+            let open = limit == Limit::Open;
+            let (office, task, _) = with_a_rule().await?;
+            let (_, id) = office.has_a_draft(&task).await?;
+            office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+            let store = &office.desk.store;
+            let choice = Choice {
+                who,
+                conditions: vec![],
+                input: BTreeMap::from([("text".into(), limit)]),
+                every_hours: None,
+                ready: None,
+                again: None,
+            };
+            let new = NewRule {
+                kind: KIND,
+                action: PRINT,
+                place: RulePlace::Task(&task),
+                choice: Some(&choice),
+                says: "Print",
+                digest: "files",
+                was: 0,
+            };
+            done(store.set_rule(tap(), &office.desk.project, new, 10).await?);
+            let here = NeedsAt::Project(&office.desk.project);
+            done(
+                store
+                    .always_needs_person(tap(), here, Action::Merge)
+                    .await?,
+            );
+            let of = kind();
+            let rules = store
+                .without_asking(
+                    "home",
+                    RulesFor::Task(&task, Some(&id)),
+                    (KIND, &of),
+                    &[who],
+                )
+                .await?;
+            assert_eq!(rules.len(), 1);
+            assert!(rules[0].1.always.is_none());
+            assert_eq!(rules[0].1.asks_to_merge, open);
+            done(office.says_yes(&id, "sent").await?);
+            let saved: String =
+                sqlx::query_scalar("SELECT names->'actions' FROM draft_yeses WHERE ended IS NULL")
+                    .fetch_one(&office.desk.raw)
+                    .await?;
+            assert_eq!(
+                saved,
+                if open {
+                    r#"["merge","outside"]"#
+                } else {
+                    r#"["outside"]"#
+                }
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_draft_yes_needs_the_agreed_kind_and_its_reading() -> Result<()> {
+    let (office, task, _) = with_a_rule().await?;
+    let (_, id) = office.has_a_draft(&task).await?;
+    office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+    let store = &office.desk.store;
+    done(
+        store
+            .agree_to_kind(tap(), KIND, "next", &BTreeMap::new())
+            .await?,
+    );
+    assert!(matches!(
+        office.says_yes(&id, "sent").await?,
+        Tapped::Refused(Refusal::Outdated)
+    ));
     Ok(())
 }
 
