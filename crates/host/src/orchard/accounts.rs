@@ -1735,7 +1735,7 @@ mod tests {
             let left = demo.left(&tool.id, AT).unwrap().last.unwrap();
             let soon = left.read..left.read + 7 * 24 * 3600;
             let limits = left.found.unwrap().limits;
-            assert!(!limits.is_empty());
+            assert_eq!(limits.is_empty(), tool.kind == Plan::Claude, "{}", tool.id);
             let known = |one: &orchard_runner::LeftOf| {
                 one.lasts.is_some() && soon.contains(&one.resets.unwrap())
             };
