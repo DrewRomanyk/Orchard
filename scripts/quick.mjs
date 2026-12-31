@@ -12,7 +12,7 @@ export const GUARDS = {
   room: ["agent_room", "checks", "claude_commands", "closed-room", "held-checks", "locks", "only_gateway", "port", "process", "programs", "project-settings", "room-on-the-disk", "sandbox", "sandbox_linux", "second_mount", "try-a-result", "way_in"],
   accounts: ["adapters", "conversations", "only_gateway", "paid-by-use", "private-tools"],
   start: ["after-a-limit", "always-needs-a-person", "answer-a-review", "ask-then-design", "at-a-limit", "every-claude-start-asks", "first-things-first", "interrupt-an-agent", "interrupt-and-go-on", "left-by-a-plugin", "one-agent-per-phase", "one-tap", "pause-a-project", "same-agent", "start-a-thread", "steer-an-agent", "taken-up-again", "tries-again", "words_to_claude", "words_to_codex"],
-  data: ["as-a-service", "go-back", "killed-host", "left-by-a-plugin", "room-on-the-disk"],
+  data: ["answer-a-review", "as-a-service", "go-back", "killed-host", "left-by-a-plugin", "room-on-the-disk"],
   outside: ["act-on-an-artifact", "act-only-once", "act-without-asking", "ask-to-open", "git", "merged-is-live", "right-repository"],
   kinds: ["act-on-an-artifact", "bring-in-a-kind", "extensions", "kinds", "make-a-kind-yours", "merged-is-live", "overrides", "packs"],
 };
