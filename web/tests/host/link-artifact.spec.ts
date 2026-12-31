@@ -1,6 +1,7 @@
 // Guards tap, leaves, rights: guided pick uses real Host theirs/place, and linking against a real Host carries place overrides and live worker rules
 import { realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { Page } from "@playwright/test";
 import { doing, more, sidebar, tapRow } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
@@ -161,4 +162,62 @@ test("a place-only override action with worker rights is named truthfully on a r
     kindId: "orchard/flag-file",
     worker: [expect.objectContaining({ action: "turn_on", title: "Turn on menu" })],
   });
+});
+
+test("an older decision stays in reach but a retried attempt stands only in history", async ({ page, start }) => {
+  const { url, repo, link, dir } = await start();
+  const flagFile = writeFlags(repo);
+  await page.goto(await link());
+  await expect(page.locator("#main")).toBeVisible();
+  await page.goto(`${url}#/kinds`);
+  await page.getByRole("link", { name: /Local flagd flag/ }).click();
+  await page.getByRole("button", { name: "Let Orchard run “Local flagd flag”" }).click();
+  await openTask(page, "Show free places before signing in");
+  await more(page, "Add an artifact…");
+  const box = doing(page);
+  await box.getByLabel("Paste a link or a path").fill(`${flagFile}#menu`);
+  await box.getByRole("button", { name: "Look what it is" }).click();
+  await box.getByRole("button", { name: "Add it to this task" }).click();
+  await expect(page.getByRole("region", { name: "Artifact overview" }).getByRole("heading", { name: "menu" })).toBeVisible();
+
+  // Give this test's flag a history of lost answers without interrupting a real write.
+  const db = new DatabaseSync(join(dir, "data", "private", "orchard.db"));
+  try {
+    db.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
+    const add = db.prepare(`INSERT INTO artifact_actions
+      (space,id,artifact,action,input,version,digest,words,operation,state,by,at,decided_by,again_of)
+      SELECT space,?,id,?,'{}',version,'old',?,?,?,'owner',?,'owner',?
+      FROM artifacts WHERE kind='orchard/flag-file' AND theirs=?`);
+    const put = (at: number, title: string, state: string, againOf: string | null = null) => {
+      const words = JSON.stringify({ title, changes: "", protects: "", seen_by_others: false, can_be_undone: true });
+      const action = title === "Switch the flag" ? "switch" : "set_default";
+      expect(add.run(`attempt-${at}`, action, words, `call-${at}`, state, at, againOf, `${flagFile}#menu`).changes).toBe(1);
+    };
+    put(0, "Set the default", "unsure");
+    for (let i = 1; i <= 48; i++) put(i, "Switch the flag", "declined");
+    put(49, "Switch the flag", "unsure");
+    put(50, "Switch the flag", "did", "attempt-49");
+    put(51, "Set the default", "refused", "attempt-0");
+    put(52, "Set the default", "did_not", "attempt-0");
+    put(53, "Set the default", "unsure", "attempt-0");
+    db.exec("COMMIT");
+  } finally {
+    db.close();
+  }
+
+  await page.reload();
+  const question = page.getByRole("region", { name: /^Did “/ });
+  await expect(question).toHaveCount(1);
+  await expect(question).toHaveAccessibleName("Did “Set the default” happen?");
+  await expect(question).toContainText("Retry");
+  await expect(question.locator("time")).toBeVisible();
+  await question.getByRole("button", { name: "It did not" }).click();
+  await expect(question).toHaveCount(1);
+  await expect(question).toContainText("First try");
+  await expect(question.locator("time")).toBeVisible();
+  await question.getByRole("button", { name: "Try again…" }).click();
+  await expect(page.getByText("The previous attempt may have succeeded. Running again could repeat it.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await question.getByRole("button", { name: "It happened" }).click();
+  await expect(question).toHaveCount(0);
 });
