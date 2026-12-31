@@ -28,7 +28,7 @@ use orchard_store::{
     ChosenOver, ComesLater, Completing, Draft, Ending, LeadStarted, LinkIds, MadeArtifact, NeedsAt,
     NewAction, NewRule, NewWish, NotNow, OfKind, Refusal, RestsAt, RulePlace, Running, Saving,
     Seen, Store, Tapped, ToActFor, ToContinue, Undoes, Waiting, WaitsFor, Wanted, WantedAction,
-    Worker, Would,
+    Wished, Worker, Would,
 };
 use outside::{Letter, link, see};
 use sqlx::Result;
@@ -2005,11 +2005,14 @@ async fn a_later_tap_for_one_artifact_holds_nothing_newer() -> Result<()> {
     let new = NewWish {
         call: "one",
         task: &task,
+        change: None,
         input: &Values::new(),
         why: "It is done.",
         how: "gh",
     };
-    post.desk.store.wish_to_create(&worker, new, 3).await?;
+    let Wished::There(asked) = post.desk.store.wish_to_create(&worker, new, 3).await? else {
+        panic!("the worker asks for its own change")
+    };
     let third = link(&post.desk.store, "home", outside::letter("three", &task)).await?;
     see(&post.desk.store, "home", &third.artifact, 1, &signed(1)).await?;
     let here = (RulePlace::Artifact(&third.artifact), 0);
@@ -2022,7 +2025,13 @@ async fn a_later_tap_for_one_artifact_holds_nothing_newer() -> Result<()> {
     assert_eq!(post.by_rule(None, 4).await?, rests, "nobody saw this one");
     post.desk.lets_rules_act_as_listed(&task).await?;
     began(post.by_rule(None, 5).await?);
-    let wish = post.desk.store.wish("home", &task).await?.expect("asked");
+    let wish = post
+        .desk
+        .store
+        .wish("home", &asked.line)
+        .await?
+        .expect("asked");
+    assert_eq!(wish.id, asked.id);
     assert!(!wish.is_left, "{wish:?}");
     post.ids.artifact = third.artifact;
     began(post.by_rule(Some(of(&draft, &worker)), 6).await?);
@@ -3064,7 +3073,7 @@ async fn news_of_what_the_owner_put_aside_is_not_named() -> Result<()> {
             desk.drop(&rests.task).await?;
         } else {
             let task = store.task("home", &rests.task).await?.unwrap();
-            let rest = task.rest.expect("the rest only reads");
+            let rest = task.lines[0].rest.clone().expect("the rest only reads");
             done(store.leave_out(tap(), &rests.task, &rest).await?);
         }
         if ends_before {
@@ -3074,7 +3083,7 @@ async fn news_of_what_the_owner_put_aside_is_not_named() -> Result<()> {
             desk.take_up(&rests.task).await?;
         } else {
             let task = store.task("home", &rests.task).await?.unwrap();
-            let left_out = task.left_out.unwrap().id;
+            let left_out = task.lines[0].left_out.clone().unwrap().id;
             done(store.bring_back(tap(), &rests.task, &left_out).await?);
         }
         if !ends_before {

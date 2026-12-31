@@ -2200,7 +2200,7 @@ impl Office {
         (commit, parent, files): (&str, &str, &str),
     ) -> Result<String> {
         let store = &self.desk.store;
-        let now = store.task("home", task).await?.unwrap().sending.unwrap();
+        let now = only(store, task).await?.sending.unwrap();
         let new = NewSending {
             commit: commit.into(),
             parent: parent.into(),
@@ -2480,14 +2480,14 @@ async fn each_change_of_a_task_is_opened_once_for_itself() -> Result<()> {
     desk.another_change(&task).await?;
     let handed = done(desk.start(&task, 0).await?);
     store.lease(&handed.worker, order().policy).await?;
-    desk.propose_with(&handed, "one").await?;
+    desk.propose_files(&handed, "one").await?;
     let wish = office.asks(&office.lead, &task, "It is done.").await?;
     assert_eq!(wish.line, format!("{task}-1"));
     office.declines(&task, &wish.id).await?;
     assert_eq!(office.due(&task).await?, None);
     let handed = done(desk.start(&task, 3).await?);
     store.lease(&handed.worker, order().policy).await?;
-    let result = desk.propose_with(&handed, "one").await?;
+    let result = desk.propose_files(&handed, "one").await?;
     let of = office.due(&task).await?.expect("it is due");
     assert_eq!((of.line, of.result), (format!("{task}-2"), result));
 
@@ -4778,7 +4778,7 @@ async fn a_commit_that_comes_once_more_ends_the_yes_without_a_new_version() -> R
     let sent = office.sends_later(&task, &second, SECOND).await?;
     office.loses(&sent, 1, None).await?;
     office.reads(&mine, ADDRESS, "sent-2", Some(false)).await?;
-    let half = store.task("home", &task).await?.unwrap().sending.unwrap();
+    let half = only(store, &task).await?.sending.unwrap();
     let no = There {
         branch: Some(false),
         request: Some(false),
