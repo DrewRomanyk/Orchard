@@ -145,6 +145,13 @@ impl Reviewed<'_> {
     }
 }
 
+/// Ending the question must not grant permission to any rule. The draft
+/// guard still applies to every action the owner never approved.
+pub fn can_ask_about_rules(kind: &str, fields: &crate::artifact::Values) -> bool {
+    kind != "orchard/pull-request"
+        || !matches!(fields.get("state"), Some(crate::artifact::Value::Text(s)) if s == "merged")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,6 +179,20 @@ mod tests {
         merging: Merging::Free,
         scope: crate::review::Scope::Inside,
     };
+
+    #[test]
+    fn merging_ends_the_question_without_agreeing_to_any_rule() {
+        use crate::artifact::{Value, Values};
+        let mut fields = Values::new();
+        for (kind, state, ask) in [
+            ("orchard/pull-request", "open", true),
+            ("orchard/pull-request", "merged", false),
+            ("other/place", "merged", true),
+        ] {
+            fields.insert("state".into(), Value::Text(state.into()));
+            assert_eq!(can_ask_about_rules(kind, &fields), ask);
+        }
+    }
 
     #[test]
     fn a_review_must_still_say_that_the_change_is_in_scope() {

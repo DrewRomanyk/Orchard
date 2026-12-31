@@ -1439,6 +1439,32 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("interrupt_with_waiting", said == Tapped::Refused(NO)).await?;
     let said = desk.decide(store, tap(), &result).await?;
     check("decide", said == Tapped::Refused(NO)).await?;
+    let merge = orchard_store::ReviewAt {
+        task: &half,
+        artifact: &letter.artifact,
+        result: &accepted,
+        sending: "of half",
+        target: &orchard_store::MergeTarget {
+            repository: "tide/timer".into(),
+            number: 7,
+            head: "sent".into(),
+            base: "main".into(),
+            tip: "base".into(),
+            from: "base".into(),
+            difference: "files".into(),
+            method: "merge".into(),
+            queue: false,
+            account: "owner".into(),
+        },
+        kind: &orchard_store::OfKind::default(),
+        places: &[],
+    };
+    let said = store.confirm_merge(tap(), merge, "as shown").await?;
+    check("confirm_merge", said == Tapped::Refused(NO)).await?;
+    let said = store
+        .withdraw_merge(tap(), &half, &letter.artifact, 1)
+        .await?;
+    check("withdraw_merge", said == Tapped::Refused(NO)).await?;
     let back = Decide {
         result: &result,
         commit: "base",

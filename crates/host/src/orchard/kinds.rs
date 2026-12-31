@@ -268,6 +268,7 @@ impl Known {
 
     pub fn can_name_actions(&self, there: &ArtifactView) -> bool {
         self.may_run()
+            && orchard_core::merging::confirmed::can_ask_about_rules(&there.kind, &there.fields)
             && self.digest == there.digest
             && !there.gone
             && there.why.is_none()

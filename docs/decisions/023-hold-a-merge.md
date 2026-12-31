@@ -1,6 +1,6 @@
 # 023 · Holding one merge
 
-An owner can [hold a change](../proposals/many-changes.md#the-way-of-one-change) in Orchard. A label on the pull request can also hold it. While either holds, or nobody can tell, every merge waits. This includes a queue request, a retry and a comment that tells a bot to merge. A tap is refused with the reason and discarded.
+An owner can [hold a change](../proposals/many-changes.md#the-way-of-one-change) in Orchard. A label on the pull request can also hold it. While either holds, or nobody can tell, every merge waits. This includes a queue request, a retry and a comment that tells a bot to merge. An immediate merge tap is refused with the reason and discarded.
 
 ## Which change
 
@@ -30,7 +30,7 @@ The conditions of a rule are the owner's. These come on top, and no rule can lea
 - **Every review counts, not the newest one.** While one that the workflow asks for has not ended with "clear" on exactly this commit, nothing merges it by itself, also with an approval at GitHub. A step that is off or was left out asks for nothing. If the owner accepted a review that found something, the merge waits for their tap.
 - **What an agent says about its own work counts for nothing,** and neither does a Lead's yes to a result.
 - A kind that says nothing about merges gets no merge by itself, except with both from Orchard.
-- The owner's own tap needs none of this but the hold. They see what is missing before they tap.
+- The owner's immediate merge tap needs none of this but the hold. They see what is missing before they tap.
 
 The rule is in [core](../../crates/core/src/merging.rs) and what it is asked about in the [store](../../crates/store/src/holds.rs).
 
@@ -43,3 +43,11 @@ A draft can change results without changing files. Each sending keeps the result
 A pending merge reserves its place until the last permission. A hold, a stop or a failed last check cancels the reservation in the same write that restores any previous retry. Only the program's own refusal can spend a try before permission. The operation that saw a label keeps its words. Other cards say only that a hold stopped them. Those words never decide what can happen. The cancelled request spends no try and supplies no reason to block the next merge. When an unconfirmed link alone makes a rule ask, a replacement question lasts only as long as the link too. An explicit decline still counts.
 
 The pull request program reads the labels and commit itself just before sending. Orchard can miss a label that comes and goes between readings, or a change after that last look. A hold cannot recall a request already with a bot or a queue. The page shows where to stop one that Orchard knows about.
+
+## One reviewed change
+
+“Accept and merge #42” lets Orchard accept this result if needed, make the draft ready if needed and send one merge when allowed. A hold pauses this confirmation. Releasing the hold gives no permission and a new reading must still allow the next step.
+
+A person can want one change merged without wanting a rule to act on this or any later work. So this tap never answers “Let my rules act”. Rules already in force keep their own permission. A question about acting on this pull request ends when it merges. Withdrawing the confirmation or changing its terms stops the steps that have yet to leave Orchard. Acceptance and readiness already given stand.
+
+The confirmation names the published change, result, design approval, evidence, required reviews and checks, account, terms, method, commit, target branch and full difference from the merge base. A new tip of the same branch can leave that difference unchanged. Orchard compares it again and lets the repository judge the join. A different branch, head or difference needs another decision. An uncertain answer calls for looking up the receipt, never a second send.
