@@ -97,6 +97,39 @@ test("a yes to start counts for a change that comes back, and the owner reads th
   await expect(approve).toContainText("counts for the new change too.");
 });
 
+test("a new accepted result in the same change needs another look before the owner says it is merged", async ({ page, orchard }) => {
+  const task = several(orchard.mock);
+  const data = task.changes![0]!;
+  const last = task.phaseDetails.findLast(({ id }) => data.phaseIds.includes(id))!;
+  delete orchard.mock.project(task.projectId).upstream;
+  delete data.pullRequest;
+  await orchard.open("tasks/t-late?change=t-late-1");
+  const merged = line(page, data.title).getByRole("region", { name: "Is it merged?" });
+  await expect(line(page, data.title)).toContainText("Merged.");
+  await expect(merged).toHaveCount(0);
+
+  last.result = { ...last.result!, id: "res-data-next" };
+  orchard.mock.changed([task.id]);
+  await merged.getByText("Say it by hand").click();
+  const yes = merged.getByRole("radio", { name: "It is merged" });
+  await yes.check();
+  await merged.getByLabel("Note (optional)").fill("Squashed");
+  last.result = { ...last.result, id: "res-data-again" };
+  orchard.mock.changed([task.id]);
+  const news = merged.getByRole("group", { name: "What changed" });
+  await expect(news).toContainText("the accepted result");
+  await expect(yes).toBeChecked();
+  const say = merged.getByRole("button", { name: "Say so" });
+  await expect(say).toHaveAttribute("aria-disabled", "true");
+  await expect(merged.getByLabel("Note (optional)")).toHaveValue("");
+  await news.getByRole("button", { name: "I read what changed" }).click();
+  await say.click();
+  await expect.poll(() => orchard.sent().map(({ body }) => body)).toEqual([
+    { requestId: expect.any(String), resultId: "res-data-again", newest: 1, point: "merged", reached: true },
+  ]);
+  await expect(merged).toContainText("Counts as merged.");
+});
+
 test("the owner says of one change that it is merged, and of the flag only once each of them is", async ({ page, orchard }) => {
   const task = several(orchard.mock);
   const { plan } = task;
