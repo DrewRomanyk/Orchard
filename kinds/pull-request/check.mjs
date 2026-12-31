@@ -31,58 +31,56 @@ for (const last of ["SKIPPED", "NEUTRAL", "SUCCESS"]) {
   }
 }
 
-// A workflow can be between jobs or end without ever showing one.
+// Neither the order in the reply nor the end of a slow job says which attempt began last.
 {
-  const states = ["queued", "between", "waiting", "stopped", "not_started", "active", "cancelled", "failed", "passed", "skipped"];
+  const states = ["queued", "starting", "between", "waiting", "stopped", "not_started", "active", "cancelled", "failed", "passed", "skipped"];
   const at = (n) => `2026-12-01T09:0${n}:00Z`;
-  function attempt(state, runNumber, event, time) {
-    const conclusion = {
-      waiting: "ACTION_REQUIRED", stopped: "CANCELLED", not_started: "STARTUP_FAILURE",
-      cancelled: "CANCELLED", failed: "FAILURE", passed: "SUCCESS", skipped: "SKIPPED",
-    }[state] ?? null;
-    const status = conclusion ? "COMPLETED" : state === "queued" ? "QUEUED" : "IN_PROGRESS";
-    const suite = { conclusion, status, updatedAt: at(time), workflowRun: { workflow: { databaseId: 7, name: "CI" }, event, runNumber } };
-    const jobs = [];
-    if (state === "between") jobs.push({ name: "Build", checkSuite: suite, status: "COMPLETED", conclusion: "SUCCESS", completedAt: at(time) });
-    if (["active", "cancelled", "failed", "passed", "skipped"].includes(state)) {
-      jobs.push({ name: "Unit", checkSuite: suite, status, conclusion, startedAt: at(time - 1), completedAt: conclusion && at(time) });
-    }
-    return { suite, jobs };
-  }
-  for (const name of ["Unit", "Build"]) {
-    const a = attempt("cancelled", 1, "push", 2);
-    const b = attempt("active", 2, "push", 4);
-    a.jobs[0].completedAt = a.suite.updatedAt = at(5);
-    b.jobs[0].name = name;
-    const result = countedOn({ nodes: [a.suite, b.suite], pageInfo: { hasNextPage: false } }, [...a.jobs, ...b.jobs]);
-    const { checks } = checksOf(result.checks, [], []);
-    const fields = apart(checks, result.stopped, result.whole, result.running);
-    assert.equal(fields.checks_running, 1);
-    assert.equal(fields.checks_stopped, name === "Unit" ? "" : "Unit");
-  }
-  const unfinished = (state) => ["queued", "between", "active"].includes(state);
+  const unfinished = (state) => ["queued", "starting", "between", "active"].includes(state);
   const silent = (state) => ["waiting", "stopped", "not_started"].includes(state);
   const answered = (state) => ["cancelled", "failed", "passed"].includes(state);
+
+  function attempt(state, runNumber, event, start, end, extra) {
+    const conclusion = {
+      waiting: "ACTION_REQUIRED", stopped: "CANCELLED", not_started: "STARTUP_FAILURE",
+      cancelled: "CANCELLED", failed: "FAILURE", passed: "SUCCESS", skipped: extra ? "SUCCESS" : "SKIPPED",
+    }[state] ?? null;
+    const status = conclusion ? "COMPLETED" : state === "queued" ? "QUEUED" : "IN_PROGRESS";
+    const visible = state !== "queued" && !silent(state);
+    const suite = { conclusion, status, updatedAt: at(visible && conclusion ? end : start), workflowRun: { workflow: { databaseId: 7, name: "CI" }, event, runNumber } };
+    const jobs = [];
+    const job = (name, result) => jobs.push({
+      name, checkSuite: suite, status: result ? "COMPLETED" : "IN_PROGRESS", conclusion: result,
+      startedAt: at(start), completedAt: result && at(end),
+    });
+    if (state === "starting") job("Build", null);
+    else if (state === "between" || (extra && visible)) job("Build", "SUCCESS");
+    if (answered(state) || state === "active" || state === "skipped") job("Unit", state === "skipped" ? "SKIPPED" : conclusion);
+    return { suite, jobs };
+  }
+
   for (const first of states) for (const last of states) {
     for (const same of [true, false]) for (const required of [true, false]) for (const again of [true, false]) {
-      const a = attempt(first, again ? 2 : 1, "push", 2);
-      const b = attempt(last, again ? 1 : 2, same ? "push" : "pull_request", 4);
-      const result = countedOn({ nodes: [b.suite, a.suite], pageInfo: { hasNextPage: false } }, [...b.jobs, ...a.jobs]);
-      const { checks } = checksOf(result.checks, [], required ? [{ name: "Unit", app: null }] : []);
-      const fields = apart(checks, result.stopped, result.whole, result.running);
-      const why = JSON.stringify({ first, last, same, required, again });
-      const newer = same && answered(last);
-      const waiting = unfinished(first) || unfinished(last);
-      const stopped = silent(last) || (silent(first) && !newer);
-      const cancelled = last === "cancelled" || (first === "cancelled" && !newer && !(same && last === "active"));
-      const failed = last === "failed" || (first === "failed" && !newer);
-      assert.equal(fields.checks_running > 0, waiting, why);
-      assert.equal(!!fields.checks_stopped?.includes("CI"), stopped, why);
-      assert.equal(!!fields.checks_stopped?.includes("Unit"), cancelled, why);
-      assert.equal(!!fields.checks_failed, failed, why);
-      if (waiting || failed || stopped || cancelled) assert(!outcome(checks, result.whole)?.startsWith("passed"), why);
-      if (last === "passed" && same && !unfinished(first)) assert.equal(outcome(checks, result.whole), "passed", why);
-      if (last === "skipped" && first === "skipped" && required) assert.equal(fields.checks_not_run, "Unit", why);
+      for (const slow of [false, true]) for (const other of ["neither", "first", "last", "both"]) {
+        const a = attempt(first, again ? 2 : 1, "push", 1, slow ? 5 : 2, ["first", "both"].includes(other));
+        const b = attempt(last, again ? 1 : 2, same ? "push" : "pull_request", 3, 4, ["last", "both"].includes(other));
+        const result = countedOn({ nodes: [b.suite, a.suite], pageInfo: { hasNextPage: false } }, [...b.jobs, ...a.jobs]);
+        const { checks } = checksOf(result.checks, [], required ? [{ name: "Unit", app: null }] : []);
+        const fields = apart(checks, result.stopped, result.whole, result.running);
+        const why = JSON.stringify({ first, last, same, required, again, slow, other });
+        const newer = same && answered(last);
+        const waiting = unfinished(first) || unfinished(last);
+        const retry = same && unfinished(last);
+        const stopped = silent(last) || (silent(first) && !newer && !(first === "stopped" && retry));
+        const cancelled = last === "cancelled" || (first === "cancelled" && !newer && !retry);
+        const failed = last === "failed" || (first === "failed" && !newer);
+        assert.equal(fields.checks_running > 0, waiting, why);
+        assert.equal(!!fields.checks_stopped?.includes("CI"), stopped, why);
+        assert.equal(!!fields.checks_stopped?.includes("Unit"), cancelled, why);
+        assert.equal(!!fields.checks_failed, failed, why);
+        if (waiting || failed || stopped || cancelled) assert(!outcome(checks, result.whole)?.startsWith("passed"), why);
+        if (last === "passed" && same && !unfinished(first)) assert.equal(outcome(checks, result.whole), "passed", why);
+        if (last === "skipped" && first === "skipped" && required) assert.equal(fields.checks_not_run, "Unit", why);
+      }
     }
   }
 }
@@ -405,11 +403,15 @@ await fourAtOnce(readdirSync(join(HERE, "cases")).filter((name) => name.endsWith
   const jobs = pr.statusCheckRollup.contexts.nodes;
   pr.mergeStateStatus = "CLEAN";
   jobs[1].name = "safety";
+  jobs[0].startedAt = "2026-12-01T09:03:00Z";
   one.updatedAt = jobs[0].completedAt = "2026-12-01T09:06:00Z";
   one.conclusion = jobs[0].conclusion = "FAILURE";
   const fields = async () => (await play(step))[0].reading.fields;
   assert.equal((await fields()).checks_failed, "safety");
+  jobs[0].startedAt = "2026-12-01T08:59:00Z";
+  assert.equal((await fields()).checks, "passed");
   jobs.shift();
+  jobs[0].startedAt = "2026-12-01T09:04:30Z";
   one.conclusion = "CANCELLED";
   const stopped = await fields();
   assert.equal(stopped.checks_stopped, "CI");
@@ -426,6 +428,10 @@ await fourAtOnce(readdirSync(join(HERE, "cases")).filter((name) => name.endsWith
   const skipped = await fields();
   assert.equal(skipped.checks_stopped, "CI");
   assert(!skipped.checks_ended_well);
+  jobs.push({ ...jobs[0], name: "Build", conclusion: "SUCCESS" });
+  const partial = await fields();
+  assert.equal(partial.checks_stopped, "CI");
+  assert(!partial.checks_ended_well);
 }
 for (const action of ["merge", "comment"]) {
   const step = read(`${action}.json`).steps[0];

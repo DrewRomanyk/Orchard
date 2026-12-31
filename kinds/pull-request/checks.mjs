@@ -32,7 +32,7 @@ const called = (check) => check.context ?? check.name;
 const sameWorkflow = (one, other) => one.workflow.databaseId === other.workflow.databaseId;
 const sameEvent = (one, other) => sameWorkflow(one, other) && one.event === other.event;
 const runKey = (one) => JSON.stringify([one.workflow.databaseId, one.event, one.runNumber]);
-// A rerun keeps its number. Compare answers by time, with the number for ties and older readings.
+// A run keeps its number on a retry. An attempt can finish after one that started later.
 const later = (one, other) => (Date.parse(one.at) - Date.parse(other.at) || one.runNumber - other.runNumber) > 0;
 const pending = (check) => check.status !== "COMPLETED";
 const replied = (check) => !pending(check) && OUTCOMES[check.conclusion] !== "skipped";
@@ -43,38 +43,44 @@ const replied = (check) => !pending(check) && OUTCOMES[check.conclusion] !== "sk
  */
 export function countedOn(suites, contexts) {
   const counted = (suites?.nodes ?? []).filter(({ workflowRun }) => EVENTS.includes(workflowRun?.event));
-  const runs = counted.map(({ workflowRun, updatedAt, conclusion }) => ({ ...workflowRun, at: updatedAt, conclusion }));
+  const jobs = contexts.filter((check) => EVENTS.includes(run(check)?.event));
+  const visible = Map.groupBy(jobs, (check) => runKey(run(check)));
+  const runs = counted.map(({ workflowRun, updatedAt, conclusion }) => {
+    const own = visible.get(runKey(workflowRun)) ?? [];
+    const starts = own.map((job) => job.startedAt).filter(Boolean);
+    return { ...workflowRun, at: starts.sort()[0] ?? updatedAt, conclusion, own };
+  });
   const byRun = new Map(runs.map((one) => [runKey(one), one]));
   const newest = (one, all) => !all.some((other) => sameWorkflow(one, other) && later(other, byRun.get(runKey(one)) ?? one));
-  const start = (check) => ({ ...run(check), at: check.startedAt ?? byRun.get(runKey(run(check)))?.at });
-  const answer = (check) => check.completedAt ? { ...run(check), at: check.completedAt } : start(check);
+  const attempt = (check) => ({ ...run(check), at: check.startedAt ?? check.completedAt ?? byRun.get(runKey(run(check)))?.at });
+  const runningAgain = (one) => runs.some((other) => !other.conclusion && sameEvent(one, other) && later(other, one));
   const selected = new Map();
-  const jobs = contexts.filter((check) => EVENTS.includes(run(check)?.event));
+  const skipped = [];
   const key = (check) => JSON.stringify([run(check).workflow.databaseId, run(check).event, check.checkSuite.app?.databaseId, called(check)]);
   for (const same of Map.groupBy(jobs, key).values()) {
     const latest = same.filter((check) => newest(run(check), runs.filter(({ event }) => event === run(check).event)));
     const current = latest.some((check) => newest(run(check), runs));
     // A skipped job leaves the previous answer in place. A job still running can give another answer yet.
     const done = same.filter(replied);
-    const last = done.map(answer).reduce((last, one) => !last || later(one, last) ? one : last, null);
-    const active = same.filter(pending);
-    const idle = !last && !active.length;
+    const last = done.map(attempt).reduce((last, one) => !last || later(one, last) ? one : last, null);
+    const idle = !last && !same.some(pending);
+    if (idle) skipped.push(...same.map(attempt));
     for (const check of same) {
       const running = pending(check);
-      const replaced = check.conclusion === "CANCELLED" && active.some((other) => later(start(other), start(check)));
-      const answered = last && replied(check) && !later(last, answer(check)) && !replaced;
+      const replaced = check.conclusion === "CANCELLED" && runningAgain(attempt(check));
+      const answered = last && replied(check) && !later(last, attempt(check)) && !replaced;
       const missing = !latest.length && check.conclusion === "SUCCESS";
       if (running || (answered && !missing) || (idle && latest.includes(check))) selected.set(check, current);
     }
   }
   // A workflow can be queued or between jobs. A stopped one with no job needs an answer of its own event.
-  const visible = Map.groupBy(jobs, (check) => runKey(run(check)));
   const silent = runs.filter((one) => {
-    const own = visible.get(runKey(one)) ?? [];
-    if (!one.conclusion) return !own.some(pending);
-    if (own.length || ["passed", "skipped"].includes(OUTCOMES[one.conclusion])) return false;
-    return !jobs.some((check) => sameEvent(run(check), one) && replied(check)
-      && byRun.get(runKey(run(check)))?.conclusion && later(answer(check), one));
+    if (!one.conclusion) return !one.own.some(pending);
+    if (one.own.length || ["passed", "skipped"].includes(OUTCOMES[one.conclusion])) return false;
+    if (one.conclusion === "CANCELLED" && runningAgain(one)) return false;
+    // With no names on the stopped run, any job that only skipped could be the one that stopped.
+    if (skipped.some((job) => sameEvent(job, one) && later(job, one))) return true;
+    return !runs.some((other) => sameEvent(other, one) && later(other, one) && other.conclusion && other.own.some(replied));
   });
   return {
     checks: contexts.filter((check) => !run(check) || selected.has(check)).map((check) => ({ ...check, current: selected.get(check) ?? true })),
