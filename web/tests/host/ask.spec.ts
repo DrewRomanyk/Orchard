@@ -20,7 +20,7 @@ test("a new task is a prompt: the project's first Lead, its list for that messag
   await expect(wish).toHaveValue("Make the export fast again.");
 
   const list = { message: 1, why: "It is slow.", tasks: [{ key: "cache", title: "Cache the export", outcome: "It is fast.", workflow: "engineering/small-change", waits: [], design: { text: "# Cache it", accept: false } }, { key: "time", title: "Time the export", outcome: "Its time is known.", workflow: "engineering/small-change", waits: [{ onNew: "cache", why: "It times the cache." }], design: { text: "# Time it", accept: false } }] };
-  orchard.script("lead", `call take_messages {}\ncall propose_tasks ${JSON.stringify(list)}\ncall reply_to_owner {"answers": 1, "text": "One task waits for you."}\ncall finish {"note": "Proposed one"}\nfinish\n`);
+  orchard.script("lead", `call take_messages {}\ncall propose_tasks ${JSON.stringify(list)}\ncall reply_to_owner {"answers": 1, "text": "One task waits for you."}\nwait 6\ncall finish {"note": "Proposed one"}\nfinish\n`);
   await page.getByRole("button", { name: SEND }).click();
   // A phone has no room beside the page.
   const beside = test.info().project.name !== "phone";
@@ -50,7 +50,9 @@ test("a new task is a prompt: the project's first Lead, its list for that messag
   }
   orchard.script("lead", `call take_messages {}\ncall reply_to_owner {"answers": 3, "text": "Yes, it is."}\ncall finish {"note": "Said so"}\nfinish\n`);
   await page.getByRole("button", { name: "Start fresh", exact: true }).click();
+  await page.waitForTimeout(6500);
   await page.getByRole("dialog", { name: "Start fresh with a new Lead?" }).getByRole("button", { name: "Start fresh", exact: true }).click();
+  console.log("Refresh writes", orchard.sent().filter(one => one.path.endsWith("/refresh")).length, "dialog", await page.getByRole("dialog").allTextContents());
   await expect(lead.getByRole("group", { name: "A new Lead began" })).toBeVisible();
   await page.getByRole("textbox", { name: "Write to the Lead" }).fill("Is it needed?");
   await expect(lead.getByText("Task: Cache the export")).toBeVisible();

@@ -15,8 +15,13 @@ test("one tap lets a task wait, and the Host says of the other one why it cannot
   };
   await orchard.open("work");
   await open(ONE);
+  await page.route("**/api/tasks/*/waits", async route => {
+    if (route.request().method() === "GET") await new Promise(done => setTimeout(done, 800));
+    await route.continue();
+  });
   let menu = await choices(page, WAIT);
   await takeRow(menu.getByRole("option", { name: OTHER }));
+  console.log("List refused the tap", await page.getByText("The list had just moved, so nothing was sent.").count(), "writes", orchard.sent().filter(one => one.path.endsWith("/waits")).length);
   await expect(menu).toHaveCount(0);
   await expect(page.getByRole("main")).toContainText(`Writing the brief waits until “${OTHER}” is merged.`);
   const sent = orchard.sent().filter(({ path }) => path.endsWith("/waits"));
