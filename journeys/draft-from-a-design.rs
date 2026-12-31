@@ -1385,6 +1385,8 @@ fn a_restart_keeps_the_owners_choice_over_a_half_sent_draft() {
     body["sends"]["title"] = "The words of the owner".into();
     body["sends"]["draft"] = false.into();
     assert_eq!(body["sends"]["instead"], half["shown"]);
+    assert_eq!(orchard.refused(&path, &body).0, 409);
+    body["effects"] = effects(&shown, "send");
     hold.on();
     std::thread::scope(|all| {
         let tap = all.spawn(|| orchard.try_tap(&path, &body));
