@@ -1360,6 +1360,10 @@ fn result(result: &store::ResultView) -> PhaseResult {
             .looked
             .as_ref()
             .and_then(|looked| looked.because.clone()),
+        check_uncertain: result
+            .looked
+            .as_ref()
+            .and_then(|one| one.uncertain.then_some(true)),
         files_incomplete: result
             .looked
             .as_ref()

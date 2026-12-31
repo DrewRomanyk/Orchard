@@ -295,12 +295,12 @@ impl Project {
     }
 
     /// Follow names in the committed files, without opening the checkout or following a
-    /// filesystem link. Each blob is read once and the whole walk has a size and a count limit.
+    /// filesystem link. Each blob is read once per name and the whole walk has a size and a count limit.
     pub fn referenced_names(
         &self,
         commit: &Commit,
         mut pending: Vec<String>,
-        names: impl Fn(&str) -> (HashSet<String>, bool),
+        mut names: impl FnMut(&str, &str) -> HashSet<String>,
     ) -> Result<(HashSet<String>, bool)> {
         let entries = self.entries(commit)?;
         let mut by_name = HashMap::<String, Vec<&Entry>>::new();
@@ -317,13 +317,12 @@ impl Project {
         let mut room = COUNTED;
         let mut read = HashSet::new();
         let mut all = HashSet::new();
-        let mut incomplete = false;
         while let Some(name) = pending.pop() {
             for entry in by_name.remove(&name).unwrap_or_default() {
                 if !entry.mode.starts_with("100") {
                     return Ok((all, true));
                 }
-                if !read.insert(&entry.id) {
+                if !read.insert((&entry.id, name.clone())) {
                     continue;
                 }
                 if room < entry.size || read.len() > 64 {
@@ -337,16 +336,14 @@ impl Project {
                 if text.contains('\0') {
                     return Ok((all, true));
                 }
-                let (references, uncertain) = names(&text);
-                incomplete |= uncertain;
-                for next in references {
+                for next in names(&name, &text) {
                     if all.insert(next.clone()) {
                         pending.push(next);
                     }
                 }
             }
         }
-        Ok((all, incomplete))
+        Ok((all, false))
     }
 
     /// Named without its folders. No links, and none whose path a terminal would not show as it is.

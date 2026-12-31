@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import type { CheckCommand, Task } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { list } from "../ui/words.ts";
@@ -19,8 +20,19 @@ export function decisions({ leadByHand, checksTogether }: Pick<Task, "leadByHand
   });
 }
 
+type Choice = RefObject<HTMLDivElement | null>;
+
+export function ChecksReminder({ choice }: { choice: Choice }) {
+  const show = () => {
+    const box = choice.current?.querySelector("input");
+    box?.focus({ preventScroll: true });
+    box?.scrollIntoView({ block: "center" });
+  };
+  return <button type="button" className="link justify-self-center" onClick={show}>The checks may accept steps.</button>;
+}
+
 /** It stands beside the tap that gives it. Without a step that this is about, nothing is asked. */
-export function ChecksAccept({ on, set, steps, commands, busy = false }: { commands?: CheckCommand[] | undefined; on: boolean; set: (on: boolean) => void; steps: ReturnType<typeof decisions>; busy?: boolean }) {
+export function ChecksAccept({ choice, on, set, steps, commands, busy = false }: { choice?: Choice; commands?: CheckCommand[] | undefined; on: boolean; set: (on: boolean) => void; steps: ReturnType<typeof decisions>; busy?: boolean }) {
   if (!steps.length) return null;
   const available = steps.filter((step) => step.byChecks);
   const checked = on ? available : [];
@@ -31,7 +43,7 @@ export function ChecksAccept({ on, set, steps, commands, busy = false }: { comma
     <div className="grid grid-cols-[minmax(0,1fr)]">
       {available.length > 0 && <>
         {commands && <ul className="grid min-w-0 list-none gap-1">{commands.map((check) => <li key={check.name}><CommandLine check={check} /></li>)}</ul>}
-        <Tick checked={on} disabled={busy} onTick={set}>Accept a step by itself if every check passes</Tick>
+        <div ref={choice}><Tick checked={on} disabled={busy} onTick={set}>Accept a step by itself if every check passes</Tick></div>
       </>}
       <p>
         {checked.length > 0 && <>The checks may accept {names(checked)}. </>}
@@ -45,23 +57,28 @@ export function ChecksAccept({ on, set, steps, commands, busy = false }: { comma
 export function acceptedByChecks(task: Task) {
   const steps: string[] = [];
   const files = new Set<string>();
-  let incomplete = false;
+  let incomplete = false, unreadable = false, uncertain = false;
   for (const { name, status, result } of task.phaseDetails) {
     if (status !== "done" || result?.decision?.kind !== "accepted") continue;
-    incomplete ||= !!result.filesIncomplete;
     const { byChecks } = result.decision;
     if (byChecks) steps.push(name);
-    for (const file of byChecks?.tests ?? result.checksTouched ?? []) files.add(file);
+    const known = byChecks?.tests ?? result.checksTouched ?? [];
+    uncertain ||= !!result.checkUncertain;
+    incomplete ||= !!result.filesIncomplete && known.length > 0;
+    unreadable ||= !!result.filesIncomplete && !result.checkUncertain && !known.length;
+    for (const file of known) files.add(file);
   }
-  return { steps, files: [...files], incomplete };
+  return { steps, files: [...files], incomplete, uncertain, unreadable };
 }
 
 export const TouchedFiles = ({ files }: { files: string[] }) => <>This change also touches tests, or files that the checks may use: <Inert text={list(files)} />.</>;
 
-export function AcceptedSteps({ steps, files, incomplete }: ReturnType<typeof acceptedByChecks>) {
+export function AcceptedSteps({ steps, files, incomplete, uncertain, unreadable }: ReturnType<typeof acceptedByChecks>) {
   return <>
     {steps.length > 0 && <p>Orchard accepted <Inert text={list(steps)} /> because every check passed.</p>}
     {files.length > 0 && <p><TouchedFiles files={files} /></p>}
     {incomplete && <p>There may be more.</p>}
+    {uncertain && <p>Orchard can't tell which files this check uses.</p>}
+    {unreadable && <p>Orchard could not read the change.</p>}
   </>;
 }

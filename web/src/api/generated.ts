@@ -3848,6 +3848,8 @@ export type PhaseResult = {
   checksTouched?: Array<string>,
   /** Orchard could only name part of what the checks might use. */
   filesIncomplete?: boolean,
+  /** Orchard could read the change, but not tell which files a check uses. */
+  checkUncertain?: boolean,
   /** Absent once it is decided, and if its phase changed no files. */
   testIt?: TestIt,
   /** Present if its phase is the independent review. */

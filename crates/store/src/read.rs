@@ -305,6 +305,7 @@ pub struct ResultView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckLook {
     pub incomplete: bool,
+    pub uncertain: bool,
     /// Why the owner has it, or `None` if it was accepted.
     pub because: Option<String>,
     /// The tests and scripts that the change touches, so a check can say something else by it.
@@ -2123,6 +2124,7 @@ impl ResultView {
                     files.checks.append(&mut files.others);
                     Ok::<_, sqlx::Error>(CheckLook {
                         incomplete: files.incomplete,
+                        uncertain: files.uncertain,
                         because: row.try_get("checks_because")?,
                         tests: files.checks,
                     })

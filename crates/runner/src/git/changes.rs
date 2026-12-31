@@ -50,6 +50,8 @@ impl Becomes {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Changes {
+    /// Changed links and submodules, including those removed or replaced by plain files.
+    pub links: Vec<String>,
     /// At most 500, in path order.
     pub files: Vec<FileChange>,
     /// Without what changed in them.
@@ -95,6 +97,7 @@ impl Project {
             return failed("Git listed changes in an unknown form");
         }
         let mut files = Vec::new();
+        let mut links = Vec::new();
         for (record, kind) in counted.iter().zip(kinds.chunks(2)) {
             let mut fields = record.splitn(3, |b| *b == b'\t');
             let (Some(added), Some(removed), Some(path)) =
@@ -104,6 +107,14 @@ impl Project {
             };
             if path != kind[1] {
                 return failed("Git listed changes in two different orders");
+            }
+            if kind[0].split(|c| *c == b' ').take(2).any(|mode| {
+                matches!(
+                    mode.strip_prefix(b":").unwrap_or(mode),
+                    b"120000" | b"160000"
+                )
+            }) {
+                links.push(shown(path));
             }
             files.push(Listed {
                 path: shown(path),
@@ -128,6 +139,7 @@ impl Project {
             }
         });
         Ok(Changes {
+            links,
             files: files.collect(),
             more: more.into_iter().map(ChangedName::from).collect(),
         })

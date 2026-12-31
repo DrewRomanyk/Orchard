@@ -124,12 +124,31 @@ test("the final question names both a test and the file a check reads", async ({
   await expect(page.getByRole("main")).not.toContainText("There may be more.");
 });
 
+test("a command that cannot be followed has its own reason, even without names", async ({ page, orchard }) => {
+  orchard.script("review", CLEAR);
+  const change = handsIn([]).replace("write bell.test.ts right", "");
+  await toApprove(page, orchard, [change], "grep -rqx right . | cat\n");
+  await start(page);
+  const reason = "Orchard can't tell which files this check uses.";
+  await expect(page.getByRole("main")).toContainText(reason, PLAYED);
+  await expect(page.getByRole("main")).not.toContainText("Orchard could not read the change.");
+  await expect(step(page, "Implement")).toHaveText(/, needs you$/);
+  await acceptAfterReading(page);
+  await expect(step(page, "Your OK")).toHaveText(/, needs you$/, PLAYED);
+  const asked = page.getByRole("region", { name: "What is asked of you" });
+  await expect(asked).toContainText(reason);
+  await expect(asked).not.toContainText("There may be more.");
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(page.getByRole("main")).toContainText(reason);
+  await expect(page.getByRole("main")).not.toContainText("There may be more.");
+});
+
 test("a check naming more files than Orchard can read needs a person", async ({ page, orchard }) => {
   orchard.script("review", CLEAR);
   for (let i = 0; i < 64; i++) writeFileSync(join(orchard.repo, `try${i}`), i === 63 ? "exit 0" : `sh try${i + 1}`);
   await toApprove(page, orchard, [handsIn([])], "sh try0\n");
   await start(page);
-  await expect(page.getByRole("main")).toContainText("Orchard could not read the change.", PLAYED);
+  await expect(page.getByRole("main")).toContainText("Orchard can't tell which files this check uses.", PLAYED);
   await expect(step(page, "Implement")).toHaveText(/, needs you$/, PLAYED);
   await acceptAfterReading(page);
   await expect(step(page, "Your OK")).toHaveText(/, needs you$/, PLAYED);

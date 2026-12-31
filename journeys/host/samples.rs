@@ -252,6 +252,7 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
             Some(ResultVerdict::Accepted) => None,
         },
         checks_first: None,
+        check_uncertain: (decision == Some(ResultVerdict::SentBack)).then_some(true),
         files_incomplete: (decision == Some(ResultVerdict::SentBack)).then_some(true),
         checks_touched: (decision == Some(ResultVerdict::SentBack))
             .then(|| vec![s("tests/ring.rs")]),

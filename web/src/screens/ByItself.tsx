@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useRef, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Agent, AskFirst, ByItself, CheckCommand, Id, Phase, Project, StartByItself, Task, WithoutMerge } from "../api/types.ts";
 import { Tick } from "../components/choice.tsx";
@@ -113,6 +113,7 @@ export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfin
   const { task, project } = view;
   const [not, leaveOut] = useState<Id[]>([]);
   const [tries, setTries] = useState(MOST);
+  const choice = useRef<HTMLDivElement>(null);
   const [accepts, setAccepts] = useState(CHECKS_ACCEPT);
   const phaseIds = phases.flatMap(({ id }) => (not.includes(id) ? [] : [id]));
   const begins = first && task.phaseDetails.find(({ id }) => id === phaseIds[0]);
@@ -125,7 +126,7 @@ export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfin
   const steps = decisions(task, pending.map(({ name }) => name), starts, commands);
   const can = steps.some((step) => step.byChecks);
   const chosen: Chosen = { accountId: agent.accountId, phaseIds, tries, checksAccept: can && accepts };
-  return { phases, chosen, agent, ...known, not, leaveOut, setTries, accepts: { on: accepts, set: setAccepts, steps, commands } };
+  return { phases, chosen, agent, ...known, not, leaveOut, setTries, accepts: { choice, on: accepts, set: setAccepts, steps, commands } };
 }
 
 export const canStart = (task: Task) => task.stage !== "dropped" && unstarted(task).length > 0;

@@ -8,7 +8,7 @@ use tokio::time::{Instant, timeout_at};
 use orchard_core::{
     delivery::RESULT,
     review::Word,
-    touched::{Touched, in_script, references},
+    touched::{Touched, in_command, in_file},
 };
 use orchard_runner::{Changes, Commit, steers};
 use orchard_store::{Batch, Finding, Ran, Steered, Weight, Worker, Wrote};
@@ -284,7 +284,7 @@ impl Orchard {
         checks: &[Ran],
         before: Instant,
     ) -> Reply<Touched> {
-        let (files, unread) = self.to_read(project, base, commit).await?;
+        let (files, unread, links) = self.to_read(project, base, commit).await?;
         let all = files.into_iter().map(|(path, _)| path);
         let changed = all.chain(unread.iter().cloned()).map(|path| {
             let steers = steers(&path);
@@ -295,7 +295,7 @@ impl Orchard {
             .iter()
             .map(|(check, _)| check.command.clone())
             .collect();
-        let mut touched = Touched::of(&changed, &commands);
+        let mut touched = Touched::of(&changed, &commands).with_links(&links);
         touched.unread = unread;
         if changed.is_empty() || commands.is_empty() {
             return Ok(touched);
@@ -303,26 +303,31 @@ impl Orchard {
         let follow = async {
             let copy = self.copy_of(project).await?;
             let commit = commit.to_owned();
-            let mut uncertain = false;
+            let mut uncertain = touched.uncertain;
             let mut first = std::collections::HashSet::new();
-            for word in commands.iter().flatten() {
-                let (names, incomplete) = in_script(word);
-                first.extend(references(word));
+            for command in &commands {
+                let (names, unsure) = in_command(command);
                 first.extend(names);
-                uncertain |= incomplete;
+                uncertain |= unsure;
             }
-            let (names, incomplete) = runner(move || {
-                copy.referenced_names(
+            let (names, incomplete, uncertain) = runner(move || {
+                let (names, incomplete) = copy.referenced_names(
                     &Commit::parse(&commit)?,
                     first.into_iter().collect(),
-                    in_script,
-                )
+                    |name, text| {
+                        let (more, unsure) = in_file(name, text);
+                        uncertain |= unsure;
+                        more
+                    },
+                )?;
+                Ok((names, incomplete, uncertain))
             })
             .await?;
             Ok(Touched {
                 unread: touched.unread.clone(),
-                incomplete: incomplete || uncertain,
-                ..Touched::following(&changed, &commands, &names)
+                incomplete,
+                uncertain: uncertain || incomplete,
+                ..Touched::following(&changed, &commands, &names).with_links(&links)
             })
         };
         // Both deadlines run from the start of the comparison. Even a slow first
@@ -341,12 +346,15 @@ impl Orchard {
         project: &str,
         base: &str,
         commit: &str,
-    ) -> Reply<(Vec<(String, String)>, Vec<String>)> {
+    ) -> Reply<(Vec<(String, String)>, Vec<String>, Vec<String>)> {
         let copy = self.copy_of(project).await?;
         let (base, commit) = (base.to_owned(), commit.to_owned());
         let changes =
             runner(move || copy.changes(&Commit::parse(&base)?, &Commit::parse(&commit)?));
-        Ok(readable(changes.await?))
+        let mut changes = changes.await?;
+        let links = take(&mut changes.links);
+        let (files, unread) = readable(changes);
+        Ok((files, unread, links))
     }
 
     /// The results among a Lead's messages that it can still answer, ready to be read. One that
@@ -436,7 +444,7 @@ impl Orchard {
         let design = design.ok_or_else(|| nothing_here("design"))?;
         // Without a start it is never with a Lead.
         let base = about.base.as_deref().unwrap_or(&found.commit);
-        let (files, unread) = (self.to_read(&view.summary.project, base, &found.commit)).await?;
+        let (files, unread, _) = (self.to_read(&view.summary.project, base, &found.commit)).await?;
         if !unread.is_empty() {
             return Err(nothing_here("change"));
         }
@@ -648,6 +656,7 @@ mod tests {
         };
         let long = "x".repeat(PATCHES - 2);
         let (files, unread) = readable(Changes {
+            links: vec![],
             files: vec![
                 file("fits", Some(&long)),
                 file("no room", Some("+ab")),
@@ -667,6 +676,7 @@ mod tests {
         let (most, more) = ("\u{1}".repeat(NAME / 6), "\u{1}".repeat(NAME / 6 + 1));
         let text = "\u{1}".repeat(PATCHES / 2);
         let (files, unread) = readable(Changes {
+            links: vec![],
             files: vec![file(&most, Some(&text)), file(&more, Some(&text))],
             more: vec![],
         });
