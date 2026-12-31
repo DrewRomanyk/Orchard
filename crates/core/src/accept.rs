@@ -113,8 +113,9 @@ pub struct Seen<'a> {
     pub names_gaps: bool,
     /// The Lead answered a question of this phase itself, and the owner did not answer it since.
     pub lead_answered: bool,
-    /// What the approved design says about what only the owner decides.
-    pub design: &'a Mentions,
+    pub brief: &'a Mentions,
+    /// Only where a design is a separate text.
+    pub design: Option<&'a Mentions>,
     /// The Lead works on the account that the owner had on screen when they set this.
     pub same_account: bool,
     /// As when Orchard looked at the change. False also if one ran again.
@@ -135,16 +136,27 @@ pub enum Doubt {
     ScopeUnknown,
     Gaps,
     LeadAnswered,
-    DesignSays(Vec<String>),
+    /// The same where no Lead accepts.
+    AnswerUnseen,
+    /// The owner opened the step or one before it again, sent a result of it back or wrote about it.
+    OwnerSteppedIn,
+    Says(&'static str, Vec<String>),
     /// Nobody can tell under which heading these words stand.
-    DesignUnclear(Vec<String>),
-    OddHeading,
+    Unclear(&'static str, Vec<String>),
+    OddHeading(&'static str),
     OtherAccount,
     OtherChecks,
     UnknownChange,
+    Incomplete,
+    Uncertain,
+    Programs(Vec<String>),
+    Links(Vec<String>),
+    Submodules(Vec<String>),
     Steering(Vec<String>),
     CheckChanged(Vec<String>),
     Unread(Vec<String>),
+    /// No command names these, and a check can run something else because of them.
+    CanSayWhatRuns(Vec<String>),
 }
 
 impl Doubt {
@@ -180,22 +192,34 @@ impl Doubt {
                 "The Lead answered a question of this phase, so it would accept its own reading."
                     .into()
             }
-            Self::DesignSays(about) => {
-                format!("The brief says something under {}.", about.join(", "))
+            Self::AnswerUnseen => {
+                "The Lead answered a question of this step, and you have not seen that yet.".into()
             }
-            Self::DesignUnclear(about) => format!(
-                "Orchard cannot tell what stands under which heading of the brief, and it \
+            Self::OwnerSteppedIn => {
+                "You opened this step or one before it again, asked for changes, or wrote about its \
+                 result."
+                    .into()
+            }
+            Self::Says(text, about) => {
+                format!("The {text} says something under {}.", about.join(", "))
+            }
+            Self::Unclear(text, about) => format!(
+                "Orchard cannot tell what stands under which heading of the {text}, and it \
                  mentions {}.",
                 about.join(", ")
             ),
-            Self::OddHeading => {
-                "A heading of the brief cannot be read for certain. It holds a hidden character, a \
-                 letter that is not a plain one, such as an umlaut, or marks that hide a word."
-                    .into()
+            Self::OddHeading(text) => {
+                format!("A heading of the {text} cannot be read for certain. It holds a hidden character, a \
+                 letter that is not a plain one, such as an umlaut, or marks that hide a word.")
             }
             Self::OtherChecks => {
                 "A check changed or ran again after Orchard looked at the result.".into()
             }
+            Self::Programs(files) => format!("This change touches a file that can be run: {}.",files.join(", ")),
+            Self::Links(files) => format!("This change touches a link to another file: {}.", files.join(", ")),
+            Self::Submodules(files) => format!("This change touches a submodule: {}.", files.join(", ")),
+            Self::Uncertain => "Orchard can't tell which files this check uses.".into(),
+            Self::Incomplete => "Orchard could not read the change.".into(),
             Self::UnknownChange => {
                 "Orchard cannot tell where this work began, so nobody knows what it changed.".into()
             }
@@ -214,6 +238,12 @@ impl Doubt {
                     files.join(", ")
                 )
             }
+            Self::CanSayWhatRuns(files) => {
+                format!(
+                    "The change touches files that can say what a check runs: {}.",
+                    files.join(", ")
+                )
+            }
             Self::Unread(files) => match &files[..] {
                 [one] => format!("The Lead cannot read what changed in {one}."),
                 all => format!("The Lead cannot read what changed in {} files.", all.len()),
@@ -222,14 +252,31 @@ impl Doubt {
     }
 }
 
+/// The approved version and the exact brief it came from. A later edit of either cannot answer for it.
+pub fn about_texts(brief: &Mentions, design: Option<&Mentions>) -> Vec<Doubt> {
+    let mut doubts = vec![];
+    for (name, text) in [("brief", Some(brief)), ("design", design)] {
+        let Some(text) = text else { continue };
+        let about = |names: &[&str]| names.iter().map(|one| (*one).into()).collect();
+        if !text.under.is_empty() {
+            doubts.push(Doubt::Says(name, about(&text.under)));
+        }
+        if !text.somewhere.is_empty() {
+            doubts.push(Doubt::Unclear(name, about(&text.somewhere)));
+        }
+        if text.odd_heading {
+            doubts.push(Doubt::OddHeading(name));
+        }
+    }
+    doubts
+}
+
 /// Signs and no proof: a worker can leave out a gap, and a test can be weakened. The Lead may
 /// accept only if this is empty.
 pub fn doubts(needs: &[Need], seen: &Seen<'_>) -> Vec<Doubt> {
     let needs_review = needs.contains(&Need::IndependentReview);
     let no_checks = seen.checks == Checks::None && needs.contains(&Need::ChecksPassed);
     let not_clear = seen.review != Some(Word::Clear);
-    let about = |names: &[&str]| names.iter().map(|one| (*one).into()).collect();
-    let (says, maybe) = (&seen.design.under[..], &seen.design.somewhere[..]);
     let nothing = Touched::default();
     let touched = seen.touched.unwrap_or(&nothing);
     let all = [
@@ -243,12 +290,23 @@ pub fn doubts(needs: &[Need], seen: &Seen<'_>) -> Vec<Doubt> {
         (seen.scope_unknown, Doubt::ScopeUnknown),
         (seen.names_gaps, Doubt::Gaps),
         (seen.lead_answered, Doubt::LeadAnswered),
-        (!says.is_empty(), Doubt::DesignSays(about(says))),
-        (!maybe.is_empty(), Doubt::DesignUnclear(about(maybe))),
-        (seen.design.odd_heading, Doubt::OddHeading),
         (!seen.same_account, Doubt::OtherAccount),
         (!seen.same_checks, Doubt::OtherChecks),
         (seen.touched.is_none(), Doubt::UnknownChange),
+        (touched.incomplete && !touched.uncertain, Doubt::Incomplete),
+        (touched.uncertain, Doubt::Uncertain),
+        (
+            !touched.programs.is_empty(),
+            Doubt::Programs(touched.programs.clone()),
+        ),
+        (
+            !touched.links.is_empty(),
+            Doubt::Links(touched.links.clone()),
+        ),
+        (
+            !touched.submodules.is_empty(),
+            Doubt::Submodules(touched.submodules.clone()),
+        ),
         (
             !touched.steering.is_empty(),
             Doubt::Steering(touched.steering.clone()),
@@ -263,8 +321,45 @@ pub fn doubts(needs: &[Need], seen: &Seen<'_>) -> Vec<Doubt> {
         ),
     ];
     let all = all.into_iter().filter(|(holds, _)| *holds);
-    all.map(|(_, doubt)| doubt).collect()
+    all.map(|(_, doubt)| doubt)
+        .chain(about_texts(seen.brief, seen.design))
+        .collect()
 }
+
+/// Where the checks may accept a result: a step that the owner let start by itself, and after which the
+/// next one starts by itself because of the same yes. So the last step and every review stay the
+/// owner's, and nobody accepts a design but them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub is_review: bool,
+    pub designs: bool,
+    pub next_follows: bool,
+}
+
+pub fn checks_may_accept(step: Step) -> bool {
+    step.next_follows && !step.is_review && !step.designs
+}
+
+/// The same signs where nobody reads the change before it is accepted, so whatever can say what a check
+/// runs is one more. What a Lead could not read is none here, because the checks do not go by what they
+/// can read, and such a file is sorted by its name like each other one.
+pub fn doubts_of_checks(seen: &Seen<'_>, owner_stepped_in: bool) -> Vec<Doubt> {
+    let all = doubts(&[Need::ChecksPassed], seen).into_iter();
+    let all = all.filter(|doubt| !matches!(doubt, Doubt::Unread(_)));
+    let all = all.map(|doubt| match doubt {
+        Doubt::LeadAnswered => Doubt::AnswerUnseen,
+        other => other,
+    });
+    let runs = seen.touched.map(Touched::say_what_runs).unwrap_or_default();
+    let stepped_in = owner_stepped_in.then_some(Doubt::OwnerSteppedIn);
+    all.chain((!runs.is_empty()).then_some(Doubt::CanSayWhatRuns(runs)))
+        .chain(stepped_in)
+        .collect()
+}
+
+/// What a yes that lets the checks accept leads to, for as long as something of it is left.
+pub const CHECKS_ACCEPT: &str = "If every check passes on a step, Orchard accepts it by itself. \
+    Every review, the last step, and a step with a gap or another reason for doubt still wait for you.";
 
 #[cfg(test)]
 mod tests {
@@ -344,6 +439,123 @@ mod tests {
     }
 
     #[test]
+    fn the_checks_never_accept_a_review_a_design_or_the_last_step() {
+        let good = Step {
+            is_review: false,
+            designs: false,
+            next_follows: true,
+        };
+        assert!(checks_may_accept(good));
+        for never in [
+            Step {
+                is_review: true,
+                ..good
+            },
+            Step {
+                designs: true,
+                ..good
+            },
+            Step {
+                next_follows: false,
+                ..good
+            },
+        ] {
+            assert!(!checks_may_accept(never), "{never:?}");
+        }
+    }
+
+    #[test]
+    fn whatever_makes_a_lead_unsure_keeps_the_checks_from_accepting() {
+        let touched = Touched {
+            unread: vec!["bell.png".into()],
+            others: vec!["tests/a.rs".into()],
+            ..Touched::default()
+        };
+        let good = Seen {
+            of_pull_request: false,
+            checks: Checks::Passed,
+            review: None,
+            found_something: false,
+            outside_design: false,
+            scope_unknown: false,
+            review_steered: false,
+            names_gaps: false,
+            lead_answered: false,
+            brief: &Mentions::default(),
+            design: None,
+            same_account: true,
+            same_checks: true,
+            touched: Some(&touched),
+        };
+        assert_eq!(doubts_of_checks(&good, false), []);
+        assert_eq!(doubts_of_checks(&good, true), [Doubt::OwnerSteppedIn]);
+        let one = |change: fn(&mut Seen<'_>)| {
+            let mut seen = good.clone();
+            change(&mut seen);
+            doubts_of_checks(&seen, false)
+        };
+        assert_eq!(one(|s| s.checks = Checks::None), [Doubt::NoChecks]);
+        assert_eq!(
+            one(|s| s.checks = Checks::NotPassed),
+            [Doubt::ChecksNotPassed]
+        );
+        assert_eq!(one(|s| s.names_gaps = true), [Doubt::Gaps]);
+        assert_eq!(one(|s| s.found_something = true), [Doubt::ReviewFound]);
+        assert_eq!(one(|s| s.scope_unknown = true), [Doubt::ScopeUnknown]);
+        assert_eq!(one(|s| s.outside_design = true), [Doubt::OutsideDesign]);
+        assert_eq!(one(|s| s.lead_answered = true), [Doubt::AnswerUnseen]);
+        assert_eq!(one(|s| s.of_pull_request = true), [Doubt::OfPullRequest]);
+        assert_eq!(one(|s| s.touched = None), [Doubt::UnknownChange]);
+        for (files, doubt) in [
+            (Touched::unknown(), Doubt::Incomplete),
+            (
+                Touched {
+                    uncertain: true,
+                    ..Touched::default()
+                },
+                Doubt::Uncertain,
+            ),
+            (
+                Touched {
+                    steering: vec!["AGENTS.md".into()],
+                    ..Touched::default()
+                },
+                Doubt::Steering(vec!["AGENTS.md".into()]),
+            ),
+            (
+                Touched {
+                    checks: vec!["check.sh".into()],
+                    ..Touched::default()
+                },
+                Doubt::CheckChanged(vec!["check.sh".into()]),
+            ),
+            // A Lead reads this one, and here nobody does.
+            (
+                Touched {
+                    others: vec!["Makefile".into(), "tests/a.rs".into()],
+                    ..Touched::default()
+                },
+                Doubt::CanSayWhatRuns(vec!["Makefile".into()]),
+            ),
+        ] {
+            let seen = Seen {
+                touched: Some(&files),
+                ..good.clone()
+            };
+            assert_eq!(doubts_of_checks(&seen, false), [doubt]);
+        }
+        let money = Mentions::of("# Plan\n\n## Money\n\nIt costs 5.\n");
+        let seen = Seen {
+            brief: &money,
+            ..good.clone()
+        };
+        assert_eq!(
+            doubts_of_checks(&seen, false),
+            [Doubt::Says("brief", vec!["Money".into()])]
+        );
+    }
+
+    #[test]
     fn each_doubt_alone_gives_the_result_to_the_owner() {
         let unread = Touched {
             unread: vec!["bell.png".into()],
@@ -373,7 +585,8 @@ mod tests {
             review_steered: false,
             names_gaps: false,
             lead_answered: false,
-            design: &Mentions::default(),
+            brief: &Mentions::default(),
+            design: None,
             same_account: true,
             same_checks: true,
             touched: Some(&nothing),
@@ -435,15 +648,24 @@ mod tests {
             },
         );
         for (design, doubt) in [
-            (&says, Doubt::DesignSays(vec!["Money".into()])),
-            (&maybe, Doubt::DesignUnclear(vec!["Money".into()])),
-            (&odd, Doubt::OddHeading),
+            (&says, Doubt::Says("brief", vec!["Money".into()])),
+            (&maybe, Doubt::Unclear("brief", vec!["Money".into()])),
+            (&odd, Doubt::OddHeading("brief")),
         ] {
             let seen = Seen {
-                design,
+                brief: design,
                 ..good.clone()
             };
             try_one(&seen, &doubt, true);
+            let separate = Seen {
+                design: Some(design),
+                ..good.clone()
+            };
+            let expected = doubt.words().replace("brief", "design");
+            for reasons in [doubts(&[], &separate), doubts_of_checks(&separate, false)] {
+                assert_eq!(reasons.len(), 1);
+                assert_eq!(reasons[0].words(), expected);
+            }
         }
         for (touched, doubt) in [
             (&checks, Doubt::CheckChanged(vec!["check.sh".into()])),

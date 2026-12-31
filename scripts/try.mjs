@@ -149,7 +149,7 @@ async function play() {
       const { passed, failed, skipped } = count(text), names = [...new Set(failedTests(text))], unmet = unmetOf(what, outputs);
       const notTried = [...new Set(text.match(/^Not tried: .+$/gm))].filter(line => !unmet.some(one => line.startsWith(`Not tried: ${one} `)));
       const isNothing = passed + failed === 0 && /^Error: No tests found/m.test(text), empty = what.kind === "script" ? outputs.filter(one => namesIn(one.text).every(name => name.endsWith(one.command.at(-1)))).length : 0;
-      ended = { is: "tried", passed: Math.max(0, passed - empty), failed, skipped, unmet, isNothing, code, tests: names.slice(0, 20), more: Math.max(0, names.length - 20), notTried: notTried.slice(0, 5), why: code === 0 ? "" : whyFailed(text).text.slice(0, 2500) };
+      ended = { is: "tried", passed: Math.max(0, passed - empty), failed, skipped, unmet, isNothing, code, tests: names.slice(0, 20), more: Math.max(0, names.length - 20), notTriedCount: notTried.length, notTried: notTried.slice(0, 5), why: code === 0 ? "" : whyFailed(text).text.slice(0, 2500) };
     } else if (code !== 0) {
       ended = { is: stage, why: whyFailed(text).text.slice(0, 2500) };
       break;
@@ -162,6 +162,11 @@ async function play() {
       if (taken) appendFileSync(process.env.GITHUB_OUTPUT, `folder=${folder}\n`);
       if (without) console.log(`Could not keep ${without} files of failed page tests.`);
     } catch { console.log("Could not keep files of failed page tests."); }
+  }
+  // The job belongs to main. Give it the counts alone, never a test's words as Markdown.
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    try { appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## ${sayEnd(ended, process.env.COMMIT).title}\n`); }
+    catch { console.log("Could not write the try summary."); }
   }
   // Before the word, because the words of a test in it can be an order too.
   console.log(`\n${TRIED}${JSON.stringify({ ...ended, took })}\n::${word}::`);
@@ -176,6 +181,10 @@ export const endOf = (log) => {
 const sayTime = seconds => seconds < 100 ? `${Math.round(seconds)} s` : `${(seconds / 60).toFixed(1)} min`;
 /** The few lines that somebody reads, and what the script ends with. None of them may sound like a check that passed. */
 export function sayEnd(end, commit) {
+  const { code, text } = details(end, commit);
+  return { code, text, title: headline(end, code) };
+}
+function details(end, commit) {
   const at = `at ${commit.slice(0, 7)} on a computer of GitHub`;
   if (!end) return { code: 3, text: `NO RESULT ${at}.` };
   if (end.is === "install") return { code: 3, text: `NO RESULT ${at}: the packages of the page did not arrive.\n${end.why}` };
@@ -186,6 +195,18 @@ export function sayEnd(end, commit) {
   if (all === 0) return { code: 3, text: `NO RESULT ${at}: no test ran${skipped > 0 ? `, and ${skipped} were skipped` : ""}.${left}` };
   if (unmet.length > 0) return { code: 3, text: `NO RESULT for all that was asked ${at}: of ${all} others nothing failed. ${NO_CHECK}${left}` };
   return { code: 0, text: `Nothing failed ${at}: ${all} tried${skipped > 0 ? `, ${skipped} skipped` : ""}. ${NO_CHECK}${left}` };
+}
+
+function headline(end, code) {
+  const title = "Try (no check) — ";
+  if (end?.is === "build") return title + "build failed";
+  if (code === 3) return title + "no result";
+  const { passed, failed, skipped } = end;
+  if (failed) return title + `${failed} failed, ${passed} passed, ${skipped} skipped`;
+  if (code !== 0) return title + "test command failed";
+  const missing = end.notTriedCount ?? end.notTried.length;
+  if (missing) return title + `${passed} passed, ${missing} not tried${skipped ? `, ${skipped} skipped` : ""}`;
+  return title + `all passed (${passed} passed, ${skipped} skipped)`;
 }
 
 export { OF_A_CHECK };
@@ -531,10 +552,10 @@ async function main() {
   const { jobs: [job] } = await get(`${A}/runs/${run.id}/jobs`), log = await hub().answered(() => logOf(words => ask("gh", words), job.id), true), file = join(cache, `${run.id}.log`);
   writeFileSync(file, log);
   // The last line of one that was cut can be the words of a test.
-  const ended = job.conclusion === "success" ? endOf(log) : undefined, { code, text } = sayEnd(ended, commit), seconds = (one, other) => (Date.parse(other) - Date.parse(one)) / 1000;
+  const ended = job.conclusion === "success" ? endOf(log) : undefined, { code, text, title } = sayEnd(ended, commit), seconds = (one, other) => (Date.parse(other) - Date.parse(one)) / 1000;
   const wrong = code === 3 && job.conclusion !== "success" ? `\n${job.steps.find(step => !["success", "skipped"].includes(step.conclusion))?.name ?? "It"} ended with "${job.conclusion}".\n${last(log.replaceAll(/^\S+Z /gm, ""), 10)}` : "";
   const took = Object.entries(ended?.took ?? {}).filter(([, one]) => one > 0).map(([name, one]) => `${name} ${sayTime(one)}`);
-  end(code, `${text}${wrong}\n\nIn ${sayTime((Date.now() - began) / 1000)}, of which waiting ${sayTime(seconds(new Date(began), job.started_at))}, tools ${sayTime(job.steps.filter(step => step.name !== "Try").reduce((sum, step) => sum + (seconds(step.started_at, step.completed_at) || 0), 0))}${took.map(one => `, ${one}`).join("")}. All of it: ${file}`);
+  end(code, `${title}\n${text}${wrong}\n\nIn ${sayTime((Date.now() - began) / 1000)}, of which waiting ${sayTime(seconds(new Date(began), job.started_at))}, tools ${sayTime(job.steps.filter(step => step.name !== "Try").reduce((sum, step) => sum + (seconds(step.started_at, step.completed_at) || 0), 0))}${took.map(one => `, ${one}`).join("")}. All of it: ${file}`);
 }
 function end(code, text) {
   // The words of a try come out of JSON, where the log had such characters only by their number.

@@ -646,6 +646,7 @@ async fn the_reason_of_a_decision_stays() -> Result<()> {
         panic!("no result")
     };
     let decide = Decide {
+        touched: None,
         result: &result,
         commit: "files",
         publication: 1,
@@ -716,6 +717,7 @@ async fn other_words_for_a_note_count_under_the_approval_of_now() -> Result<()> 
     assert_eq!(on.gets(&begun.worker).await?, ["Twice", "Softer"]);
     let result = on.desk.propose(&begun).await?;
     let decide = Decide {
+        touched: None,
         result: &result,
         commit: "base",
         publication: 2,

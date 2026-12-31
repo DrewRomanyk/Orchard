@@ -1,7 +1,7 @@
 // Guards rights: how often a failed check starts a run again
 import type { Page } from "@playwright/test";
 import { beside, dock, needsYou, step } from "../browser/orchard.ts";
-import { CHECK, expect, HELD, letGo, test, toApprove } from "./orchard.ts";
+import { acceptsEach, CHECK, expect, HELD, letGo, test, toApprove } from "./orchard.ts";
 
 // Several runs and their checks follow each other here, and a busy computer takes its time for that.
 test.describe.configure({ timeout: 180_000 });
@@ -30,6 +30,7 @@ test("a check that fails goes back as often as the owner said, and each try can 
   await expect(yes).toContainText("or an agent ends without a result, it waits for you");
   await page.getByRole("radio", { name: "Twice", exact: true }).check();
   await expect(yes).toContainText("2 times at most. So up to 5 runs");
+  await acceptsEach(page);
   await approve(page).click();
 
   const tries = page.getByRole("region", { name: "Tries" });
@@ -138,6 +139,7 @@ test("while the checks run nothing needs the owner, and they can take the tries 
 
 test("the task asks for a decision only once the checks of its result have ended", async ({ page, orchard }) => {
   await toApprove(page, orchard, ["one", "right"].map(handsIn), HELD + CHECK);
+  await acceptsEach(page);
   await approve(page).click();
   const asked = page.getByRole("region", { name: "What is asked of you" });
   // The first ends with a failure and goes back by itself, the second passes.

@@ -497,18 +497,25 @@ async fn a_no_counts_in_the_second_try_too() -> Result<()> {
 }
 
 #[tokio::test]
-async fn a_dropped_task_and_work_that_the_lead_accepted_stay_with_the_owner() -> Result<()> {
+async fn a_dropped_task_and_work_that_the_owner_did_not_accept_stay_with_them() -> Result<()> {
     let office = Office::open(Who::ByItself).await?;
     let (desk, store) = (&office.desk, &office.desk.store);
-    let task = office.accepted("A").await?;
-    let of = office.due(&task).await?.expect("covered");
-    let by_lead = "UPDATE result_decisions SET role='lead', permission='setting', setting=1,
-        generation=1 WHERE result=?";
-    let by_lead = sqlx::query(by_lead).bind(&of.result);
-    by_lead.execute(&desk.raw).await?;
-    let new = sending(&of.result);
-    let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
-    assert_eq!(sent.await?, None);
+    for (title, by) in [
+        (
+            "A",
+            "role='lead', permission='setting', setting=1, generation=1",
+        ),
+        ("C", "role='checks', permission='beforehand', beforehand=1"),
+    ] {
+        let task = office.accepted(title).await?;
+        let of = office.due(&task).await?.expect("covered");
+        let decided = format!("UPDATE result_decisions SET {by} WHERE result=?");
+        let decided = sqlx::query(&decided).bind(&of.result);
+        decided.execute(&desk.raw).await?;
+        let new = sending(&of.result);
+        let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+        assert_eq!(sent.await?, None, "{by}");
+    }
 
     let task = office.accepted("B").await?;
     assert!(office.due(&task).await?.is_some());
@@ -1792,6 +1799,7 @@ async fn a_later_request_cannot_publish_an_only_accept_result() -> Result<()> {
     let request = office.asks(&office.lead, &task, "Open it.").await?;
     office.declines(&task, &request.id).await?;
     let only = orchard_store::Decide {
+        touched: None,
         result: &result,
         commit: "base",
         publication: 1,
@@ -2315,6 +2323,7 @@ impl Office {
 
     async fn send_back(&self, result: &str, commit: &str) -> Result<()> {
         let back = Decide {
+            touched: None,
             result,
             commit,
             publication: 1,
@@ -5464,6 +5473,7 @@ async fn acceptance_reserves_publication_even_against_an_earlier_draft_right() -
     desk.store.lease(&run.worker, order().policy).await?;
     let result = desk.propose_files(&run, "one").await?;
     let accept = Decide {
+        touched: None,
         result: &result,
         commit: "one",
         publication: 1,
@@ -5700,6 +5710,7 @@ async fn every_combination_of_opening_and_merging_matches_the_real_selection() -
                         .decide_after(
                             tap(),
                             Decide {
+                                touched: None,
                                 result,
                                 commit: "changed",
                                 publication: 1,
@@ -5842,6 +5853,7 @@ async fn acceptance_keeps_the_destination_and_each_merge_state() -> Result<()> {
             despite_checks: false,
         };
         let decide = Decide {
+            touched: None,
             result: &result,
             commit: "changed",
             publication: 1,
@@ -5926,6 +5938,7 @@ async fn the_effects_are_checked_under_the_writer_lock_and_never_after_a_receipt
     let task = desk.ready("Before the tap").await?;
     let result = last_result(&office, &task).await?;
     let decide = Decide {
+        touched: None,
         result: &result,
         commit: "changed",
         publication: 1,
@@ -6061,6 +6074,7 @@ async fn only_accept_of_one_change_keeps_drafts_of_the_other() -> Result<()> {
     store.lease(&first.worker, order().policy).await?;
     let result = desk.propose_files(&first, "one").await?;
     let decide = Decide {
+        touched: None,
         result: &result,
         commit: "one",
         publication: 1,

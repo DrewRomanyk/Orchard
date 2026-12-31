@@ -1169,7 +1169,8 @@ fn before_lines(place: &Place) {
         let old = concat!(
             "PRAGMA foreign_keys=OFF; PRAGMA legacy_alter_table=ON;",
             include_str!("one-change-each.sql"),
-            "ALTER TABLE phases DROP COLUMN place; ALTER TABLE phases DROP COLUMN line;
+            "ALTER TABLE beforehand_phases DROP COLUMN request_stop;
+             ALTER TABLE phases DROP COLUMN place; ALTER TABLE phases DROP COLUMN line;
              ALTER TABLE sendings DROP COLUMN line;
              ALTER TABLE create_wishes DROP COLUMN line;
              DROP TABLE lines;"
@@ -1190,14 +1191,14 @@ fn going_back_before_lines_restores_the_one_change_of_a_task() {
     before_lines(&place);
     let schema = || {
         place.rows("SELECT sql FROM sqlite_schema WHERE name IN
-        ('phases','sendings','create_wishes','lines','phase_facts','task_results','sent_once','one_wish')
+        ('phases','sendings','create_wishes','lines','phase_facts','task_results','sent_once','one_wish','beforehand_phases')
         ORDER BY name")
     };
     let old = schema();
-    assert_eq!(old.len(), 7);
+    assert_eq!(old.len(), 8);
     let orchard = Orchard::start(&place);
     assert_eq!(copies(&place), [format!("data-{previous}")].into());
-    assert_eq!(schema().len(), 8);
+    assert_eq!(schema().len(), 9);
     assert_eq!(
         place.rows("SELECT task FROM lines"),
         std::slice::from_ref(&task)

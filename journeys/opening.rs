@@ -11,7 +11,8 @@ pub const KIND: &str = "cafe/pull";
 
 /// The files in the folder of [`GH`] whose names begin with `kind-` change how it answers: `more` is a
 /// commit of somebody else on top of ours, `late` is there only once somebody moves it to `all`, `job`
-/// is a check that passed, and `squashes` has the repository where a merge makes a commit of its own. It
+/// is a check that passed, `checks` has fields and what failed ones said, for each number of commits of
+/// ours, and `squashes` has the repository where a merge makes a commit of its own. It
 /// writes down every question. With `counts` each one that it opens gets the next number from 7 on.
 pub const PROGRAM: &str = r#"
 import { execFileSync } from "node:child_process";
@@ -37,11 +38,15 @@ const squash = (one) => {
   if (!is("lags")) git("update-ref", "refs/heads/main", made);
   writeFileSync(here("all"), JSON.stringify([{ ...one, state: "closed", merged_at: "2026-01-01T00:00:00Z", merge_commit_sha: made }]));
 };
-const look = ({ id, follow = [] }) => {
+const look = ({ id, follow = [], whyFailed }) => {
   const one = all().find(({ number }) => id === `node-${number}`);
   if (!one) return { id, gone: "It is not there." };
   const parts = is("job") ? follow.map(({ name, version }) => ({ name, version, run: "1", state: "passed" })) : [];
-  return { id, reading: { parts, title: one.title, place, link: link(one), version: one.head.sha, fields: { approvals: 1, ...one.extra, state: one.state, draft: one.draft, was_draft: one.was_draft ?? one.draft, drafts_again: one.drafts_again ?? 0, on_hold: false, held_by: null, against: 0, checked: true }, entries: [], data: {} } };
+  const all_checks = is("checks") ? JSON.parse(readFileSync(here("kind-checks"), "utf8")) : [];
+  const seen = is("heads") ? readFileSync(here("kind-heads"), "utf8").split("\n") : [];
+  if (is("checks") && !seen.includes(one.head.sha)) { seen.push(one.head.sha); writeFileSync(here("kind-heads"), seen.filter(Boolean).join("\n")); }
+  const { why, ...checks } = all_checks[seen.filter(Boolean).indexOf(one.head.sha)] ?? {};
+  return { id, reading: { ...(whyFailed && { whyFailed: why }), parts, title: one.title, place, link: link(one), version: one.head.sha, fields: { approvals: 1, ...one.extra, state: one.state, draft: one.draft, was_draft: one.was_draft ?? one.draft, drafts_again: one.drafts_again ?? 0, on_hold: false, held_by: null, against: 0, checked: true, ...checks }, entries: [], data: {} } };
 };
 switch (asked.question) {
   case "find": {

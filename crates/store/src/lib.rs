@@ -10,6 +10,7 @@ mod board;
 mod briefs;
 mod came_back;
 mod checks;
+mod checks_accept;
 mod commands;
 mod contained;
 mod conversations;
@@ -48,6 +49,7 @@ mod proposals;
 mod read;
 mod readers;
 mod rebuild;
+mod request_checks;
 mod requests;
 mod requests_outside;
 mod results;
@@ -95,6 +97,7 @@ pub use board::{ChangeLine, Dropped, NewsView, PlanView, Speaker, WaitView, Word
 pub use briefs::{AcceptBrief, Designed};
 pub use came_back::{CameBack, LetAct, RestView, RestsAt, Would};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
+pub use checks_accept::ToAccept;
 pub use commands::{Refusal, Tap, Tapped};
 pub use contained::Change;
 pub use conversations::{Conversation, Known, Now, SameAgent, WhoGoesOn};
@@ -149,6 +152,7 @@ pub use proposals::{
 };
 pub use read::{Decision as Decided, *};
 pub use readers::ReaderView;
+pub use request_checks::WaitOver;
 pub use requests::{Answered, Asked, Asking, Choice, GoesOn, Receipt, Wording};
 pub use requests_outside::{AskedNews, AskedView, ComesLater, Held, Stopped, ToFollow};
 pub use results::{
@@ -248,7 +252,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 102; // what a sent change stands on, a provisional number
+pub const VERSION: i64 = 102; // what a sent change stands on
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -589,6 +593,19 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "tries",
             "INTEGER NOT NULL DEFAULT 0 CHECK (tries >= 0)",
         ),
+        (
+            "beforehand",
+            "checks_accept",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (checks_accept IN (0, 1))",
+        ),
+        (
+            "beforehand",
+            "request_checks",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (request_checks IN (0, 1))",
+        ),
+        ("result_decisions", "not_run", "TEXT"),
+        ("beforehand", "request_stop", "TEXT"),
+        ("beforehand_phases", "request_stop", "TEXT"),
         ("news_waits", "through", "INTEGER"),
         ("runs", "signed_in", "TEXT"),
         ("plan_limits", "signed_in", "TEXT"),
@@ -768,6 +785,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("action_rules", "turn", "INTEGER"),
         ("result_decisions", "turn", "INTEGER"),
+        ("result_decisions", "owner_files", "TEXT CHECK (json_valid(owner_files))"),
         ("result_decisions", "pending_send", "TEXT"),
         (
             "result_decisions",
@@ -907,6 +925,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         || known
             .get("after_limits")
             .is_some_and(|columns| !columns.contains("continued"));
+    let only_one_text = known
+        .get("beforehand")
+        .is_some_and(|columns| !columns.contains("checks_accept"));
     let before_scope = known
         .get("results")
         .is_some_and(|columns| !columns.contains("outside"));
@@ -1037,6 +1058,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     if lacks("finding_answers", "result") {
         rebuild::finding_answers(&mut tx).await?;
     }
+    if lacks("result_decisions", "beforehand") {
+        rebuild::decisions(&mut tx).await?;
+    }
     if old_pictures {
         rebuild::evidence_files(&mut tx).await?;
     }
@@ -1084,6 +1108,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
+    if only_one_text {
+        lead_accepts::before_both_texts(&mut tx).await?;
+    }
     if !knows_ends {
         flag_ends::from_before(&mut tx).await?;
         rollouts::restore_expectations(&mut tx).await?;

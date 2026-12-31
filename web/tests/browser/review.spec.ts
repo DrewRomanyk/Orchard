@@ -438,8 +438,8 @@ test("a review of somebody else's copy offers nothing that the Host refuses for 
   // One zero byte is enough for git. The owner has to know that something is there that they do not see.
   await page.goto(`${orchard.url}#/tasks/${task.id}?show=changes`);
   const files = beside(page, "Changes");
-  await expect(files).toContainText("schedule.binbinary, can be run nowGit takes this file for binary, so its content is not shown here. The reviewer’s git does show it.");
-  await expect(files).toContainText("sounds.txt90000 added, 0 removedToo large to show here.");
+  await expect(files).toContainText("schedule.bin binary, can be run nowGit takes this file for binary, so its content is not shown here. The reviewer’s git does show it.");
+  await expect(files).toContainText("sounds.txt 90000 added, 0 removedToo large to show here.");
 });
 
 test("review findings render as GitHub-style comments with code context, and decide nothing unread", async ({ page, orchard }) => {
@@ -567,4 +567,17 @@ test("from a branch in the project's own place all comments are preselected and 
   await checks.nth(1).uncheck();
   await expect(field).not.toHaveValue(/The schedule fires/);
   await audit(page);
+});
+
+test("Home separates a review finding’s location from its weight", async ({ page, orchard }) => {
+  const [phase] = orchard.mock.phase("t-late-build");
+  Object.assign(phase.result!, { gaps: [], review: { word: "findings", generation: 1 }, findings: [
+    { weight: "blocks", text: "A save gets lost.", evidence: "Stopped it twice.", place: { file: "crates/store/src/saves.rs", line: 42 } },
+    { weight: "small", text: "A word is wrong.", evidence: "Read it." },
+  ] });
+  for (const check of phase.checks) Object.assign(check, { state: "pass", commit: phase.result!.commit });
+  await orchard.open();
+  const result = page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: "Refuse late saves" });
+  await result.getByRole("button", { name: "Accept…", exact: true }).click();
+  await expect(result.getByRole("paragraph")).toContainText(["saves.rs:42 Blocks", "General Small"]);
 });

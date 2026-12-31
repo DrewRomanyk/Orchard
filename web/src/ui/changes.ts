@@ -1,4 +1,4 @@
-import type { ArtifactSummary, Id, InboxItem, Task, TaskChange } from "../api/types.ts";
+import type { ArtifactSummary, CheckCommand, Id, InboxItem, Task, TaskChange } from "../api/types.ts";
 
 // A task can have several changes, each with steps and a pull request of its own. Whatever is about one of them gets the
 // task as if that were its only one, so a task with one change needs nothing of this. See decision 024.
@@ -71,3 +71,41 @@ export function changeIn(task: Task, params: URLSearchParams): Id | undefined {
 }
 
 export const mergedSay = ({ merged, of }: NonNullable<Task["changesMerged"]>): string => `${merged} of ${of} merged`;
+
+/** Each column comes from the Host. Choose the column for the starts on screen, up to the last one. */
+export function decisions({ leadByHand, checksTogether }: Pick<Task, "leadByHand" | "checksTogether">, steps: string[], starts: string[], checks: CheckCommand[] | undefined) {
+  const last = steps.findLastIndex((name) => starts.includes(name));
+  return steps.slice(0, last + 1).map((name, index) => {
+    const next = steps[index + 1];
+    const together = starts.includes(name) && next !== undefined && starts.includes(next);
+    const byChecks = !!checks?.length && together && !!checksTogether?.includes(name);
+    const byLead = !starts.includes(name) && !!leadByHand?.includes(name);
+    return { name, byChecks, byLead };
+  });
+}
+
+type Step = { id: Id; name: string; changeId?: Id };
+
+/** The next step must belong to the same change, even where the next change can start at once. */
+export function whoAccepts(task: Task, pending: Step[], chosen: Id[], commands: CheckCommand[] | undefined, approval?: { design: Task["namesChanges"]; on: { name: string }[] }) {
+  const design = approval?.design?.changes;
+  const named = (steps: ReturnType<typeof decisions>, title?: string) =>
+    title ? steps.map((step) => ({ ...step, name: step.name + " of “" + title + "”" })) : steps;
+  const steps = (task.changes ?? [undefined]).flatMap((change) => {
+    const here = pending.filter((step) => !change || change.phaseIds.includes(step.id) || step.changeId === change.id);
+    const starts = here.filter(({ id }) => chosen.includes(id)).map(({ name }) => name);
+    const lead = task.leadByHand;
+    const column = lead && wholeOf(task).changes ? { leadByHand: here.filter(({ id }) => lead.includes(id)).map(({ name }) => name) } : task;
+    const title = change ? design?.find((one) => one.id === change.id)?.title ?? change.title : design?.find((one) => !one.anew)?.title;
+    return named(decisions(column, here.map(({ name }) => name), starts, commands), title);
+  });
+  // New changes have no step IDs until this very approval. They get the whole selected workflow.
+  if (approval && design) {
+    const names = [...new Set(approval.on.map(({ name }) => name))];
+    for (const change of design) {
+      if (!change.anew || task.changes?.some((one) => one.id === change.id && pending.some(({ id }) => one.phaseIds.includes(id)))) continue;
+      steps.push(...named(decisions(task, names, names, commands), change.title));
+    }
+  }
+  return steps;
+}

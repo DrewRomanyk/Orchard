@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use orchard_core::{
     delivery::{DECISION, DESIGN, INTERPRETATION, NOTE},
     phase::Status,
+    request_checks::Stands,
     review::{Misfit, Word, may_end},
 };
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,7 @@ use crate::{
     left_out::{OPENED, back_to_earlier, ends},
     pauses::For,
     read::HowToTry,
+    request_checks,
     requests::GoesOn,
     reviews::is_of_pull_request,
     runs::{Ending, close_run},
@@ -93,6 +95,8 @@ pub struct Decide<'a> {
     pub commit: &'a str,
     pub publication: i64,
     pub checks: &'a [CheckShown],
+    /// Evidence for the final question even when the owner decides first.
+    pub touched: Option<&'a orchard_core::touched::Touched>,
     pub verdict: Verdict,
     pub note: &'a str,
 }
@@ -540,15 +544,17 @@ impl Store {
             role: "owner",
             permission: "own_tap",
             setting: setting.map(|one| one.number),
+            beforehand: None,
             generation: None,
             reason: "",
         };
         found
             .decide(&mut tx, space, decide.result, &decided)
             .await?;
-        if let Some(choice) = pending {
-            sqlx::query("UPDATE result_decisions SET pending_send=? WHERE space=? AND result=?")
-                .bind(choice)
+        if accepted && decide.touched.is_some() || pending.is_some() {
+            sqlx::query("UPDATE result_decisions SET owner_files=?,pending_send=? WHERE space=? AND result=?")
+                .bind(decide.touched.filter(|_| accepted).map(crate::lead_accepts::kept))
+                .bind(pending)
                 .bind(space)
                 .bind(decide.result)
                 .execute(&mut *tx)
@@ -1012,6 +1018,8 @@ pub(crate) struct Decided<'a> {
     pub role: &'a str,
     pub permission: &'a str,
     pub setting: Option<i64>,
+    /// The owner's yes that lets the checks accept it.
+    pub beforehand: Option<i64>,
     pub generation: Option<i64>,
     pub reason: &'a str,
 }
@@ -1114,11 +1122,15 @@ impl Proposal {
         let rested_on = checks
             .iter()
             .map(|(name, state, run)| (name, state.name(), run));
+        let not_run = match request_checks::of_result(tx, space, self.task(), &self.phase).await? {
+            Stands::NotRun(names) => Some(names),
+            _ => None,
+        };
         let turn = tick(tx).await?;
         sqlx::query(
-            "INSERT INTO result_decisions(space,result,role,permission,setting,generation,reason,
-                checks,turn,only_accept,reviews)
-            SELECT r.space, r.id, ?, ?, ?, ?, ?, ?, ?, ?,
+            "INSERT INTO result_decisions(space,result,role,permission,setting,beforehand,generation,reason,
+                checks,turn,only_accept,not_run,reviews)
+            SELECT r.space, r.id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                 (SELECT json_group_array(json_array(id,review)) FROM (SELECT o.id, o.review
                     FROM results o JOIN phases q ON q.space=o.space AND q.id=o.phase
                     WHERE o.space=r.space AND q.task=p.task AND q.designs=p.designs AND q.line IS p.line AND o.files=r.files
@@ -1129,11 +1141,13 @@ impl Proposal {
         .bind(decided.role)
         .bind(decided.permission)
         .bind(decided.setting)
+        .bind(decided.beforehand)
         .bind(decided.generation)
         .bind(decided.reason)
         .bind(json(&rested_on.collect::<Vec<_>>()))
         .bind(turn)
         .bind(decided.only_accept)
+        .bind(not_run)
         .bind(space)
         .bind(result)
         .execute(&mut *tx)
