@@ -776,7 +776,7 @@ impl Store {
     }
 
     pub async fn action(&self, space: &str, id: &str) -> Result<Option<ActionView>> {
-        let found = actions(&mut *self.0.acquire().await?, space, "x.id=?2", id).await?;
+        let found = actions(&mut *self.0.begin().await?, space, "x.id=?2", id).await?;
         Ok(found.into_iter().next())
     }
 
@@ -823,7 +823,7 @@ impl Store {
             "x.id IN (SELECT o.id FROM actions_for_owner o WHERE o.space=?1) AND ?2='' AND NOT ",
             asked_twice!()
         );
-        actions(&mut *self.0.acquire().await?, space, open, "").await
+        actions(&mut *self.0.begin().await?, space, open, "").await
     }
 }
 
@@ -918,9 +918,13 @@ async fn actions(
     ))
     .bind(space)
     .bind(of)
-    .fetch_all(tx)
+    .fetch_all(&mut *tx)
     .await?;
-    rows.iter().map(view).collect()
+    let mut all = Vec::new();
+    for row in &rows {
+        all.push(view(tx, row).await?);
+    }
+    Ok(all)
 }
 
 /// Whether this action was done here since a reading that somebody decided on.
@@ -1017,7 +1021,7 @@ async fn keep_made(
     .await
 }
 
-fn view(row: &SqliteRow) -> Result<ActionView> {
+async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<ActionView> {
     let state: &str = row.try_get("state")?;
     let other = |what: &str| sqlx::Error::Decode(format!("no action has {what}").into());
     let action: String = row.try_get("action")?;
@@ -1054,6 +1058,6 @@ fn view(row: &SqliteRow) -> Result<ActionView> {
         after: row.try_get("after")?,
         again_of: row.try_get("again_of")?,
         tried_again: row.try_get("tried_again")?,
-        request: requests_outside::view(row)?,
+        request: requests_outside::view(tx, row).await?,
     })
 }

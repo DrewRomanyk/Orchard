@@ -382,6 +382,9 @@ impl Store {
         }
         kept::keep_resting(&mut tx, tap.space, &task, rests).await?;
         let project = project_of(&mut tx, tap.space, &task).await?;
+        if let Some(project) = &project {
+            crate::requests_outside::reconsider(&mut tx, tap.space, project, now).await?;
+        }
         tap.record(&mut tx, &what, id, project.as_deref()).await?;
         tx.commit().await?;
         Ok(Tapped::Done(ids))
@@ -1537,6 +1540,9 @@ pub(crate) async fn link(
     crate::flag_ends::link_changed(tx, space, new.task, &artifact, by == LinkedBy::Owner).await?;
     if confirmed {
         end_changed_terms(tx, space, &artifact).await?;
+    }
+    if let Some(project) = project_of(tx, space, new.task).await? {
+        crate::requests_outside::reconsider(tx, space, &project, now).await?;
     }
     Ok(Linked::New(LinkIds { link: id, artifact }))
 }

@@ -763,6 +763,8 @@ sent! {
         until: String,
         /// Orchard asks again by itself then, if everything else is right.
         next_at: String,
+        /// Why the retry has to wait instead of coming at a known time.
+        retry_waits: String,
         stopped: AskedStop,
         /// The version that was there when it happened, if that is another one.
         happened_to: String,
