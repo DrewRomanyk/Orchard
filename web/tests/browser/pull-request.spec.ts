@@ -1059,3 +1059,13 @@ test("an opened draft no longer offers to stop publication", async ({ page, orch
   await expect(card(page)).not.toContainText("Stops it before it is open");
   await expect(card(page).getByRole("button", { name: "Decline" })).toHaveCount(0);
 });
+
+test("a delivered branch is history after the merge", async ({ page, orchard }) => {
+  const task = orchard.mock.task("t-index");
+  const last = task.phaseDetails.at(-1)!;
+  task.plan.merged = [last.result!.id];
+  last.delivery = { branch: "already-landed", state: "delivered" };
+  await orchard.open("tasks/t-index");
+  await expect(card(page)).toContainText("already-landed");
+  await expect(card(page)).not.toContainText("Merging is up to you");
+});

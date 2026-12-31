@@ -11,7 +11,7 @@ const Name = ({ of }: { of: string }) => <code><Inert text={of} /></code>;
 /** How the accepted commit got to the owner's repository. They may rename or delete the branch, so this is only what Orchard did. */
 export function Delivery({ phase, dropped }: { phase: Phase; dropped: boolean }) {
   const { state, branch } = phase.delivery!;
-  if (state === "delivered") return <p className="text-muted-foreground">Orchard added it to your repository as the branch <Name of={branch} />. Merging is up to you.</p>;
+  if (state === "delivered") return <p className="text-muted-foreground">Orchard added it to your repository as the branch <Name of={branch} />.</p>;
   if (dropped) return <p className="text-muted-foreground">The accepted commit is not in your repository yet. Orchard goes on with that once you take the task up again.</p>;
   if (state === "waiting") return <p className="text-muted-foreground">Orchard is adding the branch <Name of={branch} /> to your repository.</p>;
   return <div className="note bad"><NotDelivered phase={phase} /></div>;
