@@ -66,6 +66,13 @@ export async function send(host, method, path, body) {
   const said = await answer.text().then((text) => JSON.parse(text.replaceAll(token, "…"))).catch(() => null);
   const message = [said?.message, ...(said?.errors ?? []).map((error) => error.message ?? error)].filter(Boolean).join(" ");
   if (!answer.ok || (said?.errors && !said.data)) limit(answer.headers, message);
+  // A gateway can ask us to wait after forwarding a write. Keep the delay for
+  // further reads, but only a definite refusal lets the Host repeat the write.
+  if (answer.status === 408 || answer.status >= 500) {
+    const error = new Error(`GitHub has a problem of its own (${answer.status}).`);
+    if (stopped) error.notBefore = stopped.notBefore;
+    throw error;
+  }
   if (stopped) throw stopped;
   if (answer.ok && said) return said;
   if (answer.status >= 300 && answer.status < 400) throw new Refused("GitHub pointed to another address, and this program does not go there. If the repository just got another name, try again in a minute.");
