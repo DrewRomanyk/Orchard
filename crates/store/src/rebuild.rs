@@ -27,11 +27,6 @@ pub(crate) async fn phases(tx: &mut SqliteConnection) -> Result<()> {
 
 /// Before this, an action was done or not. Now it can have asked for something that comes later.
 pub(crate) async fn actions(tx: &mut SqliteConnection) -> Result<()> {
-    let old = "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table'
-        AND name='artifact_actions' AND sql NOT LIKE '%''asked''%')";
-    if !sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
-        return Ok(());
-    }
     anew(
         tx,
         "artifact_actions",
@@ -42,19 +37,11 @@ pub(crate) async fn actions(tx: &mut SqliteConnection) -> Result<()> {
 
 /// Before this, a run asked one question. Each of those keeps everything and is the first of its run.
 pub(crate) async fn requests(tx: &mut SqliteConnection) -> Result<()> {
-    let has = columns(tx, "requests").await?;
-    if has.is_empty() || has.iter().any(|column| column == "place") {
-        return Ok(());
-    }
     anew(tx, "requests", &[]).await
 }
 
 /// Before this, whatever started by itself came with the approval of a design. Each of those still does.
 pub(crate) async fn beforehand(tx: &mut SqliteConnection) -> Result<()> {
-    let has = columns(tx, "beforehand").await?;
-    if has.is_empty() || has.iter().any(|column| column == "designs") {
-        return Ok(());
-    }
     anew(tx, "beforehand", &[]).await
 }
 
@@ -65,20 +52,11 @@ pub(crate) async fn finding_answers(tx: &mut SqliteConnection) -> Result<()> {
 
 /// Before this, only the owner or the Lead decided about a result. Each of those stays as it is.
 pub(crate) async fn decisions(tx: &mut SqliteConnection) -> Result<()> {
-    let has = columns(tx, "result_decisions").await?;
-    if has.is_empty() || has.iter().any(|column| column == "beforehand") {
-        return Ok(());
-    }
     anew(tx, "result_decisions", &[]).await
 }
 
 /// A page can still have a file by number after another page deleted its project.
 pub(crate) async fn evidence_files(tx: &mut SqliteConnection) -> Result<()> {
-    let old = "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table'
-        AND name='evidence_files' AND sql NOT LIKE '%AUTOINCREMENT%')";
-    if !sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
-        return Ok(());
-    }
     anew(tx, "evidence_files", &[]).await?;
     // An open page may still have pictures whose numbers the old table forgot on deletion.
     let moved = tx
