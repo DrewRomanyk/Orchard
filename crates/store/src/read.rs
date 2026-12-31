@@ -578,6 +578,8 @@ pub struct PhaseSummary {
     /// What the checks of the pull request come to for its result, if the yes of the owner counts them
     /// and nobody decided it.
     pub request_checks: Stands,
+    /// A pass on this commit still needs another reading. It grants nothing yet.
+    pub confirming_request_checks: bool,
     /// What follows after its newest run, if that ended at a limit for which the owner chose something.
     pub after_limit: Option<AfterLimitView>,
 }
@@ -2644,17 +2646,15 @@ async fn phase_summaries(
         let status = PhaseFacts::from(row, Some(look))?.status;
         let yes = look.beforehand(row.try_get("task")?);
         let had = tried.remove(&id).unwrap_or_default();
+        let request = match yes.filter(|_| status == Status::Result) {
+            Some(yes) => Some(request_checks::of_step(&mut *tx, space, yes, &id).await?),
+            None => None,
+        };
         let phase = PhaseSummary {
             tries: tries::view(&mut *tx, space, yes, &id, status, had).await?,
             checks_first: looks_first(&mut *tx, space, yes, &id, status).await?,
-            request_checks: match yes.filter(|_| status == Status::Result) {
-                Some(yes) => {
-                    request_checks::of_step(&mut *tx, space, yes, &id)
-                        .await?
-                        .stands
-                }
-                None => Stands::NotThere,
-            },
+            confirming_request_checks: request.as_ref().is_some_and(|one| one.confirming),
+            request_checks: request.map_or(Stands::NotThere, |one| one.stands),
             number: row.try_get("position")?,
             name: row.try_get("name")?,
             designs: row.try_get("designs")?,

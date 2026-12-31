@@ -476,8 +476,10 @@ async fn a_step_goes_on_only_once_they_passed_on_exactly_its_commit() -> Result<
     trial.sees("sent one", RUNNING, 0).await?;
     trial.sees("sent one", RUNNING, QUIET).await?;
     trial.waits("one still runs").await?;
+    assert!(!trial.step(&task, 0).await?.confirming_request_checks);
     trial.sees("sent one", PASSED, MINUTE).await?;
     trial.waits("another one can still appear").await?;
+    assert!(trial.step(&task, 0).await?.confirming_request_checks);
     trial.sees("sent one", PASSED, SETTLES).await?;
     assert_eq!(trial.looks(&task, 0).await?, None);
     // The next step reads the same files, so they count for it too.
@@ -491,6 +493,7 @@ async fn a_step_goes_on_only_once_they_passed_on_exactly_its_commit() -> Result<
         "the last step is the owner's"
     );
     assert_eq!(review.request_checks, Stands::Passed);
+    assert!(!review.confirming_request_checks);
     Ok(())
 }
 
