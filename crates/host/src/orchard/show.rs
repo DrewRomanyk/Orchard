@@ -3052,6 +3052,9 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
             kind: InboxKind::Action,
             title: if same { title } else { &one.of }.clone(),
             detail: match one.state {
+                _ if one.merge_stopped => {
+                    "Merge not sent. The program stopped three times. You can try again.".into()
+                }
                 store::ActionState::Unsure if same => "Nobody knows whether this happened.".into(),
                 store::ActionState::Unsure => {
                     format!("Nobody knows whether this happened: {title}")

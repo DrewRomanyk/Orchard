@@ -1292,7 +1292,16 @@ async fn checks_and_reviews_in_orchard_count_for_exactly_the_commit_that_it_sent
     review(1, "findings").await?;
     change.rests_as(Merging::Opposed, "findings").await?;
     change.sql("UPDATE results SET superseded=1").await?;
+    change
+        .rests_as(Merging::TakenBack, "the accepted work was reopened")
+        .await?;
+    change
+        .sql("UPDATE results SET decision=NULL,decided_at=NULL,decided_by=NULL")
+        .await?;
     change.rests_as(Merging::Unreviewed, "an old one").await?;
+    change
+        .sql("UPDATE results SET decision='accepted',decided_at='today',decided_by='Kim'")
+        .await?;
     change.sql("UPDATE results SET superseded=0").await?;
     review(1, "clear").await?;
     assert!(change.plan().await?.is_some(), "a reviewer found nothing");

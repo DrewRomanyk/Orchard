@@ -1784,7 +1784,12 @@ fn stopping_while_the_program_reads_spends_no_try() {
 /// A workflow without a review cannot rely on a missing review to stop the old commit.
 #[test]
 fn taking_back_the_work_stops_the_old_commit_until_the_next_one_is_read() {
-    for point in ["accept recorded", "on its way"] {
+    for point in [
+        "accept recorded",
+        "on its way",
+        "the same files",
+        "another pull request",
+    ] {
         let (desk, host, project, hold) = held("accept recorded");
         fs::copy(
             desk.place.scripts().join("implement.txt"),
@@ -1839,7 +1844,84 @@ fn taking_back_the_work_stops_the_old_commit_until_the_next_one_is_read() {
         let sent = desk.is_there_once(&host, &task);
         let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
         let number = host.tap(&format!("{at}/hold"), &json!({}))["hold"]["own"]["number"].clone();
+        if point == "another pull request" {
+            let mut all: Value = serde_json::from_str(&desk.read("all")).unwrap();
+            let mut other = all[0].clone();
+            other["number"] = 8.into();
+            all.as_array_mut().unwrap().push(other);
+            fs::write(desk.github.join("all"), all.to_string()).unwrap();
+            let card = host.tap(
+                "/api/artifacts",
+                &json!({"kindId":KIND,"theirs":"node-8",
+                "taskId":task,"role":"Another change","wants":[]}),
+            );
+            let other = format!("/api/artifacts/{}", text(&card["id"]));
+            let eight = host.tap(&format!("{other}/look"), &json!({}));
+            assert_eq!(eight["version"], host.get(&at)["version"]);
+            let _ = reopen(&host, &task, "One more look.");
+            let seven = host.tap(&format!("{at}/look"), &json!({}));
+            assert!(seven["hold"]["takenBack"].is_string());
+            let eight = host.tap(&format!("{other}/look"), &json!({}));
+            assert_eq!(eight["hold"]["takenBack"], Value::Null);
+            assert_eq!(eight["hold"]["own"], Value::Null);
+            merges_by_itself(&host, &project);
+            until("only the other pull request merges", || {
+                host.tap(&format!("{other}/look"), &json!({}));
+                desk.merges() == 1
+            });
+            host.stop();
+            assert_eq!(desk.read("merges"), "node-8\n");
+            continue;
+        }
         merges_by_itself(&host, &project);
+        if point == "the same files" {
+            let file = desk.place.scripts().join("fix.txt");
+            let script = fs::read_to_string(&file).unwrap();
+            fs::write(&file, script.replace("append notes.txt x", "")).unwrap();
+            let phases = host.task(&task)["phaseDetails"].as_array().unwrap().clone();
+            let end = phases.last().unwrap();
+            host.tap(&format!("/api/phases/{}/reopen", text(&end["id"])), &json!({
+                "resultId": end["result"]["id"], "publication": 1, "undoes": [], "closes": [], "saves": [], "note": "Check again.",
+            }));
+            let name = text(&end["name"]);
+            host.resume(&task, name);
+            host.until_status(&task, name, "result");
+            host.until(&task, name, checks_ended);
+            let now = host.tap(&format!("{at}/look"), &json!({}));
+            assert!(now["hold"]["takenBack"].is_string());
+            host.accept(&task, name, true);
+            let now = host.tap(&format!("{at}/look"), &json!({}));
+            assert!(now["hold"]["takenBack"].is_null(), "{}", now["hold"]);
+            assert_eq!(
+                desk.place
+                    .rows("SELECT CAST(count(*) AS TEXT) FROM sendings"),
+                ["1"]
+            );
+            assert_eq!(
+                desk.place
+                    .rows("SELECT CAST(count(*) AS TEXT) FROM sending_results"),
+                ["2"]
+            );
+            fs::write(
+                desk.github.join("kind-squashes"),
+                desk.there.canonicalize().unwrap().to_str().unwrap(),
+            )
+            .unwrap();
+            let free = json!({"number":number,"afterHold":now["hold"]["afterHold"]});
+            host.tap(&format!("{at}/hold/end"), &free);
+            until("the accepted commit merges", || {
+                host.tap(&format!("{at}/look"), &json!({}));
+                desk.merges() == 1
+            });
+            until("GitHub squashed the accepted files", || {
+                let pull = &serde_json::from_str::<Value>(&desk.read("all")).unwrap()[0];
+                pull["merge_commit_sha"].is_string()
+                    && pull["merge_commit_sha"] != pull["head"]["sha"]
+            });
+            host.stop();
+            assert_eq!(desk.merges(), 1);
+            continue;
+        }
         let (path, body) = sends(false);
         let old = desk.read("all");
         if point == "accept recorded" {
@@ -1893,6 +1975,13 @@ fn a_database_fault_at_the_last_permission_spends_no_try() {
         BEGIN SELECT raise(ABORT,'could not save permission'); END",
     );
     hold.go_on();
+    until("the failure was recorded", || {
+        desk.place
+            .number("SELECT max(failures) FROM merge_failures")
+            == Some(1)
+    });
+    assert_eq!(desk.merges(), 0);
+    desk.place.rows("UPDATE merge_failures SET next_at=0");
     until("the rule acts after the fault", || {
         host.tap(&format!("{at}/look"), &json!({}));
         desk.merges() == 1
@@ -1904,4 +1993,101 @@ fn a_database_fault_at_the_last_permission_spends_no_try() {
         ["The last check failed."]
     );
     assert_eq!(desk.merges(), 1);
+}
+
+#[test]
+fn a_broken_program_rests_then_stops_before_the_merge() {
+    for before in [true, false] {
+        let (desk, host, project) = begun(|place| {
+            reads_before_sending(place);
+            let file = place.data().join("kinds/pull/main.mjs");
+            let was = fs::read_to_string(&file).unwrap();
+            let at = if before {
+                r#"say({ prepareMerge: true });"#
+            } else {
+                r#"while (is("slow"))"#
+            };
+            let script = was.replace(at, &format!(r#"if (is("breaks")) process.exit(3); {at}"#));
+            assert_ne!(script, was);
+            fs::write(file, script).unwrap();
+            Orchard::start(place)
+        });
+        desk.set("kind-breaks", true);
+        let task = drafts(&host, &project, "Alarms");
+        merges_by_itself(&host, &project);
+        let sent = has(&desk, &host, &task, &hands_in(&host, &task));
+        host.accept(&task, "Implement", true);
+        host.accept_all(&task);
+        let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+        at_github(&desk, |one| one["draft"] = false.into());
+        let look = || host.tap(&format!("{at}/look"), &json!({}));
+        let page = look();
+        host.tap(
+            &format!("{at}/after-draft"),
+            &json!({"version":page["version"],"again":0,"byItself":page["afterDraft"]["byItself"]}),
+        );
+        let count = |query| desk.place.number(query);
+        for (failures, minutes) in [(1, 5), (2, 15), (3, 0)] {
+            until("a failed start", || {
+                count("SELECT max(failures) FROM merge_failures") == Some(failures)
+            });
+            let page = look();
+            assert_eq!(desk.merges(), 0);
+            assert_eq!(
+                count("SELECT count(*) FROM artifact_actions WHERE action='merge'"),
+                Some(failures)
+            );
+            assert_eq!(count("SELECT in_a_row FROM artifacts"), Some(0));
+            assert_eq!(count("SELECT count(*) FROM action_requests"), Some(0));
+            let receipt = &page["actions"][0];
+            assert!(text(&receipt["says"]).contains("permission"), "{receipt}");
+            assert_eq!(
+                receipt["state"],
+                if before { "outdated" } else { "refused" }
+            );
+            if minutes > 0 {
+                let wait = count("SELECT next_at-x.ended_at FROM merge_failures f JOIN artifact_actions x ON x.id=f.last").unwrap();
+                assert!((wait - minutes * 60_000).abs() < 5000, "{wait}");
+                assert_eq!(count("SELECT count(*) FROM actions_for_owner"), Some(0));
+                desk.place.rows("UPDATE merge_failures SET next_at=0");
+                look();
+            } else {
+                assert_eq!(count("SELECT count(*) FROM actions_for_owner"), Some(1));
+                assert_eq!(receipt["mergeStopped"], true);
+                let inbox = host.get("/api/inbox");
+                let notices: Vec<_> = inbox["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|item| item["actionId"] == receipt["id"])
+                    .collect();
+                assert_eq!(notices.len(), 1, "{inbox}");
+                assert!(text(&notices[0]["detail"]).contains("Merge not sent"));
+                assert_eq!(page["hold"]["afterHold"], Value::Null);
+                for _ in 0..3 {
+                    look();
+                }
+                assert_eq!(
+                    count("SELECT count(*) FROM artifact_actions WHERE action='merge'"),
+                    Some(3)
+                );
+                desk.set("kind-breaks", false);
+                let now = host.get(&at);
+                let merge = now["can"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|one| one["name"] == "merge")
+                    .unwrap();
+                host.tap(
+                    &format!("{at}/act"),
+                    &json!({"action":"merge","input":[],"version":now["version"],
+                    "reading":now["reading"],"shown":merge["shown"],"retryOf":receipt["id"]}),
+                );
+                assert_eq!(desk.merges(), 1);
+                assert_eq!(count("SELECT count(*) FROM actions_for_owner"), Some(0));
+            }
+        }
+        host.stop();
+    }
 }

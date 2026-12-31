@@ -782,6 +782,8 @@ sent! {
         again_of: Id,
         /// A later attempt has taken over this question or settled it.
         tried_again: bool,
+        /// Three starts ended before permission. Only a tap can retry this merge.
+        merge_stopped: bool,
         /// If it can only ask. `asked` never says that anything happened.
         request: AskedOutside,
         /// A draft with words that do the same as this other action, which the owner gave the same ones.

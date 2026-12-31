@@ -2285,7 +2285,9 @@ async fn a_merge_order_only_counts_the_result_of_its_commit() -> Result<()> {
                         sqlx::query("UPDATE result_decisions SET role='checks',permission='setting',setting=1 WHERE result=?")
                             .bind(&result).execute(&desk.raw).await?;
                     }
-                    send(&result, if case == "different" { "c2" } else { "c1" }).await?;
+                    if case == "different" {
+                        send(&result, "c2").await?;
+                    }
                 }
             }
             let view = store.merge_view("home", id, ("pulls", &world.kind)).await?;
@@ -2445,6 +2447,170 @@ async fn two_hundred_histories_on_the_way_to_a_retry() -> Result<()> {
             .map(|one| one.id)
             .collect();
         assert_eq!(tried, [previous], "{history:?}");
+    }
+    Ok(())
+}
+
+/// A rule may have reserved its turn before the owner or the worker acts.
+/// GitHub may already have the head even when its answer has not come back.
+#[tokio::test]
+async fn a_replacement_is_not_a_withdrawal_at_any_stage_of_a_merge() -> Result<()> {
+    for how in ["rule", "bot", "retry", "queued"] {
+        for withdrawn in [false, true] {
+            for change in ["same", "another commit", "other files"] {
+                for state in ["sending", "half", "opened", "merged"] {
+                    for owner in [true, false] {
+                        check_replacement(how, withdrawn, change, state, owner).await?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn check_replacement(
+    how: &str,
+    withdrawn: bool,
+    change: &str,
+    state: &str,
+    owner: bool,
+) -> Result<()> {
+    let case = format!("{how} {withdrawn} {change} {state} {owner}");
+    let mut world = World::can_send().await?;
+    if how == "rule" {
+        world.only_does();
+    }
+    let desk = &world.desk;
+    let store = &desk.store;
+    let task = &world.task;
+    let artifact = &world.ids.artifact;
+    let last = desk.phases(task).await?.len() - 1;
+    for position in 0..last {
+        desk.accept(task, position).await?;
+    }
+    let handed = done(desk.start(task, last).await?);
+    store.lease(&handed.worker, order().policy).await?;
+    let first = desk.propose(&handed).await?;
+    if withdrawn {
+        done(desk.decide(store, tap(), &first).await?);
+    }
+    let send = async |result: &str, head: &str| {
+        sqlx::query("UPDATE sendings SET later=? WHERE later IS NULL")
+            .bind(result)
+            .execute(&desk.raw)
+            .await?;
+        sqlx::query("INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,
+                                parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,
+                                branch_there,request_there,artifact)
+                                SELECT space,id,?2,id,'github','github.com','acme/site',0,'main','orchard/x','base',
+                                files,'Kim','Menu','','',1,'Kim',?3,'opened',12,'open','yes','yes',?4
+                                FROM results WHERE id=?1")
+                                .bind(result).bind(task).bind(head).bind(artifact).execute(&desk.raw).await?;
+        Ok::<_, sqlx::Error>(())
+    };
+    send(&first, "c1").await?;
+    if how == "retry" {
+        world.asks(MERGE).await?.unwrap();
+        world.job("1", PartState::Failed, Some("timed_out")).await?;
+        world.wait(5);
+    }
+    let Allowed::Now { id: op, .. } = world.begins(MERGE).await? else {
+        panic!("before {case}")
+    };
+    if how == "queued" {
+        world.permit_merge(&op).await?;
+        world.ends(&op, ActionState::Asked).await?;
+    }
+    if withdrawn {
+        desk.take_back(task).await?;
+    } else {
+        let receiver = orchard_store::Receiver {
+            generation: handed.worker.generation,
+            working: false,
+            outdates: Some(&first),
+        };
+        done(
+            store
+                .note(
+                    tap(),
+                    &handed.worker.phase,
+                    "What about the menu?",
+                    1,
+                    receiver,
+                )
+                .await?,
+        );
+    }
+    let next = done(desk.start(task, last).await?);
+    let batch = store.lease(&next.worker, order().policy).await?;
+    let handled = batch.map(|one| one.ids).unwrap_or_default();
+    let files = if change == "other files" {
+        "changed"
+    } else {
+        "base"
+    };
+    let save = orchard_store::Saving {
+        after: next.after,
+        files,
+        note: "",
+        handled: &handled,
+    };
+    let orchard_store::Finished::Proposed(second) =
+        store.finish(&next.worker, save, "", &[], None).await?
+    else {
+        panic!("result {case}")
+    };
+    store.confirm_stopped(&next.worker).await?;
+    if change != "same" {
+        send(&second, "c2").await?;
+    }
+    if matches!(state, "half" | "sending") {
+        sqlx::query("UPDATE sendings SET state=?1,number=NULL,stood=NULL,onto=12,
+                                request_there=iif(?1='half','maybe','no'),unsure_since=iif(?1='half',1,NULL),
+                                artifact=NULL WHERE later IS NULL").bind(state).execute(&desk.raw).await?;
+    } else if state == "merged" {
+        sqlx::query("UPDATE sendings SET stood='merged',merged_as='by-hand' WHERE later IS NULL")
+            .execute(&desk.raw)
+            .await?;
+    }
+    done(desk.decide(store, tap(), &second).await?);
+    if !owner {
+        sqlx::query("UPDATE result_decisions SET role='checks',permission='setting',setting=1 WHERE result=?")
+                                .bind(&second).execute(&desk.raw).await?;
+    }
+    let view = store
+        .merge_view("home", artifact, ("pulls", &world.kind))
+        .await?;
+    let waiting = matches!(state, "sending" | "half");
+    let back = withdrawn && !(change == "same" && owner && state == "opened");
+    assert_eq!(view.taken_back.is_some(), back, "{case}");
+    assert_eq!(view.sending, waiting && change == "same", "{case}");
+    if how == "queued" {
+        assert!(view.under_way, "{case}");
+        assert_eq!(
+            store.action("home", &op).await?.unwrap().state,
+            ActionState::Asked
+        );
+    } else {
+        let operation = store.action("home", &op).await?.unwrap().operation.unwrap();
+        let allowed = store
+            .may_still_merge("home", &op, &operation, &world.kind, None)
+            .await?;
+        assert_eq!(
+            allowed.is_ok(),
+            !back && !view.sending,
+            "{case} {allowed:?}"
+        );
+    }
+    if change != "same" {
+        world.version.set(2);
+        world.look().await?;
+        let new = store
+            .merge_view("home", artifact, ("pulls", &world.kind))
+            .await?;
+        assert_eq!(new.taken_back, None, "{case}");
+        assert_eq!(new.sending, waiting, "{case}");
     }
     Ok(())
 }

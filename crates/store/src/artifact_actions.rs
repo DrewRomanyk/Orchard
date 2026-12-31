@@ -282,6 +282,7 @@ pub struct ActionView {
     pub again_of: Option<String>,
     /// A later attempt has taken over this question or settled it.
     pub tried_again: bool,
+    pub merge_stopped: bool,
     /// If it only asks for something.
     pub request: Option<AskedView>,
 }
@@ -836,6 +837,9 @@ async fn actions(
             CASE WHEN x.state='unsure' THEN NOT EXISTS
                 (SELECT 1 FROM open_actions o WHERE o.space=x.space AND o.id=x.id)
                 ELSE 0 END AS tried_again,
+            EXISTS(SELECT 1 FROM merge_failures f WHERE f.space=x.space AND f.artifact=x.artifact
+                AND f.action=x.action AND f.version=a.version AND NOT a.gone
+                AND f.last=x.id AND f.next_at IS NULL) AS merge_stopped,
             coalesce(x.task, (SELECT l.task
             FROM artifact_links l WHERE l.space=x.space AND l.artifact=x.artifact
             AND (l.ended IS NULL OR r.replaced=0 AND r.state='no_answer')
@@ -983,6 +987,7 @@ fn view(row: &SqliteRow) -> Result<ActionView> {
         after: row.try_get("after")?,
         again_of: row.try_get("again_of")?,
         tried_again: row.try_get("tried_again")?,
+        merge_stopped: row.try_get("merge_stopped")?,
         request: requests_outside::view(row)?,
     })
 }

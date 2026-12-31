@@ -680,50 +680,87 @@ pub enum TakenBack {
     OlderDraft,
 }
 
+/// Nothing is pushed when the final result has the files already in this
+/// pull request. Only that sending and that head gain its new acceptance.
+pub(crate) async fn record_acceptance(
+    tx: &mut SqliteConnection,
+    space: &str,
+    sending: &str,
+    result: &str,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT OR IGNORE INTO sending_results(space,sending,commit_id,result,first)
+        SELECT s.space,s.id,s.commit_id,t.result,0 FROM task_results t
+        JOIN sendings s ON s.space=t.space AND s.task=t.task AND s.files=t.files
+        JOIN artifacts a ON a.space=s.space AND a.id=s.artifact AND a.version=s.commit_id
+        WHERE t.space=? AND s.id=? AND t.result=? AND s.state='opened' AND s.stood='open'
+        AND s.later IS NULL AND s.as_sent AND NOT a.gone AND s.commit_id<>''",
+    )
+    .bind(space)
+    .bind(sending)
+    .bind(result)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
 /// Only a new acceptance by the owner can clear the same commit. Before
 /// sending_results, a draft could have changed results without leaving a trace.
-async fn taken_back(
+async fn sending_state(
     tx: &mut SqliteConnection,
     space: &str,
     artifact: &str,
     version: &str,
-) -> Result<Option<TakenBack>> {
-    let uncertain: Option<bool> = sqlx::query_scalar(&format!(
+) -> Result<(Option<TakenBack>, bool)> {
+    let (uncertain,pending): (Option<bool>,bool) = sqlx::query_as(&format!(
         "WITH sent AS (
-            SELECT s.id,s.task,s.result,s.files,s.by_design FROM sendings s
-            WHERE s.space=?1 AND s.artifact IN {SAME} AND s.state='opened'
+            SELECT s.id,s.task,s.result,s.files,s.by_design,s.state,s.host,s.repository,
+                coalesce(s.number,s.onto) AS number FROM sendings s
+            JOIN artifacts a ON a.space=s.space AND a.id=?2
+            WHERE s.space=?1 AND s.state IN ('opened','sending','half')
                 AND s.commit_id=?3 AND ?3<>''
+                AND (s.artifact IN {SAME} OR s.artifact IS NULL AND
+                    (lower(a.link)=lower('https://'||s.host||'/'||s.repository||'/pull/'||coalesce(s.number,s.onto))
+                    OR coalesce(s.number,s.onto) IS NULL AND
+                        instr(lower(a.link),lower('https://'||s.host||'/'||s.repository||'/pull/'))=1))
         ), links AS (
-            SELECT task,result,0 AS uncertain FROM sent
+            SELECT id AS sending,result,0 AS uncertain FROM sent
             UNION ALL
-            SELECT s.task,h.result,0 FROM sent s JOIN sending_results h
+            SELECT s.id,h.result,0 FROM sent s JOIN sending_results h
                 ON h.space=?1 AND h.sending=s.id AND h.commit_id=?3
             UNION ALL
-            SELECT s.task,r.id,1 FROM sent s JOIN phases p ON p.space=?1 AND p.task=s.task
+            SELECT s.id,r.id,1 FROM sent s JOIN phases p ON p.space=?1 AND p.task=s.task
                 JOIN results r ON r.space=p.space AND r.phase=p.id AND r.files=s.files
                 WHERE s.by_design IS NOT NULL AND NOT EXISTS (
                     SELECT 1 FROM sending_results h WHERE h.space=?1 AND h.sending=s.id AND h.first)
         )
-        SELECT l.uncertain FROM links l JOIN results old ON old.space=?1 AND old.id=l.result
-        WHERE (old.superseded OR old.decision='sent_back') AND NOT EXISTS (
-            SELECT 1 FROM sent newer JOIN results r ON r.space=?1 AND r.id=newer.result
+        SELECT (SELECT l.uncertain FROM links l JOIN results old ON old.space=?1 AND old.id=l.result
+        WHERE (old.superseded AND old.decision='accepted' OR old.decision='sent_back') AND NOT EXISTS (
+            SELECT 1 FROM links newer JOIN sent accepted ON accepted.id=newer.sending
+            JOIN sent previous ON previous.id=l.sending AND previous.task=accepted.task
+            JOIN results r ON r.space=?1 AND r.id=newer.result
             JOIN result_decisions d ON d.space=r.space AND d.result=r.id
-            WHERE newer.task=l.task AND r.rowid>old.rowid AND r.decision='accepted'
+            WHERE NOT newer.uncertain AND (accepted.id=previous.id OR
+                (accepted.host,accepted.repository,accepted.number)=(previous.host,previous.repository,previous.number))
+                AND r.rowid>old.rowid AND r.decision='accepted'
                 AND NOT r.superseded AND d.role='owner')
-        ORDER BY l.uncertain LIMIT 1"
+        ORDER BY l.uncertain LIMIT 1), EXISTS (SELECT 1 FROM sent WHERE state<>'opened')"
     ))
     .bind(space)
     .bind(artifact)
     .bind(version)
-    .fetch_optional(tx)
+    .fetch_one(tx)
     .await?;
-    Ok(uncertain.map(|older| {
-        if older {
-            TakenBack::OlderDraft
-        } else {
-            TakenBack::Commit
-        }
-    }))
+    Ok((
+        uncertain.map(|older| {
+            if older {
+                TakenBack::OlderDraft
+            } else {
+                TakenBack::Commit
+            }
+        }),
+        pending,
+    ))
 }
 
 /// Orchard sends exactly the files of a result, so what is known about those holds for that commit.
@@ -765,8 +802,10 @@ async fn in_orchard(
     .bind(artifact)
     .fetch_one(&mut *tx)
     .await?;
+    let (back, sending) = sending_state(tx, space, artifact, version).await?;
     Ok(InOrchard {
-        taken_back: taken_back(tx, space, artifact, version).await?.is_some(),
+        taken_back: back.is_some(),
+        sending,
         held: own || other.as_ref().is_some_and(|one| one.held),
         hold_unknown: waiting || other.is_some_and(|one| !one.held),
         checked,
@@ -854,6 +893,7 @@ pub struct MergeView {
     pub sources: Vec<MergeSource>,
     pub under_way: bool,
     pub taken_back: Option<TakenBack>,
+    pub sending: bool,
 }
 
 pub struct MergeSource {
@@ -901,8 +941,10 @@ impl Store {
             })
             .collect::<Result<_>>()?;
         let under_way = under_way(&mut tx, space, artifact, kind).await?;
+        let (taken_back, sending) = sending_state(&mut tx, space, artifact, &version).await?;
         Ok(MergeView {
-            taken_back: taken_back(&mut tx, space, artifact, &version).await?,
+            taken_back,
+            sending,
             own,
             elsewhere,
             held_at_source,

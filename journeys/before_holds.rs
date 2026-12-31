@@ -9,6 +9,7 @@ pub const BEFORE_HOLDS: &[&str] = &[
     WHERE r.replaced = 0 AND (r.state = 'no_answer'
         OR (r.state = 'failed' AND r.stopped = 'last_try'
             AND ((a.gone = 0 AND a.version = r.version) OR a.older_held = 1)))",
+    "DROP TABLE merge_failures",
     "DROP TRIGGER sending_result_changed",
     "DROP TRIGGER drafts_insert",
     "DROP TABLE sending_results",

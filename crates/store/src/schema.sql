@@ -1123,6 +1123,20 @@ WHERE x.state IN ('asks', 'running') OR (x.state = 'unsure' AND x.settled_by IS 
 OR (x.state = 'asked' AND EXISTS (SELECT 1 FROM action_requests r WHERE r.space = x.space
     AND r.action = x.id AND r.replaced = 0 AND r.state IN ('asked', 'running', 'no_answer')));
 
+-- A broken program can end before the last permission. It has spent no merge
+-- try, but starting it over must still have a limit. Only the last failure asks.
+CREATE TABLE IF NOT EXISTS merge_failures (
+    space TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    action TEXT NOT NULL,
+    version TEXT NOT NULL,
+    last TEXT NOT NULL,
+    failures INTEGER NOT NULL CHECK (failures BETWEEN 1 AND 3),
+    next_at INTEGER,
+    PRIMARY KEY (space, artifact, action, version),
+    FOREIGN KEY (space, last) REFERENCES artifact_actions (space, id) ON DELETE CASCADE
+) STRICT;
+
 -- Those that only the owner can bring on. A merge that somebody holds asks for nothing until that ends.
 CREATE VIEW IF NOT EXISTS actions_for_owner AS
 SELECT x.space, x.id, x.artifact FROM open_actions x WHERE x.state IN ('asks', 'unsure')
@@ -1142,6 +1156,10 @@ AND NOT (x.state = 'asks' AND EXISTS (SELECT 1 FROM artifact_actions w, json_eac
                 WHERE p.space = t.space AND p.project = t.project)
             AND NOT EXISTS (SELECT 1 FROM drops d
                 WHERE d.space = t.space AND d.task = t.id AND d.taken_up IS NULL)))))
+UNION ALL
+SELECT f.space, f.last, f.artifact FROM merge_failures f
+JOIN artifacts a ON a.space = f.space AND a.id = f.artifact AND a.version = f.version
+WHERE f.next_at IS NULL AND a.gone = 0
 UNION ALL
 SELECT r.space, r.action, r.artifact FROM action_requests r
 JOIN artifacts a ON a.space = r.space AND a.id = r.artifact

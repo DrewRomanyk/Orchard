@@ -437,6 +437,21 @@ impl Orchard {
             && !refused
             && let Acted::Refused(why) | Acted::AccountChanged(why) = &acted
         {
+            if let Some(plan) = &pending {
+                // A refusal saved by send_prepared already has its own reason.
+                if id.is_some() || !matches!(decision, Decision::Saved) {
+                    let closing = self.is_closing();
+                    let why = if closing {
+                        "Orchard stopped before it sent this merge."
+                    } else {
+                        why
+                    };
+                    self.store
+                        .merge_interrupted(SPACE, plan, id.as_deref(), why, closing, now())
+                        .await?;
+                }
+                return Ok(Finished::Undecided);
+            }
             if let Some(id) = id.as_deref() {
                 let why = if self.is_closing() {
                     "Orchard stopped before it sent this merge."
@@ -809,6 +824,7 @@ pub(super) fn shown(view: ActionView) -> ArtifactAction {
         made: view.made,
         again_of: view.again_of,
         tried_again: view.tried_again.then_some(true),
+        merge_stopped: view.merge_stopped.then_some(true),
         request: view.request.map(|one| request(one, happened_to)),
         same_as: None,
     }
