@@ -183,6 +183,8 @@ pub struct Look {
     pub measured: Option<Measurement>,
     /// The same for the text of a log.
     pub logs: Option<Logs>,
+    /// What each check that failed on this version said last. `None` if nobody asked.
+    pub why_failed: Option<Vec<WhyFailed>>,
 }
 
 /// What a log says between two moments. Strangers can have written any of it.
@@ -191,6 +193,13 @@ pub struct Logs {
     pub text: String,
     /// Nothing of that time is missing, as its source says it.
     pub whole: bool,
+}
+
+/// The words of a check, which come from outside.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WhyFailed {
+    pub name: String,
+    pub says: String,
 }
 
 /// A quiet source can confirm it is still reporting without supplying a value for a step.

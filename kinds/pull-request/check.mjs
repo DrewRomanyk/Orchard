@@ -8,6 +8,149 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
+import { apart, checksOf, countedOn, notPassed, outcome } from "./checks.mjs";
+import { recorded } from "./recorded.mjs";
+
+for (const commit of ["127327ae2", "a1ed8cd69", "4464e8390", "4070647c7", "1c5f021ed", "dcd923682", "a2df2e4fb"]) {
+  const fields = recorded(commit);
+  assert.equal(fields.checks, "passed_some_skipped", commit);
+  assert.equal(fields.checks_stopped, "", commit);
+  assert.equal(fields.checks_failed, "", commit);
+  assert.equal(fields.checks_running, 0, commit);
+  assert(fields.checks_not_run, commit);
+}
+for (const commit of ["61090ebf5", "af08ff15e", "9af8f8867"]) {
+  const fields = recorded(commit);
+  assert.equal(fields.checks, "failed", commit);
+  assert.equal(fields.checks_failed, "Result", commit);
+}
+
+// Each name has its own history, including when the other jobs of the workflow pass.
+for (const last of ["SKIPPED", "NEUTRAL", "SUCCESS"]) {
+  for (const first of ["FAILURE", "CANCELLED", null, "SKIPPED", "SUCCESS"]) {
+    const suite = (runNumber, conclusion) => ({ conclusion, workflowRun: { event: "pull_request", runNumber, workflow: { databaseId: 9, name: "Linux" } } });
+    const job = (checkSuite, name, conclusion) => ({ checkSuite, status: conclusion ? "COMPLETED" : "IN_PROGRESS", conclusion, name });
+    for (const conclusion of [last, "SUCCESS"]) {
+      const nodes = [suite(1, first), suite(2, conclusion)];
+      const jobs = [job(nodes[0], "Test", first), job(nodes[1], "Test", last), job(nodes[1], "Build", "SUCCESS")];
+      const result = countedOn({ nodes, pageInfo: { hasNextPage: false } }, jobs);
+      const { checks } = checksOf(result.checks, [], [{ name: "Test", app: null }]);
+      const fields = apart(checks, result.stopped, result.whole);
+      const replaced = first === "CANCELLED" && conclusion === "SUCCESS";
+      const expected = last === "SUCCESS" && first !== null ? "SUCCESS" : replaced ? "SKIPPED" : first;
+      assert.equal(fields.checks_running, expected === null ? 1 : 0);
+      assert.equal(fields.checks_stopped, expected === "CANCELLED" ? "Test" : "");
+      assert.equal(fields.checks_failed, expected === "FAILURE" ? "Test" : "");
+      assert.equal(fields.checks_not_run, expected === "SKIPPED" ? "Test" : "");
+      assert.equal(outcome(checks, true), expected === null ? "waiting" : expected === "SUCCESS" ? "passed" : expected === "SKIPPED" ? "passed_some_skipped" : "failed");
+    }
+  }
+}
+
+// Neither the order in the reply nor the end of a slow job says which attempt began last.
+{
+  const states = ["queued", "starting", "between", "waiting", "stopped", "not_started", "active", "cancelled", "failed", "passed", "skipped"];
+  const at = (n) => `2026-12-01T09:0${n}:00Z`;
+  const unfinished = (state) => ["queued", "starting", "between", "active"].includes(state);
+  const silent = (state) => ["waiting", "stopped", "not_started"].includes(state);
+  const answered = (state) => ["cancelled", "failed", "passed"].includes(state);
+
+  function attempt(state, runNumber, event, start, end, extra) {
+    const conclusion = {
+      waiting: "ACTION_REQUIRED", stopped: "CANCELLED", not_started: "STARTUP_FAILURE",
+      cancelled: "CANCELLED", failed: "FAILURE", passed: "SUCCESS", skipped: extra ? "SUCCESS" : "SKIPPED",
+    }[state] ?? null;
+    const status = conclusion ? "COMPLETED" : state === "queued" ? "QUEUED" : "IN_PROGRESS";
+    const visible = state !== "queued" && !silent(state);
+    const suite = { conclusion, status, updatedAt: at(visible && conclusion ? end : start), workflowRun: { workflow: { databaseId: 7, name: "CI" }, event, runNumber } };
+    const jobs = [];
+    const job = (name, result) => jobs.push({
+      name, checkSuite: suite, status: result ? "COMPLETED" : "IN_PROGRESS", conclusion: result,
+      startedAt: at(start), completedAt: result && at(end),
+    });
+    if (state === "starting") job("Build", null);
+    else if (state === "between" || (extra && visible)) job("Build", "SUCCESS");
+    if (answered(state) || state === "active" || state === "skipped") job("Unit", state === "skipped" ? "SKIPPED" : conclusion);
+    return { suite, jobs };
+  }
+
+  for (const first of states) for (const last of states) {
+    for (const same of [true, false]) for (const required of [true, false]) for (const again of [true, false]) {
+      for (const slow of [false, true]) for (const other of ["neither", "first", "last", "both"]) {
+        const a = attempt(first, again ? 2 : 1, "push", 1, slow ? 5 : 2, ["first", "both"].includes(other));
+        const b = attempt(last, again ? 1 : 2, same ? "push" : "pull_request", 3, 4, ["last", "both"].includes(other));
+        const result = countedOn({ nodes: [b.suite, a.suite], pageInfo: { hasNextPage: false } }, [...b.jobs, ...a.jobs]);
+        const { checks } = checksOf(result.checks, [], required ? [{ name: "Unit", app: null }] : []);
+        const fields = apart(checks, result.stopped, result.whole, result.running);
+        const why = JSON.stringify({ first, last, same, required, again, slow, other });
+        const newer = same && answered(last);
+        const waiting = unfinished(first) || unfinished(last);
+        // Only a higher number can replace a cancellation. A retry of a lower number may start later.
+        const replaces = (state, build) => unfinished(state) || state === "passed" || (state === "skipped" && build);
+        const replacesFirst = same && !again && replaces(last, ["last", "both"].includes(other));
+        const replacesLast = same && again && replaces(first, ["first", "both"].includes(other));
+        const stopped = (last === "stopped" ? !replacesLast : silent(last)) ||
+          (first === "stopped" ? !replacesFirst : silent(first) && !newer);
+        const cancelled = (last === "cancelled" && !replacesLast) || (first === "cancelled" && !newer && !replacesFirst);
+        const failed = last === "failed" || (first === "failed" && !newer);
+        assert.equal(fields.checks_running > 0, waiting, why);
+        assert.equal(!!fields.checks_stopped?.includes("CI"), stopped, why);
+        assert.equal(!!fields.checks_stopped?.includes("Unit"), cancelled, why);
+        assert.equal(!!fields.checks_failed, failed, why);
+        if (waiting || failed || stopped || cancelled) assert(!outcome(checks, result.whole)?.startsWith("passed"), why);
+        if (last === "passed" && same && !unfinished(first)) assert.equal(outcome(checks, result.whole), stopped ? null : "passed", why);
+        if (last === "skipped" && first === "skipped" && required) assert.equal(fields.checks_not_run, "Unit", why);
+      }
+    }
+  }
+}
+
+// A replacement can be queued before the cancellation is recorded. Its first job may have another name.
+for (const gap of [3, 20]) for (const visible of [false, true]) {
+  const workflow = { databaseId: 7, name: "CI" };
+  const event = "pull_request";
+  const updatedAt = "2026-12-01T09:00:00Z";
+  const older = { workflowRun: { workflow, event, runNumber: 7 }, conclusion: "CANCELLED", updatedAt: new Date(Date.parse(updatedAt) + gap * 1000).toISOString() };
+  const fields = (conclusion, changes = {}, answer = conclusion) => {
+    const next = { workflowRun: { workflow, event, runNumber: 8, ...changes }, conclusion, updatedAt };
+    const job = (checkSuite, name, conclusion) => ({ checkSuite, name, status: "COMPLETED", startedAt: checkSuite.updatedAt, conclusion });
+    const jobs = visible ? [job(older, "matrix.part", "CANCELLED")] : [];
+    if (answer) jobs.push(job(next, "rust:3/5", answer));
+    const result = countedOn({ nodes: [next, older], pageInfo: { hasNextPage: false } }, jobs);
+    return apart(checksOf(result.checks, [], []).checks, result.stopped, result.whole, result.running);
+  };
+  const waiting = fields(null);
+  assert.equal(waiting.checks_running, 1);
+  assert.equal(waiting.checks_stopped, null);
+  assert.equal(fields("SUCCESS").checks_stopped, "");
+  const stopped = visible ? "matrix.part" : "CI";
+  for (const changes of [{ event: "push" }, { workflow: { ...workflow, databaseId: 8 } }, { runNumber: 6 }]) {
+    assert.equal(fields("SUCCESS", changes).checks_stopped, stopped);
+    assert.equal(fields(null, changes).checks_stopped, stopped);
+  }
+  assert.equal(fields("SUCCESS", {}, "SKIPPED").checks_stopped, stopped);
+  assert.equal(fields("SUCCESS", {}, null).checks_stopped, stopped);
+  assert.equal(fields("FAILURE").checks_stopped, stopped);
+  assert.equal(fields("FAILURE").checks_failed, "rust:3/5");
+  assert(fields("CANCELLED").checks_stopped.includes(stopped));
+}
+
+// An old success cannot meet a requirement on the replacement. Keep the failure and the skipped name.
+{
+  const workflow = { databaseId: 7, name: "CI" };
+  const run = (runNumber, conclusion, updatedAt) => ({ workflowRun: { workflow, event: "push", runNumber }, conclusion, updatedAt });
+  const cancelled = run(7, "CANCELLED", "2026-12-01T09:00:20Z");
+  const replacement = run(8, "SUCCESS", "2026-12-01T09:00:00Z");
+  const job = (checkSuite, name, conclusion) => ({ checkSuite, name, status: "COMPLETED", startedAt: checkSuite.updatedAt, conclusion });
+  const jobs = [job(cancelled, "Old", "SUCCESS"), job(cancelled, "Mac", "SKIPPED"), job(cancelled, "Unit", "FAILURE"),
+    job(cancelled, "Build", "CANCELLED"), job(replacement, "Build", "SUCCESS")];
+  const head = countedOn({ nodes: [cancelled, replacement], pageInfo: { hasNextPage: false } }, jobs);
+  const { checks } = checksOf(head.checks, [], [{ name: "Old", app: null }]);
+  assert(checks.some((check) => check.name === "Old" && check.state === "missing"));
+  assert.deepEqual(apart(checks, head.stopped, head.whole), {
+    checks_running: 0, checks_stopped: "", checks_failed: "Unit", checks_not_run: "Old; Mac",
+  });
+}
 
 const HERE = import.meta.dirname;
 const TOKENS = { "api.github.com": "a-recorded-token", "git.cafe.example": "of-the-cafe" };
@@ -69,7 +212,8 @@ async function play(step, folder = HERE, reply = { yes: true }, prepared = reply
       const url = request.url.slice(1);
       const at = waits.findIndex((one) => (one.method ?? "GET") === request.method && one.url === url && (one.sends === undefined || within(one.sends, sent)));
       assert(at >= 0, `It sent what the case does not know: ${request.method} ${url} ${JSON.stringify(sent?.variables ?? sent)}`);
-      assert.equal(request.headers.authorization, `Bearer ${TOKENS[new URL(url).host]}`, `The wrong token for ${url}`);
+      const token = TOKENS[new URL(url).host];
+      assert.equal(request.headers.authorization, token && `Bearer ${token}`, `The wrong token for ${url}`);
       const [{ status, headers = {}, body }] = waits.splice(at, 1);
       let answer = body;
       if (sent?.query) {
@@ -77,7 +221,7 @@ async function play(step, folder = HERE, reply = { yes: true }, prepared = reply
         assert.deepEqual([unused, Object.keys(sent.variables).sort()], [[], variables.sort()], "GitHub refuses a variable that is not used or not declared");
         if (body?.data) answer = { ...body, data: only(body.data, asks, "") };
       }
-      response.writeHead(status, { ...headers, ...(headers.location && { location: `http://${request.headers.host}/${headers.location}` }) }).end(JSON.stringify(answer));
+      response.writeHead(status, { ...headers, ...(headers.location && status !== 302 && { location: `http://${request.headers.host}/${headers.location}` }) }).end(typeof answer === "string" ? answer : JSON.stringify(answer));
     } catch (error) {
       wrong.push(error.message);
       response.writeHead(500).end();
@@ -156,19 +300,22 @@ const FAULTS = [
   ["test-merge.json", "checks.mjs", " || (check.on !== where && meets(check, one))", ""],
   ["merge.json", "act.mjs", "if (unnamed.length) no(", "if (false) no("],
   ["merge.json", "act.mjs", "if (seen !== version) no(", "if (false) no("],
-  ["old-run.json", "checks.mjs", " && newest(run(check), runs.filter(({ event }) => event === run(check).event))", ""],
+  ["old-run.json", "checks.mjs", "newest(run(check), counting.filter(({ event }) => event === run(check).event))", "true"],
   ["old-run.json", "checks.mjs", "check.current && ", ""],
-  ["old-run.json", "checks.mjs", "EVENTS.includes(run(check).event) && ", ""],
-  ["old-run.json", "checks.mjs", "whole: !silent && ", "whole: "],
+  ["old-run.json", "checks.mjs", "EVENTS.includes(run(check)?.event)", "!!run(check)"],
+  ["old-run.json", "checks.mjs", "!silent.length && ", ""],
+  ["waits-for-a-yes.json", "look.mjs", "tip?.oid === pr.headRefOid ? tip.checkSuites : null", "pr.statusCheckRollup ? tip.checkSuites : { nodes: [], pageInfo: { hasNextPage: false } }"],
+  ["waits-for-a-yes.json", "checks.mjs", "silent.filter(({ conclusion }) => conclusion)", "silent"],
+  ["waits-for-a-yes.json", "checks.mjs", "whole || left.stopped.length ? ", "whole ? "],
   ["create.json", "create.mjs", "if (made.head.sha !== id)", "if (false)"],
   ["create.json", "create.mjs", "base, draft });", "base });"],
   ["create.json", "create.mjs", "error instanceof Refused ? ", "true ? "],
   ["create.json", "create.mjs", "if (!name || rest.length)", "if (false)"],
   ["find.json", "main.mjs", "${ownerNow}/${nameNow}", "${owner}/${repository}"],
   ["odd-links.json", "github.mjs", "if (BELOW.test(host)) return false;", ""],
-  ["two-servers.json", "github.mjs", "const token = tokens.get(host);", 'const token = tokens.get("github.com");'],
+  ["two-servers.json", "github.mjs", "return tokens.get(host);", 'return tokens.get("github.com");'],
   ["two-servers.json", "github.mjs", "if (!signedIn(host)) throw new Refused(signIn(host));", ""],
-  ["token.json", "github.mjs", 'redirect: "manual",', ""],
+  ["token.json", "github.mjs", ', redirect: "manual"', ""],
   ["token.json", "github.mjs", '.replaceAll(token, "…")', ""],
   ["asked.json", "look.mjs", " && submittedAt > at", ""],
   ["asked.json", "look.mjs", "if (!one) return null;", "if (!one) continue;"],
@@ -183,6 +330,16 @@ const FAULTS = [
   ["parts.json", "checks.mjs", "?? QUEUED", '?? ""'],
   ["parts.json", "look.mjs", "counted.every(isFine) && ", ""],
   ["parts.json", "look.mjs", "=> !required && follow", "=> follow"],
+  ["why-failed.json", "checks.mjs", 'const SAYS_NO = "failure";', 'const SAYS_NO = "cancelled";'],
+  ["why-failed.json", "checks.mjs", 'ended === SAYS_NO ? "failed" : "stopped"', '"failed"'],
+  ["why-failed.json", "checks.mjs", 'lines.findLastIndex((line) => line.startsWith("##[error]"))', "-1"],
+  ["why-failed.json", "checks.mjs", "text.length > LONGEST_SAID ?", "false ?"],
+  ["why-failed.json", "checks.mjs", "says !== ended && says", "says"],
+  ["why-failed.json", "checks.mjs", ".catch(() => null)", ""],
+  ["why-failed.json", "github.mjs", "await reach(there)", "await reach(there, { headers: { authorization: `Bearer ${token}` } })"],
+  ["why-failed.json", "github.mjs", '!there?.startsWith("https://")', "!there"],
+  ["whose-check.json", "checks.mjs", "checks_not_run: whole ? ", "checks_not_run: true ? "],
+  ["parts.json", "look.mjs", 'pr.mergeable === "UNKNOWN" || counted.every(isFine)', "true"],
   ["hold.json", "act.mjs", 'merges || action === "merge"', "merges"],
   ["hold.json", "act.mjs", "prepareMerge = merges ||", "prepareMerge ="],
   ["hold.json", "act.mjs", "if (on) throw", "if (false) throw"],
@@ -273,6 +430,19 @@ async function longLists() {
   assert.match(shown, new RegExp(`Only ${reading.data.checks.length} of 2001 are here`));
 }
 
+/** Orchard refuses a name with something hidden in it or a space at its end, and cuts a field in the middle of one. */
+function names() {
+  const check = (name, state = "skipped") => ({ name, state, on: "head" });
+  const alike = Array.from({ length: 18 }, (_, at) => check(`Rust tests on Linux, part ${at + 1} of 18`));
+  const { checks_not_run: listed } = apart(alike, [], true);
+  assert(listed.length <= 500);
+  const all = listed.split("; ");
+  const more = Number(all.pop().match(/^and (\d+) more$/)[1]);
+  assert.deepEqual([all, all.length + more], [alike.slice(0, all.length).map(({ name }) => name), 18]);
+  assert.equal(notPassed([check(`${"a".repeat(79)} b`, "failed")]), "a".repeat(79));
+  assert.equal(notPassed([check(" lint;\n\u202eall ", "failed"), check("\u200b", "failed")]), "lint, all; a check without a name");
+}
+
 async function strangers() {
   const [{ reading }] = read("strangers.json").steps[0].answers;
   const shown = panel(reading);
@@ -305,6 +475,77 @@ async function fourAtOnce(all, run) {
 const { token } = JSON.parse(readFileSync(join(HERE, "kind.json"), "utf8"));
 assert.deepEqual(token.slice(-2), ["--hostname", "github.com"], "Without a name gh gives the token of its default server");
 await fourAtOnce(readdirSync(join(HERE, "cases")).filter((name) => name.endsWith(".json")), (name) => playCase(name));
+{
+  const [step] = read("old-run.json").steps;
+  const pr = step.outside[0].body.data.node;
+  const [previous, current] = pr.tip.nodes[0].commit.checkSuites.nodes;
+  previous.conclusion = "FAILURE";
+  current.conclusion = "SUCCESS";
+  const jobs = pr.statusCheckRollup.contexts.nodes;
+  jobs[0].conclusion = "FAILURE";
+  jobs.push({ ...jobs[1], name: "safety", conclusion: "SKIPPED" });
+  pr.mergeStateStatus = "CLEAN";
+  const [{ reading }] = await play(step);
+  assert.equal(reading.fields.checks, "failed");
+  assert.equal(reading.fields.checks_ended_well, false);
+  assert.equal(reading.fields.not_passed, "safety");
+  assert.equal(reading.fields.checks_failed, "safety");
+  assert(reading.data.checks.some((job) => job.name === "safety" && job.required && job.state === "failed"));
+  const merge = read("merge.json").steps[9];
+  merge.outside = [merge.outside[0], ...step.outside];
+  const [answer] = await play(merge);
+  assert.match(answer.refused, /did not name them: safety/);
+}
+{
+  const [step] = read("old-run.json").steps;
+  const pr = step.outside[0].body.data.node;
+  const [one] = pr.tip.nodes[0].commit.checkSuites.nodes;
+  const jobs = pr.statusCheckRollup.contexts.nodes;
+  pr.mergeStateStatus = "CLEAN";
+  jobs[1].name = "safety";
+  jobs[0].startedAt = "2026-12-01T09:03:00Z";
+  one.updatedAt = jobs[0].completedAt = "2026-12-01T09:06:00Z";
+  one.conclusion = jobs[0].conclusion = "FAILURE";
+  const fields = async () => (await play(step))[0].reading.fields;
+  assert.equal((await fields()).checks_failed, "safety");
+  jobs[0].startedAt = "2026-12-01T08:59:00Z";
+  assert.equal((await fields()).checks, "passed");
+  jobs.shift();
+  jobs[0].startedAt = "2026-12-01T09:04:30Z";
+  one.conclusion = "CANCELLED";
+  const replaced = await fields();
+  assert.equal(replaced.checks_stopped, "");
+  assert.equal(replaced.checks, "passed");
+  assert(replaced.checks_ended_well);
+  one.conclusion = "TIMED_OUT";
+  const stopped = await fields();
+  assert.equal(stopped.checks_stopped, "CI");
+  assert(!stopped.checks_ended_well);
+  one.conclusion = null;
+  const queued = await fields();
+  assert.equal(queued.checks_running, 1);
+  assert.equal(queued.checks, "waiting");
+  assert.equal(queued.checks_ended_well, false);
+  one.conclusion = "CANCELLED";
+  one.updatedAt = "2026-12-01T09:04:00Z";
+  assert.equal((await fields()).checks, "passed");
+  jobs[0].conclusion = "SKIPPED";
+  const skipped = await fields();
+  assert.equal(skipped.checks_stopped, "CI");
+  assert(!skipped.checks_ended_well);
+  jobs.push({ ...jobs[0], name: "Build", conclusion: "SUCCESS" });
+  const partial = await fields();
+  assert.equal(partial.checks_stopped, "");
+  assert.equal(partial.checks_not_run, "safety");
+  assert.equal(partial.checks, "passed_some_skipped");
+  assert(partial.checks_ended_well);
+  for (const end of ["TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"]) {
+    one.conclusion = end;
+    const strict = await fields();
+    assert.equal(strict.checks_stopped, "CI");
+    assert(!strict.checks_ended_well);
+  }
+}
 // A local hold taken during the last label check stops both kinds of write.
 for (const name of ["merge.json", "merge-queue.json"]) {
   const step = read(name).steps.find(({ answers }) => answers[0].did);
@@ -346,6 +587,7 @@ for (const action of ["comment", "answer"]) {
 }
 await fourAtOnce(FAULTS, withFault);
 await longLists();
+names();
 await strangers();
 merges();
 console.log(`All cases fit, and ${FAULTS.length} deliberate faults were noticed.`);

@@ -364,7 +364,7 @@ async fn view_on_acceptance(
 /// question of the wish `own`, and what is [`LEFT`] is only left while the run whose agent asked still stands and the owner
 /// did not put it away. It does not matter what somebody asked for since: if that is not about these files, see
 /// [`Store::ask_what_is_left`]. Once another run handed the same in, nobody asks either any more, and the next look has to.
-async fn kept_for_owner(
+pub(crate) async fn kept_for_owner(
     tx: &mut SqliteConnection,
     space: &str,
     (task, line, files): (&str, &str, &str),
@@ -724,7 +724,11 @@ fn may(row: &SqliteRow, wish: Option<&WishView>, accepting: bool) -> Result<Opti
 }
 
 /// Opening something new pushes a commit first, so either of the two is enough.
-async fn needs(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Option<NeedsPerson>> {
+pub(crate) async fn needs(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<Option<NeedsPerson>> {
     let push = held(tx, space, Action::Push, About::Task(task)).await?;
     Ok(match push {
         Some(push) => Some(push),

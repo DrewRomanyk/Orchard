@@ -26,7 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub use changes::{Becomes, ChangedName, Changes, FileChange};
+pub use changes::{Becomes, ChangedName, Changes, FileChange, Special};
 pub use files::{LeftOut, Misplaced, Named, NotRead, Reason, SAVES_LEAVE, has_room, read_file};
 pub(crate) use folder::empty_repository;
 pub use folder::{move_away, park, remove, remove_what_moved};

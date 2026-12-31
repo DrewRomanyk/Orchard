@@ -27,6 +27,7 @@ pub mod question;
 #[cfg(test)]
 mod random;
 pub mod request;
+pub mod request_checks;
 pub mod review;
 pub mod rollout;
 pub mod room;

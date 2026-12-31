@@ -616,7 +616,7 @@ function UpdateLine({ line: { at, news, action }, fresh, badge = true, artifact,
         {said.map((one, i) => (
           <p key={one.id} className={action ? "text-muted-foreground" : undefined}>
             <span className={action ? undefined : "font-semibold"}><Inert text={one.says} /></span>
-            {fresh && badge && i === 0 && <span className="ml-2 rounded-full bg-working-soft px-1.75 text-xs font-semibold text-working">New</span>}
+            {fresh && badge && i === 0 && <> <span className="ml-1 rounded-full bg-working-soft px-1.75 text-xs font-semibold text-working">New</span></>}
             {one.request?.outcome !== undefined && <span className="text-muted-foreground"> · <Inert text={outcomeSaid(one.request.outcome, kind)} /></span>}
             {!ofVersion(one) && changed(one) && <span className="text-muted-foreground"> · <Inert text={changed(one)!} /></span>}
           </p>

@@ -782,6 +782,9 @@ fn request(view: AskedView, happened_to: Option<String>) -> AskedOutside {
         since: view.asked_at.map(moment),
         until: view.until.map(moment),
         next_at: view.next_at.map(moment),
+        retry_waits: view
+            .retry_waits
+            .then(|| "The retry waits for the task to come back.".into()),
         stopped: view.stopped.map(|stopped| match stopped {
             Stopped::NewVersion => AskedStop::NewVersion,
             Stopped::Real => AskedStop::Real,

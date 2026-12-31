@@ -21,6 +21,7 @@ use orchard_core::{
     point::{Point as Reached, Reading, Stage},
     priority::{self, Turn, held_up},
     question::{Kind, State},
+    request_checks::Stands as OfRequest,
     review::{Scope, Word as Says},
     tries::{Next, No, capital},
     wait::{Step, accepted},
@@ -594,6 +595,18 @@ fn models(all: &[store::Named]) -> Vec<Model> {
     models.collect()
 }
 
+pub(super) fn together<'a>(steps: impl Iterator<Item = (&'a String, bool, bool)>) -> Vec<String> {
+    use orchard_core::accept::{Step, checks_may_accept};
+    let can = steps.filter(|&(_, is_review, designs)| {
+        checks_may_accept(Step {
+            is_review,
+            designs,
+            next_follows: true,
+        })
+    });
+    can.map(|(name, _, _)| name.clone()).collect()
+}
+
 pub fn task(view: &store::TaskView, around: &Around) -> Task {
     let design = &view.summary;
     let revisions = view.revisions.iter().map(|revision| RevisionLine {
@@ -603,6 +616,21 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
     });
     let snapshot = brief::snapshot(view);
     Task {
+        checks_choice: view.checks_choice,
+        checks_under: view.checks_choice.map(|_| view.checks_under.clone()),
+        lead_by_hand: view.lead_by_hand(),
+        checks_together: snapshot
+            .as_ref()
+            .ok()
+            .filter(|_| view.lead_may_accept.is_none())
+            .map(|one| {
+                together(
+                    one.workflow
+                        .steps
+                        .iter()
+                        .map(|step| (&step.name, step.is_review(), step.is_design())),
+                )
+            }),
         summary: with_room(summary(&design.line()), &around.no_room),
         outcome: view.outcome.clone(),
         design: Design {
@@ -1087,6 +1115,15 @@ fn phase(
                 .filter(|_| full.base.as_ref() != Some(&one.commit))
                 .map(|copied| copied.test_it(&one.commit)),
             steered: (one.steered.as_ref()).map(|one| steered(one, &around.products)),
+            checks_first: line.checks_first.then_some(true),
+            request_checks: request_checks(&line.request_checks).or_else(|| {
+                let decision = one.decision.as_ref()?;
+                let names = decision.not_run.as_deref()?;
+                Some(RequestChecks {
+                    says: orchard_core::request_checks::did_not_run(names, decision.by_checks),
+                    passed: None,
+                })
+            }),
             ..result(one)
         }),
         delivery: (line.status == Status::Done && !full.read_only)
@@ -1286,6 +1323,12 @@ fn not_gone_on(over: store::Over, says: &str) -> String {
 }
 
 fn result(result: &store::ResultView) -> PhaseResult {
+    let (tests, files): (Vec<_>, Vec<_>) = result
+        .looked
+        .iter()
+        .flat_map(|look| &look.tests)
+        .cloned()
+        .partition(|name| orchard_core::touched::test_file(name));
     PhaseResult {
         id: result.id.clone(),
         commit: result.commit.clone(),
@@ -1305,6 +1348,9 @@ fn result(result: &store::ResultView) -> PhaseResult {
             at: decision.at.clone(),
             note: some(&decision.note),
             lead_said: decision.lead_said.clone(),
+            by_checks: decision.by_checks.then(|| ByChecks {
+                tests: tests.clone(),
+            }),
             checks: decision.rested_on.as_ref().map(|then| {
                 let checks = then.checks.iter();
                 let checks = checks.map(|(name, state, attempt)| CheckThen {
@@ -1333,6 +1379,24 @@ fn result(result: &store::ResultView) -> PhaseResult {
             note: some(&offer.note),
             repair: some(&offer.repair),
         }),
+        checks_first: None,
+        request_checks: None,
+        checks_left: result
+            .looked
+            .as_ref()
+            .and_then(|looked| looked.because.clone()),
+        check_uncertain: result
+            .looked
+            .as_ref()
+            .and_then(|one| one.uncertain.then_some(true)),
+        files_incomplete: result
+            .looked
+            .as_ref()
+            .and_then(|one| one.incomplete.then_some(true)),
+        checks_touched: (!files.is_empty()).then_some(files),
+        tests_touched: (!tests.is_empty()
+            && !result.decision.as_ref().is_some_and(|one| one.by_checks))
+        .then_some(tests),
         test_it: None,
         steered: None,
         findings: (!result.findings.is_empty())
@@ -1352,6 +1416,13 @@ fn result(result: &store::ResultView) -> PhaseResult {
             claims.collect()
         }),
     }
+}
+
+fn request_checks(stands: &OfRequest) -> Option<RequestChecks> {
+    Some(RequestChecks {
+        says: stands.words()?,
+        passed: (*stands == OfRequest::Passed).then_some(true),
+    })
 }
 
 fn steered(one: &store::Steered, products: &BTreeMap<String, String>) -> Steered {
@@ -2160,7 +2231,10 @@ pub fn then(
         account_id: one.account,
         approval: one.approval,
         at: moment(one.at),
-        detail,
+        detail: detail.or_else(|| {
+            one.after_files
+                .then(|| "Starts if the files need no decision from you.".into())
+        }),
     });
     let goes_on = goes_on
         .into_iter()
@@ -3337,11 +3411,15 @@ fn phase_item(
     if let Some(account) = around.limits.held_start(phase)
         && is_about_to(task, &phase.id)
     {
-        let name = around.account(account);
+        let limit = reached_limit(&around.account(account));
+        let detail = match phase.status {
+            Status::Result => format!("A result is ready. {limit}"),
+            _ => limit,
+        };
         return Some(InboxItem {
             section: Section::Waiting,
             kind: InboxKind::Waiting,
-            detail: reached_limit(&name),
+            detail,
             at: run.and_then(|run| run.ended_at.clone()).unwrap_or(base.at),
             ..base
         });
@@ -3382,6 +3460,22 @@ fn phase_item(
                 "You interrupted it. It goes on with your words as soon as its end is confirmed."
                     .into(),
             at: run.and_then(|run| run.ended_at.clone()).unwrap_or(base.at),
+            ..base
+        });
+    }
+    if phase.checks_first {
+        let result = phase.result.as_ref()?;
+        return Some(InboxItem {
+            section: match task.plan.held {
+                true => Section::Waiting,
+                false => Section::Working,
+            },
+            kind: InboxKind::Waiting,
+            detail: match task.plan.held {
+                true => "Orchard looks at its checks once the project goes on.".into(),
+                false => "Orchard looks at its checks first.".into(),
+            },
+            at: result.at.clone(),
             ..base
         });
     }

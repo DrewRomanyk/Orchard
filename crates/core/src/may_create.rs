@@ -62,6 +62,8 @@ pub struct Begins {
 #[derive(Clone, Copy, Debug)]
 pub struct Work<'a> {
     pub lead_accepted: bool,
+    /// A step of it. The owner accepted the last one in any case.
+    pub checks_accepted: bool,
     pub any_check: bool,
     pub all_passed: bool,
     /// Files that GitHub can run, also those that are gone now.
@@ -100,6 +102,8 @@ impl Right {
             .collect();
         Some(if work.lead_accepted {
             "The Lead accepted a result of it, and not you.".into()
+        } else if work.checks_accepted {
+            "Its checks accepted a step of it, and not you.".into()
         } else if !work.any_check {
             "No check ran on it.".into()
         } else if !work.all_passed {
@@ -300,6 +304,7 @@ mod tests {
         let now = bound();
         let fine = Work {
             lead_accepted: false,
+            checks_accepted: false,
             any_check: true,
             all_passed: true,
             programs: &[],
@@ -370,6 +375,13 @@ mod tests {
             ),
             (
                 Work {
+                    checks_accepted: true,
+                    ..fine
+                },
+                "its checks accepted",
+            ),
+            (
+                Work {
                     any_check: false,
                     ..fine
                 },
@@ -426,6 +438,7 @@ mod tests {
         let now = bound();
         let work = Work {
             lead_accepted: false,
+            checks_accepted: false,
             any_check: true,
             all_passed: true,
             programs: &[],
@@ -444,6 +457,7 @@ mod tests {
         now.signed_in = "kim-at-tide".into();
         let work = Work {
             lead_accepted: false,
+            checks_accepted: false,
             any_check: true,
             all_passed: true,
             programs: &[],

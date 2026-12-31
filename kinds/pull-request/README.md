@@ -25,6 +25,10 @@ Without a sign-in that it can reach, the kind opens no pull request either. In t
 | `checks` | Check runs and commit statuses of the newest commit, and of the test merge that GitHub makes of it and its target branch. If that has any, the required ones have to pass there. `passed`: each one that is required succeeded, and none failed. `passed_some_skipped`: a required one was skipped or neutral, which is enough for GitHub. If none is required, each skipped one counts. `none`: there is none, and none is required. |
 | `checks_ended_well` | `true` if `checks` is `passed` or `passed_some_skipped`, `false` if a check failed or runs or there is none, unknown if `checks` is. Without it, a repository that demands no check would be "ready" in the minute before its first check appears. |
 | `merge` | `mergeStateStatus`. `ready_without_all_checks`: only checks that are not required did not pass. `not_allowed_yet`: a rule of the branch blocks it. `needs_update`: the rules want the newest commits of the target branch first. |
+| `checks_running` | Jobs at work, plus workflows in the queue or between jobs with none at work yet. |
+| `checks_failed` | Only the conclusion or state `failure`. It goes back to the agent. |
+| `checks_stopped` | `cancelled`, `timed_out`, `action_required`, `stale`, `startup_failure`, and `error` of a commit status, which GitHub gives if a service broke. The owner looks. |
+| `checks_not_run` | `skipped` and `neutral`, and a required one that nobody reported for this commit |
 | `not_passed` | The names of the checks that did not pass, for the question before a merge. |
 | `changes_requested` | People and apps that may write and want changes. |
 | `review` | `reviewDecision`. GitHub can still count an approval of an older commit. |
@@ -71,6 +75,7 @@ An [override](../../contracts/artifact/README.md#what-is-different-for-the-owner
   - if the test merge has checks, but a required one stands only at the newest commit.
   - if a rule names an app and there is only a commit status of that name, because GitHub does not say which app wrote it.
 - **Only the newest run of a workflow meets a requirement,** and only if a push, a pull request, a review or a deployment started it. Runs that somebody started by hand are left out, as at GitHub.
+- **A cancelled run or job can be replaced** by a higher run number on the same commit, workflow and event. [Which answers count](../../docs/decisions/012-who-decides.md).
 - **A merge although a check did not pass** needs its name in the input `despite`. The question begins with those names, and the program refuses if another one failed since.
 - **What it opened counts only once Orchard found it itself,** with the branch and the commit that Orchard pushed. So `create.mjs` tries nothing twice and looks for nothing.
 - **`was_draft` and `drafts_again` come from GitHub's own history,** because your rules rest at a pull request that ever was a draft until you say yes to it. The program asks for the number of entries and never counts a list that can be cut off. If GitHub keeps a part of that back, both are unknown, and nothing happens by itself. We have not seen the server of a company yet.

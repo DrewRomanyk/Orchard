@@ -758,6 +758,12 @@ pub enum TakenBack {
     OlderDraft,
 }
 
+const CURRENT_SENDING: &str =
+    "SELECT s.space,s.id,s.task,s.line,s.files,s.commit_id FROM sendings s
+    JOIN artifacts a ON a.space=s.space AND a.id=s.artifact AND a.version=s.commit_id
+    WHERE s.state='opened' AND s.stood='open' AND s.later IS NULL AND s.as_sent
+        AND NOT a.gone AND s.commit_id<>''";
+
 /// Nothing is pushed when the final result has the files already in this
 /// pull request. Only that sending and that head gain its new acceptance.
 pub(crate) async fn record_acceptance(
@@ -766,14 +772,12 @@ pub(crate) async fn record_acceptance(
     sending: &str,
     result: &str,
 ) -> Result<()> {
-    sqlx::query(
+    sqlx::query(&format!(
         "INSERT OR IGNORE INTO sending_results(space,sending,commit_id,result,first)
         SELECT s.space,s.id,s.commit_id,t.result,0 FROM task_results t
-        JOIN sendings s ON s.space=t.space AND s.task=t.task AND s.line=t.line AND s.files=t.files
-        JOIN artifacts a ON a.space=s.space AND a.id=s.artifact AND a.version=s.commit_id
-        WHERE t.space=? AND s.id=? AND t.result=? AND s.state='opened' AND s.stood='open'
-        AND s.later IS NULL AND s.as_sent AND NOT a.gone AND s.commit_id<>''",
-    )
+        JOIN ({CURRENT_SENDING}) s ON s.space=t.space AND s.task=t.task AND s.line=t.line AND s.files=t.files
+        WHERE t.space=? AND s.id=? AND t.result=?"
+    ))
     .bind(space)
     .bind(sending)
     .bind(result)
@@ -804,7 +808,6 @@ async fn sending_state(
                         instr(lower(a.link),lower('https://'||s.host||'/'||s.repository||'/pull/'))=1))
         ), links AS (
             SELECT id AS sending,result,0 AS uncertain FROM sent
-            UNION ALL SELECT ?4,?5,0 WHERE ?4 IS NOT NULL
             UNION ALL
             SELECT s.id,h.result,0 FROM sent s JOIN sending_results h
                 ON h.space=?1 AND h.sending=s.id AND h.commit_id=?3
@@ -813,17 +816,27 @@ async fn sending_state(
                 JOIN results r ON r.space=p.space AND r.phase=p.id AND r.files=s.files
                 WHERE s.by_design IS NOT NULL AND NOT EXISTS (
                     SELECT 1 FROM sending_results h WHERE h.space=?1 AND h.sending=s.id AND h.first)
+        ), accepted AS (
+            SELECT l.sending,r.rowid AS turn FROM links l
+            JOIN results r ON r.space=?1 AND r.id=l.result
+            JOIN result_decisions d ON d.space=r.space AND d.result=r.id
+            WHERE NOT l.uncertain AND r.decision='accepted' AND NOT r.superseded AND d.role='owner'
+            UNION ALL
+            -- Preview the link record_acceptance would add for a final result.
+            SELECT s.id,r.rowid FROM ({CURRENT_SENDING}) s
+            JOIN phases p ON p.space=s.space AND p.task=s.task AND p.line=s.line AND NOT p.designs
+            JOIN results r ON r.space=p.space AND r.phase=p.id AND r.files=s.files
+            WHERE s.space=?1 AND s.id=?4 AND s.commit_id=?3 AND r.id=?5 AND r.decision IS NULL AND NOT r.superseded
+                AND NOT EXISTS (SELECT 1 FROM phases later
+                    WHERE later.space=p.space AND later.line=p.line AND later.position>p.position
+                    AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=later.space AND x.phase=later.id))
         )
         SELECT (SELECT l.uncertain FROM links l JOIN results old ON old.space=?1 AND old.id=l.result
         WHERE (old.superseded AND old.decision='accepted' OR old.decision='sent_back') AND NOT EXISTS (
-            SELECT 1 FROM links newer JOIN sent accepted ON accepted.id=newer.sending
-            JOIN sent previous ON previous.id=l.sending AND previous.line=accepted.line
-            JOIN results r ON r.space=?1 AND r.id=newer.result
-            LEFT JOIN result_decisions d ON d.space=r.space AND d.result=r.id
-            WHERE NOT newer.uncertain AND (accepted.id=previous.id OR
-                (accepted.host,accepted.repository,accepted.number)=(previous.host,previous.repository,previous.number))
-                AND r.rowid>old.rowid AND NOT r.superseded
-                AND (r.decision='accepted' AND d.role='owner' OR r.decision IS NULL AND r.id=?5))
+            SELECT 1 FROM accepted newer JOIN sent current ON current.id=newer.sending
+            JOIN sent previous ON previous.id=l.sending AND previous.line=current.line
+            WHERE newer.turn>old.rowid AND (current.id=previous.id OR
+                (current.host,current.repository,current.number)=(previous.host,previous.repository,previous.number)))
         ORDER BY l.uncertain LIMIT 1), EXISTS (SELECT 1 FROM sent WHERE state<>'opened')"
     ))
     .bind(space)

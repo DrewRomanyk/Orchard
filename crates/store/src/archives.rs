@@ -251,6 +251,7 @@ impl Store {
             .bind(pause)
             .execute(&mut *tx)
             .await?;
+        crate::requests_outside::reconsider(&mut tx, space, project, at).await?;
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(stopped))
@@ -632,6 +633,10 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
         ("DELETE FROM phases WHERE space=? AND id IN ", &ids),
         // One that no worker took names none.
         ("DELETE FROM deliveries WHERE space=? AND phase IN ", &ids),
+        (
+            "DELETE FROM request_checks WHERE space=? AND artifact IN ",
+            &artifacts,
+        ),
         ("DELETE FROM artifacts WHERE space=? AND id IN ", &artifacts),
     ] {
         sqlx::query(&format!("{statement}(SELECT value FROM json_each(?))"))

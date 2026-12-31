@@ -12,6 +12,7 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 use crate::{
     beforehand::{Beforehand, read},
     checks::CheckState,
+    request_checks,
     runs::Reason,
     values::{PhaseFacts, from_json, json},
     workers::Worker,
@@ -94,13 +95,7 @@ pub(crate) async fn due(
     task: &str,
     phase: &str,
 ) -> Result<Option<(Beforehand, i64, No)>> {
-    let Some(one) = read(tx, space, Some(task)).await?.remove(task) else {
-        return Ok(None);
-    };
-    if one.may_try().is_none() {
-        return Ok(None);
-    }
-    let Some(facts) = PhaseFacts::read(tx, space, phase).await? else {
+    let Some((one, facts)) = covered(tx, space, task, phase).await? else {
         return Ok(None);
     };
     let (last, status) = (facts.generation, facts.status);
@@ -110,17 +105,36 @@ pub(crate) async fn due(
     })
 }
 
-/// The same for a result that a Lead could have.
+/// The newest yes of the task, if it still allows a try, and how the phase stands.
+async fn covered(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    phase: &str,
+) -> Result<Option<(Beforehand, PhaseFacts)>> {
+    let one = read(tx, space, Some(task)).await?.remove(task);
+    let Some(one) = one.filter(|one| one.may_try().is_some()) else {
+        return Ok(None);
+    };
+    Ok(PhaseFacts::read(tx, space, phase)
+        .await?
+        .map(|facts| (one, facts)))
+}
+
+/// Whether the result goes back to its agent first, or can still do that because not every check ended.
+/// Nobody else has it until then.
 pub(crate) async fn goes_back(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<bool> {
     let task: Option<String> = sqlx::query_scalar("SELECT task FROM phases WHERE space=? AND id=?")
         .bind(space)
         .bind(phase)
         .fetch_one(&mut *tx)
         .await?;
-    Ok(match task {
-        Some(task) => due(tx, space, &task, phase).await?.is_some(),
-        None => false,
-    })
+    let Some(task) = task else { return Ok(false) };
+    let Some((one, facts)) = covered(tx, space, &task, phase).await? else {
+        return Ok(false);
+    };
+    let next = next_of(tx, space, &one, phase, facts.status).await?;
+    Ok(matches!(next, Next::Again(_) | Next::Later))
 }
 
 async fn next_of(
@@ -163,7 +177,10 @@ async fn next_of(
     let ended = match status {
         // Checks are only known for the current save, and a result always is one.
         Status::Result if proposed.is_some() && proposed == files => {
-            Ended::Result(checks(tx, space, phase).await?)
+            let mut all = checks(tx, space, phase).await?;
+            let of_request = request_checks::of_step(tx, space, one, phase).await?;
+            of_request.beside(&mut all);
+            Ended::Result(all)
         }
         Status::Stopped | Status::Continue if no_result => Ended::NoResult,
         _ => Ended::Otherwise,
@@ -188,14 +205,22 @@ async fn next_of(
         changed |= unsaved || files.is_some_and(|files| files != from);
     }
     let before = rows.iter().map(no).collect::<Result<Vec<_>>>()?;
-    Ok(next(Standing {
+    let next = next(Standing {
         allowed: one.tries,
         used: one.used,
         ended: &ended,
         last_to_change: row.try_get("last_to_change")?,
         before: &before,
         changed,
-    }))
+    });
+    // What Orchard left to the owner stays theirs, also if a check runs again and fails.
+    if matches!(next, Next::Again(_) | Next::Later)
+        && matches!(ended, Ended::Result(_))
+        && request_checks::is_left(tx, space, phase, one.number).await?
+    {
+        return Ok(Next::Nothing);
+    }
+    Ok(next)
 }
 
 async fn checks(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<Vec<Check>> {

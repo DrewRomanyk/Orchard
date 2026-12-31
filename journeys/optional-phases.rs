@@ -84,6 +84,8 @@ async fn approves_with(
             keep: false,
             starts_from: &from,
             tries: 0,
+            checks_accept: None,
+            request_checks: false,
         }),
         drafts: None,
         optional: chosen,
@@ -196,6 +198,7 @@ async fn does(desk: &Desk, task: &str, name: &str) -> Result<String> {
     desk.store.lease(&handed.worker, order_policy()).await?;
     let result = desk.propose(&handed).await?;
     let decide = Decide {
+        touched: None,
         result: &result,
         commit: "base",
         publication,
@@ -547,6 +550,7 @@ async fn ends(desk: &Desk, handed: &Handed, commit: &str, accepts: bool) -> Resu
             WHERE id=?)";
         let publication = sqlx::query_scalar(publication).bind(&handed.worker.phase);
         let decide = Decide {
+            touched: None,
             result: &result,
             commit,
             publication: publication.fetch_one(&desk.raw).await?,
@@ -799,6 +803,8 @@ async fn a_failed_check_goes_back_to_the_last_step_that_is_on_and_changes_files(
             keep: false,
             starts_from: &from,
             tries: 1,
+            checks_accept: None,
+            request_checks: false,
         }),
         ..first(&off)
     };

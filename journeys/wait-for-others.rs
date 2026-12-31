@@ -545,6 +545,8 @@ async fn an_approval_names_no_phase_that_had_a_worker() -> Result<()> {
                 keep: false,
                 starts_from: &from,
                 tries: 0,
+                checks_accept: None,
+                request_checks: false,
             },
             publication: 1,
             newest: 1,

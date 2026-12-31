@@ -72,6 +72,15 @@ async fn without_lines(
     if version < 97 {
         gone += "DROP TRIGGER sending_result_changed; DROP TABLE sending_results;";
     }
+    if version < 99 {
+        gone += "DROP TABLE request_checks; DROP TABLE request_waits;
+            ALTER TABLE beforehand DROP COLUMN request_checks;
+            ALTER TABLE beforehand DROP COLUMN request_stop;
+            ALTER TABLE result_decisions DROP COLUMN not_run;";
+    }
+    if version < 98 {
+        gone += "DROP TABLE check_looks; ALTER TABLE beforehand DROP COLUMN checks_accept;";
+    }
     if no_changes {
         gone += "DROP TABLE lines;";
     }
@@ -102,7 +111,7 @@ const TABLES: [&str; 3] = ["phases", "sendings", "create_wishes"];
 
 #[tokio::test]
 async fn a_task_from_before_is_one_change_with_its_yes_unchanged() -> Result<()> {
-    for version in [95, 96, 97, orchard_store::VERSION - 1] {
+    for version in [95, 96, 97, 98, 99] {
         goes_on_without(&TABLES, true, version).await?;
     }
     Ok(())

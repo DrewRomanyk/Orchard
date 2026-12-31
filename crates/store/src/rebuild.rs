@@ -50,6 +50,11 @@ pub(crate) async fn finding_answers(tx: &mut SqliteConnection) -> Result<()> {
     anew(tx, "finding_answers", &[]).await
 }
 
+/// Before this, only the owner or the Lead decided about a result. Each of those stays as it is.
+pub(crate) async fn decisions(tx: &mut SqliteConnection) -> Result<()> {
+    anew(tx, "result_decisions", &[]).await
+}
+
 /// A page can still have a file by number after another page deleted its project.
 pub(crate) async fn evidence_files(tx: &mut SqliteConnection) -> Result<()> {
     anew(tx, "evidence_files", &[]).await?;

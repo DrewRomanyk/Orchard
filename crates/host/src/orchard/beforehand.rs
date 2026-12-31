@@ -86,7 +86,7 @@ impl Orchard {
         }
     }
 
-    fn tasks_changed(&self, tasks: Vec<String>) {
+    pub(super) fn tasks_changed(&self, tasks: Vec<String>) {
         if !tasks.is_empty()
             && let Some(outside) = self.outside.get()
         {
@@ -98,6 +98,9 @@ impl Orchard {
     }
 
     async fn start_approved(&self) {
+        self.wait_for_request_checks().await;
+        // What it accepts can bring the next step its turn.
+        self.accept_by_checks().await;
         let found = match self.store.to_start(SPACE).await {
             Ok(found) => found,
             Err(error) => return eprintln!("What may start by itself is not known: {error}"),
@@ -441,6 +444,7 @@ impl Orchard {
         &self,
         tap: Tap<'_>,
         starts: Option<&'a crate::types::ByItself>,
+        checks: Option<&'a [store::ProjectCheck]>,
         phases: &'a [(String, i64)],
         asks: &'a store::Asks,
     ) -> Reply<Option<ByItself<'a>>> {
@@ -455,6 +459,8 @@ impl Orchard {
             keep: starts.keep == Some(true),
             starts_from: &starts.starts_from,
             tries: starts.tries.unwrap_or(0),
+            checks_accept: checks,
+            request_checks: starts.request_checks == Some(true),
             ..self.by_itself(tap, account, who, asks).await?
         }))
     }
@@ -484,6 +490,8 @@ impl Orchard {
             keep: false,
             starts_from: "",
             tries: 0,
+            checks_accept: None,
+            request_checks: false,
         })
     }
 }

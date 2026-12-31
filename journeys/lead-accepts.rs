@@ -415,7 +415,7 @@ impl Trial {
         let store = &self.desk.store;
         let change = store.change_project(tap(), &self.project, settings(&new), settings(&old));
         done(change.await?);
-        done(store.renew_checks(tap(), task, &new, &old).await?);
+        done(store.renew_checks(tap(), task, &new, &old, None).await?);
         self.check(CheckState::Pass).await
     }
 
@@ -454,6 +454,7 @@ impl Trial {
 
     async fn decide(&self, result: &str, task: &str, verdict: Verdict) -> Result<Tapped<()>> {
         let decide = Decide {
+            touched: None,
             result,
             commit: task,
             publication: 1,
@@ -689,6 +690,8 @@ async fn what_goes_back_by_itself_is_not_for_the_lead() -> Result<()> {
             keep: false,
             starts_from: &from,
             tries,
+            checks_accept: None,
+            request_checks: false,
         };
         let shown = StartsByItself {
             starts,
@@ -731,10 +734,13 @@ async fn a_doubt_gives_the_result_to_the_owner() -> Result<()> {
     };
 
     let steering = Touched {
+        incomplete: false,
+        uncertain: false,
         steering: vec!["AGENTS.md".into()],
         checks: vec!["check.sh".into()],
         others: vec!["tests/loud.rs".into()],
         unread: vec!["bell.png".into()],
+        ..Touched::default()
     };
     let (_, result) = trial.built().await?;
     let why = "The change touches files that agents follow: AGENTS.md. The change touches what a \

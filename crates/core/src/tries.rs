@@ -17,6 +17,7 @@ pub enum No {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failed {
     pub name: String,
+    /// 0 for one of the pull request. Without an output nobody knows then what it said.
     pub attempt: i64,
     pub output: String,
 }
@@ -120,6 +121,9 @@ pub fn next(at: Standing<'_>) -> Next {
 }
 
 fn failed_alike(before: &[No], now: &Failed) -> bool {
+    if now.attempt == 0 && now.output.is_empty() {
+        return false;
+    }
     let earlier = before.iter().filter_map(|no| match no {
         No::Checks(failed) => Some(failed),
         No::NoResult => None,
@@ -300,6 +304,17 @@ mod tests {
         assert_eq!(why(next(at(&same, &longer))), Some(alike));
         let other = result("Other words");
         assert!(matches!(next(at(&other, &before)), Next::Again(_)));
+        // Two that said nothing are alike only if Orchard ran them itself.
+        for (attempt, again) in [(0, true), (1, false)] {
+            let silent = Failed {
+                attempt,
+                ..failed("Unit tests", "")
+            };
+            let before = [No::Checks(vec![silent.clone()])];
+            let ended = Ended::Result(vec![Check::Failed(silent)]);
+            let next = next(at(&ended, &before));
+            assert_eq!(matches!(next, Next::Again(_)), again, "{next:?}");
+        }
         let lint = [No::Checks(vec![failed("Lint", "Other words")])];
         assert!(matches!(next(at(&other, &lint)), Next::Again(_)));
     }

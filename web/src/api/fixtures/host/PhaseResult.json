@@ -10,6 +10,10 @@
       "with": "lead"
     },
     "publication": 3,
+    "requestChecks": {
+      "passed": true,
+      "says": "The checks of the pull request passed."
+    },
     "revision": 1,
     "steered": {
       "plugins": [
@@ -28,6 +32,72 @@
       "remove": "git …",
       "take": "git …"
     }
+  },
+  {
+    "at": "2026-12-21T22:20:00Z",
+    "checksFirst": true,
+    "commit": "c1",
+    "gaps": [],
+    "id": "r-1",
+    "publication": 3,
+    "requestChecks": {
+      "passed": true,
+      "says": "The checks of the pull request passed."
+    },
+    "revision": 1,
+    "steered": {
+      "plugins": [
+        "t3-code",
+        "omnigent"
+      ],
+      "products": [
+        "T3 Code",
+        "Omnigent"
+      ],
+      "word": "unknown"
+    },
+    "summary": "Done.",
+    "testIt": {
+      "folder": "/tide-try-c1",
+      "remove": "git …",
+      "take": "git …"
+    }
+  },
+  {
+    "at": "2026-12-21T22:20:00Z",
+    "commit": "c1",
+    "decision": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "orchard",
+      "byChecks": {
+        "tests": [
+          "tests/ring.rs"
+        ]
+      },
+      "checks": [
+        {
+          "attempt": 1,
+          "name": "test",
+          "state": "pass"
+        }
+      ],
+      "kind": "accepted",
+      "reviews": [
+        {
+          "resultId": "r-0",
+          "word": "clear"
+        }
+      ]
+    },
+    "gaps": [],
+    "id": "r-1",
+    "publication": 3,
+    "review": {
+      "generation": 1,
+      "word": "clear"
+    },
+    "revision": 1,
+    "summary": "Done."
   },
   {
     "at": "2026-12-21T22:20:00Z",
@@ -67,6 +137,11 @@
   },
   {
     "at": "2026-12-21T22:20:00Z",
+    "checkUncertain": true,
+    "checksLeft": "The result names a gap.",
+    "checksTouched": [
+      "check.sh"
+    ],
     "commit": "c1",
     "decision": {
       "at": "2026-12-21T22:20:00Z",
@@ -89,6 +164,7 @@
       ],
       "setting": 2
     },
+    "filesIncomplete": true,
     "findings": [
       {
         "evidence": "Ran it.",
@@ -131,6 +207,9 @@
       }
     ],
     "publication": 3,
+    "requestChecks": {
+      "says": "The checks of the pull request passed."
+    },
     "review": {
       "generation": 1,
       "scope": "outside",
@@ -148,6 +227,9 @@
       ],
       "word": "yes"
     },
-    "summary": "Done."
+    "summary": "Done.",
+    "testsTouched": [
+      "tests/ring.rs"
+    ]
   }
 ]

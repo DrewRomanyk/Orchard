@@ -145,6 +145,8 @@ impl Work {
             keep: false,
             starts_from: &from,
             tries: 0,
+            checks_accept: None,
+            request_checks: false,
         };
         let yes = Approve {
             revision: 1,
@@ -286,6 +288,7 @@ impl Work {
 
     async fn accepts(&self, result: &str, commit: &str) -> Result<Tapped<()>> {
         let decide = Decide {
+            touched: None,
             result,
             commit,
             publication: 1,
@@ -504,6 +507,7 @@ async fn the_owner_sends_findings_with_one_tap_and_sees_what_became_of_each() ->
     // Nobody decided about that yet, and the owner sends another one again. Only that one is open.
     let again = [chosen(2, Follow, "Everybody")];
     let send = Decide {
+        touched: None,
         result: &second,
         commit: "c2",
         publication: 1,
@@ -692,6 +696,7 @@ async fn what_the_owner_set_aside_since_cannot_be_repaired_behind_their_back() -
     for (commit, choice) in [("c3", SetAside), ("c4", Follow)] {
         let sent = [chosen(1, choice, ""), chosen(2, Follow, "")];
         let back = Decide {
+            touched: None,
             result: &result,
             commit: if choice == SetAside { "c2" } else { "c3" },
             publication: 1,
@@ -783,6 +788,7 @@ async fn two_steps_that_review_one_commit_stand_side_by_side() -> Result<()> {
 async fn a_review_that_went_back_to_its_reviewer_counts_no_more() -> Result<()> {
     let (work, review) = Work::reviewed().await?;
     let back = Decide {
+        touched: None,
         result: &review,
         commit: "c1",
         publication: 1,

@@ -446,6 +446,11 @@ impl Change {
 
     async fn sent_as(&self, id: &str, commit: &str) -> Result<String> {
         let result = self.desk.accept_all(&self.task).await?;
+        self.sent_result(id, commit, &result).await?;
+        Ok(result)
+    }
+
+    async fn sent_result(&self, id: &str, commit: &str, result: &str) -> Result<()> {
         let sql =
             "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,
                 parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,
@@ -454,14 +459,14 @@ impl Change {
                 files,'Kim','Alarms','','',1,?5,?3,'opened',7,'open','yes','yes',?4,?2||'-1'
                 FROM results WHERE id=?1";
         let done = sqlx::query(sql)
-            .bind(&result)
+            .bind(result)
             .bind(&self.task)
             .bind(commit)
             .bind(&self.id)
             .bind(tap().owner)
             .bind(id);
         assert_eq!(done.execute(&self.desk.raw).await?.rows_affected(), 1);
-        Ok(result)
+        Ok(())
     }
 
     /// How many are deleted and still count for others, with nothing in it that anybody can read.
@@ -1273,7 +1278,8 @@ async fn checks_and_reviews_in_orchard_count_for_exactly_the_commit_that_it_sent
     // The owner accepted it. Without their word, and without a review, nobody has looked at it.
     let as_the = async |role: &str| {
         let sql = "UPDATE result_decisions SET role=?1,
-            permission=iif(?1='owner','own_tap','setting'), setting=iif(?1='owner',NULL,1),
+            permission=CASE ?1 WHEN 'owner' THEN 'own_tap' WHEN 'checks' THEN 'beforehand' ELSE 'setting' END,
+            beforehand=iif(?1='checks',1,NULL), setting=iif(?1='lead',1,NULL),
             generation=iif(?1='lead',1,NULL)";
         sqlx::query(sql).bind(role).execute(&change.desk.raw).await
     };
@@ -2090,7 +2096,13 @@ mod orders {
         }
     }
 
-    async fn play(events: &[Event]) -> Result<(State, Answer)> {
+    struct Start {
+        change: Change,
+        other: String,
+        worker: orchard_store::Worker,
+    }
+
+    async fn prepare() -> Result<Start> {
         let change = Change::open().await?;
         let desk = &change.desk;
         let store = &desk.store;
@@ -2116,9 +2128,32 @@ mod orders {
                 .await?,
         );
         let worker = done(desk.start(&other, 0).await?).worker;
+        change.reads(&State::default().reading()).await?;
+        // The initial position never changes. Every play gets its own copy, including
+        // the worker and the second task, before the first event.
+        let busy: i64 = sqlx::query_scalar("PRAGMA wal_checkpoint(TRUNCATE)")
+            .fetch_one(&desk.raw)
+            .await?;
+        assert_eq!(busy, 0);
+        Ok(Start {
+            change,
+            other,
+            worker,
+        })
+    }
+
+    async fn play(start: &Start, events: &[Event]) -> Result<(State, Answer)> {
+        let change = Change {
+            action: start.change.action,
+            desk: start.change.desk.copy().await?,
+            kind: kind(),
+            task: start.change.task.clone(),
+            id: start.change.id.clone(),
+        };
+        let desk = &change.desk;
+        let store = &desk.store;
         let mut link = String::new();
         let mut at = State::default();
-        change.reads(&at.reading()).await?;
         for event in events {
             match event {
                 Tap if at.holding.is_none()
@@ -2137,9 +2172,10 @@ mod orders {
                 ChecksGood => at.green = true,
                 ReadLabel => at.label = !at.label,
                 Link if at.confirmed.is_none() => {
-                    let mut new = outside::letter("7", &other);
+                    let mut new = outside::letter("7", &start.other);
                     new.link = Some(ADDRESS);
-                    let Linked::New(ids) = store.link_for_agent(&worker, new, 9).await? else {
+                    let Linked::New(ids) = store.link_for_agent(&start.worker, new, 9).await?
+                    else {
                         panic!("link {events:?}")
                     };
                     link = ids.link;
@@ -2152,7 +2188,7 @@ mod orders {
                 Confirm if at.confirmed == Some(false) => {
                     done(
                         store
-                            .change_link(tap(), &link, 1, outside::letter("7", &other).about)
+                            .change_link(tap(), &link, 1, outside::letter("7", &start.other).about)
                             .await?,
                     );
                     at.confirmed = Some(true);
@@ -2294,17 +2330,17 @@ mod orders {
     // the outstanding reservation and question, not just what is on the card.
     type Transitions = BTreeMap<(State, Event), (State, Answer)>;
 
-    async fn run(events: &[Event], seen: &mut Transitions) -> Result<Answer> {
+    async fn run(start: &Start, events: &[Event], seen: &mut Transitions) -> Result<Answer> {
         let mut at = State::default();
         if events.is_empty() {
-            return Ok(play(events).await?.1);
+            return Ok(play(start, events).await?.1);
         }
         let mut answer = Answer::default();
         for (i, event) in events.iter().enumerate() {
             use std::collections::btree_map::Entry;
             (at, answer) = match seen.entry((at, *event)) {
                 Entry::Occupied(entry) => entry.get().clone(),
-                Entry::Vacant(entry) => entry.insert(play(&events[..=i]).await?).clone(),
+                Entry::Vacant(entry) => entry.insert(play(start, &events[..=i]).await?).clone(),
             };
         }
         Ok(answer)
@@ -2312,13 +2348,14 @@ mod orders {
 
     #[tokio::test]
     async fn a_changed_question_keeps_the_link_that_was_its_only_reason() -> Result<()> {
-        play(&[ChecksGood, Link, DifferentInput]).await?;
+        play(&prepare().await?, &[ChecksGood, Link, DifferentInput]).await?;
         Ok(())
     }
 
-    /// Random longer orders, with other events between the hold and the release. Nothing is shared.
+    /// Random longer orders, with other events between the hold and the release. Each order runs from scratch.
     #[tokio::test]
     async fn two_hundred_longer_orders_without_reusing_a_step() -> Result<()> {
+        let start = prepare().await?;
         let mut seed: u64 = 7;
         let mut next = |most: usize| {
             seed ^= seed << 13;
@@ -2338,18 +2375,44 @@ mod orders {
             let mut held = events.clone();
             held.insert(to, Release);
             held.insert(from, Hold);
-            let plain = play(&events).await?.1;
-            let after = play(&held).await?.1;
+            let plain = play(&start, &events).await?.1;
+            let after = play(&start, &held).await?.1;
             pairs += 1;
             assert_eq!(after, plain, "{held:?}");
         }
         Ok(())
     }
 
-    /// The two lasting decisions are a decline and final permission before
-    /// the hold. The latter is already under way and cannot be called back.
+    // Every order of zero through four events runs in the normal suite, with
+    // the hold at every boundary. Split by the first event so the cases can run
+    // alongside one another. Keep equivalent first steps in the same cache.
     #[tokio::test]
-    async fn a_hold_has_no_memory_in_any_order_of_four_events() -> Result<()> {
+    async fn a_hold_has_no_memory_after_a_tap() -> Result<()> {
+        orders_starting_with(Some(Tap)).await
+    }
+
+    #[tokio::test]
+    async fn a_hold_has_no_memory_after_good_checks() -> Result<()> {
+        orders_starting_with(Some(ChecksGood)).await
+    }
+
+    #[tokio::test]
+    async fn a_hold_has_no_memory_after_a_link() -> Result<()> {
+        orders_starting_with(Some(Link)).await
+    }
+
+    #[tokio::test]
+    async fn a_hold_has_no_memory_after_a_label() -> Result<()> {
+        orders_starting_with(Some(ReadLabel)).await
+    }
+
+    #[tokio::test]
+    async fn a_hold_has_no_memory_in_the_other_orders() -> Result<()> {
+        orders_starting_with(None).await
+    }
+
+    async fn orders_starting_with(first: Option<Event>) -> Result<()> {
+        let start = prepare().await?;
         let mut seen = Transitions::new();
         for length in 0..=4 {
             for mut n in 0..EVENTS.len().pow(length) {
@@ -2360,12 +2423,19 @@ mod orders {
                         event
                     })
                     .collect();
-                let plain = run(&events, &mut seen).await?;
+                let group = events
+                    .first()
+                    .copied()
+                    .filter(|event| matches!(event, Tap | ChecksGood | Link | ReadLabel));
+                if group != first {
+                    continue;
+                }
+                let plain = run(&start, &events, &mut seen).await?;
 
                 for position in 0..=events.len() {
                     let mut held = events.clone();
                     held.insert(position, HoldAndRelease);
-                    let after = run(&held, &mut seen).await?;
+                    let after = run(&start, &held, &mut seen).await?;
                     // Cancelling a waiting tap or rule can expose the link question in
                     // time to decline it. Only that actual answer may differ.
                     if after.declined && !plain.declined {
@@ -2399,6 +2469,12 @@ mod orders {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// A merge with final permission is already under way and cannot be called back.
+    #[tokio::test]
+    async fn a_hold_after_final_permission_leaves_the_merge_running() -> Result<()> {
         let change = Change::open().await?;
         let operation = outside::request();
         let id = done(change.taps_as(MERGE, &operation).await?);
@@ -2624,8 +2700,8 @@ async fn withdrawal(change: &Change) -> Result<Option<orchard_store::TakenBack>>
 
 async fn accepted_by(change: &Change, result: &str, role: &str) -> Result<()> {
     sqlx::query(
-        "UPDATE result_decisions SET role=?1, permission=iif(?1='owner','own_tap','setting'),
-        setting=iif(?1='owner',NULL,1) WHERE result=?2",
+        "UPDATE result_decisions SET role=?1, permission=iif(?1='owner','own_tap','beforehand'),
+        beforehand=iif(?1='checks',1,NULL) WHERE result=?2",
     )
     .bind(role)
     .bind(result)
@@ -2737,9 +2813,24 @@ async fn accepting_the_same_files_of_another_change_leaves_the_withdrawal() -> R
     let (desk, task) = (&change.desk, &change.task);
     desk.take_back(task).await?;
     desk.another_change(task).await?;
-    for position in 3..6 {
+    for position in 3..5 {
         desk.accept(task, position).await?;
     }
+    let hand = done(desk.start(task, 5).await?);
+    desk.store.lease(&hand.worker, order().policy).await?;
+    let other = desk.propose(&hand).await?;
+    let there = desk
+        .store
+        .artifact("home", &change.id)
+        .await?
+        .unwrap()
+        .artifact;
+    let preview = desk
+        .store
+        .merge_after_acceptance("home", &there, &change.kind, &other)
+        .await?;
+    assert_eq!(preview, Merging::TakenBack);
+    done(desk.decide(&desk.store, tap(), &other).await?);
     let history: Vec<String> = sqlx::query_scalar("SELECT result FROM sending_results")
         .fetch_all(&desk.raw)
         .await?;
@@ -3005,6 +3096,86 @@ async fn the_merge_question_needs_a_free_tap_and_no_rule_to_do_it() -> Result<()
 }
 
 #[tokio::test]
+async fn the_checks_can_accept_a_step_but_cannot_review_it_for_a_merge() -> Result<()> {
+    let change = Change::open().await?;
+    let first = change.desk.accept(&change.task, 0).await?;
+    change.sent_result("s-1", "one", &first).await?;
+    accepted_by(&change, &first, "checks").await?;
+    change
+        .rests_as(Merging::Unaccepted, "only the first step was accepted")
+        .await?;
+    let result = change.desk.accept_all(&change.task).await?;
+    sqlx::query("UPDATE sendings SET result=? WHERE id='s-1'")
+        .bind(&result)
+        .execute(&change.desk.raw)
+        .await?;
+    let store = &change.desk.store;
+    let asks = async || {
+        let there = store.artifact("home", &change.id).await?.unwrap().artifact;
+        store
+            .needs_owner_merge("home", &there, &change.kind, &Values::new(), 10)
+            .await
+    };
+    let not_checked = but(good("one"), "green", Some(Value::YesNo(false)));
+    let none = but(
+        not_checked.clone(),
+        "checks",
+        Some(Value::Text("none".into())),
+    );
+    change.reads(&none).await?;
+    assert!(
+        asks().await?,
+        "neither the source nor the project has a check"
+    );
+    change
+        .sql(
+            "UPDATE projects SET checks='[[\"test\",[\"true\"]]]';
+            INSERT INTO checks(space,project,files,name,state)
+                SELECT DISTINCT r.space,p.id,r.files,'test','pass' FROM results r, projects p",
+        )
+        .await?;
+    assert!(!asks().await?, "the project checked exactly what was sent");
+    let unreviewed = but(none.clone(), "approvals", Some(Value::Number(0.)));
+    change.reads(&unreviewed).await?;
+    change
+        .sql("UPDATE result_decisions SET role='checks',permission='beforehand',beforehand=1")
+        .await?;
+    change
+        .rests_as(Merging::Unreviewed, "the checks alone")
+        .await?;
+    assert!(asks().await?, "the checks cannot replace the owner");
+    let held = change.hold().await?;
+    assert!(!asks().await?, "a hold keeps the question away");
+    change.reads(&none).await?;
+    change
+        .rests_as(Merging::Held, "a reviewer approved during a hold")
+        .await?;
+    done(change.ends(held).await?);
+    change.reads(&none).await?;
+    assert!(
+        change.plan().await?.is_some(),
+        "the separate approval counts"
+    );
+    change.reads(&unreviewed).await?;
+    change
+        .rests_as(Merging::Unreviewed, "the approval went away")
+        .await?;
+    assert!(asks().await?);
+    accepted_by(&change, &result, "owner").await?;
+    assert!(!asks().await?);
+    change
+        .reads(&but(
+            not_checked,
+            "checks",
+            Some(Value::Text("waiting".into())),
+        ))
+        .await?;
+    assert!(!asks().await?, "the source still has a check at work");
+    assert!(change.plan().await?.is_none());
+    Ok(())
+}
+
+#[tokio::test]
 async fn previewing_acceptance_changes_no_right_and_matches_the_later_merge() -> Result<()> {
     for findings in [false, true] {
         let change = Change::open().await?;
@@ -3067,6 +3238,7 @@ async fn previewing_acceptance_after_withdrawal_frees_only_the_same_work() -> Re
         let hand = done(desk.start(task, last).await?);
         desk.store.lease(&hand.worker, order().policy).await?;
         let next = desk.propose_files(&hand, files).await?;
+        desk.another_change(task).await?;
         let there = desk
             .store
             .artifact("home", &change.id)
