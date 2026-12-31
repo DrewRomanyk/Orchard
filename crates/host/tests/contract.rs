@@ -150,6 +150,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "Task",
         vec![json(&task(design(), vec![], vec![])), json(&full)],
     );
+    add("AfterAcceptance", vec![json(&full.after_acceptance)]);
     add("LeftOut", vec![json(&full.left_out)]);
     let free = NeedsPerson {
         here: None,

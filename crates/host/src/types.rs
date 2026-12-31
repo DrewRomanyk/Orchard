@@ -972,6 +972,15 @@ sent! {
     /// Which task a short name is about.
     struct FoundTask { task_id: Id, }
 
+    /// What the three possible taps on the final result mean now. No right is granted here.
+    struct AfterAcceptance {
+        accept: String,
+        only_accept: String,
+        send: String,
+        /// This exact work is in a draft or on its way there already.
+        has_work: bool,
+    }
+
     struct Task {
         #[serde(flatten)]
         summary: TaskSummary,
@@ -997,8 +1006,7 @@ sent! {
         /// the owner approves another one. Absent if there never was one.
         starts_before: StartsShown,
         pull_request: SentPullRequest,
-        /// A project right can open a pull request after acceptance, even if GitHub is unavailable now.
-        opens_itself: bool,
+        after_acceptance: AfterAcceptance,
         /// What is merging a confirmed pull request, or what the rule waits for.
         merging: String,
         /// What the owner went on without.

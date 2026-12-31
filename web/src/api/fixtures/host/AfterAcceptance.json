@@ -1,0 +1,8 @@
+[
+  {
+    "accept": "Accepting sends nothing.",
+    "hasWork": false,
+    "onlyAccept": "Accepting sends nothing.",
+    "send": "Orchard will try to send the change to GitHub."
+  }
+]

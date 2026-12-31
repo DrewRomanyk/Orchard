@@ -882,3 +882,28 @@ fn a_draft_after_a_design_retries_from_where_building_began() {
     has(&desk, &orchard, &task, &result(&orchard, &task));
     assert_eq!(desk.read("opened"), "7\n");
 }
+
+#[test]
+fn the_last_yes_names_a_draft_that_the_design_can_open() {
+    let (desk, orchard, project, hold) = held("create chosen");
+    let task = drafts(&orchard, &project, "Alarms");
+    hold.on();
+    hands_in(&orchard, &task);
+    hold.until_there();
+    orchard.accept(&task, "Implement", true);
+    orchard.start_phase(&task, "Verify");
+    orchard.until_status(&task, "Verify", "result");
+    orchard.accept(&task, "Verify", true);
+    orchard.start_phase(&task, "Review");
+    let shown = orchard.until_status(&task, "Review", "result");
+    let sentence = &shown["afterAcceptance"]["accept"];
+    assert!(desk.asked("create").is_empty());
+    orchard.accept(&task, "Review", true);
+    hold.go_on();
+    let sent = desk.is_there_once(&orchard, &task);
+    assert_eq!(sent["draft"], true);
+    assert_eq!(
+        sentence,
+        "The approved design allows a draft if the change meets its conditions."
+    );
+}

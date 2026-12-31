@@ -2332,3 +2332,85 @@ finish
     assert_eq!(lines(&during.1, &question), before);
     assert!(lines(&during.1, &asked).is_empty());
 }
+
+#[test]
+fn what_accept_says_is_checked_against_what_opens() {
+    let table: Value = serde_json::from_str(include_str!("../web/tests/merge-cases.json")).unwrap();
+    for row in table["opening"].as_array().unwrap() {
+        let who = text(&row["who"]);
+        let asks = row["asks"] == true;
+        let before = row["sent"] == true;
+        let offline = row["reachable"] == false;
+        let opens = row["opens"] == true;
+        let tap = text(&row["tap"]);
+        let desk = Desk::new();
+        follows_its_branch(&desk.there, &desk.github);
+        works(&desk, "", asks.then(|| wish(TITLE)).as_ref());
+        let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, "create chosen");
+        agree(&orchard);
+        let project = project(&orchard, &desk, PASSES);
+        allow(&orchard, &project, (who, false, false));
+        let (task, path, mut body) = last_of(&orchard, &project);
+        if tap != "send" {
+            body.as_object_mut().unwrap().remove("sends");
+        }
+        if tap == "onlyAccept" {
+            body["decision"] = "only_accept".into();
+        }
+        if before {
+            let other = orchard.add_task(&project, "Bells");
+            let plan = json!({"version": orchard.task(&other)["plan"]["version"], "waits": [
+                {"on":task,"step":"phase","phase":"Implement","until":"merged"}]});
+            orchard.tap(&format!("/api/tasks/{other}/waits"), &plan);
+            orchard.tap(&path, &body);
+            desk.is_there_once(&orchard, &task);
+            at_github(&desk, |one| one["state"] = "closed".into());
+            until_seen(&orchard, (&other, &task), "closed");
+            for phase in reopen(&orchard, &task, "Quieter.") {
+                let name = text(&phase["name"]);
+                orchard.resume(&task, name);
+                orchard.until_status(&task, name, "result");
+                if name != "Review" {
+                    orchard.accept(&task, name, true);
+                }
+            }
+            body = decide(&orchard.task(&task), "Review", "accept").1;
+        }
+        let gh = fs::read_to_string(desk.place.scripts().join("gh")).unwrap();
+        if offline {
+            hold.on();
+            desk.place.program_in_scripts(
+                "gh",
+                "#!/bin/sh\necho 'error connecting to api.github.com' >&2\nexit 1\n",
+            );
+            let proposal = format!("{}?result={}", pull_request(&task), text(&body["resultId"]));
+            let (status, why) = orchard.try_get(&proposal).unwrap();
+            assert_ne!(status, 200, "{row}: {why}");
+        }
+        let shown = orchard.task(&task);
+        let sentence = &shown["afterAcceptance"][tap];
+        orchard.tap(&path, &body);
+        if offline && opens {
+            // GitHub was away for the proposal and the tap. Only the real dispatch can get here.
+            hold.until_there();
+            assert!(desk.asked("create").is_empty());
+            desk.place.program_in_scripts("gh", &gh);
+            hold.go_on();
+        }
+        if opens {
+            desk.is_there_once(&orchard, &task);
+        } else {
+            let expected = "needs_you to_open";
+            until(&format!("{row}: {expected}"), || {
+                says(&orchard, &task).contains(&expected.to_owned())
+            });
+        }
+        assert_eq!(
+            desk.asked("create").len(),
+            usize::from(before) + usize::from(opens),
+            "{row}"
+        );
+        assert_eq!(sentence, &row["before"], "{row}");
+        orchard.stop();
+    }
+}

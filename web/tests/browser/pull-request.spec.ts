@@ -1,7 +1,6 @@
 // Guards tap, leaves, data: what is sent stands there before the tap, and there is no second one
 import type { Locator, Page } from "@playwright/test";
 import cases from "../merge-cases.json" with { type: "json" };
-import { afterAcceptance } from "../../src/screens/afterAcceptance.ts";
 import { amid } from "./typing.ts";
 import type { ActsThen, PullRequest } from "../../src/api/types.ts";
 import { asItFades, audit, dock, doing, expect, more, NOTHING_SENT, type Orchard, presses, reads, rested, sidebar, standing, step, tapRow, test } from "./orchard.ts";
@@ -1026,31 +1025,12 @@ test("what waits to be sent leaves the filled button to another decision of the 
   await expect(read).not.toHaveClass(filled);
 });
 
-test("the merge table covers both kinds of link and each right to open", () => {
-  let rows = 0;
-  for (const { right, reachable, before } of cases.opening) {
-    for (const { rule, merging } of cases.rules) {
-      for (const draft of [true, false]) for (const hand of [true, false]) {
-        const context = { opensItself: right, ...(!draft && merging && { merging }) };
-        const pullRequest = { stands: "open", state: "opened", draft } as const;
-        const task = hand ? context : { ...context, pullRequest };
-        const expected = !draft && merging && !(hand && reachable) ? merging : hand ? before : "The pull request stays open.";
-        expect(afterAcceptance(task, true, hand && reachable, false), JSON.stringify({ rule, right, reachable, draft, hand })).toBe(expected);
-        rows++;
-      }
-    }
-  }
-  expect(rows).toBe(80);
-  expect(afterAcceptance({ opensItself: true }, true, false, true)).toBe("Accepting sends nothing.");
-});
-
 for (const where of ["local", "send", "open", "automatic", "offline", "waiting", "merging"] as const) {
   test(`final acceptance describes the next action for ${where} work`, async ({ page, orchard }) => {
     const task = accepted(orchard);
     if (where === "local") delete orchard.mock.project(task.projectId).upstream;
     const last = task.phaseDetails.at(-1)!;
     if (where === "offline") {
-      task.opensItself = true;
       orchard.mock.wouldSend = "GitHub could not be reached.";
     }
     if (where === "open" || where === "automatic" || where === "waiting" || where === "merging") {
@@ -1067,16 +1047,22 @@ for (const where of ["local", "send", "open", "automatic", "offline", "waiting",
     delete last.result!.decision;
     delete last.result!.offer;
     last.result!.gaps = [];
-    await orchard.open("tasks/t-index");
     const next = {
       local: "Merge the change yourself after accepting.",
-      send: "GitHub receives the change.",
+      send: "Orchard will try to send the change to GitHub.",
       open: "The pull request stays open.",
       automatic: "GitHub can merge it automatically.",
-      offline: "Orchard can open a pull request when GitHub is available.",
+      offline: cases.opening.find((one) => one.right && !one.reachable)!.before,
       waiting: "It merges by itself once a reviewer approves.",
       merging: "The merge is in progress.",
     }[where];
+    task.afterAcceptance = {
+      accept: where === "send" ? "Accepting sends nothing." : next,
+      send: "Orchard will try to send the change to GitHub.",
+      onlyAccept: "Accepting sends nothing.",
+      hasWork: !!task.pullRequest,
+    };
+    await orchard.open("tasks/t-index");
     await expect(dock(page).getByText(next, { exact: true })).toBeInViewport();
   });
 }

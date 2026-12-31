@@ -48,6 +48,45 @@ use crate::{
     types::*,
 };
 
+fn after_acceptance(
+    task: &Task,
+    result: &PhaseResult,
+    upstream: bool,
+    covered: Option<&store::ToCreate>,
+) -> AfterAcceptance {
+    let sent = task.pull_request.as_ref();
+    let open =
+        sent.is_some_and(|s| s.state == SendingState::Opened && s.stands == Some(Stands::Open));
+    let sending = sent.is_some_and(|s| s.state == SendingState::Sending);
+    let has_work = sent.is_some_and(|s| {
+        s.before_yes && s.work == result.commit && (sending || open && !s.changed)
+    });
+    let nothing = "Accepting sends nothing.";
+    let accept = if !upstream {
+        "Merge the change yourself after accepting."
+    } else if sending {
+        "The draft is on its way."
+    } else if has_work && sent.is_some_and(|s| s.draft) {
+        "The draft on GitHub has this work already. Accepting sends nothing."
+    } else if covered.is_some_and(|one| one.rule.is_design()) {
+        "The approved design allows a draft if the change meets its conditions."
+    } else if covered.is_some() {
+        "Your rule can open a pull request if GitHub answers and the change meets its conditions."
+    } else if let Some(merging) = &task.merging {
+        merging
+    } else if open {
+        "The pull request stays open."
+    } else {
+        nothing
+    };
+    AfterAcceptance {
+        accept: accept.into(),
+        only_accept: nothing.into(),
+        send: "Orchard will try to send the change to GitHub.".into(),
+        has_work,
+    }
+}
+
 /// The most lines of a log in one answer. The client asks for the rest.
 const LOG_LINES: i64 = 500;
 /// The most news in one answer.
@@ -588,27 +627,37 @@ impl Orchard {
         let kept = self.store.kept_at_task(SPACE, task).await?;
         shown.kept = kept.iter().map(super::needs_person::kept).collect();
         shown.said_no = self.no_on_page(&view.summary.id, &project.id).await?;
-        let kept_open = kept.iter().any(|one| {
-            matches!(
-                one.action,
-                orchard_core::needs_person::Action::Push | orchard_core::needs_person::Action::Open
-            )
-        });
-        if project.upstream.is_some()
-            && shown.said_no.is_none()
-            && !kept_open
-            && project.pause.now.is_none()
-        {
-            shown.opens_itself = self
-                .store
-                .create_rule(SPACE, &project.id)
-                .await?
-                .filter(|rule| rule.right.who == orchard_core::artifact::Who::ByItself)
-                .map(|_| true);
-        }
         shown.rules_rest = self.rules_rest(RestsAt::Task(task)).await?.pop();
         let shown = self.with_rollouts(shown).await?;
-        self.with_artifacts(shown).await
+        let mut shown = self.with_artifacts(shown).await?;
+        if let Some(last) = shown
+            .phase_details
+            .iter()
+            .rev()
+            .find(|p| p.status != PhaseStatus::LeftOut)
+            && last.status == PhaseStatus::Result
+            && !shown.summary.only_reads
+            && let Some(result) = last.result.as_ref()
+        {
+            let due = self.store.on_acceptance(SPACE, task, &result.id).await?;
+            let covered = due
+                .as_ref()
+                .filter(|one| super::may_create::covers(one, task));
+            if let Some(wish) = &mut shown.wish
+                && wish.state == WishState::Waits
+            {
+                wish.allowed = covered
+                    .is_some_and(|one| one.wish.as_ref() == Some(&wish.id))
+                    .then_some(true);
+            }
+            shown.after_acceptance = Some(after_acceptance(
+                &shown,
+                result,
+                project.upstream.is_some(),
+                covered,
+            ));
+        }
+        Ok(shown)
     }
 
     fn show_project(&self, view: &ProjectView) -> Project {

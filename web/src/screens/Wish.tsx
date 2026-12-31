@@ -17,7 +17,7 @@ const PART = "grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2";
 export const Wishes = ({ task, asked = true }: { task: Task; asked?: boolean }) => <>{asked && task.wish && <Asked task={task} wish={task.wish} />}{task.saidNo && <No task={task} no={task.saidNo} />}</>;
 
 /** It only says so. What would leave stands where the owner sends it. */
-export function Asked({ task, wish: { id, by, state, why, problem, allowed, at } }: { task: Task; wish: Wish }) {
+export function Asked({ task, wish: { id, by, state, why, problem, at } }: { task: Task; wish: Wish }) {
   const change = useChange();
   const shown = useShown({ id }, { id: "what is out of date" });
   const old = state === "old";
@@ -39,10 +39,8 @@ export function Asked({ task, wish: { id, by, state, why, problem, allowed, at }
         <More title={<span className="font-normal">{says}</span>}>{() => (
           <>
             {reason}
-            {!problem && (
-              <p className="text-sm text-muted-foreground">
-                {allowed ? "Opens automatically once the task is accepted, unless you choose “Only accept”." : "Waits for your tap once the task is accepted."}
-              </p>
+            {!problem && task.afterAcceptance && (
+              <p className="text-sm text-muted-foreground">{task.afterAcceptance.accept}</p>
             )}
             {decline}
           </>

@@ -74,11 +74,13 @@ test("what an agent asks for is in the form as its own words, and the owner send
 test("the owner says no, and reads why one waits or is out of date", async ({ page, orchard }) => {
   const { mock } = orchard;
   const task = accepted(orchard);
+  task.afterAcceptance = { accept: "Accepting sends nothing.", onlyAccept: "Accepting sends nothing.", send: "Orchard will try to send the change to GitHub.", hasWork: false };
   mock.asks(task, WORDS, { state: "waits" });
   await orchard.open("tasks/t-index");
-  await expect(await open(asked(page))).toContainText("Waits for your tap once the task is accepted.");
+  await expect(await open(asked(page))).toContainText("Accepting sends nothing.");
+  task.afterAcceptance.accept = "Your rule can open a pull request if GitHub answers and the change meets its conditions.";
   mock.asks(task, WORDS, { state: "waits", allowed: true });
-  await expect(asked(page)).toContainText("Opens automatically once the task is accepted, unless you choose “Only accept”.");
+  await expect(asked(page)).toContainText("Your rule can open a pull request if GitHub answers and the change meets its conditions.");
   mock.asks(task, {}, { by: "rule", problem: "No check ran on it." });
   await expect(card(page)).toContainText("Project rule waiting for you: No check ran on it.");
   await expect(card(page).getByRole("button", { name: "Use Orchard’s wording" })).toHaveCount(0);

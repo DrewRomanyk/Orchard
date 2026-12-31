@@ -676,7 +676,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             }),
         // Only who knows the kinds can tell whether it is out of date.
         wish: None,
-        opens_itself: None,
+        after_acceptance: None,
         merging: None,
         said_no: None,
         rules_rest: None,

@@ -280,6 +280,15 @@ const NEWEST: &str = "SELECT * FROM create_wishes WHERE space=?1 AND task=?2
     ORDER BY state='open' DESC, rowid DESC LIMIT 1";
 
 async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result<WishView> {
+    view_on_acceptance(tx, space, row, None).await
+}
+
+async fn view_on_acceptance(
+    tx: &mut SqliteConnection,
+    space: &str,
+    row: &SqliteRow,
+    accepting: Option<&str>,
+) -> Result<WishView> {
     let by: String = row.try_get("by")?;
     let mut all = WishBy::ALL.iter();
     let task: String = row.try_get("task")?;
@@ -290,7 +299,7 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
         "put_away" => WishState::PutAway,
         _ => {
             let (phase, generation) = (row.try_get("phase")?, row.try_get("generation")?);
-            stands(tx, space, &task, (phase, generation)).await?
+            stands(tx, space, &task, (phase, generation), accepting).await?
         }
     };
     let own: Option<String> =
@@ -377,7 +386,7 @@ async fn left(
     .fetch_all(&mut *tx)
     .await?;
     for (id, phase, generation) in all {
-        if stands(tx, space, task, (&phase, generation)).await? == WishState::Asks {
+        if stands(tx, space, task, (&phase, generation), None).await? == WishState::Asks {
             return Ok(Some(id));
         }
     }
@@ -405,7 +414,7 @@ async fn will_be_left(tx: &mut SqliteConnection, space: &str, task: &str) -> Res
     .fetch_all(&mut *tx)
     .await?;
     for (phase, generation) in all {
-        if stands(tx, space, task, (&phase, generation)).await? == WishState::Waits {
+        if stands(tx, space, task, (&phase, generation), None).await? == WishState::Waits {
             return Ok(true);
         }
     }
@@ -436,6 +445,7 @@ async fn stands(
     space: &str,
     task: &str,
     (phase, generation): (&str, i64),
+    accepting: Option<&str>,
 ) -> Result<WishState> {
     type Facts = (bool, bool, bool, bool, Option<String>, Option<String>);
     let (dropped, newer, undone, declined, own, whole): Facts = sqlx::query_as(
@@ -449,13 +459,15 @@ async fn stands(
                 WHERE r.space=?1 AND r.phase=?3 AND r.generation=?4
                 AND o.superseded=0 AND o.files=r.files),
             (SELECT files FROM results WHERE space=?1 AND phase=?3 AND generation=?4
-                AND superseded=0 AND decision='accepted'),
-            (SELECT files FROM task_results WHERE space=?1 AND task=?2)",
+                AND superseded=0 AND (decision='accepted' OR id=?5)),
+            CASE WHEN ?5 IS NULL THEN (SELECT files FROM task_results WHERE space=?1 AND task=?2)
+                 ELSE (SELECT files FROM results WHERE space=?1 AND id=?5) END",
     )
     .bind(space)
     .bind(task)
     .bind(phase)
     .bind(generation)
+    .bind(accepting)
     .fetch_one(tx)
     .await?;
     Ok(match (own, whole) {
@@ -476,13 +488,24 @@ pub(crate) async fn wish(
     space: &str,
     task: &str,
 ) -> Result<Option<WishView>> {
+    wish_on_acceptance(tx, space, task, None).await
+}
+
+async fn wish_on_acceptance(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    accepting: Option<&str>,
+) -> Result<Option<WishView>> {
     let row = sqlx::query(NEWEST)
         .bind(space)
         .bind(task)
         .fetch_optional(&mut *tx)
         .await?;
     match row {
-        Some(row) => view(tx, space, &row).await.map(Some),
+        Some(row) => view_on_acceptance(tx, space, &row, accepting)
+            .await
+            .map(Some),
         None => Ok(None),
     }
 }
@@ -642,10 +665,10 @@ const RIGHTS: &str = "SELECT * FROM (
     AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=t.space AND d.task=t.task
         AND d.taken_up IS NULL)) t";
 
-fn may(row: &SqliteRow, wish: Option<&WishView>) -> Result<Option<ToCreate>> {
+fn may(row: &SqliteRow, wish: Option<&WishView>, accepting: bool) -> Result<Option<ToCreate>> {
     let (since, accepted): (i64, i64) = (row.try_get("since")?, row.try_get("accepted")?);
     let who = who_of(row.try_get("who")?)?;
-    let is_new = accepted > since;
+    let is_new = accepting || accepted > since;
     let may = who == Who::ByItself || wish.is_some_and(|one| one.by.may(who));
     if !may || !is_new && wish.is_none_or(|one| one.turn <= since) {
         return Ok(None);
@@ -673,7 +696,12 @@ async fn needs(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Opt
 
 /// Those for which a right can open something now, or the one of this task. What waits for the owner
 /// already stays so.
-async fn due(tx: &mut SqliteConnection, space: &str, task: Option<&str>) -> Result<Vec<ToCreate>> {
+async fn due(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: Option<&str>,
+    accepting: Option<&str>,
+) -> Result<Vec<ToCreate>> {
     let mut all = Vec::new();
     // A draft comes first. Once one is there, a right for the whole project opens nothing beside it.
     for (mut one, files) in draft_rights::due(tx, space, task).await? {
@@ -685,27 +713,39 @@ async fn due(tx: &mut SqliteConnection, space: &str, task: Option<&str>) -> Resu
             all.push(one);
         }
     }
-    let rows = sqlx::query(&format!(
-        "{RIGHTS} WHERE t.space=?1 AND (?2 IS NULL OR t.task=?2)
+    // For the preview only, supply the proposed final result in place of the view of
+    // accepted work. No decision or sending is written. All rights and exclusions still apply.
+    let preview = if accepting.is_some() {
+        "WITH task_results AS (
+            SELECT p.space, p.project, p.task, r.id AS result, r.files, r.rowid AS turn
+            FROM phases p JOIN results r ON r.space=p.space AND r.phase=p.id
+            WHERE r.space=?1 AND p.task=?2 AND r.id=?3 AND p.designs=0
+            AND r.superseded=0 AND r.decision IS NULL)"
+    } else {
+        ""
+    };
+    let sql = format!(
+        "{preview} {RIGHTS} WHERE t.space=?1 AND (?2 IS NULL OR t.task=?2)
         AND NOT EXISTS (SELECT 1 FROM sendings s WHERE s.space=t.space AND s.task=t.task)
         ORDER BY t.turn"
-    ))
-    .bind(space)
-    .bind(task)
-    .fetch_all(&mut *tx)
-    .await?;
+    );
+    let mut query = sqlx::query(&sql).bind(space).bind(task);
+    if let Some(result) = accepting {
+        query = query.bind(result);
+    }
+    let rows = query.fetch_all(&mut *tx).await?;
     for row in &rows {
         let (task, files): (&str, _) = (row.try_get("task")?, row.try_get("files")?);
         if all.iter().any(|one: &ToCreate| one.task == task) {
             continue;
         }
-        let there = wish(tx, space, task).await?;
+        let there = wish_on_acceptance(tx, space, task, accepting).await?;
         let there = there.filter(|one| one.state == WishState::Asks);
         let own = there.as_ref().map(|one| &*one.id);
         if kept_for_owner(tx, space, (task, files), own)
             .await?
             .is_none()
-            && let Some(mut one) = may(row, there.as_ref())?
+            && let Some(mut one) = may(row, there.as_ref(), accepting.is_some())?
         {
             one.needs = needs(tx, space, task).await?;
             one.came_back = match who_of(row.try_get("who")?)? {
@@ -738,7 +778,9 @@ async fn unasked(tx: &mut SqliteConnection, space: &str) -> Result<Vec<(String, 
         if there.is_some_and(|one| one.state == WishState::Asks) {
             continue;
         }
-        let Some(of) = may(row, None)? else { continue };
+        let Some(of) = may(row, None, false)? else {
+            continue;
+        };
         if let Some(id) = left(tx, space, &of.task, row.try_get("files")?).await? {
             all.push((of.task, id));
         }
@@ -749,7 +791,7 @@ async fn unasked(tx: &mut SqliteConnection, space: &str) -> Result<Vec<(String, 
 /// Asked in the step that writes down what a right does, so nothing that happened since it was selected
 /// is missed. One with [`ToCreate::came_back`] or [`ToCreate::needs`] can only be given to the owner.
 pub(crate) async fn is_due(tx: &mut SqliteConnection, space: &str, of: &ToCreate) -> Result<bool> {
-    Ok(due(tx, space, Some(&of.task)).await?.contains(of))
+    Ok(due(tx, space, Some(&of.task), None).await?.contains(of))
 }
 
 /// Why the right `rule` does not go on with what it began for this result and this wish, or `None` if it
@@ -791,7 +833,7 @@ pub(crate) async fn stops(
                 .fetch_optional(&mut *tx)
                 .await?;
         if let Some(with) = with
-            && may(&row, Some(&view(tx, space, &with).await?))?.is_some()
+            && may(&row, Some(&view(tx, space, &with).await?), false)?.is_some()
         {
             if needs(tx, space, task).await?.is_some() {
                 return Ok(Some(Stops::NeedsPerson));
@@ -1319,7 +1361,18 @@ impl Store {
     /// result was accepted after the owner gave the right, or somebody asked for it since. So a new right
     /// opens nothing for old work. What the owner declined, or what waits for them already, stays so.
     pub async fn to_create(&self, space: &str) -> Result<Vec<ToCreate>> {
-        due(&mut *self.0.begin().await?, space, None).await
+        due(&mut *self.0.begin().await?, space, None, None).await
+    }
+
+    /// The same selection as `to_create`, if the owner accepts the final result now.
+    pub async fn on_acceptance(
+        &self,
+        space: &str,
+        task: &str,
+        result: &str,
+    ) -> Result<Option<ToCreate>> {
+        let mut tx = self.0.begin().await?;
+        Ok(due(&mut tx, space, Some(task), Some(result)).await?.pop())
     }
 
     /// Asks the owner again for what is [`LEFT`] with them and holds a right back, if what somebody asked for since is not

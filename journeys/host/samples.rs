@@ -808,7 +808,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         starts_before: None,
         pull_request: None,
         wish: None,
-        opens_itself: None,
+        after_acceptance: None,
         merging: None,
         said_no: None,
         rules_rest: None,
@@ -2889,7 +2889,12 @@ pub fn full_task() -> Task {
             allowed: Some(true),
         }),
         rules_rest: Some(rules_rest()),
-        opens_itself: Some(true),
+        after_acceptance: Some(AfterAcceptance {
+            accept: s("Accepting sends nothing."),
+            only_accept: s("Accepting sends nothing."),
+            send: s("Orchard will try to send the change to GitHub."),
+            has_work: false,
+        }),
         merging: Some(s("The merge is in progress.")),
         said_no: Some(SaidNo {
             id: s("w0"),

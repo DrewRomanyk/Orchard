@@ -127,6 +127,12 @@
     "workflow": "Build a change"
   },
   {
+    "afterAcceptance": {
+      "accept": "Accepting sends nothing.",
+      "hasWork": false,
+      "onlyAccept": "Accepting sends nothing.",
+      "send": "Orchard will try to send the change to GitHub."
+    },
     "agent": "codex",
     "artifacts": [
       {
@@ -621,7 +627,6 @@
       }
     ],
     "onlyReads": false,
-    "opensItself": true,
     "optional": [
       {
         "advice": {

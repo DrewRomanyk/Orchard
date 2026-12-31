@@ -16,7 +16,6 @@ import { textAt } from "../ui/design.ts";
 import { isLast, isSent } from "../ui/way.ts";
 import { accountName, isFinished, list, short, steeredSays } from "../ui/words.ts";
 import { checksChanged, doubt, onlyPassed, useAccept } from "./Accept.tsx";
-import { afterAcceptance } from "./afterAcceptance.ts";
 import { useWhoGoesOn } from "./AgentLine.tsx";
 import { continuing, factsToGoOn, goesOn, namesToGoOn, wentOn } from "./answer.ts";
 import { BeforeSending, Counted, reviewBy, ReviewOfChange, ReviewSays, SendFindings, useToSend } from "./ChangeReview.tsx";
@@ -257,11 +256,9 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   const [tested, setTested, forgetTested] = useTested(phase, result);
   const own = tested.text.trim();
   // Only after the last one is there something to send.
-  const draft = task.pullRequest;
-  // The draft has exactly this already, or gets it now, so the yes sends nothing.
-  const there = draft?.beforeYes === true && draft.work === result.commit && (draft.state === "sending" || draft.state === "opened" && draft.stands === "open" && !draft.changed);
+  const after = task.afterAcceptance;
   const final = isLast(task, phase) && isSent(task) && task.phaseDetails.every((one) => one.id === phase.id || isFinished(one));
-  const last = final && !there && project?.upstream !== undefined;
+  const last = final && !after?.hasWork && project?.upstream !== undefined;
   const one = useProposal(task, project, { accepting: result.id, on: last, tested: own });
   // After a no to a pull request nothing proposes one, until the owner chooses it again.
   const [chose, choose] = useState<{ about: string; only: boolean }>();
@@ -278,14 +275,14 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   const older = olderOf(task, project);
   const about = useShown(commands && {
     result: { id: result.id, commit: result.commit, publication: result.publication, summary: result.summary, gaps: result.gaps, findings: result.findings },
-    design: approved(task),
+    design: approved(task), after,
     checks: checks.map(({ name, state, attempt }) => ({ name, state, attempt })),
     claims: phase.evidence.map(({ claim, observed, commit, current, point, file, before, chart }) => ({ claim, observed, commit, current, point, chart, files: [file?.id, before?.id] })),
     steered: result.steered, branch: phase.branch, ...commands,
     ...factsToGoOn(phase, task, project, view.accounts),
   }, {
     result: (was, now) => (was.id === now.id ? "the words of the result" : `the result, from commit ${short(was.commit)} to ${short(now.commit)}`),
-    design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)), claims: "the worker’s claims", steered: steeredChanged, branch: "the branch",
+    design: designChanged, after: (was, now) => was?.hasWork && now?.hasWork ? undefined : "what accepting does", checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)), claims: "the worker’s claims", steered: steeredChanged, branch: "the branch",
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
     commands: (was) => (was || older ? "the checks that count for this task" : undefined), present: (was) => (was || older ? "the checks of the project" : undefined),
     ...namesToGoOn(back, textAt(task, "design").word),
@@ -315,7 +312,7 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   const yes = useAccept({ id: `d-${phase.id}`, shown, checks, label, accept });
   const next = !final ? <Follows view={view} />
     : !project || sends && !isReady(one) ? null
-    : afterAcceptance(task, !!project.upstream, sends, only);
+    : sends ? after?.send : only ? after?.onlyAccept : after?.accept;
   const sendsBack = review && toSend > 0 && !back ? review : undefined;
   const says = result.offer?.because || own || tested.old || sendsBack || (last && !back && !only);
 
@@ -361,7 +358,7 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
       ...(isReady(one) && !one.of.sends.onto && one.always("draft") === undefined && { draft: "As a draft" }), only: "Only accept",
     };
     dock = (
-      <Decide about={review && toSend > 0 ? <Counted review={review} task={task} /> : exact} next={next} showNext={final} above={there && draft.state === "opened" && draft.draft && <p className="text-sm text-muted-foreground">The draft on GitHub has this work already. Accepting sends nothing.</p>}>
+      <Decide about={review && toSend > 0 ? <Counted review={review} task={task} /> : exact} next={next} showNext={final}>
         {!plain && changes}
         {last && !one.refusal ? (
           <Ways<Way> plain={plain} of={ways as Record<Way, string>} value={!sends ? "only" : isReady(one) && one.draft && ways.draft ? "draft" : "open"} onValue={(way) => {
