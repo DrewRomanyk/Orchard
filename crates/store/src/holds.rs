@@ -955,7 +955,9 @@ impl Store {
     ) -> Result<bool> {
         let rules = self.rules_here(space, &there.id, kind, now).await?;
         let progress = self.action_progress(space, there, "merge").await?;
-        if !crate::RuleHere::owner_next(&rules, kind, progress) {
+        if !crate::RuleHere::owner_next(&rules, kind, progress)
+            || self.confirmation_pending(space, &there.id).await?
+        {
             return Ok(false);
         }
         let mut tx = self.0.begin().await?;

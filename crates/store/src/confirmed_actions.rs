@@ -28,6 +28,7 @@ pub struct Confirmation {
     pub result: String,
     pub target: MergeTarget,
     pub progress: Progress,
+    pub can_withdraw: bool,
     pub ready_action: Option<String>,
     pub merge_action: Option<String>,
     pub ended: Option<String>,
@@ -37,7 +38,7 @@ pub struct Confirmation {
     who: String,
 }
 
-async fn latest(
+pub(crate) async fn latest(
     tx: &mut SqliteConnection,
     space: &str,
     artifact: &str,
@@ -56,6 +57,8 @@ async fn latest(
     .await?;
     let Some(row) = row else { return Ok(None) };
     let ended: Option<String> = row.try_get("ended")?;
+    let sent: Option<&str> = row.try_get("sent")?;
+    let merge_state: Option<&str> = row.try_get("merge_state")?;
     let progress = if ended.is_some() {
         Progress::Ended
     } else {
@@ -67,17 +70,13 @@ async fn latest(
             (Some("did" | "asked"), _) => Some(Progress::InQueue),
             _ => Some(Progress::Ended),
         };
-        receipt(
-            Step::Merge,
-            row.try_get("merge_state")?,
-            row.try_get("sent")?,
-        )
-        .or(receipt(
-            Step::MakeReady,
-            row.try_get("ready_state")?,
-            row.try_get("ready_send")?,
-        ))
-        .unwrap_or(Progress::Pending)
+        receipt(Step::Merge, merge_state, sent)
+            .or(receipt(
+                Step::MakeReady,
+                row.try_get("ready_state")?,
+                row.try_get("ready_send")?,
+            ))
+            .unwrap_or(Progress::Pending)
     };
     Ok(Some(Confirmation {
         number: row.try_get("number")?,
@@ -93,6 +92,10 @@ async fn latest(
         ready_action: row.try_get("ready_action")?,
         merge_action: row.try_get("merge_action")?,
         progress,
+        // Reserving the action does not spend the owner's permission. Once
+        // sent, only a definite refusal can rule out a merge still on its way.
+        can_withdraw: ended.is_none()
+            && (sent != Some("sent") || matches!(merge_state, Some("refused" | "did_not"))),
         ended,
     }))
 }
@@ -228,17 +231,24 @@ pub struct ConfirmedStep<'a> {
 
 impl Store {
     /// Releasing a hold on another card at the same address can unblock this approval too.
-    pub async fn confirmed_after_hold(&self, space: &str, artifact: &str) -> Result<bool> {
-        sqlx::query_scalar(&format!(
-            "SELECT EXISTS(SELECT 1 FROM merge_yes y
-            LEFT JOIN artifact_actions x ON x.space=y.space AND x.id=y.merge_action
-            WHERE y.space=?1 AND y.artifact IN {SAME} AND y.ended IS NULL
-            AND (x.id IS NULL OR x.merge_send IN ('waiting','stopped')))"
+    pub async fn confirmation_pending(&self, space: &str, artifact: &str) -> Result<bool> {
+        let mut tx = self.0.begin().await?;
+        let cards: Vec<String> = sqlx::query_scalar(&format!(
+            "SELECT artifact FROM merge_yes WHERE space=?1 AND artifact IN {SAME} AND ended IS NULL"
         ))
         .bind(space)
         .bind(artifact)
-        .fetch_one(&self.0)
-        .await
+        .fetch_all(&mut *tx)
+        .await?;
+        for card in cards {
+            if let Some(yes) = latest(&mut tx, space, &card).await?
+                && yes.can_withdraw
+                && yes.progress != Progress::Ended
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub async fn confirmation(&self, space: &str, artifact: &str) -> Result<Option<Confirmation>> {

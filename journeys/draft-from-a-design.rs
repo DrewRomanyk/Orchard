@@ -2476,8 +2476,10 @@ fn reviewed_change() -> (Desk, Orchard, String, String, Hold) {
     break;
   case "act":
     if (!asked.comparison) throw Error("no comparison");
+    if (is("breaks")) process.exit(3);
     say({{prepareMerge:true}});
-    if (!line().ready) {{say({{refused:"No."}});break;}}"#,base.trim()))
+    if (!line().ready) {{say({{refused:"No."}});break;}}
+    if (is("refuse")) {{say({{refused:"No."}});break;}}"#,base.trim()))
         .replace("asked.action === \"ready\"", "asked.action === \"make_ready\"")
         .replace("    say({ did: { says: asked.action",r#"    if (asked.action === "merge") {
       writeFileSync(here("all"),JSON.stringify(all().map(one=>({...one,state:"merged"}))));
@@ -2661,4 +2663,121 @@ fn withdrawing_a_confirmation_keeps_acceptance_and_does_not_let_a_rule_act() {
     );
     assert!(desk.read("make_readys").is_empty());
     assert_eq!(desk.merges(), 0);
+}
+
+#[test]
+fn a_waiting_rule_is_not_enabled_by_confirming_the_merge() {
+    let (desk, host, task, at, _) = reviewed_change();
+    let before = host.get(&format!("{at}/review-merge"));
+    let name = "orchard/pull-request";
+    let shown = kind(&host, name)["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|one| one["name"] == "merge")
+        .unwrap()["shown"]
+        .clone();
+    let project = text(&host.task(&task)["projectId"]).to_owned();
+    host.tap(
+        &format!("/api/projects/{project}/rules"),
+        &json!({
+            "kindId":name, "action":"merge", "who":"by_itself", "number":0, "shown":shown,
+            "conditions":[{"field":"state","is":"open"}],
+            "input":[{"name":"method","is":"squash"},{"name":"base","is":"main"}]
+        }),
+    );
+    let path = format!("{at}/confirm-merge");
+    assert_eq!(
+        host.refused(&path, &json!({"shown":text(&before["shown"])}))
+            .0,
+        409
+    );
+    assert!(desk.place.rows("SELECT artifact FROM merge_yes").is_empty());
+    at_github(&desk, |one| one["draft"] = false.into());
+    let page = host.tap(&format!("{at}/look"), &json!({}));
+    assert!(page["afterDraft"].is_object(), "{page}");
+    let now = host.get(&format!("{at}/review-merge"));
+    let yes = json!({"shown":text(&now["shown"])});
+    host.tap(&path, &yes);
+    until("the one merge", || desk.merges() == 1);
+    let end = host.tap(&format!("{at}/look"), &json!({}));
+    assert!(end["afterDraft"].is_null(), "{end}");
+    assert_ne!(host.refused(&path, &yes).0, 200);
+    host.stop();
+    assert!(
+        desk.place
+            .rows("SELECT artifact FROM draft_yeses")
+            .is_empty()
+    );
+    assert_eq!(desk.merges(), 1);
+    assert!(desk.read("make_readys").is_empty());
+}
+
+#[test]
+fn a_pending_merge_can_be_withdrawn_at_the_last_permission() {
+    let (desk, host, task, at, stop) = reviewed_change();
+    at_github(&desk, |one| one["draft"] = false.into());
+    host.tap(&format!("{at}/look"), &json!({}));
+    let now = host.get(&format!("{at}/review-merge"));
+    stop.on();
+    host.tap(
+        &format!("{at}/confirm-merge"),
+        &json!({"shown":text(&now["shown"])}),
+    );
+    stop.until_there();
+    let page = host.get(&at);
+    let number = &page["mergeOffer"]["withdraw"];
+    assert!(number.is_number(), "{}", page["mergeOffer"]);
+    host.tap(
+        &format!("{at}/withdraw-merge"),
+        &json!({"taskId":task,"number":number}),
+    );
+    stop.go_on();
+    host.tap(&format!("{at}/look"), &json!({}));
+    host.stop();
+    assert_eq!(desk.merges(), 0);
+    assert_eq!(
+        desk.place.rows("SELECT ended FROM merge_yes"),
+        ["withdrawn"]
+    );
+}
+
+#[test]
+fn a_failed_confirmation_does_not_repeat_and_can_be_withdrawn() {
+    for failure in ["kind-breaks", "kind-refuse"] {
+        let (desk, host, task, at, _) = reviewed_change();
+        at_github(&desk, |one| one["draft"] = false.into());
+        host.tap(&format!("{at}/look"), &json!({}));
+        let now = host.get(&format!("{at}/review-merge"));
+        desk.set(failure, true);
+        host.tap(
+            &format!("{at}/confirm-merge"),
+            &json!({"shown":text(&now["shown"])}),
+        );
+        until("the failed attempt is recorded", || {
+            !desk
+                .place
+                .rows("SELECT id FROM artifact_actions WHERE action='merge' AND state='refused'")
+                .is_empty()
+        });
+        let page = host.tap(&format!("{at}/look"), &json!({}));
+        let offer = &page["mergeOffer"];
+        assert!(
+            text(&offer["waiting"]).contains("could not go through"),
+            "{failure}: {offer}"
+        );
+        let number = &offer["withdraw"];
+        assert!(number.is_number(), "{failure}: {offer}");
+        host.tap(
+            &format!("{at}/withdraw-merge"),
+            &json!({"taskId":task,"number":number}),
+        );
+        host.stop();
+        assert_eq!(desk.merges(), 0);
+        assert_eq!(
+            desk.place.rows("SELECT ended FROM merge_yes"),
+            ["withdrawn"]
+        );
+        assert_eq!(desk.asked("act").len(), 1);
+    }
 }

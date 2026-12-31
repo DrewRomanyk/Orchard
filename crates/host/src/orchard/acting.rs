@@ -300,6 +300,7 @@ impl Orchard {
         artifact: &str,
         asked: Asked,
     ) -> Reply<Finished> {
+        let confirmed = matches!(asked.last, Last::Confirmed(_));
         let pending = match &asked.last {
             Last::Rule(plan) => Some(plan.clone()),
             _ => None,
@@ -470,6 +471,9 @@ impl Orchard {
                 .observe_merge(SPACE, artifact, orchard_store::Observation::Held(receipt))
                 .await?;
         } else if merges
+            // Stopped requests resume. A failed one-off confirmation must
+            // instead keep its refusal unless the Host itself was stopping.
+            && (!confirmed || self.is_closing())
             && !refused
             && let Acted::Refused(why) | Acted::AccountChanged(why) = &acted
         {

@@ -358,14 +358,22 @@ impl Store {
         if let Some(before) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(before.into());
         }
-        let changed = sqlx::query(
-            "UPDATE merge_yes SET ended='withdrawn' WHERE space=? AND task=? AND artifact=?
-             AND number=? AND ended IS NULL AND NOT EXISTS(SELECT 1 FROM artifact_actions x
-                WHERE x.space=merge_yes.space AND x.id=merge_yes.merge_action AND x.merge_send='sent')",
-        ).bind(tap.space).bind(task).bind(artifact).bind(number).execute(&mut *tx).await?;
-        if changed.rows_affected() != 1 {
+        if !crate::confirmed_actions::latest(&mut tx, tap.space, artifact)
+            .await?
+            .is_some_and(|yes| yes.number == number && yes.task == task && yes.can_withdraw)
+        {
             return Ok(Refusal::Outdated.into());
         }
+        sqlx::query(
+            "UPDATE merge_yes SET ended='withdrawn' WHERE space=? AND task=? AND artifact=?
+             AND number=? AND ended IS NULL",
+        )
+        .bind(tap.space)
+        .bind(task)
+        .bind(artifact)
+        .bind(number)
+        .execute(&mut *tx)
+        .await?;
         let project: String =
             sqlx::query_scalar("SELECT project FROM tasks WHERE space=? AND id=?")
                 .bind(tap.space)
@@ -709,6 +717,7 @@ mod tests {
                 "pause",
                 "new tip",
                 "ordinary tap",
+                "refusal",
             ] {
                 let dir = tempfile::tempdir().unwrap();
                 let (store, mut db) = reviewed(dir.path()).await?;
@@ -734,11 +743,27 @@ mod tests {
                     owner: "owner",
                     request,
                 };
+                let needs_owner = async || {
+                    let there = store.artifact("s", "a").await?.unwrap().artifact;
+                    store
+                        .needs_owner_merge("s", &there, &kind, &Default::default(), 5)
+                        .await
+                };
+                if event == "same" && step == Step::Merge {
+                    assert!(needs_owner().await?);
+                }
                 let shown = store.merge_basis("s", at).await?.unwrap().shown(&at);
                 let Tapped::Done(number) = store.confirm_merge(tap("yes"), at, &shown).await?
                 else {
                     panic!("{step:?} {event}")
                 };
+                if event == "same" && step == Step::Merge {
+                    assert!(
+                        !needs_owner().await?,
+                        "the owner agreed to this merge already"
+                    );
+                }
+                assert!(store.confirmation_pending("s", "a").await?);
                 let words = crate::ActionWords {
                     title: "One change".into(),
                     changes: String::new(),
@@ -764,6 +789,20 @@ mod tests {
                         .await?
                         .is_none()
                 );
+                assert!(store.confirmation("s", "a").await?.unwrap().can_withdraw);
+                if event == "refusal" {
+                    sqlx::query(
+                        "UPDATE artifact_actions SET merge_send=NULL,state='refused' WHERE id=?",
+                    )
+                    .bind(&id)
+                    .execute(&mut db)
+                    .await?;
+                    assert!(
+                        !store.confirmation_pending("s", "a").await?,
+                        "failed {step:?}"
+                    );
+                    continue;
+                }
                 if event == "ordinary tap" {
                     assert!(
                         store
@@ -820,11 +859,14 @@ mod tests {
                 );
                 assert!(!store.send_confirmed("s", &id, &order).await?);
                 if allowed {
-                    store.cut_off_actions("s", "Lost the answer.", 10).await?;
                     assert_eq!(
-                        store.confirmation("s", "a").await?.unwrap().progress,
-                        Progress::Unsure(step)
+                        store.confirmation("s", "a").await?.unwrap().can_withdraw,
+                        step == Step::MakeReady
                     );
+                    store.cut_off_actions("s", "Lost the answer.", 10).await?;
+                    let recovered = store.confirmation("s", "a").await?.unwrap();
+                    assert_eq!(recovered.progress, Progress::Unsure(step));
+                    assert_eq!(recovered.can_withdraw, step == Step::MakeReady);
                     assert!(
                         store
                             .begin_confirmed("s", &order, &words, 15)

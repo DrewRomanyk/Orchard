@@ -79,29 +79,29 @@ impl Orchard {
             .await?
             .filter(|x| x.ended.is_none())
         {
-            let (message, withdraw) = match yes.progress {
-                Progress::InQueue => ("The merge was sent. Look again to see how it ended.", false),
-                Progress::Running(Step::Merge) | Progress::Unsure(Step::Merge) => (
-                    "The merge may be on its way. Orchard will check before doing anything else.",
-                    false,
-                ),
-                Progress::Running(Step::MakeReady) | Progress::Unsure(Step::MakeReady) => {
-                    ("Orchard is checking whether it is ready for review.", true)
+            let message = match yes.progress {
+                Progress::InQueue => "The merge was sent. Look again to see how it ended.",
+                Progress::Running(Step::Merge) if yes.can_withdraw => {
+                    "Orchard is preparing to send this merge."
                 }
-                Progress::Ended => (
-                    "It could not go through. Withdraw this confirmation to review it again.",
-                    true,
-                ),
-                _ => (
-                    "You agreed to this merge. It waits for a fresh look, checks, reviews and the end of any hold.",
-                    true,
-                ),
+                Progress::Running(Step::Merge) | Progress::Unsure(Step::Merge) => {
+                    "The merge may be on its way. Orchard will check before doing anything else."
+                }
+                Progress::Running(Step::MakeReady) | Progress::Unsure(Step::MakeReady) => {
+                    "Orchard is checking whether it is ready for review."
+                }
+                Progress::Ended => {
+                    "It could not go through. Withdraw this confirmation to review it again."
+                }
+                Progress::Pending | Progress::MadeReady => {
+                    "You agreed to this merge. It waits for a fresh look, checks, reviews and the end of any hold."
+                }
             };
             return Ok(Some(MergeOffer {
                 number: yes.target.number,
                 task_id: yes.task,
                 waiting: Some(message.into()),
-                withdraw: withdraw.then_some(yes.number),
+                withdraw: yes.can_withdraw.then_some(yes.number),
             }));
         }
         if !known.is_some_and(|k| k.kind.checks_comparison && k.can_name_actions(there))

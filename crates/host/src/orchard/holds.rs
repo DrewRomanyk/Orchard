@@ -174,7 +174,7 @@ impl Orchard {
         auto_merge.sort();
         auto_merge.dedup();
         let after_hold = if own.is_some()
-            && self.store.confirmed_after_hold(SPACE, &there.id).await?
+            && self.store.confirmation_pending(SPACE, &there.id).await?
         {
             Some("Without the hold the merge you confirmed can go ahead once checks and reviews pass.".to_owned())
         } else {
