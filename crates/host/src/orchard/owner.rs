@@ -689,10 +689,10 @@ impl Orchard {
                 .await?;
             fault::point("owner compares files");
             let read = self.touched(&view.summary.project, base, &result.commit, &ran);
-            touched = tokio::time::timeout(super::checks_accept::LIMIT, read)
-                .await
-                .ok()
-                .and_then(Result::ok);
+            touched = Some(
+                read.await
+                    .unwrap_or_else(|_| orchard_core::touched::Touched::unknown()),
+            );
         }
         let turn = self.owner_turn.lock().await;
         if !self.store.was_made(tap).await? {
@@ -2498,7 +2498,12 @@ impl OwnerDesk for Orchard {
             usual: usual.as_ref().map(Option::as_ref),
             pause: accept.pause,
             tries: accept.tries.unwrap_or(0),
-            checks_accept: accept.checks_accept == Some(true),
+            checks_accept: &accept
+                .checks_accept
+                .iter()
+                .flatten()
+                .map(|one| (&*one.key, &*one.step))
+                .collect::<Vec<_>>(),
             drafts: drafts.as_ref().map(Drafts::right),
             optional: &chosen,
         };

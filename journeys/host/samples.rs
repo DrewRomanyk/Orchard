@@ -2518,13 +2518,17 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "AcceptProposal",
             json!({"requestId": "1", "proposal": 4, "leaves": ["button"], "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
             "startsFrom": "main", "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}],
-            "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3, "checksAccept": true,
+            "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3, "checksAccept": [{"key": "format", "step": "Build"}],
             "optional": [{"key": "format", "chosen": [{"part": "phase", "name": "Rollout", "on": true}]}],
             "drafts": {"says": "s", "shown": "mark"}}),
         ),
         (
             "UsualAgent",
             json!({"agent": {"accountId": "a", "asks": asks()}}),
+        ),
+        (
+            "CheckedStep",
+            json!({"key":"format","step":"Build"}),
         ),
         (
             "LineStart",

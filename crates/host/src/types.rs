@@ -4529,9 +4529,10 @@ received! {
         /// `Paused.number` on screen, with `starts`. What starts then waits until the project goes on.
         /// Absent if the project is not paused. If that is different now, the tap is outdated.
         pause: Option<i64>,
-        /// Both as in `ByItself`, for each task of `starts`. Absent without one.
+        /// As in `ByItself`, for each task of `starts`. Absent without one.
         tries: Option<i64>,
-        checks_accept: Option<bool>,
+        /// Only the tasks and steps named at the tick, in list and workflow order.
+        checks_accept: Option<Vec<CheckedStep>>,
         /// With the same tap: Orchard may open the work of each task as a draft whose design this
         /// approves.
         drafts: Option<YesToDrafts>,
@@ -4541,6 +4542,8 @@ received! {
 
     /// One choice for each of `ProposalLine.optional`.
     struct LineOptional { key: String, chosen: Vec<ChosenOptional>, }
+
+    struct CheckedStep { key: String, step: String, }
 
     struct UsualAgent {
         /// `Project.agent` on screen.

@@ -37,12 +37,11 @@ impl Orchard {
         // Without a start the store gives it to the owner.
         let base = one.base.as_deref().unwrap_or(&one.commit);
         let touched = self.touched(&one.project, base, &one.commit, &one.checks);
-        let touched = match timeout(LIMIT, touched).await {
-            Ok(Ok(touched)) => Some(touched),
-            Err(_) => None,
+        let touched = match touched.await {
+            Ok(touched) => Some(touched),
             // The next start looks again.
-            Ok(Err(refusal)) if self.is_closing() => return Err(refusal),
-            Ok(Err(refusal)) => {
+            Err(refusal) if self.is_closing() => return Err(refusal),
+            Err(refusal) => {
                 eprintln!("Orchard cannot read a change: {}", refusal.message);
                 None
             }

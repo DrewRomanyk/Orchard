@@ -136,92 +136,89 @@ pub fn references(text: &str) -> HashSet<String> {
     all
 }
 
-/// Read quoted words before looking for separators. If the spelling depends on shell
-/// expansion we cannot follow it as a literal path.
-pub fn in_script(text: &str) -> Option<HashSet<String>> {
-    let mut all = HashSet::new();
+/// Keep every literal name, including an argument that looks like data. A word whose
+/// value depends on the interpreter cannot establish that the list is complete.
+pub fn in_script(text: &str) -> (HashSet<String>, bool) {
+    let mut names = HashSet::new();
     let mut word = String::new();
     let mut quote = None;
-    let mut first = true;
-    let mut data = false;
+    let mut incomplete = false;
     for c in text.chars().chain(['\n']) {
         if let Some(end) = quote {
             if c == end {
                 quote = None;
             } else {
-                if end == '"' && matches!(c, '\\' | '`') {
-                    return None;
-                }
+                incomplete |= end == '"' && matches!(c, '\\' | '`' | '$');
                 word.push(c);
             }
-            continue;
-        }
-        match c {
-            '\'' | '"' => quote = Some(c),
-            '\\' | '`' | '$' | '*' | '?' | '[' | ']' | '{' | '}' | '~' => return None,
-            _ if c.is_whitespace() || ";|&()".contains(c) => {
-                if !word.is_empty() {
-                    if first {
-                        data = matches!(word.as_str(), "grep" | "cat" | "echo" | "printf" | "test");
-                        first = false;
-                    }
-                    if word.contains('$') {
-                        let literal = word
-                            .split_once("$(cat ")
-                            .filter(|(before, _)| !before.contains('$'))
-                            .map(|(_, path)| path)
-                            .and_then(|s| s.strip_suffix(')'));
-                        if !data
-                            || !literal.is_some_and(|name| {
-                                !name.is_empty()
-                                    && name
-                                        .chars()
-                                        .all(|ch| ch.is_alphanumeric() || "_-./".contains(ch))
-                            })
-                        {
-                            return None;
-                        }
-                    } else if !data {
-                        all.extend(references(&word));
-                    }
-                    word.clear();
-                }
-                if !c.is_whitespace() || c == '\n' {
-                    first = true;
-                }
+        } else if matches!(c, '\'' | '"') {
+            quote = Some(c);
+        } else if c.is_whitespace() || ";|&()<>".contains(c) {
+            incomplete |= matches!(c, '|' | '<' | '>');
+            if !word.is_empty() {
+                incomplete |= word == "eval";
+                names.extend(references(&word));
+                word.clear();
             }
-            _ => word.push(c),
+        } else {
+            incomplete |= "\\`$*?[]{}~".contains(c);
+            word.push(c);
         }
     }
-    quote.is_none().then_some(all)
+    if quote.is_some() {
+        incomplete = true;
+        names.extend(references(&word));
+    }
+    (names, incomplete)
 }
 
 #[test]
-fn a_script_can_name_another_program_or_just_read_data() {
-    let names = in_script(
-        "echo \"$(cat notes.md)\"; grep -q ok notes.md && python 'tools/check.py'\n./bin/run",
-    )
-    .unwrap();
-    assert!(names.contains("check.py") && names.contains("run"));
-    assert!(!names.contains("notes.md"));
+fn each_name_in_a_check_counts_and_an_uncertain_command_waits() {
+    for (script, name, unsure) in [
+        ("python 'tools/check(1).py'", "check(1).py", false),
+        ("sh 'build[1].py'", "build[1].py", false),
+        ("sh \"check (local).py\"", "check (local).py", false),
+        ("grep -q ok notes.md", "notes.md", false),
+        ("cat notes.md", "notes.md", false),
+        ("echo \"$(cat notes.md)\"", "notes.md", true),
+        ("cat task | sh", "task", true),
+        (". tools/task", "task", false),
+        ("source task", "task", false),
+        ("eval 'sh task'", "task", true),
+        ("sh $task", "task", true),
+        ("sh \"$task\"", "task", true),
+        ("sh *.py", "task.py", true),
+        ("sh 'unfinished", "unfinished", true),
+        ("sh file\\ name", "file name", true),
+    ] {
+        let (names, incomplete) = in_script(script);
+        assert_eq!(incomplete, unsure, "{script}");
+        for changed in [false, true] {
+            let path = if changed { name } else { "other.txt" };
+            let found = Touched::following(&[(path.into(), false)], &[], &names);
+            assert_eq!(
+                incomplete || !found.checks.is_empty(),
+                unsure || changed,
+                "{script} {path}"
+            );
+        }
+    }
     for name in ["test[0].py", "check (local).py", "one;two", "a&b", "a|b"] {
         for quote in ['\'', '"'] {
             let wrapper = format!("python {quote}tools/{name}{quote}");
-            assert!(in_script(&wrapper).unwrap().contains(name));
+            assert!(in_script(&wrapper).0.contains(name));
         }
-    }
-    for unknown in [
-        "sh 'unfinished",
-        "sh $task",
-        "sh \"$task\"",
-        "sh *.py",
-        "sh file\\ name",
-    ] {
-        assert_eq!(in_script(unknown), None, "{unknown}");
     }
 }
 
 impl Touched {
+    pub fn unknown() -> Self {
+        Self {
+            incomplete: true,
+            ..Self::default()
+        }
+    }
+
     /// Of [`Self::others`], what can change which program a check runs and how.
     pub fn say_what_runs(&self) -> Vec<String> {
         let all = self.others.iter().filter(|path| can_say_what_runs(path));

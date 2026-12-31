@@ -93,9 +93,10 @@ export type AcceptProposal = {
    * Absent if the project is not paused. If that is different now, the tap is outdated.
    */
   pause?: number,
-  /** Both as in `ByItself`, for each task of `starts`. Absent without one. */
+  /** As in `ByItself`, for each task of `starts`. Absent without one. */
   tries?: number,
-  checksAccept?: boolean,
+  /** Only the tasks and steps named at the tick, in list and workflow order. */
+  checksAccept?: Array<CheckedStep>,
   /**
    * With the same tap: Orchard may open the work of each task as a draft whose design this
    * approves.
@@ -1351,6 +1352,11 @@ export type CheckThen = {
   name: string,
   state: CheckState,
   attempt: number,
+};
+
+export type CheckedStep = {
+  key: string,
+  step: string,
 };
 
 /** An existing repository, with the same settings as NewProject. */
@@ -6645,7 +6651,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AcceptBrief: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself" },
   AcceptBy: { who: "AcceptWho", needs: "AcceptNeed" },
   AcceptNeed: ["checks_passed", "independent_review"],
-  AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent", drafts: "YesToDrafts", optional: "LineOptional" },
+  AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent", checksAccept: "CheckedStep", drafts: "YesToDrafts", optional: "LineOptional" },
   AcceptSetting: { phases: "AcceptBy", since: "SinceSet", changes: "WorkflowChange" },
   AcceptWho: ["owner", "lead_when_sure"],
   Account: { kind: "AccountKind", billed: "Billed", budget: "Budget", starts: "Starts", cannot: "Cannot", kept: "KeptAnswer", limit: "UsageLimit", atLimit: "LimitChoice", keeps: "KeepsRest", byUse: "PaidByUse" },

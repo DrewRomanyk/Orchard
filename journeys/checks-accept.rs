@@ -667,6 +667,7 @@ async fn a_doubt_gives_the_step_to_the_owner() -> Result<()> {
     let unread = trial.store().accept_by_checks("home", &one, None);
     assert!(!unread.await?);
     let looked = trial.view(&result).await?.looked.unwrap();
+    assert!(looked.incomplete && looked.tests.is_empty());
     assert!(looked.because.unwrap().contains("could not read"));
     let (_, result) = trial.built(DESIGN, true).await?;
     trial.check(CheckState::Pass).await?;
