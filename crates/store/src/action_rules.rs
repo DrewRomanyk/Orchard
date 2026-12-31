@@ -1577,6 +1577,7 @@ async fn allowed(
             why: NotNow::CameBack(because),
             instead: Some(Instead {
                 why: because.says().into(),
+                only_link: false,
                 kept: needs.is_some() || kept,
                 rule: rule.says,
                 version: there.reading.version,
@@ -1585,8 +1586,25 @@ async fn allowed(
         }));
     }
     if let Some(needs) = needs {
+        // Only a rule's own question can lapse. A draft, a previous question or a
+        // setting on a confirmed link still needs its own answer.
+        let only_link = !kept
+            && wanted.what.draft.is_none()
+            && needs.action == Action::Merge
+            && needs_at(
+                tx,
+                space,
+                About::Terms {
+                    artifact: place.artifact,
+                    task: place.task,
+                },
+                what_it_is(of_kind, place.action, &input),
+            )
+            .await?
+            .is_none();
         return Ok(Err(Not {
             instead: Some(Instead {
+                only_link,
                 why: needs.says(),
                 rule: rule.says,
                 kept: true,
@@ -1601,6 +1619,7 @@ async fn allowed(
             instead: Some(Instead {
                 rule: rule.says,
                 kept: true,
+                only_link: false,
                 why: "You were asked about this before, and have not answered.".into(),
                 version: there.reading.version,
                 input,
@@ -1621,6 +1640,7 @@ struct Not {
 }
 
 struct Instead {
+    only_link: bool,
     why: String,
     kept: bool,
     /// The words of the rule.
@@ -1905,8 +1925,8 @@ async fn ask_owner(
     let does: Vec<_> = does.map(Action::name).collect();
     sqlx::query(
         "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,
-            task,at,why,rests,reading,kept,does)
-        SELECT ?1,?2,id,?4,?5,?6,?7,?8,'asks','rule',?9,?10,?11,?12,reading,?13,?14 FROM artifacts
+            task,at,why,rests,reading,kept,only_link,does)
+        SELECT ?1,?2,id,?4,?5,?6,?7,?8,'asks','rule',?9,?10,?11,?12,reading,?13,?14,?15 FROM artifacts
         WHERE space=?1 AND id=?3",
     )
     .bind(space)
@@ -1922,6 +1942,7 @@ async fn ask_owner(
     .bind(&instead.why)
     .bind(&instead.rule)
     .bind(instead.kept)
+    .bind(instead.only_link)
     .bind(json(&does))
     .execute(&mut *tx)
     .await?;

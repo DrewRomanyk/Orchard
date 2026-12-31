@@ -256,12 +256,14 @@ export function list(items: string[]): string {
 /** What rules of the owner let happen without another tap, in one sentence for each who does it. Two places can have the same title for it. */
 export function actsThen(all: ActsThen[]): string {
   const of = (some: ActsThen[]) => [...new Set(some.map(({ title }) => title))];
-  const free = (who?: ActsThen["who"]) => of(all.filter((one) => !one.asks && one.who === who));
+  const free = (who?: ActsThen["who"]) => of(all.filter((one) => !one.asks && !one.waitsForLink && one.who === who));
+  const waiting = of(all.filter((one) => one.waitsForLink));
   const [itself, lead, worker, asks] = [free(), free("lead"), free("worker"), of(all.filter((one) => one.asks))];
   return [
     itself.length && `${list(itself)} can then happen by ${itself.length > 1 ? "themselves, by your rules" : "itself, by your rule"}, also right away.`,
     lead.length && `The Lead can then do this without asking you: ${list(lead)}.`,
     worker.length && `The worker can then do this without asking you: ${list(worker)}.`,
+    waiting.length && `${list(waiting)} ${waiting.length > 1 ? "ask" : "asks"} you first because of an unconfirmed link. Without that link, your rule can merge this by itself.`,
     all.some((one) => one.asksToMerge) && "Orchard asks you before a merge.",
     asks.length && `${list(asks)} ${asks.length > 1 ? "ask" : "asks"} you first, because you chose that ${asks.length > 1 ? "they need" : "it needs"} a person there.`,
   ].filter(Boolean).join(" ");

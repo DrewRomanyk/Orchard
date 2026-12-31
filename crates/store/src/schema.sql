@@ -787,6 +787,8 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     does TEXT CHECK (json_valid(does)),
     -- Somebody put its merge on hold while it ran, so it does not go on, also if that is over by now.
     held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)),
+    -- Only an unconfirmed link made this rule ask. A refusal still counts when the link ends.
+    only_link INTEGER NOT NULL DEFAULT 0 CHECK (only_link IN (0,1)),
     -- NULL for older actions and non-merges. Only the last permission sets this to one.
     merge_sent INTEGER CHECK (merge_sent IN (0, 1)),
     PRIMARY KEY (space, id),

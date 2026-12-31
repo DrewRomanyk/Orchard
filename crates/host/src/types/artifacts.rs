@@ -89,6 +89,14 @@ pub struct ActsThen {
     )]
     #[cfg_attr(test, ts(optional))]
     pub asks_to_merge: Option<bool>,
+    /// An unconfirmed link asks now. The approval still allows the rule to act once that link ends.
+    #[serde(
+        default,
+        rename = "waitsForLink",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(test, ts(optional))]
+    pub waits_for_link: Option<bool>,
     /// The Lead or the worker, if one of them may do it. Absent if it happens by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]

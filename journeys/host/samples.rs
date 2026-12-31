@@ -3391,6 +3391,7 @@ pub fn would_act() -> WouldAct {
 fn merges() -> ActsThen {
     ActsThen {
         asks_to_merge: None,
+        waits_for_link: None,
         asks: None,
         action: s("merge"),
         title: s("Merge"),
@@ -3402,6 +3403,7 @@ fn merges() -> ActsThen {
 pub fn acts_then() -> ActsThen {
     ActsThen {
         asks_to_merge: None,
+        waits_for_link: None,
         asks: None,
         action: s("set_percent"),
         title: s("Change the switch"),

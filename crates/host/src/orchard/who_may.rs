@@ -416,6 +416,7 @@ impl Orchard {
                     shown: rule.digest,
                     asks: needs.always.map(|_| true),
                     asks_to_merge: needs.asks_to_merge.then_some(true),
+                    waits_for_link: None,
                     who: Some(who(rule.choice.who)).filter(|who| *who != WhoMay::ByItself),
                 });
             }
@@ -507,6 +508,7 @@ impl Orchard {
         &self,
         known: &Known,
         there: &ArtifactView,
+        shown: Option<&[RuleHere]>,
     ) -> Reply<Vec<ActsThen>> {
         if !known.can_name_actions(there) {
             return Err(outdated("Look again at what your rules can do."));
@@ -523,8 +525,31 @@ impl Orchard {
                 .store
                 .draft_terms(SPACE, &there.id, &known.draft_places(there))
                 .await?;
+            // The card and the tap use the same answer. A temporary link changes
+            // what the owner reads today without changing the terms saved by a yes.
+            let fresh;
+            let rules = match shown {
+                Some(rules) => rules,
+                None if there.links.iter().any(|link| !link.confirmed) => {
+                    fresh = self.rules_at(Some(known), there).await?.0;
+                    &fresh
+                }
+                None => &[],
+            };
             for one in &mut all {
                 one.shown.push_str(&terms);
+                if one.who.is_none()
+                    && one.asks.is_none()
+                    && rules.iter().any(|rule| {
+                        rule.action == one.action
+                            && rule
+                                .kept
+                                .as_ref()
+                                .is_some_and(|kept| matches!(kept.action, KeptAction::Merge))
+                    })
+                {
+                    one.waits_for_link = Some(true);
+                }
             }
         }
         Ok(in_order(all))
@@ -544,7 +569,7 @@ impl Orchard {
         let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
         let known = all.usable(&there.kind)?;
         if !self.store.was_made(tap).await? {
-            let then = self.acts_after_draft(known, &there).await?;
+            let then = self.acts_after_draft(known, &there, None).await?;
             if then.is_empty() {
                 return Err(outdated("Look again at what your rules can do."));
             }
@@ -1179,6 +1204,7 @@ mod tests {
             shown: "k1".into(),
             asks,
             asks_to_merge: None,
+            waits_for_link: None,
             who: None,
         };
         let (acts, asks) = ([one(None)], [one(Some(true))]);
@@ -1201,6 +1227,7 @@ mod tests {
     fn whoever_read_that_the_lead_may_did_not_read_that_it_happens_by_itself() {
         let merge = |who| ActsThen {
             asks_to_merge: None,
+            waits_for_link: None,
             asks: None,
             action: "merge".into(),
             title: "Merge".into(),

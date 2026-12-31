@@ -277,6 +277,8 @@ export type ActsThen = {
   asks?: boolean,
   /** The rule may act, but a merge still needs the owner. */
   asksToMerge?: boolean,
+  /** An unconfirmed link asks now. The approval still allows the rule to act once that link ends. */
+  waitsForLink?: boolean,
   /** The Lead or the worker, if one of them may do it. Absent if it happens by itself. */
   who?: WhoMay,
 };

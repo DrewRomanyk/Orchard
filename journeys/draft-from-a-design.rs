@@ -1536,3 +1536,81 @@ fn a_restart_keeps_the_owners_choice_over_a_half_sent_draft() {
     assert_eq!(desk.asked("create").len(), 2);
     assert_eq!(desk.place.number(pending), Some(0));
 }
+
+/// An agent can hold back a merge, but cannot change what the owner approved.
+#[test]
+fn an_unconfirmed_link_can_ask_first_only_while_it_is_there() {
+    for decline in [false, true] {
+        let (desk, host, project) = begun(Orchard::start);
+        let task = drafts(&host, &project, "Alarms");
+        merges_by_itself(&host, &project);
+        let sent = has(&desk, &host, &task, &hands_in(&host, &task));
+        host.accept(&task, "Implement", true);
+        host.accept_all(&task);
+        let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+        let other = host.add_task(&project, "Beside it");
+        let scope = host.tap(
+            &format!("/api/projects/{project}/initiatives"),
+            &json!({"name":"Bells", "goal":"Alert on time.", "reachedWhen":"The bells ring."}),
+        );
+        host.tap(
+            &format!("/api/tasks/{other}/initiative"),
+            &json!({"initiativeId":scope["id"]}),
+        );
+        host.tap(
+            &format!("/api/initiatives/{}/needs-person", text(&scope["id"])),
+            &json!({"action":"merge"}),
+        );
+        desk.place.script("implement", "hang\n");
+        let work = host.start_phase(&other, "Implement");
+        let run = phase(&work, "Implement");
+        let body = json!({"names":"https://github.com/tide/timer/pull/7","role":"Mine too"});
+        call(&desk.place, run, "link_artifact", &body).unwrap();
+        at_github(&desk, |one| one["draft"] = false.into());
+        let look = || host.tap(&format!("{at}/look"), &json!({}));
+        let page = look();
+        let card = &page["afterDraft"];
+        assert_eq!(page["rules"][0]["kept"]["action"], "merge", "{page}");
+        assert_eq!(card["byItself"][0]["waitsForLink"], true, "{card}");
+        let yes = json!({"version":page["version"],"again":0,"byItself":card["byItself"]});
+        host.tap(&format!("{at}/after-draft"), &yes);
+        until("asks the owner", || {
+            host.get(&at)["actions"][0]["state"] == "asks"
+        });
+        let page = host.get(&at);
+        let link = page["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["taskId"] == other)
+            .unwrap();
+        assert_eq!(link["confirmed"], false);
+        assert_ne!(link["unlinkEndsYes"], true);
+        assert_eq!(desk.merges(), 0);
+        if decline {
+            host.tap(
+                &format!("/api/actions/{}/decline", text(&page["actions"][0]["id"])),
+                &json!({}),
+            );
+        }
+        take_off(&host, link);
+        let page = look();
+        assert!(page["afterDraft"].is_null(), "{page}");
+        if decline {
+            assert_eq!(page["actions"][0]["state"], "declined", "{page}");
+            assert_eq!(desk.merges(), 0);
+        } else {
+            until("one merge after the link is gone", || desk.merges() == 1);
+        }
+        let page = host.get(&at);
+        assert!(
+            page["actions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|one| one["state"] != "asks"),
+            "{page}"
+        );
+        host.stop();
+    }
+}

@@ -824,6 +824,7 @@ impl Orchard {
         };
         drop(turn);
         self.changed();
+        self.rules_soon(&artifact);
         self.show_artifact(&self.all_kinds().await?, &artifact)
             .await
     }
@@ -952,7 +953,7 @@ impl Orchard {
         if !still && !rules.iter().any(waits) {
             return Ok(None);
         }
-        let by_itself = self.acts_after_draft(known, there).await?;
+        let by_itself = self.acts_after_draft(known, there, Some(rules)).await?;
         if !still && by_itself.is_empty() {
             return Ok(None);
         }

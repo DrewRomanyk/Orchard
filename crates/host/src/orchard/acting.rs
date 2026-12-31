@@ -190,7 +190,7 @@ impl Orchard {
         if known.is_yes_after_draft(&action) {
             let now = self.store.artifact(SPACE, artifact).await?;
             let now = now.ok_or_else(|| nothing_here("artifact"))?.artifact;
-            let then = self.acts_after_draft(known, &now).await?;
+            let then = self.acts_after_draft(known, &now, None).await?;
             read_draft(new.by_itself.as_deref(), &then)?;
             tasks = tasks_of(&now);
             places = known.draft_places(&now);
