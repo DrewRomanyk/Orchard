@@ -531,8 +531,10 @@ fn two_clear_reviews_do_not_make_up_for_one_at_its_limit() {
     let (path, mut body) = note(&orchard.task(&task), "Docs", "Check the example too.");
     body["steer"] = true.into();
     orchard.tap(&path, &body);
-    let view = orchard.until_status(&task, "Docs", "stopped");
+    // The note it did not get to read still waits for the owner to continue.
+    let view = orchard.until_status(&task, "Docs", "continue");
     let missing = phase(&view, "Docs");
+    assert_eq!(waiting(missing).len(), 1, "{missing:#}");
     assert_eq!(missing["run"]["atLimit"], true, "{missing:#}");
     assert!(missing.get("afterLimit").is_none(), "{missing:#}");
     for name in ["Code", "Tests"] {

@@ -636,7 +636,7 @@ test("the page of a workflow says what is off, and when it is worth having", asy
   await audit(page);
 });
 
-test("a missing reviewer leads back to the one approval without changing it", async ({ page, orchard }) => {
+for (const when of ["before launch", "while reading"] as const) test(`a missing reviewer leads back to the one approval without changing it, ${when}`, async ({ page, orchard }) => {
   const names = ["Code", "Tests"];
   const steps = names.map((name) => step(name, "Review", true, { optional: true, parallel: true, review: true }));
   const task = optional(orchard.mock, [step("Build", "Build", false), ...steps],
@@ -647,8 +647,14 @@ test("a missing reviewer leads back to the one approval without changing it", as
     phase.status = phase.name === "Build" ? "done" : "ready";
     delete phase.blockedBy;
   }
-  task.startsItself = { number: 1, accountId: "acc-codex", holds: true, says: "Code starts by itself.", by: "Drew", triesUsed: 0, at,
-    phaseIds: [task.phaseDetails[1]!.id], tries: 0, stuck: "Codex has reached its limit for now." };
+  const code = task.phaseDetails[1]!;
+  if (when === "before launch") {
+    task.startsItself = { number: 1, accountId: "acc-codex", holds: true, says: "Code starts by itself.", by: "Sam", triesUsed: 0, at,
+      phaseIds: [code.id], tries: 0, stuck: "Codex has reached its limit for now." };
+  } else {
+    code.status = "continue";
+    code.run = { ...orchard.mock.phase("t-drafts-build")[0].run!, ending: "failed", endedAt: at, atLimit: true };
+  }
   orchard.mock.changed([task.id]);
   await orchard.open("tasks/t-guide");
   await expect(page.getByRole("list", { name: "Reviewers", exact: true })).toContainText("Code · Missing");
