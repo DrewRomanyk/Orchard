@@ -1160,9 +1160,10 @@ test("the selected division puts Contracts in the same job in the plan and on th
       const plan = run("--plan", tell);
       assert.equal(plan.steps.find(step => step.name === "Contracts").kind, part);
       assert.equal(partsOf(plan).alone.filter(name => name.startsWith("pages:")).length, part === "plugins" ? 9 : 10);
-      for (const job of ["plugins", "small"]) {
+      for (const job of ["plugins", "small", "lint"]) {
         if (!partsOf(plan).alone.includes(job)) continue;
         const report = run("--part", job, "--tell", tell);
+        if (job === "lint") assert(!report.steps.some(step => step.name === "Web: build the page"));
         assert.equal(report.steps.filter(step => step.name === "Contracts").length, Number(job === part));
       }
     }

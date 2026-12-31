@@ -165,7 +165,7 @@ const steps = [];
  * all others have passed, which in a divided lane are those of its side. In a quick check `budget` says what of a step may
  * be left out if time is short: `wants` names tests of Rust with their ranks, and `rankOf` ranks each page test of `folder`.
  */
-const step = (name, command, more = {}) => steps.push({ name, command, after: [], parts: [{ name, reached: need => reaches(need, name) }], ...more });
+const step = (name, command, { after = [], ...more } = {}) => steps.push({ name, command, after: [...after], parts: [{ name, reached: need => reaches(need, name) }], ...more });
 /** Tests that run several times. They count until their file changes again, and only for exactly these. */
 const repeated = ({ file, tests, times }) => ({ name: `${[file, ...tests.map(one => one.split(/ |(?<=\.ts):/)[1]).filter(Boolean)].join(" ")}, ${times} times`, file, reached: (_, files) => files.includes(file) });
 /**
