@@ -11,13 +11,14 @@
 // Only `join` may say that a check passed. It goes by the plan: a part that is missing, was cut or ran another commit is no
 // pass, and neither is a test that no part ran. docs/decisions/005-join.md says why.
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { setTimeout as pause } from "node:timers/promises";
 import { join as path } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHANCE } from "../chance-issues.mjs";
 import { keyOf, MOST_BY_CHANCE, ROW_TRIES, verdict } from "../chance.mjs";
+import { onOneLine, say as sayKept, take } from "../failed-pages.mjs";
 import { isDivided, readPart, sayPart } from "../divide.mjs";
 import { outside } from "../lane.mjs";
 import { AREAS, guardsOfAreas } from "../strict.mjs";
@@ -68,15 +69,22 @@ export function gaps({ plan, told, commit, wanted = Object.values(partsOf(plan))
   }
   for (const one of told) {
     if (!wanted.includes(one.part)) wrong.push(`nobody asked for ${one.part}`);
-    else if (counts) {
-      if (one.division !== plan.division) wrong.push(`${one.part} used another division`);
+    else {
+      if (counts && one.division !== plan.division) wrong.push(`${one.part} used another division`);
       const { kind, at } = readPart(one.part), seen = new Set();
-      for (const { name } of one.steps) {
+      for (const { name, isRepeat, share } of one.steps) {
+        const planned = plan.steps.find(step => step.name === name);
         // Page jobs and the Web step build the page locally while the shared build runs.
         const local = name === "Web: build the page" && (kind === "pages" || kind === "small");
-        if (seen.has(name) || !plan.steps.some(step => step.name === name) || !local && (kindOf(name) !== kind || at !== 1 && !isDivided(name)))
+        if (seen.has(name) || !planned || !local && (kindOf(name) !== kind || at !== 1 && !isDivided(name)))
           wrong.push(`unexpected step "${name}" in ${one.part}`);
+        if (Boolean(isRepeat) !== Boolean(planned?.isRepeat) || share?.late?.length && (!planned?.isRepeat || counts))
+          wrong.push(`${one.part} disagrees with the plan about repeats of "${name}"`);
         seen.add(name);
+      }
+      for (const { step } of one.late) {
+        if (counts || !seen.has(step) || !plan.steps.some(one => one.name === step && one.isRepeat))
+          wrong.push(`${one.part} ran out of time for "${step}"`);
       }
     }
     if (one.commit !== commit) wrong.push(`${one.part} ran ${one.commit?.slice(0, 7)}`);
@@ -86,7 +94,7 @@ export function gaps({ plan, told, commit, wanted = Object.values(partsOf(plan))
     if (!isSame(one.everyStep, plan.steps.map(step => step.name))) wrong.push(`${one.part} chose other steps than the plan`);
   }
   if (wrong.length > 0) return wrong;
-  for (const { name } of plan.steps) {
+  for (const { name, isRepeat } of plan.steps) {
     const kind = kindOf(name), its = told.filter(({ part }) => readPart(part).kind === kind).filter(({ part }) => isDivided(name) || readPart(part).at === 1);
     const ran = its.map(one => one.steps.find(step => step.name === name));
     if (name === "Web: build the page" && its.length === 0) continue;
@@ -95,7 +103,7 @@ export function gaps({ plan, told, commit, wanted = Object.values(partsOf(plan))
       continue;
     }
     // `none` is a share without a test, and only a repeat may find no time. Neither can have run something.
-    const isGood = ({ is, isRepeat, share }) => ["pass", "FAIL", "not run"].includes(is) || !share?.ran.length && (is === "none" ? share?.all.length > 0 : is === "no time" && isRepeat);
+    const isGood = ({ is, share }) => ["pass", "FAIL", "not run"].includes(is) || !share?.ran.length && (is === "none" ? share?.all.length > 0 : is === "no time" && isRepeat);
     if (!ran.every(isGood)) wrong.push(`"${name}" has no result`);
     // One that failed says so by itself, and can have ended before it named its tests. If all named them, one that nobody ran still shows.
     if (!isDivided(name) || ran.some(one => one.is === "not run" || one.is === "FAIL" && !one.share?.all)) continue;
@@ -106,8 +114,7 @@ export function gaps({ plan, told, commit, wanted = Object.values(partsOf(plan))
       continue;
     }
     // Only an ordinary check can run out of time for repeats.
-    const late = ran[0].isRepeat ? [...ran.flatMap(one => one.share.late ?? []), ...told.flatMap(one => one.late).filter(one => one.step === name).map(one => one.key)] : [];
-    if (counts && late.length) wrong.push(`a part left out repeats of "${name}"`);
+    const late = isRepeat ? [...ran.flatMap(one => one.share.late ?? []), ...told.flatMap(one => one.late).filter(one => one.step === name).map(one => one.key)] : [];
     const copies = Number(/, (\d+) times$/.exec(name)?.[1] ?? 1);
     const played = Map.groupBy(ran.flatMap(one => one.share.ran), key => key), missed = new Set(late);
     const expected = new Set(all), without = all.filter(key => !played.has(key) && !missed.has(key));
@@ -116,6 +123,9 @@ export function gaps({ plan, told, commit, wanted = Object.values(partsOf(plan))
     if ([...played.keys(), ...missed].some(key => !expected.has(key))) wrong.push(`a part ran tests outside the list of "${name}"`);
     const uneven = all.find(key => played.has(key) && (played.get(key).length !== copies || missed.has(key)));
     if (uneven) wrong.push(`the parts of "${name}" disagree on how often to play ${uneven}`);
+    const skipped = new Set(ran.flatMap(({ share }) => (share.skipped ?? []).filter(key => share.ran.includes(key))));
+    const changed = ran.flatMap(one => one.share.skippedInReplay ?? []).find(key => !skipped.has(key));
+    if (changed) wrong.push(`only the replay of "${name}" skipped ${changed}`);
   }
   return wrong;
 }
@@ -239,6 +249,20 @@ async function plan() {
   }
 }
 
+/** For the step that makes a file of the run from it, also if what failed passed in the tries. That one takes only this folder, which is new, and only if this came to its end. */
+async function kept() {
+  let says;
+  try {
+    const folder = mkdtempSync(path(temporary, "failed-")), its = take(path(root, "web/test-results"), folder, { isPublic: true });
+    says = sayKept(its, "the files of this run whose names begin with \"failed-\"");
+    if (its.taken > 0) appendFileSync(process.env.GITHUB_OUTPUT, `folder=${folder}\n`);
+  } catch (error) {
+    says = `What failed page tests left could not be kept: ${error.message}`;
+    process.exitCode = 1;
+  }
+  if (says) await quietly(() => console.log(onOneLine(says)));
+}
+
 async function run(part) {
   mkdirSync(TOLD, { recursive: true });
   const file = path(TOLD, `${part.replaceAll(/\W/g, "-")}.json`);
@@ -272,27 +296,52 @@ function unpack() {
 }
 
 export const cut = (text, most) => text.length <= most ? text : `${text.slice(0, most)}…`;
-async function join() {
-  const read = name => JSON.parse(readFileSync(path(TOLD, name), "utf8")), names = existsSync(TOLD) ? readdirSync(TOLD).filter(one => one.endsWith(".json") && one !== "plan.json") : [];
-  const its = existsSync(PLAN) ? read("plan.json") : undefined, { runs } = chosen();
-  const group = event().merge_group, parts = names.map(read);
-  let answer = !its ? { state: "error", title: "No result: nobody planned this check. If only some jobs were started again, start all of them", text: "" }
-    : (group ? queueResult : result)({ plan: its, told: parts, commit, division: process.env.DIVISION, base: process.env.BASE || group?.base_sha, seconds: (Date.now() - its.began) / 1000, what: runs });
-  // A lost result job can hide a failure that its parts already reported. Never use an earlier pass to fill a gap.
-  const previous = path(temporary, "previous");
-  if (group && existsSync(previous)) {
-    const parts = readdirSync(previous).filter(name => name.endsWith(".json") && name !== "plan.json").map(name => JSON.parse(readFileSync(path(previous, name), "utf8")));
-    const red = parts.find(one => one.commit === commit && one.steps.some(step => step.is === "FAIL"));
-    if (red) {
-      const failure = red.failures?.find(one => one.is !== "held") ?? red.failures?.[0];
-      const name = failure ? keyOf(failure) : red.unnamed?.[0]?.tests[0] ?? red.steps.find(step => step.is === "FAIL").name;
-      answer = { state: "failure", title: `First attempt failed: ${name}. Second attempt: ${answer.title}`, text: answer.text };
+/** Each report stands on its own. A broken file cannot hide a failure in another one. */
+export function readReports(folder) {
+  const reports = { told: [], unreadable: false };
+  for (const name of existsSync(folder) ? readdirSync(folder) : []) {
+    if (!name.endsWith(".json")) continue;
+    try {
+      const one = JSON.parse(readFileSync(path(folder, name), "utf8"));
+      if (name === "plan.json") reports.plan = one;
+      else reports.told.push(one);
+    } catch {
+      reports.unreadable = true;
     }
   }
+  return reports;
+}
+
+function failureIn(told, commit) {
+  const red = told.find(one => one.commit === commit && one.steps.some(step => step.is === "FAIL"));
+  if (!red) return;
+  const failure = red.failures?.find(one => one.is !== "held") ?? red.failures?.[0];
+  return failure ? keyOf(failure) : red.unnamed?.[0]?.tests[0] ?? red.steps.find(step => step.is === "FAIL").name;
+}
+
+export function fromReports({ plan, told, unreadable }, { commit, group, division, base, what }) {
+  if (unreadable) {
+    const name = failureIn(told, commit);
+    return name ? { state: "failure", title: `Failed: ${name}. Another report is unreadable`, text: "" }
+      : { state: "error", title: "No result: a report is unreadable", text: "" };
+  }
+  if (!plan) return { state: "error", title: "No result: nobody planned this check. If only some jobs were started again, start all of them", text: "" };
+  return (group ? queueResult : result)({ plan, told, commit, division, base, seconds: (Date.now() - plan.began) / 1000, what });
+}
+
+async function join() {
+  const { runs } = chosen(), group = event().merge_group;
+  const reports = readReports(TOLD), { plan: its, told: parts } = reports;
+  // A lost result job can hide a failure that its parts already reported. Never use an earlier pass to fill a gap.
+  const previous = group && readReports(path(temporary, "previous"));
+  if (previous?.unreadable) reports.unreadable = true;
+  let answer = fromReports(reports, { commit, group, division: process.env.DIVISION, base: process.env.BASE || group?.base_sha, what: runs });
+  const first = previous && failureIn(previous.told, commit);
+  if (first) answer = { state: "failure", title: `First attempt failed: ${first}. Second attempt: ${answer.title}`, text: answer.text };
   const { state, title, text } = answer;
   await quietly(() => console.log(cut(`${title}.\nCommit ${commit}.\n\n${text}`, 60_000)));
   // For names.mjs, which compares them with those of the owner's computer.
-  if (its && !event().pull_request) await quietly(() => console.log(testsIn(joined({ plan: its, told: names.map(read), seconds: 0, what: runs })).map(one => TEST + one).join("\n")));
+  if (its && !reports.unreadable && !event().pull_request) await quietly(() => console.log(testsIn(joined({ plan: its, told: parts, seconds: 0, what: runs })).map(one => TEST + one).join("\n")));
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, `~~~~~~~~\n${cut(`${title}.\n\n${text}`, 30_000).replaceAll("~~~~~~~~", "~~~~~~~")}\n~~~~~~~~\n`);
   if (state !== "success") process.exitCode = 1;
   if (group) {
@@ -308,7 +357,7 @@ async function join() {
   }
   execFileSync("gh", ["api", `repos/${repository}/statuses/${commit}`, "--silent", "-f", `context=${pull ? "Linux" : AT_GITHUB}`, "-f", `state=${state}`, "-f", `description=${cut(title, 139)}`,
     "-f", `target_url=${process.env.GITHUB_SERVER_URL}/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}`], { stdio: "inherit", timeout: 60_000 });
-  appendFileSync(process.env.GITHUB_OUTPUT, `said=yes\nchance=${!pull && byChance(names.map(read)).length > 0 ? "yes" : "no"}\n`);
+  appendFileSync(process.env.GITHUB_OUTPUT, `said=yes\nchance=${!pull && !reports.unreadable && byChance(parts).length > 0 ? "yes" : "no"}\n`);
 }
 
 /** As checks.mjs leaves them: those that passed in all tries and count all the same. */
@@ -345,7 +394,7 @@ async function wait() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [name, ...more] = process.argv.slice(2), what = { plan, run, pack, unpack, join, wait, chance }[name];
-  if (!what || more.length !== (name === "run" ? 1 : 0)) throw new Error("Usage: node scripts/github/parts.mjs plan | run <part> | pack | unpack | join | wait | chance");
+  const [name, ...more] = process.argv.slice(2), what = { plan, run, pack, unpack, join, wait, chance, kept }[name];
+  if (!what || more.length !== (name === "run" ? 1 : 0)) throw new Error("Usage: node scripts/github/parts.mjs plan | run <part> | pack | unpack | join | wait | chance | kept");
   await what(...more);
 }

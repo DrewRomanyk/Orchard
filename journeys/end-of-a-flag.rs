@@ -1,4 +1,6 @@
 // Guards rights, tap, data: only the owner deletes a flag, exactly as shown, once, and after its code is gone everywhere
+// Runs with: outside
+// In Orchard: yes
 //! A flag that everyone has goes out of the code, and once that runs everywhere the owner deletes it.
 //! The flag, the places and the merges are stand-ins, and the test says what time it is.
 

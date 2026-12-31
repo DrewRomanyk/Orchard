@@ -66,9 +66,7 @@ export function readWhat({ tests, times = 1, project, ...others }) {
 const inPattern = (text) => text.replaceAll(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
 /** The commands of a try, each as a list and never as one text for a shell. `packages` is what Cargo says of the workspace. */
 export function commandsOf({ kind, tests, times, project }, packages = []) {
-  const files = [...new Set(tests.map(one => one.file))], names = tests.map(one => one.name).filter(Boolean), node = process.execPath;
-  // A file that stands there without a name is meant whole.
-  const isPart = tests.every(one => one.name);
+  const files = [...new Set(tests.map(one => one.file))], node = process.execPath;
   if (kind === "script") return { install: [], build: [], play: files.flatMap((file) => {
     const its = tests.filter(one => one.file === file);
     return Array(times).fill([node, "--test", "--test-reporter=tap", ...(its.every(one => one.name) ? its.map(one => `--test-name-pattern=${inPattern(one.name)}`) : []), file]);
@@ -82,8 +80,15 @@ export function commandsOf({ kind, tests, times, project }, packages = []) {
     return { install: [], build: [["cargo", "test", "--no-run", "--locked", ...chosen, "--all-features"]],
       play: [[node, "scripts/rust-tests.mjs", "--limit", "600", "--times", String(times), ...tests.flatMap(one => ["--only", one.name ? `${one.file} ${one.name}` : one.file]), "--", ...chosen, "--all-features"]] };
   }
-  return { install: [["pnpm", "--dir", "web", "install", "--frozen-lockfile"]], build: kind === "host" ? [["cargo", "build", "--locked", "-p", "orchard-host", "--bins", "--examples"]] : [],
-    play: [["pnpm", "--dir", "web", kind === "host" ? "test:host" : "test:browser", ...files.map(file => file.slice("web/".length)), ...(isPart ? [`--grep=${names.map(inPattern).join("|")}`] : []), ...(project ? [`--project=${project}`] : []), `--repeat-each=${times}`, "--reporter=list"]] };
+  // Playwright applies one grep to every file on its command line.
+  const groups = Map.groupBy(files, file => {
+    const names = tests.filter(one => one.file === file).map(one => one.name);
+    return names.every(Boolean) ? names.map(inPattern).join("|") : "";
+  });
+  const build = kind === "host" ? [["cargo", "build", "--locked", "-p", "orchard-host", "--bins", "--examples"]] : [];
+  if (groups.size > 1) build.push(["pnpm", "--dir", "web", "built"]);
+  return { install: [["pnpm", "--dir", "web", "install", "--frozen-lockfile"]], build,
+    play: [...groups].map(([grep, some]) => ["pnpm", "--dir", "web", kind === "host" ? "test:host" : "test:browser", ...some.map(file => file.slice("web/".length)), ...(grep ? ["--grep=" + grep] : []), ...(project ? [`--project=${project}`] : []), `--repeat-each=${times}`, "--reporter=list"]) };
 }
 
 /**
@@ -125,6 +130,7 @@ async function play() {
       }) || code;
       outputs.push({ command: [command, ...args], text: Buffer.concat(said.slice(before)).toString() });
       if (stage !== "play" && code !== 0) break;
+      if (stage === "build" && command === "pnpm") env.ORCHARD_PAGE_IS_BUILT = "1";
     }
     took[stage] = Math.round((performance.now() - from) / 1000);
     const text = Buffer.concat(said).toString();
@@ -342,17 +348,16 @@ async function stop(id) {
     }
   }
 }
-async function start(commit, what) {
+async function start(commit, what, order) {
   const from = Date.now();
   leaves = await door();
-  // The place of an order whose answer was lost, so its try can play there. GitHub lets only one play in a place, so the next order goes to no other.
-  let perhaps;
   try {
     for (let told; ;) {
       await hub().questions();
       // If GitHub refuses the order, others can have the place by the next time, so it looks again as well.
       const { place, why, by, isFull, id } = await hub().answered(async (its) => {
         const seen = look(its, false), { runs, checks, ofMain } = seen;
+        const perhaps = order.lostAt;
         const free = freePlace(perhaps ? runs.filter(run => placeOf(run) !== perhaps) : runs, checks, ofMain);
         await Promise.all(toStop(its, seen).map(stop));
         if (!free.place) return free;
@@ -361,7 +366,7 @@ async function start(commit, what) {
         try {
           said = its.send("--method", "POST", `${A}/workflows/try.yml/dispatches`, "-f", `ref=${TRUNK}`, "-F", "return_run_details=true", "-f", `inputs[commit]=${commit}`, "-f", `inputs[what]=${JSON.stringify(what)}`, "-f", `inputs[place]=${place}`);
         } catch (error) {
-          if (!/HTTP 4\d\d/.test(error.stderr ?? "")) perhaps = place;
+          if (!/HTTP 4\d\d/.test(error.stderr ?? "")) order.lostAt = place;
           throw error;
         }
         if (!said?.workflow_run_id) throw Object.assign(new Error("GitHub took the order and does not say which run it is."), { isOver: true });
@@ -494,10 +499,12 @@ async function main() {
     process.exit(3);
   });
 
+  // A lost order can still run even if its replacement was cancelled. GitHub lets only one run in that place.
+  const order = {};
   let run;
   for (let left = 3; !run; left--) {
     if (left === 0) return end(3, "NO RESULT: three times something else needed the computer.");
-    const id = await start(commit, what);
+    const id = await start(commit, what, order);
     console.log(`Tries ${commit.slice(0, 7)}: https://github.com/${(await get(`${A}/runs/${id}`)).repository.full_name}/actions/runs/${id}`);
     run = await wait(id);
     if (!run) console.log("It lost its place, most likely to a check, and waits for one again.");

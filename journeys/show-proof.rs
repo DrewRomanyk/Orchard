@@ -1,4 +1,6 @@
 // Guards room, rights, leaves, data: only a plain file of the worker is shown, as it was first, and only the owner takes over how to try
+// Runs with: rights
+// In Orchard: no, A local port, and to start a sandbox for a project's checks, and Node
 //! A worker shows that its result works, and the owner sees what it showed. All through the real
 //! program, with a stand-in that brings its pictures along.
 
