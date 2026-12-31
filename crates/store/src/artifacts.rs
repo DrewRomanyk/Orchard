@@ -303,6 +303,11 @@ impl Store {
                 AND (p.done IS NULL OR EXISTS (SELECT 1 FROM action_requests q
                     WHERE q.space=a.space AND q.artifact=a.id AND q.replaced=0
                     AND q.next_at IS NOT NULL)
+                OR EXISTS (SELECT 1 FROM waits w JOIN plans waiting ON waiting.space=w.space AND waiting.task=w.task
+                    JOIN rollouts r ON r.space=w.space AND r.task=w.other
+                    WHERE w.space=l.space AND w.other=l.task AND w.until IN ('flag_some','flag_everyone','done')
+                    AND waiting.done IS NULL AND r.ended='done'
+                    AND (a.id=r.artifact OR a.id=r.place OR a.contains IS NOT NULL))
                 OR a.changed_at>?2 AND EXISTS (SELECT 1 FROM action_rules r
                     WHERE r.space=l.space AND r.project=t.project AND r.kind=a.kind
                     AND r.who='by_itself' AND r.ended_at IS NULL AND r.binds IS NULL
@@ -424,14 +429,10 @@ impl Store {
             Seen::Unknown(why, not_before) => {
                 let not_before = not_before.map(|at| at.min(now + LONGEST_REST));
                 // A flag can be restored. Keep the new reason even after an absence.
-                let flag = before.gone
-                    && sqlx::query_scalar::<_, bool>(
-                        "SELECT EXISTS(SELECT 1 FROM rollouts WHERE space=? AND artifact=?)",
-                    )
-                    .bind(space)
-                    .bind(id)
-                    .fetch_one(&mut *tx)
-                    .await?;
+                let flag = before.gone && (kind.share.is_some() || sqlx::query_scalar::<_, bool>(
+                        "SELECT EXISTS(SELECT 1 FROM rollouts WHERE space=?1 AND artifact=?2
+                            UNION ALL SELECT 1 FROM flag_sources WHERE space=?1 AND artifact=?2 AND is_flag)",
+                    ).bind(space).bind(id).fetch_one(&mut *tx).await?);
                 sqlx::query(
                     "UPDATE artifacts SET gone=gone AND NOT ?8, why=iif(gone=1 AND NOT ?8,why,?1),
                     why_since=min(coalesce(why_since,?2),?2), not_before=?3,
@@ -483,8 +484,32 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        if !matches!(seen, Seen::Reading(_)) {
-            flag_ends::lost(&mut tx, space, id).await?;
+        if let Some(share) = &kind.share {
+            let percent = match seen {
+                Seen::Reading(read) => share.now(&read.reading.fields),
+                _ => None,
+            };
+            sqlx::query(
+                "INSERT INTO flag_sources(space,artifact,is_flag,look,share)
+                VALUES(?,?,1,?,?) ON CONFLICT(space,artifact) DO UPDATE SET
+                is_flag=1,look=excluded.look,share=excluded.share",
+            )
+            .bind(space)
+            .bind(id)
+            .bind(look)
+            .bind(percent)
+            .execute(&mut *tx)
+            .await?;
+        }
+        // Even an identical answer can be the first usable one after a restart.
+        let watching: Vec<String> = sqlx::query_scalar(
+            "SELECT r.id FROM rollouts r WHERE r.space=?1 AND (r.ended IS NULL OR r.ended='done')
+            AND (r.artifact=?2 OR EXISTS (SELECT 1 FROM artifact_links l JOIN flag_ends e ON e.space=l.space
+                WHERE l.space=r.space AND l.artifact=?2 AND l.ended IS NULL AND l.task=r.task
+                    AND e.rollout=r.id AND e.begun IS NOT NULL))"
+        ).bind(space).bind(id).fetch_all(&mut *tx).await?;
+        for rollout in watching {
+            crate::rollouts::report_flags(&mut tx, space, &rollout).await?;
         }
         let links = artifact_links::open_links(&mut tx, space, id).await?;
         let place = (space, id, &*before.kind, reading);
@@ -939,7 +964,7 @@ async fn views(
             flag_ends::Observation::Present => (false, None),
             flag_ends::Observation::Gone => (true, row.try_get("why")?),
             flag_ends::Observation::AwaitingLook => {
-                (false, Some("Waiting for a new look at the flag.".into()))
+                (false, Some("Waiting for a new reading.".into()))
             }
             flag_ends::Observation::Unknown(why) => (false, why.map(str::to_owned)),
         };

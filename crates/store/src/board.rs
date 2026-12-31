@@ -300,6 +300,7 @@ pub(crate) struct Known {
     pace: i64,
     /// It reviews a commit of somebody else.
     pub only_reads: bool,
+    pub rollout: Option<f64>,
     ends: Ends,
     /// How the newest pull request that Orchard sent stood at the last look, if it has exactly a
     /// result of this task, and that result.
@@ -374,9 +375,7 @@ impl Known {
             let word = heard.word();
             // Nobody asks about these any more: that work gave way to the change that takes the flag
             // out, and no code asks for the flag.
-            let rests = Some(word.result) == was
-                && word.reached
-                && (word.point == Point::Merged || self.ends.out);
+            let rests = Some(word.result) == was && word.reached && word.point == Point::Merged;
             Word {
                 old: Some(heard.view.read_at) < self.flag_at,
                 fresh: word.fresh || rests,
@@ -427,8 +426,6 @@ impl Known {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Ends {
     pub clean_up: point::CleanUp,
-    /// No code asks for any of them any more.
-    pub out: bool,
     /// The result that was accepted before the newest change that takes one out, and the result of that
     /// change once it is merged.
     pub was: Option<(String, Option<String>)>,
@@ -523,6 +520,7 @@ impl Board {
                 held: row.try_get("held")?,
                 pace: row.try_get("pace")?,
                 only_reads: row.try_get("only_reads")?,
+                rollout: None,
                 ends: Ends::default(),
                 sent: None,
             })
@@ -609,7 +607,7 @@ impl Board {
 
         let words = sqlx::query("SELECT * FROM words WHERE space=? ORDER BY id")
             .bind(space)
-            .fetch_all(tx)
+            .fetch_all(&mut *tx)
             .await?;
         for row in &words {
             let name: String = row.try_get("name")?;
@@ -644,11 +642,30 @@ impl Board {
                 }
             }
         }
-        Ok(Self {
+        let mut board = Self {
             tasks,
             places,
             waiting,
-        })
+        };
+        let current = crate::rollouts::current(tx, space, &board).await?;
+        for task in &mut board.tasks {
+            task.rollout = current.get(&task.id).copied().flatten();
+            for heard in &mut task.heard {
+                let word = &mut heard.view;
+                if matches!(&word.by, Speaker::Connector(name) if name == crate::rollouts::CONNECTOR)
+                {
+                    word.fresh &= task.rollout.is_some_and(|share| {
+                        let reached = match word.point {
+                            Point::FlagEveryone => orchard_core::rollout::is(share, 100.0),
+                            Point::FlagSome => share > 0.0,
+                            _ => return false,
+                        };
+                        reached == word.reached
+                    });
+                }
+            }
+        }
+        Ok(board)
     }
 
     /// `None` if no task, or not this one, waits for anything. Most do not.

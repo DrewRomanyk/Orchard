@@ -21,7 +21,7 @@ use crate::{
     contained,
     left_out::{back_to_earlier, left_out},
     results::{Later, Proposal, later, open_later},
-    rollouts::{Merged, Way, are_linked, merged, report_flags},
+    rollouts::{Merged, Way, are_linked, merged_on, report_flags},
     tasks::project_of,
     values::{from_json, json, new_id},
 };
@@ -86,6 +86,9 @@ pub struct EndView {
     pub others: Vec<String>,
     /// It is gone at its source.
     pub is_gone: bool,
+    pub runs_everywhere: bool,
+    pub missing_place: bool,
+    pub awaiting_look: bool,
     /// The files that still have its name. `None` if nobody could look.
     pub names: Option<Vec<String>>,
     /// Orchard gave this flag to somebody, so it may offer to delete it.
@@ -107,10 +110,13 @@ pub struct EndPlace {
     pub says: String,
     /// By the owner, and not only an agent, it is a place of the task.
     pub confirmed: bool,
+    pub linked: bool,
+    pub unasked: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TriedToDelete {
+    pub confirmed_by: Option<String>,
     pub action: String,
     pub ended: Ended,
     pub says: Option<String>,
@@ -162,8 +168,7 @@ struct State {
     /// What was read before this counts in [`State::since`].
     is_read: bool,
     since: Option<i64>,
-    /// No code asks for the flag any more.
-    is_out: bool,
+    expects: Option<String>,
 }
 
 /// What an approval owes for this flag. An end that an earlier design of the task had for the same flag
@@ -265,6 +270,15 @@ pub(crate) async fn changed(
     task: Option<&str>,
     project: Option<&str>,
 ) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO flag_sources(space,artifact,is_flag,after_look)
+        SELECT a.space,a.id,1,a.looks FROM artifacts a JOIN artifact_links l ON l.space=a.space AND l.artifact=a.id
+        JOIN tasks t ON t.space=l.space AND t.id=l.task
+        WHERE a.space=?1 AND l.ended IS NULL AND (?2 IS NULL OR t.id=?2) AND (?3 IS NULL OR t.project=?3)
+        AND (EXISTS (SELECT 1 FROM flag_sources f WHERE f.space=a.space AND f.artifact=a.id AND f.is_flag)
+        OR EXISTS (SELECT 1 FROM rollouts r WHERE r.space=a.space AND r.artifact=a.id))
+        ON CONFLICT(space,artifact) DO UPDATE SET after_look=excluded.after_look"
+    ).bind(space).bind(task).bind(project).execute(&mut *tx).await?;
     sqlx::query(&format!(
         "{REQUIRE_LOOK}rollout IN (SELECT r.id FROM rollouts r
             JOIN tasks t ON t.space=r.space AND t.id=r.task WHERE r.space=?1
@@ -306,13 +320,12 @@ pub(crate) async fn deployment(
     now: &[orchard_core::artifact::Contained],
 ) -> Result<()> {
     let earlier = contained::of(before)?.unwrap_or_default();
-    let unread = before.try_get::<Option<&str>, _>("why")?.is_some();
+
     let changed = now.iter().any(|answer| {
         let last = earlier.iter().find(|one| one.version == answer.version);
         match (answer.is, last) {
             (Contains::CannotTell, _) => false,
-            (is, Some(one)) if !unread && !one.asked => one.last != Some(is == Contains::Yes),
-            (is, Some(one)) => unread || one.is != is,
+            (is, Some(one)) => one.last != Some(is == Contains::Yes),
             (_, None) => true,
         }
     });
@@ -331,25 +344,6 @@ pub(crate) async fn deployment(
     Ok(())
 }
 
-/// Retract the percentage in the transaction that lost sight of the flag.
-/// A watcher can be asleep or the task dropped when that happens.
-pub(crate) async fn lost(tx: &mut SqliteConnection, space: &str, flag: &str) -> Result<()> {
-    let rollouts: Vec<String> = sqlx::query_scalar(
-        "UPDATE rollouts SET seen=NULL WHERE space=? AND artifact=? AND ended='done'
-        AND seen IS NOT NULL AND EXISTS (SELECT 1 FROM flag_ends e WHERE e.space=rollouts.space
-            AND e.rollout=rollouts.id AND e.over IS NULL) RETURNING id",
-    )
-    .bind(space)
-    .bind(flag)
-    .fetch_all(&mut *tx)
-    .await?;
-    for rollout in rollouts {
-        report_flags(tx, space, &rollout).await?;
-    }
-    Ok(())
-}
-
-/// How many readings wait for somebody who asks. Nobody does while its project is archived.
 const MOST_READINGS: i64 = 100;
 
 /// This is new in the flag. Whoever asks next about its end needs all that was there since the last time, or
@@ -431,9 +425,9 @@ pub(crate) async fn of_tasks(
     tx: &mut SqliteConnection,
     space: &str,
 ) -> Result<Vec<(String, Ends)>> {
-    type Line = (String, Option<String>, bool, Option<String>, Option<String>);
+    type Line = (String, Option<String>, Option<String>, Option<String>);
     let rows: Vec<Line> = sqlx::query_as(
-        "SELECT r.task, e.over, e.is_out, e.was, e.result FROM flag_ends e
+        "SELECT r.task, e.over, e.was, e.result FROM flag_ends e
         JOIN rollouts r ON r.space=e.space AND r.id=e.rollout
         WHERE e.space=? AND (r.ended IS NULL OR r.ended='done') AND e.over IS NOT 'replaced'
         ORDER BY r.task, e.begun, r.rowid",
@@ -442,11 +436,10 @@ pub(crate) async fn of_tasks(
     .fetch_all(tx)
     .await?;
     let mut all: Vec<(String, Ends)> = vec![];
-    for (task, over, is_out, was, result) in rows {
+    for (task, over, was, result) in rows {
         if all.last().is_none_or(|(last, _)| *last != task) {
             let ends = Ends {
                 clean_up: Owes::Over,
-                out: true,
                 was: None,
             };
             all.push((task, ends));
@@ -455,7 +448,6 @@ pub(crate) async fn of_tasks(
         if over.is_none() {
             ends.clean_up = Owes::Owed;
         }
-        ends.out &= is_out;
         // The newest one that was begun comes last.
         ends.was = was.map(|was| (was, result)).or(ends.was.take());
     }
@@ -467,7 +459,9 @@ pub(crate) async fn of_tasks(
 /// went live, the task came back or an attempt ended proves nothing about what followed.
 macro_rules! evidence {
     () => {
-        "a.kept AS flag_look, a.gone AS was_gone, a.why AS unread, a.read_at AS flag_read,
+        "a.kept AS flag_look, a.gone AS was_gone,
+        (SELECT s.after_look FROM flag_sources s WHERE s.space=a.space AND s.artifact=a.id) AS after_restart,
+        (SELECT s.share FROM flag_sources s WHERE s.space=a.space AND s.artifact=a.id AND s.look=a.kept) AS flag_share, a.why AS unread, a.read_at AS flag_read,
         (SELECT max(f.after_look) FROM rollouts o JOIN flag_ends f ON f.space=o.space AND f.rollout=o.id
             WHERE o.space=a.space AND o.artifact=a.id AND f.over IS NULL) AS last_change,
         (SELECT max(f.gone_look) FROM rollouts o JOIN flag_ends f ON f.space=o.space AND f.rollout=o.id
@@ -488,11 +482,14 @@ pub(crate) fn observation(row: &SqliteRow) -> Result<Observation<'_>> {
     use Observation::{Gone, Present, Unknown};
     let look: i64 = row.try_get("flag_look")?;
     let after: Option<i64> = row.try_get("last_change")?;
+    let restart: Option<i64> = row.try_get("after_restart")?;
     let absent: Option<i64> = row.try_get("absence")?;
     let gone: bool = row.try_get("was_gone")?;
     let why: Option<&str> = row.try_get("unread")?;
     Ok(
-        if after.is_some_and(|change| look <= change || gone && absent != Some(look)) {
+        if restart.is_some_and(|start| look <= start)
+            || after.is_some_and(|change| look <= change || gone && absent != Some(look))
+        {
             Observation::AwaitingLook
         } else if gone {
             Gone
@@ -506,7 +503,7 @@ pub(crate) fn observation(row: &SqliteRow) -> Result<Observation<'_>> {
 
 const COLUMNS: &str = concat!(
     "SELECT e.*, r.task, r.artifact, r.place, r.schedule, r.ended, r.newest,
-        r.publication, a.theirs, a.version, a.fields, ",
+        r.publication, a.theirs, a.version, a.fields, a.digest AS kind_digest, a.looks>a.kept AS pending, ",
     evidence!(),
     ",
         EXISTS (SELECT 1 FROM rollout_moves m JOIN rollouts o ON o.space=m.space AND o.id=m.rollout
@@ -601,7 +598,7 @@ impl Out {
         let work = known.task(&words);
         // Beginning it took every accepted result back, so what is merged now is this change. Git can show
         // that before its source says as which commit.
-        let merged = match (merged(tx, space, task).await?, work.result) {
+        let merged = match (merged_on(tx, space, task, board).await?, work.result) {
             // Steps that came back brought another result, and somebody said that this one is merged too.
             (Some(Merged::As(_, sent)), Some(now)) if now != sent && work.is_merged(now) => {
                 Some(Merged::Elsewhere(now.to_owned()))
@@ -681,7 +678,9 @@ async fn places(
     let (space, task): (&str, &str) = (row.try_get("space")?, row.try_get("task")?);
     let named: Option<&str> = row.try_get("place")?;
     let all = sqlx::query(
-        "SELECT a.id, a.title, a.contains, a.gone, a.why, a.kept, l.linked, l.confirmed FROM artifacts a JOIN (
+        "SELECT a.id, a.title, a.contains, a.gone, a.why, a.kept,
+            EXISTS(SELECT 1 FROM flag_sources s WHERE s.space=a.space AND s.artifact=a.id
+                AND s.after_look>=a.kept) AS old, l.linked, l.confirmed FROM artifacts a JOIN (
             SELECT artifact, max(linked) AS linked, max(confirmed) AS confirmed, min(at) AS at FROM (
                 SELECT artifact, 1 AS linked, confirmed, at FROM artifact_links
                     WHERE space=?1 AND task=?2 AND ended IS NULL AND artifact<>?3
@@ -707,12 +706,15 @@ async fn places(
                 false => answer,
             })
             .next();
+        let linked: bool = one.try_get("linked")?;
+        let unasked = linked
+            && !unread
+            && !one.try_get::<bool, _>("old")?
+            && answer.as_ref().is_none_or(|a| !a.asked && a.last.is_none());
         let unknown = |why: &str| (Runs::CannotTell, why.to_owned());
         let (runs, says) = match answer {
-            _ if !one.try_get::<bool, _>("linked")? => {
-                unknown("It is not linked to this task any more.")
-            }
-            _ if !looked.is_fresh(&id, one.try_get("kept")?) => {
+            _ if !linked => unknown("It is not linked to this task any more."),
+            _ if one.try_get("old")? || !looked.is_fresh(&id, one.try_get("kept")?) => {
                 unknown("Nobody could look there now.")
             }
             None => unknown("Orchard has not asked about it yet."),
@@ -731,6 +733,8 @@ async fn places(
             runs,
             says,
             confirmed: one.try_get("confirmed")?,
+            linked,
+            unasked,
         })
     };
     all.iter().map(read).collect()
@@ -820,19 +824,61 @@ async fn is_out(
     rollout: &str,
     looked: &EndLooked<'_>,
 ) -> Result<bool> {
-    let Some(row) = row(tx, space, rollout).await? else {
-        return Ok(false);
-    };
     let board = Board::read(tx, space).await?;
-    let out = Out::read(tx, &row, &board).await?;
-    let ran = out.ran(&row)?;
-    let places = match out.commit.as_deref() {
-        _ if out.goes_on => return Ok(false),
-        None => return Ok(false),
-        Some("") => vec![],
-        commit => places(tx, &row, looked, commit, &ran).await?,
+    Ok(running(tx, space, rollout, &board, looked).await? == Some(true))
+}
+
+/// A missing place or an unreadable answer is neither a rollback nor proof that it runs.
+pub(crate) async fn deployment_now(
+    tx: &mut SqliteConnection,
+    space: &str,
+    rollout: &str,
+    board: &Board,
+) -> Result<Option<bool>> {
+    running(
+        tx,
+        space,
+        rollout,
+        board,
+        &EndLooked {
+            way: None,
+            deletes: None,
+            reads: ReadsIn::Nowhere,
+            places: &[],
+            names: None,
+            fresh: None,
+        },
+    )
+    .await
+}
+
+async fn running(
+    tx: &mut SqliteConnection,
+    space: &str,
+    rollout: &str,
+    board: &Board,
+    looked: &EndLooked<'_>,
+) -> Result<Option<bool>> {
+    let Some(row) = row(tx, space, rollout).await? else {
+        return Ok(Some(false));
     };
-    Ok(runs_at_all(&places, out.said(&row)?))
+    let out = Out::read(tx, &row, board).await?;
+    let places = match out.commit.as_deref() {
+        _ if out.goes_on => return Ok(Some(false)),
+        None => return Ok(Some(false)),
+        Some("") => vec![],
+        commit => places(tx, &row, looked, commit, &out.ran(&row)?).await?,
+    };
+    Ok(if runs_at_all(&places, out.said(&row)?) {
+        Some(true)
+    } else if places
+        .iter()
+        .any(|place| matches!(place.runs, Runs::No { .. }) || place.unasked)
+    {
+        Some(false)
+    } else {
+        None
+    })
 }
 
 /// The last try to delete this flag and the rollout that it was for, but for the one that is just being
@@ -853,9 +899,19 @@ async fn tried(
     .bind(space)
     .bind(flag)
     .bind(but)
-    .fetch_optional(tx)
+    .fetch_optional(&mut *tx)
     .await?;
-    Ok(last.map(|(rollout, action, state, says, at)| {
+    let Some((rollout, action, state, says, at)) = last else {
+        return Ok(None);
+    };
+    let confirmed_by =
+        sqlx::query_scalar("SELECT owner FROM commands WHERE space=? AND about=? AND what=?")
+            .bind(space)
+            .bind(&action)
+            .bind(json(&("settle action", &action, true)))
+            .fetch_optional(tx)
+            .await?;
+    {
         let ended = match &*state {
             "running" => Ended::Running,
             "did" => Ended::Did,
@@ -863,13 +919,14 @@ async fn tried(
             _ => Ended::Refused,
         };
         let tried = TriedToDelete {
+            confirmed_by,
             action,
             ended,
             says,
             at,
         };
-        (rollout, tried)
-    }))
+        Ok(Some((rollout, tried)))
+    }
 }
 
 fn word(next: Next) -> &'static str {
@@ -1026,10 +1083,12 @@ async fn state(
     .await?;
     let runs: Vec<_> = places.iter().map(|place| place.runs).collect();
     let said = out.said(row)?;
-    // Only a clear no takes this back. A look that failed takes nothing away from anybody.
-    let was_out = out.is_same && row.try_get("is_out")?;
-    let runs_everywhere = !runs.iter().any(|runs| matches!(runs, Runs::No { .. }))
-        && (was_out || runs_at_all(&places, said));
+    let runs_everywhere = code == Code::Merged && runs_at_all(&places, said);
+    let missing_place = code==Code::Merged && !runs_everywhere && places.iter().all(|p|!p.linked)
+        && (!places.is_empty() || !ran.is_empty() || sqlx::query_scalar::<_,bool>(
+            "SELECT EXISTS(SELECT 1 FROM artifact_links l JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
+              WHERE l.space=? AND l.task=? AND l.ended IS NOT NULL AND a.contains IS NOT NULL)"
+        ).bind(space).bind(&task).fetch_one(&mut *tx).await?);
     let uses: Vec<_> = others.iter().map(|other| other.is).collect();
     // The place that the design names counts only while the task has it. Nothing else can stand in.
     let mut linked = vec![&*flag_id];
@@ -1098,6 +1157,7 @@ async fn state(
     // What came of another task's try long ago says nothing here.
     let waits = matches!(next, Next::Stands(Why::Deleting | Why::Shows));
     let tried = tried.filter(|(of, _)| waits || of == rollout);
+    let digest = row.try_get("kind_digest")?;
     Ok(State {
         task,
         flag: flag_id,
@@ -1115,6 +1175,9 @@ async fn state(
             reads,
             others: others.into_iter().map(|other| other.title).collect(),
             is_gone: flag == Flag::Gone,
+            runs_everywhere,
+            missing_place,
+            awaiting_look: observation(row)? == Observation::AwaitingLook,
             names,
             opened_here,
             share,
@@ -1122,8 +1185,7 @@ async fn state(
             may_keep: next.may_keep(code),
             shown,
         },
-        // What ran everywhere still does while the work goes on.
-        is_out: out.commit.is_some() && runs_everywhere,
+        expects: looked.way.map(|way| way.expects(digest)),
         out,
         now: flag,
         is_read: looked.way.is_some(),
@@ -1149,11 +1211,11 @@ async fn keep(tx: &mut SqliteConnection, row: &SqliteRow, state: &State, now: i6
     let over = (state.next == Next::Over).then_some("gone");
     let kept = sqlx::query(
         "UPDATE flag_ends SET since=?3, merged=?4, result=?5, ran=?6, names=?7, shown=?8, over=?9,
-            over_at=iif(?9 IS NULL,NULL,?10), is_out=?11, is_live=iif(?12,is_live,0),
-            readings=iif(?13,'[]',readings), noes=?14
+            over_at=iif(?9 IS NULL,NULL,?10), is_live=iif(?11,is_live,0),
+            readings=iif(?12,'[]',readings), noes=?13
         WHERE space=?1 AND rollout=?2 AND (since IS NOT ?3 OR merged IS NOT ?4 OR result IS NOT ?5
             OR ran<>?6 OR names IS NOT ?7 OR shown<>?8 OR over IS NOT ?9
-            OR is_out<>?11 OR ?13 AND readings<>'[]' OR noes<>?14)",
+            OR ?12 AND readings<>'[]' OR noes<>?13)",
     )
     .bind(space)
     .bind(rollout)
@@ -1165,7 +1227,6 @@ async fn keep(tx: &mut SqliteConnection, row: &SqliteRow, state: &State, now: i6
     .bind(&state.view.shown)
     .bind(over)
     .bind(now)
-    .bind(state.is_out)
     .bind(state.out.is_same)
     .bind(state.is_read)
     .bind(state.out.noes)
@@ -1175,13 +1236,15 @@ async fn keep(tx: &mut SqliteConnection, row: &SqliteRow, state: &State, now: i6
     let mut is_new = kept.rows_affected() > 0;
     if let Flag::There { share, as_agreed } = state.now {
         let seen = sqlx::query(
-            "UPDATE rollouts SET seen=?3, as_agreed=?4 WHERE space=?1 AND id=?2
-                AND (seen IS NOT ?3 OR as_agreed<>?4)",
+            "UPDATE rollouts SET seen=?3, as_agreed=?4, seen_look=?5, expects=?6 WHERE space=?1 AND id=?2
+                AND (seen IS NOT ?3 OR as_agreed<>?4 OR seen_look IS NOT ?5 OR expects IS NOT ?6)",
         )
         .bind(space)
         .bind(rollout)
         .bind(share)
         .bind(as_agreed)
+        .bind(row.try_get::<i64,_>("flag_look")?)
+        .bind(&state.expects)
         .execute(&mut *tx)
         .await?;
         is_new |= seen.rows_affected() > 0;
@@ -1225,7 +1288,7 @@ impl Store {
         };
         let names: Option<&str> = row.try_get("names")?;
         Ok(Some(EndView {
-            over,
+            over: over.clone(),
             why: row.try_get("why")?,
             next: None,
             begun: row.try_get("begun")?,
@@ -1234,6 +1297,9 @@ impl Store {
             reads: Reads::Unknown,
             others: vec![],
             is_gone: false,
+            runs_everywhere: matches!(over, Some((FlagOver::Gone, ..))),
+            missing_place: false,
+            awaiting_look: observation(&row)? == Observation::AwaitingLook,
             names: names.map(from_json).transpose()?,
             opened_here: row.try_get("opened_here")?,
             share: None,
@@ -1451,7 +1517,11 @@ impl Store {
                 Err(refusal) => return Ok(refusal.into()),
             },
         }
-        if matches!(wants, EndTap::TakeOut(_) | EndTap::IsLive) {
+        // Taking the code out changes no flag. Only an old absence could end the task without another tap.
+        if matches!(wants, EndTap::IsLive)
+            || matches!(wants, EndTap::TakeOut(_))
+                && (state.now == Flag::Gone || row.try_get::<bool, _>("pending")?)
+        {
             sqlx::query(
                 "UPDATE flag_ends SET after_look=(SELECT looks FROM artifacts
                 WHERE space=?1 AND id=?3) WHERE space=?1 AND rollout=?2",

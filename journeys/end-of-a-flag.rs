@@ -77,6 +77,7 @@ fn flags() -> OfKind {
     };
     OfKind {
         digest: "files".into(),
+        share: Some(by_share()),
         fields: vec![
             field("on", Type::YesNo),
             field("share", Type::Number),
@@ -957,7 +958,17 @@ async fn whoever_waited_for_the_change_does_not_wait_again() -> Result<()> {
     shop.runs(runs, &commit, Contains::CannotTell).await?;
     let unknown = Next::Stands(Why::CannotTellLive(0));
     assert_eq!(shop.says("menu").await?, unknown);
-    assert_eq!(met(&shop).await?, reached, "one look failed");
+    assert_eq!(
+        met(&shop).await?,
+        orchard_core::point::Reading::Unknown,
+        "a failed look cannot prove everyone has it"
+    );
+    shop.runs(runs, &commit, Contains::Yes).await?;
+    assert_eq!(
+        met(&shop).await?,
+        reached,
+        "the first clear look restores it"
+    );
     shop.runs(runs, &commit, Contains::No).await?;
     shop.ticks().await?;
     assert_eq!(met(&shop).await?, not_yet, "somebody took it back");
@@ -1022,7 +1033,7 @@ async fn a_step_that_is_off_takes_nothing_out() -> Result<()> {
 
 /// The owner takes away the only place that could say it, and the design names none.
 #[tokio::test]
-async fn a_place_that_is_taken_away_takes_nothing_back() -> Result<()> {
+async fn a_removed_place_cannot_prove_everyone_has_it() -> Result<()> {
     let mut shop = Shop::everyone_has(MENU).await?;
     let place = shop.places["production"].0.clone();
     sqlx::query("UPDATE rollouts SET place=NULL")
@@ -1040,9 +1051,13 @@ async fn a_place_that_is_taken_away_takes_nothing_back() -> Result<()> {
     shop.ticks().await?;
     assert!(met(&shop).await?);
     shop.takes_from(&shop.task, &place).await?;
+    assert!(shop.view("menu").await?.missing_place);
     assert_eq!(shop.says("menu").await?, Next::Asks(Ask::IsLive));
     refused(&shop.tapped("menu", "delete").await?, "nobody can say it");
-    assert!(met(&shop).await?, "its code was gone everywhere");
+    assert_eq!(
+        shop.desk.plan(&other).await?.waits[0].reads,
+        orchard_core::point::Reading::Unknown
+    );
     Ok(())
 }
 
@@ -1551,6 +1566,10 @@ async fn a_flag_that_was_back_between_two_looks_begins_its_days_again() -> Resul
             shop.look_at_flag("menu").await?;
         }
         shop.desk.restart().await?;
+        let end = shop.view("menu").await?;
+        assert!(end.awaiting_look);
+        assert_eq!(end.next, Some(Next::Stands(Why::FlagUnknown)));
+        shop.look_at_flag("menu").await?;
         let Some(Next::Stands(Why::Waits(until))) = shop.view("menu").await?.next else {
             panic!("{what}: its days begin again")
         };
@@ -1832,8 +1851,7 @@ async fn a_merge_that_the_owner_takes_back_is_live_no_more() -> Result<()> {
     assert_eq!(shop.says("menu").await?, leaves);
     shop.owner_says_merged(true).await?;
     assert_eq!(shop.says("menu").await?, Next::Asks(Ask::IsLive));
-    let is_out = "SELECT is_out FROM flag_ends";
-    let is_out: bool = sqlx::query_scalar(is_out).fetch_one(&shop.desk.raw).await?;
+    let is_out = shop.view("menu").await?.runs_everywhere;
     assert!(!is_out, "nobody knows whether that one runs");
     assert_eq!(shop.tries().await?, 0);
     Ok(())
@@ -2886,7 +2904,14 @@ fn every_reader_of_a_flag_uses_the_same_evidence() {
             if let Some((_, rest)) = line.split_once("fn ") {
                 function = rest.split('(').next().unwrap();
             }
-            for field in ["gone", "was_gone", "flag_read", "absence", "last_change"] {
+            for field in [
+                "gone",
+                "was_gone",
+                "after_restart",
+                "flag_read",
+                "absence",
+                "last_change",
+            ] {
                 if line.contains(&format!("(\"{field}\")")) && line.contains("try_get") {
                     *readers
                         .entry(format!("{name}::{function} {field}"))
@@ -2900,6 +2925,7 @@ fn every_reader_of_a_flag_uses_the_same_evidence() {
         "artifacts::keep_look gone",
         "flag_ends::places gone",
         "flag_ends::observation was_gone",
+        "flag_ends::observation after_restart",
         "flag_ends::observation flag_read",
         "flag_ends::observation absence",
         "flag_ends::observation last_change",
@@ -2929,5 +2955,277 @@ async fn a_refused_retry_does_not_break_the_chain_of_attempts() -> Result<()> {
             .await?;
     assert_eq!(chain, vec![Some(first.action); 2]);
     assert!(shop.is_done().await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_flag_reading_for_the_poller_card_wait_report_and_handout() -> Result<()> {
+    use orchard_core::point::Reading::Reached;
+    for event in [
+        "resume",
+        "last step",
+        "finished",
+        "rollback",
+        "restart",
+        "live on restart",
+    ] {
+        for reading in ["none", "late", "unknown", "some", "all", "gone"] {
+            let case = format!("{event}, {reading}");
+            let mut shop = Shop::designed(MENU, DAYS).await?;
+            let Some(FlagMove::Now { id: action, .. }) = shop.steps("menu").await? else {
+                panic!("the last step should begin");
+            };
+            let flag = shop.flags.get_mut("menu").unwrap();
+            flag.share = EVERYONE;
+            flag.version += 1;
+            let (id, rollout) = (flag.id.clone(), flag.rollout.clone());
+            shop.ended(&action, ActionState::Did).await?;
+            shop.steps("menu").await?;
+            if event != "last step" {
+                shop.now += HOUR;
+                shop.opens("menu").await?;
+            }
+            let live = event == "live on restart";
+            let commit = if live || event == "rollback" {
+                shop.is_ready("menu").await?
+            } else {
+                String::new()
+            };
+            let other = shop.desk.ready("Next menu").await?;
+            done(
+                shop.desk
+                    .set(&other, None, &[until(&shop.task, Point::FlagEveryone)])
+                    .await?
+                    .unwrap(),
+            );
+            done(shop.desk.by_itself(&other, &[0]).await?);
+            shop.desk.store.report_flags("home", &rollout).await?;
+            assert_eq!(
+                shop.desk.plan(&other).await?.waits[0].reads,
+                Reached,
+                "before {case}"
+            );
+            let candidate = shop.desk.store.to_start("home").await?.remove(0);
+            if live {
+                shop.flags.get_mut("menu").unwrap().is_there = false;
+                shop.look_at_flag("menu").await?;
+                shop.flags.get_mut("menu").unwrap().is_there = true;
+            }
+            let late = shop
+                .desk
+                .store
+                .begin_look("home", &id, shop.now)
+                .await?
+                .unwrap();
+            match event {
+                "resume" => {
+                    shop.desk.drop(&shop.task).await?;
+                    shop.desk.take_up(&shop.task).await?;
+                }
+                "rollback" => shop.runs("production", &commit, Contains::No).await?,
+                "last step" | "finished" if !matches!(reading, "none" | "late") => (),
+                _ => {
+                    shop.desk.restart().await?;
+                    shop.desk.merged(&shop.task, true).await?;
+                    shop.look_at_place("production").await?;
+                }
+            }
+            let flag = shop.flags.get_mut("menu").unwrap();
+            match reading {
+                "none" => (),
+                "late" => {
+                    shop.desk
+                        .store
+                        .keep_look(
+                            "home",
+                            &id,
+                            late,
+                            &flags(),
+                            Seen::Gone("Gone before."),
+                            shop.now,
+                        )
+                        .await?;
+                }
+                _ => {
+                    flag.answers = reading != "unknown";
+                    flag.is_there = reading != "gone";
+                    if reading == "some" {
+                        flag.share = 10.0;
+                    }
+                    shop.look_at_flag("menu").await?;
+                }
+            }
+            let store = &shop.desk.store;
+            let due = store
+                .to_look("home", shop.now)
+                .await?
+                .into_iter()
+                .find(|one| one.id == id)
+                .unwrap();
+            assert_eq!(
+                due.needs_look,
+                matches!(reading, "none" | "late"),
+                "poller {case}"
+            );
+            let share = match reading {
+                "some" => Some(10.0),
+                "all" => Some(EVERYONE),
+                _ => None,
+            };
+            let card = store.rollout("home", &rollout).await?.unwrap();
+            assert_eq!(card.seen, share, "card {case}");
+            let end = shop.view("menu").await?;
+            if event != "last step" {
+                assert_eq!(
+                    end.awaiting_look,
+                    matches!(reading, "none" | "late"),
+                    "waiting {case}"
+                );
+                assert_eq!(end.runs_everywhere, live, "deployed {case}");
+                assert_eq!(end.share, share, "end {case}");
+                assert_eq!(end.is_gone, reading == "gone", "end {case}");
+            }
+            let goes = reading == "all" || live && matches!(reading, "some" | "gone");
+            let reads = async || Ok::<_, sqlx::Error>(shop.desk.plan(&other).await?.waits[0].reads);
+            assert_eq!(reads().await? == Reached, goes, "wait {case}");
+            if !goes {
+                let order = orchard_store::Order {
+                    account: &candidate.account,
+                    plan: shop.desk.plan(&other).await?.version,
+                    ..order()
+                };
+                assert!(
+                    store
+                        .start_approved("home", &candidate.phase, "base", order, Some("drew"))
+                        .await?
+                        .is_err(),
+                    "old permission {case}"
+                );
+            }
+            assert_eq!(
+                shop.desk.start_approved().await?.len(),
+                usize::from(goes),
+                "handout {case}"
+            );
+            store.report_flags("home", &rollout).await?;
+            assert_eq!(reads().await? == Reached, goes, "report {case}");
+            shop.with_looked(None, async |looked| {
+                store
+                    .watch_flag_end("home", &rollout, looked, shop.now)
+                    .await
+            })
+            .await?;
+            assert_eq!(
+                shop.is_done().await?,
+                live && reading == "gone",
+                "done {case}"
+            );
+            if goes {
+                shop.flags.get_mut("menu").unwrap().answers = false;
+                shop.look_at_flag("menu").await?;
+                assert_eq!(
+                    shop.desk.phases(&other).await?[0].1,
+                    orchard_core::phase::Status::Working,
+                    "already handed out {case}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_linked_flag_without_a_schedule_can_be_unreadable_after_being_gone() -> Result<()> {
+    let shop = Shop::everyone_has(MENU).await?;
+    let id = in_task(&shop.desk, "other", &shop.task).await?;
+    shop.keep(&id, &flags(), Seen::Gone("Gone.")).await?;
+    shop.keep(&id, &flags(), Seen::Unknown("Nobody answers.", None))
+        .await?;
+    let store = &shop.desk.store;
+    let page = store.artifact("home", &id).await?.unwrap().artifact;
+    assert!(!page.gone);
+    assert_eq!(page.why.as_deref(), Some("Nobody answers."));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_owner_confirmation_is_named_even_after_the_program_stopped() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    shop.is_ready("menu").await?;
+    let begun = shop.begins("menu").await?;
+    shop.ended(&begun.action, ActionState::Unsure).await?;
+    assert!(
+        shop.view("menu")
+            .await?
+            .tried
+            .unwrap()
+            .confirmed_by
+            .is_none()
+    );
+    done(
+        shop.desk
+            .store
+            .settle_action(tap(), &begun.action, true, shop.now)
+            .await?,
+    );
+    assert_eq!(
+        shop.view("menu")
+            .await?
+            .tried
+            .unwrap()
+            .confirmed_by
+            .as_deref(),
+        Some(tap().owner)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rollback_during_the_check_is_visible_before_the_next_flag_look() -> Result<()> {
+    for answer in [ActionState::Did, ActionState::Unsure] {
+        let mut shop = Shop::everyone_has(MENU).await?;
+        let commit = shop.is_ready("menu").await?;
+        let begun = shop.begins("menu").await?;
+        shop.ended(&begun.action, answer).await?;
+        shop.runs("production", &commit, Contains::No).await?;
+        let end = shop.view("menu").await?;
+        assert!(end.awaiting_look);
+        assert!(!end.runs_everywhere);
+        assert_eq!(end.places[0].runs, Runs::No { before: true });
+        assert_eq!(end.next, Some(Next::Stands(Why::Shows)));
+        assert!(!shop.is_done().await?);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_finished_task_is_looked_at_after_restart_while_another_waits() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    shop.is_ready("menu").await?;
+    let other = shop.desk.ready("Next menu").await?;
+    done(
+        shop.desk
+            .set(&other, None, &[until(&shop.task, Point::FlagEveryone)])
+            .await?
+            .unwrap(),
+    );
+    done(shop.desk.by_itself(&other, &[0]).await?);
+    shop.flags.get_mut("menu").unwrap().is_there = false;
+    shop.ticks().await?;
+    assert!(shop.is_done().await?);
+    shop.desk.restart().await?;
+    shop.desk.merged(&shop.task, true).await?;
+    assert!(shop.desk.start_approved().await?.is_empty());
+    let due = shop.desk.store.to_look("home", shop.now).await?;
+    for id in [&shop.flags["menu"].id, &shop.places["production"].0] {
+        assert!(
+            due.iter().any(|one| &one.id == id && one.needs_look),
+            "a new answer can still come from {id}"
+        );
+    }
+    shop.look_at_flag("menu").await?;
+    assert!(shop.desk.start_approved().await?.is_empty());
+    shop.look_at_place("production").await?;
+    assert_eq!(shop.desk.start_approved().await?.len(), 1);
     Ok(())
 }

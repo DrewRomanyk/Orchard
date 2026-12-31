@@ -442,6 +442,11 @@ impl Orchard {
             // An older answer says nothing about the time that somebody asked for either.
             if kept != Kept::Older {
                 then = from_look;
+                if of_kind.share.is_some()
+                    || matches!(said,store::Seen::Reading(read) if read.contains.is_some())
+                {
+                    self.maybe_free.notify_one();
+                }
             }
             // The first reading of one is no change of it.
             if matches!(kept, Kept::Kept { reading, .. } if there.reading > 0 && reading != there.reading)

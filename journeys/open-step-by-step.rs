@@ -79,6 +79,7 @@ fn flags() -> OfKind {
     };
     OfKind {
         digest: "files".into(),
+        share: Some(by_share()),
         fields: vec![
             field("on", Type::YesNo),
             field("share", Type::Number),
@@ -2840,6 +2841,12 @@ async fn others_hear_of_a_flag_again_once_it_is_allowed_again() -> Result<()> {
     assert!(!is_known(&menu).await?, "nobody watches it");
     done(lets(&menu, (1, 1), &[(&menu.flag, &block(STEPS))]).await?);
     assert!(is_known(&menu).await?);
+    menu.outside.variant = "other";
+    menu.look_at_flag().await?;
+    assert!(
+        !is_known(&menu).await?,
+        "the new right is for the agreed variant only"
+    );
     Ok(())
 }
 
@@ -3440,6 +3447,77 @@ async fn open_when_its_project_is_deleted(left_behind: bool) -> Result<()> {
         match may {
             true => done(deleted),
             false => assert!(matches!(deleted, Tapped::Refused(Refusal::FlagIsOpen(_)))),
+        }
+    }
+    Ok(())
+}
+
+async fn accepted_menu() -> Result<Menu> {
+    let mut menu = Menu::designed(&design(&block(STEPS))).await?;
+    done(menu.approve(1, 1, 0, true).await?);
+    let result = menu.desk.accept_all(&menu.task).await?;
+    menu.merge_of(&result, "c1").await?;
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
+    Ok(menu)
+}
+
+#[tokio::test]
+async fn the_owners_no_to_a_merge_stops_every_step_up_until_taken_back() -> Result<()> {
+    let mut menu = accepted_menu().await?;
+    done(
+        menu.desk
+            .say(&menu.task, Point::Merged, false)
+            .await?
+            .unwrap(),
+    );
+    menu.desk.merged(&menu.task, true).await?;
+    assert_eq!(menu.tick().await?, Next::Stands(Why::NotMerged));
+    assert!(menu.wrote.is_empty());
+    done(
+        menu.desk
+            .say(&menu.task, Point::Merged, true)
+            .await?
+            .unwrap(),
+    );
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_owner_can_still_say_not_merged_just_before_a_step_up() -> Result<()> {
+    for off in [false, true] {
+        let mut menu = accepted_menu().await?;
+        assert_eq!(menu.tick().await?, watching(0, DAY));
+        if off {
+            done(menu.taps(RolloutTap::Off).await?);
+        }
+        menu.now += DAY;
+        let FlagMove::Now { id, .. } = menu.begins().await? else {
+            panic!("a step was due")
+        };
+        let store = &menu.desk.store;
+        done(
+            menu.desk
+                .say(&menu.task, Point::Merged, false)
+                .await?
+                .unwrap(),
+        );
+        menu.desk.merged(&menu.task, true).await?;
+        assert_eq!(
+            store.may_still_move("home", &id, menu.now).await?,
+            off,
+            "off={off}"
+        );
+        if !off {
+            done(
+                menu.desk
+                    .say(&menu.task, Point::Merged, true)
+                    .await?
+                    .unwrap(),
+            );
+            assert!(store.may_still_move("home", &id, menu.now).await?);
         }
     }
     Ok(())

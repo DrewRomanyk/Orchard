@@ -158,6 +158,19 @@ fn other_task(end: &EndView, at: usize) -> String {
 
 /// Why it is where it is, in one sentence that also stands in the folded card.
 fn now_says(one: &RolloutView, end: &EndView, next: Next) -> String {
+    if end.missing_place {
+        return "Nothing shows that the cleanup is live. Link the deployment again or start the waiting task by hand.".into();
+    }
+    if matches!(
+        next,
+        Next::Stands(Why::Shows | Why::Deleting | Why::FlagUnknown)
+    ) && let Some(at) = end
+        .places
+        .iter()
+        .position(|p| p.runs == Runs::No { before: true })
+    {
+        return says_next(one, end, Next::Stands(Why::TakenBack(at)));
+    }
     let says = says_next(one, end, next);
     let old_code_runs = matches!(
         next,
@@ -171,6 +184,7 @@ fn now_says(one: &RolloutView, end: &EndView, next: Next) -> String {
 }
 
 fn says_next(one: &RolloutView, end: &EndView, next: Next) -> String {
+    let confirmed = end.tried.as_ref().and_then(|t| t.confirmed_by.as_deref());
     let what_said = |tried: &TriedToDelete| {
         let says = tried.says.as_deref();
         says.map_or_else(String::new, |says| {
@@ -221,12 +235,17 @@ fn says_next(one: &RolloutView, end: &EndView, next: Next) -> String {
             Why::ReadsUnknown => {
                 "Its source can say whether the flag is still read, and does not say it now.".into()
             }
+            Why::FlagUnknown if end.awaiting_look => "Orchard has not read the flag since the last change or restart.".into(),
             Why::FlagUnknown => "Nobody can read the flag now.".into(),
             Why::LinkEnded => {
                 "The flag or its place is not linked to this task any more. Link it again.".into()
             }
             Why::Deleting => "Orchard deletes the flag now.".into(),
             Why::Shows => {
+                if let Some(owner) = confirmed {
+                    let now = if end.share.is_some() { "Its source still shows it." } else { "Orchard is checking." };
+                    return format!("{} confirmed the deletion. {now}", quoted(owner));
+                }
                 let tried = end.tried.as_ref();
                 let is_unsure =
                     tried.is_some_and(|one| one.ended == orchard_core::rollout::Ended::Unsure);
@@ -289,6 +308,9 @@ fn says_next(one: &RolloutView, end: &EndView, next: Next) -> String {
                 let tried = end.tried.as_ref();
                 let before = tried.map_or_else(String::new, |tried| {
                     use orchard_core::rollout::Ended;
+                    if let Some(owner) = confirmed {
+                        return format!("{} confirmed the deletion. The flag is there now. ",quoted(owner));
+                    }
                     let last = match tried.ended {
                         Ended::Unsure | Ended::Running => "Nobody knows whether the last try deleted it. The flag is there now.",
                         Ended::Did => "The program says it deleted the flag. The flag is there now.",
@@ -310,16 +332,6 @@ fn says_next(one: &RolloutView, end: &EndView, next: Next) -> String {
             }
         },
     }
-}
-
-/// Whether the change without the flag runs everywhere, as far as this says it.
-fn runs_everywhere(next: Next) -> bool {
-    matches!(
-        next,
-        Next::Stands(
-            Why::OtherTask(_) | Why::StillRead(_) | Why::ReadsUnknown | Why::Deleting | Why::Shows
-        ) | Next::Asks(Ask::OtherTask(_) | Ask::LinkedTask(_) | Ask::Delete | Ask::DeleteThere)
-    )
 }
 
 fn can(end: &EndView, next: Next) -> Vec<EndDoes> {
@@ -354,13 +366,24 @@ fn reads_says(end: &EndView) -> String {
     }
 }
 
+// The flag can change between reading the schedule and reading the end.
+fn show_end(card: &mut Rollout, one: &RolloutView, says: &Says, end: EndView) {
+    if end.next.is_some() {
+        card.share = end.share.map(orchard_core::rollout::percent);
+        if end.share != one.seen {
+            card.was = None;
+        }
+    }
+    card.end = Some(shown(one, says, end));
+}
+
 fn shown(one: &RolloutView, says: &Says, end: EndView) -> FlagEnd {
     let next = end.next;
     let is_merged = end.merged.is_some();
     let (mut out_of_code, mut deleted) = (StepIs::Next, StepIs::Next);
     match next {
         Some(Next::Asks(Ask::TakeOut | Ask::TakeOutGone)) => out_of_code = StepIs::Now,
-        Some(next) if runs_everywhere(next) => (out_of_code, deleted) = (StepIs::Over, StepIs::Now),
+        Some(_) if end.runs_everywhere => (out_of_code, deleted) = (StepIs::Over, StepIs::Now),
         Some(_) if end.begun.is_some() => out_of_code = StepIs::Now,
         _ => {}
     }
@@ -387,7 +410,12 @@ fn shown(one: &RolloutView, says: &Says, end: EndView) -> FlagEnd {
         deleted,
         now,
         asks: matches!(next, Some(Next::Asks(_))),
-        wrong: next.is_some_and(Next::is_wrong),
+        wrong: next.is_some_and(Next::is_wrong)
+            || end.missing_place
+            || end
+                .places
+                .iter()
+                .any(|p| p.runs == Runs::No { before: true }),
         kept: matches!(end.over, Some((FlagOver::Kept, ..))),
         over: end.over.is_some() || next == Some(Next::Over),
         delete: says
@@ -469,7 +497,7 @@ impl Orchard {
             if end.over.is_none() && end.begun.is_some() && end.merged.is_none() {
                 task.takes_out.push(takes_out(one));
             }
-            shows.end = Some(shown(one, &says, end));
+            show_end(shows, one, &says, end);
         }
         Ok(())
     }
@@ -886,6 +914,9 @@ mod tests {
             reads: Reads::NobodyCounts,
             others: vec![],
             is_gone: false,
+            runs_everywhere: true,
+            missing_place: false,
+            awaiting_look: false,
             names: None,
             opened_here: true,
             share: Some(100.0),
@@ -925,6 +956,7 @@ mod tests {
         let next = Next::Stands(Why::Shows);
         let mut view = end(next);
         view.tried = Some(store::TriedToDelete {
+            confirmed_by: None,
             action: "delete".into(),
             ended: orchard_core::rollout::Ended::Did,
             says: None,
@@ -948,6 +980,7 @@ mod tests {
             (Ended::Refused, "did not delete"),
         ] {
             view.tried = Some(store::TriedToDelete {
+                confirmed_by: None,
                 action: "delete".into(),
                 ended,
                 says: Some("The flag is there.".into()),
@@ -989,6 +1022,7 @@ mod tests {
         for ended in [Ended::Did, Ended::Unsure, Ended::Refused] {
             let mut view = end(next);
             view.tried = Some(TriedToDelete {
+                confirmed_by: None,
                 action: "first".into(),
                 ended,
                 says: None,
@@ -1123,5 +1157,82 @@ mod tests {
         leaves.merged = None;
         assert!(now_says(&flag("menu"), &leaves, back).contains("do not accept that change"));
         assert!(now_says(&flag("menu"), &end(back), back).contains("or keep the flag"));
+    }
+    #[test]
+    fn the_heading_and_the_words_come_from_the_same_flag_reading() {
+        let mut old = flag("menu");
+        old.seen = Some(100.0);
+        for (share, awaiting, text) in [
+            (None, true, "has not read the flag since"),
+            (None, false, "Nobody can read the flag"),
+            (Some(10.0), false, "10%"),
+            (Some(0.0), false, "0%"),
+        ] {
+            let next = match share {
+                Some(_) => Next::Asks(Ask::TurnedBack(share)),
+                None => Next::Stands(Why::FlagUnknown),
+            };
+            let mut view = end(next);
+            view.share = share;
+            view.awaiting_look = awaiting;
+            let mut card = super::super::rollouts::shown(&old, &BTreeMap::new());
+            show_end(&mut card, &old, &says(), view);
+            assert_eq!(card.share, share.map(orchard_core::rollout::percent));
+            let now = card.end.unwrap().now;
+            assert!(now.contains(text), "{now}");
+        }
+    }
+
+    #[test]
+    fn an_unlinked_deployment_names_both_ways_on() {
+        let mut view = end(Next::Asks(Ask::IsLive));
+        view.runs_everywhere = false;
+        view.missing_place = true;
+        let page = shown(&flag("menu"), &says(), view);
+        assert!(
+            page.now.contains("Nothing shows that the cleanup is live")
+                && page.now.contains("Link the deployment again")
+                && page.now.contains("start the waiting task by hand")
+        );
+    }
+
+    #[test]
+    fn a_rollback_cannot_say_that_the_change_runs_everywhere_while_checking() {
+        let mut view = end(Next::Stands(Why::Shows));
+        view.share = None;
+        view.runs_everywhere = false;
+        view.places.push(store::EndPlace {
+            id: "production".into(),
+            title: "Production".into(),
+            says: "Old version".into(),
+            confirmed: true,
+            linked: true,
+            unasked: false,
+            runs: Runs::No { before: true },
+        });
+        let page = shown(&flag("menu"), &says(), view);
+        assert!(page.now.contains("took it back"), "{}", page.now);
+        assert!(matches!(page.out_of_code, StepIs::Now));
+        assert!(!page.can.contains(&EndDoes::Delete));
+    }
+
+    #[test]
+    fn a_confirmation_by_the_owner_is_not_an_answer_by_the_program() {
+        for next in [Next::Stands(Why::Shows), Next::Asks(Ask::Delete)] {
+            let mut view = end(next);
+            view.tried = Some(TriedToDelete {
+                action: "first".into(),
+                ended: orchard_core::rollout::Ended::Did,
+                says: Some("Interrupted.".into()),
+                at: 0,
+                confirmed_by: Some("Sam".into()),
+            });
+            let page = shown(&flag("menu"), &says(), view);
+            assert!(
+                page.now.contains("Sam") && !page.now.contains("program"),
+                "{}",
+                page.now
+            );
+        }
     }
 }
