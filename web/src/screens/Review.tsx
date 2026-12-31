@@ -421,7 +421,7 @@ export function Reviews({ of, task }: { of: Review; task: Task }) {
       <More title="Details">{() => (
         <Facts rows={[
           ["Pull request", <Link host={of.host} link={of.link} />],
-          ["Commit", <>{matches.length === 1 ? <Commit phase={matches[0]!} commit={of.version} /> : <code>{short(of.version)}</code>}, read <When at={of.readAt} /></>],
+          ["Commit", <>{matches.length === 1 ? <Commit task={task} phase={matches[0]!} commit={of.version} /> : <code>{short(of.version)}</code>}, read <When at={of.readAt} /></>],
           ["Checks", of.checks.length ? <Inert text={list(of.checks)} /> : "None"],
         ]} />
       )}</More>

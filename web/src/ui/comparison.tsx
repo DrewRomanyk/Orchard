@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { Changes, Phase } from "../api/types.ts";
+import type { Changes, Phase, Task } from "../api/types.ts";
 import { PanelLink } from "../frame/SidePanel.tsx";
 import { OneName } from "../text/Text.tsx";
 import { menuOf } from "./more.tsx";
@@ -37,8 +37,23 @@ export function ExactLink({ panel, children }: { panel: string; children: ReactN
   return <PanelLink panel={panel} {...menuOf(panel)} className="min-w-0 text-primary underline-offset-2 hover:underline touch:max-w-full touch:min-h-touch touch:content-center touch:in-[summary,h2,h3,.font-mono]:inline-block">{children}</PanelLink>;
 }
 
-export function Commit({ phase, commit, since }: { phase: Step; commit: string; since?: string | undefined }) {
-  return <ExactLink panel={comparisonOf(phase, commit, since)}><code title={commit}>{short(commit)}</code></ExactLink>;
+/** A local read-only step starts at the commit it reports. Its own diff is empty.
+ * A pull request review instead has a comparison against the remote base. */
+export function madeCommit(task: Task, phase: Phase, commit: string): Phase | undefined {
+  if (!phase.readOnly || task.review) return phase;
+  const reviews = task.changeReviews?.filter((one) => one.phaseId === phase.id && one.commit === commit) ?? [];
+  if (reviews.length > 1) return;
+  const writers = task.phaseDetails.filter((one) => one.taskId === task.id && !one.readOnly && !one.designs && one.baseCommit !== commit);
+  const matches = reviews.length
+    ? writers.filter((one) => one.id === reviews[0]!.madeBy)
+    : writers.filter((one) => one.save?.commit === commit || one.result?.commit === commit);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+export function Commit({ task, phase, commit }: { task: Task; phase: Phase | undefined; commit: string }) {
+  const by = phase && madeCommit(task, phase, commit);
+  const hash = <code title={commit}>{short(commit)}</code>;
+  return by ? <ExactLink panel={comparisonOf(by, commit)}>{hash}</ExactLink> : hash;
 }
 
 export function FileLink({ at, changes, path }: { at: Comparison | undefined; changes: Changes; path: string }) {

@@ -113,6 +113,10 @@ for (const as of ["beside", "inside"] as const) {
       await expect(review(page)).toContainText("4 findings: 1 open, 1 not followed, 1 set aside and 1 repaired.");
       await expect(review(page)).toContainText("c0ffee1 came after this review. Nobody has reviewed it yet. You can have it reviewed after Build.");
       await expect(finding(page, 2)).toContainText("Why Build did not follow it in c0ffee1Nobody runs it there.");
+      const repaired = /changes\.t-index\.t-index-build\.c0ffee123456$/;
+      await expect(review(page).getByText(/came after this review/).getByRole("link", { name: "c0ffee1" })).toHaveAttribute("href", repaired);
+      await expect(finding(page, 2).getByRole("link", { name: "c0ffee1" })).toHaveAttribute("href", repaired);
+      await expect(review(page).getByText(/It looked at commit/).getByRole("link")).toHaveAttribute("href", /changes\.t-index\.t-index-build\.b7c4410e9d2f$/);
       await expect(finding(page, 3)).toContainText("What you askedWhich order?");
       await expect(finding(page, 3)).toContainText("What Build answersThe order comes from the disk.");
       await expect(finding(page, 3).getByRole("radio", { checked: true }), "an answer has to be read first").toHaveCount(0);
@@ -281,4 +285,27 @@ test("on a phone the list has the lines of each finding, and the whole diff is o
   await expect(finding(page, 2)).toBeHidden();
   await review(page).getByRole("button", { name: "Finding 1", exact: true }).click();
   await expect(finding(page, 1)).toBeFocused();
+});
+
+test("a review links the commit and the finding to the step that made the change", async ({ page, orchard }) => {
+  finds(orchard.mock, FOUND);
+  await open(page, orchard, "beside");
+  const looked = review(page).getByText(/It looked at commit/);
+  const commit = looked.getByRole("link");
+  const target = "changes.t-index.t-index-build." + FIRST;
+  await expect(commit).toHaveAttribute("href", "#/tasks/t-index?panel=" + target);
+  const file = finding(page, 1).getByRole("link", { name: LIST });
+  const panel = target + "~" + JSON.stringify({ from: "66714c6e02ab", to: FIRST, file: LIST });
+  await expect(file).toHaveAttribute("href", "#/tasks/t-index?" + new URLSearchParams({ panel }));
+  await file.click();
+  await expect(page.getByRole("heading", { name: "Changes of Build" })).toBeVisible();
+  await page.goBack();
+  await expect(commit).toBeVisible();
+  const [build] = orchard.mock.phase("t-index-build");
+  build.readOnly = true;
+  await page.reload();
+  await expect(looked).toContainText(FIRST.slice(0, 7));
+  await expect(commit).toHaveCount(0);
+  await expect(file).toHaveCount(0);
+  expect(sent(orchard)).toEqual([]);
 });

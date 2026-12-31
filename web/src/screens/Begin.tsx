@@ -56,7 +56,7 @@ function what(task: Task, phase?: Phase): [string, ReactNode][] {
     ...(phase?.earlier.length ? [["Is told about", <ul className="list-none">{handedOn(task, phase).map((r) => (
       <li key={r.id}>The result of <Inert text={r.from} />, accepted <When at={r.at} /></li>
     ))}</ul>]] as [string, ReactNode][] : []),
-    ...(phase?.save ? [["Newest save", <><Commit phase={phase} commit={phase.save.commit} />: <Quote text={phase.save.note} /></>]] as [string, ReactNode][] : []),
+    ...(phase?.save ? [["Newest save", <><Commit task={task} phase={phase} commit={phase.save.commit} />: <Quote text={phase.save.note} /></>]] as [string, ReactNode][] : []),
     ...(phase && !phase.run && phase.baseCommit ? [["Starts at", <>Commit <code>{short(phase.baseCommit)}</code></>]] as [string, ReactNode][] : []),
     ["Works from", yes ? <>{text} {nameOf(task, yes.revision)}, {done} <When at={yes.at} /></> : `Nothing ${done} yet`],
   ];

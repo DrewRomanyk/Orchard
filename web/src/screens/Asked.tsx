@@ -147,7 +147,7 @@ function ResultAsks({ phase, view }: { phase: Phase; view: TaskView }) {
   return (
     <div>
       <p className="font-semibold">{says !== undefined ? <Inert text={says} /> : lead ? <>The Lead is looking at the result of <Inert text={phase.name} /></> : <>The result of <Inert text={phase.name} /> waits for your decision</>}</p>
-      <p className="text-muted-foreground">{usedUp && "It is yours to decide. "}Commit <Commit phase={phase} commit={result.commit} />. <Button variant="link" className="h-auto px-0" onClick={() => leadTo(`r-${phase.id}`)}>Read it below</Button></p>
+      <p className="text-muted-foreground">{usedUp && "It is yours to decide. "}Commit <Commit task={view.task} phase={phase} commit={result.commit} />. <Button variant="link" className="h-auto px-0" onClick={() => leadTo(`r-${phase.id}`)}>Read it below</Button></p>
       <TalkAboutResult result={result} view={view} />
     </div>
   );

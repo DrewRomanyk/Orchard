@@ -222,7 +222,7 @@ function ChecksPage({ phase, task, project, of }: { phase: Phase; task: Task; pr
           <h2 id="checks" tabIndex={-1} className="text-title font-semibold">Must pass</h2>
           {live && commit && checks.length > 0 && !dropped && <RunAgain phase={phase} commit={commit} checks={checks.map(({ name, state, attempt }) => ({ name, state, attempt }))} busy={busy} />}
         </div>
-        {checks.length === 0 && <p>{commit && !on ? <>How the checks stood on <Commit phase={phase} commit={commit} /> is not known here any more.</> : then ? "This task had no checks then." : commit ? "This task has no checks." : "Nothing is saved yet, so there is nothing to check."}</p>}
+        {checks.length === 0 && <p>{commit && !on ? <>How the checks stood on <Commit task={task} phase={phase} commit={commit} /> is not known here any more.</> : then ? "This task had no checks then." : commit ? "This task has no checks." : "Nothing is saved yet, so there is nothing to check."}</p>}
         {live && checks.some((c) => ["running", "waiting"].includes(c.state)) && <Running phase={phase} checks={checks} />}
         {commit && !dropped && <WaitsForCheck phase={phase} commit={commit} project={project} />}
         {checks.length > 0 && (
@@ -237,10 +237,10 @@ function ChecksPage({ phase, task, project, of }: { phase: Phase; task: Task; pr
         )}
         {commit && then && checks.length > 0 && (
           <p className="text-sm text-muted-foreground">
-            So they stood on <Commit phase={phase} commit={commit} /> when {then.leadSaid === undefined ? "you" : "the Lead"} {then.kind === "accepted" ? "accepted it" : "sent it back"}, <When at={then.at} />. What they printed is not kept with that.
+            So they stood on <Commit task={task} phase={phase} commit={commit} /> when {then.leadSaid === undefined ? "you" : "the Lead"} {then.kind === "accepted" ? "accepted it" : "sent it back"}, <When at={then.at} />. What they printed is not kept with that.
           </p>
         )}
-        {live && commit && checks.length > 0 && <p className="text-sm text-muted-foreground">Orchard ran these itself, on a clean copy of <Commit phase={phase} commit={commit} />.</p>}
+        {live && commit && checks.length > 0 && <p className="text-sm text-muted-foreground">Orchard ran these itself, on a clean copy of <Commit task={task} phase={phase} commit={commit} />.</p>}
       </section>
       <section className={`${PART} mt-3`}>
         <h2 className="text-title font-semibold">What the worker says it showed</h2>
@@ -250,7 +250,7 @@ function ChecksPage({ phase, task, project, of }: { phase: Phase; task: Task; pr
             <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-3">
               {claims.map((e, i) => (
                 <li key={i} className={`grid grid-cols-[minmax(0,1fr)] gap-1 border-l-3 border-input pl-3.5 ${e.current ? "" : "border-dashed"}`}>
-                  <p className="flex flex-wrap gap-x-2 text-sm text-muted-foreground"><b className="font-semibold">{e.current ? "Claim" : "Outdated claim"}</b><span>{e.current ? "For" : e.commit === phase.save?.commit ? "For an earlier result of" : "For the older commit"} <Commit phase={phase} commit={e.commit} /></span></p>
+                  <p className="flex flex-wrap gap-x-2 text-sm text-muted-foreground"><b className="font-semibold">{e.current ? "Claim" : "Outdated claim"}</b><span>{e.current ? "For" : e.commit === phase.save?.commit ? "For an earlier result of" : "For the older commit"} <Commit task={task} phase={phase} commit={e.commit} /></span></p>
                   <p><Inert text={e.claim} /></p>
                   {([["For", e.point], ["How", e.method], ["Seen", e.observed], ["Shown in", e.file && list([e.before, e.file].flatMap((one) => one?.name ?? []))]] as const).map(([name, text]) => text && (
                     <p key={name} className="text-muted-foreground"><b className="font-semibold">{name}:</b> <Inert text={text} /></p>

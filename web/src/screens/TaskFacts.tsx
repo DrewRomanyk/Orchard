@@ -88,10 +88,10 @@ export function Details({ phase, view: { task, project, accounts }, open = false
   const body = () => (
     <>
       <Facts rows={[
-        ...row(commit, "Commit", () => <Commit phase={phase} commit={commit!} />),
+        ...row(commit, "Commit", () => <Commit task={task} phase={phase} commit={commit!} />),
         ...row(branch, "Branch", () => <><code><Inert text={branch!} /></code>{result && !result.decision && !task.review && !phase.readOnly && ". It comes into your repository once you accept the result"}</>),
         ...row(baseCommit, "Started from", () => <><code>{short(baseCommit!)}</code>{phase.baseMoved ? <>. {project ? <code><Inert text={project.base} /></code> : "The base branch"} has newer commits since. This work does not include them.</> : ", still the newest"}</>),
-        ...row(save, "Last save", () => <><Quote text={save!.note} />, <Commit phase={phase} commit={save!.commit} />, <When at={save!.at} /></>),
+        ...row(save, "Last save", () => <><Quote text={save!.note} />, <Commit task={task} phase={phase} commit={save!.commit} />, <When at={save!.at} /></>),
         ...row(result, "Made", () => <When at={result!.at} />),
         [task.designing && !phase.designs ? "Design" : "Brief", yes ? <>{nameOf(task, result?.revision ?? run?.revision ?? yes.revision)}{(result?.publication ?? run?.publication ?? yes.number) !== yes.number && ", an earlier one"}, {phase.designs ? "sent" : "approved"} by you, <When at={yes.at} /></> : phase.designs ? "Nothing sent yet" : "Nothing approved yet"],
         ...row(run, "Agent", () => <Agent run={run!} accounts={accounts} />),

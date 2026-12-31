@@ -42,7 +42,7 @@ export function Files({ changes, at, closed = false, reviewed = false, marks }: 
     <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-2 font-sans text-base">
       <p className="text-sm text-muted-foreground"><Size of={{ files, more }} /></p>
       {files.map((file, i) => (
-        <details key={i} open={!closed && files.length <= 4 || marks?.has(file.path) === true} className="overflow-clip rounded-md border border-border">
+        <details key={marks ? file.path : i} open={!closed && files.length <= 4 || marks?.has(file.path) === true} className="overflow-clip rounded-md border border-border">
           <Summary className="rounded-none px-3 py-1.5 hover:bg-hover hover:no-underline focus-visible:-outline-offset-2">
             <FileLink path={file.path} at={at} changes={changes} />
             <Much of={file} binary={isBinary(file)} />

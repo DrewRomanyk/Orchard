@@ -1,4 +1,4 @@
-import { Commit, comparisonOf, ExactLink } from "../ui/comparison.tsx";
+import { madeCommit, Commit, comparisonOf, ExactLink } from "../ui/comparison.tsx";
 import { useRef, useState, type ReactNode } from "react";
 import type { Phase, SentPullRequest, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -88,7 +88,7 @@ function Step({ phase, view, open, bar, above }: { phase: Phase; view: TaskView;
   const title = <span className="flex flex-wrap items-baseline justify-between gap-x-4"><span id={`made-${phase.id}`} tabIndex={-1}><Inert text={phase.name} /></span><span className="text-sm font-normal text-muted-foreground"><Says phase={phase} view={view} /></span></span>;
   const body = () => (
     <Made phase={phase}>
-      {newer && <p className="text-muted-foreground">{isRunning(phase) ? "Not finished yet. " : !result && "It did not get to a result. "}The newest save is <Quote text={newer.note} />, <Commit phase={phase} commit={newer.commit} />.</p>}
+      {newer && <p className="text-muted-foreground">{isRunning(phase) ? "Not finished yet. " : !result && "It did not get to a result. "}The newest save is <Quote text={newer.note} />, <Commit task={view.task} phase={phase} commit={newer.commit} />.</p>}
       {onlyAside(phase) && (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
           <p className="text-muted-foreground">These edits are set aside as unfinished{taken.length ? <>. {taken.join(" ")}</> : ", and no other worker gets them."}</p>
@@ -124,12 +124,17 @@ function Made({ phase, children }: { phase: Phase; children: ReactNode }) {
 function Says({ phase, view: { task } }: { phase: Phase; view: TaskView }): ReactNode {
   const { result, save } = phase;
   const review = reviewBy(task, phase.id);
-  if (!result && review) return <>An earlier version, <Commit phase={phase} commit={review.commit} /></>;
-  if (!result) return save ? <ExactLink panel={comparisonOf(phase, save.commit)}>Save {save.number}</ExactLink> : phase.status === "left_out" ? "Left out" : onlyAside(phase) && "Set aside";
+  if (!result && review) return <>An earlier version, <Commit task={task} phase={phase} commit={review.commit} /></>;
+  if (!result) {
+    if (!save) return phase.status === "left_out" ? "Left out" : onlyAside(phase) && "Set aside";
+    const by = madeCommit(task, phase, save.commit);
+    const label = `Save ${save.number}`;
+    return by ? <ExactLink panel={comparisonOf(by, save.commit)}>{label}</ExactLink> : label;
+  }
   const found = result.findings?.length ?? 0;
-  if (result.review) return <>{isReviewer(task, phase) && isOlder(task, phase) ? "An earlier version" : result.review.word === "clear" ? "Clear" : found ? count(found, "open finding") : "Findings"}, <Commit phase={phase} commit={result.commit} /></>;
+  if (result.review) return <>{isReviewer(task, phase) && isOlder(task, phase) ? "An earlier version" : result.review.word === "clear" ? "Clear" : found ? count(found, "open finding") : "Findings"}, <Commit task={task} phase={phase} commit={result.commit} /></>;
   const { decision } = result;
-  return <>{decision ? decision.kind === "accepted" ? `Accepted by ${decision.leadSaid === undefined ? "you" : "the Lead"}` : "Sent back" : result.offer?.with === "lead" ? "With the Lead" : "Not decided yet"}, <Commit phase={phase} commit={result.commit} /></>;
+  return <>{decision ? decision.kind === "accepted" ? `Accepted by ${decision.leadSaid === undefined ? "you" : "the Lead"}` : "Sent back" : result.offer?.with === "lead" ? "With the Lead" : "Not decided yet"}, <Commit task={task} phase={phase} commit={result.commit} /></>;
 }
 
 /** Of so many fields only those that a kind has an opinion about. The rest stands with the artifact itself. */

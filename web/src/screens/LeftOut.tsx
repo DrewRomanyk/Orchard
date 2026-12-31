@@ -42,7 +42,7 @@ export function GoOn({ task, rest }: { task: Task; rest: NonNullable<Task["rest"
   const title = <>Go on without <Inert text={names} /></>;
   return (
       <>
-        <p>No agent does <Inert text={names} />. The task then counts as accepted with the result of <Inert text={last?.name ?? "the phase before"} />{last?.result && <> at <Commit phase={last} commit={last.result.commit} /></>}. The task says that {phases.length === 1 ? "this was" : "these were"} left out, and so does the text that Orchard proposes for a pull request.</p>
+        <p>No agent does <Inert text={names} />. The task then counts as accepted with the result of <Inert text={last?.name ?? "the phase before"} />{last?.result && <> at <Commit task={task} phase={last} commit={last.result.commit} /></>}. The task says that {phases.length === 1 ? "this was" : "these were"} left out, and so does the text that Orchard proposes for a pull request.</p>
         <p>You can bring {phases.length === 1 ? "it" : "them"} back until something of the task was sent or merged.</p>
         {waiting && waiting.length > 0 && (
           <div className="note">

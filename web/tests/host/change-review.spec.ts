@@ -1,6 +1,6 @@
 // Guards tap: one tap sends what the owner chose, and a repair counts as reviewed only after a review of it
 import type { Page } from "@playwright/test";
-import { audit, dock, needsYou } from "../browser/orchard.ts";
+import { audit, beside, dock, needsYou } from "../browser/orchard.ts";
 import { expect, plays, test, toApprove, type Orchard } from "./orchard.ts";
 
 // Six runs follow each other here, and a busy computer takes its time for that.
@@ -46,6 +46,20 @@ test("what a review of the change found goes to whoever built it with one tap, a
   await expect(finding(1), "the heaviest comes first").toContainText("It rings a second time.");
   await expect(finding(3).getByRole("radio", { name: "Set aside" })).toBeChecked();
   // The step that reviews changed nothing itself, so the code comes from the one that built it.
+  const commit = review.getByText(/It looked at commit/).getByRole("link");
+  await commit.click();
+  const panel = beside(page, "Changes");
+  await expect(panel.getByRole("heading", { name: "Changes of Implement" })).toBeVisible();
+  const diff = panel.locator("details:visible").filter({ has: page.getByRole("link", { name: "bells.txt", exact: true }) });
+  await expect(diff).toContainText("+two");
+  await expect(panel.getByRole("link", { name: "notes.md", exact: true })).toBeVisible();
+  await page.goBack();
+  const file = finding(1).getByRole("link", { name: "bells.txt" });
+  await file.click();
+  await expect(diff).toContainText("+two");
+  await expect(panel.getByRole("link", { name: "notes.md", exact: true })).toHaveCount(0);
+  await expect(panel.getByRole("link", { name: "All files" })).toBeVisible();
+  await page.goBack();
   const pin = review.getByRole("button", { name: "Finding 1", exact: true });
   if (test.info().project.name === "phone") await review.getByRole("radio", { name: "Diff (2 files)" }).check();
   await expect(review.getByRole("region", { name: "The code" })).toContainText("+two");
