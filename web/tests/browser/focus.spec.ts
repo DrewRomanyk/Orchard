@@ -712,6 +712,22 @@ for (const stays of [true, false]) test(`who ${stays ? "writes" : "left the fiel
   }
 });
 
+test("the first Lead takes the keyboard from a control that goes away", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const lead = withoutLead(mock);
+  await orchard.open("projects/prj-pack/new");
+  const wish = page.getByRole("textbox", { name: "What should be done?" });
+  await expect(wish).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#ask-project")).toBeFocused();
+  mock.project("prj-pack").lead = lead;
+  mock.changed([], ["prj-pack"]);
+  await expect(page.getByText("has no Lead yet")).toHaveCount(0);
+  await expect(wish).toBeFocused();
+  await page.keyboard.type("Ring by day");
+  await expect(wish).toHaveValue("Ring by day");
+});
+
 test("who leaves the replacement field as the project gets its first Lead stays out of it", async ({ page, orchard }) => {
   const { mock } = orchard;
   const lead = withoutLead(mock);
