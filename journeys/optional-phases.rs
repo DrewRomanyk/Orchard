@@ -60,6 +60,18 @@ async fn approves_with(
     starts: Option<&[(String, i64)]>,
     outdates: &[String],
 ) -> Result<Tapped<Published>> {
+    approves_with_tries(desk, tap, task, chosen, starts, outdates, 0).await
+}
+
+async fn approves_with_tries(
+    desk: &Desk,
+    tap: orchard_store::Tap<'_>,
+    task: &str,
+    chosen: &[Chosen],
+    starts: Option<&[(String, i64)]>,
+    outdates: &[String],
+    tries: i64,
+) -> Result<Tapped<Published>> {
     let view = desk.store.task("home", task).await?.unwrap();
     let from = desk.starts_from().await?;
     let shown = Approve {
@@ -84,7 +96,7 @@ async fn approves_with(
             pause: PauseShown::default(),
             keep: false,
             starts_from: &from,
-            tries: 0,
+            tries,
         }),
         drafts: None,
         optional: chosen,
@@ -1102,14 +1114,14 @@ async fn three_reviews_start_together_and_the_last_word_counts() -> Result<()> {
         approves(&desk, &task, &choices(false), None).await?,
         Tapped::Refused(_)
     ));
-    done(approves(&desk, &task, &choices(true), Some(&starts)).await?);
+    done(approves_with_tries(&desk, tap(), &task, &choices(true), Some(&starts), &[], 1).await?);
     let built = desk
         .store
         .start_approved("home", &ids[0], "main", order(), Some("drew"))
         .await?
         .unwrap();
     desk.store.lease(&built.worker, order_policy()).await?;
-    ends(&desk, &built, "built", true).await?;
+    let after = ends(&desk, &built, "built", true).await?;
     let next = desk.store.to_start("home").await?;
     assert_eq!(
         next.iter().map(|s| s.phase.clone()).collect::<Vec<_>>(),
@@ -1136,6 +1148,7 @@ async fn three_reviews_start_together_and_the_last_word_counts() -> Result<()> {
         desk.store.lease(&handed.worker, order_policy()).await?;
         runs.push(handed);
     }
+    let mut results = vec![];
     for handed in runs.into_iter().rev() {
         assert!(desk.store.to_start("home").await?.is_empty());
         let saving = Saving {
@@ -1144,14 +1157,29 @@ async fn three_reviews_start_together_and_the_last_word_counts() -> Result<()> {
             note: "",
             handled: &[],
         };
+        let mut findings = vec![];
+        let word = if handed.worker.phase == ids[2] {
+            findings.push(orchard_store::Finding {
+                weight: orchard_store::Weight::Matters,
+                place: None,
+                text: "One case fails".into(),
+                evidence: "Read the test".into(),
+            });
+            orchard_core::review::Word::Findings
+        } else {
+            orchard_core::review::Word::Clear
+        };
         let finished = desk
             .store
-            .finish(
+            .finish_review(
                 &handed.worker,
                 saving,
                 "Done",
                 &[],
-                Some(orchard_core::review::Word::Clear),
+                Some(word),
+                &findings,
+                None,
+                &[],
             )
             .await?;
         let Finished::Proposed(result) = finished else {
@@ -1159,7 +1187,85 @@ async fn three_reviews_start_together_and_the_last_word_counts() -> Result<()> {
         };
         desk.store.confirm_stopped(&handed.worker).await?;
         done(desk.decide(&desk.store, tap(), &result).await?);
+        results.push(result);
     }
     assert_eq!(desk.store.to_start("home").await?[0].phase, ids[4]);
+    let saves = ids[1..4]
+        .iter()
+        .map(|id| (id.clone(), 1))
+        .collect::<Vec<_>>();
+    let screen = || Undoes {
+        publication: 1,
+        results: &results,
+        saves: &saves,
+        ..Undoes::default()
+    };
+    let choices = [orchard_store::FindingChosen {
+        finding: 1,
+        choice: orchard_store::FindingChoice::Follow,
+        words: String::new(),
+    }];
+    let partial = orchard_store::Sends {
+        findings: Some((&results[1], &choices)),
+        ..Default::default()
+    };
+    assert!(matches!(
+        desk.store
+            .reopen_with(tap(), &after, screen(), "Repair", partial)
+            .await?,
+        Tapped::Refused(Refusal::Outdated)
+    ));
+    let others = [(results[2].clone(), vec![]), (results[0].clone(), vec![])];
+    let number = next[0].approval;
+    let all = orchard_store::Sends {
+        others: &others,
+        round: Some(number),
+        ..partial
+    };
+    done(
+        desk.store
+            .reopen_with(tap(), &after, screen(), "Repair", all)
+            .await?,
+    );
+    desk.restart().await?;
+    assert_eq!(desk.plan(&task).await?.starts.unwrap().used, 1);
+    assert!(desk.store.to_start("home").await?.is_empty());
+    let repair = done(desk.start_from(&task, 0, "main").await?);
+    let handled = desk
+        .store
+        .lease(&repair.worker, order_policy())
+        .await?
+        .unwrap()
+        .ids;
+    let saving = Saving {
+        after: repair.after,
+        files: "fixed",
+        note: "",
+        handled: &handled,
+    };
+    let Finished::Proposed(fixed) = desk
+        .store
+        .finish(&repair.worker, saving, "Fixed", &[], None)
+        .await?
+    else {
+        panic!("missing repair")
+    };
+    desk.store.confirm_stopped(&repair.worker).await?;
+    done(desk.decide(&desk.store, tap(), &fixed).await?);
+    let next = desk.store.to_start("home").await?;
+    assert_eq!(
+        next.iter().map(|one| one.phase.clone()).collect::<Vec<_>>(),
+        ids[1..4]
+    );
+    for one in next {
+        let review = desk
+            .store
+            .start_approved("home", &one.phase, "fixed", order(), Some("drew"))
+            .await?
+            .unwrap();
+        assert_eq!(review.worker.generation, 2);
+        assert_eq!(review.files, "fixed");
+    }
+    assert!(desk.store.to_start("home").await?.is_empty());
     Ok(())
 }

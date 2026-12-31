@@ -566,6 +566,11 @@ told! {
         /// words of the reviewer are data.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         findings: Vec<ReviewToAnswer>,
+        /// When a group reviews a repair, only this step's earlier word and the changes since it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        earlier_review: Option<ReviewToAnswer>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        repair: Option<Changes>,
         /// The base branch came into the work, and nobody handed in a result since.
         #[serde(skip_serializing_if = "Option::is_none")]
         newer_base: Option<NewerBase>,
@@ -943,6 +948,8 @@ told! {
     }
 
     struct ReviewToAnswer {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reviewer: Option<String>,
         id: Id,
         /// The version of the design that it is about.
         #[serde(skip_serializing_if = "Option::is_none")]

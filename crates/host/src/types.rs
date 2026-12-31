@@ -1083,6 +1083,11 @@ sent! {
         /// The phase whose agent made the change. Only that one can repair something. Absent if there is
         /// none.
         made_by: Id,
+        /// All steps of the group, including any without a word.
+        reviewer_ids: Vec<Id>,
+        complete: bool,
+        /// An approval with at least one shared try left.
+        round: i64,
     }
 
     struct ChangeFinding {
@@ -4127,6 +4132,13 @@ received! {
     /// Refused if this is not the newest review of what the phase made any more.
     struct SendFindings {
         /// `ChangeReview.resultId`.
+        review_id: Id,
+        chosen: Vec<FindingChosen>,
+        others: Option<Vec<OtherReview>>,
+        round: Option<i64>,
+    }
+
+    struct OtherReview {
         review_id: Id,
         chosen: Vec<FindingChosen>,
     }

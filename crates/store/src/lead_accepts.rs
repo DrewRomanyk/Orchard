@@ -668,11 +668,19 @@ async fn why_owner(
     .fetch_all(&mut *tx)
     .await?;
     let newest = reviews.iter().rfind(|(.., counts)| *counts);
-    let review = newest.and_then(|(_, word, _)| Word::named(word));
-    let review_steered = match newest {
+    let mut review = newest.and_then(|(_, word, _)| Word::named(word));
+    let mut review_steered = match newest {
         Some((phase, ..)) => lead_answered(tx, space, phase).await?,
         None => false,
     };
+    if let Some((phase, ..)) = newest {
+        for member in crate::findings::group_at(tx, space, phase, &found.files).await? {
+            if member.word != Some(Word::Clear) {
+                review = None;
+            }
+            review_steered |= lead_answered(tx, space, &member.phase).await?;
+        }
+    }
     let (gaps, design): (String, String) = sqlx::query_as(
         "SELECT r.gaps, (SELECT v.text FROM phases p
             JOIN publications u ON u.space=p.space AND u.task=p.task AND u.number=r.publication

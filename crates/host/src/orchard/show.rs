@@ -1442,6 +1442,9 @@ fn change_review(one: &store::ChangeReview) -> ChangeReview {
         }),
     });
     ChangeReview {
+        reviewer_ids: (!one.reviewers.is_empty()).then(|| one.reviewers.clone()),
+        complete: (!one.reviewers.is_empty()).then_some(one.complete),
+        round: one.round,
         phase_id: one.phase.clone(),
         result_id: one.result.clone(),
         commit: one.commit.clone(),

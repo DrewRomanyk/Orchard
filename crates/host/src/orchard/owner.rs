@@ -384,14 +384,21 @@ fn goes_on<'a>(on: &'a Continues, asks: &'a store::Asks) -> store::GoesOn<'a> {
     }
 }
 
+struct Selections {
+    first: Vec<store::FindingChosen>,
+    others: Vec<(String, Vec<store::FindingChosen>)>,
+}
+
 fn sends<'a>(
     findings: Option<&'a SendFindings>,
-    chosen: &'a [store::FindingChosen],
+    chosen: &'a Selections,
     continues: Option<&'a Continues>,
     asks: &'a store::Asks,
 ) -> Option<store::Sends<'a>> {
     (findings.is_some() || continues.is_some()).then(|| store::Sends {
-        findings: findings.map(|sent| (&*sent.review_id, chosen)),
+        findings: findings.map(|sent| (&*sent.review_id, chosen.first.as_slice())),
+        others: &chosen.others,
+        round: findings.and_then(|sent| sent.round),
         goes_on: continues.map(|on| goes_on(on, asks)),
     })
 }
@@ -696,7 +703,7 @@ impl Orchard {
         tap: Tap<'_>,
         findings: Option<&SendFindings>,
         continues: Option<&Continues>,
-    ) -> Reply<(Vec<store::FindingChosen>, store::Asks)> {
+    ) -> Reply<(Selections, store::Asks)> {
         if let Some(on) = continues
             && !self.store.was_made(tap).await?
         {
@@ -704,7 +711,22 @@ impl Orchard {
         }
         let chosen = findings.iter().flat_map(|sent| &sent.chosen).cloned();
         let asks = continues.and_then(|on| on.asks.as_ref());
-        Ok((chosen.map(show::chosen).collect(), asks::asked(asks)))
+        let others = findings
+            .and_then(|one| one.others.as_deref())
+            .unwrap_or_default();
+        let choices = Selections {
+            first: chosen.map(show::chosen).collect(),
+            others: others
+                .iter()
+                .map(|one| {
+                    (
+                        one.review_id.clone(),
+                        one.chosen.iter().cloned().map(show::chosen).collect(),
+                    )
+                })
+                .collect(),
+        };
+        Ok((choices, asks::asked(asks)))
     }
 
     /// Whatever is only in the way for now lets the words wait. On an account of a plugin nothing starts ever

@@ -550,7 +550,7 @@ pub(crate) async fn end_because(
         AND EXISTS (SELECT 1 FROM beforehand_phases s
             WHERE s.number=beforehand.number AND (NOT EXISTS (SELECT 1 FROM workers w
                 WHERE w.space=s.space AND w.phase=s.phase AND w.generation>s.follows)
-            OR tries>(SELECT count(n) FROM went_on g WHERE g.number=s.number)))",
+            OR tries-review_rounds>(SELECT count(n) FROM went_on g WHERE g.number=s.number)))",
     ).bind(space).bind(project).execute(tx).await?;
     Ok(())
 }
@@ -1102,7 +1102,7 @@ async fn select(
             WHERE s.number=b.number AND s.unidentified=1 AND s.retired=0
             AND NOT (f.accepted OR f.left_out) ORDER BY f.position LIMIT 1)) AS lost_phase,
         b.answers IS NOT NULL AS answers, b.without, b.asked_model, b.asked_effort, b.tries,
-        (SELECT count(n) FROM went_on g WHERE g.number=b.number) AS used,
+        b.review_rounds+(SELECT count(n) FROM went_on g WHERE g.number=b.number) AS used,
         c.id AS change, c.name AS change_name,
         (SELECT p.name FROM beforehand_phases s JOIN phases p ON p.space=s.space AND p.id=s.phase
             JOIN workers w ON w.space=p.space AND w.phase=p.id
@@ -1266,7 +1266,7 @@ impl Store {
                 AND f.space=s.space AND f.phase=s.phase AND s.retired=0 AND s.unidentified=0
                 AND coalesce(s.agent,b.account)=? AND (? OR iif(s.agent IS NULL,b.signed_in,s.person) IS NOT NULL)
                 AND NOT (f.accepted OR f.left_out) AND (coalesce(f.generation,0)<=s.follows
-                    OR b.tries>(SELECT count(n) FROM went_on g WHERE g.number=b.number))")
+                    OR b.tries-b.review_rounds>(SELECT count(n) FROM went_on g WHERE g.number=b.number))")
                 .bind(space).bind(account).bind(out).execute(&mut *tx).await?;
         }
         tx.commit().await
@@ -1310,7 +1310,7 @@ async fn lost_choice(
         WHERE b.space=?1 AND b.ended IS NULL AND s.retired=0 AND coalesce(s.agent,b.account)=?2
         AND (?3 OR iif(s.agent IS NULL,b.signed_in,s.person) IS NOT ?4)
         AND (coalesce(f.generation,0)<=s.follows
-            OR b.tries>(SELECT count(*) FROM went_on g WHERE g.number=b.number))
+            OR b.tries-b.review_rounds>(SELECT count(*) FROM went_on g WHERE g.number=b.number))
         ORDER BY f.position",
     )
     .bind(space)

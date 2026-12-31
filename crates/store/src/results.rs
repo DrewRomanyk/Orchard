@@ -434,9 +434,9 @@ impl Store {
                 return Ok(Refusal::Outdated.into());
             }
         }
-        if let Some(chosen) = sends.findings {
+        if sends.findings.is_some() || !sends.others.is_empty() || sends.round.is_some() {
             let to = (found.task(), &*found.phase, decide.result);
-            if accepted || !findings::choose(&mut tx, space, to, chosen).await? {
+            if accepted || !findings::choose(&mut tx, space, to, sends).await? {
                 return Ok(Refusal::Outdated.into());
             }
         }
@@ -684,9 +684,7 @@ impl Store {
         {
             return Ok(Refusal::Outdated.into());
         }
-        if let Some(chosen) = sends.findings
-            && !findings::choose(&mut tx, space, (of.0, of.1, result), chosen).await?
-        {
+        if !findings::choose(&mut tx, space, (of.0, of.1, result), sends).await? {
             return Ok(Refusal::Outdated.into());
         }
         let phases = later.iter().map(|(phase, ..)| phase).chain(&off);

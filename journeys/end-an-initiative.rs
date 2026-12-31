@@ -1461,6 +1461,8 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         words: "Softer".into(),
     }];
     let sends = Sends {
+        others: &[],
+        round: None,
         findings: Some(("r99", &chosen)),
         goes_on: Some(on),
     };

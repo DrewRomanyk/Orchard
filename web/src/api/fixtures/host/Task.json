@@ -288,6 +288,7 @@
         "accountId": "a-1",
         "at": "2026-12-21T22:20:00Z",
         "commit": "c1",
+        "complete": true,
         "findings": [
           {
             "answer": {
@@ -387,6 +388,11 @@
         "madeBy": "p-1",
         "phaseId": "p-3",
         "resultId": "r-3",
+        "reviewerIds": [
+          "p-3",
+          "p-4"
+        ],
+        "round": 1,
         "summary": "It does what the design says, but for one moment.",
         "word": "findings"
       }

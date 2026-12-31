@@ -3142,6 +3142,7 @@ CREATE TABLE IF NOT EXISTS beforehand (
     -- How often Orchard may send work back by itself after a no, for all its phases together. A yes
     -- from before this column has none.
     tries INTEGER NOT NULL DEFAULT 0 CHECK (tries >= 0),
+    review_rounds INTEGER NOT NULL DEFAULT 0 CHECK (review_rounds BETWEEN 0 AND tries),
     -- 1 if it came with the yes to a brief. Then `publication` is the number of that yes.
     designs INTEGER NOT NULL DEFAULT 0 CHECK (designs IN (0, 1)),
     -- Whoever deletes a project finds what belongs to its tasks by these keys.

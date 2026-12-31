@@ -919,6 +919,9 @@ pub fn change_review() -> ChangeReview {
     };
     let follow = |finding| Some(chose(finding, FindingChoice::Follow));
     ChangeReview {
+        reviewer_ids: Some(vec![s("p-3"), s("p-4")]),
+        complete: Some(true),
+        round: Some(1),
         phase_id: s("p-3"),
         result_id: s("r-3"),
         commit: s("c1"),
@@ -2419,9 +2422,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "continues": {"accountId": "a", "asks": asks(), "signedIn": "m1", "plan": 1, "newest": 2,
             "without": "w", "pause": 2, "pace": 1, "startsFrom": "main"}}),
         ),
+        ("OtherReview", json!({"reviewId":"r4", "chosen":[]})),
         (
             "SendFindings",
-            json!({"reviewId": "r3", "chosen": [{"finding": 1, "choice": "ask", "words": "Why?"}]}),
+            json!({"others":[{"reviewId":"r4","chosen":[]}],"round":1,"reviewId": "r3", "chosen": [{"finding": 1, "choice": "ask", "words": "Why?"}]}),
         ),
         (
             "ResultDecision",

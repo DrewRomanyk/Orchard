@@ -1205,6 +1205,11 @@ export type ChangeReview = {
    * none.
    */
   madeBy?: string,
+  /** All steps of the group, including any without a word. */
+  reviewerIds?: Array<string>,
+  complete?: boolean,
+  /** An approval with at least one shared try left. */
+  round?: number,
 };
 
 /** An answer about one change. It counts for the last look only. */
@@ -3539,6 +3544,11 @@ export type Original = {
   recommendation?: string,
 };
 
+export type OtherReview = {
+  reviewId: string,
+  chosen: Array<FindingChosen>,
+};
+
 /** What a text would do. Nothing of it is kept. */
 export type OverrideLook = {
   /** Without problems the owner can say yes to it. */
@@ -4938,6 +4948,8 @@ export type SendFindings = {
   /** `ChangeReview.resultId`. */
   reviewId: string,
   chosen: Array<FindingChosen>,
+  others?: Array<OtherReview>,
+  round?: number,
 };
 
 /** The answer comes before anything is sent. Then the task says how far it is. */
@@ -6774,6 +6786,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Optional: { part: "OptionalPart", advice: "OptionalAdvice" },
   OptionalPart: ["phase", "step"],
   Original: { options: "HelpOption" },
+  OtherReview: { chosen: "FindingChosen" },
   OverrideLook: { problems: "OverrideProblem", atOnce: "TaskAtOnce" },
   Pace: { is: "PaceIs" },
   PaceIs: ["under", "on", "over"],
@@ -6840,7 +6853,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SayPoint: { point: "Point" },
   Section: ["needs_you", "working", "waiting", "settled", "paused"],
   SeenCheck: { state: "CheckState" },
-  SendFindings: { chosen: "FindingChosen" },
+  SendFindings: { chosen: "FindingChosen", others: "OtherReview" },
   SendPullRequest: { sends: "Sends", instead: "SendingShown" },
   SendingState: ["sending", "half", "opened"],
   Sends: { notPassed: "NotPassed", becomes: "Becomes" },

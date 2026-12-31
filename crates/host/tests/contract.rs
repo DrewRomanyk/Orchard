@@ -194,6 +194,9 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("FindingAnswer", answers.map(json).collect());
     let looked = change_review();
     let nobody = ChangeReview {
+        reviewer_ids: None,
+        complete: None,
+        round: None,
         made_by: None,
         ..change_review()
     };
@@ -1265,6 +1268,7 @@ fn the_host_reads_what_the_client_sends() {
             "FinishPullRequest" => reads::<FinishPullRequest>(name, &body, required),
             "LeavePullRequest" => reads::<LeavePullRequest>(name, &body, required),
             "BringKind" => reads::<BringKind>(name, &body, required),
+            "OtherReview" => reads::<OtherReview>(name, &body, required),
             "SendFindings" => reads::<SendFindings>(name, &body, required),
             "AcceptBrief" => reads::<AcceptBrief>(name, &body, required),
             "TakeOutKind" => reads::<TakeOutKind>(name, &body, required),
