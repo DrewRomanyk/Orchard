@@ -1498,7 +1498,11 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         let sent = store.send_confirmed("home", "one", &order).await?;
         check("send_confirmed", !sent).await?;
     }
-    let said = store.confirm_merge(tap(), merge, "as shown").await?;
+    let said = store
+        .confirm_merge(tap(), merge, "as shown", async {
+            panic!("a dropped task cannot reach the acceptance preview")
+        })
+        .await?;
     check("confirm_merge", said == Tapped::Refused(NO)).await?;
     let said = store
         .withdraw_merge(tap(), &half, &letter.artifact, 1)

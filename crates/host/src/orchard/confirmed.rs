@@ -76,6 +76,7 @@ impl Orchard {
         &self,
         known: Option<&Arc<Known>>,
         there: &store::ArtifactView,
+        stops: Option<&str>,
     ) -> Reply<Option<MergeOffer>> {
         if there.kind != "orchard/pull-request" {
             return Ok(None);
@@ -103,10 +104,17 @@ impl Orchard {
                     "You agreed to this merge. It waits for a fresh look, checks, reviews and the end of any hold."
                 }
             };
+            let mut waiting = message.to_owned();
+            if matches!(yes.progress, Progress::Pending | Progress::MadeReady)
+                && let Some(reason) = stops
+            {
+                waiting.push(' ');
+                waiting.push_str(reason);
+            }
             return Ok(Some(MergeOffer {
                 number: yes.target.number,
                 task_id: yes.task,
-                waiting: Some(message.into()),
+                waiting: Some(waiting),
                 notice: None,
                 withdraw: yes.can_withdraw.then_some(yes.number),
             }));
@@ -253,7 +261,9 @@ impl Orchard {
             && let Some(merge) = self.merging(known, &there, None).await?
             && merge.rule.is_some()
         {
-            acceptance.push_str(" An existing rule can also merge this change. Withdrawing this confirmation does not stop that rule.");
+            acceptance.push(' ');
+            acceptance.push_str(&merge.says);
+            acceptance.push_str(" Withdrawing this confirmation does not stop that rule.");
         }
         let checks = match basis.checks {
             Checks::None if basis.no_checks => {
@@ -315,7 +325,10 @@ impl Orchard {
             task_id: read.subject.task,
             result_id: read.subject.result,
             design: basis.design,
-            summary: read.subject.summary,
+            summary: match read.subject.title {
+                Some(title) => format!("{title} — {}", read.subject.summary),
+                None => read.subject.summary,
+            },
             repository: t.repository.clone(),
             account: there.acts_as.clone().unwrap_or_else(|| t.account.clone()),
             head: t.head.clone(),

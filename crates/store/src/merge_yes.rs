@@ -129,6 +129,30 @@ async fn proof(
     Ok((scope, reviewed, drafted::mark(&json(&(reviews, evidence)))))
 }
 
+// Reopening a review can leave a non-draft at the same commit. The
+// owner's new acceptance records the result against that sending and head.
+// Never identify a change by files or commit alone.
+const OPEN_RESULT: &str = "
+    FROM sendings s
+    JOIN artifacts a ON a.space=s.space AND a.id=s.artifact AND a.version=s.commit_id AND NOT a.gone
+    JOIN artifact_links l ON l.space=s.space AND l.task=s.task AND l.artifact=s.artifact
+        AND l.confirmed AND l.ended IS NULL
+    JOIN lines n ON n.space=s.space AND n.id=s.line AND n.task=s.task AND n.out_by IS NULL
+    JOIN phases p ON p.space=s.space AND p.task=s.task AND p.line=s.line AND NOT p.designs
+    JOIN results r ON r.space=p.space AND r.phase=p.id AND r.files=s.files AND NOT r.superseded
+    WHERE s.space=?1 AND s.state='opened' AND s.stood='open' AND s.verified AND s.as_sent
+        AND s.later IS NULL AND s.commit_id<>''
+        AND r.publication=(SELECT max(number) FROM publications WHERE space=s.space AND task=s.task)
+        AND NOT EXISTS (SELECT 1 FROM parts_off x WHERE x.space=p.space AND x.phase=p.id)
+        AND ((r.decision IS NULL AND NOT EXISTS (
+            SELECT 1 FROM phases q WHERE q.space=p.space AND q.line=p.line AND q.position>p.position
+                AND NOT EXISTS (SELECT 1 FROM parts_off o WHERE o.space=q.space AND o.phase=q.id)))
+        OR (r.decision='accepted' AND EXISTS (
+            SELECT 1 FROM task_results tr WHERE tr.space=s.space AND tr.line=s.line
+                AND NOT tr.is_out AND tr.result=r.id)
+            AND (s.result=r.id OR EXISTS (SELECT 1 FROM sending_results h WHERE h.space=s.space
+                AND h.sending=s.id AND h.commit_id=s.commit_id AND h.result=r.id))))";
+
 impl ReviewAt<'_> {
     pub(crate) async fn read(
         &self,
@@ -141,9 +165,7 @@ impl ReviewAt<'_> {
             return Ok(None);
         }
         let t = self.target;
-        // The last step can be a review of what another step sent as a draft. After
-        // acceptance drafts_accepted links that exact result to the sending.
-        let row = sqlx::query(
+        let row = sqlx::query(&format!(
             "SELECT p.id AS phase,r.files,r.publication,r.decision IS 'accepted' AS accepted,
                 coalesce((SELECT max(y.number) FROM merge_yes y
                     WHERE y.space=a.space AND y.artifact=a.id), 0) AS previous,
@@ -152,27 +174,13 @@ impl ReviewAt<'_> {
                 a.fields->>'checks' IS 'none' AS no_checks,
                 a.drafted_again,a.theirs,a.place,s.tries,s.host,s.parent,s.branch,s.by_design,
                 (SELECT list FROM checks_of WHERE space=p.space AND task=p.task) AS checks
-            FROM sendings s JOIN artifacts a ON a.space=s.space AND a.id=s.artifact
-            JOIN artifact_links l ON l.space=s.space AND l.task=s.task AND l.artifact=s.artifact
-                AND l.confirmed AND l.ended IS NULL
-            JOIN phases p ON p.space=s.space AND p.task=s.task AND p.line=s.line AND NOT p.designs
-            JOIN lines n ON n.space=s.space AND n.id=s.line AND n.task=s.task AND n.out_by IS NULL
-            JOIN results r ON r.space=p.space AND r.phase=p.id AND r.files=s.files AND NOT r.superseded
-            WHERE s.space=?1 AND s.task=?2 AND s.id=?3 AND a.id=?4 AND r.id=?5
-                AND s.state='opened' AND s.stood='open' AND s.verified AND s.as_sent AND s.later IS NULL
-                AND s.commit_id=?6 AND a.version=?6 AND s.number=?7 AND s.repository=?8 COLLATE NOCASE
-                AND s.base=?9 AND a.kind='orchard/pull-request' AND a.digest=?10 AND a.gone=0
+            {OPEN_RESULT}
+                AND s.task=?2 AND s.id=?3 AND a.id=?4 AND r.id=?5
+                AND s.commit_id=?6 AND s.number=?7 AND s.repository=?8 COLLATE NOCASE
+                AND s.base=?9 AND a.kind='orchard/pull-request' AND a.digest=?10
                 AND a.why IS NULL AND a.read_at IS NOT NULL AND a.data->>'account'=?11
-                AND a.link=('https://'||s.host||'/'||s.repository||'/pull/'||s.number) COLLATE NOCASE
-                AND r.publication=(SELECT max(number) FROM publications WHERE space=s.space AND task=s.task)
-                AND NOT EXISTS (SELECT 1 FROM parts_off x WHERE x.space=p.space AND x.phase=p.id)
-                AND ((r.decision IS NULL AND s.by_design IS NOT NULL
-                    AND NOT EXISTS (SELECT 1 FROM phases q WHERE q.space=p.space AND q.line=p.line
-                        AND q.position>p.position AND NOT EXISTS (SELECT 1 FROM parts_off o
-                        WHERE o.space=q.space AND o.phase=q.id)))
-                    OR (r.id=s.result AND EXISTS (SELECT 1 FROM task_results tr
-                        WHERE tr.space=s.space AND tr.line=s.line AND NOT tr.is_out AND tr.result=r.id)))",
-        )
+                AND a.link=('https://'||s.host||'/'||s.repository||'/pull/'||s.number) COLLATE NOCASE",
+        ))
         .bind(space).bind(self.task).bind(self.sending).bind(self.artifact).bind(self.result)
         .bind(&t.head).bind(t.number).bind(&t.repository).bind(&t.base).bind(&self.kind.digest)
         .bind(&t.account).fetch_optional(&mut *tx).await?;
@@ -325,9 +333,9 @@ impl Store {
         // Use the same before-image as an ordinary acceptance. A rule that
         // this tap would free can change even if the files have not moved.
         if !now.accepted
-            && !effects
+            && effects
                 .await
-                .is_some_and(|seen| now.shown_with(&at, &seen) == shown)
+                .is_none_or(|seen| now.shown_with(&at, &seen) != shown)
         {
             return Ok(Refusal::EffectsChanged.into());
         }
@@ -448,6 +456,7 @@ impl Store {
 
 /// A card that belongs to more than one sending cannot stand for any one of them by itself.
 pub struct MergeSubject {
+    pub title: Option<String>,
     pub task: String,
     pub project: String,
     pub sending: String,
@@ -458,28 +467,19 @@ pub struct MergeSubject {
 
 impl Store {
     pub async fn merge_subject(&self, space: &str, artifact: &str) -> Result<Option<MergeSubject>> {
-        let rows=sqlx::query("SELECT s.id,s.task,t.project,s.number,r.id AS result,r.summary
-            FROM sendings s JOIN tasks t ON t.space=s.space AND t.id=s.task
-            JOIN artifact_links l ON l.space=s.space AND l.task=s.task AND l.artifact=s.artifact
-                AND l.confirmed AND l.ended IS NULL
-            JOIN phases p ON p.space=s.space AND p.task=s.task AND p.line=s.line AND NOT p.designs
-            JOIN lines n ON n.space=s.space AND n.id=s.line AND n.task=s.task AND n.out_by IS NULL
-            JOIN results r ON r.space=p.space AND r.phase=p.id AND r.files=s.files AND NOT r.superseded
-            WHERE s.space=?1 AND s.artifact=?2 AND s.state='opened' AND s.stood='open'
-                AND s.as_sent AND s.verified AND s.later IS NULL
-                AND NOT EXISTS(SELECT 1 FROM parts_off x WHERE x.space=p.space AND x.phase=p.id)
-                AND ((r.id=s.result AND r.decision='accepted' AND EXISTS (
-                    SELECT 1 FROM task_results tr WHERE tr.space=s.space AND tr.line=s.line AND NOT tr.is_out AND tr.result=r.id))
-                    OR (r.decision IS NULL AND s.by_design IS NOT NULL
-                    AND NOT EXISTS (SELECT 1 FROM phases q WHERE q.space=p.space AND q.line=p.line
-                        AND q.position>p.position AND NOT EXISTS (SELECT 1 FROM parts_off o
-                        WHERE o.space=q.space AND o.phase=q.id))))
-                AND r.publication=(SELECT max(number) FROM publications WHERE space=s.space AND task=s.task)
-            LIMIT 2").bind(space).bind(artifact).fetch_all(&self.0).await?;
+        let rows = sqlx::query(&format!(
+            "SELECT s.id,s.task,p.project,s.number,r.id AS result,r.summary,n.title
+            {OPEN_RESULT} AND s.artifact=?2 LIMIT 2"
+        ))
+        .bind(space)
+        .bind(artifact)
+        .fetch_all(&self.0)
+        .await?;
         let [row] = rows.as_slice() else {
             return Ok(None);
         };
         Ok(Some(MergeSubject {
+            title: row.try_get("title")?,
             task: row.try_get("task")?,
             project: row.try_get("project")?,
             number: row.try_get("number")?,

@@ -986,7 +986,7 @@ impl Orchard {
                 }
                 actions(known, all)
             }),
-            merge_offer: self.merge_offer(known, there).await?,
+            merge_offer: self.merge_offer(known, there, stops.as_deref()).await?,
             hold,
             actions: actions_here(known, there, &whole.actions),
             after_draft: match known {

@@ -8,6 +8,8 @@
 #[allow(dead_code)]
 mod opening;
 mod program;
+#[allow(dead_code)]
+mod reviewed;
 #[allow(dead_code)] // The journeys that send need more of it.
 mod sending;
 
@@ -805,18 +807,27 @@ fn what_began_on_main_waits_for_what_it_stands_on_now() {
 }
 
 fn open_stack(count: usize) -> (opening::Desk, Orchard, String, String) {
+    stack_with(count, false)
+}
+
+fn stack_with(count: usize, reviewable: bool) -> (opening::Desk, Orchard, String, String) {
     let desk = opening::Desk::new();
     desk.set("kind-counts", true);
     follows_its_branch(&desk.there, &desk.github);
     desk.place.script("implement", BUILDS);
     desk.place.script("verify", READS);
     desk.place.script("review", CLEAR);
-    let path = desk.place.data().join("kinds/pull/kind.json");
-    let mut kind: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    kind["icon"] = "pull_request".into();
-    std::fs::write(path, kind.to_string()).unwrap();
-    let orchard = Orchard::start(&desk.place);
-    opening::agree(&orchard);
+    let orchard = if reviewable {
+        reviewed::reviewing(&desk).0
+    } else {
+        let path = desk.place.data().join("kinds/pull/kind.json");
+        let mut kind: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        kind["icon"] = "pull_request".into();
+        std::fs::write(path, kind.to_string()).unwrap();
+        let orchard = Orchard::start(&desk.place);
+        opening::agree(&orchard);
+        orchard
+    };
     let project = orchard.add_project_with(&desk.place, &json!([]));
     let at = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
     orchard.tap(
@@ -1401,4 +1412,145 @@ fn only_one_of_three_changes_is_next() {
     assert_eq!(task["changes"][1]["says"], "Next, once the agent is free.");
     assert_eq!(task["changes"][2]["says"], "Waits for the agent.");
     orchard.stop();
+}
+
+#[test]
+fn a_confirmation_only_merges_its_own_change_after_the_lower_one() {
+    let (desk, orchard, _, id) = stack_with(2, true);
+    let task = orchard.task(&id);
+    let lower = &task["changes"][0]["pullRequest"];
+    let upper = &task["changes"][1]["pullRequest"];
+    let path = |sent: &Value| format!("/api/artifacts/{}", text(&sent["artifactId"]));
+    let (a, b) = (path(lower), path(upper));
+    for at in [&a, &b] {
+        orchard.tap(&format!("{at}/look"), &json!({}));
+    }
+    let first = orchard.get(&format!("{a}/review-merge"));
+    let second = orchard.get(&format!("{b}/review-merge"));
+    assert_eq!(first["number"], 7);
+    assert_eq!(second["number"], 8);
+    assert_ne!(first["resultId"], second["resultId"]);
+    assert!(
+        text(&second["hold"]).contains("Quiet hours in the data"),
+        "{second}"
+    );
+    assert_eq!(
+        orchard
+            .refused(
+                &format!("{a}/confirm-merge"),
+                &json!({"shown":second["shown"]})
+            )
+            .0,
+        409
+    );
+    let pending = orchard.tap(
+        &format!("{b}/confirm-merge"),
+        &json!({"shown":second["shown"]}),
+    );
+    assert!(
+        text(&pending["mergeOffer"]["waiting"]).contains("Quiet hours in the data"),
+        "{pending}"
+    );
+    let number = &pending["mergeOffer"]["withdraw"];
+    assert!(number.is_number(), "{pending}");
+    assert_eq!(
+        orchard
+            .refused(
+                &format!("{a}/withdraw-merge"),
+                &json!({"taskId":id,"number":number})
+            )
+            .0,
+        409
+    );
+    let held = orchard.tap(&format!("{b}/hold"), &json!({}));
+    let warning = text(&held["hold"]["afterHold"]);
+    assert!(
+        warning.contains("confirmed") && warning.contains("Quiet hours in the data"),
+        "{warning}"
+    );
+    orchard.tap(
+        &format!("{b}/hold/end"),
+        &json!({"number":held["hold"]["own"]["number"],"afterHold":warning}),
+    );
+    orchard.tap(&format!("{b}/look"), &json!({}));
+    assert_eq!(desk.merges(), 0);
+    orchard.stop();
+    merge_by_hand(&desk, lower, 0);
+    let host = Orchard::start_with(&desk.place.path("build/orchard"), &desk.place, &[]);
+    until(
+        "only the upper confirmation acts after the lower change lands",
+        || {
+            host.tap(&format!("{b}/look"), &json!({}));
+            desk.merges() == 1
+        },
+    );
+    host.stop();
+    assert_eq!(desk.read("merges").trim(), "node-8");
+    assert_eq!(desk.merges(), 1);
+}
+
+#[test]
+fn confirming_the_upper_result_names_the_rule_after_the_lower_merge() {
+    let (desk, orchard, project, id) = stack_with(2, true);
+    let page = || of(&orchard.task(&id), 1);
+    let task = page();
+    let review = phase(&task, "Review");
+    let upper = &task["changes"][1]["pullRequest"]["artifactId"];
+    let at = format!("/api/artifacts/{}", text(upper));
+    orchard.tap(
+        &format!("/api/phases/{}/reopen", text(&review["id"])),
+        &json!({"resultId":review["result"]["id"], "publication":1, "undoes":[], "closes":[], "saves":[], "note":"Check again."}),
+    );
+    let name = "orchard/pull-request";
+    let kinds = opening::kind(&orchard, name);
+    let shown = &kinds["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|one| one["name"] == "merge")
+        .unwrap()["shown"];
+    let mut rule = json!({"kindId":name, "action":"merge", "who":"by_itself", "number":0, "shown":shown,
+        "conditions":[{"field":"state","is":"open"}],
+        "input":[{"name":"method","is":"squash"},{"name":"base","is":"main"}]});
+    rule["artifactId"] = upper.clone();
+    orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
+    orchard.tap(&format!("{at}/look"), &json!({}));
+    until("the worker can continue", || {
+        phase(&page(), "Review").get("handoffBlocked").is_none()
+    });
+    let (path, body) = resume(&page(), "Review");
+    orchard.tap(&path, &body);
+    until("it has a result", || {
+        phase(&page(), "Review")["status"] == "result"
+    });
+    let shown = page();
+    let effect = &shown["afterAcceptance"]["accept"][0];
+    let says = "Once “Quiet hours in the data” is merged, Orchard will merge this change.";
+    assert_eq!(effect["fact"]["then"][0]["action"], "merge", "{effect}");
+    assert!(text(&effect["says"]).contains(says), "{effect}");
+    let now = orchard.get(&format!("{at}/review-merge"));
+    let warning = text(&now["acceptance"]);
+    assert!(
+        warning.contains(text(&effect["says"])) && warning.contains("Withdrawing"),
+        "{now}"
+    );
+    let page = orchard.tap(
+        &format!("{at}/confirm-merge"),
+        &json!({"shown":now["shown"]}),
+    );
+    orchard.tap(
+        &format!("{at}/withdraw-merge"),
+        &json!({"taskId":id,"number":page["mergeOffer"]["withdraw"]}),
+    );
+    assert_eq!(desk.merges(), 0);
+    orchard.stop();
+    merge_by_hand(&desk, &task["changes"][0]["pullRequest"], 0);
+    let host = Orchard::start_with(&desk.place.path("build/orchard"), &desk.place, &[]);
+    until("only the announced rule can go on", || {
+        host.tap(&format!("{at}/look"), &json!({}));
+        desk.merges() == 1
+    });
+    host.stop();
+    assert_eq!(desk.read("merges").trim(), "node-8");
+    assert_eq!(desk.read("by-rule").trim(), "merge");
 }

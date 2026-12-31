@@ -77,6 +77,23 @@ pub fn reviewed_with(check: &[&str]) -> (Desk, Orchard, String, String, Hold) {
     let desk = Desk::new();
     follows_its_branch(&desk.there, &desk.github);
     works(&desk, "", None);
+    let (host, stop) = reviewing(&desk);
+    let project = project(&host, &desk, check);
+    let task = drafts(&host, &project, "Alarms");
+    let sent = has(&desk, &host, &task, &hands_in(&host, &task));
+    host.accept(&task, "Implement", true);
+    host.start_phase(&task, "Verify");
+    host.until_status(&task, "Verify", "result");
+    host.accept(&task, "Verify", true);
+    host.start_phase(&task, "Review");
+    host.until_status(&task, "Review", "result");
+    host.until(&task, "Review", checks_ended);
+    let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+    host.tap(&format!("{at}/look"), &json!({}));
+    (desk, host, task, at, stop)
+}
+
+pub fn reviewing(desk: &Desk) -> (Orchard, Hold) {
     let folder = desk.place.data().join("kinds/pull");
     let name = "orchard/pull-request";
     let manifest = folder.join("kind.json");
@@ -122,10 +139,11 @@ pub fn reviewed_with(check: &[&str]) -> (Desk, Orchard, String, String, Hold) {
         .replace("checked: true", r#"checked: (one.checks ?? "passed") === "passed", checks: one.checks ?? "passed""#)
         .replace("entries: [], data: {}",r#"entries: [], data: {account:"kim"}"#)
         .replace("  case \"act\":", &format!(r#"  case "comparison":
-    say({{comparison:{{repository:"tide/timer",number:7,head:all()[0].head.sha,base:all()[0].base.ref,tip:"{0}",from:"{0}",queue:false}}}});
+    const pr = all().find(one => asked.artifact.id === "node-" + one.number);
+    say({{comparison:{{repository:"tide/timer",number:pr.number,head:pr.head.sha,base:pr.base.ref,tip:"{0}",from:"{0}",queue:false}}}});
     break;
   case "did_it":
-    say(is("done") ? {{did:{{says:"Merged."}}}} : {{unsure:"Still looking."}});
+    say(all().some(one => asked.artifact.id === "node-" + one.number && one.state === "merged") ? {{did:{{says:"Merged."}}}} : {{unsure:"Still looking."}});
     break;
   case "act":
     if (!asked.comparison) appendFileSync(here("by-rule"), asked.action + "\n");
@@ -133,14 +151,15 @@ pub fn reviewed_with(check: &[&str]) -> (Desk, Orchard, String, String, Hold) {
     say({{prepareMerge:true}});
     if (!line().ready) {{say({{refused:"No."}});break;}}
     if (is("refuse")) {{say({{refused:"No."}});break;}}"#,base.trim()))
+        .replace("({ ...one, draft: false })", r#"("node-" + one.number === asked.artifact.id ? { ...one, draft: false } : one)"#)
         .replace("asked.action === \"ready\"", "asked.action === \"make_ready\"")
         .replace("    say({ did: { says: asked.action",r#"    if (asked.action === "merge") {
       if (is("queue")) {
-        writeFileSync(here("all"),JSON.stringify(all().map(one=>({...one,in_queue:true}))));
+        writeFileSync(here("all"),JSON.stringify(all().map(one=>"node-"+one.number === asked.artifact.id ? {...one,in_queue:true}:one)));
         say({did:{says:"In line.",asked:true}});
         break;
       }
-      writeFileSync(here("all"),JSON.stringify(all().map(one=>({...one,state:"merged"}))));
+      writeFileSync(here("all"),JSON.stringify(all().map(one=>"node-"+one.number === asked.artifact.id ? {...one,state:"merged"}:one)));
       writeFileSync(here("kind-done"),"");
       if (is("wait")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000);
     }
@@ -166,17 +185,5 @@ pub fn reviewed_with(check: &[&str]) -> (Desk, Orchard, String, String, Hold) {
     let (at, stop) = Hold::at(&desk.place, "a merge asks to send");
     let host = Orchard::start_with(&program, &desk.place, &[("ORCHARD_HOLD_AT", &at)]);
     agree_to(&host, name);
-    let project = project(&host, &desk, check);
-    let task = drafts(&host, &project, "Alarms");
-    let sent = has(&desk, &host, &task, &hands_in(&host, &task));
-    host.accept(&task, "Implement", true);
-    host.start_phase(&task, "Verify");
-    host.until_status(&task, "Verify", "result");
-    host.accept(&task, "Verify", true);
-    host.start_phase(&task, "Review");
-    host.until_status(&task, "Review", "result");
-    host.until(&task, "Review", checks_ended);
-    let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
-    host.tap(&format!("{at}/look"), &json!({}));
-    (desk, host, task, at, stop)
+    (host, stop)
 }
