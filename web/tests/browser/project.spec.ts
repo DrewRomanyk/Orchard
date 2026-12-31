@@ -1164,6 +1164,8 @@ test("new work starts from the branch that the folder stands on, unless the owne
   mock.standsOn.set("/Users/drew/loose", undefined);
   await orchard.open("projects/new");
   await useRepository(page);
+  await expect(page.locator("label").filter({ hasText: "Repository folder" })).toHaveText("Repository folder Required");
+  await expect(page.getByLabel("Repository folder")).toHaveAccessibleName("Repository folder");
   // That folder stands on no branch, and nothing is guessed.
   await page.getByLabel("Repository folder").fill("/Users/drew/loose");
   await page.getByLabel("Name", { exact: true }).fill("Guide");
