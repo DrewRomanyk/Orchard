@@ -431,6 +431,137 @@ fn a_result_waits_for_its_turn_to_be_written() {
     assert_eq!(place.rows("SELECT summary FROM results"), ["Done"]);
 }
 
+fn review_group(place: &Place) -> (Orchard, String) {
+    let pack = place.path("packs/together");
+    let flow = pack.join("workflows/change");
+    fs::create_dir_all(&flow).unwrap();
+    let about = json!({"format":1,"name":"together","version":"1.0.0","description":"Review together.",
+        "skills":[], "workflows":["change"]});
+    fs::write(pack.join("pack.json"), about.to_string()).unwrap();
+    let names = ["Code", "Tests", "Docs"];
+    let reviews = names.map(|name| {
+        json!({"name":name,"purpose":format!("Check {name}."),"proof":"A word.",
+        "skills":[], "readOnly":true, "review":true})
+    });
+    let workflow = json!({"version":"1.0.0","name":"Change","description":"One change.",
+        "phases":[{"name":"Build","steps":[{"name":BUILD,"purpose":"Build it.","proof":"A file.",
+        "skills":[],"readOnly":false}]},{"name":"Review","parallel":true,"steps":reviews}]});
+    fs::write(flow.join("workflow.json"), workflow.to_string()).unwrap();
+    fs::write(flow.join("design.md"), DESIGN).unwrap();
+    place.script("default", "hang\n");
+    place.script(
+        "implement",
+        r#"
+write bells.txt Loud
+call finish_phase {"summary":"Built","gaps":[]}
+finish
+== run 2
+call get_brief {}
+call take_messages {}
+write bells.txt Quiet
+call save_progress {"note":"Changed the bell","handled":"$ids"}
+call finish_phase {"summary":"Fixed","gaps":[]}
+finish
+"#,
+    );
+    let orchard = Orchard::start(place);
+    let project = orchard.add_project_with(place, &json!([]));
+    let id = orchard.draft_task(&project, "Quiet hours", "together/change", DESIGN);
+    let task = orchard.task(&id);
+    let mut approve = approval(&task);
+    let mut start = starts_itself(&orchard, &task, BUILD);
+    let steps = task["offSteps"].as_array().unwrap();
+    assert_eq!(steps.len(), 3);
+    for step in steps {
+        start["phases"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"phaseId":step["id"],"generation":0}));
+    }
+    start["tries"] = 1.into();
+    approve["startsItself"] = start;
+    approve["optional"] = json!(names.map(|name| json!({"part":"step","name":name,"on":true})));
+    orchard.tap(&format!("/api/tasks/{id}/approve"), &approve);
+    orchard.until_status(&id, BUILD, "result");
+    orchard.accept(&id, BUILD, false);
+    (orchard, id)
+}
+
+#[test]
+fn a_group_reads_one_commit_and_each_reviewer_gets_only_its_own_findings_again() {
+    let place = Place::lasting();
+    let (orchard, task) = review_group(&place);
+    let names = ["Code", "Tests", "Docs"];
+    let mut built = Value::Null;
+    let mut old = vec![];
+    for generation in 1..=2 {
+        for name in names {
+            orchard.until_status(&task, name, "working");
+        }
+        let view = orchard.task(&task);
+        let commit = &phase(&view, BUILD)["result"]["commit"];
+        assert!(commit.is_string() && commit != &built);
+        for name in names {
+            let step = phase(&view, name);
+            assert_eq!(step["run"]["generation"], generation);
+            let read = call(&place, step, "get_brief", &json!({})).unwrap();
+            assert_eq!(&read["baseCommit"], commit, "{read:#}");
+            for peer in names {
+                if peer != name {
+                    assert!(
+                        !read.to_string().contains(&format!("Word of {peer}")),
+                        "{read:#}"
+                    );
+                }
+            }
+            if generation == 2 {
+                assert_eq!(read["earlierReview"]["reviewer"], name, "{read:#}");
+                assert_eq!(read["earlierReview"]["summary"], format!("Word of {name}"));
+                assert!(read["repair"].is_object(), "{read:#}");
+            }
+            let mut finish = json!({"summary":format!("Word of {name}"),"review":"clear","scope":"inside","gaps":[]});
+            if generation == 1 && name == "Tests" {
+                finish["review"] = "findings".into();
+                finish["findings"] = json!([{"weight":"matters","text":"Too loud.","evidence":"The bells still ring."}]);
+            }
+            call(&place, step, "finish_phase", &finish).unwrap();
+            orchard.until_status(&task, name, "result");
+            orchard.accept(&task, name, false);
+        }
+        if generation == 2 {
+            break;
+        }
+        built = commit.clone();
+        let done = orchard.task(&task);
+        let reviews = done["changeReviews"].as_array().unwrap();
+        assert_eq!(reviews.len(), 3);
+        assert!(
+            reviews
+                .iter()
+                .all(|r| r["complete"] == true && r["commit"] == built)
+        );
+        let build = phase(&done, BUILD);
+        let mut saves = vec![];
+        for name in names {
+            let step = phase(&done, name);
+            old.push(step["result"]["id"].clone());
+            saves.push(json!({"phaseId":step["id"],"number":step["save"]["number"]}));
+        }
+        let again = json!({"resultId":build["result"]["id"],"publication":1,"undoes":old,"closes":[],"saves":saves,
+            "note":"Follow the finding.","findings":{"reviewId":old[1],"round":reviews[0]["round"],
+            "chosen":[{"finding":1,"choice":"follow","words":""}],
+            "others":[{"reviewId":old[0],"chosen":[]},{"reviewId":old[2],"chosen":[]}]}});
+        orchard.tap(&at(build, "reopen"), &again);
+        orchard.until_status(&task, BUILD, "continue");
+        orchard.resume(&task, BUILD);
+        let repaired = orchard.until_status(&task, BUILD, "result");
+        let log = orchard.log_text(phase(&repaired, BUILD));
+        assert!(log.contains("Too loud.") && log.contains("Tests"), "{log}");
+        orchard.accept(&task, BUILD, false);
+    }
+    orchard.stop();
+}
+
 /// A reviewer that predates the question about the design still has to give its word.
 #[test]
 fn a_clear_review_without_a_scope_keeps_the_scope_unknown() {
