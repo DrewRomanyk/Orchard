@@ -179,21 +179,70 @@ fn numbers(orchard: &Orchard) -> Vec<i64> {
         .collect()
 }
 
-/// Every row of every table.
+/// Every row of every table, in a fresh read transaction for each comparison.
 fn everything(place: &Place) -> Vec<String> {
-    let tables = place.rows("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name");
-    assert!(tables.len() > 20, "{tables:?}");
-    let mut all = vec![];
-    for table in tables {
-        let columns = format!(
-            "SELECT coalesce(group_concat('quote(\"' || name || '\")', '||'',''||'), '''''')
-            FROM pragma_table_info('{table}')"
-        );
-        let columns = &place.rows(&columns)[0];
-        let rows = place.rows(&format!("SELECT {columns} FROM \"{table}\""));
-        all.extend(rows.into_iter().map(|row| format!("{table}: {row}")));
+    use sqlx::{ConnectOptions, Connection};
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let mut database = sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(place.data().join("private/orchard.db"))
+                .read_only(true)
+                .connect()
+                .await
+                .unwrap();
+            let mut snapshot = database.begin().await.unwrap();
+            let tables: Vec<String> = sqlx::query_scalar(
+                "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
+            )
+            .fetch_all(&mut *snapshot)
+            .await
+            .unwrap();
+            assert!(tables.len() > 20, "{tables:?}");
+            let mut all = vec![];
+            for table in tables {
+                let columns: String = sqlx::query_scalar(
+                    r#"SELECT coalesce(group_concat(printf('quote("%w")', name), '||'',''||'), quote(''))
+                       FROM pragma_table_info(?)"#,
+                )
+                .bind(&table)
+                .fetch_one(&mut *snapshot)
+                .await
+                .unwrap();
+                let name = table.replace('"', "\"\"");
+                let question = format!("SELECT {columns} FROM \"{name}\"");
+                let rows: Vec<String> = sqlx::query_scalar(&question)
+                    .fetch_all(&mut *snapshot)
+                    .await
+                    .unwrap();
+                all.extend(rows.into_iter().map(|row| format!("{table}: {row}")));
+            }
+            snapshot.commit().await.unwrap();
+            database.close().await.unwrap();
+            all
+        })
+}
+
+#[test]
+fn a_fresh_snapshot_sees_each_value_in_each_row() {
+    let place = Place::new();
+    fs::create_dir(place.data()).unwrap();
+    let mut schema = String::new();
+    for n in 0..21 {
+        schema.push_str(&format!("CREATE TABLE t{n}(value);"));
     }
-    all
+    schema.push_str(
+        r#"CREATE TABLE "a'b"("x""y", b, c);
+           INSERT INTO "a'b" VALUES ('a,b', NULL, x'AB'), ('a,b', NULL, x'AB');
+           INSERT INTO t9 VALUES (13);"#,
+    );
+    place.new_database(&schema);
+    let row = "a'b: 'a,b',NULL,X'AB'";
+    assert_eq!(everything(&place), [row, row, "t9: 13"]);
+    place.rows("UPDATE t9 SET value = '13'");
+    assert_eq!(everything(&place), [row, row, "t9: '13'"]);
 }
 
 fn wait_for_the_lead(place: &Place) -> Value {
