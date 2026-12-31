@@ -3609,3 +3609,44 @@ async fn every_order_of_the_two_answers_and_the_gaps() -> Result<()> {
     assert_eq!(checked, 2801);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_silent_place_only_calls_for_a_new_absence_when_it_answers() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    let commit = shop.is_ready("menu").await?;
+    let id = shop.flags["menu"].id.clone();
+    let due = async |shop: &Shop| {
+        shop.desk
+            .store
+            .to_look("home", shop.now)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|one| one.id == id)
+            .unwrap()
+    };
+    shop.flags.get_mut("menu").unwrap().is_there = false;
+    shop.look_at_flag("menu").await?;
+    assert_eq!(shop.view("menu").await?.next, Some(Next::Over));
+    for _ in 0..2 {
+        shop.keep(
+            &shop.places["production"].0,
+            &OfKind::default(),
+            Seen::Unknown("Offline", None),
+        )
+        .await?;
+        assert!(!due(&shop).await.needs_look);
+        assert_ne!(shop.view("menu").await?.next, Some(Next::Over));
+    }
+    shop.runs("production", &commit, Contains::Yes).await?;
+    assert!(due(&shop).await.needs_look);
+    assert_ne!(shop.view("menu").await?.next, Some(Next::Over));
+    shop.look_at_flag("menu").await?;
+    assert_eq!(shop.view("menu").await?.next, Some(Next::Over));
+    assert!(!due(&shop).await.needs_look);
+    shop.now += DAY;
+    shop.keep(&id, &flags(), Seen::Unknown("Offline", None))
+        .await?;
+    assert_eq!(due(&shop).await.failed_since, Some(shop.now));
+    Ok(())
+}

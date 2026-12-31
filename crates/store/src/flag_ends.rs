@@ -338,6 +338,20 @@ pub(crate) async fn attempted(
     Ok(())
 }
 
+/// The same sources that interrupt the task must also hold back urgent
+/// looks while they are unavailable. Absence answers the flag question.
+macro_rules! interrupts {
+    ($gone:literal) => {
+        concat!(
+            "((NOT ",
+            $gone,
+            " AND r.artifact=a.id) OR r.place=a.id OR a.contains IS NOT NULL
+         OR a.kind IN (SELECT kind FROM deployment_kinds WHERE space=a.space))"
+        )
+    };
+}
+pub(crate) use interrupts;
+
 /// An unavailable source interrupts each task that needs it, including
 /// deployments for which no successful reading has ever been kept.
 pub(crate) async fn unread(
@@ -346,13 +360,11 @@ pub(crate) async fn unread(
     id: &str,
     gone: bool,
 ) -> Result<()> {
-    let tasks=sqlx::query_scalar::<_,String>(
+    let tasks=sqlx::query_scalar::<_,String>(concat!(
         "SELECT DISTINCT l.task FROM artifact_links l JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
          JOIN rollouts r ON r.space=l.space AND r.task=l.task
-         WHERE l.space=?1 AND l.artifact=?2 AND l.ended IS NULL AND
-         ((NOT ?3 AND r.artifact=?2) OR r.place=?2 OR a.contains IS NOT NULL
-         OR a.kind IN (SELECT kind FROM deployment_kinds WHERE space=?1))"
-    ).bind(space).bind(id).bind(gone).fetch_all(&mut *tx).await?;
+         WHERE l.space=?1 AND l.artifact=?2 AND l.ended IS NULL AND ", interrupts!("?3")
+    )).bind(space).bind(id).bind(gone).fetch_all(&mut *tx).await?;
     for task in tasks {
         interrupt(
             tx,

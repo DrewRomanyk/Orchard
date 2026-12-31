@@ -3526,3 +3526,51 @@ async fn the_owner_can_still_say_not_merged_just_before_a_step_up() -> Result<()
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn a_new_deployment_during_a_step_calls_for_the_flag_again() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    let turn = menu.view().await?.turn;
+    menu.runs = Contains::No;
+    menu.look_at_place().await?;
+    let flag = menu.look_at_flag().await?;
+    menu.runs = Contains::Yes;
+    let place = AtPlace::Looked(menu.look_at_place().await?);
+    assert_eq!(menu.decide_after(turn, flag, place).await?, FlagMove::Stale);
+    assert_eq!(menu.started().await?, 0);
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_merge_report_during_a_step_calls_for_the_place_again() -> Result<()> {
+    let mut menu = accepted_menu().await?;
+    let turn = menu.view().await?.turn;
+    let place = AtPlace::Looked(menu.look_at_place().await?);
+    menu.desk.merged(&menu.task, true).await?;
+    assert_eq!(menu.decide(turn, place).await?, FlagMove::LookAtPlace);
+    assert_eq!(menu.started().await?, 0);
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_place_during_a_step_does_not_call_the_flag_back() -> Result<()> {
+    let menu = Menu::open().await?;
+    let turn = menu.view().await?.turn;
+    let flag = menu.look_at_flag().await?;
+    menu.keep(
+        &menu.place,
+        &OfKind::default(),
+        Seen::Unknown("Offline", None),
+    )
+    .await?;
+    assert_eq!(
+        menu.decide_after(turn, flag, AtPlace::Failed).await?,
+        FlagMove::Stands
+    );
+    assert_eq!(menu.started().await?, 0);
+    Ok(())
+}

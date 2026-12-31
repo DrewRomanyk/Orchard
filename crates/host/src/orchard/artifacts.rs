@@ -256,6 +256,29 @@ fn is_for(command: &[String], host: &str) -> bool {
     is_of_gh(command) && named.unwrap_or("github.com") == host
 }
 
+/// Only the automatic poll waits longer after repeated failures. The first
+/// retry follows the kind's interval. Thereafter the time already spent
+/// failing grows the pause, capped at an hour unless the kind asks for more.
+fn due_for_look(one: &ToLook, every: i64, now: i64, request: Option<i64>) -> bool {
+    if one.not_before.is_some_and(|until| until > now) {
+        return false;
+    }
+    let Some(at) = one.asked_at else { return true };
+    if at > now || request.is_some_and(|asked| at < asked && asked <= now) {
+        return true;
+    }
+    let pause = match one.failed_since {
+        None if one.needs_look => return true,
+        None => every,
+        Some(since) => every.max(
+            at.saturating_sub(since)
+                .saturating_add(every)
+                .min(60 * 60_000),
+        ),
+    };
+    at.saturating_add(pause) <= now
+}
+
 impl Orchard {
     /// Runs one question of a kind, with a token of its own if it wants one. Without a token it runs all
     /// the same, because the kind knows best what works without it, such as another server. Nothing of
@@ -585,6 +608,7 @@ impl Orchard {
             theirs: there.theirs,
             version: there.version,
             needs_look: false,
+            failed_since: None,
             asked_at: there.asked_at,
             not_before: there.not_before,
         };
@@ -624,13 +648,7 @@ impl Orchard {
             let known = all.named(&one.kind).filter(|known| known.may_run());
             let is_due = known.is_some_and(|known| {
                 let every = i64::try_from(known.kind.every.as_millis()).unwrap_or(i64::MAX);
-                // One in the future is from before the clock was set back.
-                (one.needs_look
-                    || one.asked_at.is_none_or(|at| {
-                        let next = next.get(&one.id).is_some_and(|next| at < *next);
-                        at.saturating_add(every) <= now || at > now || next
-                    }))
-                    && one.not_before.is_none_or(|until| until <= now)
+                due_for_look(&one, every, now, next.get(&one.id).copied())
             });
             if is_due {
                 due.entry(one.kind.clone()).or_default().push(one);
@@ -1454,6 +1472,38 @@ mod tests {
             measured: None,
             logs: None,
         }))
+    }
+
+    #[test]
+    fn a_silent_source_keeps_its_own_pace_until_it_answers() {
+        let minute = 60_000;
+        let mut one = ToLook {
+            id: "a".into(),
+            kind: "file".into(),
+            theirs: "menu".into(),
+            version: "1".into(),
+            asked_at: Some(0),
+            not_before: None,
+            failed_since: Some(0),
+            needs_look: true,
+        };
+        for (asked, next) in [
+            (0, 1),
+            (1, 3),
+            (3, 7),
+            (7, 15),
+            (15, 31),
+            (31, 63),
+            (63, 123),
+        ] {
+            one.asked_at = Some(asked * minute);
+            assert!(!due_for_look(&one, minute, next * minute - 1, None));
+            assert!(due_for_look(&one, minute, next * minute, None));
+        }
+        one.failed_since = None;
+        assert!(due_for_look(&one, minute, 63 * minute, None));
+        one.not_before = Some(83 * minute);
+        assert!(!due_for_look(&one, minute, 82 * minute, Some(82 * minute)));
     }
 
     #[test]

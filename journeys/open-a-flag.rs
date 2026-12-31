@@ -1622,3 +1622,58 @@ fn a_quiet_file_keeps_a_paused_flag_watched_until_the_lines_stop() {
     assert_eq!(waits_for_owner(&host).len(), 1);
     host.stop();
 }
+
+#[test]
+fn two_silent_sources_never_call_each_other_back() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    until_state(&host, &task, "waits");
+    let id = |name: &str| {
+        shop.place.rows(&format!(
+            "SELECT id FROM artifacts WHERE theirs LIKE '%{name}%'"
+        ))[0]
+            .clone()
+    };
+    let (flag, place) = (id("flags.json"), id("shop.json"));
+    let look = |id: &str| host.tap(&format!("/api/artifacts/{id}/look"), &json!({}));
+    let looks = || {
+        shop.place.rows(&format!(
+            "SELECT id||' '||looks FROM artifacts WHERE id IN ('{flag}','{place}') ORDER BY id"
+        ))
+    };
+    let saved = fs::read(shop.path("shop.json")).unwrap();
+    let flags = fs::read(shop.path("flags.json")).unwrap();
+    fs::write(shop.path("shop.json"), "?").unwrap();
+    look(&place);
+    fs::write(shop.path("flags.json"), "?").unwrap();
+    look(&flag);
+    // The Host looks around every 200 ms. Neither kind is due for a minute.
+    sleep(Duration::from_secs(1));
+    let silent = looks();
+    sleep(Duration::from_secs(3));
+    assert_eq!(
+        looks(),
+        silent,
+        "each failure must wait for its own interval"
+    );
+    fs::write(shop.path("shop.json"), saved).unwrap();
+    look(&place);
+    let recovered = looks();
+    assert_ne!(recovered, silent);
+    sleep(Duration::from_secs(1));
+    assert_eq!(
+        looks(),
+        recovered,
+        "one healthy source cannot hurry the silent one"
+    );
+    fs::write(shop.path("flags.json"), flags).unwrap();
+    look(&flag);
+    let known = shop.place.rows(&format!(
+        "SELECT id FROM artifacts WHERE id IN ('{flag}','{place}') AND why IS NULL AND kept=looks"
+    ));
+    assert_eq!(known.len(), 2, "one good look at each is enough");
+    host.stop();
+}
