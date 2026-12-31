@@ -136,12 +136,25 @@ impl Trial {
                     .revise_design(tap(), &task, design, 1, 1)
                     .await?,
             );
+            // They approve the earlier design even after accepting another brief.
+            let newest = done(
+                self.store()
+                    .revise(tap(), &task, "Another brief", revision)
+                    .await?,
+            );
+            let later = orchard_store::AcceptBrief {
+                revision: newest,
+                newest,
+                accepted: 1,
+                ..yes
+            };
+            done(self.store().accept_brief(tap(), &task, later).await?);
             let approval = orchard_store::Approve {
                 revision,
-                newest: revision,
+                newest,
                 publication: 0,
                 plan,
-                accepted: 1,
+                accepted: 2,
                 closes: &[],
                 stops: &[],
                 outdates: &[],
