@@ -1248,6 +1248,7 @@ fn sample_of(answer: &str) -> Value {
         "SkillText" => json!(samples::skill_text()),
         "Bundles" => json!(samples::bundles()),
         "LeftRun" => json!(samples::left_run()),
+        "WorkflowCopy" => json!(samples::workflow_copy()),
         "WorkflowUse" => json!(samples::workflow_use()),
         "Kinds" => json!(samples::kinds()),
         "Found" => json!(samples::found()),

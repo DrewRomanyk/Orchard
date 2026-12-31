@@ -1472,7 +1472,8 @@ fn going_back_changes_nothing_without_a_whole_copy_that_the_owner_names() {
         "{why}"
     );
     is_as_before();
-    for typed in ["\n", "99\n", "no\n"] {
+    let missing = format!("{}\n", older + 1);
+    for typed in ["\n", &missing, "no\n"] {
         let left = go_back(&place, &[], typed, "");
         let said = String::from_utf8(left.stdout).unwrap();
         assert!(left.status.success(), "{said}");

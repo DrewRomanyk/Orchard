@@ -434,6 +434,10 @@ const STILL: &[(&str, &str)] = &[
         "say_yes_after_draft",
         "an artifact can belong to several projects, and it asks whether one is there still",
     ),
+    (
+        "saved_workflow",
+        "only reads a receipt, while a new project copy checks its project",
+    ),
     ("set_starts", "about an account"),
     ("choose_at_limit", "about an account"),
     ("set_keeps", "about an account"),
