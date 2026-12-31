@@ -380,7 +380,9 @@ impl Store {
         }
         let is_yes = new.kind.ends_draft(new.runs);
         if is_yes
-            && (is_overtaken(&mut tx, tap.space, new.artifact).await?
+            && (!crate::drafted::can_name_actions(&mut tx, tap.space, new.artifact, new.kind)
+                .await?
+                || is_overtaken(&mut tx, tap.space, new.artifact).await?
                 || !names_all(&mut tx, tap.space, new.artifact, new.tasks).await?)
         {
             return Ok(Refusal::Outdated.into());

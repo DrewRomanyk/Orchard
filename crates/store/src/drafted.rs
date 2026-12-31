@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use crate::{
     OfKind, RulesFor, Store,
-    action_rules::{rules_for, what_it_is},
+    action_rules::{rules_for, what_rule_covers},
     artifact_actions::{count_anew, only_archived},
     artifacts::values,
     commands::{Refusal, Tap, Tapped, Touches},
@@ -142,8 +142,7 @@ async fn actions(
         for place in places {
             let kind = (name.as_str(), place);
             for rule in rules_for(tx, space, at, kind, &whose).await? {
-                let says = rule.choice.says_already();
-                for action in what_it_is(kind, &rule.action, &says) {
+                for action in what_rule_covers(kind, &rule) {
                     names.insert(action.name());
                 }
             }
@@ -226,7 +225,13 @@ impl Store {
         let overtaken = is_overtaken(&mut tx, tap.space, yes.artifact).await?;
         let on_screen = (&*version, kept.again) == (yes.version, yes.again);
         let read = names_all(&mut tx, tap.space, yes.artifact, yes.tasks).await?;
-        if !readable || overtaken || !on_screen || !read || is != Drafted::Unapproved {
+        if !readable
+            || overtaken
+            || !on_screen
+            || !read
+            || is != Drafted::Unapproved
+            || !can_name_actions(&mut tx, tap.space, yes.artifact, yes.kind).await?
+        {
             return Ok(Refusal::Outdated.into());
         }
         keep_yes(&mut tx, tap, yes, None, now).await?;
@@ -301,6 +306,20 @@ pub(crate) async fn is_overtaken(
     .bind(artifact)
     .fetch_one(tx)
     .await
+}
+
+/// The files and settings that named the actions must still be the agreed ones.
+pub(crate) async fn can_name_actions(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    kind: &OfKind,
+) -> Result<bool> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM artifacts a JOIN kind_yes y USING(space,kind)
+        WHERE a.space=? AND a.id=? AND y.ended_at IS NULL AND y.digest=? AND a.digest=y.digest
+        AND a.read_at IS NOT NULL AND a.why IS NULL AND a.gone=0
+        AND coalesce((SELECT number FROM kind_overrides WHERE space=a.space AND kind=a.kind AND ended_at IS NULL),0)=?)")
+        .bind(space).bind(artifact).bind(&kind.digest).bind(kind.over).fetch_one(tx).await
 }
 
 /// Whether no other task has it by now, because nobody told the owner what the rules of that one do.

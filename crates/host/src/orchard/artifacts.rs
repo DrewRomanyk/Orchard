@@ -851,6 +851,9 @@ impl Orchard {
         there: &ArtifactView,
         rules: &[RuleHere],
     ) -> Reply<Option<AfterDraft>> {
+        if !known.can_name_actions(there) {
+            return Ok(None);
+        }
         let still = match known.drafted(there) {
             Drafted::Still => true,
             Drafted::Unapproved => false,
@@ -863,12 +866,16 @@ impl Orchard {
         if !still && !rules.iter().any(waits) {
             return Ok(None);
         }
+        let by_itself = self.acts_after_draft(known, there).await?;
+        if !still && by_itself.is_empty() {
+            return Ok(None);
+        }
         Ok(Some(AfterDraft {
             still,
             again: there.draft.again,
             before_update: (!still && self.store.draft_before_update(SPACE, &there.id).await?)
                 .then_some(true),
-            by_itself: self.acts_after_draft(known, there).await?,
+            by_itself,
         }))
     }
 

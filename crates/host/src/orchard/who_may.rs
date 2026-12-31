@@ -454,6 +454,9 @@ impl Orchard {
         known: &Known,
         there: &ArtifactView,
     ) -> Reply<Vec<ActsThen>> {
+        if !known.can_name_actions(there) {
+            return Err(outdated("Look again at what your rules can do."));
+        }
         let mut all = Vec::new();
         for link in there.links.iter().filter(|link| link.confirmed) {
             let at = store::RulesFor::Task(&link.task, Some(&there.id));
@@ -499,10 +502,12 @@ impl Orchard {
         let all = self.all_kinds().await?;
         let there = self.store.artifact(SPACE, artifact).await?;
         let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
-        let known = all.named(&there.kind);
-        let known = known.ok_or_else(|| nothing_here("kind"))?;
+        let known = all.usable(&there.kind)?;
         if !self.store.was_made(tap).await? {
             let then = self.acts_after_draft(known, &there).await?;
+            if then.is_empty() {
+                return Err(outdated("Look again at what your rules can do."));
+            }
             read_draft(yes.by_itself.as_deref(), &then)?;
         }
         let of_kind = known.of_kind(&there);
@@ -1012,7 +1017,10 @@ fn shown(
                 share: known.and_then(|known| known.kind.share.as_ref()),
                 said: [&said_by_owner(action), &choice.says_already()],
             };
-            does.all().iter().find_map(|one| kept.get(one)).cloned()
+            does.for_choice(choice)
+                .iter()
+                .find_map(|one| kept.get(one))
+                .cloned()
         }),
         title: action.map_or_else(|| rule.action.clone(), |action| action.title),
         kind_id: rule.kind,

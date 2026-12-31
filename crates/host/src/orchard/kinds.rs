@@ -261,6 +261,15 @@ impl Known {
         (self.kind.draft.as_ref()).is_some_and(|draft| draft.ends == action.runs)
     }
 
+    pub fn can_name_actions(&self, there: &ArtifactView) -> bool {
+        self.may_run()
+            && self.digest == there.digest
+            && !there.gone
+            && there.why.is_none()
+            && there.read_at.is_some()
+            && self.different.as_ref().is_none_or(|over| over.says.is_ok())
+    }
+
     pub fn draft_places(&self, there: &ArtifactView) -> Vec<OfKind> {
         self.places(&there.place)
             .into_iter()

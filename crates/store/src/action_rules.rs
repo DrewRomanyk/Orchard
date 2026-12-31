@@ -699,11 +699,11 @@ impl Store {
                 asked_owner: !asked.is_empty(),
                 asks_anew: !asked.is_empty() && !is_settled(&asked),
                 came_back,
-                needs: needs(
+                needs: needs_at(
                     &mut tx,
-                    here,
-                    (task, &rule.choice.says_already()),
-                    (&there.kind, kind),
+                    space,
+                    About::Artifact { artifact, task },
+                    what_rule_covers((&there.kind, kind), &rule),
                 )
                 .await?,
                 next_try,
@@ -736,9 +736,7 @@ impl Store {
                     task,
                 },
             };
-            let says = rule.choice.says_already();
-            let needs =
-                needs_at(&mut tx, space, about, (rule.action.as_str(), &says), kind).await?;
+            let needs = needs_at(&mut tx, space, about, what_rule_covers(kind, &rule)).await?;
             all.push((rule, needs));
         }
         Ok(all)
@@ -1532,10 +1530,24 @@ impl From<NotNow> for Not {
 }
 
 /// All that this action of a kind counts as, see [`Does::all`].
-pub(crate) fn what_it_is(
+pub(crate) fn what_it_is(kind: (&str, &OfKind), action: &str, says: &Values) -> Vec<Action> {
+    effects(kind, action, says, None)
+}
+
+pub(crate) fn what_rule_covers(kind: (&str, &OfKind), rule: &RuleView) -> Vec<Action> {
+    effects(
+        kind,
+        &rule.action,
+        &rule.choice.says_already(),
+        Some(&rule.choice),
+    )
+}
+
+fn effects(
     (name, kind): (&str, &OfKind),
     action: &str,
     says: &Values,
+    choice: Option<&Choice>,
 ) -> Vec<Action> {
     let (act, none) = (kind.acts.get(action), Values::new());
     let does = Does {
@@ -1546,18 +1558,20 @@ pub(crate) fn what_it_is(
         share: kind.share.as_ref(),
         said: [act.map_or(&none, |act| &act.fixed), says],
     };
-    does.all()
+    match choice {
+        Some(choice) => does.for_choice(choice),
+        None => does.all(),
+    }
 }
 
 async fn needs_at(
     tx: &mut SqliteConnection,
     space: &str,
     about: About<'_>,
-    (action, says): (&str, &Values),
-    kind: (&str, &OfKind),
+    actions: Vec<Action>,
 ) -> Result<Option<NeedsPerson>> {
     let mut all = Vec::new();
-    for one in what_it_is(kind, action, says) {
+    for one in actions {
         all.extend(held(tx, space, one, about).await?);
     }
     Ok(strictest(all.into_iter().map(|one| (one.level, one))).map(|(_, one)| one))
@@ -1570,7 +1584,7 @@ async fn needs(
     kind: (&str, &OfKind),
 ) -> Result<Option<NeedsPerson>> {
     let about = About::Artifact { artifact, task };
-    needs_at(tx, space, about, (action, says), kind).await
+    needs_at(tx, space, about, what_it_is(kind, action, says)).await
 }
 
 /// A question of a rule that waits for the owner.

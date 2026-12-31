@@ -41,6 +41,13 @@ impl Office {
     async fn open(who: Who) -> Result<Self> {
         let desk = Desk::open().await?;
         let store = &desk.store;
+        for name in [KIND, OTHER_KIND] {
+            done(
+                store
+                    .agree_to_kind(tap(), name, "files", &BTreeMap::new())
+                    .await?,
+            );
+        }
         done(store.set_balanced(tap(), "codex", true, false).await?);
         let lead = store.set_lead(tap(), &desk.project, Some("codex"), true, None, None);
         done(lead.await?);
@@ -4762,5 +4769,75 @@ async fn a_draft_yes_ends_even_if_a_new_rule_was_withdrawn_before_the_next_look(
         .await?;
     done(office.says_yes(&id, "sent").await?);
     assert_eq!(office.acts().await?, [task]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn draft_terms_cover_the_inputs_the_owner_leaves_open() -> Result<()> {
+    for who in [Who::Lead, Who::Worker] {
+        let (office, task, _) = with_a_rule().await?;
+        let (_, id) = office.has_a_draft(&task).await?;
+        office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+        let store = &office.desk.store;
+        let choice = Choice {
+            who,
+            conditions: vec![],
+            input: BTreeMap::from([("text".into(), orchard_core::artifact::Limit::Open)]),
+            every_hours: None,
+            ready: None,
+            again: None,
+        };
+        let new = NewRule {
+            kind: KIND,
+            action: PRINT,
+            place: RulePlace::Task(&task),
+            choice: Some(&choice),
+            says: "Print",
+            digest: "files",
+            was: 0,
+        };
+        done(store.set_rule(tap(), &office.desk.project, new, 10).await?);
+        let here = NeedsAt::Project(&office.desk.project);
+        done(
+            store
+                .always_needs_person(tap(), here, Action::Merge)
+                .await?,
+        );
+        let of = kind();
+        let rules = store
+            .without_asking(
+                "home",
+                RulesFor::Task(&task, Some(&id)),
+                (KIND, &of),
+                &[who],
+            )
+            .await?;
+        assert_eq!(rules.len(), 1);
+        assert!(rules[0].1.is_some());
+        done(office.says_yes(&id, "sent").await?);
+        let saved: String =
+            sqlx::query_scalar("SELECT names->'actions' FROM draft_yeses WHERE ended IS NULL")
+                .fetch_one(&office.desk.raw)
+                .await?;
+        assert_eq!(saved, r#"["merge","outside"]"#);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_draft_yes_needs_the_agreed_kind_and_its_reading() -> Result<()> {
+    let (office, task, _) = with_a_rule().await?;
+    let (_, id) = office.has_a_draft(&task).await?;
+    office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+    let store = &office.desk.store;
+    done(
+        store
+            .agree_to_kind(tap(), KIND, "next", &BTreeMap::new())
+            .await?,
+    );
+    assert!(matches!(
+        office.says_yes(&id, "sent").await?,
+        Tapped::Refused(Refusal::Outdated)
+    ));
     Ok(())
 }

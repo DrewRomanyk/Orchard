@@ -979,3 +979,40 @@ fn lifting_a_personal_setting_ends_the_yes_even_before_the_question_is_saved() {
         orchard.stop();
     }
 }
+
+#[test]
+fn the_draft_card_names_what_an_open_rule_may_need() {
+    let (desk, orchard, project) = begun(Orchard::start);
+    let task = drafts(&orchard, &project, "Alarms");
+    let sent = has(&desk, &orchard, &task, &hands_in(&orchard, &task));
+    let mut rule = rule_by_itself(&orchard, "comment");
+    rule["who"] = "worker".into();
+    orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
+    keeps_for_a_person(&orchard, &project, "merge");
+    let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+    let now = orchard.tap(&format!("{at}/look"), &json!({}));
+    let shown = &now["afterDraft"]["byItself"][0];
+    assert_eq!(shown["action"], "comment", "{shown}");
+    assert_eq!(shown["asks"], true, "{shown}");
+}
+
+#[test]
+fn a_draft_waits_for_the_agreed_kind() {
+    let (desk, orchard, project) = begun(Orchard::start);
+    let task = drafts(&orchard, &project, "Alarms");
+    merges_by_itself(&orchard, &project);
+    let sent = has(&desk, &orchard, &task, &hands_in(&orchard, &task));
+    let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+    at_github(&desk, |one| one["draft"] = false.into());
+    let now = orchard.tap(&format!("{at}/look"), &json!({}));
+    assert_eq!(now["afterDraft"]["still"], false);
+    let file = desk.place.data().join("kinds/pull/kind.json");
+    let before = fs::read_to_string(&file).unwrap();
+    fs::write(&file, format!("{before}\n")).unwrap();
+    assert!(kind(&orchard, KIND)["agreedAt"].is_null());
+    let here = orchard.get(&at);
+    assert!(here["afterDraft"].is_null(), "{}", here["afterDraft"]);
+    let yes = json!({"version":now["version"],"again":0,"byItself":[]});
+    let (_, why) = orchard.refused(&format!("{at}/after-draft"), &yes);
+    assert!(why.contains("files"), "{why}");
+}
