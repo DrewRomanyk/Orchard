@@ -2181,8 +2181,15 @@ async fn keep_grounds(
     grounds: &Grounds,
 ) -> Result<()> {
     let grounds = grounds_json(grounds);
-    let waiting=sqlx::query("UPDATE artifact_actions SET merge_grounds=? WHERE space=? AND id=? AND merge_send='waiting'")
-        .bind(&grounds).bind(space).bind(action).execute(&mut *tx).await?;
+    let waiting = sqlx::query(
+        "UPDATE artifact_actions SET merge_grounds=?
+        WHERE space=? AND id=? AND merge_send='waiting'",
+    )
+    .bind(&grounds)
+    .bind(space)
+    .bind(action)
+    .execute(&mut *tx)
+    .await?;
     if waiting.rows_affected() == 0 {
         record_grounds(tx, space, action, &grounds).await?;
     }
@@ -2195,13 +2202,26 @@ pub(crate) async fn finish_attempt(
     id: &str,
     sent: bool,
 ) -> Result<bool> {
-    let waiting:Option<(String,bool,Option<String>)>=sqlx::query_as(
-        "UPDATE artifact_actions SET merge_send=iif(?,'sent',NULL)
-        WHERE space=? AND id=? AND merge_send='waiting' RETURNING artifact,rule IS NOT NULL,merge_grounds")
-        .bind(sent).bind(space).bind(id).fetch_optional(&mut *tx).await?;
+    let waiting: Option<(String, bool, Option<String>)> = sqlx::query_as(
+        "SELECT artifact, rule IS NOT NULL, merge_grounds FROM artifact_actions
+        WHERE space=? AND id=? AND merge_send='waiting'",
+    )
+    .bind(space)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
     let Some((artifact, by_rule, grounds)) = waiting else {
         return Ok(false);
     };
+    sqlx::query(
+        "UPDATE artifact_actions SET merge_send=iif(?,'sent',NULL), merge_grounds=NULL
+        WHERE space=? AND id=?",
+    )
+    .bind(sent)
+    .bind(space)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     crate::holds::count_attempt(tx, space, &artifact, by_rule).await?;
     if let Some(grounds) = grounds {
         record_grounds(tx, space, id, &grounds).await?;
