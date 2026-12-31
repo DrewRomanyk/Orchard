@@ -6,12 +6,8 @@ use std::sync::Arc;
 use orchard_core::{
     artifact::Values,
     merging::{HeldThere, held_there},
-    needs_person::orders_any_merge,
-    request::State,
 };
-use orchard_store::{
-    self as store, ActionState, ActionView, ArtifactView, HeldElsewhere, HoldView,
-};
+use orchard_store::{self as store, ArtifactView, HeldElsewhere, HoldView};
 
 use super::{
     Orchard, Reply, SPACE,
@@ -94,22 +90,6 @@ fn said_by(other: &Elsewhere) -> String {
     }
 }
 
-/// Whether what Orchard sent can still merge what is there now. A comment is there for its bot once it is
-/// written, and nobody hears when the bot is done with it. If the words name no version, that is any later one
-/// too.
-fn is_on_its_way(one: &ActionView, version: &str) -> bool {
-    match one.state {
-        ActionState::Running => true,
-        ActionState::Did => one.version == version || orders_any_merge(&one.input, &one.version),
-        ActionState::Asked => one.request.as_ref().is_none_or(|asked| {
-            asked
-                .state
-                .is_none_or(|is| !matches!(is, State::Failed | State::Happened))
-        }),
-        _ => false,
-    }
-}
-
 /// What holds it at its source, in words of others.
 fn holder(known: &Known, now: &Values) -> Option<String> {
     let by = now.get(&known.kind.merge.as_ref()?.held_by)?;
@@ -150,7 +130,6 @@ impl Orchard {
         &self,
         known: Option<&Arc<Known>>,
         there: &ArtifactView,
-        actions: &[ActionView],
     ) -> Reply<(Option<MergeHold>, Option<String>)> {
         let own = self.store.hold(SPACE, &there.id).await?;
         let shown = own.as_ref().map(|own| OwnHold {
@@ -194,9 +173,11 @@ impl Orchard {
             return Ok((None, None));
         }
         let merge = known.kind.merge.as_ref();
-        let asked = actions.iter().any(|one| {
-            is_on_its_way(one, &there.version) && store::merges(kind, &one.action, &one.input)
-        });
+        let asked = !is_merged
+            && self
+                .store
+                .merge_under_way(SPACE, &there.id, kind, &there.version)
+                .await?;
         let hold = MergeHold {
             there: match held_there(merge, &now) {
                 HeldThere::Yes => Some(holder(known, &now).unwrap_or_default()),
@@ -204,7 +185,7 @@ impl Orchard {
             },
             unknown: held_there(merge, &now) == HeldThere::Unknown
                 || other.as_ref().is_some_and(|one| !one.view.held),
-            under_way: asked && !is_merged || merge.is_some_and(|merge| merge.is_under_way(&now)),
+            under_way: asked || merge.is_some_and(|merge| merge.is_under_way(&now)),
             own: shown,
         };
         let why = stops((own.as_ref(), other.as_ref()), known, there);

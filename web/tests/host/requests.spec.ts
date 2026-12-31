@@ -96,3 +96,18 @@ test("a reviewer who only commented is waited for by name, until they approve", 
   await expect(jo).toHaveText(/^jo\s*approved$/);
   await expect(added.getByRole("region", { name: "Artifact overview" }).getByRole("status")).toHaveText(/Merged\s*Into main\./);
 });
+
+test("a hold stops a new request and leaves an earlier request with the bot", async ({ page, start }) => {
+  const { added } = await atTheTask(page, start);
+  const url = "https://github.com/ridgeline/doors/pull/42";
+  await add(page, url);
+  await added.getByText(/^What happened/).click();
+  await expect(added.getByText(/Merge with the bot was asked for/).first()).toBeVisible();
+  await added.getByRole("button", { name: /^More actions for / }).click();
+  await page.getByRole("menuitem", { name: "Hold the merge" }).click();
+  const hold = added.getByRole("region", { name: "On hold", exact: true });
+  await expect(hold).toContainText("It can still be merged");
+  await expect(hold.getByRole("link", { name: "Open the pull request" })).toHaveAttribute("href", url);
+  await hold.getByRole("button", { name: "Take the hold away" }).click();
+  await expect(hold).toHaveCount(0);
+});

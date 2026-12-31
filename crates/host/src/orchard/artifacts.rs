@@ -809,7 +809,7 @@ impl Orchard {
             }
         }
         let rules = self.rules_at(known, there).await?;
-        let (hold, stops) = self.merge_hold(known, there, &whole.actions).await?;
+        let (hold, stops) = self.merge_hold(known, there).await?;
         Ok(Artifact {
             summary,
             entries: (whole.entries.iter())

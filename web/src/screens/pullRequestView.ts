@@ -189,6 +189,7 @@ export function prNextStep(artifact: Pick<Artifact, "fields" | "actions" | "rule
     const pos = data?.queue?.position;
     return pos !== undefined ? `In merge queue (#${pos}).` : "In merge queue.";
   }
+  if (artifact.hold?.underWay && (artifact.hold.own || artifact.hold.there !== undefined)) return "It can still be merged outside Orchard.";
   if (state === "draft") return "Not ready for review yet.";
   if (fieldOf(artifact, "conflicts") === true) return base ? `Conflicts with ${base}.` : "Has merge conflicts.";
 

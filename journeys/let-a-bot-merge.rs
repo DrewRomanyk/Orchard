@@ -550,3 +550,33 @@ fn a_label_in_the_last_moment_stops_the_comment_for_the_bot() {
     assert_eq!(doors.orders(42), Vec::<String>::new());
     assert!(doors.host.stop().success());
 }
+
+/// A request already with the bot can fail. Even when its retry falls due, the bot gets no second order.
+#[test]
+fn a_hold_stops_the_retry_of_a_bot_merge() {
+    let doors = Doors::demo();
+    let at = doors.add(41);
+    let now = doors.look_until(&at, "a failed machine", |request| {
+        request["state"] == "failed"
+    });
+    assert!(now["actions"][0]["request"]["nextAt"].is_string(), "{now}");
+    let held = doors.host.tap(&format!("{at}/hold"), &json!({}));
+    let number = &held["hold"]["own"]["number"];
+    doors.pause_over();
+    sleep(Duration::from_millis(1500));
+    let look = format!("{at}/look");
+    let now = doors.host.tap(&look, &json!({}));
+    assert_eq!(now["hold"]["own"]["number"], *number);
+    assert_eq!(doors.orders(41), ["/merge"]);
+    doors
+        .host
+        .tap(&format!("{at}/hold/end"), &json!({"number":number}));
+    until("the owner is asked about the retry", || {
+        let now = doors.host.tap(&look, &json!({}));
+        (now["actions"][0]["state"] == "asks")
+            .then_some(())
+            .ok_or(now)
+    });
+    assert_eq!(doors.orders(41), ["/merge"]);
+    doors.host.stop();
+}

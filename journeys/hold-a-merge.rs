@@ -2396,3 +2396,28 @@ async fn data_from_before_takes_a_hold() -> Result<()> {
     assert_eq!(change.at_home().await?, 1);
     Ok(())
 }
+
+/// Even when the reply was lost, and the page no longer lists that action, a hold cannot promise safety.
+#[tokio::test]
+async fn an_earlier_merge_can_still_go_through_outside_orchard() -> Result<()> {
+    let change = Change::open().await?;
+    done(change.taps(MERGE).await?);
+    change.hold().await?;
+    change
+        .sql("UPDATE artifact_actions SET state='unsure'")
+        .await?;
+    change.sql("WITH RECURSIVE more(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM more WHERE i<51)
+        INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,at)
+        SELECT space,'more-'||i,artifact,'remark',input,version,digest,words,'declined',by,at+i
+        FROM artifact_actions,more WHERE state='unsure'").await?;
+    let store = &change.desk.store;
+    let page = store.artifact("home", &change.id).await?.unwrap();
+    assert!(page.actions.iter().all(|one| one.action != MERGE));
+    let under_way = || store.merge_under_way("home", &change.id, ("letter", &change.kind), "one");
+    assert!(under_way().await?);
+    change
+        .sql("UPDATE artifact_actions SET state='did_not' WHERE state='unsure'")
+        .await?;
+    assert!(!under_way().await?);
+    Ok(())
+}

@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use orchard_core::{
     artifact::Values,
     merging::{HeldThere, InOrchard, Merging, held_there},
-    needs_person::Action,
+    needs_person::{Action, orders_any_merge},
 };
 use sqlx::{Result, SqliteConnection};
 
@@ -712,4 +712,37 @@ pub(crate) async fn stops_tap(
         (HeldThere::Unknown, _) | (_, Some(_)) => Some(Refusal::HoldUnknown),
         (HeldThere::No | HeldThere::NoSuch, None) => None,
     })
+}
+
+impl Store {
+    /// The page shows only recent actions. An earlier request can still merge a change outside Orchard.
+    pub async fn merge_under_way(
+        &self,
+        space: &str,
+        artifact: &str,
+        kind: (&str, &OfKind),
+        version: &str,
+    ) -> Result<bool> {
+        type Row = (String, String, String, String, bool);
+        let actions: Vec<Row> = sqlx::query_as(
+            "SELECT x.action,coalesce(x.runs,x.action),x.input,x.version,x.state='did'
+            FROM artifact_actions x
+            LEFT JOIN action_requests r ON r.space=x.space AND r.action=x.id
+            WHERE x.space=? AND x.artifact=? AND (x.state IN ('running','unsure','did')
+                OR x.state='asked' AND coalesce(r.state,'') NOT IN ('failed','happened'))",
+        )
+        .bind(space)
+        .bind(artifact)
+        .fetch_all(&self.0)
+        .await?;
+        for (action, runs, input, sent, did) in actions {
+            let input = values(&input)?;
+            if (!did || sent == version || orders_any_merge(&input, &sent))
+                && (merges(kind, &action, &input) || merges(kind, &runs, &input))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
 }

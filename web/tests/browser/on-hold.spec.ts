@@ -130,3 +130,17 @@ test("a page from before a new hold does not end that one", async ({ page, orcha
   await expect(page.getByText("This has changed since the page showed it.")).toBeVisible();
   expect(pull.held.number).toBe(4);
 });
+
+test("holding a queued pull request still points to the place to stop it", async ({ page, orchard }) => {
+  reads(orchard, { in_queue: true });
+  await orchard.open(PULL);
+  await menu(page).click();
+  await page.getByRole("menuitem", { name: "Hold the merge" }).click();
+  await expect(overview(page).getByRole("status")).toContainText("In merge queue");
+  await expect(held(page)).toContainText("It can still be merged");
+  const link = held(page).getByRole("link", { name: "Open the pull request" });
+  const url = orchard.mock.artifacts.all.get("art-pull")!.link!;
+  await expect(link).toHaveAttribute("href", url);
+  await link.click();
+  await expect(page.getByRole("dialog")).toContainText(url);
+});
