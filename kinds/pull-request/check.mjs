@@ -8,7 +8,18 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
-import { apart, notPassed } from "./checks.mjs";
+import { apart, countedOn, notPassed } from "./checks.mjs";
+
+// A quiet run is no answer to the preceding one on the same commit.
+for (const last of ["SKIPPED", "NEUTRAL"]) {
+  for (const first of ["FAILURE", "CANCELLED", null, "SUCCESS"]) {
+    const suite = (runNumber, conclusion) => ({ conclusion, workflowRun: { event: "pull_request", runNumber, workflow: { databaseId: 9, name: "Linux" } } });
+    const nodes = [suite(1, first), suite(2, last)];
+    const jobs = nodes.map((checkSuite) => ({ checkSuite, status: checkSuite.conclusion ? "COMPLETED" : "IN_PROGRESS", conclusion: checkSuite.conclusion, name: "Test" }));
+    const answer = countedOn({ nodes, pageInfo: { hasNextPage: false } }, jobs);
+    assert.deepEqual(answer.stopped, first === "SUCCESS" ? [] : ["Linux"], [last, first].join(" "));
+  }
+}
 
 const HERE = import.meta.dirname;
 const TOKENS = { "api.github.com": "a-recorded-token", "git.cafe.example": "of-the-cafe" };

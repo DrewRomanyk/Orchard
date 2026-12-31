@@ -159,7 +159,7 @@ impl Stands {
             Self::NotThere => None,
             Self::Waits => Some("Orchard still waits for the checks of the pull request.".into()),
             Self::Passed => Some("The checks of the pull request passed.".into()),
-            Self::NotRun(names) => Some(did_not_run(names)),
+            Self::NotRun(names) => Some(did_not_run(names, false)),
             Self::Failed(_) | Self::Asks(_) => self.doubt(),
         }
     }
@@ -190,10 +190,25 @@ impl Why {
 }
 
 /// What the owner reads beside the step and again at the end.
-pub fn did_not_run(names: &str) -> String {
-    match names {
-        "" => "GitHub reported no checks, so the project's checks decided.".into(),
-        names => format!("GitHub skipped {names}, so the project's checks decided."),
+pub fn did_not_run(names: &str, accepted_by_checks: bool) -> String {
+    let what = match names {
+        "" => "GitHub reported no checks".into(),
+        names => format!("Did not run on GitHub: {names}"),
+    };
+    if accepted_by_checks {
+        format!("{what}, so the project's checks decided.")
+    } else {
+        format!("{what}.")
+    }
+}
+
+#[test]
+fn an_absence_says_who_decided_only_after_automatic_acceptance() {
+    for names in ["", "Linux"] {
+        let pending = Stands::NotRun(names.into()).words().unwrap();
+        assert_eq!(pending, did_not_run(names, false));
+        assert!(!pending.contains("decided"));
+        assert!(did_not_run(names, true).ends_with("so the project's checks decided."));
     }
 }
 

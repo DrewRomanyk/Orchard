@@ -273,6 +273,7 @@ Checks of the project run on the owner's computer. Those of its source run elsew
 | `stopped` | `text` | Names of those that ended without a yes or a no: cancelled, out of time, waiting for a person, or a service that broke. The owner has to look. |
 | `notRun` | `text` | Names of those that did not run for this version: skipped, or demanded and never there |
 
+- Put the list of checks in the reading’s data under the name in `checks.field`. A change there starts the ten quiet minutes again, even when the same names still did not run.
 - **Each of the fields has `perVersion`,** because a check says something about one version only.
 - **An empty text says that there is none for sure.** If the program did not see all of them, the field is unknown. A name that it did see in `failed` stands there all the same.
 - **Names are separated by `; `,** so none has that in it. Orchard cuts such a text at 500 characters. Leave out whole names before that, and say how many.

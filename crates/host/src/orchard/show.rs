@@ -1108,8 +1108,12 @@ fn phase(
             steered: (one.steered.as_ref()).map(|one| steered(one, &around.products)),
             checks_first: line.checks_first.then_some(true),
             request_checks: request_checks(&line.request_checks).or_else(|| {
-                let not_run = one.decision.as_ref()?.not_run.clone()?;
-                request_checks(&OfRequest::NotRun(not_run))
+                let decision = one.decision.as_ref()?;
+                let names = decision.not_run.as_deref()?;
+                Some(RequestChecks {
+                    says: orchard_core::request_checks::did_not_run(names, decision.by_checks),
+                    passed: None,
+                })
             }),
             ..result(one)
         }),

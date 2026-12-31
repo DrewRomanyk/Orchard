@@ -178,6 +178,8 @@ async fn previous(
     if !one.request_checks || one.ended.is_some() || one.phases.is_empty() {
         return Ok(None);
     }
+    // A Lead decides under a project setting, so that decision has no beforehand
+    // number. The last worker must still have begun under this very approval.
     let Some(last) = one.begun.last() else {
         return Ok(None);
     };
@@ -187,7 +189,7 @@ async fn previous(
         JOIN results r ON r.space=p.space AND r.phase=p.id AND r.generation=f.generation
         JOIN result_decisions d ON d.space=r.space AND d.result=r.id
         WHERE p.space=? AND p.id=? AND r.decision='accepted' AND r.superseded=0
-            AND d.role='checks' AND d.beforehand=?",
+            AND (d.role='lead' OR d.role='checks' AND d.beforehand=?)",
     )
     .bind(space)
     .bind(&last.id)
@@ -505,7 +507,7 @@ impl Store {
             JOIN results r ON r.space=f.space AND r.phase=f.phase AND r.generation=f.generation
                 AND r.superseded=0 AND (r.decision IS NULL OR EXISTS (
                     SELECT 1 FROM result_decisions d WHERE d.space=r.space AND d.result=r.id
-                        AND d.role='checks' AND d.beforehand=b.number))
+                        AND (d.role='lead' OR d.role='checks' AND d.beforehand=b.number)))
             LEFT JOIN request_waits w ON w.space=r.space AND w.result=r.id
             WHERE b.space=? AND b.request_checks=1 AND b.ended IS NULL
             AND b.number=(SELECT max(o.number) FROM beforehand o WHERE o.space=b.space

@@ -324,8 +324,12 @@ fn a_check_of_the_pull_request_that_fails_goes_back_to_the_same_agent() {
     assert_eq!(failed, &expected, "this is what the agent reads as data");
 
     // Nobody tapped, and what did not run is named beside each step and at the end.
-    let named = "GitHub skipped Linux, so the project's checks decided.";
     for step in ALL {
+        let named = if step == "Review" {
+            "Did not run on GitHub: Linux."
+        } else {
+            "Did not run on GitHub: Linux, so the project's checks decided."
+        };
         assert_eq!(
             phase(&now, step)["result"]["requestChecks"],
             json!({ "says": named }),

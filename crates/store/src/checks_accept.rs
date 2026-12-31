@@ -316,7 +316,7 @@ impl Store {
             // Nobody asks the owner about it, so they hear that it happened.
             let says = match of_request {
                 orchard_core::request_checks::Stands::NotRun(names) => {
-                    let why = orchard_core::request_checks::did_not_run(&names);
+                    let why = orchard_core::request_checks::did_not_run(&names, true);
                     format!("Orchard accepted {phase} of “{title}”. {why}")
                 }
                 _ => format!("Every check passed, so Orchard accepted {phase} of “{title}”."),

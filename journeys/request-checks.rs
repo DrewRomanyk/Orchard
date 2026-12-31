@@ -565,7 +565,7 @@ async fn only_a_quiet_list_of_checks_can_be_left_to_the_project() -> Result<()> 
 
 #[tokio::test]
 async fn what_did_not_run_is_left_to_the_project_and_named_until_the_end() -> Result<()> {
-    let named = "GitHub skipped Linux, so the project's checks decided.";
+    let named = "Did not run on GitHub: Linux.";
     let (mut trial, task) = sent(0).await?;
     trial.sees("sent one", NOT_RUN, 0).await?;
     trial.sees("sent one", NOT_RUN, QUIET - 1).await?;
@@ -1147,14 +1147,17 @@ async fn a_dropped_task_counts_no_time() -> Result<()> {
 async fn the_lead_accepts_nothing_past_them() -> Result<()> {
     let failed = "Checks of the pull request failed: unit.";
     let waits = "Orchard still waits for the checks of the pull request.";
-    for (first, then, ended, because) in [
-        (FAILED, FAILED, false, failed),
-        (PASSED, FAILED, false, failed),
-        (PASSED, RUNNING, false, waits),
-        (NOT_RUN, NOT_RUN, false, ""),
+    for (first, then, ended, because, after) in [
+        (FAILED, FAILED, false, failed, None),
+        (PASSED, FAILED, false, failed, None),
+        (PASSED, RUNNING, false, waits, None),
+        (NOT_RUN, NOT_RUN, false, "", None),
         // A yes that ended waits for nothing, and a no stays one.
-        (NOT_RUN, FAILED, true, failed),
-        (NOT_RUN, NOT_RUN, true, ""),
+        (NOT_RUN, FAILED, true, failed, None),
+        (NOT_RUN, NOT_RUN, true, "", None),
+        (NOT_RUN, NOT_RUN, false, "", Some(FAILED)),
+        (NOT_RUN, NOT_RUN, false, "", Some((0.0, ["", "Linux", ""]))),
+        (NOT_RUN, NOT_RUN, false, "", Some(PASSED)),
     ] {
         let mut trial = Trial::open().await?;
         trial.lead_accepts().await?;
@@ -1232,6 +1235,28 @@ async fn the_lead_accepts_nothing_past_them() -> Result<()> {
             assert_eq!(answer, LeadAnswer::Done);
             let decided = trial.step(&task, 0).await?.result.unwrap().decision;
             assert_eq!(decided.unwrap().not_run.as_deref(), Some("Linux"));
+            if let Some(late) = after {
+                assert_eq!(trial.store().to_start("home").await?.len(), 1);
+                let mut last = 0;
+                trial.desk.news(&mut last).await?;
+                trial.sees("sent one", RUNNING, MINUTE).await?;
+                trial.nothing_starts().await?;
+                trial.counts().await?;
+                trial.sees("sent one", late, MINUTE).await?;
+                trial.sees("sent one", late, SETTLES).await?;
+                trial.desk.restart().await?;
+                trial.sees("sent one", late, SETTLES).await?;
+                trial.counts().await?;
+                assert_eq!(trial.step(&task, 0).await?.status, Status::Done);
+                if late == PASSED {
+                    assert_eq!(trial.store().to_start("home").await?.len(), 1);
+                } else {
+                    let why = if late == FAILED { "unit failed after Implement was accepted." } else { "Linux stopped after Implement was accepted." };
+                    trial.nothing_starts().await?;
+                    let messages = trial.desk.news(&mut last).await?;
+                    assert_eq!(messages.iter().filter(|s| s.as_str() == why).count(), 1, "{messages:?}");
+                }
+            }
         }
     }
     Ok(())
