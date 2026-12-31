@@ -632,6 +632,7 @@ async fn what_goes_back_by_itself_is_not_for_the_lead() -> Result<()> {
         let task = trial.task(DESIGN).await?;
         let from = store.projects("home").await?.remove(0).starts_from();
         let starts = ByItself {
+            agents: &[],
             account: "codex",
             phases: &[(trial.phase(&task, 0).await?.0, 0)],
             policy: order().policy,

@@ -27,9 +27,20 @@ use crate::{
     workers::{Asks, Handed, Next, Order, Worker, first_worker, hand_over, startable},
 };
 
+/// A complete exception to the task choice. A missing model lets this tool choose.
+#[derive(Clone, Debug)]
+pub struct StepAgent {
+    pub phase: String,
+    pub account: String,
+    pub policy: RoutePolicy,
+    pub signed_in: Option<String>,
+    pub asks: Asks,
+}
+
 /// Which phases start by themselves, and where.
 #[derive(Clone, Copy, Debug)]
 pub struct ByItself<'a> {
+    pub agents: &'a [StepAgent],
     pub account: &'a str,
     /// Each ID with the newest generation on screen, or 0, in any order. None of them is over. One
     /// that had a worker can only be among them if the same tap approves the design.
@@ -94,6 +105,7 @@ pub struct StartsByItself<'a> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StartsView {
+    pub agents: Vec<(String, Agent)>,
     pub number: i64,
     pub account: String,
     pub by: String,
@@ -153,23 +165,29 @@ pub struct ToStart {
 
 /// The newest one of a task, or for a phase with an answer.
 #[derive(Clone)]
-pub(crate) struct Beforehand {
-    pub number: i64,
+pub(crate) struct ApprovedAgent {
     pub account: String,
     pub name: String,
     pub kind: AccountKind,
+    pub asks: Asks,
+    pub may_spend: bool,
+    pub signed_in: Option<String>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Beforehand {
+    pub number: i64,
+    pub default: ApprovedAgent,
+    pub agents: BTreeMap<String, ApprovedAgent>,
     pub by: String,
     pub at: i64,
     pub ended: Option<Ended>,
-    pub signed_in: Option<String>,
+    pub lost: Option<String>,
     /// One of its phases that works now.
     pub working: Option<String>,
-    /// The account has a budget. The owner can take that back after the approval.
-    pub may_spend: bool,
     /// It is for an answer, and names the phase that asked.
     pub answers: bool,
     pub without: Option<String>,
-    pub asks: Asks,
     /// Those that got no worker since, in order.
     pub phases: Vec<Named>,
     /// Those that got one, in order. A try is for one of them.
@@ -192,6 +210,10 @@ pub(crate) struct Named {
 }
 
 impl Beforehand {
+    pub fn on(&self, phase: &str) -> &ApprovedAgent {
+        self.agents.get(phase).unwrap_or(&self.default)
+    }
+
     pub fn shown(&self) -> StartsShown {
         StartsShown {
             number: self.number,
@@ -226,8 +248,8 @@ impl Beforehand {
         self.phases.iter().map(|phase| {
             let view = GoesOnView {
                 number: self.number,
-                account: self.account.clone(),
-                asks: self.asks.clone(),
+                account: self.default.account.clone(),
+                asks: self.default.asks.clone(),
                 ended: self.ended,
             };
             (phase.id.clone(), view)
@@ -369,14 +391,22 @@ impl Store {
             found = Some((one, last));
             again = Some(no);
         }
-        let same = |one: &Beforehand| (&*one.account, &one.asks) == (order.account, order.asks);
+        let same = |one: &Beforehand| {
+            let agent = one.on(phase);
+            (&*agent.account, &agent.asks) == (order.account, order.asks)
+        };
         let Some((one, follows)) = found.filter(|(one, _)| same(one)) else {
             return Ok(Err(Refusal::Handoff(Blocked::AskOwner)));
         };
         // Where the way names somebody now, a yes that names nobody can have been for another payer.
-        let known = signed_in.is_some() || !one.kind.says_who();
-        if one.signed_in.as_deref() != signed_in || !known {
-            end(&mut tx, one.number, "signed_in").await?;
+        let agent = one.on(phase);
+        let known = signed_in.is_some() || !agent.kind.says_who();
+        if agent.signed_in.as_deref() != signed_in || !known {
+            sqlx::query("UPDATE beforehand SET ended='signed_in', lost_phase=? WHERE number=?")
+                .bind(phase)
+                .bind(one.number)
+                .execute(&mut *tx)
+                .await?;
             tx.commit().await?;
             return Ok(Err(Refusal::Handoff(Blocked::AskOwner)));
         }
@@ -480,7 +510,11 @@ pub(crate) async fn end_because(
     because: Because<'_>,
 ) -> Result<()> {
     let (word, of, id) = match because {
-        Because::Budget(account) => ("budget", "account=?3", account),
+        Because::Budget(account) => (
+            "budget",
+            "EXISTS (SELECT 1 FROM beforehand_phases a WHERE a.number=beforehand.number AND coalesce(a.agent,beforehand.account)=?3)",
+            account,
+        ),
         Because::StartsFrom(project) => {
             let of = "task IN (SELECT id FROM tasks WHERE space=?1 AND project=?3)";
             ("starts_from", of, project)
@@ -559,19 +593,20 @@ pub(crate) async fn ready(
                 continue;
             }
             let (about, tapped) = (About::Phase(&phase), one.answers.then_some(one.at));
+            let agent = one.on(&phase);
             found.push(ToStart {
                 needs: held_since(&mut *tx, space, Action::Start, about, tapped).await?,
                 task: task.id.clone(),
                 phase,
-                limited: limited.contains_key(&one.account),
+                limited: limited.contains_key(&agent.account),
                 follows,
                 again,
                 answers: one.answers,
-                account: one.account.clone(),
-                asks: one.asks.clone(),
+                account: agent.account.clone(),
+                asks: agent.asks.clone(),
                 approval: one.number,
                 at: one.at,
-                signed_in: one.signed_in.clone(),
+                signed_in: agent.signed_in.clone(),
                 without: one.without.clone(),
                 paused: paused.is_some(),
                 away: false,
@@ -651,6 +686,7 @@ pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str) -> Result<Ve
                     continue;
                 }
                 let (about, tapped) = (About::Phase(&phase.id), one.answers.then_some(one.at));
+                let agent = one.on(&phase.id);
                 all.push(ToStart {
                     needs: held_since(&mut *tx, space, Action::Start, about, tapped).await?,
                     task: task.clone(),
@@ -659,11 +695,11 @@ pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str) -> Result<Ve
                     follows: phase.follows,
                     again: false,
                     answers: one.answers,
-                    account: one.account.clone(),
-                    asks: one.asks.clone(),
+                    account: agent.account.clone(),
+                    asks: agent.asks.clone(),
                     approval: one.number,
                     at: one.at,
-                    signed_in: one.signed_in.clone(),
+                    signed_in: agent.signed_in.clone(),
                     without: one.without.clone(),
                     paused: false,
                     away: true,
@@ -776,7 +812,16 @@ pub(crate) fn told(starts: Option<ByItself<'_>>) -> String {
         let before = (number, holds);
         let what = (starts.account, phases, before, starts.pause, starts.keep);
         let said = starts.asks.with(json(&(what, starts.starts_from)));
-        with_tries(said, starts.tries)
+        let said = with_tries(said, starts.tries);
+        if starts.agents.is_empty() {
+            return said;
+        }
+        let agents: Vec<_> = starts
+            .agents
+            .iter()
+            .map(|a| (&a.phase, &a.account, &a.signed_in, &a.asks))
+            .collect();
+        json(&(said, starts.signed_in, agents))
     })
 }
 
@@ -811,30 +856,67 @@ pub(crate) async fn add(
     if !(0..=MOST).contains(&starts.tries) {
         return Ok(Err(Refusal::TooManyTries));
     }
-    let Some(stored) = stored_policy(tx, space, account).await? else {
-        return Ok(Err(Refusal::Missing));
-    };
-    // Nothing starts yet, so what can be over by then does not count here: a pause and a budget. Both
-    // count at the start.
-    let may_ever = |policy: RoutePolicy| {
-        let policy = RoutePolicy {
-            budget: Budget::NoLimit,
-            ..policy
-        };
-        policy.evaluate(Trigger::ApprovedStart, Pace::Runs)
-    };
-    match may_ever(stored).min(may_ever(starts.policy)) {
-        Disposition::EligibleForDispatch => {}
-        Disposition::Inbox => return Ok(Err(Refusal::Handoff(Blocked::AskOwner))),
-        Disposition::Block => return Ok(Err(Refusal::Handoff(Blocked::Denied))),
+    let mut named = BTreeMap::new();
+    for agent in starts.agents {
+        if !phases.contains(agent.phase.as_str())
+            || named.insert(agent.phase.as_str(), agent).is_some()
+        {
+            return Ok(Err(Refusal::Outdated));
+        }
     }
-    let kind: String = sqlx::query_scalar("SELECT kind FROM accounts WHERE space=? AND id=?")
-        .bind(space)
-        .bind(account)
-        .fetch_one(&mut *tx)
-        .await?;
-    if starts.signed_in.is_none() && kind_named(&kind).says_who() {
-        return Ok(Err(Refusal::NobodyNamed));
+    let choices = std::iter::once((account, starts.policy, starts.signed_in)).chain(
+        starts
+            .agents
+            .iter()
+            .map(|a| (a.account.as_str(), a.policy, a.signed_in.as_deref())),
+    );
+    for (account, policy, person) in choices {
+        let Some(stored) = stored_policy(tx, space, account).await? else {
+            return Ok(Err(Refusal::Missing));
+        };
+        // Nothing starts yet, so what can be over by then does not count here: a pause and a budget. Both
+        // count at the start.
+        let may_ever = |policy: RoutePolicy| {
+            let policy = RoutePolicy {
+                budget: Budget::NoLimit,
+                ..policy
+            };
+            policy.evaluate(Trigger::ApprovedStart, Pace::Runs)
+        };
+        match may_ever(stored).min(may_ever(policy)) {
+            Disposition::EligibleForDispatch => {}
+            Disposition::Inbox => return Ok(Err(Refusal::Handoff(Blocked::AskOwner))),
+            Disposition::Block => return Ok(Err(Refusal::Handoff(Blocked::Denied))),
+        }
+        let kind: String = sqlx::query_scalar("SELECT kind FROM accounts WHERE space=? AND id=?")
+            .bind(space)
+            .bind(account)
+            .fetch_one(&mut *tx)
+            .await?;
+        if person.is_none() && kind_named(&kind).says_who() {
+            return Ok(Err(Refusal::NobodyNamed));
+        }
+    }
+    if !named.is_empty() {
+        let pairs: Vec<(String,String)> = sqlx::query_as(
+            "SELECT a.phase, a.step FROM one_agent a JOIN phases p ON p.space=a.space AND p.id=a.phase
+            WHERE p.space=? AND p.task=? AND a.phase<a.step")
+            .bind(space).bind(task).fetch_all(&mut *tx).await?;
+        let choice = |id: &str| {
+            named
+                .get(id)
+                .map_or((account, starts.signed_in, starts.asks), |a| {
+                    (a.account.as_str(), a.signed_in.as_deref(), &a.asks)
+                })
+        };
+        for (a, b) in pairs {
+            if phases.contains(a.as_str())
+                && phases.contains(b.as_str())
+                && choice(&a) != choice(&b)
+            {
+                return Ok(Err(Refusal::Outdated));
+            }
+        }
     }
     // Without a yes of the owner that it could work from, a step waits for nothing that this can give.
     let open: Vec<(String, i64)> = sqlx::query_as(
@@ -852,6 +934,7 @@ pub(crate) async fn add(
     }
     let phases: Vec<_> = phases.iter().map(|phase| (*phase, open[phase])).collect();
     let on = On {
+        agents: starts.agents,
         account,
         signed_in: starts.signed_in,
         asks: starts.asks,
@@ -863,6 +946,7 @@ pub(crate) async fn add(
 }
 
 struct On<'a> {
+    agents: &'a [StepAgent],
     account: &'a str,
     signed_in: Option<&'a str>,
     asks: &'a Asks,
@@ -893,6 +977,7 @@ pub(crate) async fn add_answer(
     .fetch_one(&mut *tx)
     .await?;
     let on = On {
+        agents: &[],
         account: run.try_get("account")?,
         signed_in: run.try_get("signed_in")?,
         asks: &Asks::from(&run)?,
@@ -939,11 +1024,16 @@ async fn write(
     .fetch_one(&mut *tx)
     .await?;
     for (phase, follows) in phases {
-        sqlx::query("INSERT INTO beforehand_phases(number,space,phase,follows) VALUES (?,?,?,?)")
+        let agent = on.agents.iter().find(|a| a.phase == *phase);
+        sqlx::query("INSERT INTO beforehand_phases(number,space,phase,follows,agent,person,model,effort) VALUES (?,?,?,?,?,?,?,?)")
             .bind(number)
             .bind(space)
             .bind(phase)
             .bind(follows)
+            .bind(agent.map(|a| &a.account))
+            .bind(agent.and_then(|a| a.signed_in.as_ref()))
+            .bind(agent.and_then(|a| a.asks.model.as_ref()))
+            .bind(agent.and_then(|a| a.asks.effort.as_ref()))
             .execute(&mut *tx)
             .await?;
     }
@@ -984,7 +1074,7 @@ async fn select(
     which: &str,
 ) -> Result<Vec<(String, Beforehand)>> {
     let sql = format!(
-        "SELECT b.number, b.task, b.account, a.name, a.kind, b.by, b.at, b.ended, b.because, b.signed_in,
+        "SELECT b.number, b.task, b.account, a.name, a.kind, b.by, b.at, b.ended, b.because, b.signed_in, b.lost_phase,
         b.answers IS NOT NULL AS answers, b.without, b.asked_model, b.asked_effort, b.tries,
         (SELECT count(n) FROM went_on g WHERE g.number=b.number) AS used,
         c.id AS change, c.name AS change_name,
@@ -1027,12 +1117,14 @@ async fn select(
         let number: i64 = row.try_get("number")?;
         let tries: i64 = row.try_get("tries")?;
         // Only a yes with tries asks further, because this is read for every task again and again.
-        let phases: Vec<(String, u32, i64, bool, bool)> = sqlx::query_as(
-            "SELECT p.id, p.position, b.follows, EXISTS (SELECT 1 FROM workers w
+        let phases = sqlx::query(
+            "SELECT p.id, p.position, b.follows, b.agent, b.person, b.model, b.effort,
+            a.name, a.kind, a.budget NOT IN ('not_set','spent') AS may_spend, EXISTS (SELECT 1 FROM workers w
                 WHERE w.space=p.space AND w.phase=p.id AND w.generation>b.follows) AS begun,
             ?2=0 OR coalesce((SELECT f.accepted OR f.left_out FROM phase_facts f
                 WHERE f.space=p.space AND f.phase=p.id), 1) AS over
             FROM beforehand_phases b JOIN phases p ON p.space=b.space AND p.id=b.phase
+            LEFT JOIN accounts a ON a.space=b.space AND a.id=b.agent
             WHERE b.number=?1 ORDER BY p.position",
         )
         .bind(number)
@@ -1053,35 +1145,58 @@ async fn select(
             waits: row.try_get("waits")?,
             reopened: row.try_get("reopened")?,
         };
-        let named = phases
-            .into_iter()
-            .map(|(id, position, follows, has, over)| {
-                let phase = Named {
-                    id,
-                    position,
-                    follows,
-                    over,
-                };
-                (has, phase)
-            });
-        let (begun, phases): (Vec<_>, Vec<_>) = named.partition(|(has, _)| *has);
-        let only = |all: Vec<(bool, Named)>| all.into_iter().map(|(_, one)| one).collect();
+        let mut agents = BTreeMap::new();
+        let mut begun = Vec::new();
+        let mut pending = Vec::new();
+        for step in phases {
+            let phase = Named {
+                id: step.try_get("id")?,
+                position: step.try_get("position")?,
+                follows: step.try_get("follows")?,
+                over: step.try_get("over")?,
+            };
+            if let Some(account) = step.try_get("agent")? {
+                agents.insert(
+                    phase.id.clone(),
+                    ApprovedAgent {
+                        account,
+                        name: step.try_get("name")?,
+                        kind: kind_named(step.try_get("kind")?),
+                        asks: Asks {
+                            model: step.try_get("model")?,
+                            effort: step.try_get("effort")?,
+                        },
+                        signed_in: step.try_get("person")?,
+                        may_spend: step.try_get("may_spend")?,
+                    },
+                );
+            }
+            if step.try_get("begun")? {
+                begun.push(phase);
+            } else {
+                pending.push(phase);
+            }
+        }
         let one = Beforehand {
             number,
-            account: row.try_get("account")?,
-            name: row.try_get("name")?,
-            kind: kind_named(row.try_get("kind")?),
+            default: ApprovedAgent {
+                account: row.try_get("account")?,
+                name: row.try_get("name")?,
+                kind: kind_named(row.try_get("kind")?),
+                asks: Asks::from(row)?,
+                signed_in: row.try_get("signed_in")?,
+                may_spend: row.try_get("may_spend")?,
+            },
+            agents,
+            lost: row.try_get("lost_phase")?,
             by: row.try_get("by")?,
             at: row.try_get("at")?,
             ended: ended(since),
-            signed_in: row.try_get("signed_in")?,
             working: row.try_get("working")?,
-            may_spend: row.try_get("may_spend")?,
             answers: row.try_get("answers")?,
             without: row.try_get("without")?,
-            asks: Asks::from(row)?,
-            phases: only(phases),
-            begun: only(begun),
+            phases: pending,
+            begun,
             tries,
             used: row.try_get("used")?,
             change: Option::zip(row.try_get("change")?, row.try_get("change_name")?),
@@ -1089,6 +1204,31 @@ async fn select(
         all.push((row.try_get("task")?, one));
     }
     Ok(all)
+}
+
+/// A completed step no longer needs the account. A pending try still does.
+pub(crate) async fn lost_account(
+    tx: &mut SqliteConnection,
+    space: &str,
+    account: &str,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE beforehand SET ended='account', lost_phase=lost.phase FROM (
+            SELECT b.number,s.phase,min(p.position)
+            FROM beforehand b JOIN beforehand_phases s USING(number)
+            JOIN phases p ON p.space=s.space AND p.id=s.phase
+            JOIN phase_facts f ON f.space=p.space AND f.phase=p.id
+            WHERE b.space=?1 AND b.ended IS NULL AND coalesce(s.agent,b.account)=?2
+            AND NOT f.accepted AND NOT f.left_out AND (coalesce(f.generation,0)<=s.follows
+                OR b.tries>(SELECT count(*) FROM went_on g WHERE g.number=b.number))
+            GROUP BY b.number
+        ) lost WHERE beforehand.number=lost.number",
+    )
+    .bind(space)
+    .bind(account)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// A worker starts on `account`. What was approved for another one does not hold any more, unless this
@@ -1101,7 +1241,8 @@ pub(crate) async fn started_on(
     account: &str,
 ) -> Result<()> {
     sqlx::query(
-        "UPDATE beforehand SET ended='account' WHERE space=?1 AND ended IS NULL AND account<>?3
+        "UPDATE beforehand SET ended='account', lost_phase=?2 WHERE space=?1 AND ended IS NULL
+        AND coalesce((SELECT agent FROM beforehand_phases s WHERE s.number=beforehand.number AND s.phase=?2),account)<>?3
         AND task=(SELECT task FROM phases WHERE space=?1 AND id=?2)
         AND NOT EXISTS (SELECT 1 FROM after_limits a WHERE a.space=?1 AND a.phase=?2
             AND a.next=(SELECT max(generation) FROM workers WHERE space=?1 AND phase=?2))
@@ -1124,9 +1265,14 @@ pub(crate) async fn started_for(
     signed_in: &str,
 ) -> Result<()> {
     sqlx::query(
-        "UPDATE beforehand SET ended='signed_in' WHERE space=?1 AND ended IS NULL
-        AND signed_in IS NOT ?3 AND task=(SELECT task FROM phases WHERE space=?1 AND id=?2)
-        AND account=(SELECT account FROM runs WHERE space=?1 AND phase=?2 AND generation=?4)",
+        "UPDATE beforehand SET ended='signed_in', lost_phase=?2 WHERE space=?1 AND ended IS NULL
+        AND task=(SELECT task FROM phases WHERE space=?1 AND id=?2)
+        AND EXISTS (SELECT 1 FROM beforehand_phases s JOIN runs r ON r.space=s.space
+            AND r.phase=?2 AND r.generation=?4
+            WHERE s.number=beforehand.number AND coalesce(s.agent,beforehand.account)=r.account
+            AND iif(s.agent IS NULL,beforehand.signed_in,s.person) IS NOT ?3
+            AND (s.phase=?2 OR NOT EXISTS (SELECT 1 FROM phase_facts f
+                WHERE f.space=s.space AND f.phase=s.phase AND f.accepted)))",
     )
     .bind(&worker.space)
     .bind(&worker.phase)

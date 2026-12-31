@@ -401,6 +401,7 @@ impl Work {
 
 fn by_itself<'a>(phases: &'a [(String, i64)], from: &'a str) -> ByItself<'a> {
     ByItself {
+        agents: &[],
         account: "codex",
         phases,
         policy: order().policy,

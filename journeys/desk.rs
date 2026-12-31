@@ -260,6 +260,7 @@ impl Desk {
         let from = self.starts_from().await?;
         let starts = StartsByItself {
             starts: ByItself {
+                agents: &[],
                 account: "codex",
                 phases: &phases,
                 policy: order().policy,

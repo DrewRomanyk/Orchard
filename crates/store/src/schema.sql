@@ -3078,6 +3078,7 @@ CREATE TABLE IF NOT EXISTS beforehand (
     -- Who was signed in to the tool, as a hash. Empty if the tool does not say.
     signed_in TEXT,
     ended TEXT CHECK (ended IN ('taken_back', 'account', 'signed_in')),
+    lost_phase TEXT,
     asked_model TEXT,
     asked_effort TEXT,
     answers TEXT,
@@ -3112,6 +3113,11 @@ CREATE TABLE IF NOT EXISTS beforehand_phases (
     space TEXT NOT NULL,
     phase TEXT NOT NULL,
     follows INTEGER NOT NULL DEFAULT 0,
+    -- A null account inherits the entire choice, as before steps could name their own agent.
+    agent TEXT,
+    person TEXT,
+    model TEXT,
+    effort TEXT,
     -- It had its turn and rested, because the owner keeps starts for a person.
     rested INTEGER NOT NULL DEFAULT 0 CHECK (rested IN (0, 1)),
     PRIMARY KEY (number, phase),

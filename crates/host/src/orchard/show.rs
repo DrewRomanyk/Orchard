@@ -647,6 +647,16 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         plan: task_plan(design),
         kept: vec![],
         starts_itself: design.plan.starts.as_ref().map(|one| StartsItself {
+            agents: (!one.agents.is_empty()).then(|| {
+                one.agents
+                    .iter()
+                    .map(|(phase, a)| PlannedAgent {
+                        phase_id: phase.clone(),
+                        account_id: a.account.clone(),
+                        asks: asks::shown(&a.asks),
+                    })
+                    .collect()
+            }),
             number: one.number,
             account_id: one.account.clone(),
             phase_ids: one.phases.clone(),

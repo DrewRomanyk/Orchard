@@ -256,6 +256,7 @@ async fn going_on_starts_only_what_was_approved_on_a_claude_plan() -> Result<()>
     let from = desk.starts_from().await?;
     let starts = StartsByItself {
         starts: ByItself {
+            agents: &[],
             account: "claude",
             phases: &phases,
             policy,

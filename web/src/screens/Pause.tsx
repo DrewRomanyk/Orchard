@@ -253,7 +253,7 @@ function Pace({ task, project, paused, held, accounts }: { task: Task; project: 
   useHandsOver(box, AFTER_PACE);
   const goes = task.phaseDetails.flatMap(({ name, goesOn }) => (goesOn?.holds ? [{ name, accountId: goesOn.accountId, stuck: goesOn.stuck !== undefined }] : []));
   const starts = task.startsItself?.holds && task.startsItself.phaseIds.length > 0 ? task.startsItself : undefined;
-  const back = task.phaseDetails.filter(({ tries }) => tries?.next?.is === "again").map(({ name }) => ({ name, accountId: task.startsItself?.accountId }));
+  const back = task.phaseDetails.filter(({ tries }) => tries?.next?.is === "again").map(({ id, name }) => ({ name, accountId: task.startsItself?.agents?.find((a) => a.phaseId === id)?.accountId ?? task.startsItself?.accountId }));
   const heard = useRead(held ? paths.read.pausing(project.id) : undefined).value?.goesOn.filter(({ taskId }) => taskId === task.id);
   // Before the Host says whether such a phase goes on by itself, nobody can say that nothing starts.
   const waited = task.phaseDetails.some(({ waitsFor }) => waitsFor?.ended !== undefined);
@@ -272,7 +272,7 @@ function Pace({ task, project, paused, held, accounts }: { task: Task; project: 
       {held
         ? <p>Paused by you, <When at={paused.at} />. Nothing of this task starts by itself. You can resume this one while the others stay paused.
             {goes.map(({ name, accountId, stuck }) => <Fragment key={name}> <Inert text={name} /> then goes on with <On accounts={accounts} id={accountId} />{stuck && ", once it can"}.</Fragment>)}
-            {starts && <> What you approved to start by itself then starts with <On accounts={accounts} id={starts.accountId} /> once it is ready.</>}
+            {starts && <> What you approved to start by itself then starts with <On accounts={accounts} id={starts.agents?.find((a) => a.phaseId === starts.phaseIds[0])?.accountId ?? starts.accountId} /> once it is ready.</>}
             {heard?.map(({ phaseId, name, accountId, afterLimit, detail }) => <Fragment key={phaseId}> {afterLimit ? <><Inert text={name} /> reached a limit, and</> : <>What <Inert text={name} /> waited for has happened, so</>} it then goes on with <On accounts={accounts} id={accountId} />{detail !== undefined && ", once it can"}.</Fragment>)}
             {back.map(({ name, accountId }) => <Fragment key={name}> <Inert text={name} /> then goes back by itself for another try{accountId !== undefined && <> with <On accounts={accounts} id={accountId} /></>}.</Fragment>)}
             {!goes.length && !starts && !back.length && !waited && heard?.length === 0 && " That tap starts nothing."}</p>

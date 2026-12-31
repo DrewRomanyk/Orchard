@@ -121,7 +121,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const now = {
     revision, newest: latest.number, text: textAt(task, "design").newest?.text, publication: approvedOf(task), accepted: designing ? yesFor(task, DESIGNS) : undefined, plan: task.plan.version,
     sections: edit && [edit.protectedSections, edit.otherSections],
-    ...startingFacts(task, project, accounts, itself.usual, itself.agent.takes, phases),
+    ...startingFacts(task, project, accounts, itself.usual, itself.agent.takes, phases, itself.chosen.agents),
     // Before the first approval the task has none of its own.
     checks: publication && known?.commands,
     // The same revision again has no `edit`, and closes them too.
@@ -175,7 +175,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
       ...(startsItself && { startsItself }), ...(was.optional && { optional: chosenFor(was.optional) }), ...(moves && { rollouts: readPlans(was.rollouts, was.readers) }), ...yesTo(was.drafts),
     }, {
       say: (now) => `Approved ${designing ? `design ${name}` : name}. ${startsItself ? (now.startsItself?.says ?? "It has started.") + receipt(agent?.name ?? "") : "Nothing has started."}`,
-      shows: paths.read.task(task.id), sent: draft, done: () => { setSwitched(undefined); readers.drop(); }, next: () => view.open(), refused: () => setRefused(startsItself !== undefined),
+      shows: paths.read.task(task.id), sent: [draft, `steps ${task.id}`], done: () => { setSwitched(undefined); readers.drop(); }, next: () => view.open(), refused: () => setRefused(startsItself !== undefined),
     });
   };
   const agent = accounts?.find((a) => a.id === chosen.accountId);
@@ -187,7 +187,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
       if (!begins) return approve(was);
       const itself = starting(was, chosen);
       if (itself) approve(was, { ...itself, ...(keeps && { keep: true }) });
-    }}>{begins ? designing && !again ? <span>Approve {without ? "without a review" : "the design"} and start <Inert text={first?.partOf ?? first?.name ?? "work"} /></span> : <span>Approve and start{agent && <> with <Inert text={agent.name} /></>}</span>
+    }}>{begins ? designing && !again ? <span>Approve {without ? "without a review" : "the design"} and start <Inert text={first?.partOf ?? first?.name ?? "work"} /></span> : <span>Approve and start{agent && !chosen.agents.length && <> with <Inert text={agent.name} /></>}</span>
       : starts ? without ? "Approve without a review, start later" : "Approve, start later" : `Approve ${name}${without ? " without a review" : again ? " again" : ""}`}</Act>
   );
   return (

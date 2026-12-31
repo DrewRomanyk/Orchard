@@ -183,6 +183,7 @@ pub fn off(task: &store::TaskSummary) -> Option<Vec<OffStep>> {
     let steps = task.off.iter().map(|step| {
         let before = (task.phases.iter()).filter(|phase| phase.number < step.number);
         OffStep {
+            shares_agent: step.shares_agent.then_some(true),
             id: step.id.clone(),
             name: step.name.clone(),
             after: before.count(),

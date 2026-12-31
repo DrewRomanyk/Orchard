@@ -192,6 +192,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let answers = review.findings.iter().filter_map(|one| one.answer.as_ref());
     add("FindingAnswer", answers.map(json).collect());
     let alone = OffStep {
+        shares_agent: None,
         part_of: None,
         ..off_step()
     };
@@ -270,7 +271,19 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let said = all(LogsWere::ALL, |says| json(&log_reading(says)));
     add("LogReading", [vec![json(&wordless)], said].concat());
     let starts = full.starts_itself.unwrap();
+    let planned = starts.agents.as_ref().unwrap()[0].clone();
+    add(
+        "PlannedAgent",
+        vec![
+            json(&planned),
+            json(&PlannedAgent {
+                asks: None,
+                ..planned
+            }),
+        ],
+    );
     let over = StartsItself {
+        agents: None,
         holds: false,
         says: s("It does not start by itself any more, because its brief changed."),
         stuck: None,
@@ -1196,6 +1209,7 @@ fn the_host_reads_what_the_client_sends() {
             "NewWait" => reads::<NewWait>(name, &body, required),
             "SayPoint" => reads::<SayPoint>(name, &body, required),
             "DropTask" => reads::<DropTask>(name, &body, required),
+            "StepAgent" => reads::<StepAgent>(name, &body, required),
             "ByItself" => reads::<ByItself>(name, &body, required),
             "AwaitedFlag" => reads::<AwaitedFlag>(name, &body, required),
             "PaidByUse" => reads::<PaidByUse>(name, &body, required),

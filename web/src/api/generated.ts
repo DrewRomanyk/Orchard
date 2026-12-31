@@ -1076,6 +1076,7 @@ export type Bundles = {
  * from its save.
  */
 export type ByItself = {
+  agents?: Array<StepAgent>,
   accountId: string,
   /** Each with `Phase.run.generation` on screen, or 0. */
   phases: Array<SeenWorker>,
@@ -3381,6 +3382,7 @@ export type OffStep = {
   /** The newest worker that it had while it was on, or 0. */
   generation: number,
   readOnly: boolean,
+  sharesAgent?: boolean,
   partOf?: string,
 };
 
@@ -3762,6 +3764,12 @@ export type PlanLogs = {
   title: string,
   /** Each account, also one that cannot do it. */
   agents: Array<LogAgent>,
+};
+
+export type PlannedAgent = {
+  phaseId: string,
+  accountId: string,
+  asks?: Asks,
 };
 
 /** In the order in which a task reaches them. */
@@ -5315,6 +5323,7 @@ export type Start = {
  * It takes the place of an earlier one.
  */
 export type StartByItself = {
+  agents?: Array<StepAgent>,
   requestId: string,
   accountId: string,
   /** Each with 0, because none had a worker on screen. */
@@ -5420,6 +5429,7 @@ export type StartsItself = {
   triesUsed: number,
   /** When the next of them starts and what comes after a no, in sentences. */
   says: string,
+  agents?: Array<PlannedAgent>,
   /** What each of them asks its tool for. Absent if the owner chose nothing. */
   asks?: Asks,
   /** It should have started and could not, in a sentence. Orchard tries again. */
@@ -5464,6 +5474,14 @@ export type Steered = {
  * - `unknown`: Orchard cannot tell.
  */
 export type SteeredWord = "yes" | "unknown";
+
+/** The complete choice on screen for a step that differs from the task. */
+export type StepAgent = {
+  phaseId: string,
+  accountId: string,
+  signedIn?: string,
+  asks?: Asks,
+};
 
 export type StepIs = "over" | "now" | "next";
 
@@ -6507,7 +6525,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Bundle: { later: "BundlePart" },
   BundlePart: { part: "PartKind" },
   Bundles: { refused: "Refused", attached: "Bundle" },
-  ByItself: { phases: "SeenWorker", before: "StartsShown", asks: "Asks" },
+  ByItself: { agents: "StepAgent", phases: "SeenWorker", before: "StartsShown", asks: "Asks" },
   ChangeLink: { wants: "Wanted", byItself: "ActsThen" },
   ChangeProject: { checks: "CheckCommand", was: "SettingsShown" },
   ChangeThere: { is: "ContainsIt" },
@@ -6651,6 +6669,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out", "waits"],
   PhaseWait: { on: "WaitsOn" },
   PlanLogs: { agents: "LogAgent" },
+  PlannedAgent: { asks: "Asks" },
   Point: ["design_approved", "accepted", "merged", "flag_some", "flag_everyone", "done"],
   PointRead: ["reached", "not_yet", "unknown", "dropped", "no_flag"],
   Preview: { howToTry: "HowToTry", state: "PreviewState" },
@@ -6726,14 +6745,15 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Speaker: ["owner", "agent"],
   Stands: ["open", "closed", "merged"],
   Start: { asks: "Asks" },
-  StartByItself: { phases: "SeenWorker", before: "StartsShown", asks: "Asks" },
+  StartByItself: { agents: "StepAgent", phases: "SeenWorker", before: "StartsShown", asks: "Asks" },
   StartPreview: { howToTry: "HowToTry" },
   StartReview: { id: "VersionOf", asks: "Asks" },
   StartThread: { asks: "Asks" },
   Starts: ["ask", "balanced"],
-  StartsItself: { asks: "Asks" },
+  StartsItself: { agents: "PlannedAgent", asks: "Asks" },
   Steered: { word: "SteeredWord" },
   SteeredWord: ["yes", "unknown"],
+  StepAgent: { asks: "Asks" },
   StepIs: ["over", "now", "next"],
   StepKind: ["designing", "phase", "merging"],
   Storage: { disk: "DiskNow", measured: "Measured", cleared: "Cleared" },

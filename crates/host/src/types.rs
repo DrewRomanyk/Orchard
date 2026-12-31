@@ -1154,6 +1154,7 @@ sent! {
         generation: i64,
         read_only: bool,
         ;
+        shares_agent: bool,
         part_of: String,
     }
 
@@ -1273,6 +1274,13 @@ sent! {
 
     struct LeftBranch { host: String, repository: String, branch: String, }
 
+    struct PlannedAgent {
+        phase_id: Id,
+        account_id: Id,
+        ;
+        asks: Asks,
+    }
+
     /// Phases that start without another tap, once each. It ends if the design, the flag, the
     /// waits or the account change, or if the task is dropped.
     struct StartsItself {
@@ -1292,6 +1300,7 @@ sent! {
         /// When the next of them starts and what comes after a no, in sentences.
         says: String,
         ;
+        agents: Vec<PlannedAgent>,
         /// What each of them asks its tool for. Absent if the owner chose nothing.
         asks: Asks,
         /// It should have started and could not, in a sentence. Orchard tries again.
@@ -3715,9 +3724,18 @@ received! {
 
     struct ChosenOptional { part: OptionalPart, name: String, on: bool, }
 
+    /// The complete choice on screen for a step that differs from the task.
+    struct StepAgent {
+        phase_id: Id,
+        account_id: Id,
+        signed_in: Option<String>,
+        asks: Option<Asks>,
+    }
+
     /// The phases that start by themselves, and the account for that. One that had a worker goes on
     /// from its save.
     struct ByItself {
+        agents: Option<Vec<StepAgent>>,
         account_id: Id,
         /// Each with `Phase.run.generation` on screen, or 0.
         phases: Vec<SeenWorker>,
@@ -3740,6 +3758,7 @@ received! {
     /// The same for a design that is approved already, and only for phases without a worker so far.
     /// It takes the place of an earlier one.
     struct StartByItself {
+        agents: Option<Vec<StepAgent>>,
         request_id: RequestId,
         account_id: Id,
         /// Each with 0, because none had a worker on screen.

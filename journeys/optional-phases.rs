@@ -74,6 +74,7 @@ async fn approves_with(
         left_out: None,
         review: None,
         starts: starts.map(|phases| ByItself {
+            agents: &[],
             account: "codex",
             phases,
             policy: order().policy,
@@ -789,6 +790,7 @@ async fn a_failed_check_goes_back_to_the_last_step_that_is_on_and_changes_files(
     let off = chosen(false, false);
     let shown = Approve {
         starts: Some(ByItself {
+            agents: &[],
             account: "codex",
             phases: &[(build.clone(), 0)],
             policy: order().policy,

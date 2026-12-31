@@ -91,6 +91,7 @@ pub struct OptionalView {
 /// A step that no list of the task shows, because it is off.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OffStep {
+    pub shares_agent: bool,
     pub id: String,
     pub name: String,
     pub part_of: Option<String>,
@@ -420,7 +421,7 @@ pub(crate) async fn off(
     task: Option<&str>,
 ) -> Result<BTreeMap<String, Vec<OffStep>>> {
     let rows = sqlx::query(
-        "SELECT p.task, p.id, p.name, p.part_of, p.position, p.read_only,
+        "SELECT p.task, p.id, p.name, p.part_of, p.position, p.read_only, p.shares_agent,
         (SELECT coalesce(max(w.generation),0) FROM workers w
             WHERE w.space=p.space AND w.phase=p.id) AS generation
         FROM steps_off o JOIN phases p ON p.space=o.space AND p.id=o.phase
@@ -433,6 +434,7 @@ pub(crate) async fn off(
     let mut all: BTreeMap<String, Vec<OffStep>> = BTreeMap::new();
     for row in &rows {
         let step = OffStep {
+            shares_agent: row.try_get("shares_agent")?,
             id: row.try_get("id")?,
             name: row.try_get("name")?,
             part_of: row.try_get("part_of")?,

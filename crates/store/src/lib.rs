@@ -84,7 +84,9 @@ pub use artifacts::{
     ArtifactNewsView, ArtifactView, CanAct, ChosenOver, EntryView, Kept, OLDER, OfEvent, OfKind,
     OwnAction, Seen, ToLook, WholeArtifact,
 };
-pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsView, ToStart};
+pub use beforehand::{
+    ByItself, GoesOnView, StartsByItself, StartsShown, StartsView, StepAgent, ToStart,
+};
 pub use begin::{Begin, BegunWithLead, In};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use briefs::{AcceptBrief, Designed, FindingAnswer};
@@ -234,7 +236,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 83; // logs before a step
+pub const VERSION: i64 = 88; // agents for individual steps
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -560,6 +562,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "because",
             "TEXT CHECK (because IN ('budget', 'starts_from'))",
         ),
+        ("beforehand", "lost_phase", "TEXT"),
+        ("beforehand_phases", "agent", "TEXT"),
+        ("beforehand_phases", "person", "TEXT"),
+        ("beforehand_phases", "model", "TEXT"),
+        ("beforehand_phases", "effort", "TEXT"),
         ("beforehand_phases", "follows", "INTEGER NOT NULL DEFAULT 0"),
         (
             "beforehand",

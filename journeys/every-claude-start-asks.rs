@@ -979,3 +979,27 @@ fn an_interrupt_lets_the_agent_that_the_owner_named_go_on_once() {
         assert_eq!(world.runs(), Some(runs), "{what}");
     }
 }
+
+#[test]
+fn one_approval_names_a_claude_plan_only_for_the_review() {
+    let world = World::new();
+    let host = world.host();
+    let task = host.draft_task(&world.project, "Quiet hours", SMALL_CHANGE, DESIGN);
+    let shown = host.task(&task);
+    let mut body = approval(&shown);
+    let mut starts = starts_itself(host, &shown, BUILD);
+    starts["phases"] = seen_phases(&shown, &[BUILD, "Verify", "Review"]).into();
+    starts["agents"] = json!([{
+        "phaseId":phase(&shown, "Review")["id"], "accountId":CLAUDE,
+        "signedIn":host.signed_in(CLAUDE)
+    }]);
+    body["startsItself"] = starts;
+    host.tap(&format!("/api/tasks/{task}/approve"), &body);
+    world.until_began(&[STAND_IN]);
+    world.is_done(&task, BUILD);
+    world.until_began(&[STAND_IN, STAND_IN]);
+    world.is_done(&task, "Verify");
+    world.until_began(&[STAND_IN, STAND_IN, CLAUDE]);
+    world.is_done(&task, "Review");
+    assert_eq!(world.runs(), Some(3));
+}

@@ -912,6 +912,7 @@ pub fn optional_advice() -> OptionalAdvice {
 
 pub fn off_step() -> OffStep {
     OffStep {
+        shares_agent: Some(true),
         id: s("p-3"),
         name: s("Watch"),
         after: 2,
@@ -2268,8 +2269,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         ("BringBack", json!({"requestId": "1", "leftOut": "l"})),
         (
+            "StepAgent",
+            json!({"phaseId":"p","accountId":"a","signedIn":"m1","asks":asks()}),
+        ),
+        (
             "ByItself",
-            json!({"accountId": "a", "phases": [{"phaseId": "p", "generation": 0}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 0, "holds": false},
+            json!({"agents":[{"phaseId":"p","accountId":"a"}],"accountId": "a", "phases": [{"phaseId": "p", "generation": 0}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 0, "holds": false},
             "asks": asks(), "keep": true, "startsFrom": "main", "tries": 0}),
         ),
         (
@@ -2280,7 +2285,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("PaidByUse", json!({"mark": "m2", "number": 3})),
         (
             "StartByItself",
-            json!({"requestId": "1", "accountId": "a", "phases": [{"phaseId": "p", "generation": 0}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": true},
+            json!({"agents":[{"phaseId":"p","accountId":"a"}],"requestId": "1", "accountId": "a", "phases": [{"phaseId": "p", "generation": 0}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": true},
             "publication": 1, "newest": 1, "plan": 1, "asks": asks(), "startsFrom": "main", "tries": 3}),
         ),
         ("AskFirst", json!({"requestId": "1", "number": 1})),
@@ -2802,6 +2807,11 @@ pub fn full_task() -> Task {
     Task {
         artifacts: vec![task_artifact()],
         starts_itself: Some(StartsItself {
+            agents: Some(vec![PlannedAgent {
+                phase_id: s("p-1"),
+                account_id: s("codex"),
+                asks: Some(asks()),
+            }]),
             number: 3,
             account_id: s("codex"),
             phase_ids: vec![s("p-1")],

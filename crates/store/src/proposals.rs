@@ -683,6 +683,7 @@ impl Store {
             let of = of.filter(|(phase, _)| what.contains(&phase.name));
             let of: Vec<_> = of.map(|(_, id)| (id.clone(), 0)).collect();
             let by_itself = ByItself {
+                agents: &[],
                 account,
                 phases: &of,
                 policy: on.policy,

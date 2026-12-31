@@ -153,7 +153,9 @@ async fn next_of(
     .await?;
     // The owner opened earlier work again since. Or it ran for somebody else than the yes names, or
     // nobody knows for whom.
-    if row.try_get("undone")? || row.try_get::<Option<String>, _>("signed_in")? != one.signed_in {
+    if row.try_get("undone")?
+        || row.try_get::<Option<String>, _>("signed_in")? != one.on(phase).signed_in
+    {
         return Ok(Next::Nothing);
     }
     let files: Option<String> = row.try_get("files")?;

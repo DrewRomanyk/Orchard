@@ -1999,6 +1999,7 @@ async fn an_approved_start_after_news_is_a_new_beginning() -> Result<()> {
             start.policy.route = AccountKind::Antigravity.route();
         }
         let starts = ByItself {
+            agents: &[],
             account,
             phases: &[(second.phase.clone(), second.generation)],
             policy: start.policy,

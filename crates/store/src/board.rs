@@ -786,6 +786,7 @@ impl<'a> Look<'a> {
         let one = known.beforehand.as_ref()?;
         let next = one.phases.first();
         let position = next.or(one.may_try())?.position;
+        let agent = one.on(&next.or(one.may_try())?.id);
         let says = match one.ended {
             Some(why) => {
                 let what = match next {
@@ -793,6 +794,20 @@ impl<'a> Look<'a> {
                     None => "Orchard does not send it back by itself any more",
                 };
                 let mut says = format!("{what}, because {}.", why.words());
+                if !one.agents.is_empty()
+                    && let Some(lost) = &one.lost
+                    && let Some(step) = one.phases.iter().chain(&one.begun).find(|s| &s.id == lost)
+                    && matches!(why, Ended::Account | Ended::SignedIn)
+                {
+                    let name = known.name_of(Step::Phase(step.position));
+                    let account = &one.on(lost).name;
+                    let reason = if why == Ended::Account {
+                        "account changed"
+                    } else {
+                        "sign-in changed"
+                    };
+                    says = format!("{name} stopped automatic starts. The {account} {reason}.");
+                }
                 if let (Ended::TakenBack, Some(phase)) = (why, &one.working) {
                     says += &format!(" {phase} has already started. Stop it there.");
                 }
@@ -811,32 +826,52 @@ impl<'a> Look<'a> {
                 let title = |id: &String| self.title(id);
                 let starts = steps.next().map(|step| {
                     let later: Vec<_> = steps.collect();
-                    wait::starts(step, &one.name, before, &holding, &later, title)
+                    wait::starts(
+                        step,
+                        &agent.name,
+                        before,
+                        &holding,
+                        if one.agents.is_empty() { &later } else { &[] },
+                        title,
+                    )
                 });
                 let parts: Vec<_> = starts.into_iter().chain(one.says_tries()).collect();
                 let mut says = parts.join(" ");
-                if one.signed_in.is_none() {
-                    says += &format!(" {}", runs_as(&one.name));
+                if agent.signed_in.is_none() {
+                    says += &format!(" {}", runs_as(&agent.name));
                 }
                 if known.held {
                     says += " But the project is paused. Nothing starts before it goes on.";
                 }
-                match one.may_spend {
+                match agent.may_spend {
                     true => says,
                     false => format!(
                         "{says} But first decide what {} may spend. Until then nothing starts.",
-                        one.name
+                        agent.name
                     ),
                 }
             }
         };
         Some(StartsView {
             number: one.number,
-            account: one.account.clone(),
+            account: one.default.account.clone(),
+            agents: one
+                .agents
+                .iter()
+                .map(|(phase, a)| {
+                    (
+                        phase.clone(),
+                        crate::Agent {
+                            account: a.account.clone(),
+                            asks: a.asks.clone(),
+                        },
+                    )
+                })
+                .collect(),
             by: one.by.clone(),
             at: one.at,
             phases: one.phases.iter().map(|phase| phase.id.clone()).collect(),
-            asks: one.asks.clone(),
+            asks: one.default.asks.clone(),
             ended: one.ended,
             tries: one.tries,
             used: one.used,

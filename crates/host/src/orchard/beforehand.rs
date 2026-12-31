@@ -436,11 +436,35 @@ impl Orchard {
         Err(Refusal::new(Problem::Outdated, why))
     }
 
+    pub(super) async fn step_agents(
+        &self,
+        tap: Tap<'_>,
+        steps: Option<&[crate::types::StepAgent]>,
+    ) -> Reply<Vec<store::StepAgent>> {
+        let mut agents = Vec::new();
+        for step in steps.unwrap_or_default() {
+            let asks = super::asks::asked(step.asks.as_ref());
+            self.can_ask_later(tap, &step.account_id, &asks).await?;
+            let checked = self
+                .by_itself(tap, &step.account_id, &step.signed_in, &asks)
+                .await?;
+            agents.push(store::StepAgent {
+                phase: step.phase_id.clone(),
+                account: step.account_id.clone(),
+                policy: checked.policy,
+                signed_in: step.signed_in.clone(),
+                asks,
+            });
+        }
+        Ok(agents)
+    }
+
     /// What starts by itself with the owner's yes to a brief or a design, as it was on screen.
     pub(super) async fn with_the_yes<'a>(
         &self,
         tap: Tap<'_>,
         starts: Option<&'a crate::types::ByItself>,
+        agents: &'a [store::StepAgent],
         phases: &'a [(String, i64)],
         asks: &'a store::Asks,
     ) -> Reply<Option<ByItself<'a>>> {
@@ -449,6 +473,7 @@ impl Orchard {
         };
         let (account, who) = (&starts.account_id, &starts.signed_in);
         Ok(Some(ByItself {
+            agents,
             phases,
             before: starts_shown(&starts.before),
             pause: pause_shown(starts.pause, starts.pace),
@@ -474,6 +499,7 @@ impl Orchard {
             self.same_person(account, signed_in)?;
         }
         Ok(ByItself {
+            agents: &[],
             account,
             phases: &[],
             policy: self.tools.policy(&view),

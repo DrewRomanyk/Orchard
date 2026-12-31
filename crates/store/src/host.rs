@@ -228,6 +228,7 @@ impl Store {
         .await?;
         if is_another {
             end_with_account(&mut tx, space, id, OTHER_SETTINGS).await?;
+            crate::beforehand::lost_account(&mut tx, space, id).await?;
         }
         sqlx::query(
             "INSERT INTO accounts(space,id,name,kind,balanced,by_use) VALUES (?,?,?,?,?,?)
@@ -265,12 +266,9 @@ impl Store {
         .await?;
         for account in &gone {
             end_with_account(&mut tx, space, account, OTHER_SETTINGS).await?;
+            crate::beforehand::lost_account(&mut tx, space, account).await?;
         }
         for forget in [
-            "UPDATE beforehand SET ended='account' WHERE space=?1 AND ended IS NULL AND account IN
-                (SELECT id FROM accounts WHERE space=?1
-                AND (by_use IS NOT NULL OR substr(id,1,length(?2))=?2)
-                AND id NOT IN (SELECT value FROM json_each(?3)))",
             "UPDATE accounts SET balanced=0, by_use=NULL, budget='not_set', choice=choice+1
             WHERE space=?1 AND (by_use IS NOT NULL OR substr(id,1,length(?2))=?2)
                 AND id NOT IN (SELECT value FROM json_each(?3))

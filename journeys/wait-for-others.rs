@@ -535,6 +535,7 @@ async fn an_approval_names_no_phase_that_had_a_worker() -> Result<()> {
         // Everything is as the page shows it.
         let starts = StartsByItself {
             starts: ByItself {
+                agents: &[],
                 account: "codex",
                 phases: &[(phase.0.clone(), ran)],
                 policy: order().policy,
@@ -3316,5 +3317,127 @@ async fn a_no_of_the_owner_holds_whatever_the_base_branch_says_after_it() -> Res
 
     desk.take_back(&task).await?;
     assert_eq!(merged(&desk).await?, [&*result], "an earlier result");
+    Ok(())
+}
+
+#[tokio::test]
+async fn each_step_uses_only_its_own_approved_agent() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    desk.store
+        .save_account("home", "other", "Other", AccountKind::Codex)
+        .await?;
+    done(
+        desk.store
+            .set_budget(tap(), "other", Budget::NoLimit, Budget::NotSet)
+            .await?,
+    );
+    let task = desk.ready("Quiet hours").await?;
+    let all = desk.phases(&task).await?;
+    let phases = [(all[0].0.clone(), 0), (all[1].0.clone(), 0)];
+    let from = desk.starts_from().await?;
+    let mut second = orchard_store::StepAgent {
+        phase: phases[1].0.clone(),
+        account: "other".into(),
+        policy: order().policy,
+        signed_in: Some("second".into()),
+        asks: Asks {
+            model: Some("review".into()),
+            effort: Some("high".into()),
+        },
+    };
+    let approve = async |agents: &[orchard_store::StepAgent]| {
+        desk.store
+            .start_by_itself(
+                tap(),
+                &task,
+                StartsByItself {
+                    starts: ByItself {
+                        agents,
+                        account: "codex",
+                        phases: &phases,
+                        policy: order().policy,
+                        signed_in: Some("first"),
+                        before: StartsShown::default(),
+                        asks: &Asks::NOTHING,
+                        pause: PauseShown::default(),
+                        keep: false,
+                        starts_from: &from,
+                        tries: 1,
+                    },
+                    publication: 1,
+                    newest: 1,
+                    plan: 0,
+                },
+            )
+            .await
+    };
+    let late = Tapped::Refused(Refusal::Outdated);
+    assert_eq!(approve(&[second.clone(), second.clone()]).await?, late);
+    second.phase = all[2].0.clone();
+    assert_eq!(approve(std::slice::from_ref(&second)).await?, late);
+    second.phase = phases[1].0.clone();
+    sqlx::query("UPDATE phases SET part_of='Work',shares_agent=1 WHERE task=? AND position<=2")
+        .bind(&task)
+        .execute(&desk.raw)
+        .await?;
+    assert_eq!(approve(std::slice::from_ref(&second)).await?, late);
+    sqlx::query("UPDATE phases SET shares_agent=0 WHERE task=?")
+        .bind(&task)
+        .execute(&desk.raw)
+        .await?;
+    done(approve(std::slice::from_ref(&second)).await?);
+    desk.restart().await?;
+    let store = &desk.store;
+    let order2 = Order {
+        account: "other",
+        asks: &second.asks,
+        ..order()
+    };
+    let refused = Refusal::Handoff(Blocked::AskOwner);
+    assert_eq!(
+        store
+            .start_approved("home", &phases[0].0, "base", order2, Some("second"))
+            .await?
+            .unwrap_err(),
+        refused
+    );
+    let built = store
+        .start_approved("home", &phases[0].0, "base", order(), Some("first"))
+        .await?
+        .unwrap();
+    desk.finish(&built).await?;
+    let next = store.to_start("home").await?.remove(0);
+    assert_eq!(next.account, "other");
+    assert_eq!(next.asks, second.asks);
+    assert_eq!(next.signed_in, second.signed_in);
+    for wrong in [
+        order(),
+        Order {
+            asks: &Asks::NOTHING,
+            ..order2
+        },
+    ] {
+        assert_eq!(
+            store
+                .start_approved("home", &next.phase, "base", wrong, Some("second"))
+                .await?
+                .unwrap_err(),
+            refused
+        );
+    }
+    assert_eq!(
+        store
+            .start_approved("home", &next.phase, "base", order2, Some("first"))
+            .await?
+            .unwrap_err(),
+        refused
+    );
+    assert!(store.to_start("home").await?.is_empty());
+    let ended = desk.plan(&task).await?.starts.unwrap();
+    assert!(
+        ended.says.contains("Verify") && ended.says.contains("Other"),
+        "{}",
+        ended.says
+    );
     Ok(())
 }

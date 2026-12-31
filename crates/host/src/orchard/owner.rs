@@ -2534,6 +2534,9 @@ impl OwnerDesk for Orchard {
         }
         let starts = accept.starts_itself.as_ref();
         let asks = asks::asked(starts.and_then(|starts| starts.asks.as_ref()));
+        let agents = self
+            .step_agents(tap, starts.and_then(|s| s.agents.as_deref()))
+            .await?;
         if let Some(starts) = starts {
             self.can_ask_later(tap, &starts.account_id, &asks).await?;
         }
@@ -2549,7 +2552,9 @@ impl OwnerDesk for Orchard {
             closes: &closes,
             stops: &stops,
             undoes: &accept.undoes,
-            starts: self.with_the_yes(tap, starts, &phases, &asks).await?,
+            starts: self
+                .with_the_yes(tap, starts, &agents, &phases, &asks)
+                .await?,
         };
         let done = did(self.store.accept_brief(tap, task, shown).await?)?;
         let done = done.map(|published| published.fenced);
@@ -2563,6 +2568,9 @@ impl OwnerDesk for Orchard {
         let tap = tap(owner, &approval.request_id);
         let starts = approval.starts_itself.as_ref();
         let asks = asks::asked(starts.and_then(|starts| starts.asks.as_ref()));
+        let agents = self
+            .step_agents(tap, starts.and_then(|s| s.agents.as_deref()))
+            .await?;
         if let Some(starts) = starts {
             self.can_ask_later(tap, &starts.account_id, &asks).await?;
         }
@@ -2621,7 +2629,9 @@ impl OwnerDesk for Orchard {
                 (None, Some(true)) => Some(orchard_store::Reviewed::Without),
                 (None, _) => None,
             },
-            starts: self.with_the_yes(tap, starts, &phases, &asks).await?,
+            starts: self
+                .with_the_yes(tap, starts, &agents, &phases, &asks)
+                .await?,
             drafts: drafts.as_ref().map(Drafts::right),
             optional: &chosen,
             rollouts: &rights.given(),
@@ -2638,12 +2648,14 @@ impl OwnerDesk for Orchard {
     async fn start_by_itself(&self, owner: &str, task: &str, new: StartByItself) -> Reply<Task> {
         let tap = tap(owner, &new.request_id);
         let (account, phases) = (&new.account_id, workers(&new.phases));
+        let agents = self.step_agents(tap, new.agents.as_deref()).await?;
         let asks = asks::asked(new.asks.as_ref());
         self.can_ask_later(tap, account, &asks).await?;
         let _turn = self.owner_turn.lock().await;
         let starts = self.by_itself(tap, account, &new.signed_in, &asks);
         let shown = StartsByItself {
             starts: ByItself {
+                agents: &agents,
                 phases: &phases,
                 before: starts_shown(&new.before),
                 pause: pause_shown(new.pause, new.pace),
