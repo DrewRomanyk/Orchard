@@ -160,7 +160,7 @@ type Then = Omit<Pausing["goesOn"][number], "generation"> & { at?: string };
 /** An account in a sentence. A tap that lets something start there says that it uses the owner's Claude plan. */
 function On({ accounts, id }: { accounts: Account[] | undefined; id: string }) {
   const account = accounts?.find((one) => one.id === id);
-  const label = account && billing(account);
+  const label = account && account.billed !== "nobody" && billing(account);
   return <><Inert text={accountName(accounts, id)} />{label && ` (${label})`}{account?.extraAccess && <> (<Inert text={account.extraAccess} />)</>}</>;
 }
 

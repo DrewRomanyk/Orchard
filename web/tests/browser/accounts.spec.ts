@@ -513,7 +513,8 @@ test("an account of a plugin says that nothing starts on it, and stands in no li
   await orchard.open("accounts");
   const gone = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex through t3-code" }) });
   await expect(gone).toContainText(why);
-  await expect(gone.getByText("Billing")).toHaveCount(0);
+  await expect(gone.getByText("Billing unknown", { exact: true })).toBeVisible();
+  await expect(gone.getByText("Billing", { exact: true })).toHaveCount(0);
   await expect(gone.getByRole("button", { name: /Ask/ })).toHaveCount(0);
   await orchard.open("tasks/t-logs");
   const open = await picker(page.getByRole("region", { name: "Start Build" }));
