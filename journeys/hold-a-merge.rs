@@ -3003,3 +3003,93 @@ async fn the_merge_question_needs_a_free_tap_and_no_rule_to_do_it() -> Result<()
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn previewing_acceptance_changes_no_right_and_matches_the_later_merge() -> Result<()> {
+    for findings in [false, true] {
+        let change = Change::open().await?;
+        let store = &change.desk.store;
+        let result = change.sent("one").await?;
+        change
+            .reads(&but(good("one"), "approvals", Some(Value::Number(0.))))
+            .await?;
+        change
+            .sql(
+                "UPDATE phases SET review=0;
+            UPDATE results SET decision=NULL, decided_at=NULL, decided_by=NULL",
+            )
+            .await?;
+        if findings {
+            sqlx::query("UPDATE results SET review='findings' WHERE id=?")
+                .bind(&result)
+                .execute(&change.desk.raw)
+                .await?;
+        }
+        let there = store.artifact("home", &change.id).await?.unwrap().artifact;
+        let preview = async |id: &str| {
+            store
+                .merge_after_acceptance("home", &there, &change.kind, id)
+                .await
+        };
+        // Unaccepted takes precedence over a review on this exact sending.
+        let reason = Merging::Unaccepted;
+        assert_eq!(preview("another result").await?, reason);
+        assert_eq!(preview(&result).await?, Merging::Free);
+        change.rests_as(reason, "before the tap").await?;
+        if findings {
+            change.sql("UPDATE phases SET review=1").await?;
+            assert_eq!(
+                preview(&result).await?,
+                Merging::Unreviewed,
+                "a required review must be clear"
+            );
+            change.sql("UPDATE phases SET review=0").await?;
+        }
+        sqlx::query(
+            "UPDATE results SET decision='accepted',decided_at='today',decided_by='Kim' WHERE id=?",
+        )
+        .bind(&result)
+        .execute(&change.desk.raw)
+        .await?;
+        goes(change.by_rule().await?);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn previewing_acceptance_after_withdrawal_frees_only_the_same_work() -> Result<()> {
+    for files in ["base", "different"] {
+        let change = Change::open().await?;
+        let (desk, task) = (&change.desk, &change.task);
+        change.sent("one").await?;
+        desk.take_back(task).await?;
+        let last = desk.phases(task).await?.len() - 1;
+        let hand = done(desk.start(task, last).await?);
+        desk.store.lease(&hand.worker, order().policy).await?;
+        let next = desk.propose_files(&hand, files).await?;
+        let there = desk
+            .store
+            .artifact("home", &change.id)
+            .await?
+            .unwrap()
+            .artifact;
+        let preview = desk
+            .store
+            .merge_after_acceptance("home", &there, &change.kind, &next)
+            .await?;
+        change
+            .rests_as(Merging::TakenBack, "a preview grants no right")
+            .await?;
+        done(desk.decide(&desk.store, tap(), &next).await?);
+        if files == "base" {
+            assert_eq!(preview, Merging::Free);
+            goes(change.by_rule().await?);
+        } else {
+            assert_eq!(preview, Merging::TakenBack);
+            change
+                .rests_as(preview, "these files were never sent")
+                .await?;
+        }
+    }
+    Ok(())
+}
