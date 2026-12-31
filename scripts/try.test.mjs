@@ -64,6 +64,7 @@ const END = { is: "tried", passed: 5, failed: 0, skipped: 0, code: 0, tests: [],
 test("no words of a try sound like a check that passed, and nothing without a test is good", () => {
   const good = sayEnd(END, SHA);
   assert.deepEqual([good.code, good.text], [0, "Nothing failed at aaaaaaa on a computer of GitHub: 5 tried. This is no check and counts for no merge."]);
+  assert.equal(sayEnd({ ...END, passed: 87, failed: 1, skipped: 1, code: 1 }, SHA).title, "Try (no check) — 1 failed, 87 passed, 1 skipped");
   const others = [
     [1, /^FAILED .*: 2 of 5\n {2}a b\n {2}c\n\nwhy$/s, { ...END, passed: 3, failed: 2, code: 1, tests: ["a b", "c"], why: "why" }],
     [1, /^FAILED .*: 0 of 5, and it ended with 3/, { ...END, code: 3 }],
@@ -81,6 +82,7 @@ test("no words of a try sound like a check that passed, and nothing without a te
     const said = sayEnd(end, SHA);
     assert.equal(said.code, code);
     assert.match(said.text, words);
+    assert.doesNotMatch(said.title, /all passed/);
   }
   for (const { text } of [good, ...others.map(([, , end]) => sayEnd(end, SHA))]) assert.doesNotMatch(text, /\bpass(ed)?\b|\bgreen\b|\bsuccess/i);
   assert.match(sayEnd({ ...END, notTried: ["Not tried: x needs y"] }, SHA).text, /\nNot tried: x needs y$/);
@@ -361,7 +363,7 @@ test("a try is started for exactly this commit and says in a few lines what fail
   assert.equal(code, 1, said);
   const started = asked.find(one => one.includes("dispatches"));
   assert(started.includes(`ref=main`) && started.includes(`inputs[commit]=${git("rev-parse", "HEAD")}`) && started.includes('inputs[what]={"tests":["journeys/a.rs"],"times":2}'), started);
-  assert.match(said, /^Tries \w{7}: https:\/\/github\.com\/a\/b\/actions\/runs\/100\nFAILED at \w{7} on a computer of GitHub: 1 of 2\n {2}a it_breaks\n\nleft is not right\n\nIn .*, tools 30 s, build 1\.7 min, play 7 s\. All of it: \S+\/100\.log\n$/);
+  assert.match(said, /^Tries \w{7}: https:\/\/github\.com\/a\/b\/actions\/runs\/100\nTry \(no check\) — 1 failed, 1 passed, 0 skipped\nFAILED at \w{7} on a computer of GitHub: 1 of 2\n {2}a it_breaks\n\nleft is not right\n\nIn .*, tools 30 s, build 1\.7 min, play 7 s\. All of it: \S+\/100\.log\n$/);
   assert(!existsSync(join(root, "home/.cache/orchard/tries/door")), "the next one may ask");
 });
 
@@ -369,7 +371,7 @@ test("a try waits while two checks need the computers, and goes if one comes bac
   const wait = [{ ...job("rust:1/2", "queued") }], both = [{ ...check(1), jobs: [job("Build")] }, { ...check(2), jobs: playingAtOnce(45) }];
   const first = await tries({ runs: both, then: [{ 2: DONE }, {}, {}, { 2: { status: "in_progress", jobs: wait } }, {}, {}, {}, { 2: DONE }, {}, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
   assert.equal(first.code, 0, first.said);
-  assert.match(first.said, /^Waits: 2 checks may want 56 of GitHub's 56 computers\.\nTries .*\nIt lost its place, most likely to a check, and waits for one again\.\nTries .*\nNothing failed/);
+  assert.match(first.said, /^Waits: 2 checks may want 56 of GitHub's 56 computers\.\nTries .*\nIt lost its place, most likely to a check, and waits for one again\.\nTries .*\nTry \(no check\) — all passed \(5 passed, 0 skipped\)\nNothing failed/);
   assert.equal(first.asked.filter(one => one.includes("runs/102/cancel")).length, 1);
   const { stdout } = spawnSync(process.execPath, ["scripts/try.mjs", "--waits"], { cwd: repo, encoding: "utf8", env: { ...process.env, HOME: join(root, "home") } });
   assert.match(stdout, /^Of 1 tries since .* UTC, 1 were put off because running checks may have wanted all 56 computers of GitHub, 0 of them while there was really none left\. Those that began waited \d+ s in the middle and \d+ s at most, all their waits together\. 0 of them never began or still wait\. 1 had to make room for a check after they began\.\n$/);
@@ -380,7 +382,7 @@ test("one group can take a try's place for a waiting Linux job, and the try star
   const runs = [{ ...group(1), jobs: [{ ...job("Group on Mac / play", "queued"), labels: ["macos-15"] }] }];
   const result = await tries({ runs, then: [{}, {}, waits, {}, {}, {}, { 1: DONE }, {}, {}, {}, { 102: DONE }], log: logOf(END) }, "journeys/a.rs");
   assert.equal(result.code, 0, result.said);
-  assert.match(result.said, /^Tries .*\nIt lost its place,.*[\s\S]*Tries .*\nNothing failed/);
+  assert.match(result.said, /^Tries .*\nIt lost its place,.*[\s\S]*Tries .*\nTry \(no check\) — all passed \(5 passed, 0 skipped\)\nNothing failed/);
   assert.equal(result.asked.filter(one => one.includes("runs/101/cancel")).length, 1);
   assert.equal(result.asked.filter(one => one.includes("dispatches")).length, 2);
 });
@@ -704,6 +706,28 @@ function played(what, env = {}) {
   const { stdout, status } = spawnSync(process.execPath, ["scripts/try.mjs", "--play"], { cwd: repo, encoding: "utf8", env: { ...own, WHAT: JSON.stringify(what), COMMIT: SHA, ...env } });
   return { stdout, status, end: endOf(stdout) };
 }
+test("the try summary and the local answer count the same tests even when the job is green", async () => {
+  const file = join(root, "summary");
+  writeFileSync(join(repo, "scripts/a.test.mjs"), `import { test } from "node:test";
+test("works", () => {});
+test("breaks", () => { throw new Error("## misleading title"); });
+test.skip("later", () => {});`);
+  for (const [words, code, title] of [
+    ["", 1, "1 failed, 1 passed, 1 skipped"],
+    [" works", 0, "all passed (1 passed, 0 skipped)"],
+    [" missing", 3, "no result"],
+  ]) {
+    writeFileSync(file, "");
+    const { status, end } = played({ tests: ["scripts/a.test.mjs" + words] }, { GITHUB_STEP_SUMMARY: file });
+    assert.equal(status, 0);
+    const line = "Try (no check) — " + title;
+    assert.equal(readFileSync(file, "utf8"), "## " + line + "\n");
+    const result = await tries({ then: [{}, {}, { 100: DONE }], log: logOf(end) }, "scripts/a.test.mjs" + words);
+    assert.equal(result.code, code, result.said);
+    assert.equal(result.said.split("\n")[1], line);
+  }
+});
+
 test("only a try of played pages keeps its failed pictures and traces, across commands", () => {
   const output = join(root, "outputs"), env = { PATH: join(root, "bin") + delimiter + process.env.PATH,
     RUNNER_TEMP: root, GITHUB_OUTPUT: output, GITHUB_TOKEN: "private" };
