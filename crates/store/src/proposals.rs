@@ -138,9 +138,20 @@ impl TryFrom<KeptWait> for LineWait {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PackOrigin {
+    Orchard,
+    Folder,
+    Bundle,
+}
+
 /// A workflow as it was when the list was made. Its tasks get exactly this one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Workflow {
+    /// Absent on lists saved before the source was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<PackOrigin>,
     /// What a person reads.
     pub name: String,
     /// The whole of it as JSON.

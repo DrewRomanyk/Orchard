@@ -51,12 +51,14 @@ fn workflows() -> BTreeMap<String, Workflow> {
         skills: vec!["review".into()],
     });
     let change = Workflow {
+        origin: None,
         name: "Build a change".into(),
         snapshot: r#"{"version":1}"#.into(),
         phases: phases.into(),
         optional: vec![],
     };
     let unused = Workflow {
+        origin: None,
         name: "Unused".into(),
         snapshot: "{}".into(),
         phases: vec![],

@@ -573,6 +573,19 @@ impl Orchard {
         around.by_lead = self.store.lead_may_accept(SPACE, task).await?;
         around.without = self.all_without(&view, &project, &around).await?;
         let mut shown = show::task(&view, &around);
+        if let Some(version) = &mut shown.workflow_version
+            && self
+                .store
+                .newer_workflow_copy(
+                    SPACE,
+                    &view.summary.project,
+                    orchard_packs::workflow_copy::BUILD,
+                    &view.snapshot,
+                )
+                .await?
+        {
+            version.push_str(" (newer copy saved)");
+        }
         if let (Some(sent), Some(one)) = (&mut shown.pull_request, &view.sending)
             && sent.state == SendingState::Half
         {
@@ -1558,26 +1571,19 @@ impl OwnerDesk for Orchard {
     }
 
     async fn packs(&self) -> Reply<Vec<Pack>> {
-        let own = self.own_pack().await?;
-        let orchard = self.clone();
-        let (alone, bundles) = blocking(move || orchard.attached()).await?;
-        // By its place, because any pack can call itself anything.
-        let from = |pack: &orchard_packs::Pack| match pack.folder.parent() == own.folder.parent() {
-            true => PackFrom::Orchard,
-            false => PackFrom::Folder,
-        };
-        let alone = alone.ready.iter().map(|pack| (pack, from(pack)));
-        let bundled = bundles.ready.iter().flat_map(|bundle| &bundle.packs);
-        let bundled = bundled.map(|pack| (pack, PackFrom::Bundle));
-        let all = alone.chain(bundled);
-        Ok(all
-            .map(|(pack, from)| show::pack(pack, from, &own))
+        let (own, packs) = self.all_packs().await?;
+        Ok(packs
+            .iter()
+            .map(|(pack, origin)| show::pack(pack, *origin, &own))
             .collect())
     }
 
     async fn skill_text(&self, pack: &str, skill: &str) -> Reply<SkillText> {
         let (_, packs) = self.all_packs().await?;
-        let mut packs = packs.into_iter().filter(|one| one.name == pack);
+        let mut packs = packs
+            .into_iter()
+            .map(|(p, _)| p)
+            .filter(|one| one.name == pack);
         let mut skills = packs.next().into_iter().flat_map(|one| one.skills);
         let found = skills.find(|one| one.name == skill);
         let found = found.ok_or_else(|| nothing_here("skill"))?;
@@ -2396,12 +2402,11 @@ impl OwnerDesk for Orchard {
             return Ok(vec![]);
         }
         let tasks = self.store.task_lines(SPACE, None).await?;
-        let packs = self.packs().await?;
         let lists = lists.into_iter();
         let flows = self.workflows().await?;
         Ok(lists
             .map(|one| {
-                let mut shown = lists::shown(one.clone(), &tasks, &packs);
+                let mut shown = lists::shown(one.clone(), &tasks);
                 if one.decision.is_none() {
                     for line in &mut shown.tasks {
                         let id = &line.workflow.id;

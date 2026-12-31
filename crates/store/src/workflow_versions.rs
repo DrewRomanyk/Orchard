@@ -76,6 +76,18 @@ fn what(request: &str) -> String {
 }
 
 impl Store {
+    /// A later save applies to future tasks only. The first yes still starts the kept copy.
+    pub async fn newer_workflow_copy(
+        &self,
+        space: &str,
+        project: &str,
+        workflow: &str,
+        kept: &str,
+    ) -> Result<bool> {
+        let latest = current(&mut *self.0.acquire().await?, space, project, workflow).await?;
+        Ok(latest.is_some_and(|(_, _, snapshot)| snapshot != kept))
+    }
+
     pub async fn workflow_versions(
         &self,
         space: &str,

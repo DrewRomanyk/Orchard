@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, path::Path};
 use orchard_packs::{Pack, Skill, Snapshot, Workflow, load_packs};
 use orchard_store::{
     AccountView, Designing, Finding, FindingAnswer, FolderRead, Known, MessageView, Named,
-    PhaseSummary, PhaseView, ResultView, Returned, RunView, TaskView, TryView, Worker,
+    PackOrigin, PhaseSummary, PhaseView, ResultView, Returned, RunView, TaskView, TryView, Worker,
 };
 
 use super::{Orchard, Reply, SPACE, blocking, newer, nothing_here, optional, show};
@@ -274,24 +274,29 @@ pub(super) fn subject_revision(designs: bool, publication: i64) -> String {
 
 /// What a task keeps of its workflow. `fingerprint` differs as soon as anything in `text` does.
 pub struct Kept {
+    pub origin: PackOrigin,
     pub workflow: Workflow,
     pub text: String,
     pub fingerprint: String,
 }
 
 /// `None` if the pack has no such workflow. The skill for workers is always Orchard's `own`.
-pub fn kept(pack: &Pack, workflow: &str, own: &Pack) -> Option<Kept> {
+pub fn kept(pack: &Pack, workflow: &str, own: &Pack, origin: PackOrigin) -> Option<Kept> {
     let mut snapshot = pack.snapshot(workflow)?;
     let for_workers = own.skills.iter().filter(|skill| skill.name == FOR_WORKERS);
     snapshot.skills.retain(|skill| skill.name != FOR_WORKERS);
     snapshot.skills.extend(for_workers.cloned());
     let text = serde_json::to_string(&snapshot).expect("a workflow is JSON");
     let fingerprint = if workflow == orchard_packs::workflow_copy::BUILD {
-        hash(&format!("{}:{text}", super::workflows::provider(pack, own)))
+        hash(&format!(
+            "{}:{text}",
+            super::workflows::provider(pack, origin)
+        ))
     } else {
         hash(&text)
     };
     Some(Kept {
+        origin,
         fingerprint,
         workflow: snapshot.workflow,
         text,
@@ -541,24 +546,30 @@ pub(super) fn has_only_news(brief: &str) -> bool {
 }
 
 impl Orchard {
-    /// Read again every time, so an edited pack counts for the next task. One that is broken is
-    /// left out, and Settings says why.
-    fn packs(&self) -> Vec<Pack> {
-        let (alone, bundles) = self.attached();
-        let bundled = bundles.ready.into_iter().flat_map(|bundle| bundle.packs);
-        alone.ready.into_iter().chain(bundled).collect()
-    }
-
     pub(super) async fn own_pack(&self) -> Reply<Pack> {
         let folder = self.options.own_pack.clone();
         blocking(move || own_pack(&folder)).await?
     }
 
     /// Orchard's own pack, and all that a task can use.
-    pub(super) async fn all_packs(&self) -> Reply<(Pack, Vec<Pack>)> {
+    pub(super) async fn all_packs(&self) -> Reply<(Pack, Vec<(Pack, PackOrigin)>)> {
         let own = self.own_pack().await?;
         let orchard = self.clone();
-        Ok((own, blocking(move || orchard.packs()).await?))
+        let (alone, bundles) = blocking(move || orchard.attached()).await?;
+        // By its place, because any pack can call itself anything.
+        let alone = alone.ready.into_iter().map(|pack| {
+            let origin = if pack.folder.parent() == own.folder.parent() {
+                PackOrigin::Orchard
+            } else {
+                PackOrigin::Folder
+            };
+            (pack, origin)
+        });
+        let bundled = bundles.ready.into_iter().flat_map(|bundle| bundle.packs);
+        let packs = alone
+            .chain(bundled.map(|p| (p, PackOrigin::Bundle)))
+            .collect();
+        Ok((own, packs))
     }
 
     pub(super) async fn task_view(&self, task: &str) -> Reply<TaskView> {

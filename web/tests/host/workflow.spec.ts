@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { useRepository, newTask } from "../browser/orchard.ts";
-import { expect, test } from "./orchard.ts";
+import { expect, test, toTask } from "./orchard.ts";
 
 test.use({ packs: fileURLToPath(new URL("packs", import.meta.url)) });
 
@@ -103,4 +103,113 @@ test("the count includes another project's task even when this copy has never be
   await page.getByRole("button", { name: "Save new version" }).click();
   await expect(page.getByText(/Project copy · Version 1/)).toBeVisible();
   await expect(page.getByText(/All projects and versions · 1 open task uses it/)).toBeVisible();
+});
+
+test("a blocked shared copy still leads from Settings to an editable project copy", async ({ page, orchard }) => {
+  await orchard.open("projects/new");
+  await useRepository(page);
+  await page.getByLabel("Repository folder").fill(orchard.repo);
+  await page.getByLabel("Name", { exact: true }).fill("Bells");
+  await page.getByRole("button", { name: "Add project" }).click();
+  await expect(page).toHaveURL(/#\/projects\/(?!new)/);
+  const bells = page.getByRole("radio", { name: /^Bells(?: · Own copy)?$/ });
+  const change = async (text: string, version: number) => {
+    await bells.check();
+    await page.getByRole("button", { name: "Edit a copy" }).click();
+    await page.getByRole("button", { name: /^Implement/ }).click();
+    await page.getByRole("textbox", { name: "Instruction", exact: true }).fill(text);
+    await page.getByText("Compare with the original", { exact: true }).click();
+    await page.getByRole("button", { name: "Save new version" }).click();
+    await expect(page.getByText(`Project copy · Version ${version}`, { exact: false })).toBeVisible();
+  };
+  const open = async () => {
+    await page.goto(`${orchard.url}#/packs`);
+    await page.getByRole("link", { name: /^Build a change/ }).click();
+  };
+  await open();
+  await change("Keep the bells.", 1);
+  // Only the absent shared provider is simulated. The project edits reach the real Host.
+  await page.route("**/api/workflow-copies", async (route) => {
+    const response = await route.fetch();
+    const [copy] = await response.json();
+    await route.fulfill({ response, json: [{ ...copy, scope: "all", blocked: "Enable the original pack.", target: undefined }, copy] });
+  });
+  await page.goto(`${orchard.url}#/packs`);
+  await page.reload();
+  await page.getByRole("link", { name: /Build a change.*Enable the original pack/ }).click();
+  await expect(page.getByText(/Enable the original pack/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Edit a copy" })).toHaveCount(0);
+  await change("Keep the bells quiet.", 2);
+});
+
+test("before Send a brief names the copy it kept, even after another save", async ({ page, orchard }) => {
+  await toTask(page, orchard, "Build a change");
+  const send = page.getByRole("region", { name: "Send brief r1" });
+  await expect(send).toBeVisible();
+  await expect(send).not.toContainText("Version");
+  await page.goto(`${orchard.url}#/packs`);
+  await page.getByRole("link", { name: /^Build a change/ }).click();
+  await page.getByRole("radio", { name: "Bells" }).check();
+  const settings = page.url();
+  const save = async (instruction: string, version: number) => {
+    await page.getByRole("button", { name: "Edit a copy" }).click();
+    await page.getByRole("button", { name: /^Draft the design/ }).click();
+    await page.getByRole("textbox", { name: "Instruction", exact: true }).fill(instruction);
+    await page.getByText("Compare with the original", { exact: true }).click();
+    await page.getByRole("button", { name: "Save new version" }).click();
+    await expect(page.getByText(`Project copy · Version ${version}`, { exact: false })).toBeVisible();
+  };
+  await save("Include the quiet hours.", 1);
+  const id = await page.evaluate(async () => {
+    const headers = { accept: "application/json", "content-type": "application/json", "x-orchard-page-key": localStorage.getItem("orchard.page-key") ?? "" };
+    const [copy] = await (await fetch("/api/workflow-copies", { headers })).json();
+    const body = { requestId: crypto.randomUUID(), title: "Evening bells", outcome: "Quiet at night.", workflow: copy.flow.id, fingerprint: copy.flow.fingerprint, design: "## Outcome\n\nQuiet at night." };
+    const response = await fetch(`/api/projects/${copy.scope}/tasks`, { method: "POST", headers, body: JSON.stringify(body) });
+    if (!response.ok) throw new Error(await response.text());
+    return (await response.json()).id;
+  });
+  await page.goto(`${orchard.url}#/tasks/${id}`);
+  await expect(send).toContainText("Build a change · This project · Version 1");
+  await expect(send).not.toContainText("newer copy saved");
+  await page.goto(settings);
+  await save("Include the morning bells.", 2);
+  await page.goto(`${orchard.url}#/tasks/${id}`);
+  await expect(send).toContainText("Build a change · This project · Version 1");
+  await expect(send).toContainText("newer copy saved");
+  await expect(send).not.toContainText("Version 2");
+});
+
+test("a shared edit and restore name the project that keeps its own copy", async ({ page, orchard }) => {
+  await orchard.open("projects/new");
+  await useRepository(page);
+  await page.getByLabel("Repository folder").fill(orchard.repo);
+  await page.getByLabel("Name", { exact: true }).fill("Lights");
+  await page.getByRole("button", { name: "Add project" }).click();
+  await expect(page).toHaveURL(/#\/projects\/(?!new)/);
+  await page.goto(`${orchard.url}#/packs`);
+  await page.getByRole("link", { name: /^Build a change/ }).click();
+  const button = (name: string | RegExp) => page.getByRole("button", { name, exact: typeof name === "string" });
+  const edit = async (text: string) => {
+    await button("Edit a copy").click();
+    await button(/^Implement/).click();
+    await page.getByRole("textbox", { name: "Instruction", exact: true }).fill(text);
+    await page.getByText("Compare with the original", { exact: true }).click();
+  };
+  await page.getByRole("radio", { name: "Lights" }).check();
+  await edit("Keep the lights on.");
+  await button("Save new version").click();
+  await expect(page.getByText(/Project copy · Version 1/)).toBeVisible();
+  await page.getByRole("radio", { name: /All projects/ }).check();
+  await expect(page.getByRole("radio", { name: /Lights · Own copy/ })).toBeVisible();
+  await edit("Keep the bells quiet.");
+  const except = "All projects except Lights";
+  await expect(page.getByRole("region", { name: "Edit a copy" })).toContainText(except);
+  await button("Save new version").click();
+  await expect(page.getByText(`${except} · Version 1`, { exact: false })).toBeVisible();
+  await page.getByText("Compare with the supplied version", { exact: true }).click();
+  await expect(page.locator("details[open]").filter({ has: button("Restore supplied version") })).toContainText(except);
+  await button("Restore supplied version").click();
+  await expect(page.getByText(`${except} · Version 2`, { exact: false })).toBeVisible();
+  await page.getByRole("radio", { name: /Lights · Own copy/ }).check();
+  await expect(page.getByText(/Project copy · Version 1/)).toBeVisible();
 });

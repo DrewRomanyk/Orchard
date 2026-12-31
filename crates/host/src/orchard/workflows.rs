@@ -4,7 +4,7 @@ use orchard_packs::{
     Pack, Snapshot,
     workflow_copy::{BUILD, EditStep, Origins},
 };
-use orchard_store::{NewWorkflowVersion, WorkflowVersion};
+use orchard_store::{NewWorkflowVersion, PackOrigin, WorkflowVersion};
 use serde_json::{Value, json};
 
 use super::{
@@ -20,18 +20,21 @@ use crate::{
 
 pub(super) struct Workflows {
     pub(super) own: Pack,
-    packs: Vec<Pack>,
+    packs: Vec<(Pack, PackOrigin)>,
     copies: Vec<WorkflowVersion>,
 }
 
 // Built-in packs can move with the application. A private pack is authorized at its real folder.
-pub(super) fn provider(pack: &Pack, own: &Pack) -> String {
-    if pack.folder.parent() == own.folder.parent() {
-        "orchard".into()
-    } else {
+pub(super) fn provider(pack: &Pack, origin: PackOrigin) -> String {
+    let path = || {
         hash(&crate::secret::hex(
             pack.folder.as_os_str().as_encoded_bytes(),
         ))
+    };
+    match origin {
+        PackOrigin::Orchard => "orchard".into(),
+        PackOrigin::Folder => path(),
+        PackOrigin::Bundle => format!("bundle/{}", path()),
     }
 }
 
@@ -76,13 +79,13 @@ impl Workflows {
     fn supplied(&self, id: &str) -> Option<Kept> {
         self.packs
             .iter()
-            .find_map(|p| brief::kept(p, id, &self.own))
+            .find_map(|(p, origin)| brief::kept(p, id, &self.own, *origin))
     }
     fn provider(&self) -> Option<String> {
         self.packs
             .iter()
-            .find(|p| p.workflows.iter().any(|w| w.id == BUILD))
-            .map(|p| provider(p, &self.own))
+            .find(|(p, _)| p.workflows.iter().any(|w| w.id == BUILD))
+            .map(|(p, origin)| provider(p, *origin))
     }
     fn selected(&self, project: &str) -> Option<&WorkflowVersion> {
         let find = |s: &str| self.copies.iter().find(|c| c.scope == s);
@@ -98,6 +101,7 @@ impl Workflows {
             }
             let workflow = read(&copy.snapshot).ok()?.workflow;
             return Some(Kept {
+                origin: supplied.origin,
                 workflow,
                 text: copy.snapshot.clone(),
                 fingerprint: hash(&copy.snapshot),
@@ -108,7 +112,7 @@ impl Workflows {
     pub(super) fn all(&self, project: &str) -> Vec<Kept> {
         self.packs
             .iter()
-            .flat_map(|p| &p.workflows)
+            .flat_map(|(p, _)| &p.workflows)
             .filter_map(|w| self.resolve(project, &w.id))
             .collect()
     }
@@ -322,7 +326,10 @@ mod tests {
         let packs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs");
         let mut flows = Workflows {
             own: Pack::load(&packs.join("orchard")).unwrap(),
-            packs: vec![Pack::load(&packs.join("engineering")).unwrap()],
+            packs: vec![(
+                Pack::load(&packs.join("engineering")).unwrap(),
+                PackOrigin::Orchard,
+            )],
             copies: vec![],
         };
         let supplied = flows.resolve("p", BUILD).unwrap();
@@ -341,8 +348,9 @@ mod tests {
                 snapshot: original.to_string(),
             });
         }
-        flows.packs[0].version = "9.0.0".into();
+        flows.packs[0].0.version = "9.0.0".into();
         flows.packs[0]
+            .0
             .skills
             .iter_mut()
             .for_each(|s| s.text.push_str("New skill."));

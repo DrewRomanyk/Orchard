@@ -17,7 +17,7 @@ import { useChange, useDraft } from "../ui/use.ts";
 import { Compared } from "./DesignView.tsx";
 import { comparedWith, changesIn, copyOf, edit, type Draft, type DraftStep, type Edit, type Lane } from "./workflowDraft.ts";
 
-export function WorkflowCopy({ flow, project, copy, close }: { flow: Workflow; project: Project | undefined; copy: Copy | undefined; close: () => void }) {
+export function WorkflowCopy({ flow, project, copy, shared, close }: { shared: string; flow: Workflow; project: Project | undefined; copy: Copy | undefined; close: () => void }) {
   const scope = project?.id ?? "all";
   const key = JSON.stringify(["workflow copy", scope, flow.id]);
   const [kept, keep] = useDraft<{ base: string; draft: Draft }>(key);
@@ -28,7 +28,7 @@ export function WorkflowCopy({ flow, project, copy, close }: { flow: Workflow; p
   const [error, tell] = useState("");
   const save = useChange();
   const steps = draft.lanes.flatMap(({ name: lane, steps }) => steps.map(({ key, source, step: { name, purpose, proof } }) => ({ ...(source && { id: key }), lane, name, purpose, proof })));
-  const shown = useShown({ scope, base: flow.fingerprint, compared, steps }, { scope: "the project", base: "the workflow", compared: "the supplied version", steps: () => undefined });
+  const shown = useShown({ scope, applies: project?.name ?? shared, base: flow.fingerprint, compared, steps }, { scope: "the project", applies: "which projects use it", base: "the workflow", compared: "the supplied version", steps: () => undefined });
   const [selected, select] = useState<string>();
   const beside = useRoomForPanel();
   const panel = useId();
@@ -52,7 +52,7 @@ export function WorkflowCopy({ flow, project, copy, close }: { flow: Workflow; p
     <section aria-label="Edit a copy" className="grid grid-cols-[minmax(0,1fr)] gap-3">
       <header>
         <h2 className="text-lg font-semibold">Edit a copy</h2>
-        <p className="text-sm text-muted-foreground">{project ? <ProjectName of={project} /> : "All projects"} · Current tasks stay as they are.</p>
+        <p className="text-sm text-muted-foreground">{project ? <ProjectName of={project} /> : <Inert text={shared} />} · Current tasks stay as they are.</p>
       </header>
       <Place id={save.place} />
       {stale && <p role="alert">This workflow changed. Your edits are here. Compare them with the latest version before saving.</p>}
@@ -97,7 +97,7 @@ export function WorkflowCopy({ flow, project, copy, close }: { flow: Workflow; p
           </div>
         ))}
           {stale ? <Button onClick={() => { shown.read(shown.round); keep({ base: flow.fingerprint, draft: latest }); }}>Use the latest version as the base</Button> :
-            <Act look="go" change={save} shown={shown} onAct={({ scope, ...body }) => void save.send<Copy[], SaveWorkflow>(paths.saveWorkflow(scope), body, {
+            <Act look="go" change={save} shown={shown} onAct={({ scope, applies: _, ...body }) => void save.send<Copy[], SaveWorkflow>(paths.saveWorkflow(scope), body, {
               shows: paths.read.workflowCopies, say: "Workflow saved. Current tasks stay as they are.", sent: key, refused: ({ message }) => tell(message), next: close,
             })}>Save new version</Act>}
         </div>}</More>

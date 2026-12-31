@@ -15,7 +15,7 @@ import { phasesOfFlow } from "../ui/phases.ts";
 import { ProjectName } from "../ui/project.tsx";
 import { go, cameBack, closeThis, href, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
 import { useChange, useRead, useReads } from "../ui/use.ts";
-import { count, NEW_AGENT, quoted, suggestionWords } from "../ui/words.ts";
+import { count, list, NEW_AGENT, quoted, suggestionWords } from "../ui/words.ts";
 import { acceptWords, isForLead, stateOf } from "./acceptDraft.ts";
 import { Folder, Off, SkillText, Source, wordsOf } from "./Packs.tsx";
 import { Button } from "../components/button.tsx";
@@ -61,8 +61,8 @@ export function WorkflowPage({ id }: { id: string }) {
       {({ packs, bundles, copies }) => {
         const one = known(id, packs, bundles);
         const copy = id === BUILD ? copyFor(copies, scope) : undefined;
-        if (copy && (!one || copy.blocked || copy.target !== one.flow.fingerprint)) return <Unavailable copy={copy} />;
-        return one ? <FlowDetail key={scope} {...one} copy={copy} scope={scope} bundles={bundles} /> : (
+        if (copy && (!one || copy.blocked || copy.target !== one.flow.fingerprint)) return <Unavailable copy={copy} copies={copies} scope={scope} />;
+        return one ? <FlowDetail key={scope} {...one} copies={copies} copy={copy} scope={scope} bundles={bundles} /> : (
           <Missing title="This workflow does not exist" why="No pack has it any more. A task that began with it keeps it.">
             <p><a href={ALL}>All workflows</a></p>
           </Missing>
@@ -72,22 +72,39 @@ export function WorkflowPage({ id }: { id: string }) {
   );
 }
 
-function Unavailable({ copy }: { copy: Copy }) {
+function sharedScope(projects: Project[], copies: Copy[]) {
+  const own = new Set(copies.map((one) => one.scope));
+  const names = projects.filter(({ id }) => own.has(id)).map(({ name }) => name);
+  return names.length ? `All projects except ${list(names)}` : "All projects";
+}
+
+function Scope({ projects, scope, copies }: { projects: Project[]; scope: string; copies: Copy[] }) {
+  const place = usePlace();
+  const choose = (id?: string) => go(href(place.path, { scope: id }));
+  return (
+    <fieldset><legend className={HEAD}>Use for</legend>
+      <Choices className="max-w-96">
+        <Choice group="scope" title={<Inert text={sharedScope(projects, copies)} />} checked={scope === "all"} onChoose={() => choose()} />
+        {projects.map((one) => <Choice key={one.id} group="scope" title={<><ProjectName of={one} />{copies.some((copy) => copy.scope === one.id) && " · Own copy"}</>} checked={scope === one.id} onChoose={() => choose(one.id)} />)}
+      </Choices>
+    </fieldset>
+  );
+}
+
+function Unavailable({ copy, scope, copies }: { copy: Copy; scope: string; copies: Copy[] }) {
+  const projects = useRead(paths.read.projects);
   return <section className="grid gap-4 p-4">
     <a href={ALL}>All workflows</a><Title name={copy.flow.name}><Inert text={copy.flow.name} /></Title>
+    <Wait of={projects} what="projects">{(all) => <Scope projects={all} scope={scope} copies={copies} />}</Wait>
     <p>Version {copy.revision} · <Inert text={copy.blocked ?? "The supplied workflow changed. Reload to compare it again."} /></p>
     {copy.flow.phases.map((step) => <div key={step.name}><h2 className={HEAD}><Inert text={step.name} /></h2><p><Inert text={step.purpose} /></p><p>Done when · <Inert text={step.proof} /></p></div>)}
   </section>;
 }
 
-function FlowDetail({ flow: supplied, pack, bundles, words, copy, scope }: Known & { bundles: Bundles; copy: Copy | undefined; scope: string }) {
+function FlowDetail({ flow: supplied, pack, bundles, words, copy, copies, scope }: Known & { bundles: Bundles; copies: Copy[]; copy: Copy | undefined; scope: string }) {
   const flow = copy?.flow ?? supplied;
   const who = useWhoAccepts(flow, scope);
   const [editing, edit] = useState(false);
-  const place = usePlace();
-  const restore = useChange();
-  const compared = copy?.target ?? supplied.fingerprint;
-  const shown = useShown({ scope, base: flow.fingerprint, compared, restore: compared }, { scope: "the project", base: "the workflow", compared: "the supplied version", restore: "the supplied version" });
   return (
     <div className="mx-auto grid w-full max-w-[calc(var(--col-table)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-7 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
       <header className="grid grid-cols-[minmax(0,1fr)] gap-1">
@@ -101,24 +118,18 @@ function FlowDetail({ flow: supplied, pack, bundles, words, copy, scope }: Known
       </Framed>
       {flow.id === BUILD && <Wait of={who.projects} what="projects">{(projects) => {
         const project = projects.find((one) => one.id === scope);
-        const choose = (id?: string) => go(href(place.path, { scope: id }));
+        const shared = sharedScope(projects, copies);
         return <section className="grid grid-cols-[minmax(0,1fr)] gap-3">
-          <fieldset><legend className={HEAD}>Use for</legend>
-            <Choices className="max-w-96">
-              <Choice group="scope" title="All projects" checked={scope === "all"} onChoose={() => choose()} />
-              {projects.map((one) => <Choice key={one.id} group="scope" title={<ProjectName of={one} />} checked={scope === one.id} onChoose={() => choose(one.id)} />)}
-            </Choices>
-          </fieldset>
-          <p>{copy ? `${copy.scope === "all" ? "All projects" : "Project copy"} · Version ${copy.revision}` : "Supplied version"} · Current tasks stay as they are.</p>
+          <Scope projects={projects} scope={scope} copies={copies} />
+          <p>{copy ? <><Inert text={copy.scope === "all" ? shared : "Project copy"} /> · Version {copy.revision}</> : "Supplied version"} · Current tasks stay as they are.</p>
           {scope !== "all" && !project ? <p>Choose an available project.</p> : editing ?
-            <WorkflowCopy {...{ flow, project, copy }} close={() => edit(false)} /> :
+            <WorkflowCopy {...{ flow, project, copy, shared }} close={() => edit(false)} /> :
             <div><Button onClick={() => edit(true)}>Edit a copy</Button></div>}
-          {copy && copy.target === supplied.fingerprint && !editing && (scope === "all" || project) && <More key={flow.fingerprint + compared} title={copy.source === supplied.fingerprint ? "Compare with the supplied version" : "Compare with the new supplied version"}>{() => <div className="grid gap-3">
-            <Changes all={copy.changes} />
-            <p>Restoring saves another version. Choose who accepts again for new tasks.</p>
-            <Place id={restore.place} />
-            <Act change={restore} shown={shown} onAct={({ scope, ...body }) => void restore.send<Copy[], SaveWorkflow>(paths.saveWorkflow(scope), body, { shows: paths.read.workflowCopies, say: "Supplied version restored for future tasks." })}>Restore supplied version</Act>
-          </div>}</More>}
+          {copy && copy.target && copy.target === supplied.fingerprint && !editing && (scope === "all" || project) && (
+            <More key={flow.fingerprint + copy.target} title={copy.source === copy.target ? "Compare with the supplied version" : "Compare with the new supplied version"}>
+              {() => <Restore copy={copy} scope={scope} compared={copy.target!} applies={project?.name ?? shared} />}
+            </More>
+          )}
         </section>;
       }}</Wait>}
       {!editing && <Lanes {...{ flow, pack, words, who }} />}
@@ -126,6 +137,21 @@ function FlowDetail({ flow: supplied, pack, bundles, words, copy, scope }: Known
       {flow.id !== BUILD && <HowToChange pack={pack} />}
     </div>
   );
+}
+
+function Restore({ copy, scope, compared, applies }: { copy: Copy; scope: string; compared: string; applies: string }) {
+  const restore = useChange();
+  const shown = useShown({ scope, applies, base: copy.flow.fingerprint, compared, restore: compared }, {
+    scope: "the project", applies: "which projects use it", base: "the workflow", compared: "the supplied version", restore: "the supplied version",
+  });
+  return <div className="grid gap-3">
+    <Changes all={copy.changes} />
+    <p><Inert text={applies} /> · Restoring saves another version. Choose who accepts again for new tasks.</p>
+    <Place id={restore.place} />
+    <Act change={restore} shown={shown} onAct={({ scope, applies: _, ...body }) => void restore.send<Copy[], SaveWorkflow>(paths.saveWorkflow(scope), body, {
+      shows: paths.read.workflowCopies, say: "Supplied version restored for future tasks.",
+    })}>Restore supplied version</Act>
+  </div>;
 }
 
 /** Says nothing until the Host counted them. */

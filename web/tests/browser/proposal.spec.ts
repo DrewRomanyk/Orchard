@@ -835,3 +835,11 @@ test("a missing model list cannot hide an alias with a dash", async ({ page, orc
   await expect(decide(page)).toContainText("Opus 5");
   await expect(accept(page)).toBeEnabled();
 });
+
+test("a list kept before the source was recorded does not claim to know the pack's origin", async ({ page, orchard }) => {
+  const task = orchard.mock.proposes().tasks[0]!;
+  delete task.workflow.packFrom;
+  await orchard.open(AT);
+  await expect(line(page, task.title)).toContainText(`The source of ${task.workflow.name} was not recorded.`);
+  await expect(line(page, task.title)).not.toContainText("which is not Orchard’s own");
+});

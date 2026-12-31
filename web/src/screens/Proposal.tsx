@@ -306,7 +306,7 @@ function Task({ line, list, project, initiative, shows, fold, agent, left, toggl
         </div>
         {gone ? <p id={whyOf(list, line)} tabIndex={-1}>{because === undefined ? "Left out. No task is made of it." : <>Left out too, because it waits for “<Inert text={because} />”.</>}</p> : (
           <>
-            {workflow.packFrom !== "orchard" && <p>Its workflow <Inert text={workflow.name} /> comes from the pack <Inert text={workflow.pack} />, which is not Orchard’s own.</p>}
+            {workflow.packFrom === undefined ? <p>The source of <Inert text={workflow.name} /> was not recorded.</p> : workflow.packFrom !== "orchard" && <p>Its workflow <Inert text={workflow.name} /> comes from the pack <Inert text={workflow.pack} />, which is not Orchard’s own.</p>}
             {workflow.version && <p><Inert text={workflow.version} /></p>}
             {workflow.stale && <p role="alert"><Inert text={workflow.stale} /></p>}
             <WholeWay workflow={workflow.name} steps={stepsOf(line, list)} agent={agent} />

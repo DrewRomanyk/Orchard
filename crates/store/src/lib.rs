@@ -142,8 +142,8 @@ pub use pauses::{ENDED_BY_PAUSE, PauseShown, PauseView, Paused, Running};
 pub use plugins::{LeftRun, Named, OfPlugin, PluginRun, Steered, Wrote};
 pub use projects::{Agent, Allows, LeadSetting, NewProject, Settings};
 pub use proposals::{
-    Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, OpenList, ProposalView,
-    Proposed, StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
+    Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, OpenList, PackOrigin,
+    ProposalView, Proposed, StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
 };
 pub use read::{Decision as Decided, *};
 pub use readers::ReaderView;
