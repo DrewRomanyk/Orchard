@@ -1,3 +1,4 @@
+import { errorMonitor } from "node:events";
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +13,7 @@ export interface Orchard {
   url: string;
   /** Use before opening the page. Chrome retries a lost answer on a reused connection by itself. */
   oneRequestPerConnection: () => void;
+  watchNavigation: () => void;
   /** Signs in and opens an address such as `tasks/t-late`. */
   open: (address?: string) => Promise<void>;
   /**
@@ -26,6 +28,7 @@ export const test = base.extend<{ orchard: Orchard }>({
   orchard: async ({ page, reuseContext }, use) => {
     const mock = new Mock();
     await strictly(page, reuseContext, mock, undefined, (url, server) => use({
+      watchNavigation: () => watchNavigation(page, server),
       oneRequestPerConnection: () => { server.maxRequestsPerSocket = 1; },
       mock, url, sent: () => mock.posts.filter(({ path }) => !path.endsWith("/seen")),
       open: async (address = "") => {
@@ -36,6 +39,30 @@ export const test = base.extend<{ orchard: Orchard }>({
     }));
   },
 });
+
+/** For #541. Keep only times, local ports and errors, never the sign-in address. */
+function watchNavigation(page: Page, server: import("node:http").Server): void {
+  const events: string[] = [];
+  const record = (what: string) => events.push(`${Date.now()} ${what}`);
+  const listening = () => record(`listening ${(server.address() as import("node:net").AddressInfo).port}`);
+  listening();
+  server.on("listening", listening);
+  server.on("close", () => record("server closed"));
+  server.on(errorMonitor, (error: NodeJS.ErrnoException) => record(`server error ${error.code}`));
+  server.on("connection", (socket) => {
+    const port = socket.remotePort;
+    record(`connected ${port}`);
+    socket.on(errorMonitor, (error: NodeJS.ErrnoException) => record(`socket ${port} error ${error.code}`));
+    socket.on("close", (failed) => record(`closed ${port} error=${failed}`));
+  });
+  server.on("request", (req) => { if (req.url === "/") record(`document ${req.socket.remotePort}`); });
+  page.on("request", (request) => { if (request.isNavigationRequest()) record("navigation"); });
+  page.on("requestfailed", (request) => {
+    if (!request.isNavigationRequest()) return;
+    record(`failed ${request.failure()?.errorText}`);
+    console.log("Mock navigation (ms)", events.join(", "));
+  });
+}
 
 /** Holds a request at the mock until the test releases it. WebKit can go past a Playwright route. */
 export function holdRequest(mock: Mock, method: "GET" | "POST", path: string) {
