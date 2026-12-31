@@ -61,11 +61,12 @@ test("the owner opens the page of a result, and stops it", async ({ page, orchar
   mock.previewIs("open");
   await expect(link(page)).toBeVisible();
 
-  mock.slow = 1500;
+  const pendingChange = mock.holdChange();
   await stop(page).click();
+  await pendingChange.asked;
   // Before anybody answers, the owner is done with it.
   await expect(link(page)).toHaveCount(0, { timeout: 1000 });
-  mock.slow = 0;
+  pendingChange.release();
   await expect(part(page)).toContainText("It is being stopped.");
   await expect(stop(page)).toHaveCount(0);
   await expect(go(page)).toHaveCount(0);

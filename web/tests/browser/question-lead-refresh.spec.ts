@@ -36,10 +36,12 @@ test("an unanswered retry leaves the question and draft alone", async ({ page, o
   await card.getByRole("radio", { name: /Something else/ }).check();
   const draft = card.getByRole("textbox", { name: "Your answer in your own words" });
   await draft.fill("Keep this draft");
-  orchard.mock.slow = 400;
+  const pendingChange = orchard.mock.holdChange();
   await card.getByText("Ask the Lead instead").click();
   await card.getByRole("button", retry).click();
+  await pendingChange.asked;
   await expect(card.getByText("Asking Claude Code. This can take half a minute.")).toBeVisible();
+  pendingChange.release();
   await expect(card.getByText(/^Asked at .*: Claude Code has not answered yet\./)).toBeVisible();
   await expect(card.getByRole("button", retry)).toBeVisible();
   await expect(draft).toHaveValue("Keep this draft");
@@ -98,13 +100,15 @@ test("the owner can ask the tool again where they write to the Lead, and goes on
   // The plan stands in sight beside it also while nobody knows yet whether the tool is ready.
   await expect(send).toHaveAccessibleDescription("Claude plan Still checking.");
   await audit(page);
-  mock.slow = 400;
+  const pendingChange = mock.holdChange();
   mock.toolSays = { available: true, asking: undefined, why: undefined } as object;
   await page.getByRole("button", { name: /^Who answers: Claude Code/ }).click();
   // What stands there about each tool, and not once more about the one that is chosen.
   const who = page.getByRole("dialog").getByRole("region", { name: "Claude Code", exact: true });
   await who.getByRole("button", retry).click();
+  await pendingChange.asked;
   await expect(who.getByText("Asking Claude Code. This can take half a minute.")).toBeVisible();
+  pendingChange.release();
   await expect(who.getByText(/^Asked at .*: Claude Code is ready\.$/)).toBeFocused();
   await expect(who.getByRole("button", retry)).toHaveCount(0);
   await page.keyboard.press("Escape");
