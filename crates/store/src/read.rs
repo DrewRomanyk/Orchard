@@ -843,13 +843,19 @@ impl Limits {
         self.on_plan(id, who).find(|h| h.shown).map(|h| &h.limit)
     }
 
-    pub(crate) fn holds(&self, id: &str, who: Option<&str>, model: Option<&str>) -> bool {
+    pub(crate) fn for_model<'a>(
+        &'a self,
+        id: &'a str,
+        who: Option<&'a str>,
+        model: Option<&str>,
+    ) -> Option<&'a AtLimit> {
         self.on_plan(id, who)
-            .any(|h| !h.free.iter().any(|m| m.as_deref() == model))
+            .find(|h| !h.free.iter().any(|m| m.as_deref() == model))
+            .map(|h| &h.limit)
     }
 
-    pub(crate) fn contains_key(&self, id: &str) -> bool {
-        self.for_plan(id, None).is_some()
+    pub(crate) fn holds(&self, id: &str, who: Option<&str>, model: Option<&str>) -> bool {
+        self.for_model(id, who, model).is_some()
     }
 }
 
@@ -875,7 +881,7 @@ pub(crate) async fn limits(
         crate::limits::recoveries!(),
         ", holds AS (SELECT h.*,
             -- A fallback keeps its own model hold even when an ordinary run clears the account display.
-            NOT recovered AND NOT (h.lighter AND EXISTS (SELECT 1 FROM worked w
+            NOT recovered AND NOT (h.lighter AND json_array_length(h.hit_models)=1 AND EXISTS (SELECT 1 FROM worked w
                 WHERE w.account=h.account AND w.person IS h.person AND NOT w.lighter
                 AND w.started_at>h.ended_at AND (h.person IS NOT NULL OR h.account NOT IN plans))) AS shown
             FROM recovery h),
@@ -884,7 +890,8 @@ pub(crate) async fn limits(
             CASE WHEN guessed THEN (SELECT max(k.until_at) FROM holds k WHERE k.shown AND k.account=h.account
                 AND k.person IS h.person AND NOT k.guessed AND k.until_at>unixepoch(h.ended_at)) END AS named
             FROM holds h)
-        SELECT account, person, detail, strftime('%Y-%m-%dT%H:%M:%SZ',until_at,'unixepoch'), until_at, guessed,
+        SELECT account, person, detail, strftime('%Y-%m-%dT%H:%M:%SZ',coalesce(named,until_at),'unixepoch'),
+            coalesce(named,until_at), guessed AND named IS NULL,
             shown AND named IS NULL, proven, CASE WHEN recovered THEN hit_models END
         FROM timed WHERE unixepoch()-?2<min(until_at,coalesce(named,until_at))
         -- The last row counts: what a tool said before a guess, and of those the one that takes longest.

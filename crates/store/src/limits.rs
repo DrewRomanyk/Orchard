@@ -196,9 +196,12 @@ macro_rules! limit_facts {
                     iif(limited_until>0 AND datetime(limited_until,'unixepoch') IS NOT NULL,
                         limited_until, unixepoch(ended_at)+3600) AS until_at,
                     limited_until<=0 OR datetime(limited_until,'unixepoch') IS NULL AS guessed,
-                    (SELECT json_group_array(DISTINCT m.model)
+                    (SELECT coalesce(nullif(json_group_array(DISTINCT m.model) FILTER (WHERE m.answered),'[]'),
+                        -- A single recorded default names the request when nobody answered.
+                        CASE WHEN n.asked_model IS NULL AND count(DISTINCT m.model)=1
+                            THEN json_array(NULL,min(m.model)) END)
                         FROM run_models m WHERE m.space=n.space AND m.phase=n.phase
-                        AND m.generation=n.generation AND (n.asked_model IS NULL OR m.answered)) AS models
+                        AND m.generation=n.generation) AS models
                 FROM runs n WHERE space=?1 AND limited_until IS NOT NULL
                 UNION ALL
                 SELECT rowid, account, NULL, asked_model, at, 'Usage limit reached.', signed_in, lighter, until_at, guessed, models
@@ -234,21 +237,23 @@ macro_rules! needed {
 
 pub(crate) use needed;
 
-// NULL in either list means the tool's own choice. A named request and the model
-// that answered it both count. A Claude hit with no identity has no safe match.
+// Answers take precedence over requests. Only a request with no answer can have
+// two names (the tool's own choice, NULL, and its recorded default).
 macro_rules! recoveries {
     () => {
         concat!(
             crate::limits::needed!(),
             ", tried AS MATERIALIZED (SELECT h.*,
-                json_insert(coalesce(h.models,'[]'),'$[#]',h.asked_model) AS hit_models,
+                coalesce(nullif(h.models,'[]'),json_array(h.asked_model)) AS hit_models,
                 (SELECT json_group_array(DISTINCT m.value)
-                    FROM worked w, json_each(json_insert(coalesce(w.models,'[]'),'$[#]',w.asked_model)) m
+                    FROM worked w, json_each(coalesce(nullif(w.models,'[]'),json_array(w.asked_model))) m
                     WHERE w.account=h.account AND w.person IS h.person AND w.started_at>h.ended_at
                     AND (h.person IS NOT NULL OR h.account NOT IN plans)) AS proven
                 FROM needed h),
-            recovery AS (SELECT t.*, EXISTS (SELECT 1 FROM json_each(t.hit_models) m
-                JOIN json_each(t.proven) p ON p.value IS m.value) AS recovered FROM tried t) "
+            recovery AS (SELECT t.*, CASE WHEN EXISTS (SELECT 1 FROM json_each(t.hit_models) WHERE value IS NULL)
+                THEN EXISTS (SELECT 1 FROM json_each(t.hit_models) m JOIN json_each(t.proven) p ON p.value IS m.value)
+                ELSE NOT EXISTS (SELECT value FROM json_each(t.hit_models) EXCEPT SELECT value FROM json_each(t.proven))
+                END AS recovered FROM tried t) "
         )
     };
 }
@@ -844,7 +849,7 @@ pub(crate) async fn reached(
         }
         Step::Backup => limits(&mut *tx, space, 0)
             .await?
-            .for_plan(&onto, person)
+            .for_model(&onto, person, model.as_deref())
             .is_some(),
     };
     let asks = after(Ended {
@@ -896,28 +901,29 @@ async fn fruitless(tx: &mut SqliteConnection, worker: &Worker) -> Result<usize> 
 /// works on the lighter model, so there that model has to be at its limit too.
 pub(crate) async fn is_at_limit(tx: &mut SqliteConnection, worker: &Worker) -> Result<bool> {
     let space = &*worker.space;
-    let (account, person, lighter): (String, Option<String>, Option<String>) =
-        sqlx::query_as(concat!(
-            "SELECT account, signed_in, iif(",
-            on_lighter!(),
-            ", asked_model, NULL) FROM runs n WHERE space=? AND phase=? AND generation=?"
-        ))
-        .bind(space)
-        .bind(&worker.phase)
-        .bind(worker.generation)
-        .fetch_one(&mut *tx)
-        .await?;
-    if limits(&mut *tx, space, 0)
+    let row = sqlx::query(concat!(
+        "SELECT account, signed_in, asked_model, ",
+        on_lighter!(),
+        " AS lighter FROM runs n WHERE space=? AND phase=? AND generation=?"
+    ))
+    .bind(space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .fetch_one(&mut *tx)
+    .await?;
+    let account = row.try_get("account")?;
+    let person = row.try_get("signed_in")?;
+    let model = row.try_get("asked_model")?;
+    if !limits(&mut *tx, space, 0)
         .await?
-        .for_plan(&account, person.as_deref())
-        .is_none()
+        .holds(account, person, model)
     {
         return Ok(false);
     }
-    let Some(model) = lighter else {
+    if !row.try_get::<bool, _>("lighter")? {
         return Ok(true);
-    };
-    let busy = busy_model(tx, space, &account, person.as_deref(), Some(&model), 0).await?;
+    }
+    let busy = busy_model(tx, space, account, person, model, 0).await?;
     Ok(busy.is_some())
 }
 
@@ -935,6 +941,7 @@ async fn busy_model(
         recoveries!(),
         "SELECT until_at, guessed FROM recovery r WHERE account=?3 AND (?5 IS NULL OR r.person IS NULL OR r.person=?5)
         AND NOT recovered AND EXISTS (SELECT 1 FROM json_each(r.hit_models) WHERE value IS ?4)
+        AND NOT EXISTS (SELECT 1 FROM json_each(r.proven) WHERE value IS ?4)
         ORDER BY until_at DESC, guessed LIMIT 1"
     ))
     .bind(space)
@@ -1056,7 +1063,7 @@ async fn read(
                 busy_model(tx, space, &account, person, asks.model.as_deref(), SETTLES).await?
             }
             Step::Reset | Step::Backup => busy
-                .for_plan(&account, person)
+                .for_model(&account, person, asks.model.as_deref())
                 .map(|limit| (limit.until_at, limit.guessed)),
         };
         let (busy, guessed) = busy.unwrap_or_default();
