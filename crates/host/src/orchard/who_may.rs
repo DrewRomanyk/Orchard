@@ -506,7 +506,7 @@ impl Orchard {
     /// Until then the Lead and the worker may do nothing there without asking either, so it names theirs.
     pub(super) async fn acts_after_draft(
         &self,
-        known: &Known,
+        known: &Arc<Known>,
         there: &ArtifactView,
         shown: Option<&[RuleHere]>,
     ) -> Reply<Vec<ActsThen>> {

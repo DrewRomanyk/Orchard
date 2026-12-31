@@ -934,7 +934,7 @@ impl Orchard {
     /// waits for it, so nobody is asked about one that nothing can happen to.
     async fn after_draft(
         &self,
-        known: &Known,
+        known: &Arc<Known>,
         there: &ArtifactView,
         rules: &[RuleHere],
     ) -> Reply<Option<AfterDraft>> {
