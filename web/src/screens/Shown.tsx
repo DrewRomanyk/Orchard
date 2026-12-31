@@ -8,6 +8,7 @@ import { DockBeside, DockPlace } from "../frame/Bar.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
 import { PanelLink, PanelTitle } from "../frame/SidePanel.tsx";
 import { Inert } from "../text/Text.tsx";
+import { menuOf } from "../ui/more.tsx";
 import { Commit, comparisonOf, ExactLink, readComparison, type Target } from "../ui/comparison.tsx";
 import { Act, Output, Quote, Wait, When } from "../ui/parts.tsx";
 import { href, usePlace } from "../ui/route.ts";
@@ -30,8 +31,11 @@ export type Made = "talk" | "changes" | "checks";
 export const panelOf = (what: Made, { taskId, id }: Pick<Phase, "taskId" | "id">, of?: string, since?: string): string => [what, taskId, id, ...(of === undefined ? [] : [since === undefined ? of : `${since}..${of}`])].join(".");
 
 /** Opens it beside the task. From what stands `beside` another page already, it opens the task with it. */
-export const ToMade = ({ what, phase, of, since, beside, ...props }: Omit<ComponentProps<"a">, "href"> & { what: Made; phase: Phase; of?: string | undefined; since?: string | undefined; beside?: true | undefined }) =>
-  (beside ? <a {...props} href={href(["tasks", phase.taskId], { panel: panelOf(what, phase, of, since) })} /> : <PanelLink {...props} panel={panelOf(what, phase, of, since)} />);
+export const ToMade = ({ what, phase, of, since, beside, ...props }: Omit<ComponentProps<"a">, "href"> & { what: Made; phase: Phase; of?: string | undefined; since?: string | undefined; beside?: true | undefined }) => {
+  const panel = panelOf(what, phase, of, since);
+  const menu = what === "changes" && of !== undefined && !beside ? menuOf(panel) : {};
+  return beside ? <a {...props} href={href(["tasks", phase.taskId], { panel })} /> : <PanelLink {...props} {...menu} panel={panel} />;
+};
 
 const NAMES: Record<Made, string> = { talk: "Thread", changes: "Changes", checks: "Checks" };
 

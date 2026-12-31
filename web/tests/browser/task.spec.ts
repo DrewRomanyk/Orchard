@@ -1531,14 +1531,14 @@ test("file links keep the exact comparison across tabs and Back", async ({ page,
 });
 
 test("a commit opens only its own save and a names-only path never borrows a patch", async ({ page, orchard }) => {
-  await orchard.open("tasks/t-late");
   const hash = "a41f09c2be70";
-  const link = page.locator(`a[href$="changes.t-late.t-late-build.${hash}"]`).filter({ has: page.locator("code") }).first();
-  await expect(link).toBeVisible();
   await page.route("**/changes?of=" + hash, async (route) => {
     const got = await route.fetch();
     await route.fulfill({ json: { ...await got.json(), more: [{ path: "left behind.md", added: 0, removed: 18 }] } });
   });
+  await orchard.open("tasks/t-late");
+  const link = page.locator(`a[href$="changes.t-late.t-late-build.${hash}"]`).filter({ has: page.locator("code") }).first();
+  await expect(link).toBeVisible();
   await link.click();
   const panel = beside(page, "Changes");
   await panel.getByText("1 more file changed").click();
