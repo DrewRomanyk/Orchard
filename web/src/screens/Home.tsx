@@ -306,7 +306,7 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
     const fine = few.length === 0 && checks.length > 0 && checks.every(({ state }) => state === "pass");
     return draw(
       <>
-        {task && <AcceptedSteps steps={acceptedByChecks(task)} />}
+        {task && <AcceptedSteps {...acceptedByChecks(task)} />}
         {next?.is === "owner" && <p><Inert text={next.says} /></p>}
         {!(yes.asked && isCut(ready)) && <p className={isCut(ready) ? "line-clamp-2" : ""}><Inert text={ready.summary} /></p>}
         {yes.asked ?? <p className={cn("font-semibold", fine ? "text-done" : "text-foreground")}>{failed ? <Wrong>{ended}</Wrong> : ended}{few.length > 0 && <Inert text={` · ${few.join(" · ")}`} />}</p>}

@@ -2001,7 +2001,11 @@ impl ResultView {
                 .map(|touched| {
                     Ok::<_, sqlx::Error>(CheckLook {
                         because: row.try_get("checks_because")?,
-                        tests: lead_accepts::read(touched)?.others,
+                        tests: {
+                            let mut files = lead_accepts::read(touched)?;
+                            files.checks.append(&mut files.others);
+                            files.checks
+                        },
                     })
                 })
                 .transpose()?,

@@ -1331,6 +1331,11 @@ fn result(result: &store::ResultView) -> PhaseResult {
             .looked
             .as_ref()
             .and_then(|looked| looked.because.clone()),
+        checks_touched: result
+            .looked
+            .as_ref()
+            .filter(|looked| looked.because.is_some() && !looked.tests.is_empty())
+            .map(|looked| looked.tests.clone()),
         test_it: None,
         steered: None,
         findings: (!result.findings.is_empty())

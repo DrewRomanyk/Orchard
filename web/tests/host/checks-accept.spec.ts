@@ -10,6 +10,7 @@ const PLAYED = { timeout: 90_000 };
 const handsIn = (gaps: string[]) => `
 call get_brief {}
 write notes.md right
+write bell.test.ts right
 call finish_phase {"summary": "Wrote it", "gaps": ${JSON.stringify(gaps)}}
 finish
 `;
@@ -22,6 +23,17 @@ const tick = (page: Page) => page.getByRole("checkbox", { name: "Accept a step b
 const start = (page: Page) => dock(page).getByRole("button", { name: "Approve and start with Stand-in" }).click();
 const yes = (orchard: Orchard) => orchard.sent().find(({ path }) => path.endsWith("/approve"))!.body;
 
+async function acceptAfterReading(page: Page) {
+  // The reason can arrive after the result is already on screen.
+  const read = page.getByRole("button", { name: "I read what changed" });
+  const accept = dock(page).getByRole("button", { name: "Accept", exact: true });
+  await expect(async () => {
+    if (await read.isVisible()) await read.click();
+    await expect(accept).toBeEnabled({ timeout: 500 });
+  }).toPass({ timeout: 30_000 });
+  await accept.click();
+}
+
 test("the owner says yes once, and is asked only about the review", async ({ page, orchard }) => {
   orchard.script("review", CLEAR);
   await toApprove(page, orchard, [handsIn([])]);
@@ -30,12 +42,15 @@ test("the owner says yes once, and is asked only about the review", async ({ pag
   // The last result waits there, behind its step.
   await expect(step(page, "Your OK")).toHaveText(/, needs you$/, PLAYED);
   const earlier = "Orchard accepted Implement and Verify because every check passed.";
+  const files = "The checks may use changes to bell.test.ts.";
+  await expect(page.getByRole("region", { name: "What is asked of you" })).toContainText(files);
   await expect(page.getByRole("region", { name: "What is asked of you" })).toContainText(earlier);
   expect(yes(orchard)).toMatchObject({ startsItself: { checksAccept: true } });
   for (const name of ["Implement", "Verify"]) await expect(await made(page, name)).toContainText("Accepted by Orchard, because every check passed");
   const task = page.url();
   await page.goto(`${orchard.url}#/needs-you`);
   await needsYou(page, 1);
+  await expect(page.getByRole("main")).toContainText(files);
   await expect(page.getByRole("main")).toContainText(earlier);
   await page.goto(task);
   await dock(page).getByRole("button", { name: "Accept", exact: true }).click();
@@ -49,14 +64,7 @@ test("a named gap comes to the owner with the reason, and so does each step with
   const main = page.getByRole("main");
   await expect(main).toContainText("Why Orchard did not accept this by itself: The result names a gap.", PLAYED);
   await expect(step(page, "Implement")).toHaveText(/, needs you$/);
-  // The reason can arrive after the result is already on screen.
-  const read = page.getByRole("button", { name: "I read what changed" });
-  const accept = dock(page).getByRole("button", { name: "Accept", exact: true });
-  await expect(async () => {
-    if (await read.isVisible()) await read.click();
-    await expect(accept).toBeEnabled({ timeout: 500 });
-  }).toPass({ timeout: 30_000 });
-  await accept.click();
+  await acceptAfterReading(page);
   // The yes covers the next step too, and its checks have passed already.
   await expect(step(page, "Verify")).toHaveText(/, done$/, PLAYED);
   await expect(await made(page, "Implement")).toContainText("Accepted by you");
@@ -75,4 +83,19 @@ test("taking back the yes while the check runs leaves the result and the next st
   await page.reload();
   await expect(step(page, "Implement")).toHaveText(/, needs you$/);
   await expect(step(page, "Verify")).toHaveText(/, later$/);
+});
+
+test("changing the check itself waits for the owner and stays named at the end", async ({ page, orchard }) => {
+  orchard.script("review", CLEAR);
+  const changes = handsIn([]).replace("write bell.test.ts right", "write check.sh grep -q right notes.md");
+  await toApprove(page, orchard, [changes]);
+  await start(page);
+  await expect(page.getByRole("main")).toContainText("The change touches what a check runs: check.sh.", PLAYED);
+  await expect(step(page, "Implement")).toHaveText(/, needs you$/);
+  await acceptAfterReading(page);
+  await expect(step(page, "Your OK")).toHaveText(/, needs you$/, PLAYED);
+  const asked = page.getByRole("region", { name: "What is asked of you" });
+  await expect(asked).toContainText("Orchard accepted Verify because every check passed.");
+  await expect(asked).not.toContainText("Orchard accepted Implement");
+  await expect(asked).toContainText("The checks may use changes to check.sh.");
 });

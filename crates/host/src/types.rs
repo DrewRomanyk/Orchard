@@ -1967,6 +1967,8 @@ sent! {
         checks_first: bool,
         /// Why the owner has it although they let the checks accept such results.
         checks_left: String,
+        /// Tests or scripts changed in a step that the checks left to the owner.
+        checks_touched: Vec<String>,
         /// Absent once it is decided, and if its phase changed no files.
         test_it: TestIt,
         /// Present if its phase is the independent review.

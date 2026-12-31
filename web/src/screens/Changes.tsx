@@ -140,7 +140,7 @@ function There({ sent, view, artifacts: { open } }: { sent: SentPullRequest; vie
   const { task } = view;
   const artifact = task.artifacts.find(({ artifact }) => artifact.id === sent.artifactId)?.artifact;
   const phase = task.phaseDetails.find((one) => one.result?.id === sent.resultId);
-  const byChecks = acceptedByChecks(task);
+  const { steps: byChecks } = acceptedByChecks(task);
   const address = addressOf(sent);
   const state = standsOf(task, sent);
   // What a step of its bar says already is not said twice.

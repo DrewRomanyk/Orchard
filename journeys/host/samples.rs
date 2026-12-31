@@ -251,6 +251,8 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
             Some(ResultVerdict::Accepted) => None,
         },
         checks_first: None,
+        checks_touched: (decision == Some(ResultVerdict::SentBack))
+            .then(|| vec![s("tests/ring.rs")]),
         checks_left: (decision == Some(ResultVerdict::SentBack))
             .then(|| s("The result names a gap.")),
         test_it: decision.is_none().then(|| TestIt {

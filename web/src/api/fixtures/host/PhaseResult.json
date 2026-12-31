@@ -130,6 +130,9 @@
   {
     "at": "2026-12-21T22:20:00Z",
     "checksLeft": "The result names a gap.",
+    "checksTouched": [
+      "tests/ring.rs"
+    ],
     "commit": "c1",
     "decision": {
       "at": "2026-12-21T22:20:00Z",

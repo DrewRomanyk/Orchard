@@ -3812,6 +3812,8 @@ export type PhaseResult = {
   checksFirst?: boolean,
   /** Why the owner has it although they let the checks accept such results. */
   checksLeft?: string,
+  /** Tests or scripts changed in a step that the checks left to the owner. */
+  checksTouched?: Array<string>,
   /** Absent once it is decided, and if its phase changed no files. */
   testIt?: TestIt,
   /** Present if its phase is the independent review. */

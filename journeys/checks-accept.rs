@@ -318,6 +318,10 @@ impl Trial {
         assert!(!phase.unwrap().checks_first, "it is the owner's now");
         let looked = self.view(result).await?.looked.expect("it was looked at");
         assert_eq!(looked.because.as_deref(), Some(why));
+        assert_eq!(
+            looked.tests,
+            [touched.checks.clone(), touched.others.clone()].concat()
+        );
         self.stays_open(result).await
     }
 

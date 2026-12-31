@@ -20,15 +20,27 @@ export function ChecksAccept({ on, set, can, busy = false }: { on: boolean; set:
     <div className="grid grid-cols-[minmax(0,1fr)]">
       <Tick checked={on} disabled={busy} onTick={set}>Accept a step by itself if every check passes</Tick>
       <p>{on
-        ? "You still accept every review and the last step. Orchard asks if there’s any doubt. Your project settings come first."
+        ? "You still accept every review and the last step."
         : "You accept each step before the next one starts."}</p>
     </div>
   );
 }
 
-export const acceptedByChecks = (task: Task) => task.phaseDetails.flatMap(({ name, status, result }) =>
-  status === "done" && result?.decision?.kind === "accepted" && result.decision.byChecks ? [name] : []);
+export function acceptedByChecks(task: Task) {
+  const steps: string[] = [];
+  const files = new Set<string>();
+  for (const { name, status, result } of task.phaseDetails) {
+    if (status !== "done" || result?.decision?.kind !== "accepted") continue;
+    const { byChecks } = result.decision;
+    if (byChecks) steps.push(name);
+    for (const file of byChecks?.tests ?? result.checksTouched ?? []) files.add(file);
+  }
+  return { steps, files: [...files] };
+}
 
-export function AcceptedSteps({ steps }: { steps: string[] }) {
-  return steps.length > 0 && <p>Orchard accepted <Inert text={list(steps)} /> because every check passed.</p>;
+export function AcceptedSteps({ steps, files }: ReturnType<typeof acceptedByChecks>) {
+  return <>
+    {steps.length > 0 && <p>Orchard accepted <Inert text={list(steps)} /> because every check passed.</p>}
+    {files.length > 0 && <p>The checks may use changes to <Inert text={list(files)} />.</p>}
+  </>;
 }

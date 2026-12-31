@@ -54,7 +54,7 @@ The project lead chose the default on 2026-12-30.
 - **Orchard looks once at each result,** as soon as every check has ended, or nothing will run it any more. What it left to the owner stays theirs, also if a check passes later. A pause holds the look until the project goes on.
 - **A repair is another commit,** so it needs its own checks. An acceptance never moves to it.
 
-It is no word about the work. The page says “by Orchard, because every check passed” and names what the same change touched of the tests, the news say it too, and the owner can reopen the step. A right of the project to [open a pull request by itself](014-publishing.md) still needs that the owner accepted every step.
+The last question and Home name every step Orchard accepted and the tests or scripts those changes touched. A changed check script stays named there even after the owner decides that step. The page says “by Orchard, because every check passed” and names what the same change touched of the tests, the news say it too, and the owner can reopen the step. A right of the project to [open a pull request by itself](014-publishing.md) still needs that the owner accepted every step.
 
 When the owner decides, the task and Home name every step that Orchard accepted. A step that was reopened drops out of that list.
 
