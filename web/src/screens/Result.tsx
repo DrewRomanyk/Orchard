@@ -16,6 +16,7 @@ import { textAt } from "../ui/design.ts";
 import { isLast, isSent } from "../ui/way.ts";
 import { accountName, isFinished, list, short, steeredSays } from "../ui/words.ts";
 import { checksChanged, doubt, onlyPassed, useAccept } from "./Accept.tsx";
+import { afterAcceptance } from "./afterAcceptance.ts";
 import { useWhoGoesOn } from "./AgentLine.tsx";
 import { continuing, factsToGoOn, goesOn, namesToGoOn, wentOn } from "./answer.ts";
 import { BeforeSending, Counted, reviewBy, ReviewOfChange, ReviewSays, SendFindings, useToSend } from "./ChangeReview.tsx";
@@ -312,15 +313,9 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   const toSend = useToSend(task, review);
   const label = !sends ? (task.review ? "Accept review" : toSend > 0 ? "Accept anyway" : "Accept") : isReady(one) && one.of.sends.onto ? `Accept and send it to #${one.of.sends.onto}` : isReady(one) && one.draft ? "Accept and open a draft" : "Accept and open the pull request";
   const yes = useAccept({ id: `d-${phase.id}`, shown, checks, label, accept });
-  const automatic = draft?.stands === "open" && task.artifacts.find(({ artifact }) => artifact.id === draft.artifactId)?.artifact.fields.some(({ name, value }) => name === "auto_merge" && value === true);
   const next = !final ? <Follows view={view} />
-    : !project ? null
-    : automatic ? "GitHub can merge it automatically."
-    : sends ? "GitHub receives the change."
-    : draft?.stands === "open" ? "The pull request stays open."
-    : there ? "The draft is on its way."
-    : !project.upstream ? "Merge the change yourself after accepting."
-    : "Accepting sends nothing.";
+    : !project || sends && !isReady(one) ? null
+    : afterAcceptance(task, !!project.upstream, sends, only);
   const sendsBack = review && toSend > 0 && !back ? review : undefined;
   const says = result.offer?.because || own || tested.old || sendsBack || (last && !back && !only);
 
@@ -366,7 +361,7 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
       ...(isReady(one) && !one.of.sends.onto && one.always("draft") === undefined && { draft: "As a draft" }), only: "Only accept",
     };
     dock = (
-      <Decide about={review && toSend > 0 ? <Counted review={review} task={task} /> : exact} next={next} above={there && draft.state === "opened" && <p className="text-sm text-muted-foreground">The draft on GitHub has this work already. Accepting sends nothing.</p>}>
+      <Decide about={review && toSend > 0 ? <Counted review={review} task={task} /> : exact} next={next} showNext={final} above={there && draft.state === "opened" && draft.draft && <p className="text-sm text-muted-foreground">The draft on GitHub has this work already. Accepting sends nothing.</p>}>
         {!plain && changes}
         {last && !one.refusal ? (
           <Ways<Way> plain={plain} of={ways as Record<Way, string>} value={!sends ? "only" : isReady(one) && one.draft && ways.draft ? "draft" : "open"} onValue={(way) => {

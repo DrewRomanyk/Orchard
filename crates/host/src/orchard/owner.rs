@@ -588,6 +588,24 @@ impl Orchard {
         let kept = self.store.kept_at_task(SPACE, task).await?;
         shown.kept = kept.iter().map(super::needs_person::kept).collect();
         shown.said_no = self.no_on_page(&view.summary.id, &project.id).await?;
+        let kept_open = kept.iter().any(|one| {
+            matches!(
+                one.action,
+                orchard_core::needs_person::Action::Push | orchard_core::needs_person::Action::Open
+            )
+        });
+        if project.upstream.is_some()
+            && shown.said_no.is_none()
+            && !kept_open
+            && project.pause.now.is_none()
+        {
+            shown.opens_itself = self
+                .store
+                .create_rule(SPACE, &project.id)
+                .await?
+                .filter(|rule| rule.right.who == orchard_core::artifact::Who::ByItself)
+                .map(|_| true);
+        }
         shown.rules_rest = self.rules_rest(RestsAt::Task(task)).await?.pop();
         let shown = self.with_rollouts(shown).await?;
         self.with_artifacts(shown).await

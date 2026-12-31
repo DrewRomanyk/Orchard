@@ -758,6 +758,28 @@ impl Store {
         Ok(found.into_iter().next())
     }
 
+    /// An owner's tap and an automatic action both count, including a request still awaiting its answer.
+    pub async fn action_pending(
+        &self,
+        space: &str,
+        artifact: &str,
+        action: &str,
+        version: &str,
+    ) -> Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM open_actions o
+                JOIN artifact_actions a ON a.space=o.space AND a.id=o.id
+                WHERE o.space=? AND o.artifact=? AND o.action=? AND a.version=?
+                AND o.state IN ('running','unsure','asked'))",
+        )
+        .bind(space)
+        .bind(artifact)
+        .bind(action)
+        .bind(version)
+        .fetch_one(&self.0)
+        .await
+    }
+
     /// Those that only the owner can bring on: drafts, those of which nobody knows whether they
     /// happened, and requests without an answer or a next try.
     pub async fn open_actions(&self, space: &str) -> Result<Vec<ActionView>> {

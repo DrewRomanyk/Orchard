@@ -1,0 +1,15 @@
+{
+  "rules": [
+    { "rule": "none", "needsYou": true, "merging": null },
+    { "rule": "waiting", "needsYou": false, "merging": "It merges by itself once a reviewer approves." },
+    { "rule": "merging", "needsYou": false, "merging": "The merge is in progress." },
+    { "rule": "resting", "needsYou": true, "merging": null },
+    { "rule": "person", "needsYou": true, "merging": null }
+  ],
+  "opening": [
+    { "right": false, "reachable": false, "before": "Accepting sends nothing." },
+    { "right": true, "reachable": false, "before": "Orchard can open a pull request when GitHub is available." },
+    { "right": false, "reachable": true, "before": "GitHub receives the change." },
+    { "right": true, "reachable": true, "before": "GitHub receives the change." }
+  ]
+}

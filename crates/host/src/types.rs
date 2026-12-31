@@ -997,6 +997,10 @@ sent! {
         /// the owner approves another one. Absent if there never was one.
         starts_before: StartsShown,
         pull_request: SentPullRequest,
+        /// A project right can open a pull request after acceptance, even if GitHub is unavailable now.
+        opens_itself: bool,
+        /// What is merging a confirmed pull request, or what the rule waits for.
+        merging: String,
         /// What the owner went on without.
         left_out: LeftOut,
         /// What the owner can go on without now.

@@ -933,6 +933,18 @@ impl Orchard {
                 let all = all.iter();
                 all.map(|one| news(known, artifact, one)).collect()
             };
+            if !over
+                && let Some(known) = known
+                && super::sending::current_request(id, artifact)
+                && (task.merging.is_none()
+                    || task
+                        .pull_request
+                        .as_ref()
+                        .and_then(|sent| sent.artifact_id.as_ref())
+                        == Some(&artifact.id))
+            {
+                task.merging = self.merging(known, artifact).await?;
+            }
             task.artifacts.push(TaskArtifact {
                 link_id: one.link.id.clone(),
                 artifact: summary(&all, artifact),

@@ -84,7 +84,7 @@ export function Asked({ view, at, phase, named, looking, look }: {
   return (
     <section aria-labelledby={ASKED} className={`${cardVariants({ tone: needs ? "needs" : "calm" })} relative min-h-13.5 scroll-mt-16 gap-5 ${goesIfEmpty}`}>
       <h2 id={ASKED} tabIndex={-1} className="sr-only">What is asked of you</h2>
-      {standing && !needs && !there && !dropped && <p className="flex items-center gap-2"><Check className="size-4 shrink-0 text-done" /><span>{rests ? <Inert text={rests.detail} /> : "Nothing needs you now."}{mayOpen && " You can open its pull request whenever you like."}</span></p>}
+      {standing && !needs && !there && !dropped && <p className="flex items-center gap-2"><Check className="size-4 shrink-0 text-done" /><span>{rests ? <Inert text={rests.detail} /> : task.merging ?? "Nothing needs you now."}{mayOpen && !task.merging && " You can open its pull request whenever you like."}</span></p>}
       <FlagsAsk task={task} lead={() => leadTo("rollout")} />
       {asks && <p className="font-semibold"><Inert text={asks.detail} /></p>}
       {named && !isText(at) && <Questions key={named.request.id} request={named.request} phase={named.phase} view={view} focus correcting={named.correcting} correct={named.correct} />}

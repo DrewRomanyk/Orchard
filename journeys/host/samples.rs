@@ -808,6 +808,8 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         starts_before: None,
         pull_request: None,
         wish: None,
+        opens_itself: None,
+        merging: None,
         said_no: None,
         rules_rest: None,
         drafts: None,
@@ -2887,6 +2889,8 @@ pub fn full_task() -> Task {
             allowed: Some(true),
         }),
         rules_rest: Some(rules_rest()),
+        opens_itself: Some(true),
+        merging: Some(s("The merge is in progress.")),
         said_no: Some(SaidNo {
             id: s("w0"),
             by: s("Drew"),

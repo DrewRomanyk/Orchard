@@ -609,6 +609,7 @@
       ],
       "sent": true
     },
+    "merging": "The merge is in progress.",
     "offSteps": [
       {
         "after": 2,
@@ -620,6 +621,7 @@
       }
     ],
     "onlyReads": false,
+    "opensItself": true,
     "optional": [
       {
         "advice": {

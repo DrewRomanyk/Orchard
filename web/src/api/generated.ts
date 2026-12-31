@@ -5687,6 +5687,10 @@ export type Task = {
    */
   startsBefore?: StartsShown,
   pullRequest?: SentPullRequest,
+  /** A project right can open a pull request after acceptance, even if GitHub is unavailable now. */
+  opensItself?: boolean,
+  /** What is merging a confirmed pull request, or what the rule waits for. */
+  merging?: string,
   /** What the owner went on without. */
   leftOut?: LeftOut,
   /** What the owner can go on without now. */

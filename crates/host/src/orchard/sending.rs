@@ -142,7 +142,11 @@ fn or_gh(why: &str) -> Refusal {
     blocked(format!("{why} {OR_GH}"))
 }
 
-fn needs_merge(fields: &Values) -> bool {
+pub(super) fn current_request(task: &str, one: &orchard_store::ArtifactView) -> bool {
+    one.kind == "orchard/pull-request" && one.why.is_none() && show::is_open_for(task, one)
+}
+
+pub(super) fn needs_merge(fields: &Values) -> bool {
     matches!(fields.get("merge"), Some(Value::Text(value)) if value == "ready")
         && !matches!(fields.get("checks"), Some(Value::Text(value)) if value == "failed" || value == "waiting")
         && !matches!(fields.get("changes_requested"), Some(Value::Number(n)) if *n > 0.)
@@ -1829,28 +1833,26 @@ impl Orchard {
                 let about = (word.point, &*word.result) == (Point::Merged, result);
                 about && matches!(word.by, Speaker::Owner(_))
             });
-            let ready = requests.iter().copied().find(|one| {
-                Some(&one.id) == own
-                    && show::is_open_for(&task.id, one)
-                    && one.kind == "orchard/pull-request"
-                    && one.why.is_none()
-                    && needs_merge(&one.fields)
-            });
-            let owner_merges = if let Some(one) = ready {
-                let known = linked.known(&one.kind);
-                let rules = self.rules_at(known, one).await?;
-                !rules.iter().any(|rule| {
-                    rule.action == "merge"
-                        && rule.who == crate::types::WhoMay::ByItself
-                        && rule.kept.is_none()
-                        && rule.rests.is_none()
-                        && rule.waits_for.is_empty()
-                })
-            } else {
-                false
-            };
+            let mut owner_merges = false;
+            let mut linked_merge = None;
+            for one in requests
+                .iter()
+                .copied()
+                .filter(|one| current_request(&task.id, one) && needs_merge(&one.fields))
+            {
+                if let Some(known) = linked.known(&one.kind)
+                    && self.merging(known, one).await?.is_none()
+                {
+                    if own == Some(&one.id) {
+                        owner_merges = true;
+                    } else if let Some(Value::Number(number)) = one.fields.get("number") {
+                        linked_merge = Some(*number as i64);
+                    }
+                }
+            }
             let way = show::Way {
                 owner_merges,
+                linked_merge,
                 has_place: project.is_some_and(|one| one.upstream.is_some()),
                 said_no: noes.contains(&task.id),
                 opens_itself: due.iter().any(|one| covers(one, &task.id))

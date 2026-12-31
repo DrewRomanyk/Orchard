@@ -70,7 +70,7 @@ const ACTS = "**:[.act]:flex **:[.act]:flex-row-reverse **:[.act]:flex-wrap **:[
  * `above` has what belongs to the decision, such as a field. While the owner looks at something else than it rests on, there
  * is only the way back.
  */
-export function Decide({ about, next, above, children }: { about?: ReactNode; next?: ReactNode; above?: ReactNode; children?: ReactNode }) {
+export function Decide({ about, next, showNext, above, children }: { showNext?: boolean; about?: ReactNode; next?: ReactNode; above?: ReactNode; children?: ReactNode }) {
   const covered = useContext(Covered);
   // The next decision takes its place, with other buttons.
   useLayoutEffect(() => goes, []);
@@ -82,7 +82,7 @@ export function Decide({ about, next, above, children }: { about?: ReactNode; ne
           {(next || !covered && about) && (
             <div className="grid min-w-40 flex-1 grid-cols-[minmax(0,1fr)] self-center text-sm touch:select-none @max-3xl:order-last @max-3xl:min-h-0! @max-3xl:basis-full @max-3xl:empty:hidden">
               {!covered && about && <p className="flex min-w-0 gap-1 whitespace-nowrap @max-3xl:justify-center [&>:first-child]:truncate">{about}</p>}
-              {next && <p className="text-muted-foreground @max-3xl:hidden">{next}</p>}
+              {next && <p className={showNext && !covered ? "text-muted-foreground @max-3xl:text-center" : "text-muted-foreground @max-3xl:hidden"}>{next}</p>}
             </div>
           )}
           {covered ? <Button onClick={covered.leave}>{covered.back}</Button> : children}

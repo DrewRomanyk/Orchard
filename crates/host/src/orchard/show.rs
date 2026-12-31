@@ -676,6 +676,8 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             }),
         // Only who knows the kinds can tell whether it is out of date.
         wish: None,
+        opens_itself: None,
+        merging: None,
         said_no: None,
         rules_rest: None,
         drafts: None,
@@ -2543,6 +2545,8 @@ pub enum AfterYes {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Way {
     pub owner_merges: bool,
+    /// A confirmed pull request opened outside Orchard has no sending record.
+    pub linked_merge: Option<i64>,
     /// The project names a place for pull requests.
     pub has_place: bool,
     pub said_no: bool,
@@ -2580,6 +2584,9 @@ pub struct LastSent<'a> {
 
 pub fn after_yes(sent: Option<LastSent<'_>>, way: Way) -> AfterYes {
     use store::{SendingState, Stood};
+    if let Some(number) = way.linked_merge {
+        return AfterYes::Merge(number);
+    }
     if way.opens_itself {
         return AfterYes::GoesOn;
     }
@@ -3573,6 +3580,17 @@ mod tests {
         };
         let says = |state, let_be, newest| says_with(state, let_be, newest, there);
         assert_eq!(after_yes(None, there), AfterYes::Opens);
+        assert_eq!(
+            after_yes(
+                None,
+                Way {
+                    has_other: true,
+                    linked_merge: Some(7),
+                    ..there
+                }
+            ),
+            AfterYes::Merge(7)
+        );
         let ready = Way {
             owner_merges: true,
             ..there
