@@ -798,6 +798,8 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ..artifact_news()
     };
     let link = ArtifactLink {
+        lead: None,
+        worker: None,
         confirm_ends_yes: Some(true),
         unlink_ends_yes: Some(true),
         phase_id: None,

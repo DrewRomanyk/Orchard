@@ -1935,15 +1935,15 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "LinkArtifact",
             json!({"requestId": "1", "kindId": "example/switch-file", "theirs": "/home/kim/shop/new-menu.switch.json", "place": "shop/menu",
             "taskId": "t-1", "role": "The switch of the new menu", "wants": [{"event": "test_failed", "how": "wake"}], "phaseId": "p-1",
-            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}],
+            "endsYes": true, "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}],
             "lead": [{"action": "merge", "title": "Merge", "shown": "c04d"}],
             "worker": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
         ),
         (
             "ChangeLink",
-            json!({"requestId": "1", "number": 1, "role": "The switch of the new menu",
+            json!({"requestId": "1", "number": 1, "lead": [acts_then()], "worker": [acts_then()], "role": "The switch of the new menu",
             "wants": [{"event": "test_failed", "how": "batch"}], "phaseId": "p-1",
-            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
+            "endsYes": true, "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
         ),
         (
             "ActOnArtifact",
@@ -1972,7 +1972,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         ("DeclineAction", json!({"requestId": "1"})),
         ("SettleAction", json!({"requestId": "1", "happened": true})),
-        ("Unlink", json!({"requestId": "1", "number": 1})),
+        (
+            "Unlink",
+            json!({"requestId": "1", "number": 1, "endsYes": true}),
+        ),
         ("LookAgain", json!({"requestId": "1"})),
         ("SeeNews", json!({"requestId": "1", "newest": 7})),
         (

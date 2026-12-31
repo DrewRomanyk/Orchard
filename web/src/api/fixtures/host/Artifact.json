@@ -257,6 +257,13 @@
         ],
         "confirmed": false,
         "id": "link-1",
+        "lead": [
+          {
+            "action": "set_percent",
+            "shown": "3f9a",
+            "title": "Change the switch"
+          }
+        ],
         "madeBy": {
           "action": "Try it again",
           "artifact": "Old menu",
@@ -270,6 +277,13 @@
           {
             "event": "test_failed",
             "how": "wake"
+          }
+        ],
+        "worker": [
+          {
+            "action": "set_percent",
+            "shown": "3f9a",
+            "title": "Change the switch"
           }
         ]
       }
@@ -616,6 +630,13 @@
         ],
         "confirmed": false,
         "id": "link-1",
+        "lead": [
+          {
+            "action": "set_percent",
+            "shown": "3f9a",
+            "title": "Change the switch"
+          }
+        ],
         "madeBy": {
           "action": "Try it again",
           "artifact": "Old menu",
@@ -629,6 +650,13 @@
           {
             "event": "test_failed",
             "how": "wake"
+          }
+        ],
+        "worker": [
+          {
+            "action": "set_percent",
+            "shown": "3f9a",
+            "title": "Change the switch"
           }
         ]
       }
