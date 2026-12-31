@@ -481,7 +481,9 @@ impl Menu {
         (measures, logs): (bool, LogsHere<'_>),
     ) -> Result<FlagMove> {
         let one = self.view().await?;
-        let numbers = [self.measured(one.at.read_to)];
+        let numbers = [self
+            .measured(one.at.read_to)
+            .map(orchard_core::artifact::Measurement::Values)];
         let share = by_share();
         let with = Values::from([("variant".into(), Value::Text("new".into()))]);
         let shows = BTreeMap::from([("variant".to_owned(), "variant".to_owned())]);
@@ -3517,6 +3519,8 @@ async fn the_owner_can_still_say_not_merged_just_before_a_step_up() -> Result<()
                     .await?
                     .unwrap(),
             );
+            assert!(!store.may_still_move("home", &id, menu.now).await?);
+            menu.look_at_place().await?;
             assert!(store.may_still_move("home", &id, menu.now).await?);
         }
     }

@@ -97,8 +97,12 @@ impl Story {
     fn script_the_others(&self) {
         let review = format!("recall\n{CLEAR}");
         self.place.script("review", &review);
-        let verify = review.replace(", \"review\": \"clear\"", "");
-        self.place.script("verify", &verify);
+        let verify = r#"recall
+call take_messages {}
+call finish_phase {"summary": "Done", "gaps": [], "handled": "$ids"}
+finish
+"#;
+        self.place.script("verify", verify);
     }
 
     fn conversations(&self) -> Vec<PathBuf> {

@@ -899,6 +899,7 @@ mod tests {
             shown: String::new(),
             stands: None,
             measured: vec![],
+            last_report: Default::default(),
             moves: vec![],
         }
     }

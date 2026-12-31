@@ -9,3 +9,5 @@ export function ActsThen({ of }: { of: WillAct[] }) {
 }
 
 export const actsChanged = (was: WillAct[], now: WillAct[]) => (actsMore(was, now) ? "what your rules do by themselves" : undefined);
+export const leadChanged = (was: WillAct[], now: WillAct[]) => (actsMore(was, now) ? "what the Lead may do" : undefined);
+export const workerChanged = (was: WillAct[], now: WillAct[]) => (actsMore(was, now) ? "what a worker may do" : undefined);

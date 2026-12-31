@@ -119,6 +119,8 @@ async function playCase(name, folder) {
 
 /** Without each of these a case has to fail. The first three are those that nobody noticed once. */
 const FAULTS = [
+  ["comment.json", "github.mjs", "answer.status === 408 || answer.status >= 500", "false"],
+  ["create.json", "github.mjs", "answer.status === 408 || answer.status >= 500", "false"],
   ["merge-queue.json", "act.mjs", ", expectedHeadOid: $head", ""],
   ["conversations.json", "look.mjs", "id isResolved isOutdated", "id isOutdated"],
   ["many-files.json", "look.mjs", "MOST_FILES = 300", "MOST_FILES = 100"],

@@ -27,12 +27,13 @@ use orchard_core::{
 };
 use orchard_store::{
     About, AcceptBrief, ActionWords, Aim, Allowed, Allows, Answered, Approve, Asks, Begins, ByRule,
-    CameBack, Choice, Completing, Decide, Dropping, Ending, First, FoundSending, GoesOn,
-    InitiativeView, Interrupting, LeadShown, LeadStarted, LetAct, Linked, LinkedSending, Moved,
-    NewPhase, NewSending, NewTask, NewWish, NewWords, NewsView, NotNow, OwnWords, PauseShown, Plan,
-    Planned, Receiver, Refusal, Replaced, Report, Rest, RestsAt, Saving, Shown, Stops, Store,
-    TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes, UpstreamView, Verdict, Waiting,
-    WaitingWords, WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker, Would,
+    CameBack, Choice, Completing, Decide, Dropping, Ending, FindingChoice, FindingChosen, First,
+    FoundSending, GoesOn, InitiativeView, Interrupting, LeadShown, LeadStarted, LetAct, Linked,
+    LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish, NewWords, NewsView, NotNow,
+    OwnWords, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report, Rest, RestsAt,
+    Saving, Sends, Shown, Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes,
+    UpstreamView, Verdict, Waiting, WaitingWords, WaitsFor, Wanted, WantedAction, WarningView,
+    Wished, Worker, Would,
 };
 use sqlx::Result;
 use writers::writers;
@@ -1073,6 +1074,7 @@ const STILL: &[(&str, &str)] = &[
     ("create_project", "about a project"),
     ("create_empty_project", "creates a project without a task"),
     ("change_project", "about a project"),
+    ("rename_project", "only changes the name of the project"),
     ("set_upstream", "about a project"),
     ("set_who_accepts", "about a project"),
     ("take_back_who_accepts", "about a project"),
@@ -1139,6 +1141,7 @@ const STILL: &[(&str, &str)] = &[
     ("finish_lead", "about the Lead's own run"),
     ("news_for_lead", "about the Lead's own run"),
     ("talk_for_lead", "about the Lead's own run"),
+    ("prior_reply", "only a receipt and the run's deadline"),
     ("reply_to_owner", "a word to the owner"),
     ("write_to_lead", "a word to the project's Lead"),
     ("interrupt_lead", "a word to the project's Lead"),
@@ -1265,6 +1268,7 @@ const STILL: &[(&str, &str)] = &[
     ("decline_action", "only says no"),
     ("wait_for", "needs a worker that is not cut off"),
     ("end_waits", "how a wait ended, and nobody starts for it"),
+    ("deployment_kinds", "about the Host"),
     ("forget_reads", "about the Host"),
     ("end_first_look", "about the Host"),
     ("hand_up_overdue", "leaves out dropped tasks, see below"),
@@ -1448,6 +1452,14 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         verdict: Verdict::SendBack,
         note: "Softer",
     };
+    let accept = Decide {
+        verdict: Verdict::Accept {
+            despite_checks: false,
+        },
+        ..back
+    };
+    let said = store.accept_for_sending(tap(), accept, "{}").await?;
+    check("accept_for_sending", said == Tapped::Refused(NO)).await?;
     let from = desk.starts_from().await?;
     let on = GoesOn {
         account: "codex",
@@ -1460,6 +1472,17 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let said = store.send_back_and_go_on(tap(), back, on).await?;
     check("send_back_and_go_on", said == Tapped::Refused(NO)).await?;
+    let chosen = [FindingChosen {
+        finding: 1,
+        choice: FindingChoice::Follow,
+        words: "Softer".into(),
+    }];
+    let sends = Sends {
+        findings: Some(("r99", &chosen)),
+        goes_on: Some(on),
+    };
+    let said = store.send_back_with(tap(), back, sends).await?;
+    check("send_back_with", said == Tapped::Refused(NO)).await?;
     let said = store.revise(tap(), &undecided, "Another", 1).await?;
     check("revise", said == Tapped::Refused(NO)).await?;
     let said = store
@@ -1505,6 +1528,10 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let said = store.reopen(tap(), &accepted, undoes, "Again").await?;
     check("reopen", said == Tapped::Refused(NO)).await?;
+    let said = store
+        .reopen_with(tap(), &accepted, undoes, "Again", sends)
+        .await?;
+    check("reopen_with", said == Tapped::Refused(NO)).await?;
     let said = store.retry_branch(tap(), &accepted, "orchard/x").await?;
     check("retry_branch", said == Tapped::Refused(NO)).await?;
     let new = sending(&result);

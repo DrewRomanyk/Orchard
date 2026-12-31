@@ -123,6 +123,7 @@ fn pulls(files: &str) -> OfKind {
         .into(),
         settings: Values::new(),
         share: None,
+        rollout_inputs: None,
         over: 0,
         draft: Some(DraftOf {
             field: "draft".into(),
@@ -429,6 +430,7 @@ impl World {
             proposal: None,
             again_of,
             names: &[],
+            places: &[],
             tasks: &[],
             retry_of: None,
         };
@@ -1636,6 +1638,7 @@ async fn whoever_comes_at_the_same_moment_only_one_asks() -> Result<()> {
                     proposal: None,
                     again_of: None,
                     names: &[],
+                    places: &[],
                     tasks: &[],
                     retry_of: None,
                 };
