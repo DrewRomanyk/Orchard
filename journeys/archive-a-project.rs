@@ -423,6 +423,10 @@ const STILL: &[(&str, &str)] = &[
     ),
     ("set_favorite", "about an account"),
     ("set_balanced", "about an account"),
+    (
+        "allow_earlier",
+        "one answer can cover several projects and checks each task again, skipping archived ones",
+    ),
     ("agree_to_kind", "about a kind of artifact"),
     ("take_back_kind", "about a kind of artifact"),
     ("set_override", "about a kind of artifact"),
