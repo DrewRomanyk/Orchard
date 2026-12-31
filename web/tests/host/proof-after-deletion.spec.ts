@@ -60,7 +60,22 @@ test("after deleting a project both tabs show the new claim with its own picture
   await page.getByRole("button", { name: "Delete…" }).click();
   const dialog = page.getByRole("dialog", { name: "Delete Bells?" });
   await dialog.getByRole("textbox").fill("Bells");
-  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  // The archive can still be releasing the folders. Retry only the explicit refusal to delete.
+  await expect.poll(async () => {
+    const answer = page.waitForResponse((one) => one.url().endsWith(`/api/projects/${project!.id}/delete`));
+    await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+    const response = await answer;
+    if (response.status() !== 503) {
+      expect(response.ok()).toBe(true);
+      return true;
+    }
+    await expect(dialog.getByRole("alert")).toContainText("Something of this project is still stopping");
+    const at = wrong.indexOf(`503 ${response.url()}`);
+    expect(at).toBeGreaterThanOrEqual(0);
+    wrong.splice(at, 1);
+    await dialog.getByRole("button", { name: "Dismiss" }).click();
+    return false;
+  }).toBe(true);
   await expect(page.getByRole("region", { name: "Archived" })).toHaveCount(0);
 
   // A read of the first task or its project can finish just after the archive takes effect.
