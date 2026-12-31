@@ -2,11 +2,28 @@
 //! its source, see decision 020. Orchard deletes nothing by itself. This only says what is so now and
 //! whether the owner may be asked. Everything here gets the time and what was read as a value.
 
-use crate::rollout::{Ended, is};
+use crate::{
+    point::{Point, Source, Word},
+    rollout::{Ended, is},
+};
 
 pub const DAY: i64 = 24 * 60 * 60_000;
 /// How long a source may go on showing a flag that was deleted.
 const SHOWS: i64 = 5 * 60_000;
+
+/// A deployment cannot settle a disputed merge. Repeated reports of the same merge keep
+/// their original number, so only new repository evidence or an owner correction counts.
+pub fn disputed(words: &[Word<'_>], result: &str) -> bool {
+    words
+        .iter()
+        .filter(|word| {
+            word.point == Point::Merged
+                && word.result == result
+                && matches!(word.source, Source::Owner | Source::Repository)
+        })
+        .max_by_key(|word| (word.at, !word.reached))
+        .is_some_and(|word| !word.reached)
+}
 
 /// The flag by the last look.
 #[derive(Clone, Copy, Debug, PartialEq)]

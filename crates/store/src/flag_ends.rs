@@ -261,14 +261,19 @@ pub(crate) async fn was_read(
 }
 
 /// Its source does not have the flag any more. If it comes back, its days begin again.
-pub(crate) async fn was_gone(tx: &mut SqliteConnection, (space, flag): (&str, &str)) -> Result<()> {
+pub(crate) async fn was_gone(
+    tx: &mut SqliteConnection,
+    (space, flag): (&str, &str),
+    look: i64,
+) -> Result<()> {
     sqlx::query(
-        "UPDATE flag_ends SET since=NULL, readings='[]'
-        WHERE space=?1 AND over IS NULL AND begun IS NULL AND since IS NOT NULL
+        "UPDATE flag_ends SET since=NULL, readings='[]', gone_look=?3
+        WHERE space=?1 AND over IS NULL
         AND rollout IN (SELECT id FROM rollouts WHERE space=?1 AND artifact=?2)",
     )
     .bind(space)
     .bind(flag)
+    .bind(look)
     .execute(tx)
     .await?;
     Ok(())
@@ -373,7 +378,14 @@ fn flag_of(row: &SqliteRow, looked: &EndLooked<'_>) -> Result<Flag> {
         return Ok(Flag::Unknown);
     };
     if row.try_get("gone")? {
-        return Ok(Flag::Gone);
+        // An unknown answer keeps the last known state of the artifact, but advances kept.
+        let kept: i64 = row.try_get("kept")?;
+        let gone: Option<i64> = row.try_get("gone_look")?;
+        return Ok(if gone == Some(kept) && kept > row.try_get("after_look")? {
+            Flag::Gone
+        } else {
+            Flag::Unknown
+        });
     }
     if !row.try_get::<bool, _>("readable")? {
         return Ok(Flag::Unknown);
@@ -458,6 +470,11 @@ impl Out {
             }
             _ => (before.commit.clone(), before.result.clone()),
         };
+        let commit = commit.filter(|_| {
+            !result
+                .as_deref()
+                .is_some_and(|id| rule::disputed(&words, id))
+        });
         let was = before.commit.as_deref().filter(|was| !was.is_empty());
         let is_same_commit = was.is_none_or(|was| commit.as_deref() == Some(was));
         let noes: i64 = sqlx::query_scalar(
@@ -575,7 +592,7 @@ struct OtherTask {
 /// The newest right of each task to a flag that is not over there.
 const WITH_FLAG: &str = "FROM rollouts r JOIN tasks t ON t.space=r.space AND t.id=r.task
     LEFT JOIN flag_ends e ON e.space=r.space AND e.rollout=r.id
-    WHERE r.space=?1 AND r.artifact=?2 AND r.ended IS NOT 'over' AND e.over IS NOT 'gone'
+    WHERE r.space=?1 AND (?2 IS NULL OR r.artifact=?2) AND r.ended IS NOT 'over' AND e.over IS NOT 'gone'
         AND r.rowid=(SELECT max(n.rowid) FROM rollouts n
             WHERE n.space=r.space AND n.artifact=r.artifact AND n.task=r.task)";
 
@@ -1018,7 +1035,8 @@ async fn keep(tx: &mut SqliteConnection, row: &SqliteRow, state: &State, now: i6
         // There is nothing left to find out about the last try.
         sqlx::query(
             "UPDATE artifact_actions SET state='did' WHERE space=?1 AND artifact=?2 AND state='unsure'
-                AND id IN (SELECT action FROM flag_deletes WHERE space=?1)",
+                AND id IN (SELECT action FROM flag_deletes WHERE space=?1)
+                AND id IN (SELECT id FROM open_actions WHERE space=?1)",
         )
         .bind(space)
         .bind(&state.flag)
@@ -1095,6 +1113,46 @@ impl Store {
         .bind(flag)
         .fetch_all(&self.0)
         .await
+    }
+
+    /// The commits needed at this place by the end of this flag, including other tasks
+    /// sharing it. A regular look serves every flag that is still waiting.
+    pub async fn changes_at_end(
+        &self,
+        space: &str,
+        place: &str,
+        flag: Option<&str>,
+    ) -> Result<Vec<String>> {
+        let mut tx = self.0.begin().await?;
+        let ids: Vec<String> = sqlx::query_scalar(&format!(
+            "SELECT r.id {WITH_FLAG} AND e.begun IS NOT NULL AND r.ended='done'
+                AND EXISTS (SELECT 1 FROM artifact_links l WHERE l.space=r.space AND l.task=r.task
+                    AND l.artifact=?3 AND l.ended IS NULL)
+                AND EXISTS (SELECT 1 FROM rollouts w JOIN flag_ends f ON w.space=f.space AND w.id=f.rollout
+                    WHERE w.space=r.space AND w.artifact=r.artifact AND w.ended='done' AND f.over IS NULL)
+                ORDER BY r.rowid"
+        ))
+        .bind(space)
+        .bind(flag)
+        .bind(place)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut commits = vec![];
+        if !ids.is_empty() {
+            let board = Board::read(&mut tx, space).await?;
+            for id in ids {
+                let row = row(&mut tx, space, &id).await?.ok_or(Error::RowNotFound)?;
+                let out = Out::read(&mut tx, &row, &board).await?;
+                if !out.goes_on
+                    && let Some(commit) = out.commit
+                    && !commit.is_empty()
+                    && !commits.contains(&commit)
+                {
+                    commits.push(commit);
+                }
+            }
+        }
+        Ok(commits)
     }
 
     /// The rollouts whose flags still have to go, the oldest first, with the project of each.
@@ -1250,6 +1308,17 @@ impl Store {
                 Err(refusal) => return Ok(refusal.into()),
             },
         }
+        if !matches!(wants, EndTap::Keep(_)) {
+            sqlx::query(
+                "UPDATE flag_ends SET after_look=(SELECT looks FROM artifacts
+                WHERE space=?1 AND id=?3) WHERE space=?1 AND rollout=?2",
+            )
+            .bind(space)
+            .bind(rollout)
+            .bind(&state.flag)
+            .execute(&mut *tx)
+            .await?;
+        }
         let project = project_of(&mut tx, space, task).await?;
         let about = deletes.as_ref().map_or(rollout, |one| &*one.action);
         tap.record(&mut tx, &what, about, project.as_deref())
@@ -1340,22 +1409,15 @@ async fn delete(
     if runs {
         return Ok(Err(Refusal::StillUnsure));
     }
-    // The flag was just read and is there, so the tries before did not delete it.
-    sqlx::query(
-        "UPDATE artifact_actions SET state='did_not' WHERE space=?1 AND artifact=?2
-            AND state IN ('unsure','did') AND id IN (SELECT d.action FROM flag_deletes d
-                JOIN flag_ends e ON e.space=d.space AND e.rollout=d.rollout
-                WHERE d.space=?1 AND e.over IS NULL)",
-    )
-    .bind(space)
-    .bind(&state.flag)
-    .execute(&mut *tx)
-    .await?;
+    // A new yes replaces an uncertain try. The flag could have been restored since that try.
+    let again = tried(tx, space, &state.flag, None)
+        .await?
+        .filter(|(_, last)| last.ended == Ended::Unsure);
     let id = new_id(tx, "x").await?;
     sqlx::query(
         "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,operation,
-            state,by,task,at,decided_by,decided_at,runs,settings)
-        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'running','owner',?10,?11,?12,?11,?4,?13)",
+            state,by,task,at,decided_by,decided_at,runs,settings,again_of)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'running','owner',?10,?11,?12,?11,?4,?13,?14)",
     )
     .bind(space)
     .bind(&id)
@@ -1370,6 +1432,7 @@ async fn delete(
     .bind(now)
     .bind(tap.owner)
     .bind(values_json(&new.kind.settings))
+    .bind(again.map(|(_, last)| last.action))
     .execute(&mut *tx)
     .await?;
     sqlx::query(

@@ -138,6 +138,7 @@ pub struct RolloutView {
     pub publication: i64,
     pub flag: String,
     pub flag_title: String,
+    pub flag_source: String,
     pub place: Option<String>,
     pub numbers: Vec<String>,
     pub schedule: Schedule,
@@ -1315,7 +1316,7 @@ async fn last_move(
 }
 
 const COLUMNS: &str = concat!(
-    "SELECT r.*, t.project, t.title AS task_title, a.title, ",
+    "SELECT r.*, t.project, t.title AS task_title, a.title, a.theirs, ",
     can_be_open!(),
     " AS may_be_open, ",
     looked_since!(),
@@ -1400,6 +1401,7 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
         publication: row.try_get("publication")?,
         flag: row.try_get("artifact")?,
         flag_title: row.try_get("title")?,
+        flag_source: row.try_get("theirs")?,
         place: row.try_get("place")?,
         numbers: from_json(row.try_get("numbers")?)?,
         schedule: schedule_of(row.try_get("schedule")?)?,

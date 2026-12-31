@@ -874,6 +874,9 @@ CREATE TABLE IF NOT EXISTS flag_ends (
     -- How often somebody had said by then that this result is not merged. After one more, what the owner said
     -- about it counts no more, also if it is merged again.
     noes INTEGER NOT NULL DEFAULT 0,
+    -- Only a look begun after the owner's yes can prove absence. Older data has no such proof.
+    gone_look INTEGER,
+    after_look INTEGER NOT NULL DEFAULT 0,
     -- The places where it ran at some time.
     ran TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(ran)),
     -- The owner said that it runs, because no place can say so.

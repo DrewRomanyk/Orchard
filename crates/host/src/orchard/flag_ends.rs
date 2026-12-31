@@ -30,8 +30,8 @@ const SEARCH: Duration = Duration::from_secs(10);
 /// A shorter name is in every project, whatever it means there.
 const SHORTEST_NAME: usize = 3;
 
-/// The commit that was searched, the name of the flag, and the files that have it.
-pub(super) type Named = (String, String, Vec<String>);
+/// The commit, the source and key searched there, and possible uses.
+pub(super) type Named = (String, Vec<String>, Vec<String>);
 
 /// What stands for all of these in the set of what goes on by itself.
 const ALL: &str = "ends";
@@ -111,17 +111,32 @@ fn deletes(known: &Known, there: &ArtifactView) -> Option<(store::ActionWords, S
     Some((words, stands_for))
 }
 
+fn search_for(one: &RolloutView) -> Vec<String> {
+    let mut terms = vec![one.flag_source.clone()];
+    let name = one.flag_title.trim();
+    if name != one.flag_source && name.chars().count() >= SHORTEST_NAME {
+        terms.push(name.to_owned());
+    }
+    terms
+}
+
+pub(super) fn named_flag(one: &RolloutView) -> String {
+    // The end of a long path can be the only difference between two sources.
+    let source = one.flag_source.escape_debug();
+    format!("{} at \"{source}\"", quoted(&one.flag_title))
+}
+
 /// What the agent is told who takes it out. The owner reads the same words before the tap.
 fn tells(one: &RolloutView, names: Option<&[String]>) -> String {
     let mut tells = format!(
-        "Take the flag {} out of the code. Everyone has the new way, so keep that. Remove the old way, \
-         every place that asks for this flag, and the tests of the old way. Change nothing at the source \
-         of the flag: the owner deletes it there once this runs everywhere.",
-        quoted(&one.flag_title)
+        "Take the flag {} out of the code. Keep the new way. Remove the old way, its tests and only \
+         the uses of this flag from this source. Leave flags with the same name elsewhere alone. \
+         Change nothing at the source. The owner deletes the flag there once this runs everywhere.",
+        named_flag(one)
     );
     if let Some(names) = names.filter(|names| !names.is_empty()) {
         let names: Vec<_> = names.iter().map(|name| quoted(name)).collect();
-        tells.push_str(&format!(" Its name is in {}.", names.join(", ")));
+        tells.push_str(&format!(" Check {} for possible uses.", names.join(", ")));
     }
     tells
 }
@@ -412,7 +427,7 @@ fn takes_out(one: &RolloutView) -> String {
     format!(
         "This takes the flag {} out of the code. From then on the flag turns nothing off any more, and \
          going back takes a new change.",
-        quoted(&one.flag_title)
+        named_flag(one)
     )
 }
 
@@ -590,20 +605,32 @@ impl Orchard {
         one: &RolloutView,
         linked: &[ArtifactView],
     ) -> Option<Vec<String>> {
-        let name = one.flag_title.trim().to_owned();
-        if name.chars().count() < SHORTEST_NAME || name.contains(char::is_control) {
+        let terms = search_for(one);
+        if terms
+            .iter()
+            .any(|term| term.chars().count() < SHORTEST_NAME || term.contains(char::is_control))
+        {
             return None;
         }
         let known = lock(&self.flag_names).get(&one.id).cloned();
         if let Some((of, said, names)) = known
             && of == commit
-            && said == name
+            && said == terms
         {
             return Some(names);
         }
         let copy = self.copy_of(project).await.ok()?;
-        let (at, word) = (Commit::parse(commit).ok()?, name.clone());
-        let found = runner(move || copy.files_with(&word, &at, SEARCH)).await;
+        let (at, words) = (Commit::parse(commit).ok()?, terms.clone());
+        let found = runner(move || {
+            let mut found = vec![];
+            for word in words {
+                found.extend(copy.files_with(&word, &at, SEARCH)?);
+            }
+            found.sort();
+            found.dedup();
+            Ok(found)
+        })
+        .await;
         let mut found = found
             .inspect_err(|why| eprintln!("A flag was not searched: {}", why.message))
             .ok()?;
@@ -614,22 +641,30 @@ impl Orchard {
         {
             leave_out_source(&mut found, &project.repo, &source.theirs);
         }
-        let kept = (commit.to_owned(), name, found.clone());
+        let kept = (commit.to_owned(), terms, found.clone());
         lock(&self.flag_names).insert(one.id.clone(), kept);
         Some(found)
     }
 
     /// Each of these as it is now, by the number of its look, or the title of one that nobody could look
     /// at in time.
-    async fn look_at_all(&self, all: &[ArtifactView]) -> Result<BTreeMap<String, i64>, String> {
+    async fn look_at_all(
+        &self,
+        all: &[ArtifactView],
+        flag: &str,
+    ) -> Result<BTreeMap<String, i64>, String> {
         let limit = fault::limit("look before a tap", LOOK_BEFORE_A_TAP);
         let looks = all.iter().map(|there| async move {
             // It goes on without the tap, so that what it finds later is kept.
-            let (orchard, id) = (self.clone(), there.id.clone());
+            let (orchard, id, flag) = (self.clone(), there.id.clone(), flag.to_owned());
             let look = tokio::spawn(async move {
                 let turn = orchard.artifacts.turn(&id).await;
                 let kinds = orchard.all_kinds().await.ok()?;
-                orchard.look_at_flag(&turn, &kinds, &id).await
+                orchard
+                    .look_one(&turn, &kinds, &id, Default::default(), Some(&flag))
+                    .await
+                    .ok()
+                    .map(|(look, _)| look)
             });
             let look = timeout(limit, look)
                 .await
@@ -676,13 +711,16 @@ impl Orchard {
             .cloned()
             .collect();
         if is_new && !to_read.is_empty() {
-            let looks = self.look_at_all(&to_read).await.map_err(|title| {
-                let why = format!(
-                    "Nobody could look at {} now, so nothing happened. Try it again.",
-                    quoted(&title)
-                );
-                Refusal::new(Problem::Blocked, why)
-            })?;
+            let looks = self
+                .look_at_all(&to_read, &one.flag)
+                .await
+                .map_err(|title| {
+                    let why = format!(
+                        "Nobody could look at {} now, so nothing happened. Try it again.",
+                        quoted(&title)
+                    );
+                    Refusal::new(Problem::Blocked, why)
+                })?;
             fresh = Some(looks);
         }
         if is_new && new.does == EndDoes::Delete {
@@ -798,6 +836,7 @@ mod tests {
             publication: 1,
             flag: "a1".into(),
             flag_title: title.into(),
+            flag_source: "/shop/first.json#menu".into(),
             place: None,
             numbers: vec![],
             schedule: Schedule::read(lines).unwrap(),
@@ -996,6 +1035,21 @@ mod tests {
         unseen.merged = Some(String::new());
         let says = now_says(&flag("menu"), &unseen, Next::Asks(Ask::IsLive));
         assert!(says.contains("did not see as which commit"), "{says}");
+    }
+
+    #[test]
+    fn two_flags_named_menu_have_different_instructions() {
+        let one = flag("menu");
+        let mut other = flag("menu");
+        other.flag = "a2".into();
+        other.flag_source = "/shop/second.json#menu".into();
+        for flag in [&one, &other] {
+            let note = tells(flag, Some(&["menu.rs".into()]));
+            assert!(note.contains(&flag.flag_source), "{note}");
+            assert!(takes_out(flag).contains(&flag.flag_source));
+            assert!(search_for(flag).contains(&flag.flag_source));
+        }
+        assert_ne!(tells(&one, None), tells(&other, None));
     }
 
     #[test]

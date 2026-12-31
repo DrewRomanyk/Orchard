@@ -1393,12 +1393,21 @@ async fn a_try_that_nobody_knows_waits_for_a_look_before_the_next() -> Result<()
     let view = shop.view("menu").await?;
     assert_eq!(view.next, Some(Next::Asks(Ask::Delete)));
     assert_eq!(view.tried.unwrap().ended, Ended::Unsure);
+    let first = begun.action;
     let begun = shop.begins("menu").await?;
     shop.deletes("menu", &begun).await?;
     shop.ended(&begun.action, ActionState::Did).await?;
     shop.ticks().await?;
     assert!(shop.is_done().await?);
     assert_eq!((shop.tries().await?, shop.deleted.len()), (2, 1));
+    let answer: String = sqlx::query_scalar("SELECT state FROM artifact_actions WHERE id=?")
+        .bind(first)
+        .fetch_one(&shop.desk.raw)
+        .await?;
+    assert_eq!(
+        answer, "unsure",
+        "a second try says nothing about the first"
+    );
     Ok(())
 }
 
@@ -2533,5 +2542,123 @@ async fn what_was_done_before_stays_done() -> Result<()> {
     sqlx::raw_sql(forget).execute(&dropped.desk.raw).await?;
     dropped.desk.restart().await?;
     assert!(ends(&dropped).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deployed_commit_cannot_override_the_owners_no() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    let commit = shop.is_ready("menu").await?;
+    let view = shop.view("menu").await?;
+    let old = view.shown;
+    let result: String = sqlx::query_scalar("SELECT result FROM sendings WHERE merged_as=?")
+        .bind(&commit)
+        .fetch_one(&shop.desk.raw)
+        .await?;
+    shop.owner_says_merged(false).await?;
+    shop.desk
+        .store
+        .report(repository(&shop.task, &result, true))
+        .await?;
+    shop.runs("production", &commit, Contains::Yes).await?;
+    assert_eq!(shop.says("menu").await?, Next::Stands(Why::Leaves));
+    refused(
+        &shop.taps(tap(), ("menu", &old), "delete").await?,
+        "old yes",
+    );
+    refused(
+        &shop.tapped("menu", "delete").await?,
+        "a deployment is not a merge",
+    );
+    shop.owner_says_merged(true).await?;
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
+    let begun = shop.begins("menu").await?;
+    shop.owner_says_merged(false).await?;
+    assert!(!shop.may_delete(&begun).await?);
+    shop.ended(&begun.action, ActionState::Refused).await?;
+    for merged in [false, true] {
+        shop.desk
+            .store
+            .report(repository(&shop.task, &result, merged))
+            .await?;
+    }
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unknown_answer_is_not_a_fresh_report_that_the_flag_is_gone() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    shop.is_ready("menu").await?;
+    shop.flags.get_mut("menu").unwrap().is_there = false;
+    shop.look_at_flag("menu").await?;
+    shop.flags.get_mut("menu").unwrap().answers = false;
+    shop.ticks().await?;
+    assert_eq!(shop.over("menu").await?, None);
+    assert!(!shop.is_done().await?);
+    shop.flags.get_mut("menu").unwrap().answers = true;
+    shop.ticks().await?;
+    assert_eq!(shop.over("menu").await?, Some(FlagOver::Gone));
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_absence_seen_after_the_yes_counts_even_on_upgrade() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    shop.flags.get_mut("menu").unwrap().is_there = false;
+    done(shop.tapped("menu", "take out").await?);
+    assert!(
+        !shop.view("menu").await?.is_gone,
+        "that look was before the yes"
+    );
+    shop.look_at_flag("menu").await?;
+    assert!(shop.view("menu").await?.is_gone);
+    sqlx::raw_sql(
+        "ALTER TABLE flag_ends DROP COLUMN gone_look;
+        ALTER TABLE flag_ends DROP COLUMN after_look;",
+    )
+    .execute(&shop.desk.raw)
+    .await?;
+    shop.desk.restart().await?;
+    assert!(!shop.view("menu").await?.is_gone, "old data has no proof");
+    shop.look_at_flag("menu").await?;
+    assert!(shop.view("menu").await?.is_gone);
+    Ok(())
+}
+
+#[tokio::test]
+async fn seventeen_changes_can_leave_one_flag_at_one_place() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    let mut commits = vec![shop.is_ready("menu").await?];
+    let opened_here = (shop.task.clone(), shop.flags["menu"].rollout.clone());
+    for _ in 1..17 {
+        shop.another_task().await?;
+        shop.merges().await?;
+        shop.everyone_has_it_already().await?;
+        let next = shop.is_taken_out("menu").await?;
+        shop.runs("production", &next, Contains::Yes).await?;
+        commits.push(next);
+    }
+    let store = &shop.desk.store;
+    let place = &shop.places["production"].0;
+    let flag = &shop.flags["menu"].id;
+    let mut asked = store.changes_at_end("home", place, Some(flag)).await?;
+    assert_eq!(store.changes_at_end("home", place, None).await?, asked);
+    assert!(
+        store
+            .changes_at_end("home", place, Some("other"))
+            .await?
+            .is_empty()
+    );
+    asked.sort();
+    commits.sort();
+    assert_eq!(asked, commits);
+    shop.turns_to(opened_here);
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
+    shop.runs("production", &commits[16], Contains::No).await?;
+    refused(
+        &shop.tapped("menu", "delete").await?,
+        "one still needs the flag",
+    );
     Ok(())
 }

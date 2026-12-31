@@ -1649,6 +1649,7 @@ mod tests {
             publication: 1,
             flag: "a1".into(),
             flag_title: "menu".into(),
+            flag_source: "/shop/flags.json#menu".into(),
             place: None,
             numbers: vec!["a2".into()],
             schedule: Schedule::read(LINES).unwrap(),
