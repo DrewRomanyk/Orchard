@@ -1432,3 +1432,48 @@ test("the receipt of an earlier rename leaves the newer offline words alone", as
   await expect(page.locator("h1")).toHaveText("Settings of One two");
   expect(orchard.sent()[1]!.body.was).toBe("One");
 });
+
+test("a rename answer still counts when the next project read is lost", async ({ page, orchard }) => {
+  await settings(orchard, page, "General");
+  const { mock } = orchard;
+  mock.loseNews = true;
+  const rename = mock.holdChange();
+  const name = page.getByLabel("Name", { exact: true });
+  await name.fill("One");
+  await rename.asked;
+  await name.fill("One two");
+  await page.route("**/api/projects", async (route) => {
+    mock.up = false;
+    await route.abort();
+  }, { times: 1 });
+  rename.release();
+  await expect(page.getByText("Offline. Not saved.")).toBeVisible();
+  expect(project(orchard).name).toBe("One");
+  mock.up = true;
+  await expect(page.locator("h1")).toHaveText("Settings of One", { timeout: 15000 });
+  await expect(name).toHaveValue("One two");
+  await expect(page.getByText(/Saved elsewhere/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.locator("h1")).toHaveText("Settings of One two");
+  expect(orchard.sent().map(({ body }) => body.was)).toEqual(["Orchard", "One"]);
+});
+
+test("a refused name goes with a deleted project even away from its settings", async ({ page, orchard }) => {
+  const mayClose = () => page.evaluate(() => dispatchEvent(new Event("beforeunload", { cancelable: true })));
+  await settings(orchard, page, "General");
+  await page.route("**/api/projects/*/name", (route) => route.fulfill({ status: 422, json: { error: "invalid", message: "Choose another name." } }), { times: 1 });
+  await page.getByLabel("Name", { exact: true }).fill("Refused");
+  await expect(page.getByText("Choose another name.")).toBeVisible();
+  await page.goto(orchard.url + "#/projects/prj-pack/settings");
+  const other = page.getByLabel("Name", { exact: true });
+  await expect(other).toHaveValue("Engineering pack");
+  expect(await mayClose()).toBe(false);
+  const projects = orchard.mock.world.projects;
+  projects.splice(projects.indexOf(project(orchard)), 1);
+  orchard.mock.changed([], ["prj-orchard"]);
+  await expect.poll(mayClose).toBe(true);
+  await page.reload();
+  await expect(other).toHaveValue("Engineering pack");
+  expect(await mayClose()).toBe(true);
+  expect(orchard.sent()).toEqual([]);
+});

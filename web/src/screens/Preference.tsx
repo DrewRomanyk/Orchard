@@ -77,7 +77,9 @@ export function usePreference<T>(project: Project, field: string, spec: Field<T>
       if (outcome.kind === "done" || outcome.kind === "refused") await host.again(paths.read.projects);
       const latest = host.draft<Edit<T>>(key);
       if (!latest || latest.sent !== sent) return;
-      const current = host.peek(paths.read.projects).value?.find((one) => one.id === project.id);
+      // A failed refresh leaves the pre-save project in the cache. The reply is newer.
+      const current = host.status().online && !host.look(paths.read.projects)
+        ? host.peek(paths.read.projects).value?.find((one) => one.id === project.id) : undefined;
       // A repeated request returns the project as it stands now, even if another window undid this edit.
       const actual = current ?? (outcome.kind === "done" ? outcome.value : undefined);
       const confirmed = actual && equal(spec.read(actual), sent.value);

@@ -2,7 +2,8 @@ import { eventReader } from "./events.ts";
 import { ANSWER, inOf, isTap, isWish, keptNowhere, partsOf, startOf, turnOf, WISH_IN, wordsOf, type Kept, type Parts, type Whose, type Written } from "./kept.ts";
 import { inMemory, type Keep } from "./key.ts";
 import { knowsAll, typeAt } from "./known.ts";
-import type { Command, LogLine, Refusal, Session } from "./types.ts";
+import { read } from "./paths.ts";
+import type { Command, LogLine, Project, Refusal, Session } from "./types.ts";
 
 /** The path of a read, with the type of its answer. */
 export type Read<T> = string & { readonly answer?: T };
@@ -836,6 +837,7 @@ export class Host {
           if (this.isRenewing() && entry.loaded.value !== undefined && entry.after === after && !same(entry.loaded, next)) this.#news++;
           entry.loaded = next;
           entry.after = after;
+          if (path === read.projects && next.value) void this.#forgetDeleted(next.value as Project[]);
           this.#tell();
         } else if (round !== entry.round && isLook(path)) entry.again = true; // Nothing else asks for a look again.
       } while (entry.again && entry.users > 0);
@@ -846,6 +848,25 @@ export class Host {
     } catch {
       if (life === this.#life && line === this.#line) this.#lost();
       return false;
+    }
+  }
+
+  // An archived project can come back. A failed or superseded read must not erase any drafts.
+  async #forgetDeleted(projects: Project[]): Promise<void> {
+    const missing = [...this.#drafts.keys()].flatMap((key) => {
+      if (!key.startsWith("preference ")) return [];
+      const id = key.slice("preference ".length, key.lastIndexOf(" "));
+      return projects.some((one) => one.id === id) ? [] : [{ key, id }];
+    });
+    if (!missing.length) return;
+    const archived = await this.#read(read.archived, this.#line.signal).catch(() => undefined);
+    if (!archived || archived === "signed_out" || this.peek(read.projects).value !== projects) return;
+    const all = archived.value;
+    if (!Array.isArray(all)) return;
+    for (const { key, id } of missing) {
+      if (all.some((one) => one.id === id)) continue;
+      this.forget(key);
+      this.setDraft(key, undefined);
     }
   }
 
