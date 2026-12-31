@@ -152,10 +152,12 @@ impl Now {
 }
 
 /// What came of one try.
+#[derive(Clone)]
 pub enum Outcome {
     Ended(CheckState, String),
     /// Ended early on request, with the last it printed.
     Stopped(String),
+    LostStatus(String, String),
     /// There was no room on the disk while it ran, so what it says does not count.
     NoRoom(String),
     /// Orchard closes, so the next start runs it again.
@@ -171,7 +173,12 @@ impl Outcome {
         match self {
             Self::LeftOver if !by_owner => None,
             Self::LeftOver => stopped(BY_OWNER, ""),
-            Self::Stopped(printed) if by_owner => stopped(BY_OWNER, &printed),
+            Self::Stopped(printed) | Self::LostStatus(_, printed) if by_owner => {
+                stopped(BY_OWNER, &printed)
+            }
+            Self::LostStatus(why, printed) => {
+                Some((CheckState::Unknown, ended_early(&why, "", &printed)))
+            }
             Self::Stopped(printed) => stopped(otherwise, &printed),
             Self::NoRoom(printed) if by_owner => stopped(BY_OWNER, &printed),
             Self::NoRoom(printed) => {
@@ -234,8 +241,9 @@ impl Orchard {
             // Replaced already, so this changes nothing. Otherwise it must not wait for ever.
             let why = "Orchard does not know the command of this check.";
             let unknown = CheckState::Unknown;
-            self.store.end_check(on, attempt, unknown, why).await?;
-            return Ok(true);
+            return self
+                .record_check(on, attempt, Outcome::Ended(unknown, why.into()))
+                .await;
         };
         let stop = Arc::new(AtomicBool::new(false));
         let now = Now {
@@ -300,10 +308,10 @@ impl Orchard {
         on: CheckOn<'_>,
         attempt: i64,
         ran: &ProjectCheck,
-        outcome: Reply<Reply<Outcome>>,
+        outcome: Reply<Outcome>,
     ) -> Reply<bool> {
-        let had_no_room = matches!(outcome, Ok(Ok(Outcome::NoRoom(_))));
-        let (by_owner, runs_again) = {
+        let had_no_room = matches!(outcome, Ok(Outcome::NoRoom(_)));
+        let runs_again = {
             let mut now = lock(&self.checks.now);
             let by_owner = now.get(on.project).is_some_and(|now| now.by_owner);
             let crowded = &self.disk_room;
@@ -316,32 +324,57 @@ impl Orchard {
                 true => _ = now.remove(on.project),
                 false => crowded.is_not_crowded(on.project, on.commit, ran),
             }
-            (by_owner, runs_again)
+            runs_again
         };
         if runs_again {
             fault::point("check runs again");
             return Ok(true);
         }
-        let (state, output) = match outcome {
-            Ok(outcome) => match outcome?.told(by_owner, REPLACED) {
-                Some(told) => told,
-                None => return Ok(false),
-            },
-            Err(refusal) => (CheckState::Unknown, refusal.message),
-        };
-        // Only an archive stops one that counts. It stays the next one, and starts over once the
-        // project is back, which it can be by now.
-        let was_cut_off = state == CheckState::Cancelled && !by_owner;
-        if was_cut_off && self.store.check_is_wanted(on, attempt).await? {
-            return Ok(true);
-        }
-        fault::point("check ended");
-        self.store.end_check(on, attempt, state, &output).await?;
-        Ok(true)
+        let outcome =
+            outcome.unwrap_or_else(|why| Outcome::Ended(CheckState::Unknown, why.message));
+        self.record_check(on, attempt, outcome).await
     }
 
-    /// The outer error says that the check could not run, the inner one that nobody could look
-    /// whether it is still wanted.
+    // Keep the project turn and the original result until this attempt ends or is replaced.
+    // A wake must never turn a failed write into another launch.
+    async fn record_check(&self, on: CheckOn<'_>, attempt: i64, outcome: Outcome) -> Reply<bool> {
+        let mut closing = self.closing.subscribe();
+        let mut delay = LOOK;
+        loop {
+            fault::point("check ended");
+            let by_owner = lock(&self.checks.now)
+                .get(on.project)
+                .is_some_and(|now| now.by_owner);
+            let Some((state, output)) = outcome.clone().told(by_owner, REPLACED) else {
+                return Ok(false);
+            };
+            let save = async {
+                // Only an archive stops one that counts. It starts over when the project returns.
+                if state == CheckState::Cancelled
+                    && !by_owner
+                    && self.store.check_is_wanted(on, attempt).await?
+                {
+                    return Ok(());
+                }
+                self.store
+                    .end_check(on, attempt, state, &output)
+                    .await
+                    .map(|_| ())
+            };
+            match save.await {
+                Ok(()) => return Ok(true),
+                Err(why) => eprintln!(
+                    "Could not save check {} of {}, will retry: {why}",
+                    on.name, on.project
+                ),
+            }
+            tokio::select! {
+                () = sleep(delay) => delay = (delay * 2).min(Duration::from_secs(30)),
+                _ = closing.wait_for(|closing| *closing) => return Ok(false),
+            }
+        }
+    }
+
     async fn run_while_wanted(
         &self,
         on: CheckOn<'_>,
@@ -349,20 +382,33 @@ impl Orchard {
         check: ProjectCheck,
         stop: &Arc<AtomicBool>,
         room: Taken,
-    ) -> Reply<Reply<Outcome>> {
+    ) -> Reply<Outcome> {
         let running = self.run_check(on.project, on.commit, check, stop.clone(), room);
         tokio::pin!(running);
         loop {
             tokio::select! {
-                outcome = &mut running => return outcome.map(Ok),
+                outcome = &mut running => return outcome,
                 () = sleep(LOOK) => {
                     let wanted = async {
+                        if fault::fails("check status") {
+                            return Err(orchard_store::Error::PoolTimedOut.into());
+                        }
                         Ok(self.store.check_is_wanted(on, attempt).await?
                             && !self.store.is_archived(SPACE, on.project).await?)
                     };
-                    let wanted = match wanted.await {
+                    let wanted: Reply<bool> = wanted.await;
+                    let wanted = match wanted {
                         Ok(wanted) => wanted,
-                        Err(refusal) => return Ok(Err(refusal)),
+                        Err(refusal) => {
+                            // Dropping the future would leave its blocking command running.
+                            stop.store(true, Ordering::SeqCst);
+                            let ended = running.await?;
+                            return Ok(match ended {
+                                Outcome::Ended(CheckState::Unknown, _) => ended,
+                                Outcome::Stopped(printed) | Outcome::NoRoom(printed) | Outcome::Ended(_, printed) => Outcome::LostStatus(refusal.message, printed),
+                                _ => Outcome::LostStatus(refusal.message, String::new()),
+                            });
+                        }
                     };
                     if !wanted || self.is_closing() {
                         stop.store(true, Ordering::SeqCst);
