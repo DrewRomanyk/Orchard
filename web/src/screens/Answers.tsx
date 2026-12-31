@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useLayoutEffect, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Answer, HelpRequest, Inbox, InboxItem, LookedAt, Phase, Task } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
@@ -40,7 +40,7 @@ function Through({ answered }: { answered: InboxItem[] }) {
     go(to);
     focusOn("title");
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     const press = (event: KeyboardEvent) => {
       if (!item || event.metaKey || event.ctrlKey || event.altKey || event.repeat || isField(document.activeElement) || onTop()) return;
       const act = { f: () => document.getElementById("fine")?.querySelector("button")?.click(), c: () => document.getElementById("correct")?.click(), arrowleft: () => step(at - 1), arrowright: () => step(at + 1) }[event.key.toLowerCase()];
