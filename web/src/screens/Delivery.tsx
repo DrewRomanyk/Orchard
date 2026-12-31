@@ -1,10 +1,10 @@
+import { Commit } from "../ui/comparison.tsx";
 import * as paths from "../api/paths.ts";
 import type { AddBranch, Phase, PhaseResult, Task } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Quote } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
-import { short } from "../ui/words.ts";
 
 const Name = ({ of }: { of: string }) => <code><Inert text={of} /></code>;
 
@@ -23,7 +23,7 @@ export function NotDelivered({ phase }: { phase: Phase }) {
   if (!result || !delivery) return null;
   return (
     <>
-      <p><b>The accepted commit <code>{short(result.commit)}</code> is not in your repository yet.</b> Orchard still has it, and the worker did nothing wrong.</p>
+      <p><b>The accepted commit <Commit phase={phase} commit={result.commit} /> is not in your repository yet.</b> Orchard still has it, and the worker did nothing wrong.</p>
       <p>Orchard could not add it as <Name of={delivery.branch} />: <Quote text={delivery.why ?? ""} /></p>
       <TryAgain phase={phase} result={result} name={delivery.branch}>Try again</TryAgain>
       <p className="quiet">Orchard also tries again by itself every minute.</p>

@@ -1,0 +1,49 @@
+import type { ReactNode } from "react";
+import type { Changes, Phase } from "../api/types.ts";
+import { PanelLink } from "../frame/SidePanel.tsx";
+import { OneName } from "../text/Text.tsx";
+import { menuOf } from "./more.tsx";
+import { short } from "./words.ts";
+
+type Step = Pick<Phase, "id" | "taskId">;
+export type Comparison = { phase: Step; since?: string | undefined; proposal?: string | undefined };
+export type Target = { from: string; to: string; file?: string; proposal?: string } | { sent: string };
+
+/** Keep old commit and try addresses readable. Git refs cannot contain "~".
+ * A file also pins both ends: an aside ref and a draft pull request may move. */
+export function comparisonOf({ taskId, id }: Step, of: string, since?: string, target?: Target) {
+  const version = since === undefined ? of : since + ".." + of;
+  return `changes.${taskId}.${id}.${version}` + (target ? "~" + JSON.stringify(target) : "");
+}
+
+export function readComparison(address: string) {
+  const split = address.indexOf("~");
+  const range = (split < 0 ? address : address.slice(0, split)).split("..");
+  if (range.length > 2 || range.some((one) => !one)) return;
+  const version = { of: range.at(-1)!, since: range.length === 2 ? range[0] : undefined };
+  if (split < 0) return { ...version, target: undefined };
+  try {
+    const pinned = JSON.parse(address.slice(split + 1));
+    const { from, to, file, proposal, sent } = pinned;
+    const text = (one: unknown) => typeof one === "string" && one.length > 0;
+    if (text(sent) && Object.keys(pinned).length === 1) return { ...version, target: { sent } as Target };
+    if (sent !== undefined || ![from, to].every(text) || (file !== undefined && !text(file)) || (proposal !== undefined && !text(proposal))) return;
+    return { ...version, target: { from, to, file, proposal } as Target };
+  } catch { return; }
+}
+
+export function ExactLink({ panel, children }: { panel: string; children: ReactNode }) {
+  return <PanelLink panel={panel} {...menuOf(panel)} className="text-primary underline-offset-2 hover:underline">{children}</PanelLink>;
+}
+
+export function Commit({ phase, commit, since }: { phase: Step; commit: string; since?: string | undefined }) {
+  return <ExactLink panel={comparisonOf(phase, commit, since)}><code title={commit}>{short(commit)}</code></ExactLink>;
+}
+
+export function FileLink({ at, changes, path }: { at: Comparison | undefined; changes: Changes; path: string }) {
+  const name = <OneName text={path} />;
+  if (!at) return name;
+  const { of, from, to } = changes;
+  const panel = comparisonOf(at.phase, of, at.since, { from, to, file: path, ...(at.proposal && { proposal: at.proposal }) });
+  return <ExactLink panel={panel}>{name}</ExactLink>;
+}

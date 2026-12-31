@@ -2,7 +2,8 @@ import { memo, useMemo, useState } from "react";
 import type { ChangedName, Changes, FileChange, FileKind } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { useColors, type Parts } from "../text/colors.ts";
-import { ChangedLine, Inert, OneName } from "../text/Text.tsx";
+import { ChangedLine, Inert } from "../text/Text.tsx";
+import { FileLink, type Comparison } from "../ui/comparison.tsx";
 import { Summary } from "../ui/parts.tsx";
 import { count } from "../ui/words.ts";
 
@@ -23,14 +24,15 @@ export function Size({ of: { files, more } }: { of: Pick<Changes, "files" | "mor
 }
 
 /** `closed` shows the names only, until one opens a file. `reviewed` says that somebody else wrote it, and an agent reads it for the owner. */
-export function Files({ changes: { files, more }, closed = false, reviewed = false }: { changes: Changes; closed?: boolean; reviewed?: boolean }) {
+export function Files({ changes, at, closed = false, reviewed = false }: { changes: Changes; at?: Comparison | undefined; closed?: boolean; reviewed?: boolean }) {
+  const { files, more } = changes;
   return (
     <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-2 font-sans text-base">
       <p className="text-sm text-muted-foreground"><Size of={{ files, more }} /></p>
-      {files.map((file) => (
-        <details key={file.path} open={!closed && files.length <= 4} className="overflow-clip rounded-md border border-border">
+      {files.map((file, i) => (
+        <details key={i} open={!closed && files.length <= 4} className="overflow-clip rounded-md border border-border">
           <Summary className="rounded-none px-3 py-1.5 hover:bg-hover hover:no-underline focus-visible:-outline-offset-2">
-            <OneName text={file.path} />
+            <FileLink path={file.path} at={at} changes={changes} />
             <Much of={file} binary={isBinary(file)} />
           </Summary>
           {isBinary(file)
@@ -40,7 +42,7 @@ export function Files({ changes: { files, more }, closed = false, reviewed = fal
             : <Patch text={file.patch} path={file.path} />}
         </details>
       ))}
-      {more.length > 0 && <More all={more} />}
+      {more.length > 0 && <More changes={changes} at={at} />}
     </div>
   );
 }
@@ -50,7 +52,8 @@ function Much({ of, binary = false }: { of: ChangedName; binary?: boolean }) {
 }
 
 /** Of so many files only the names are here. There can be thousands, so they are drawn once one looks. */
-function More({ all }: { all: ChangedName[] }) {
+function More({ changes, at }: { changes: Changes; at: Comparison | undefined }) {
+  const all = changes.more;
   const [open, setOpen] = useState(false);
   const become = all.filter((file) => file.becomes).length;
   return (
@@ -59,7 +62,7 @@ function More({ all }: { all: ChangedName[] }) {
         {count(all.length, "more file")} changed
         <span className="ml-2.5 text-sm font-normal">names only{become > 0 && <>, <b className="text-foreground">{become} of them can be run from now on, or not any more, or became a link</b></>}</span>
       </Summary>
-      {open && <ul className="grid list-none gap-1 px-3 pb-2.5">{all.map((file) => <li key={file.path}><OneName text={file.path} /><Much of={file} /></li>)}</ul>}
+      {open && <ul className="grid list-none gap-1 px-3 pb-2.5">{all.map((file, i) => <li key={i}><FileLink path={file.path} at={at} changes={changes} /><Much of={file} /></li>)}</ul>}
     </details>
   );
 }

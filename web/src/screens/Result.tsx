@@ -1,3 +1,4 @@
+import { Commit } from "../ui/comparison.tsx";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Check, Finding, Phase, PhaseResult, ResultDecision, Reviewed, SeenCheck, TakeResult, Task } from "../api/types.ts";
@@ -163,7 +164,7 @@ function Review({ review, commit, phase, accounts }: { review: Reviewed; commit:
       {review.word === "clear" ? "It says that nothing has to be repaired before going on." : "Something has to be repaired or could not be checked."}{" "}
       <span className="text-muted-foreground">
         {account && !account.plugin ? toolWord[account.kind] : run ? <Inert text={accountName(accounts, run.accountId)} /> : "A worker"} said this.{" "}
-        {model ? <><Inert text={model} />.</> : "Nobody said which model."} It is no check of Orchard. It looked at commit <code>{short(commit)}</code>.
+        {model ? <><Inert text={model} />.</> : "Nobody said which model."} It is no check of Orchard. It looked at commit <Commit phase={phase} commit={commit} />.
       </span>
     </p>
   );
@@ -332,7 +333,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const says = result.offer?.because || own || tested.old || (last && !back && !only);
 
   // The address can have led to another step, or the page can be scrolled to one.
-  const exact = <><span><Inert text={phase.name} />,</span><span>commit <code>{short(result.commit)}</code></span></>;
+  const exact = <><span><Inert text={phase.name} />,</span><span>commit <Commit phase={phase} commit={result.commit} /></span></>;
   let dock: ReactNode;
   if (back) {
     dock = (

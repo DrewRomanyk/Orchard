@@ -43,6 +43,15 @@ test("edits that were set aside before the first save stay within reach after a 
     await aside.click();
     await expect(beside(page, "Changes")).toContainText("Unfinished edits from after the last save.");
     await expect(beside(page, "Changes")).toContainText("Nothing rings at night");
+    const all = page.url();
+    const file = beside(page, "Changes").getByRole("link", { name: "README.md", exact: true });
+    await file.click();
+    await expect(page).not.toHaveURL(all);
+    await page.reload();
+    await expect(beside(page, "Changes")).toContainText("Nothing rings at night");
+    await expect(beside(page, "Changes").getByRole("link", { name: "All files" })).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(all);
     await page.getByRole("button", { name: "Close the panel" }).click();
   };
   await opens();

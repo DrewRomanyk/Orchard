@@ -1327,7 +1327,7 @@ export class Mock {
     if (kind === "phases") {
       const [phase] = this.phase(id);
       if (part === "log") return lines(id, more);
-      if (part === "changes") return this.#changes(phase, query.get("of"));
+      if (part === "changes") return this.#changes(phase, query.get("of"), query.get("since"));
       if (part === "newer-base") {
         if (query.get("of") !== phase.newerBase || Number(query.get("save")) !== (phase.save?.number ?? 0)) throw outdated("The base branch or the work has something newer now. Look again.");
         return this.#wouldBring(phase);
@@ -1351,11 +1351,11 @@ export class Mock {
     return { level: "initiative", id: one.id, projectId: one.projectId };
   }
 
-  #changes(phase: T.Phase, of: string | null): T.Changes {
+  #changes(phase: T.Phase, of: string | null, since: string | null): T.Changes {
     if (!of) throw new Refused("invalid", "Say which commit.");
     const aside = [phase.run, ...phase.history].some((run) => run?.setAside?.ref === of);
     const files = this.world.changes.get(of) ?? (of === phase.save?.commit ? (this.world.changes.get(phase.id) ?? []) : aside ? [] : undefined);
-    return { of, from: (aside ? phase.save?.commit : phase.baseCommit) ?? "nothing", to: aside ? commitOf(of) : of, files: found(files), more: [] };
+    return { of, from: since ?? (aside ? phase.save?.commit : phase.baseCommit) ?? "nothing", to: aside ? commitOf(of) : of, files: found(files), more: [] };
   }
 
   /** Makes one change and answers with the new state. A repeat only answers. */

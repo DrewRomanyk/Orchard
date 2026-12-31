@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId } from "react";
 import type { TaskArtifact } from "../api/types.ts";
 import { ChevronRight } from "../components/icons.tsx";
 import { Sign } from "../frame/Glyph.tsx";
@@ -9,7 +9,7 @@ import { artifactPanel } from "../ui/tabs.ts";
 import { firstFields } from "../ui/kinds.ts";
 import { FieldValue, KindIcon } from "./Artifact.tsx";
 import { Called, tapped, type Opens } from "./Artifacts.tsx";
-import { OpenLink, OpenOutside } from "./OpenLink.tsx";
+import { Address, OpenOutside } from "./OpenLink.tsx";
 import { StepBar } from "./StepBar.tsx";
 
 /** A pull request or a flag that belongs to a task, with its own steps. All else about it opens beside the task. */
@@ -17,7 +17,6 @@ export function OutsideCard({ of: { artifact, held }, taskId, chosen, open, to }
   const { id, state, asks, why } = artifact;
   const heading = useId();
   const about = artifactPanel(taskId, id);
-  const [outside, openOutside] = useState<string>();
   const address = openableAddress(artifact.link);
   const shown = firstFields(artifact.fields).filter(({ name }) => !artifact.steps.some(({ shows }) => shows === name));
   return (
@@ -27,9 +26,10 @@ export function OutsideCard({ of: { artifact, held }, taskId, chosen, open, to }
           <KindIcon icon={artifact.icon} />
           <h3 id={heading} className="min-w-0 flex-1 truncate font-semibold"><a {...menuOf(about)} href={to(id)} onClick={(event) => tapped(event, id, open)} aria-current={id === chosen || undefined} className="text-foreground no-underline hover:underline touch:-my-3.5 touch:py-3.5"><Called of={artifact} /></a></h3>
         </div>
+        <Address url={address} />
         <span className="ml-auto flex shrink-0 items-center gap-2">
           {asks + held.length > 0 && <span className="shrink-0 text-sm"><Sign state="action">Needs you</Sign></span>}
-          {address !== undefined && <OpenOutside address={address} about={artifact.title} onOpen={openOutside} />}
+          {address !== undefined && <OpenOutside address={address} about={artifact.title} />}
           <MoreAbout about={about} name={artifact.title} className="size-touch" />
           <ChevronRight className="size-4 shrink-0 text-muted-foreground touch:hidden" />
         </span>
@@ -41,7 +41,6 @@ export function OutsideCard({ of: { artifact, held }, taskId, chosen, open, to }
           {shown.length > 0 && <p className="flex flex-wrap gap-x-4 text-sm text-muted-foreground">{shown.map((field) => <span key={field.name} className="inline-flex gap-1"><Inert text={field.title} />: <span className="text-foreground"><FieldValue field={field} /></span></span>)}</p>}
         </>
       )}
-      <OpenLink url={outside} close={() => openOutside(undefined)} />
     </section>
   );
 }

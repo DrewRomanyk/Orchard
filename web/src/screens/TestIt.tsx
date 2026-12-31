@@ -1,10 +1,10 @@
+import { Commit } from "../ui/comparison.tsx";
 import { useRef, useState } from "react";
 import type { Phase, PhaseResult, TestIt as Commands } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/collapsible.tsx";
 import { Inert } from "../text/Text.tsx";
 import { useHandsOver } from "../ui/use.ts";
-import { short } from "../ui/words.ts";
 
 /**
  * How the owner gets exactly this commit to run tests that no check can. Orchard changes nothing in
@@ -34,7 +34,7 @@ export function TestIt({ result, how, phase, open, onOpen }: { result: PhaseResu
       <CollapsibleContent>
         <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5 pt-2">
           <p>
-            This puts commit <code>{short(result.commit)}</code> into
+            This puts commit <Commit phase={phase} commit={result.commit} /> into
             a folder of its own beside yours. It decides nothing, and nothing of yours changes.
           </p>
           <p><b>An agent wrote this.</b> Whatever you run in that folder, also git, can reach everything that you can.</p>

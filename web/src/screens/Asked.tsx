@@ -1,3 +1,4 @@
+import { Commit } from "../ui/comparison.tsx";
 import { useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { HelpRequest, Phase, PhaseResult, Task } from "../api/types.ts";
@@ -11,7 +12,7 @@ import { lastOfAgent } from "../ui/phases.ts";
 import { href } from "../ui/route.ts";
 import { answersIn, isUnreviewed, nameOf, newerIn, reviewOf, textAt, type TextAt } from "../ui/design.ts";
 import { ASKED_THERE, isText, type At } from "../ui/way.ts";
-import { accountName, isGoingOn, isRunning, list, short } from "../ui/words.ts";
+import { accountName, isGoingOn, isRunning, list } from "../ui/words.ts";
 import { canAskAbout } from "./about.ts";
 import { PhaseWaits } from "./Artifact.tsx";
 import { TalkAbout } from "./Ask.tsx";
@@ -146,7 +147,7 @@ function ResultAsks({ phase, view }: { phase: Phase; view: TaskView }) {
   return (
     <div>
       <p className="font-semibold">{says !== undefined ? <Inert text={says} /> : lead ? <>The Lead is looking at the result of <Inert text={phase.name} /></> : <>The result of <Inert text={phase.name} /> waits for your decision</>}</p>
-      <p className="text-muted-foreground">{usedUp && "It is yours to decide. "}Commit <code>{short(result.commit)}</code>. <Button variant="link" className="h-auto px-0" onClick={() => leadTo(`r-${phase.id}`)}>Read it below</Button></p>
+      <p className="text-muted-foreground">{usedUp && "It is yours to decide. "}Commit <Commit phase={phase} commit={result.commit} />. <Button variant="link" className="h-auto px-0" onClick={() => leadTo(`r-${phase.id}`)}>Read it below</Button></p>
       <TalkAboutResult result={result} view={view} />
     </div>
   );

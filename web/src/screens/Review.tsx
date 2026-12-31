@@ -1,3 +1,4 @@
+import { openableAddress } from "../ui/chips.ts";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Loaded } from "../api/host.ts";
@@ -199,8 +200,8 @@ function Look({ project, link, looked: { value, refusal }, look, again }: { proj
           <Button variant="ghost" size="icon" aria-label="Refresh" disabled={look === "asking" || !online} focusableWhenDisabled onClick={again}>
             <Again className={look === "asking" ? "animate-spin motion-reduce:animate-none" : ""} />
           </Button>
-          {value && value.link.startsWith(`https://${value.host}/`) && (
-            <a href={value.link} target="_blank" rel="noreferrer" aria-label={`Open #${value.id.name} on GitHub`} className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground touch:size-touch">
+          {value && openableAddress(value.link)?.startsWith(`https://${value.host}/`) && (
+            <a href={value.link} target="_blank" rel="noopener noreferrer" aria-label={`Open #${value.id.name} on GitHub`} className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground touch:size-touch">
               <Outside className="size-4" />
             </a>
           )}
@@ -321,8 +322,8 @@ function From({ whose, copy }: { whose: Whose; copy: string | undefined }) {
 const Author = ({ author }: { author?: string | undefined }) => (author === undefined ? <>deleted account</> : <Inert text={author} />);
 
 /** The Host made it from the number. Anything else would be somebody's words. */
-export const Link = ({ host, link }: { host: string; link: string }) => (link.startsWith(`https://${host}/`)
-  ? <a className="break-all text-primary" href={link} target="_blank" rel="noreferrer">{link}</a> : <Inert text={link} />);
+export const Link = ({ host, link }: { host: string; link: string }) => (openableAddress(link)?.startsWith(`https://${host}/`)
+  ? <a className="break-all text-primary" href={link} target="_blank" rel="noopener noreferrer">{link}</a> : <Inert text={link} />);
 
 function About({ of }: { of: Incoming }) {
   const { earlier } = of;
@@ -399,8 +400,8 @@ export function Reviews({ of, projectId }: { of: Review; projectId: string }) {
         </div>
         <div className="flex items-center gap-2">
           <a className="inline-flex min-h-6 items-center text-sm font-medium text-primary touch:min-h-touch" href={href(["projects", projectId, "review"], { link: of.link })}>Review latest</a>
-          {of.link.startsWith(`https://${of.host}/`) && (
-            <a href={of.link} target="_blank" rel="noreferrer" aria-label={`Open #${of.id.name} on GitHub`} className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground touch:size-touch">
+          {openableAddress(of.link)?.startsWith(`https://${of.host}/`) && (
+            <a href={of.link} target="_blank" rel="noopener noreferrer" aria-label={`Open #${of.id.name} on GitHub`} className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground touch:size-touch">
               <Outside className="size-4" />
             </a>
           )}
