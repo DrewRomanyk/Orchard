@@ -518,9 +518,12 @@ fn when_the_host_dies_each_reviewer_remains_missing_until_another_start() {
 fn two_clear_reviews_do_not_make_up_for_one_at_its_limit() {
     let place = Place::lasting();
     for name in ["code", "tests"] {
-        place.script(name, "say Reading the commit\nhang\n");
+        place.script(name, "call get_brief {}\nsay Reading the commit\nhang\n");
     }
-    place.script("docs", "say Reading the commit\nhear\nlimit 3600\n");
+    place.script(
+        "docs",
+        "call get_brief {}\nsay Reading the commit\nhear\nlimit 3600\n",
+    );
     let (orchard, task) = review_group(&place, 1);
     // A limit before launch holds the entire account. Here all three workers are already reading.
     for name in ["Code", "Tests", "Docs"] {
