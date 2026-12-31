@@ -74,7 +74,7 @@
           "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" }
         },
         "proof": { "$ref": "#/$defs/text", "maxLength": 1000 },
-        "model": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Suggested model for this conversation. Only the owner chooses an account." },
+        "model": { "type": "string", "pattern": "\\S", "maxLength": 128, "description": "Suggested model for this conversation. Only the owner chooses an account." },
         "ownAgent": {
           "description": "Another agent than the one of the phase does this step. After it, the agent of the phase goes on.",
           "const": true
