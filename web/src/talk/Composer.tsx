@@ -264,8 +264,15 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
 }
 
 /** A matching line from another session says nothing about this tap. */
-export const isWhatWasSent = (one: Line, { requestId, receipt }: { requestId?: string; receipt?: string }): boolean =>
+export const received = (one: Line, { requestId, receipt }: { requestId?: string; receipt?: string }): boolean =>
   one.receipt !== undefined && one.receipt === (requestId ?? receipt);
+
+/** A changed line needs an explicit retry to see where the tap went. */
+export const isWhatWasSent = (one: Line, sent: Pick<Told, "requestId" | "receipt" | "text" | "draft" | "newInitiative" | "thread">): boolean =>
+  received(one, sent) &&
+  (!sent.thread || ("thread" in one && one.thread?.threadId === sent.thread.threadId && one.thread.newest === sent.thread.newest)) &&
+  (sent.draft === undefined ? one.text === sent.text : "draft" in one && one.draft?.number === sent.draft && (!sent.text || one.text === sent.text)) &&
+  (!sent.newInitiative || ("initiative" in one && one.initiative?.name === sent.newInitiative.name));
 /** The initiative that the owner wants it in, also if the same tap made that. */
 export const madeFor = (one: Line | undefined): string | undefined => (one && "initiative" in one ? one.initiative?.initiativeId : undefined);
 
@@ -410,7 +417,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
           giveBack(host, written.key, tapped);
           over();
         }, again: written.told !== undefined,
-        copies: starts && reads !== undefined, ...(next && { next: (said) => next(Array.isArray(said) ? (said as Line[]).findLast((one) => one.from === "owner" && isWhatWasSent(one, tapped)) : undefined) }),
+        copies: starts && reads !== undefined, ...(next && { next: (said) => next(Array.isArray(said) ? (said as Line[]).findLast((one) => one.from === "owner" && received(one, tapped)) : undefined) }),
       });
     }}>{half?.children ?? says ?? SEND}</Act>
   );
