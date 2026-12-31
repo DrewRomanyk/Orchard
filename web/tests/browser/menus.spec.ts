@@ -1,5 +1,5 @@
 // Guards tap, data: a row of a menu takes no tap that was meant for another one, and no answer reads as not sent
-import { audit, choices, dock, doing, expect, more, NOTHING_SENT, presses, reads, tapsBeside, test, UNCLEAR } from "./orchard.ts";
+import { audit, choices, dock, doing, expect, holdRequest, more, NOTHING_SENT, presses, reads, tapsBeside, test, UNCLEAR } from "./orchard.ts";
 import type { Locator, Page } from "@playwright/test";
 
 // What the owner chooses on a task: a list opens on its button, and what needs words beside the task. Nothing opens in the middle.
@@ -266,6 +266,34 @@ for (const [which, name] of [["first", "Write the first-run guide"], ["last", "S
     expect(orchard.sent()).toHaveLength(which === "last" ? 0 : 1);
   });
 }
+
+test("typing while a late list settles still lets a tap choose a filtered row afterwards", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs");
+  const list = holdRequest(orchard.mock, "GET", "/api/tasks/t-logs/waits");
+  const menu = await choices(page, WAIT);
+  await list.asked;
+  const field = menu.getByRole("combobox");
+  await field.focus();
+  // Type as soon as the rows arrive, even when the test runner is busy.
+  await menu.evaluate((box) => {
+    const look = new MutationObserver(() => {
+      if (!box.querySelector("[data-moved]")) return;
+      look.disconnect();
+      document.execCommand("insertText", false, "late saves");
+    });
+    look.observe(box, { subtree: true, attributes: true, childList: true });
+  });
+  await page.waitForTimeout(400);
+  list.release();
+  await expect(field).toHaveValue("late saves");
+  await expect(row(menu, /first-run guide/)).toHaveCount(0);
+  // Give the guard its full half second. A single tap must work now.
+  await page.waitForTimeout(600);
+  const { x, y, width, height } = (await row(menu, new RegExp(LATE)).boundingBox())!;
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await expect(menu).toHaveCount(0);
+  expect(orchard.sent()).toMatchObject([{ path: "/api/tasks/t-logs/waits", body: { waits: [{ on: "t-late" }] } }]);
+});
 
 test("a finger that was down before the list came chooses no row by going up, however long it rests", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
