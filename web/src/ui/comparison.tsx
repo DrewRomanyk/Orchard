@@ -24,16 +24,17 @@ export function readComparison(address: string) {
   if (split < 0) return { ...version, target: undefined };
   try {
     const pinned = JSON.parse(address.slice(split + 1));
+    if (JSON.stringify(pinned) !== address.slice(split + 1)) return;
     const { from, to, file, proposal, sent } = pinned;
     const text = (one: unknown) => typeof one === "string" && one.length > 0;
     if (text(sent) && Object.keys(pinned).length === 1) return { ...version, target: { sent } as Target };
-    if (sent !== undefined || ![from, to].every(text) || (file !== undefined && !text(file)) || (proposal !== undefined && !text(proposal))) return;
+    if (Object.keys(pinned).some((key) => !["from", "to", "file", "proposal"].includes(key)) || ![from, to].every(text) || (file !== undefined && !text(file)) || (proposal !== undefined && !text(proposal))) return;
     return { ...version, target: { from, to, file, proposal } as Target };
   } catch { return; }
 }
 
 export function ExactLink({ panel, children }: { panel: string; children: ReactNode }) {
-  return <PanelLink panel={panel} {...menuOf(panel)} className="min-w-0 text-primary underline-offset-2 hover:underline touch:max-w-full touch:min-h-touch touch:content-center touch:in-[summary,h3]:inline-block">{children}</PanelLink>;
+  return <PanelLink panel={panel} {...menuOf(panel)} className="min-w-0 text-primary underline-offset-2 hover:underline touch:max-w-full touch:min-h-touch touch:content-center touch:in-[summary,h3,.font-mono]:inline-block">{children}</PanelLink>;
 }
 
 export function Commit({ phase, commit, since }: { phase: Step; commit: string; since?: string | undefined }) {

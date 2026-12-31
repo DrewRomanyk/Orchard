@@ -12,7 +12,7 @@ import { PanelTitle, useInPlace } from "../frame/SidePanel.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert, Where } from "../text/Text.tsx";
 import { actionColor, outcomeSaid, requestSaid } from "../ui/asked.ts";
-import { openableAddress } from "../ui/chips.ts";
+import { openableAddress, verifiedAddress } from "../ui/chips.ts";
 import { Holds } from "../ui/holds.ts";
 import { allowedBy, alsoOrders, differs, firstFields, howWord, impossible, orderedFields, possible, starts, valueSaid, versionSaid, whatItIs } from "../ui/kinds.ts";
 import { Act, Facts, More, Place, Quote, Summary, Wait, When } from "../ui/parts.tsx";
@@ -79,16 +79,23 @@ export function ArtifactPanel({ of }: { of: string }) {
   const loaded = useRead(paths.read.artifact(id));
   const matches = task.value?.artifacts.filter(({ artifact }) => artifact.id === id);
   const linked = matches?.length === 1 && task.value?.id === taskId;
-  const one = linked ? loaded.value ?? matches[0]?.artifact : undefined;
+  const current = loaded.value;
+  const matchesTask = !current || current.id === id && current.links.some((link) => link.taskId === taskId);
+  const one = linked && matchesTask ? current ?? matches[0]?.artifact : undefined;
   const address = openableAddress(one?.link);
+  const verified = one && verifiedAddress(one);
   return (
     <>
-      <PanelTitle name={one?.title ?? "Artifact"}>
+      <PanelTitle name={one?.title ?? "Artifact"} end={verified && <OpenOutside address={verified} />}>
         {one ? <Inert text={whatItIs(one) ?? one.kind} /> : "Artifact"}
       </PanelTitle>
       <div className="mx-auto w-full max-w-[calc(var(--col-reading)+2rem)] px-4 pt-4 pb-14">
-        {address && <div className="flex flex-wrap items-center gap-2 pb-2"><Address url={address} /><OpenOutside address={address} /></div>}
-        <Wait of={task} what="the task">{(now) => !linked ? <p>This artifact is not here any more on this task.</p> : <ArtifactView id={id} task={now} />}</Wait>
+        {address && !verified && <div className="flex flex-wrap items-center gap-2 pb-2"><Address url={address} /><OpenOutside address={address} /></div>}
+        {loaded.refusal && one && <div className="grid gap-1 pb-3 text-sm text-muted-foreground">
+          <p>Last seen{one.readAt && <> <When at={one.readAt} /></>}</p>
+          {firstFields(one.fields).map((field) => <p key={field.name}><Inert text={field.title} />: <FieldValue field={field} /></p>)}
+        </div>}
+        <Wait of={task} what="the task">{(now) => !one ? <p>This artifact is not here any more on this task.</p> : <ArtifactView id={id} task={now} />}</Wait>
       </div>
     </>
   );
@@ -99,7 +106,7 @@ export function ArtifactView({ id, task }: { id: string; task: Task }) {
   const all = together({ artifact: useRead(paths.read.artifact(id)), kinds: useRead(paths.read.kinds) });
   return (
     <>
-      <Wait of={all} what="the artifact">{({ artifact, kinds }) => artifact.id !== id || !artifact.links.some((one) => one.taskId === task.id) ? <p>This artifact is not here any more on this task.</p> : <Shown key={artifact.id} artifact={artifact} kind={kinds.attached.find((one) => one.id === artifact.kindId)} task={task} open={setLocal} opening={local !== undefined} />}</Wait>
+      <Wait of={all} what="the artifact">{({ artifact, kinds }) => <Shown key={artifact.id} artifact={artifact} kind={kinds.attached.find((one) => one.id === artifact.kindId)} task={task} open={setLocal} opening={local !== undefined} />}</Wait>
       <OpenLink url={local} close={() => setLocal(undefined)} />
     </>
   );
@@ -285,8 +292,8 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
           </div>
         )}
 
-        {pull && pull.checks.length > 0 && <ChecksList checks={pull.checks} />}
-        {pull && (pull.reviews.length > 0 || pull.awaited.length > 0) && <ReviewersList data={pull} />}
+        {pull && pull.checks.length > 0 && <ChecksList checks={pull.checks} pull={verifiedAddress(artifact)} />}
+        {pull && (pull.reviews.length > 0 || pull.awaited.length > 0) && <ReviewersList data={pull} pull={verifiedAddress(artifact)} />}
 
         {kind?.contains && <ContainsIt of={artifact} taskId={task.id} />}
 

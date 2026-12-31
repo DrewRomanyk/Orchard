@@ -5,7 +5,7 @@ import { Button } from "../components/button.tsx";
 import { ChevronRight, Plus } from "../components/icons.tsx";
 import { Sign } from "../frame/Glyph.tsx";
 import { Inert } from "../text/Text.tsx";
-import { openableAddress } from "../ui/chips.ts";
+import { openableAddress, verifiedAddress } from "../ui/chips.ts";
 import { firstFields, whatItIs } from "../ui/kinds.ts";
 import { hasOwnPart } from "../ui/phases.ts";
 import { menuOf, MoreAbout } from "../ui/more.tsx";
@@ -75,7 +75,7 @@ function Row({ of: { artifact, held }, about, on, open, to }: { of: TaskArtifact
         <KindIcon icon={icon} />
         <div className="grid min-w-0 flex-1 gap-0.5">
           <a {...menuOf(about)} href={to} onClick={(e) => tapped(e, id, open)} aria-current={on || undefined} className="truncate font-semibold text-foreground no-underline outline-none touch:-my-3 touch:py-3 after:absolute after:inset-0 focus-visible:after:rounded-lg focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid"><Called of={artifact} /></a>
-          <Address url={address} />
+          {!verifiedAddress(artifact) && <Address url={address} />}
           <p className="flex min-w-0 flex-wrap items-center gap-x-2.5 text-sm text-muted-foreground">
             {state === "gone" ? <span>It is gone</span> : state === "new" ? <span>Not read yet</span> : (<>
               {state === "unknown" && <span>Cannot be read now</span>}

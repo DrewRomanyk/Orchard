@@ -20,6 +20,14 @@ export function openableAddress(address: string | undefined): string | undefined
   return address;
 }
 
+/** Only an exact built-in destination matching the repository and object can omit the inline address. */
+export function verifiedAddress({ kindId, theirs, place, link }: Pick<ArtifactSummary, "kindId" | "theirs" | "place" | "link">): string | undefined {
+  if (!place || !link || !openableAddress(link) || !link.startsWith(`https://${place}/`)) return;
+  const path = link.slice(place.length + 9);
+  if (kindId === "orchard/pull-request" && /^pull\/[1-9]\d*$/.test(path) && theirs === place.slice(place.indexOf("/") + 1) + "#" + path.slice(5)) return link;
+  if (kindId === "orchard/deployment" && /^deployments\/[a-zA-Z0-9_-]+$/.test(path) && theirs === place + "/" + path.slice(12)) return link;
+}
+
 /** Two addresses with the same answer lead to the same place. One with a name or a password in it is never taken for one without. */
 function placeOf(address: string): string | undefined {
   if (!URL.canParse(address)) return undefined;

@@ -9,10 +9,10 @@ import { Inert } from "../text/Text.tsx";
 import { openableAddress } from "../ui/chips.ts";
 
 /** An isolated frame cannot choose a destination on behalf of the owner. */
-export function OpenLink({ url, close, instead }: { url: string | undefined; close: () => void; instead?: () => HTMLElement | null }) {
+export function OpenLink({ url, close }: { url: string | undefined; close: () => void }) {
   const safe = openableAddress(url);
   return (
-    <Question open={url !== undefined} close={close} {...(instead && { instead })} className="w-112">
+    <Question open={url !== undefined} close={close} className="w-112">
       <DialogHeader>
         <QuestionTitle>Open this outside of Orchard?</QuestionTitle>
         <QuestionText render={<p />}>{safe !== undefined ? "It opens in a new tab." : "Orchard does not open this address."}</QuestionText>
@@ -33,7 +33,8 @@ export function OpenOutside({ address, about, className }: { address: string; ab
 }
 
 export function Address({ url }: { url: string | undefined }) {
-  return openableAddress(url) && <span className="min-w-0 text-sm text-muted-foreground wrap-anywhere"><Inert text={url!} /></span>;
+  const safe = openableAddress(url);
+  return safe && <span className="min-w-0 text-sm text-muted-foreground wrap-anywhere"><Inert text={safe} /></span>;
 }
 
 export function LinkOutside({ url, ...props }: { url: string } & Omit<ComponentProps<"a">, "href" | "target" | "rel" | "onClick" | "onAuxClick">) {

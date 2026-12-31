@@ -1,3 +1,4 @@
+import { FileLink } from "../ui/comparison.tsx";
 import { openableAddress } from "../ui/chips.ts";
 import { useRef, type ReactNode } from "react";
 import { cn } from "cn";
@@ -29,13 +30,14 @@ const WEIGHT_BADGE: Record<Weight, { label: string; className: string }> = {
 };
 
 /** Where a finding is and how much it weighs, which stands before its words. */
-export function FoundAt({ finding: { place, weight } }: { finding: Pick<Finding, "place" | "weight"> }) {
+export function FoundAt({ finding: { place, weight }, phase, changes }: { finding: Pick<Finding, "place" | "weight">; phase?: Phase | undefined; changes?: Changes | undefined }) {
   const badge = WEIGHT_BADGE[weight];
+  const known = place && phase && changes && changes.of === changes.to && [...changes.files, ...changes.more].filter((one) => one.path === place.file).length === 1;
   return (
     <>
       {place ? (
         <span className="font-mono text-xs wrap-anywhere">
-          <OneName text={place.file} />{place.line !== undefined && <span className="text-muted-foreground">:{place.line}</span>}
+          {known ? <FileLink path={place.file} at={{ phase }} changes={changes} /> : <OneName text={place.file} />}{place.line !== undefined && <span className="text-muted-foreground">:{place.line}</span>}
         </span>
       ) : (
         <span className="text-xs font-medium text-muted-foreground">General</span>
@@ -46,7 +48,8 @@ export function FoundAt({ finding: { place, weight } }: { finding: Pick<Finding,
 }
 
 /** A single GitHub-style review comment: file, line, surrounding code lines, and comment words. */
-export function FindingCard({ finding, id, changes, action, body }: {
+export function FindingCard({ finding, id, phase, changes, action, body }: {
+  phase?: Phase;
   finding: Finding;
   /** Of its words, for what can be done with it. */
   id?: string;
@@ -60,7 +63,7 @@ export function FindingCard({ finding, id, changes, action, body }: {
     <div className="overflow-clip rounded-lg border border-border bg-background">
       <div className="flex items-center justify-between gap-x-2 max-sm:flex-wrap border-b border-border bg-muted px-3 py-1.5 text-sm">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <FoundAt finding={finding} />
+          <FoundAt finding={finding} phase={phase} changes={changes} />
         </div>
         {action && <div className="ml-auto shrink-0">{action}</div>}
       </div>
@@ -122,7 +125,7 @@ function Prepared({ task, phase, result, review, draft }: { task: Task; phase: P
   const changes = useRead(paths.read.changes(phase.id, result.commit)).value;
   return (
     <Wait of={reviewText} what="review comments">
-      {(of) => <Text of={of} result={result} changes={changes} review={review} draft={draft} />}
+      {(of) => <Text of={of} result={result} phase={phase} changes={changes?.of === result.commit ? changes : undefined} review={review} draft={draft} />}
     </Wait>
   );
 }
@@ -137,7 +140,7 @@ function removePart(text: string, part: string): string {
   return wrapped.replace(target, "\n\n").replace(/^\n\n/, "").replace(/\n\n$/, "");
 }
 
-function Text({ of, result, changes, review, draft }: { of: ReviewText; result: PhaseResult; changes: Changes | undefined; review: Review; draft: string }) {
+function Text({ of, result, phase, changes, review, draft }: { of: ReviewText; phase: Phase; result: PhaseResult; changes: Changes | undefined; review: Review; draft: string }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const [said, copy] = useCopy(() => box.current?.select());
   const theirs = review.whose === "others_copy";
@@ -171,7 +174,7 @@ function Text({ of, result, changes, review, draft }: { of: ReviewText; result: 
             if (item.kind === "finding") {
               return (
                 <li key={item.index}>
-                  <FindingCard finding={item.finding} changes={changes} action={include} body={<Doc text={withoutPlace(item.part.read)} top={5} />} />
+                  <FindingCard finding={item.finding} phase={phase} changes={changes} action={include} body={<Doc text={withoutPlace(item.part.read)} top={5} />} />
                 </li>
               );
             }

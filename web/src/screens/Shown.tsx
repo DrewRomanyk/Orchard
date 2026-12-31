@@ -60,7 +60,7 @@ export function MadePanel({ what, of }: { what: Made; of: string }) {
               <div className={`mx-auto grid w-full grid-cols-[minmax(0,1fr)] gap-4 px-(--gutter) pt-4 pb-10 ${what === "changes" ? "max-w-300" : "max-w-232"}`}>
                 {!phase ? <p>This step is not here any more.</p>
                   : what === "talk" ? <TalkOf phase={phase} task={task} accounts={accounts} />
-                  : version && !exact ? <p>This comparison address is incomplete.</p>
+                  : rest.length && !exact ? <p>This comparison address is incomplete.</p>
                   : what === "changes" ? <ChangesPage phase={phase} task={task} of={exact?.of} since={exact?.since} target={exact?.target} />
                   : <ChecksPage phase={phase} task={task} project={project} of={exact?.of} />}
               </div>
@@ -116,7 +116,7 @@ function ChangesPage({ phase, of, since, task, target }: { target: Target | unde
       {since !== undefined && <p className="note" role="status">This is only what {tried ? `try ${tried.n} of ${tried.of}` : "one try"} changed. <ToMade what="changes" phase={phase} of={of} className="text-primary">See all changes up to there</ToMade></p>}
       {since === undefined && saved && newest && wanted !== newest.commit && (
         <p className="note" role="status">
-          This is not the newest save. <ToMade what="changes" phase={phase} className="text-primary">See save {newest.number}</ToMade>
+          This is not the newest save. <ToMade what="changes" phase={phase} of={newest.commit} className="text-primary">See save {newest.number}</ToMade>
         </p>
       )}
       {wanted === undefined ? <p>Nothing is saved yet.</p> : (
@@ -128,19 +128,23 @@ function ChangesPage({ phase, of, since, task, target }: { target: Target | unde
             const more = path === undefined ? answer.more : answer.more.filter((one) => one.path === path);
             const count = files.length + more.length;
             const panel = comparisonOf(phase, wanted, since, { from: answer.from, to: answer.to, ...(proposal && { proposal }) });
-            return answer.of !== wanted || (since !== undefined && answer.from !== since) || (!aside && !proposal && answer.to !== wanted) ? <p className="note bad">Orchard answered about another commit, so its files are not shown here.</p> : (
-            <>
-              {sent && <p>Files of the save sent as <code title={sent}>{short(sent)}</code>.</p>}
-              <p className="font-sans text-base text-muted-foreground">
-                <ExactLink panel={panel}>From <code>{short(answer.from)}</code> to {aside ? "the edits set aside" : <code>{short(answer.to)}</code>}</ExactLink>
-                {since === undefined && saved && wanted === newest?.commit && <>, save {newest.number}: <Quote text={newest.note} /></>}
-              </p>
-              {path !== undefined && <p><ExactLink panel={panel}>All files</ExactLink> · <Inert text={path} /></p>}
-              {path !== undefined && count !== 1 ? <p>{count ? "More than one file has this name." : "This file is not in this comparison."}</p>
-                : path !== undefined && more.length ? <p>Only the name is available.</p>
-                : count ? <Files changes={{ ...answer, files, more }} at={{ phase, since, proposal }} reviewed={reviewed && !aside} /> : <p>No file changed.</p>}
-            </>
-          ); }}
+            if (answer.of !== wanted || (since !== undefined && answer.from !== since) || (!aside && !proposal && answer.to !== wanted)) {
+              return <p className="note bad">Orchard answered about another commit, so its files are not shown here.</p>;
+            }
+            return (
+              <>
+                {sent && <p>Files of the save sent as <code title={sent}>{short(sent)}</code>.</p>}
+                <p className="font-sans text-base text-muted-foreground">
+                  <ExactLink panel={panel}>From <code>{short(answer.from)}</code> to {aside ? "the edits set aside" : <code>{short(answer.to)}</code>}</ExactLink>
+                  {since === undefined && saved && wanted === newest?.commit && <>, save {newest.number}: <Quote text={newest.note} /></>}
+                </p>
+                {path !== undefined && <p><ExactLink panel={panel}>All files</ExactLink> · <Inert text={path} /></p>}
+                {path !== undefined && count !== 1 ? <p>{count ? "More than one file has this name." : "This file is not in this comparison."}</p>
+                  : path !== undefined && more.length ? <p>Only the name is available.</p>
+                  : count ? <Files changes={{ ...answer, files, more }} at={{ phase, since, proposal }} reviewed={reviewed && !aside} /> : <p>No file changed.</p>}
+              </>
+            );
+          }}
         </Wait>
       )}
     </>

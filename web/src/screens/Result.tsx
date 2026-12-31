@@ -135,12 +135,12 @@ const checksSay = (checks: Check[]): string => doubt(checks) ?? (checks.length =
 
 /** The Host sorts them and has looked at each place. What stands there is the reviewer's word. */
 function Findings({ found, phase, commit, older }: { found: Finding[]; phase: Phase; commit: string; older: boolean }) {
-  const needsDiff = found.some((one) => one.place?.line !== undefined);
+  const needsDiff = found.some((one) => one.place !== undefined);
   const changes = useRead(needsDiff ? paths.read.changes(phase.id, commit) : undefined).value;
   const all = (
     <ul className="grid w-full list-none grid-cols-[minmax(0,1fr)] gap-2.5">
       {found.map((finding, i) => (
-        <li key={i}><FindingCard finding={finding} changes={changes} /></li>
+        <li key={i}><FindingCard finding={finding} phase={phase} changes={changes?.of === commit ? changes : undefined} /></li>
       ))}
     </ul>
   );

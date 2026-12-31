@@ -22,7 +22,7 @@ const CHECK_SIGN: Record<PrCheck["state"], { glyph: string; label: string; class
   skipped: { glyph: "–", label: "Skipped", className: "text-muted-foreground" },
 };
 
-export function ChecksList({ checks }: { checks: PrCheck[] }) {
+export function ChecksList({ checks, pull }: { checks: PrCheck[]; pull: string | undefined }) {
   return (
     <section aria-label="Checks" className="grid grid-cols-[minmax(0,1fr)] border-b border-border px-4 py-2.5 last:border-b-0">
       <p className="text-sm font-semibold">Checks</p>
@@ -42,7 +42,7 @@ export function ChecksList({ checks }: { checks: PrCheck[] }) {
                 <span aria-hidden="true" className={cn("w-3.5 shrink-0 text-center font-bold", sign.className)}>{sign.glyph}</span>
                 <span className="sr-only">{sign.label}: </span>
                 {check.link ? (
-                  <span className="grid min-w-0"><Address url={check.link} /><LinkOutside url={check.link} className="link min-h-6 min-w-0 truncate text-left font-medium text-foreground touch:min-h-touch"><Inert text={check.name} /></LinkOutside></span>
+                  <span className="grid min-w-0">{(!pull || !check.link.startsWith(pull + "/checks?")) && <Address url={check.link} />}<LinkOutside url={check.link} className="link min-h-6 min-w-0 truncate text-left font-medium text-foreground touch:min-h-touch"><Inert text={check.name} /></LinkOutside></span>
                 ) : (
                   <span className="truncate font-medium"><Inert text={check.name} /></span>
                 )}
@@ -67,7 +67,7 @@ function reviewSign(review: PrReview, unapproved: string[]): { glyph: string; la
   return { glyph: "○", label: "Commented", status: waiting ? "Commented · approval needed" : "Commented", className: "text-muted-foreground" };
 }
 
-export function ReviewersList({ data }: { data: PrData }) {
+export function ReviewersList({ data, pull }: { data: PrData; pull: string | undefined }) {
   return (
     <section aria-label="Reviewers" className="grid grid-cols-[minmax(0,1fr)] border-b border-border px-4 py-2.5 last:border-b-0">
       <p className="text-sm font-semibold">Reviewers</p>
@@ -80,7 +80,7 @@ export function ReviewersList({ data }: { data: PrData }) {
                 <span aria-hidden="true" className={cn("w-3.5 shrink-0 text-center font-bold", sign.className)}>{sign.glyph}</span>
                 <span className="sr-only">{sign.label}: </span>
                 {review.link ? (
-                  <span className="grid min-w-0"><Address url={review.link} /><LinkOutside url={review.link} className="link min-h-6 min-w-0 truncate text-left font-medium text-foreground touch:min-h-touch">
+                  <span className="grid min-w-0">{(!pull || !review.link.startsWith(pull + "#")) && <Address url={review.link} />}<LinkOutside url={review.link} className="link min-h-6 min-w-0 truncate text-left font-medium text-foreground touch:min-h-touch">
                     <Inert text={review.by} />{review.app && " (app)"}
                   </LinkOutside></span>
                 ) : (

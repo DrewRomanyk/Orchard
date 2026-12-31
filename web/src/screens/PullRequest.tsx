@@ -455,16 +455,16 @@ export function WhatWasSent({ task, sent }: { task: Task; sent: SentPullRequest 
   const steps = task.phaseDetails.filter((phase) => phase.result?.id === sent.resultId && phase.result.commit === sent.work);
   const hash = <code title={sent.commit}>{short(sent.commit)}</code>;
   return (
-  <More title="What was sent">{() => (
-    <Facts rows={[
-      [sent.onto ? "Last commit" : "Title", <Inert text={sent.title} />],
-      ["Branch", <><Name of={sent.branch} /> → <Name of={sent.base} /></>],
-      ["Commit", steps.length === 1 ? <ExactLink panel={comparisonOf(steps[0]!, sent.work, undefined, { sent: sent.commit })}>{hash}</ExactLink> : hash],
-      [sent.allowedBy ? "Opened" : "Opened by you", <><When at={sent.sentAt} />{sent.draft && " (draft)"}</>],
-      ...(sent.allowedBy ? [["Rule", <Inert text={sent.allowedBy} />] as [string, ReactNode]] : []),
-    ]} />
-  )}</More>
-);
+    <More title="What was sent">{() => (
+      <Facts rows={[
+        [sent.onto ? "Last commit" : "Title", <Inert text={sent.title} />],
+        ["Branch", <><Name of={sent.branch} /> → <Name of={sent.base} /></>],
+        ["Commit", steps.length === 1 ? <ExactLink panel={comparisonOf(steps[0]!, sent.work, undefined, { sent: sent.commit })}>{hash}</ExactLink> : hash],
+        [sent.allowedBy ? "Opened" : "Opened by you", <><When at={sent.sentAt} />{sent.draft && " (draft)"}</>],
+        ...(sent.allowedBy ? [["Rule", <Inert text={sent.allowedBy} />] as [string, ReactNode]] : []),
+      ]} />
+    )}</More>
+  );
 }
 
 /** What reopening leaves at GitHub, for the owner to read before that tap. */
