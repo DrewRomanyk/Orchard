@@ -211,6 +211,7 @@ test("a design whose review failed waits for another one, or is approved without
   await button(page, "Approve without a review").click();
   await expect(button(page, WITHOUT)).toBeVisible();
   await audit(page);
+  await acceptsEach(page);
   await button(page, WITHOUT).dblclick();
   await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
   expect(taps(orchard, "/approve").map(({ body }) => (body as { withoutReview?: boolean }).withoutReview)).toEqual([true]);
@@ -284,6 +285,7 @@ test("a design is approved although a newer brief waits, and the page says which
   // What the owner was reading stays open.
   await part(page, "Design").getByRole("button", { name: "Decide about v1" }).click();
   await expect(page.getByRole("region", { name: "Approve v1" })).toContainText("This builds v1, which was made from r1. Brief r3 is not part of it");
+  await acceptsEach(page);
   await button(page, "Approve the design and start Build").click();
   await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
   await expect(part(page, "Brief")).toContainText("You never sent r3. v1 was made from r1");
