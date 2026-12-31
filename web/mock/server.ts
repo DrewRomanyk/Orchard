@@ -19,6 +19,7 @@ import { Stored } from "./storage.ts";
 import { Person } from "./person.ts";
 import { Threads, type KeptThread } from "./threads.ts";
 import * as fates from "./fates.ts";
+import { Reviews } from "./reviews.ts";
 import { NEWEST, alone, connected, editOf, newTasks, preparedAt, story, untouchedOf, usual, type SaidToLead, type World } from "./story.ts";
 
 const STATUS: Record<T.Refusal["error"], number> = {
@@ -191,6 +192,7 @@ export class Mock {
   readonly previews = new Previews();
   readonly threads: Threads;
   readonly artifacts: Artifacts;
+  readonly reviews = new Reviews();
   readonly home: Home;
 
   readonly #live: boolean;
@@ -1340,9 +1342,11 @@ export class Mock {
       if (part === "design") return { number: Number(more), text: found(w.texts.get(id)?.get(Number(more))) };
     }
     if (kind === "phases") {
-      const [phase] = this.phase(id);
+      const [phase, task] = this.phase(id);
       if (part === "log") return lines(id, more);
-      if (part === "changes") return this.#changes(phase, query.get("of"));
+      // Whoever reviews a change makes none. Only of somebody else's pull request it shows what is reviewed.
+      if (part === "changes" && isReview(phase) && !task.review) return { of: query.get("of") ?? "", from: phase.baseCommit ?? "nothing", to: query.get("of") ?? "", files: [], more: [] };
+      if (part === "changes") return this.#changes(phase, query.get("of"), query.get("since"));
       if (part === "newer-base") {
         if (query.get("of") !== phase.newerBase || Number(query.get("save")) !== (phase.save?.number ?? 0)) throw outdated("The base branch or the work has something newer now. Look again.");
         return this.#wouldBring(phase);
@@ -1366,8 +1370,9 @@ export class Mock {
     return { level: "initiative", id: one.id, projectId: one.projectId };
   }
 
-  #changes(phase: T.Phase, of: string | null): T.Changes {
+  #changes(phase: T.Phase, of: string | null, since: string | null): T.Changes {
     if (!of) throw new Refused("invalid", "Say which commit.");
+    if (since !== null) return { of, from: since, to: of, files: found(this.world.changes.get(`${since}..${of}`)), more: [] };
     const aside = [phase.run, ...phase.history].some((run) => run?.setAside?.ref === of);
     const files = this.world.changes.get(of) ?? (of === phase.save?.commit ? (this.world.changes.get(phase.id) ?? []) : aside ? [] : undefined);
     return { of, from: (aside ? phase.save?.commit : phase.baseCommit) ?? "nothing", to: aside ? commitOf(of) : of, files: found(files), more: [] };
@@ -3260,6 +3265,8 @@ export class Mock {
       const open = task.requests.filter((r) => r.state === "open" && later.some((p) => p.id === r.phaseId));
       if (open.map((r) => `${r.id} ${r.version}`).sort().join() !== b.closes.map((r) => `${r.id} ${r.version}`).sort().join()) throw outdated("The later phases ask something else than the page showed.");
       if (b.leftOut !== task.leftOut?.id) throw outdated("Which phases you went on without has changed.");
+      if (b.continues) this.#continuesAs(phase, task, b.continues);
+      if (b.findings && !this.reviews.sent(phase, b.findings)) throw outdated("There is a newer review than the one on your screen.");
       this.#backAgain(task);
       this.#openFor(task, b.opens);
       for (const p of undone) delete p.result;
@@ -3268,6 +3275,7 @@ export class Mock {
       for (const p of [phase, ...undone]) delete p.delivery;
       for (const p of [phase, ...later]) withdraw(p);
       this.#deliver(task, phase.id, "note", b.note);
+      if (b.continues) this.#letGoOn(phase, task, b.continues);
       return this.#unblock(task);
     }
     if (what === "result") {
@@ -3282,6 +3290,7 @@ export class Mock {
       const checksThen = now.map(({ name, state, attempt }) => ({ name, state, attempt })).sort((a, b) => (a.name < b.name ? -1 : 1));
       if (b.decision === "send_back") {
         if (b.continues) this.#continuesAs(phase, task, b.continues);
+        if (b.findings && !this.reviews.sent(phase, b.findings)) throw outdated("There is a newer review than the one on your screen.");
         result.decision = { kind: "sent_back", by: this.world.owner, at: iso(), note: b.note ?? "", checks: checksThen };
         withdraw(phase);
         if (b.continues) this.#letGoOn(phase, task, b.continues);
@@ -3371,7 +3380,7 @@ export class Mock {
     // Like the Host, each phase names every check that counts for its save, also one that did not run yet.
     const phaseDetails = task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p), checks: p.save ? this.#required(p, task, p.save.commit) : [], ...(p.result && { result: this.#toTest(task, p, p.result) }) }));
     const design = { ...task.design, ...(!task.review && untouchedOf(this.#template((flow) => flow.name === task.workflow), task.design.latest.text)) };
-    return { ...task, ...this.#summary(task), design, plan: { ...task.plan, merged: this.#merged(task) }, phaseDetails, artifacts: this.artifacts.of(task.id), ...this.#says(task), ...this.#rest(task) };
+    return { ...task, ...this.#summary(task), design, plan: { ...task.plan, merged: this.#merged(task) }, phaseDetails, artifacts: this.artifacts.of(task.id), ...this.#says(task), ...this.#rest(task), ...this.reviews.of(task, isReview) };
   }
 
   #template(is: (flow: T.Workflow) => boolean): string {
@@ -3438,6 +3447,7 @@ export class Mock {
     delete phase.run!.lastSign;
     phase.save = { number: (phase.save?.number ?? 0) + 1, commit, note: "Finished", at: iso() };
     phase.checks = this.#required(phase, task, commit).map(({ name }) => ({ name, state: "pass", commit, attempt: 1 }));
+    this.reviews.answered(phase, commit);
     phase.result = { id: randomUUID(), commit, publication: phase.run!.publication, revision: phase.run!.revision, summary: "Every acceptance case passes.", gaps: [], at: iso(), ...(isReview(phase) && { review: { word: "clear", generation: phase.run!.generation } }) };
     const plugin = this.world.accounts.find((one) => one.id === phase.run!.accountId)?.plugin;
     const steered = this.#wrote.get(phase.id)

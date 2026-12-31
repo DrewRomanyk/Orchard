@@ -1418,6 +1418,16 @@ pub fn call(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<V
 
 /// The same with the words that the agent reads.
 pub fn told(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<String, String> {
+    told_as(place, phase, tool, given, &new_id())
+}
+
+pub fn told_as(
+    place: &Place,
+    phase: &Value,
+    tool: &str,
+    given: &Value,
+    call: &str,
+) -> Result<String, String> {
     let (id, generation) = (text(&phase["id"]), &phase["run"]["generation"]);
     let run = format!("private/runs/{id}-{generation}");
     let path = place.data().join(run).join("secret/token");
@@ -1427,13 +1437,13 @@ pub fn told(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<S
         sleep(Duration::from_millis(30));
     }
     let run = orchard_host::RunFile::read(&path).unwrap();
-    tool_reply(&run, "worker", tool, given)
+    tool_reply(&run, "worker", tool, given, call)
 }
 
 pub fn reader_needs(reader: &Value) -> Value {
     let path = Path::new(text(&reader["command"][3]));
     let run = orchard_host::RunFile::read(path).unwrap();
-    let said = tool_reply(&run, "reader", "what_needs_me", &json!({})).unwrap();
+    let said = tool_reply(&run, "reader", "what_needs_me", &json!({}), &new_id()).unwrap();
     serde_json::from_str(said.rsplit_once("\n\n").unwrap().0).unwrap()
 }
 
@@ -1442,14 +1452,14 @@ fn tool_reply(
     who: &str,
     tool: &str,
     given: &Value,
+    call: &str,
 ) -> Result<String, String> {
     let (host, token, body) = (run.host, &run.token, given.to_string());
     let request = format!(
         "POST /{who}/tools/{tool} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n\
-         X-Orchard-Call: {}\r\nX-Orchard-Nonce: 0123456789abcdef\r\n\
+         X-Orchard-Call: {call}\r\nX-Orchard-Nonce: 0123456789abcdef\r\n\
          Content-Type: application/json\r\nConnection: close\r\n\
          Content-Length: {}\r\n\r\n{body}",
-        new_id(),
         body.len()
     );
     let mut stream = TcpStream::connect(host).unwrap();

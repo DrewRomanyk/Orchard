@@ -881,6 +881,19 @@ impl Store {
         Ok(lines)
     }
 
+    /// Whether a review of what this task made looked at this commit, also one that counts no more.
+    pub async fn was_reviewed(&self, space: &str, task: &str, commit: &str) -> Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
+            WHERE r.space=? AND p.task=? AND p.review=1 AND p.designs=0 AND r.files=?)",
+        )
+        .bind(space)
+        .bind(task)
+        .bind(commit)
+        .fetch_one(&self.0)
+        .await
+    }
+
     /// What a commit or a set of unfinished edits of a phase should be compared with: where the
     /// work on it began. `None` if the phase has no such commit or reference.
     pub async fn compared_with(

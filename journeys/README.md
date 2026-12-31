@@ -60,6 +60,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Recover my approval after losing a reply | [`recover-approval`](recover-approval.rs) |
 | Decide once, on exactly what I saw, while agents and a Lead work | [`answer-once`](answer-once.rs) |
 | Let an agent design first, and let nobody build before I approved its design | [`approve-a-design`](approve-a-design.rs), with the data of an older Orchard |
+| Say what to do about each finding of a review, and see what became of it | [`answer-a-review`](answer-a-review.rs), with the data of an older Orchard |
 | Leave out a phase that this task does not need, and switch it on only by my approval | [`optional-phases`](optional-phases.rs) |
 | Answer several questions of one agent, together or one after the other | [`several-questions`](several-questions.rs), with the data of an older Orchard |
 | Repeat a worker's call without doing it twice | [`told-once`](told-once.rs) |

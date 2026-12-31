@@ -58,6 +58,11 @@ pub(crate) async fn beforehand(tx: &mut SqliteConnection) -> Result<()> {
     anew(tx, "beforehand", &[]).await
 }
 
+/// Before this, only an agent that designs answered a finding, always with a version of its design.
+pub(crate) async fn finding_answers(tx: &mut SqliteConnection) -> Result<()> {
+    anew(tx, "finding_answers", &[]).await
+}
+
 /// `schema.sql` and `host.sql` make again whatever is in `old`.
 ///
 /// The connection needs foreign keys off, or dropping the old table would delete what refers to it,
