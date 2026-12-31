@@ -13,8 +13,8 @@ pub use orchard_core::effective::Action as KindAction;
 use orchard_core::{
     artifact::{
         ByShare, Condition, Contained, Contains, DraftOf, Entry, Event, Field, Followed, How,
-        Input, Look, Measured, OWN_EVENTS, Of, Reading, Signed, Test, Titled, Type, VERSION, Value,
-        ValueTitles, Values, When, check_input,
+        Input, Logs, Look, Measured, OWN_EVENTS, Of, Reading, Signed, Test, Titled, Type, VERSION,
+        Value, ValueTitles, Values, When, check_input,
     },
     effective::{Later, MINUTES, OfKind, Part, PartState, Ready},
     moment::{moment, moment_of},
@@ -47,6 +47,8 @@ pub const MOST_FOLLOWED: usize = 16;
 /// How many changes one artifact can be asked about at most.
 pub const MOST_CHANGES: usize = 16;
 const MOST_RUNS: usize = 20;
+/// Of the text of a log, in bytes. An agent reads all of it at once.
+pub const MOST_LOGS: usize = 200_000;
 /// How long a request goes without an answer if nobody says it, in minutes.
 /// How long to wait for a program that was asked to end.
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -129,6 +131,8 @@ pub struct Kind {
     pub draft: Option<DraftOf>,
     /// Each is a number, and it can say how that was between two moments.
     pub measures: bool,
+    /// Each is a log, and it can say what that has between two moments.
+    pub logs: bool,
     /// How it gives something to a part of the people.
     pub share: Option<ByShare>,
     /// The way of one from its beginning to its end.
@@ -204,6 +208,8 @@ pub struct ToLook {
     pub contains: Vec<String>,
     /// The time that somebody wants to know the number of. Only for a kind that measures.
     pub measure: Option<(i64, i64)>,
+    /// The time of which somebody wants to read the log. Only for a kind that has logs.
+    pub logs: Option<(i64, i64)>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -364,6 +370,8 @@ struct KindFile {
     draft: Option<DraftFile>,
     #[serde(default)]
     measures: bool,
+    #[serde(default)]
+    logs: bool,
     share: Option<ShareFile>,
     #[serde(default)]
     steps: Vec<StepFile>,
@@ -800,6 +808,7 @@ impl Kind {
             contains: file.contains,
             draft,
             measures: file.measures,
+            logs: file.logs,
             share,
             steps,
             asks_before,
@@ -918,6 +927,10 @@ impl Kind {
             }
             if let Some((from, until)) = one.measure {
                 asked["measure"] = json!({"from": moment(from), "until": moment(until)});
+            }
+            if let Some((from, until)) = one.logs {
+                let (from, until) = (moment(from), moment(until));
+                asked["logs"] = json!({"from": from, "until": until, "most": MOST_LOGS});
             }
             asked
         });
@@ -1205,7 +1218,7 @@ impl Kind {
     }
 
     fn reading(&self, asked: &ToLook, body: &Json) -> Result<Look, String> {
-        const KNOWN: [&str; 13] = [
+        const KNOWN: [&str; 14] = [
             "title",
             "link",
             "version",
@@ -1219,6 +1232,7 @@ impl Kind {
             "parts",
             "contains",
             "measured",
+            "logs",
         ];
         let body = fields_of(body, &KNOWN)?;
         let version = line_of(body.get("version"), "version", 200)?;
@@ -1297,6 +1311,9 @@ impl Kind {
             measured: (body.get("measured"))
                 .map(|given| self.measured(asked.measure, given))
                 .transpose()?,
+            logs: (body.get("logs"))
+                .map(|given| self.logs(asked.logs, given))
+                .transpose()?,
         };
         Ok(look.with_parts())
     }
@@ -1372,6 +1389,23 @@ impl Kind {
             "measured needs a lowest that is no more than its highest, and samples from 0".into()
         })?;
         Ok(measured)
+    }
+
+    fn logs(&self, asked: Option<(i64, i64)>, given: &Json) -> Result<Logs, String> {
+        ensure(self.logs, || {
+            "it has logs, and kind.json does not say so".into()
+        })?;
+        asked.ok_or("it has logs, and nobody asked for a time")?;
+        let given = fields_of(given, &["text", "whole"])?;
+        let text = text_of(given.get("text"), "text")?;
+        ensure(text.len() <= MOST_LOGS, || {
+            format!("logs has more than {MOST_LOGS} bytes, so cut it and say that it is not whole")
+        })?;
+        let whole = given.get("whole").and_then(Json::as_bool);
+        Ok(Logs {
+            text: text.into(),
+            whole: whole.ok_or("logs needs whole, true or false")?,
+        })
     }
 
     fn parts(&self, follow: &[Follow], given: &Json) -> Result<Followed, String> {

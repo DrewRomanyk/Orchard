@@ -24,6 +24,7 @@ import { AskMeFirst, StartsItself, useUsual } from "./ByItself.tsx";
 import { accountsChanged, agentChanged, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, yesFor } from "./facts.ts";
 import { useTextDraft, useWriting } from "./textDraft.ts";
 import { Stuck } from "./Limit.tsx";
+import { Why } from "./NeedsPerson.tsx";
 import { CheckSign, notesOf, ToMade } from "./Shown.tsx";
 import { Wrong } from "./Wrong.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -274,12 +275,12 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {itself && <StartsItself task={task} accounts={accounts} />}
       {task.startsItself && !task.startsItself.holds && <p className="text-muted-foreground"><Inert text={task.startsItself.says} /></p>}
       {/* What follows the owner’s own answer needs no choice of a budget, only what is left of one. */}
-      {goesOn && (goesOn.stuck ? <Stuck what="It could not go on yet:" says={goesOn.stuck} account={accounts?.find((a) => a.id === goesOn.accountId && a.budget === "spent")} /> : <p className="note"><Inert text={goesOn.says} /></p>)}
+      {goesOn && (goesOn.stuck ? <Stuck kept={task.kept} what="It could not go on yet:" says={goesOn.stuck} account={accounts?.find((a) => a.id === goesOn.accountId && a.budget === "spent")} /> : <p className="note"><Inert text={goesOn.says} /></p>)}
       {goesOn?.holds && <AskMeFirst task={task} number={goesOn.number} focus={`begin-${phase.id}`} />}
-      {after?.says !== undefined && <p className="note"><Inert text={after.says} /></p>}
+      {after?.says !== undefined && <p className="note"><Why text={after.says} kept={task.kept} /></p>}
       {phase.asksAt !== undefined && <p className="note">Orchard asks you at <When at={phase.asksAt} />, after the reset. If you do not want to wait, continue with another account or model.</p>}
       {phase.limitIsOver && <p className="note">The limit has reset. You can continue now.</p>}
-      {after?.next === "taps" && <p className="note">You chose <Inert text={accountName(accounts, after.accountId)} /> as the backup for this limit. It starts only when you tap.</p>}
+      {after?.next === "taps" && after.says === undefined && <p className="note">You chose <Inert text={accountName(accounts, after.accountId)} /> as the backup for this limit. It starts only when you tap.</p>}
       {after?.stuck && <><p className="note"><b>Orchard could not go on yet with <NextAfterLimit phase={phase} task={task} accounts={accounts} />: </b><Inert text={after.stuck} /> It tries again by itself.</p><AskMeInstead phase={phase} task={task} /></>}
       {reviews && <p>{anew && `An agent reads ${anew} from the beginning. `}You can also <button type="button" className="link" onClick={() => view.design({ at: "design" })}>approve {reviews} as it is</button>.</p>}
       {last && (

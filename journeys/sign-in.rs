@@ -897,6 +897,34 @@ const DOES: &[(&str, &str)] = &[
     ("POST /api/links/:id/news", "Drew handle_news x 1"),
     ("POST /api/actions/:id/decline", "Drew decline_action x 1"),
     ("POST /api/actions/:id/settle", "Drew settle_action x 1"),
+    ("GET /api/needs-person", ""),
+    (
+        "GET /api/projects/:id/needs-person",
+        "needs_person_in_project x",
+    ),
+    (
+        "GET /api/initiatives/:id/needs-person",
+        "needs_person_in_initiative x",
+    ),
+    ("GET /api/needs-person/:id/goes-on", "would_go_on x"),
+    ("POST /api/needs-person", "{owner} keep_in_space 1"),
+    ("POST /api/needs-person/end", "{owner} end_keep_in_space 1"),
+    (
+        "POST /api/projects/:id/needs-person",
+        "{owner} keep_in_project x 1",
+    ),
+    (
+        "POST /api/projects/:id/needs-person/end",
+        "{owner} end_keep_in_project x 1",
+    ),
+    (
+        "POST /api/initiatives/:id/needs-person",
+        "{owner} keep_in_initiative x 1",
+    ),
+    (
+        "POST /api/initiatives/:id/needs-person/end",
+        "{owner} end_keep_in_initiative x 1",
+    ),
     ("GET /api/readers", ""),
     ("POST /api/readers", "Drew allow_reader 1"),
     (
@@ -1057,6 +1085,7 @@ const DOES: &[(&str, &str)] = &[
     ("POST /api/tasks/:id/accept-brief", "Drew accept_brief x 1"),
     ("POST /api/tasks/:id/approve", "Drew approve x 1"),
     ("POST /api/tasks/:id/rollouts", "Drew let_move x 1"),
+    ("POST /api/tasks/:id/log-readers", "{owner} let_logs_go x 1"),
     ("POST /api/rollouts/:id", "Drew move_rollout x 1"),
     ("POST /api/phases/:id/start", "Drew start x 1"),
     ("POST /api/phases/:id/continue", "Drew resume x 1"),
@@ -1229,6 +1258,10 @@ fn sample_of(answer: &str) -> Value {
         }
         "OverrideLook" => json!(samples::override_look()),
         "Reader" => json!(samples::reader()),
+        "NeedsPerson" => json!(samples::needs_person(
+            orchard_host::types::KeptAction::Start
+        )),
+        "WouldGoOn" => json!(samples::would_go_on()),
         "Thread" => json!(samples::thread(orchard_host::types::LeadStatus::Idle)),
         "ThreadMessage" => json!(samples::thread_message(None)),
         "Draft" => json!(samples::draft()),
@@ -1260,6 +1293,8 @@ async fn every_route_does_its_own_work_for_the_owner() {
     let host = host();
     *host.desk.lead.lock().unwrap() = Some(samples::lead(LeadStatus::Idle));
     let signed = host.signed(&host.sign_in().await);
+    let session = host.ask("GET", "/api/session", &signed, "").await.json();
+    let name = session["owner"].as_str().unwrap();
     let mut tried = vec![];
     for (route, path, about) in contract() {
         let method = route.split(' ').next().unwrap();
@@ -1295,7 +1330,11 @@ async fn every_route_does_its_own_work_for_the_owner() {
             .find(|(name, _)| *name == route)
             .expect(&route)
             .1;
-        assert_eq!(host.desk.done()[before..].join(","), does, "{route}");
+        assert_eq!(
+            host.desk.done()[before..].join(","),
+            does.replace("{owner}", name),
+            "{route}"
+        );
         tried.push(route);
     }
     assert_eq!(tried.len(), DOES.len(), "{tried:?}");
@@ -1356,6 +1395,10 @@ fn every_tap_says_what_it_is_compared_with() {
             // Neither decides anything about the work, and an answer that was looked at stays so.
             "POST /api/inbox/sorted",
             "POST /api/inbox/looked-at",
+            // It only takes away, so it counts from an old page too.
+            "POST /api/needs-person",
+            "POST /api/projects/:id/needs-person",
+            "POST /api/initiatives/:id/needs-person",
         ];
         assert_eq!(tap.compared.is_empty(), alone.contains(&&*route), "{route}");
         let named = tap.compared.iter().chain(&tap.own).cloned();

@@ -298,6 +298,10 @@ impl Adapter for Antigravity {
 
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
         let assignment = &check(assignment)?;
+        // It has no switch for its own tools, and none that keeps a conversation out of its folder.
+        if assignment.only_orchard {
+            return refused("Antigravity cannot work without its own tools");
+        }
         // Something may have been added or removed since `available`.
         if let Some(why) = self.in_the_way() {
             return refused(if why.passing {

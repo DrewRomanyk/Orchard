@@ -38,10 +38,12 @@ mod lead;
 mod left_by_plugins;
 mod limits;
 mod lists;
+mod log_readers;
 mod may_create;
 mod merges;
 mod moments;
 mod named_entries;
+mod needs_person;
 mod newer;
 mod optional;
 mod owner;
@@ -88,7 +90,7 @@ use tokio::{
 pub use demo::Demo;
 pub use previews::PREVIEW_PORTS;
 #[cfg(test)]
-pub(crate) use runs::{DESIGN_REVIEWER, DESIGNER, LEAD, THREAD, WORKER};
+pub(crate) use runs::{DESIGN_REVIEWER, DESIGNER, LEAD, LOGS, THREAD, WORKER};
 
 use crate::{
     Feed, Host, HostKey, RoomTools,
@@ -165,8 +167,12 @@ pub struct Parts {
     /// One at a time, so that a file which nothing shows in the end can be removed again.
     attaching: tokio::sync::Mutex<()>,
     artifacts: artifacts::Looks,
+    /// The logs that agents read right now. They are nowhere else.
+    reads_logs: log_readers::Kept,
     /// The rollouts that go on by themselves right now.
     moving: Mutex<BTreeSet<String>>,
+    /// Those whose logs somebody gets now.
+    fetching: Mutex<BTreeSet<String>>,
     /// Something can be read now that could not be read before.
     look_soon: Notify,
     /// Something happened that a kind may want to hear.
@@ -416,7 +422,9 @@ impl Orchard {
             panels: Panels::default(),
             attaching: tokio::sync::Mutex::default(),
             artifacts: artifacts::Looks::default(),
+            reads_logs: log_readers::Kept::default(),
             moving: Mutex::default(),
+            fetching: Mutex::default(),
             look_soon: Notify::new(),
             moments_soon: Notify::new(),
             checks: checks::Checks::default(),

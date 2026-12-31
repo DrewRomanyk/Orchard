@@ -113,6 +113,12 @@ export const read = {
   proposals: (id: T.Id) => `${project(id)}/proposals` as Read<T.Proposal[]>,
   /** What pausing it, or going on, would be about now. */
   pausing: (id: T.Id) => `${project(id)}/pause` as Read<T.Pausing>,
+  /** What always needs a person, everywhere or at one place. */
+  needsPerson: "/api/needs-person" as Read<T.NeedsPerson[]>,
+  needsPersonInProject: (id: T.Id) => `${project(id)}/needs-person` as Read<T.NeedsPerson[]>,
+  needsPersonInInitiative: (id: T.Id) => `${initiative(id)}/needs-person` as Read<T.NeedsPerson[]>,
+  /** What would go on by itself without the setting with this number. */
+  goesOnWithout: (number: number) => `/api/needs-person/${encodeURIComponent(number)}/goes-on` as Read<T.WouldGoOn[]>,
   /** What archiving it would be about now. */
   archiving: (id: T.Id) => `${project(id)}/archive` as Read<T.Archiving>,
   /** Those that the owner can bring back, the newest first. */

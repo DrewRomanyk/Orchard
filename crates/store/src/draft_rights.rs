@@ -160,6 +160,7 @@ pub(crate) async fn due(
             wish: None,
             is_new: true,
             came_back: None,
+            needs: None,
         };
         Ok((one, row.try_get("files")?))
     };

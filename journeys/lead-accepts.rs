@@ -10,6 +10,7 @@ use orchard_core::{
     AccountKind, Budget,
     accept::{Need, Who},
     delivery::RESULT,
+    needs_person::Action,
     phase::Status,
     question::Kind,
     review::Word,
@@ -17,9 +18,9 @@ use orchard_core::{
 };
 use orchard_store::{
     Accepts, Approve, Asked, Asking, ByItself, CheckOn, CheckState, Choice, Decide, Finished,
-    LeadAnswer, LeadStarted, NewPhase, NewProject, NewTask, OfferView, Order, ProjectCheck,
-    Receiver, Refusal, Running, Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts, Settings,
-    Shown, StartsByItself, StartsShown, Store, Tapped, ToOffer, Verdict, Wording, Worker,
+    LeadAnswer, LeadStarted, NeedsAt, NewPhase, NewProject, NewTask, OfferView, Order,
+    ProjectCheck, Receiver, Refusal, Running, Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts,
+    Settings, Shown, StartsByItself, StartsShown, Store, Tapped, ToOffer, Verdict, Wording, Worker,
 };
 use sqlx::{ConnectOptions, Result, sqlite::SqliteConnectOptions};
 
@@ -1329,4 +1330,39 @@ async fn only_the_owner_accepts_the_review_of_a_pull_request() -> Result<()> {
     trial.reviews(&task).await?;
     let owner = LeadAnswer::OwnerHasIt(why.into());
     trial.refused(&lead, &result, owner).await
+}
+
+/// The owner lets the Lead accept, and keeps accepting for a person after all. That counts for a result
+/// that no Lead had yet and for one that a Lead reads at this moment, and both stay with the owner.
+#[tokio::test]
+async fn no_lead_accepts_where_accepting_needs_a_person() -> Result<()> {
+    let trial = Trial::open().await?;
+    let store = &trial.desk.store;
+    let (task, result) = trial.built().await?;
+    let lead = trial.lead_with(&result).await?;
+    let here = NeedsAt::Project(&trial.project);
+    let kept = store.always_needs_person(tap(), here, Action::Accept);
+    let number = done(kept.await?);
+    let says = "Accepting a result always needs a person in “Radio”.";
+    let refused = LeadAnswer::OwnerHasIt(says.into());
+    trial.refused(&lead, &result, refused).await?;
+    assert_eq!(trial.view(&result).await?.because, says);
+    assert_ne!(trial.phase(&task, 0).await?.1, Status::Done);
+
+    let (_, second) = trial.built().await?;
+    assert!(!trial.offer(&second, &nothing()).await?, "no Lead gets it");
+    assert_eq!(trial.view(&second).await?.because, says);
+
+    let ended = store.needs_no_person(tap(), here, number, (&[], &[]));
+    done(ended.await?);
+    for result in [&result, &second] {
+        assert!(!trial.view(result).await?.with_lead);
+    }
+    let accept = Verdict::Accept {
+        despite_checks: false,
+    };
+    done(trial.decide(&result, &task, accept).await?);
+    let (_, third) = trial.built().await?;
+    assert!(trial.offer(&third, &nothing()).await?);
+    Ok(())
 }

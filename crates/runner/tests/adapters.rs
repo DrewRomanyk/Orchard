@@ -68,6 +68,7 @@ fn assignment(dir: &TempDir) -> Assignment {
                 .into(),
             tools: ["get_brief", "finish_phase"].map(Into::into).into(),
         },
+        only_orchard: false,
         conversation: None,
         token: None,
         model: Some("some-model".into()),
@@ -434,6 +435,37 @@ fn the_antigravity_command_line_and_settings() {
     for action in ["read_file", "write_file"] {
         assert!(deny.contains(&format!("{action}({}/private)", root.display())));
     }
+}
+
+/// For whoever reads what strangers may have written. `long_answers.rs` asks the real Codex.
+#[test]
+fn who_gets_only_orchards_tools_has_no_shell_and_no_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let alone = Assignment {
+        only_orchard: true,
+        ..assignment(&dir)
+    };
+    let launch = claude().prepare(&alone).unwrap();
+    assert!(!launch.args.iter().any(|arg| arg == "--add-dir"));
+    let at = launch.args.iter().position(|arg| arg == "--tools").unwrap();
+    assert_eq!(launch.args[at + 1], "");
+    let settings = fs::read(dir.path().join("private/run-1/claude-settings.json")).unwrap();
+    let settings: Value = serde_json::from_slice(&settings).unwrap();
+    let allowed = &settings["permissions"]["allow"];
+    let only = json!(["mcp__orchard__get_brief", "mcp__orchard__finish_phase"]);
+    assert_eq!(*allowed, only);
+
+    let [codex, _, antigravity, _] = tools();
+    let args = codex.prepare(&alone).unwrap().args.join(" ");
+    assert!(!args.contains(alone.readable[0].to_str().unwrap()));
+    assert!(args.contains("network={enabled=false}"));
+    for tool in ["shell_tool", "sleep_tool", "unified_exec", "view_image"] {
+        assert!(args.contains(&format!("--disable {tool}")), "{args}");
+    }
+    assert!(args.contains(r#"permissions.orchard={extends=":read-only""#));
+
+    let refused = antigravity.prepare(&alone).unwrap_err().to_string();
+    assert!(refused.contains("its own tools"), "{refused}");
 }
 
 #[cfg_attr(on_a_mac_too, doc = "Tools get the words of another sandbox")]

@@ -1790,6 +1790,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "uses" => json!("a99"),
         "open" | "unchecked" => json!({ "taskId": "t99", "state": "[]" }),
         "opens" => json!({ "id": "i99", "version": 1 }),
+        "shown" if right.is_some_and(Value::is_array) => json!({ "id": "p99", "about": "run 1" }),
         "closes" => json!({ "id": "q99", "version": 1 }),
         "stops" | "phases" | "goesOn" => json!({ "phaseId": "p99", "generation": 1 }),
         "starts" => json!({ "phaseId": "p99", "approval": 1 }),
@@ -2185,6 +2186,12 @@ fn tap_a_flag(left: &mut Vec<taps::Tap>) {
         let (status, why) = orchard.refused(&format!("{path}/approve"), &approve);
         assert_eq!(status, 409, "{why}");
     }
+    shop::agree(&orchard, shop::LOG);
+    shop.logs_at(shop.now(), "The shop opens");
+    let log = shop.link(&orchard, shop::LOG, "shop.log", &task);
+    let goes = json!({ "artifactId": log, "accountId": "stand-in", "yes": true });
+    let route = "POST /api/tasks/:id/log-readers";
+    taps.tap(route, &format!("{path}/log-readers"), &goes);
     orchard.tap(&format!("{path}/approve"), &approval(&shown));
     let body = json!({ "publication": 1, "revision": 1, "rollouts": read });
     let route = "POST /api/tasks/:id/rollouts";
@@ -2962,6 +2969,27 @@ fn end_work(taps: &mut Taps, project: &str, task: &str) {
     let back = taps.tap("POST /api/tasks/:id/take-up", &path, &up);
     assert_eq!(back["stage"], "open");
     assert_eq!(orchard.get(&it)["state"], "under_way");
+
+    for (route, place) in [
+        ("POST /api", "/api"),
+        ("POST /api/projects/:id", project),
+        ("POST /api/initiatives/:id", &it),
+    ] {
+        let (route, path) = (
+            format!("{route}/needs-person"),
+            format!("{place}/needs-person"),
+        );
+        let keep = json!({ "action": "merge" });
+        let all = taps.tap(&route, &path, &keep);
+        let mut all = all.as_array().unwrap().iter();
+        let merge = all.find(|one| one["action"] == "merge").unwrap();
+        let end = json!({ "number": merge["here"]["number"], "shown": [], "lets": [] });
+        let route = format!("{route}/end");
+        let all = taps.tap(&route, &format!("{path}/end"), &end);
+        let mut all = all.as_array().unwrap().iter();
+        let merge = all.find(|one| one["action"] == "merge").unwrap();
+        assert_eq!(merge["here"], Value::Null);
+    }
 
     for (route, path) in [
         ("POST /api/projects/:id/priority", project.to_owned()),

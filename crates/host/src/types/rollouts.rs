@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
 use super::page;
-use super::{Id, RequestId};
+use super::{Agent, Asks, Id, KeptForPerson, RequestId};
 
 words! {
     /// - `waits`: nobody has it yet, and Orchard waits for the change.
@@ -24,6 +24,8 @@ words! {
     /// - `yes`: to `Rollout.asks`.
     /// - `leave`: Orchard does nothing with this flag any more, and it stays as it is.
     enum RolloutDoes { Pause, GoOn, Yes, Off, Leave, }
+    /// What an agent said of the logs of a step. `reads`: it reads them now.
+    enum LogsWere { Reads, Clear, Found, CannotTell, }
 }
 
 sent! {
@@ -49,6 +51,25 @@ sent! {
         not_enough: String,
         /// The one of `Task.rollouts` that nobody watches now, and that this yes lets Orchard move again.
         again: Id,
+        /// Set if an agent reads a log before each further step, once that log is linked.
+        /// `ReadPlan.reader` says which agent.
+        logs: PlanLogs,
+    }
+
+    struct PlanLogs {
+        artifact_id: Id,
+        title: String,
+        /// Each account, also one that cannot do it.
+        agents: Vec<LogAgent>,
+    }
+
+    struct LogAgent {
+        account_id: Id,
+        /// The owner lets its provider of models have the words of this log, see `LetLogsGo`.
+        gets_them: bool,
+        ;
+        /// Why it cannot read them, whatever the owner lets it have.
+        why_not: String,
     }
 
     struct RolloutPlans {
@@ -97,8 +118,38 @@ sent! {
         was: String,
         /// Since when `now` is so.
         since: String,
+        /// When Orchard does what `now` ends with.
+        next_at: String,
         asks: RolloutAsks,
         not_enough: String,
+        /// Each step needs the owner's tap. A crossed limit turns it off without one.
+        kept: KeptForPerson,
+        logs: RolloutLogs,
+    }
+
+    /// The agent that reads a log before each further step.
+    struct RolloutLogs {
+        artifact_id: Id,
+        title: String,
+        account_id: Id,
+        /// How many agents started for it, and how many may.
+        used: i64,
+        most: i64,
+        gets_them: bool,
+        /// The newest one first.
+        readings: Vec<LogReading>,
+        ;
+        asks: Asks,
+    }
+
+    struct LogReading {
+        /// Who had the flag, such as "10%".
+        share: String,
+        says: LogsWere,
+        at: String,
+        ;
+        /// Those of the agent, who read what strangers wrote. Or why there was no answer.
+        words: String,
     }
 
     struct RolloutAsks {
@@ -141,6 +192,17 @@ received! {
         says: String,
         shown: String,
         before: Option<String>,
+        /// Who reads the logs, if the plan has `logs`.
+        reader: Option<Agent>,
+    }
+
+    /// Whether the provider of models of this account gets the words of this log. The yes counts for every
+    /// flag of the project until it is taken back, and an agent that reads it now is stopped with that.
+    struct LetLogsGo {
+        request_id: RequestId,
+        artifact_id: Id,
+        account_id: Id,
+        yes: bool,
     }
 
     /// For a design that is approved already. `Approval.rollouts` does it with the approval.

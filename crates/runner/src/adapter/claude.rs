@@ -235,15 +235,19 @@ impl Claude {
         let folder = text(&assignment.folder);
         let tools = assignment.mcp.tools.iter();
         let mut allow: Vec<String> = tools.map(|t| format!("mcp__orchard__{t}")).collect();
-        allow.extend(["Read".into(), rule("Edit", &assignment.folder)]);
-        // Without this it asks about some commands in the sandbox, such as a loop, and nobody answers.
-        allow.push(COMMANDS.into());
+        if !assignment.only_orchard {
+            allow.extend(["Read".into(), rule("Edit", &assignment.folder)]);
+            // Without this it asks about some commands in the sandbox, such as a loop, and nobody answers.
+            allow.push(COMMANDS.into());
+        }
         let home = env::home_dir().unwrap_or_else(|| "/Users".into());
         let mut open = vec![text(&assignment.folder), text(&assignment.scratch)];
         if temporary != assignment.scratch {
             open.push(text(temporary));
         }
-        open.extend(assignment.readable.iter().map(|p| text(p)));
+        if !assignment.only_orchard {
+            open.extend(assignment.readable.iter().map(|p| text(p)));
+        }
         // Whoever can write into the private folder can sign in as the owner.
         let mut deny_write = vec![text(private)];
         deny_write.extend(assignment.readable.iter().map(|p| text(p)));
@@ -447,7 +451,9 @@ impl Adapter for Claude {
         });
         // Its words come while it writes them.
         args.push("--include-partial-messages".into());
-        args.extend(["--tools".into(), TOOLS.into()]);
+        // Its help says that nothing at all turns off every tool of its own.
+        let tools = if assignment.only_orchard { "" } else { TOOLS };
+        args.extend(["--tools".into(), tools.into()]);
         args.extend(["--append-system-prompt".into(), INSTRUCTIONS.into()]);
         args.extend(["--mcp-config".into(), text(&mcp)]);
         args.extend(["--settings".into(), text(&settings)]);
@@ -459,7 +465,7 @@ impl Adapter for Claude {
         let folders = projects;
         #[cfg(not(target_os = "linux"))]
         let folders = assignment.readable.iter();
-        for path in folders.filter(|path| path.is_dir()) {
+        for path in folders.filter(|path| !assignment.only_orchard && path.is_dir()) {
             args.extend(["--add-dir".into(), text(path)]);
         }
         let first = self.by_use.as_ref().map(|by_use| &by_use.model);

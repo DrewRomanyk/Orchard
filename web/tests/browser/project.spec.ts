@@ -6,7 +6,7 @@ import type { Page } from "@playwright/test";
 const FIELD = "Write to the Lead";
 
 const project = (orchard: Orchard) => orchard.mock.project("prj-orchard");
-type Group = "General" | "Lead" | "Work" | "Connections";
+type Group = "General" | "Lead" | "Work" | "Always needs a person" | "Connections";
 const groups = (page: Page) => page.getByRole("navigation", { name: "Groups of settings" });
 /** One group of the settings, with everything open that one can change. */
 async function settings(orchard: Orchard, page: Page, group: Group = "Work"): Promise<void> {
@@ -131,6 +131,7 @@ test("the settings show one group at a time, each at its own address, and Back l
     ["General", "", ["Name", "Icon, color and key", "Folder", "Archive"]],
     ["Lead", "/lead", ["Project Lead", "Who accepts results"]],
     ["Work", "/work", ["Agent for new tasks", "Work starts from", "Trying a result", "What workers reported", "Repository checks", "Recovery journey"]],
+    ["Always needs a person", "/person", ["Start an agent", "Accept a result", "Push a commit", "Open a pull request", "Answer on a pull request", "Merge a pull request", "Open a flag for more people", "Change anything else outside Orchard"]],
     ["Connections", "/connections", ["On GitHub", "Your own tools"]],
   ];
   const at = async ([group, address, names]: (typeof all)[number]) => {

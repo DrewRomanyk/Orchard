@@ -554,7 +554,9 @@ impl Store {
             }
         }
         let mut handed = None;
-        if !working {
+        if working {
+            lead.is_wanted(&mut tx).await?;
+        } else {
             if let Err(why) = may_start_for_owner(answer, lead.last, lead.settled) {
                 return Ok(Refusal::Handoff(why).into());
             }

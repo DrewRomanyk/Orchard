@@ -1,6 +1,6 @@
 # 020 · A flag that opens by its schedule
 
-**Decided by the owner:** on 2026-12-22 the schedule of a rollout is part of the design and runs by itself after the yes (old-50), on 2026-12-27 a flag waits for its own changes only and until they run where they have to ([many changes](../proposals/many-changes.md#when-a-flag-may-open)). The rest are careful defaults, and those that the owner may want to change stand [at the end](#picks-that-the-owner-may-change).
+**Decided by the owner:** on 2026-12-22 the schedule of a rollout is part of the design and runs by itself after the yes (old-50), on 2026-12-27 a flag waits for its own changes only and until they run where they have to ([many changes](../proposals/many-changes.md#when-a-flag-may-open)). On 2026-12-28 an agent was agreed on that reads the logs before each step. The rest are careful defaults, and those that the owner may want to change stand [at the end](#picks-that-the-owner-may-change).
 
 ## What the design says
 
@@ -14,6 +14,7 @@ needs: this change
 runs in: https://github.com/cafe/shop/deployments/production
 steps: 10% for 24 hours, 50% for 2 days, 100% for 1 day
 watch: /home/kim/shop/errors.jsonl, good up to 0.1, off from 0.2, at least 500
+logs: /work/shop/shop.log, at most 6 reads, ask me after 2 hours
 if a number turns bad: turn it off
 off is enough: yes
 clean up: 14 days after everyone has it
@@ -55,12 +56,15 @@ One rule in [core](../../crates/core/src/rollout.rs) decides, and it gets everyt
 | A number is not good, but its limit is not crossed | The time begins again |
 | A number is unknown, too old, has a gap or too little data | Holds, and says so. For its first 15 minutes a step needs no number, because many sources know the first one only later. |
 | The design names no number | The owner is asked after the time of each step |
+| Everything else lets it go up, and the design names a log | [An agent reads that](#an-agent-reads-the-logs) first. Only its `clear` lets the flag go up. |
 | A limit is crossed | Off at once. Going up again needs the owner and begins with the first step. |
 | It has to be off, and its kind now does something else for that than the owner agreed to | Orchard asks, and the owner's tap counts for the new way. If the kind cannot be used at all, it says that the owner has to do it there. |
 | The owner took back the yes to the kind of an open flag or of its number | That is always possible, because it is about what may run here. The Inbox says that nobody watches the flag any more, also one that somebody else opened: at once for the flag, and after 15 minutes for a number. A pause, an archived project or a newer design does not hide that. |
 | What ran does not have the change any more, or nobody can tell | Stands still, and the time begins again once it is there |
 | Somebody else moved the flag, or it gives another variant | Stands still and asks. A crossed limit still turns it off, also if the first step had not come yet. |
 | The owner paused it, the project is paused, or a newer version of the design is there | Stands still. A crossed limit still turns it off. |
+
+**Where a person opens every flag** ([021](021-needs-a-person.md)), it goes on looking and asks before each step. Off still happens by itself.
 
 **Turning off needs less than going up.** It is the direction that harms nobody more, and the owner agreed to it with the schedule. So a pause and a move by hand do not stop it. If it does not work, it is tried again and again, and from the second try on it stands in the Inbox.
 
@@ -69,6 +73,35 @@ One rule in [core](../../crates/core/src/rollout.rs) decides, and it gets everyt
 **While it opens, the owner hears only what needs them.** Each deployment changes the place, and Orchard looks at that itself. So news of the flag, the place and the numbers asks for the owner only if its kind says that it should wake somebody, such as a deployment that failed. What came until its end stays quiet after it as well.
 
 **Others hear of it.** Orchard says itself how far the flag is, so a task that waits for "on for everyone" goes on, and the task gets the flag's name unless somebody named one before.
+
+## An agent reads the logs
+
+It sees what no number says, such as an empty page that answers without an error. **It can only hold a flag back.** The rule in core asks for it only where it would go up otherwise, so a crossed limit, a pause and a move by hand count as before, also while it reads.
+
+| It says | Then |
+|---|---|
+| `clear` | The flag goes up, if everything still allows it |
+| `found` | The flag stands still, and the owner is asked, with its words in quotes |
+| `cannot_tell`, no answer, a crash, no start left, a log that is cut or has a gap | Never `clear`. As long as starts are left it is tried again after a pause. After the time that the design names, the owner is asked. |
+
+- **The design says which log, and the owner says which agent.** An agent wrote the design, so it cannot choose who reads. The page asks for the account and the model beside the yes to the schedule.
+- **It has two tools: its brief, with the log in it, and one answer.** No files, no messages, no link, and no network but that of its model. The log holds words of strangers, so whatever it says to the agent finds nothing to use. A fresh agent begins each time.
+- **The agent's own program offers it nothing that reaches further.** Claude Code starts without any tool of its own. Codex starts without its shell and in a folder that it can only read. What it keeps can ask a question, and list and read the resources of the one server that it has, which is that of Orchard. For models that call their tools from a script it still has that script, in which it can compute and call Orchard, and one tool that edits files, which its sandbox refuses. A [test](../../crates/runner/tests/long_answers.rs) with the real Codex and a made-up model tries that.
+- **Antigravity cannot read logs.** It has no switch for its own tools, and it keeps each conversation, with the log in it, in the owner's home folder.
+- **`clear` counts only from whoever was given every part.** It counts for one step and the time that was read. Waiting for the owner to decide starts no more readers. If the owner lets the flag go on by itself, a reading older than an hour no longer counts. If the time of the step begins again, nobody read anything yet.
+- **What an agent found waits for the owner,** also if the time of the step begins again or another design is approved before they answer. A later agent would read only the logs from then on, and its `clear` would hide it. The page of the approval names it. Only a yes, another share or taking the flag over ends that, and not that a schedule is over.
+- **Nothing waits for the source of a log.** It can take minutes, so Orchard gets the log beside its looks at the flag. A limit and "off" count meanwhile.
+- **The provider of the model gets the words of the log, and that needs a yes of its own.** It is for one log, one provider and the project, and it can be taken back at the flag. Then an agent that reads it now is stopped. Going back to an older Orchard ends it.
+- **Orchard stores none of the log.** It is in the memory of the Host while an agent reads. The log of that run has nothing that the agent or its tool said, thought or was given. Of an error Orchard keeps only which sort it was, so it is harder to find out why a tool failed. Its tool keeps no conversation, as others do so that the same agent can go on. What the agent leaves in its folder goes with the folder. Its one answer, including any short quotes, belongs to the task and goes when the project is deleted. It is told to copy no names or secrets, which nobody can enforce.
+- **Its start is written down in the transaction that decides about the step,** so two Hosts begin one, and one that was lost counts as one of the starts that the design allows. It is a run like all others: it ends after 15 minutes, and a restart finds it. Only on a full disk it does not wait for room like others. That try counts as `cannot_tell`, so the owner is asked in time.
+- **Before the first step nobody reads,** because nobody had the flag.
+- **The owner can let the flag go up all the same.** That is for this step only.
+
+**The step is on because the line is there.** [Optional phases](003-dispatch.md#optional-phases-and-steps) could switch it, but no workflow has such a step yet. So there is one switch, and it is the design.
+
+### Decided meanwhile, and not by the owner
+
+**It does not start on a Claude plan.** Only an account that may start by itself can be chosen, and the page says of every other one why not. [Decision 003](003-dispatch.md) lets a yes from before count on a Claude plan only for a phase of the task. This one starts days later, several times, and reads words of strangers. The likely next step, if the owner wants it: on a Claude plan Orchard asks "Read the logs now" before each step, and the flag waits for that tap.
 
 ## Nothing twice, nothing skipped
 
@@ -84,7 +117,7 @@ One rule in [core](../../crates/core/src/rollout.rs) decides, and it gets everyt
 
 ## What the contract got
 
-Two small things that name no product, both in [the format](../../contracts/artifact/README.md): `share`, with which a kind says how to give something to a part of the people and how to turn it off, and `measures`, with which one says how a number was between two moments. No kind learns of a schedule. Orchard asks for a share and for a time.
+Three small things that name no product, all in [the format](../../contracts/artifact/README.md): `share`, with which a kind says how to give something to a part of the people and how to turn it off, `measures`, with which one says how a number was between two moments, and `logs`, with which one hands over what a log has of a time, and whether that is all. No kind learns of a schedule. Orchard asks for a share and for a time.
 
 ## Picks that the owner may change
 
@@ -100,5 +133,6 @@ Two small things that name no product, both in [the format](../../contracts/arti
 | Instead of this | Why not |
 |---|---|
 | A [rule by itself](018-artifacts.md#who-may-trigger-an-action) with a step and hours, which a flag can have already | It knows one artifact. This rests on three, for a time, and has a memory. |
+| A run that is a phase of the task | Then it would hold the end of the task, have its files, and count as its work |
 | Numbers in the fields of an artifact | A field says what is so now. After a sleep nobody would know what was in between. |
 | The kind says whether a number is good | Then the limit that the owner approved would be a matter of the program |

@@ -13,7 +13,8 @@ use std::{
 
 use orchard_core::{
     artifact::{
-        self, Contained, Contains, Drafted, GAP, GONE, Measured, Of, Type, Value, Values, shown,
+        self, Contained, Contains, Drafted, GAP, GONE, Logs, Measured, Of, Type, Value, Values,
+        shown,
     },
     moment::moment_of,
     request::State,
@@ -89,6 +90,20 @@ impl Looks {
     }
 }
 
+/// Of which time a look also wants the number or the log.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Over {
+    pub number: Option<(i64, i64)>,
+    pub logs: Option<(i64, i64)>,
+}
+
+/// What it was, and nothing of it is kept with the look.
+#[derive(Default)]
+pub(super) struct Then {
+    pub number: Option<Measured>,
+    pub logs: Option<Logs>,
+}
+
 /// One artifact of a look, with the parts that somebody wants to know about.
 struct Parts {
     id: String,
@@ -102,8 +117,8 @@ struct Parts {
     present: Vec<(String, bool)>,
     /// Changes that tasks merged, if its kind can tell whether it contains them.
     contains: Vec<String>,
-    /// The time that somebody wants to know the number of.
-    measure: Option<(i64, i64)>,
+    /// The time that somebody wants to know something of.
+    over: Over,
 }
 
 impl Parts {
@@ -129,7 +144,8 @@ impl Parts {
             settings: self.settings.clone(),
             follow,
             contains: self.contains.clone(),
-            measure: self.measure,
+            measure: self.over.number,
+            logs: self.over.logs,
         }
     }
 }
@@ -280,18 +296,21 @@ impl Orchard {
             }
             all = still;
         }
-        Ok(self.look_in_turn(known, all, None).await?.0)
+        Ok(self.look_in_turn(known, all, Over::default()).await?.0)
     }
 
-    /// The same for whoever has the turn of each. With a time, it also says how the number of the last one
-    /// was in it.
+    /// The same for whoever has the turn of each. With a time, it also says how the number or the log of the
+    /// last one was in it.
     async fn look_in_turn(
         &self,
         known: &Arc<Known>,
         all: Vec<ToLook>,
-        measure: Option<(i64, i64)>,
-    ) -> Reply<(Vec<i64>, Option<Measured>)> {
-        let measure = measure.filter(|_| known.kind.measures);
+        over: Over,
+    ) -> Reply<(Vec<i64>, Then)> {
+        let over = Over {
+            number: over.number.filter(|_| known.kind.measures),
+            logs: over.logs.filter(|_| known.kind.logs),
+        };
         let mut begun = Vec::new();
         for one in all {
             if let Some(look) = self.store.begin_look(SPACE, &one.id, now()).await? {
@@ -299,7 +318,7 @@ impl Orchard {
             }
         }
         if begun.is_empty() {
-            return Ok((vec![], None));
+            return Ok((vec![], Then::default()));
         }
         let looks: Vec<_> = begun.iter().map(|(_, look)| *look).collect();
         // Each with what its program needs to know where it is.
@@ -308,7 +327,7 @@ impl Orchard {
             let there = self.store.artifact(SPACE, &one.id).await?;
             let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
             let mut of = self.parts_of(known, &there).await?;
-            of.measure = measure;
+            of.over = over;
             parts.push(of);
             views.push(there);
         }
@@ -324,7 +343,7 @@ impl Orchard {
             let mut now = there.clone();
             now.place = there.place.after(look.place.as_deref());
             let mut now = self.parts_of(known, &now).await?;
-            now.measure = measure;
+            now.over = over;
             let version = &look.reading.version;
             if now.settings != before.settings {
                 anew.insert(there.theirs.clone());
@@ -351,16 +370,19 @@ impl Orchard {
             let why = "Orchard is stopping, so nobody looked.";
             return Err(Refusal::new(Problem::Blocked, why));
         }
-        let (mut different, mut measured) = (Vec::new(), None);
+        let (mut different, mut then) = (Vec::new(), Then::default());
         for ((one, look), there) in begun.into_iter().zip(views) {
             let missing = || {
                 let why = why.clone();
                 Seen::Unknown(why.unwrap_or_else(|| "Nobody looked at it.".into()), None)
             };
-            let said = seen.remove(&one.theirs).unwrap_or_else(missing);
-            let number = match &said {
-                Seen::Reading(look) => look.measured,
-                _ => None,
+            let mut said = seen.remove(&one.theirs).unwrap_or_else(missing);
+            let from_look = match &mut said {
+                Seen::Reading(look) => Then {
+                    number: look.measured,
+                    logs: look.logs.take(),
+                },
+                _ => Then::default(),
             };
             let said = match &said {
                 Seen::Reading(look) => store::Seen::Reading(look),
@@ -375,7 +397,7 @@ impl Orchard {
             let kept = kept.await?;
             // An older answer says nothing about the time that somebody asked for either.
             if kept != Kept::Older {
-                measured = measured.or(number);
+                then = from_look;
             }
             // The first reading of one is no change of it.
             if matches!(kept, Kept::Kept { reading, .. } if there.reading > 0 && reading != there.reading)
@@ -387,7 +409,7 @@ impl Orchard {
         if !different.is_empty() {
             self.follow_soon(different);
         }
-        Ok((looks, measured))
+        Ok((looks, then))
     }
 
     /// What a look has to say and to ask besides the artifact itself.
@@ -399,7 +421,7 @@ impl Orchard {
             asked: vec![],
             present: vec![],
             contains: vec![],
-            measure: None,
+            over: Over::default(),
         };
         if known.kind.contains {
             for change in self.store.changes_for(SPACE, &there.id).await? {
@@ -468,17 +490,17 @@ impl Orchard {
         all: &AllKinds,
         id: &str,
     ) -> Reply<i64> {
-        Ok(self.look_measuring(turn, all, id, None).await?.0)
+        Ok(self.look_over(turn, all, id, Over::default()).await?.0)
     }
 
-    /// The same, and how its number was from the first to the second time.
-    pub(super) async fn look_measuring(
+    /// The same, and how its number or its log was in this time.
+    pub(super) async fn look_over(
         &self,
         _turn: &OwnedMutexGuard<()>,
         all: &AllKinds,
         id: &str,
-        measure: Option<(i64, i64)>,
-    ) -> Reply<(i64, Option<Measured>)> {
+        over: Over,
+    ) -> Reply<(i64, Then)> {
         let there = self.store.artifact(SPACE, id).await?;
         let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
         let known = all.usable(&there.kind)?;
@@ -490,9 +512,9 @@ impl Orchard {
             asked_at: there.asked_at,
             not_before: there.not_before,
         };
-        let (looks, measured) = self.look_in_turn(known, vec![one], measure).await?;
+        let (looks, then) = self.look_in_turn(known, vec![one], over).await?;
         if let Some(look) = looks.first() {
-            return Ok((*look, measured));
+            return Ok((*look, then));
         }
         let there = self.store.artifact(SPACE, id).await?;
         let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
@@ -813,6 +835,9 @@ impl Orchard {
             panel: known.and_then(|known| self.panel_at(known)),
             began_again_at: whole.artifact.began_again.map(moment),
             rules_rest: self.rules_rest(store::RestsAt::Artifact(id)).await?,
+            kept: (self.store.kept_at_artifact(SPACE, id).await?.iter())
+                .map(super::needs_person::kept)
+                .collect(),
         })
     }
 
@@ -1251,6 +1276,7 @@ mod tests {
                 parts: None,
                 contains: None,
                 measured: None,
+                logs: None,
             }))
         };
         let unknown = || Seen::Unknown("No answer.".into(), None);

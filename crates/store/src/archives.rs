@@ -17,10 +17,11 @@ use crate::{
     drafted::forget_drafts,
     identities::{self, Identity},
     leads::{Which, hand_up, hand_up_held},
+    needs_person::{keep_resting, resting_outside},
     pauses,
     read::{open_tasks, settled},
     rollouts::{RolloutsOf, WatchedFlag, blocking_flags, watched},
-    runs::{AtWork, Of, at_work, cut_off},
+    runs::{AtWork, Of, at_work, cut_off, workers},
     values::{from_json, json},
 };
 
@@ -372,9 +373,9 @@ impl Store {
                 WHERE l.space=w.space AND l.phase=w.phase AND l.generation=w.generation),
             coalesce(",
             settled!(),
-            ",r.phase IS NULL) FROM workers w JOIN phases p ON p.space=w.space AND p.id=w.phase
-            LEFT JOIN tasks t ON t.space=p.space AND t.id=p.task
-            LEFT JOIN runs r USING (space,phase,generation)
+            ",r.phase IS NULL) FROM ",
+            workers!(),
+            " LEFT JOIN runs r USING (space,phase,generation)
             WHERE w.space=? AND coalesce(p.project,t.project)=?"
         ))
         .bind(space)
@@ -427,10 +428,9 @@ impl Store {
         let runs: Vec<(String, i64, bool)> = sqlx::query_as(concat!(
             "SELECT w.phase, w.generation, coalesce(",
             settled!(),
-            ",0) FROM workers w
-            JOIN phases p ON p.space=w.space AND p.id=w.phase
-            LEFT JOIN tasks t ON t.space=p.space AND t.id=p.task
-            JOIN runs r USING (space,phase,generation)
+            ",0) FROM ",
+            workers!(),
+            " JOIN runs r USING (space,phase,generation)
             WHERE w.space=? AND coalesce(p.project,t.project)=? AND w.stopped=1
             ORDER BY w.phase, w.generation"
         ))
@@ -519,13 +519,14 @@ pub(crate) async fn ids(tx: &mut SqliteConnection, space: &str) -> Result<BTreeS
 /// Deletes the project and all that belongs to it. The foreign keys say what that is, so a table that
 /// comes later is part of it too. What has no such key follows by hand.
 async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result<()> {
-    crate::limits::keep(tx, space, project).await?;
     sqlx::query("PRAGMA defer_foreign_keys=ON")
         .execute(&mut *tx)
         .await?;
+    let rests = resting_outside(tx, space).await?;
     let ids: String = sqlx::query_scalar(
         "WITH own(id) AS (SELECT id FROM tasks WHERE space=?1 AND project=?2),
-        steps(id) AS (SELECT id FROM phases WHERE space=?1 AND (project=?2 OR task IN own))
+        steps(id) AS (SELECT id FROM phases WHERE space=?1 AND (project=?2 OR task IN own
+            OR rollout IN (SELECT id FROM rollouts WHERE space=?1 AND task IN own)))
         SELECT json_group_array(id) FROM (SELECT ?2 AS id UNION SELECT id FROM own
             UNION SELECT id FROM steps
             UNION SELECT id FROM results WHERE space=?1 AND phase IN steps
@@ -537,6 +538,7 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
     .bind(project)
     .fetch_one(&mut *tx)
     .await?;
+    crate::limits::keep(tx, space, &ids).await?;
     let lists: String = sqlx::query_scalar(
         "SELECT json_group_array(CAST(number AS TEXT)) FROM proposals WHERE space=? AND project=?",
     )
@@ -622,6 +624,7 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
             &ids,
         ),
         ("DELETE FROM projects WHERE space=? AND id IN ", &ids),
+        ("DELETE FROM phases WHERE space=? AND id IN ", &ids),
         // One that no worker took names none.
         ("DELETE FROM deliveries WHERE space=? AND phase IN ", &ids),
         ("DELETE FROM artifacts WHERE space=? AND id IN ", &artifacts),
@@ -639,7 +642,7 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
     )
     .fetch_all(&mut *tx)
     .await?;
-    let mut shrunk = ["projects", "artifacts", "drafts"]
+    let mut shrunk = ["projects", "phases", "artifacts", "drafts"]
         .map(str::to_owned)
         .to_vec();
     while let Some(parent) = shrunk.pop() {
@@ -704,7 +707,7 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
             .execute(&mut *tx)
             .await?;
     }
-    Ok(())
+    keep_resting(tx, space, "", rests).await
 }
 
 async fn exists(

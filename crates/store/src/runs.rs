@@ -481,6 +481,18 @@ pub(crate) async fn close_run_for(
     Ok(true)
 }
 
+/// `workers w` with their phases `p` and the task `t` that each is for. Whoever reads the logs of a flag
+/// is for the task of that flag.
+macro_rules! workers {
+    () => {
+        "workers w JOIN phases p ON p.space=w.space AND p.id=w.phase
+        LEFT JOIN rollouts o ON o.space=p.space AND o.id=p.rollout
+        LEFT JOIN tasks t ON t.space=p.space AND t.id=coalesce(p.task,o.task)"
+    };
+}
+pub(crate) use workers;
+const WORKERS: &str = workers!();
+
 /// Whose workers something is about.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Of<'a> {
@@ -491,12 +503,12 @@ pub(crate) enum Of<'a> {
 }
 
 impl<'a> Of<'a> {
-    /// What selects them from `workers w` with their phases `p`, and the one value it needs as `?2`.
+    /// What selects them from [`WORKERS`], and the one value it needs as `?2`.
     fn sql(self) -> (&'static str, &'a str) {
         match self {
             Self::Phase(id) => ("p.id=?2", id),
-            Self::Task(id) => ("p.task=?2", id),
-            Self::Project(id) => ("p.project=?2", id),
+            Self::Task(id) => ("t.id=?2", id),
+            Self::Project(id) => ("coalesce(p.project,t.project)=?2", id),
         }
     }
 }
@@ -514,7 +526,7 @@ pub struct AtWork {
     pub name: String,
 }
 
-/// Every worker that is at work, the Leads and threads last, also one whose agent the Host still prepares.
+/// Every worker that is at work, those of no step last, also one whose agent the Host still prepares.
 pub(crate) async fn at_work<'e>(
     db: impl Executor<'e, Database = Sqlite>,
     space: &str,
@@ -523,9 +535,7 @@ pub(crate) async fn at_work<'e>(
     let (which, id) = of.sql();
     type Row = (String, i64, Option<String>, Option<String>, String);
     let found: Vec<Row> = sqlx::query_as(&format!(
-        "SELECT w.phase, w.generation, coalesce(p.project,t.project), p.task, p.name FROM workers w
-        JOIN phases p ON p.space=w.space AND p.id=w.phase
-        LEFT JOIN tasks t ON t.space=p.space AND t.id=p.task
+        "SELECT w.phase, w.generation, coalesce(p.project,t.project), t.id, p.name FROM {WORKERS}
         WHERE w.space=?1 AND {which} AND w.state='active' ORDER BY p.task IS NULL, w.rowid"
     ))
     .bind(space)
@@ -596,8 +606,7 @@ pub(crate) async fn cut_off(
 ) -> Result<Vec<Worker>> {
     let (which, id) = of.sql();
     let these = format!(
-        "SELECT w.phase, w.generation FROM workers w JOIN phases p
-            ON p.space=w.space AND p.id=w.phase
+        "SELECT w.phase, w.generation FROM {WORKERS}
             WHERE w.space=?1 AND {which} AND w.state='active'"
     );
     sqlx::query(&format!(

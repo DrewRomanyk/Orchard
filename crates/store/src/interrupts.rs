@@ -7,16 +7,19 @@ use orchard_core::{
     Disposition, RoutePolicy, RunFor, Trigger,
     handoff::{Asker, Blocked},
     lead::Skip,
+    needs_person::Action,
 };
 use sqlx::{Result, SqliteConnection, sqlite::SqliteRow};
 use tokio::time::Instant;
 
 use crate::{
     Store,
+    board::tick,
     commands::{Refusal, Tap},
     conversations::goes_on_after,
     leads::{Which, allow_time, hand_up, next_run},
     limits::is_at_limit,
+    needs_person::{About, held_since},
     pauses::{For, PauseShown},
     projects::{dispatch, kind_named},
     runs::stop_by_owner,
@@ -83,7 +86,8 @@ pub enum Over {
     Edits,
     /// The same agent cannot go on.
     NotSame,
-    /// The account or its tool cannot be used now. A sentence says why.
+    /// The account or its tool cannot be used now, or a person starts every agent there since. A sentence
+    /// says why.
     Refused,
     /// Orchard went back to older data.
     GoneBack,
@@ -386,13 +390,15 @@ async fn begin(
         RunFor::Task { .. } => For::Phase(&old.phase),
         RunFor::Lead { project } => For::Lead(project),
         RunFor::Thread => For::Thread,
+        // Nobody can write to it, so nobody interrupts it.
+        RunFor::Logs { .. } => return Ok(Err(Over::Changed)),
     };
     match dispatch(
         tx,
         space,
         &one.account,
         now.policy,
-        Trigger::Answered,
+        Trigger::Interrupted,
         start,
     )
     .await?
@@ -433,7 +439,7 @@ async fn begin(
             let Ok(facts) = startable(tx, space, &old.phase, &order).await? else {
                 return Ok(Err(Over::Changed));
             };
-            match hand_over(tx, old, Asker::Answer, &order, facts).await? {
+            match hand_over(tx, old, Asker::Interrupt, &order, facts).await? {
                 Next::Handed(handed) => handed,
                 Next::Blocked(Blocked::NotStopped | Blocked::EditsNotKept) => {
                     return Ok(Err(Over::NotConfirmed));
@@ -449,6 +455,7 @@ async fn begin(
             allow_time(tx, &handed.worker).await?;
             handed
         }
+        RunFor::Logs { .. } => return Ok(Err(Over::Changed)),
         RunFor::Thread => {
             let handed = next_run(tx, space, &old.phase, Some(old), "", &order, false).await?;
             // The commit that it read so far. Another one would contradict its conversation.
@@ -505,7 +512,7 @@ pub(crate) async fn give(
     .bind(worker.generation)
     .fetch_one(&mut *tx)
     .await?;
-    match dispatch(tx, space, &account, now.policy, Trigger::Answered, start).await? {
+    match dispatch(tx, space, &account, now.policy, Trigger::Interrupted, start).await? {
         Some(Disposition::EligibleForDispatch) => {}
         Some(Disposition::Inbox) => return Ok(Err(Refusal::Handoff(Blocked::Paused))),
         Some(Disposition::Block) | None => return Ok(Err(Refusal::Handoff(Blocked::Denied))),
@@ -523,14 +530,18 @@ pub(crate) async fn give(
     if !stop_by_owner(tx, worker).await? {
         return Ok(Err(Refusal::Outdated));
     }
-    sqlx::query("INSERT INTO interrupts(space,phase,generation,message,by) VALUES (?,?,?,?,?)")
-        .bind(space)
-        .bind(&worker.phase)
-        .bind(worker.generation)
-        .bind(message)
-        .bind(tap.owner)
-        .execute(tx)
-        .await?;
+    let turn = tick(&mut *tx).await?;
+    sqlx::query(
+        "INSERT INTO interrupts(space,phase,generation,message,by,turn) VALUES (?,?,?,?,?,?)",
+    )
+    .bind(space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .bind(message)
+    .bind(tap.owner)
+    .bind(turn)
+    .execute(tx)
+    .await?;
     Ok(Ok(()))
 }
 
@@ -590,6 +601,32 @@ pub(crate) async fn reworded(
     .bind(message)
     .execute(tx)
     .await?;
+    Ok(())
+}
+
+/// Ends each interrupt that waits where a person starts every agent, if the owner said that after they
+/// interrupted it. **Whatever can bring such a word to a task calls this.** A thread starts only by taps anyway.
+pub(crate) async fn need_person(tx: &mut SqliteConnection, space: &str) -> Result<()> {
+    let waiting: Vec<(String, i64, Option<i64>)> = sqlx::query_as(
+        "SELECT i.phase, i.generation, i.turn FROM interrupts i
+        JOIN phases p ON p.space=i.space AND p.id=i.phase
+        WHERE i.space=? AND i.started IS NULL AND i.ended IS NULL AND p.project IS NOT NULL",
+    )
+    .bind(space)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (phase, generation, turn) in waiting {
+        let about = About::Phase(&phase);
+        let newer = held_since(&mut *tx, space, Action::Start, about, turn).await?;
+        if let Some(kept) = newer {
+            let worker = Worker {
+                space: space.into(),
+                phase,
+                generation,
+            };
+            end(&mut *tx, &worker, Over::Refused, &kept.says()).await?;
+        }
+    }
     Ok(())
 }
 

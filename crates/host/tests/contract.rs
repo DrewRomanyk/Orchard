@@ -149,6 +149,19 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         vec![json(&task(design(), vec![], vec![])), json(&full)],
     );
     add("LeftOut", vec![json(&full.left_out)]);
+    let free = NeedsPerson {
+        here: None,
+        above: None,
+        ..needs_person(KeptAction::Start)
+    };
+    let mut kept = vec![json(&free)];
+    kept.extend(all(KeptAction::ALL, |one| json(&needs_person(one))));
+    add("NeedsPerson", kept);
+    add(
+        "KeptForPerson",
+        all(KeptAt::ALL, |level| json(&kept_for_person(level))),
+    );
+    add("WouldGoOn", vec![json(&would_go_on())]);
     let parts = all(OptionalPart::ALL, |part| {
         json(&Optional {
             part,
@@ -185,8 +198,11 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         share: None,
         was: None,
         since: None,
+        next_at: None,
         asks: None,
         not_enough: None,
+        kept: None,
+        logs: None,
         ..rollout(RolloutState::Waits)
     };
     let states = all(RolloutState::ALL, |state| json(&rollout(state)));
@@ -196,6 +212,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         before: None,
         not_enough: None,
         again: None,
+        logs: None,
         ..rollout_plan()
     };
     add("RolloutPlan", vec![json(&rollout_plan()), json(&enough)]);
@@ -233,6 +250,23 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "RolloutAsks",
         vec![json(&rollout_asks()), json(&only_there)],
     );
+    add("PlanLogs", vec![json(&plan_logs())]);
+    let can = LogAgent {
+        why_not: None,
+        ..log_agent()
+    };
+    add("LogAgent", vec![json(&log_agent()), json(&can)]);
+    let as_usual = RolloutLogs {
+        asks: None,
+        ..rollout_logs()
+    };
+    add("RolloutLogs", vec![json(&rollout_logs()), json(&as_usual)]);
+    let wordless = LogReading {
+        words: None,
+        ..log_reading(LogsWere::Reads)
+    };
+    let said = all(LogsWere::ALL, |says| json(&log_reading(says)));
+    add("LogReading", [vec![json(&wordless)], said].concat());
     let starts = full.starts_itself.unwrap();
     let over = StartsItself {
         holds: false,
@@ -803,6 +837,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         when: None,
         again: None,
         rests: None,
+        kept: None,
         ..action_rule()
     };
     let nobody_yet = MayCreate {
@@ -912,6 +947,7 @@ const PARTS: &[&str] = &[
     "FixedInput",
     "InputLimit",
     "InputValue",
+    "KeptHere",
     "KindAction",
     "KindChoice",
     "KindEntry",
@@ -1081,6 +1117,7 @@ fn the_host_reads_what_the_client_sends() {
             "LineOptional" => reads::<LineOptional>(name, &body, required),
             "LetMove" => reads::<LetMove>(name, &body, required),
             "ReadPlan" => reads::<ReadPlan>(name, &body, required),
+            "LetLogsGo" => reads::<LetLogsGo>(name, &body, required),
             "MoveRollout" => reads::<MoveRollout>(name, &body, required),
             "SeenRequest" => reads::<SeenRequest>(name, &body, required),
             "SeenWorker" => reads::<SeenWorker>(name, &body, required),
@@ -1094,6 +1131,9 @@ fn the_host_reads_what_the_client_sends() {
             "GoOn" => reads::<GoOn>(name, &body, required),
             "SeenStart" => reads::<SeenStart>(name, &body, required),
             "InPause" => reads::<InPause>(name, &body, required),
+            "AlwaysNeedsPerson" => reads::<AlwaysNeedsPerson>(name, &body, required),
+            "NeedsNoPerson" => reads::<NeedsNoPerson>(name, &body, required),
+            "ThenShown" => reads::<ThenShown>(name, &body, required),
             "Start" => reads::<Start>(name, &body, required),
             "Continue" => reads::<Continue>(name, &body, required),
             "Reopen" => reads::<Reopen>(name, &body, required),

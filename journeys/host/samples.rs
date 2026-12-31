@@ -752,6 +752,38 @@ pub fn lead_mark(what: MarkKind) -> LeadMark {
     }
 }
 
+pub fn kept_for_person(level: KeptAt) -> KeptForPerson {
+    KeptForPerson {
+        action: KeptAction::Merge,
+        says: s("Merging a pull request always needs a person in “Shop”."),
+        level,
+        id: (level != KeptAt::Space).then(|| s("pr-1")),
+    }
+}
+
+pub fn needs_person(action: KeptAction) -> NeedsPerson {
+    NeedsPerson {
+        action,
+        title: s("Merge a pull request"),
+        here: Some(KeptHere {
+            number: 3,
+            by: s("Owner"),
+            at: s(AT),
+        }),
+        above: Some(kept_for_person(KeptAt::Space)),
+    }
+}
+
+pub fn would_go_on() -> WouldGoOn {
+    WouldGoOn {
+        id: s("p-2"),
+        about: s("yes 4"),
+        task_id: s("t-1"),
+        title: s("Quiet hours"),
+        says: s("“Build” starts, as you approved it."),
+    }
+}
+
 pub fn news() -> NewsLine {
     NewsLine {
         n: 4,
@@ -769,6 +801,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         phase_details,
         requests,
         artifacts: vec![],
+        kept: all(KeptAt::ALL, kept_for_person),
         plan: plan(),
         pace: 2,
         starts_itself: None,
@@ -2108,7 +2141,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "ReadPlan",
-            json!({"says": "Orchard moves “menu” by itself.", "shown": "k1 k2", "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",2]"}),
+            json!({"says": "Orchard moves “menu” by itself.", "shown": "k1 k2", "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",2]",
+            "reader": {"accountId": "a", "asks": asks()}}),
+        ),
+        (
+            "LetLogsGo",
+            json!({"requestId": "1", "artifactId": "x", "accountId": "a", "yes": true}),
         ),
         (
             "LetMove",
@@ -2273,6 +2311,15 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "InPause",
             json!({"requestId": "1", "pause": 1, "pace": 2, "waits": [{"phaseId": "p", "generation": 3}]}),
         ),
+        (
+            "AlwaysNeedsPerson",
+            json!({"requestId": "1", "action": "merge"}),
+        ),
+        (
+            "NeedsNoPerson",
+            json!({"requestId": "1", "number": 3, "shown": [{"id": "p", "about": "yes 4"}], "lets": []}),
+        ),
+        ("ThenShown", json!({"id": "p", "about": "yes 4"})),
         (
             "Start",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1, "generation": 0,
@@ -2842,6 +2889,45 @@ pub fn rollout_plan() -> RolloutPlan {
         before: Some(s("[\"o1\",\"left\",\"[4,2,0.0,true]\",2]")),
         not_enough: Some(s("orders that were made have to be sent again")),
         again: Some(s("o-1")),
+        logs: Some(plan_logs()),
+    }
+}
+
+pub fn plan_logs() -> PlanLogs {
+    PlanLogs {
+        artifact_id: s("a-4"),
+        title: s("shop.log"),
+        agents: vec![log_agent()],
+    }
+}
+
+pub fn log_agent() -> LogAgent {
+    LogAgent {
+        account_id: s("claude"),
+        gets_them: false,
+        why_not: Some(s("It never starts without your tap.")),
+    }
+}
+
+pub fn log_reading(says: LogsWere) -> LogReading {
+    LogReading {
+        share: s("10%"),
+        says,
+        at: s(AT),
+        words: Some(s("Many orders have no address.")),
+    }
+}
+
+pub fn rollout_logs() -> RolloutLogs {
+    RolloutLogs {
+        artifact_id: s("a-4"),
+        title: s("shop.log"),
+        account_id: s("codex"),
+        used: 2,
+        most: 6,
+        gets_them: true,
+        readings: vec![log_reading(LogsWere::Found)],
+        asks: Some(asks()),
     }
 }
 
@@ -2899,8 +2985,11 @@ pub fn rollout(state: RolloutState) -> Rollout {
         shown: s("[4,2,0.0,true]"),
         can: RolloutDoes::ALL.to_vec(),
         since: Some(s(AT)),
+        next_at: Some(s(AT)),
         asks: Some(rollout_asks()),
         not_enough: Some(s("orders that were made have to be sent again")),
+        kept: Some(kept_for_person(KeptAt::Project)),
+        logs: Some(rollout_logs()),
     }
 }
 
@@ -3292,7 +3381,9 @@ pub fn artifact() -> Artifact {
             }],
             from: Some(FromYou::Place),
             rests: Some(s("The project is paused.")),
+            kept: Some(kept_for_person(KeptAt::Initiative)),
         }],
+        kept: vec![kept_for_person(KeptAt::Space)],
         kind_fields: kind().fields,
         contains: vec![ChangeThere {
             task_id: s("t-1"),
@@ -3415,6 +3506,7 @@ pub fn action_rule() -> ActionRule {
             minutes: 5,
         }),
         rests: Some(s("The files of its kind have changed.")),
+        kept: Some(kept_for_person(KeptAt::Space)),
     }
 }
 
@@ -3438,6 +3530,7 @@ pub fn may_create() -> MayCreate {
             by: s("Kim"),
             at: s(AT),
             rests: Some(s("This project is paused.")),
+            kept: Some(kept_for_person(KeptAt::Project)),
         }),
         why: Some(s("Nobody opens anything there.")),
     }
@@ -3451,6 +3544,11 @@ pub fn may_draft() -> MayDraft {
         shown: Some(s("mark")),
         why: Some(s("GitHub does not answer.")),
         after_yes: Some(true),
+        kept: Some(KeptForPerson {
+            action: KeptAction::Push,
+            says: s("Pushing a commit always needs a person in “Shop”."),
+            ..kept_for_person(KeptAt::Project)
+        }),
     }
 }
 

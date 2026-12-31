@@ -16,6 +16,7 @@ import { evidenceFile } from "./proof.ts";
 import { Limits } from "./limits.ts";
 import { Names } from "./names.ts";
 import { Stored } from "./storage.ts";
+import { Person } from "./person.ts";
 import { Threads, type KeptThread } from "./threads.ts";
 import * as fates from "./fates.ts";
 import { NEWEST, alone, connected, editOf, newTasks, preparedAt, story, untouchedOf, usual, type SaidToLead, type World } from "./story.ts";
@@ -83,6 +84,7 @@ export class Mock {
   ahead = 0;
   /** True takes every connection and never answers, like a forwarded port whose other end is asleep. */
   silent = false;
+  readonly person = new Person();
   /** What a later build changes in the page. */
   build = (html: string) => html;
   get initiatives(): T.InitiativeSummary[] {
@@ -1133,7 +1135,7 @@ export class Mock {
   /** What the Host says there in place of the words of the tool. */
   #atTheLimit({ afterLimit, limitIsOver, run }: T.Phase): string | undefined {
     if (!run || afterLimit?.stuck) return afterLimit?.stuck;
-    const says = afterLimit?.next === "taps" ? `${this.#account(afterLimit.accountId).name}, your backup, waits for your tap.` : afterLimit?.says;
+    const says = afterLimit?.next === "taps" && afterLimit.says === undefined ? `${this.#account(afterLimit.accountId).name}, your backup, waits for your tap.` : afterLimit?.says;
     if (!says && !limitIsOver) return undefined;
     const { name } = this.#account(run.accountId);
     if (limitIsOver) return `The limit of ${name} has reset. ${says ?? "Continue when you want."}`;
@@ -1261,6 +1263,8 @@ export class Mock {
       if (after !== null) return all.filter((l) => l.n > Number(after)).slice(0, LOG_PAGE).map(inList);
       return all.filter((l) => l.n < Number(query.get("before") ?? Infinity)).slice(-LOG_PAGE).map(inList);
     };
+    if (kind === "needs-person") return part === "goes-on" ? [] : this.person.shown({ level: "space" });
+    if (part === "needs-person") return this.person.shown(this.#keptAt(kind!, id));
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
     if (kind === "archived-projects") return this.#archivedProjects();
     if (kind === "folders") return this.#folders(query.get("at") ?? "/Users/drew/code");
@@ -1341,6 +1345,12 @@ export class Mock {
     return { branch, commits: 3, conflicts: ["scripts/pack-engineering.py"], takenBack: [], ...(refused ? {} : would) };
   }
 
+  #keptAt(kind: string, id: string): Parameters<Person["shown"]>[0] {
+    if (kind === "projects") return { level: "project", id: this.project(id).id };
+    const one = this.initiative(id);
+    return { level: "initiative", id: one.id, projectId: one.projectId };
+  }
+
   #changes(phase: T.Phase, of: string | null): T.Changes {
     if (!of) throw new Refused("invalid", "Say which commit.");
     const aside = [phase.run, ...phase.history].some((run) => run?.setAside?.ref === of);
@@ -1356,6 +1366,14 @@ export class Mock {
       if (!repeat && id === "looked-at") for (const one of (body as T.LookedAt).questions) this.home.lookedAt.add(this.request(one)[0].id);
       this.changed();
       return this.#inbox();
+    }
+    if (kind === "needs-person" || part === "needs-person") {
+      const at = kind === "needs-person" ? { level: "space" as const } : this.#keptAt(kind!, id);
+      const ends = kind === "needs-person" ? id === "end" : more === "end";
+      if (!repeat && !ends) this.person.keep(at, body, this.world.owner);
+      if (!repeat && ends && !this.person.end(at, body)) throw outdated("This has changed since the page showed it.");
+      this.changed();
+      return this.person.shown(at);
     }
     if (part === "priority") {
       if (!repeat) this.#setPriority(kind!, id, body);
@@ -1577,7 +1595,7 @@ export class Mock {
     let act: () => void;
     if (kind === "tasks") {
       task = this.task(id);
-      act = () => (part === "wish" ? (more === "put-away" ? this.#putAway(task, body) : more === "let-rule-count" ? this.#letRuleCount(task, body) : this.#decline(task, body)) : part === "pull-request" ? (more === "finish" ? this.#finish(task, body) : more === "leave" ? this.#leave(task, body) : this.#send(task, body)) : part === "leave-out" ? this.#leaveOut(task, body) : part === "bring-back" ? this.#bringBack(task, body) : part === "rollouts" ? this.#letMove(task, body) : part === "initiative" ? this.#move(task, body) : part === "waits" ? this.#setPlan(task, body) : part === "points" ? this.#say(task, body) : part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "let-rules-act" ? this.#letAct(body) : part === "design" ? this.#newRevision(task, body)
+      act = () => (part === "wish" ? (more === "put-away" ? this.#putAway(task, body) : more === "let-rule-count" ? this.#letRuleCount(task, body) : this.#decline(task, body)) : part === "pull-request" ? (more === "finish" ? this.#finish(task, body) : more === "leave" ? this.#leave(task, body) : this.#send(task, body)) : part === "leave-out" ? this.#leaveOut(task, body) : part === "bring-back" ? this.#bringBack(task, body) : part === "rollouts" ? this.#letMove(task, body) : part === "log-readers" ? this.#letLogsGo(task, body) : part === "initiative" ? this.#move(task, body) : part === "waits" ? this.#setPlan(task, body) : part === "points" ? this.#say(task, body) : part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "let-rules-act" ? this.#letAct(body) : part === "design" ? this.#newRevision(task, body)
         : part === "checks" ? this.#renewChecks(task, body) : part === "start-by-itself" ? this.#startLater(task, body) : part === "ask-first" ? this.#askFirst(task, body) : part === "end-drafts" ? this.#endDrafts(task, body)
         : part === "go-on" || part === "hold" ? this.#inPause(task, part === "go-on", body) : this.#approve(task, body));
     } else if (kind === "rollouts") {
@@ -1704,15 +1722,33 @@ export class Mock {
     task.rolloutPlans = { plans: [{ flag, says, cleanUp, missing, ...(missing.length === 0 && { shown: "k1 k2" }), steps: steps.map(({ share, lasts }) => ({ share, lasts })) }] };
   }
 
+  /** The schedule of the design has logs too, and the owner let nobody have them yet. The Host names the log also while it is missing. */
+  plansWithLogs(task: T.Task, missing: string[] = []): T.PlanLogs {
+    this.plans(task, missing);
+    const plan = task.rolloutPlans!.plans[0]!;
+    plan.says += " Before each further step, the agent that you choose reads what “checkout.log” has since the step began.";
+    const logs: T.PlanLogs = { artifactId: "art-log", title: "checkout.log", agents: this.world.accounts.map(({ id, available, starts }) => ({ accountId: id, getsThem: false, ...(starts === "ask" ? { whyNot: "It never starts without your tap, and nobody taps before each step." } : !available && { whyNot: "It cannot start now." }) })) };
+    if (missing.length === 0) plan.logs = logs;
+    return logs;
+  }
+
+  #letLogsGo(task: T.Task, { artifactId, accountId, yes }: T.LetLogsGo): void {
+    for (const { logs } of task.rolloutPlans?.plans ?? []) for (const one of logs?.artifactId === artifactId ? logs.agents : []) if (one.accountId === accountId) one.getsThem = yes;
+    for (const { logs } of task.rollouts) if (logs?.artifactId === artifactId && logs.accountId === accountId) logs.getsThem = yes;
+  }
+
   /** Nobody measures what nobody has. */
   #unmeasured = ({ numbers }: T.Rollout) => numbers.map(({ is: _is, value: _value, ...one }) => one);
 
   #letMove(task: T.Task, { rollouts }: Pick<T.LetMove, "rollouts">): void {
     const plans = task.rolloutPlans?.plans ?? [];
     if (JSON.stringify(plans.map(({ says, shown, before }) => ({ says, shown, before }))) !== JSON.stringify(rollouts.map(({ says, shown, before }) => ({ says, shown, before }))) || plans.some(({ missing }) => missing.length > 0)) throw outdated("What Orchard would do with a flag has changed.");
+    const [reader, logs] = [rollouts[0]?.reader, plans[0]?.logs];
+    if (Boolean(reader) !== Boolean(logs) || reader && !logs!.agents.some(({ accountId, getsThem }) => accountId === reader.accountId && getsThem)) throw outdated("That agent may not read the logs.");
     delete task.rolloutPlans;
     const one = this.rolls(task, { state: "waits", share: "0%", now: "It waits until this change is merged.", moves: [], steps: plans[0]!.steps.map((step) => ({ ...step, is: "next" })), can: ["pause", "leave"] });
     one.numbers = this.#unmeasured(one);
+    if (reader) one.logs = { artifactId: logs!.artifactId, title: logs!.title, ...reader, used: 0, most: 6, getsThem: true, readings: [] };
   }
 
   #moveRollout(one: T.Rollout, { does, asks, shown }: T.MoveRollout): void {

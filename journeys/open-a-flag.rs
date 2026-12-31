@@ -2,6 +2,7 @@
 //! A flag in a file opens by the schedule of its design, through the whole program. A file is the flag,
 //! another one has its number, and a small kind says what runs. The test turns the clock.
 
+mod logs_are_read;
 mod places;
 mod program;
 mod shop;
@@ -953,17 +954,17 @@ fn agrees_to_a_flag_that_can_hang(shop: &Shop, host: &Orchard) -> &'static str {
     KIND
 }
 
-/// A number whose program also says when its source last changed it. That is the time of its last line, or
-/// what the file `changed` says instead.
-fn agrees_to_a_number_with_a_time(shop: &Shop, host: &Orchard) -> &'static str {
-    const KIND: &str = "cafe/dated-number";
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds/number-file");
-    let folder = shop.place.data().join("kinds/dated-number");
+/// A number or log whose source changed at the time of its last line, or when the file `changed` says.
+fn add_dated_source(shop: &Shop, source: &str, kind_id: &str) {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../kinds")
+        .join(source);
+    let folder = shop.place.data().join("kinds/dated");
     fs::create_dir_all(&folder).unwrap();
     fs::copy(from.join("main.mjs"), folder.join("main.mjs")).unwrap();
     let kind = fs::read(from.join("kind.json")).unwrap();
     let mut kind: Value = serde_json::from_slice(&kind).unwrap();
-    kind["name"] = KIND.into();
+    kind["name"] = kind_id.into();
     kind["command"] = json!(["node", "./dated.mjs"]);
     fs::write(folder.join("kind.json"), kind.to_string()).unwrap();
     let program = r#"
@@ -983,8 +984,6 @@ for (const line of said) {
         program.replace("CHANGED", &changed),
     )
     .unwrap();
-    agree(host, KIND);
-    KIND
 }
 
 /// A slow copy of the source answers with an older state, and its number is a good one.
@@ -993,7 +992,9 @@ fn a_number_from_an_older_answer_opens_no_flag_further() {
     let shop = Shop::new();
     let host = shop.host();
     let task = shop.task(&host);
-    let kind = agrees_to_a_number_with_a_time(&shop, &host);
+    let kind = "cafe/dated-number";
+    add_dated_source(&shop, "number-file", kind);
+    agree(&host, kind);
     let number = shop.path("errors.jsonl").display().to_string();
     let link = json!({ "kindId": kind, "theirs": number, "taskId": task, "role": "What it needs", "wants": [] });
     shop.link(&host, FLAG, "flags.json#menu", &task);

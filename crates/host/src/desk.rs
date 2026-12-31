@@ -103,6 +103,8 @@ desk! {
         settle_action(owner: &str, action: &str, said: SettleAction) -> ArtifactAction;
         /// Orchard moves the flags of the approved design from now on.
         let_move(owner: &str, task: &str, new: LetMove) -> Task;
+        /// Whether the provider of an account gets the words of a log of this task, in its whole project.
+        let_logs_go(owner: &str, task: &str, new: LetLogsGo) -> Task;
         /// What the owner wants with a flag that Orchard moves. Off answers once that was tried.
         move_rollout(owner: &str, rollout: &str, new: MoveRollout) -> Task;
         /// What the task wants to hear of it. It also confirms a link of an agent.
@@ -156,6 +158,13 @@ desk! {
         allowing(account: &str) -> Allowing;
         /// What archiving the project would be about now.
         archiving(project: &str) -> Archiving;
+        /// What always needs a person, for every project.
+        needs_person_in_space() -> Vec<NeedsPerson>;
+        /// The same for one project, with what the space keeps already.
+        needs_person_in_project(project: &str) -> Vec<NeedsPerson>;
+        needs_person_in_initiative(initiative: &str) -> Vec<NeedsPerson>;
+        /// What would go on by itself once this setting ends, by its number.
+        would_go_on(number: &str) -> Vec<WouldGoOn>;
         /// Those that the owner can bring back, the newest first.
         archived_projects() -> Vec<ArchivedProject>;
         accounts() -> Vec<Account>;
@@ -224,6 +233,14 @@ desk! {
         /// From then on only the owner's taps start anything in it, also in the next Host.
         pause(owner: &str, project: &str, pause: PauseProject) -> Project;
         go_on(owner: &str, project: &str, on: GoOn) -> Project;
+        /// Orchard never does this by itself there from now on. It only takes away.
+        keep_in_space(owner: &str, keep: AlwaysNeedsPerson) -> Vec<NeedsPerson>;
+        keep_in_project(owner: &str, project: &str, keep: AlwaysNeedsPerson) -> Vec<NeedsPerson>;
+        keep_in_initiative(owner: &str, initiative: &str, keep: AlwaysNeedsPerson) -> Vec<NeedsPerson>;
+        /// Ends one of them. Only what the owner chose goes on.
+        end_keep_in_space(owner: &str, no: NeedsNoPerson) -> Vec<NeedsPerson>;
+        end_keep_in_project(owner: &str, project: &str, no: NeedsNoPerson) -> Vec<NeedsPerson>;
+        end_keep_in_initiative(owner: &str, initiative: &str, no: NeedsNoPerson) -> Vec<NeedsPerson>;
         /// Nothing of it is deleted. Its workers stop, and it takes no tap until it is back.
         archive_project(owner: &str, project: &str, archive: ArchiveProject) -> Vec<ArchivedProject>;
         /// It comes back paused.
@@ -361,6 +378,8 @@ pub enum Role {
     Lead,
     /// The agent of a thread, which belongs to no project.
     Thread,
+    /// Reads the logs of a flag before its next step.
+    Logs,
 }
 
 desk! {
@@ -426,6 +445,8 @@ desk! {
         create_artifact(worker: &Worker, call: &str, wanted: CreateArtifact) -> CreateAnswer;
         /// Saves the Lead's notes and ends the run in the same step. A thread has no notes.
         finish(worker: &Worker, call: &str, finish: Finish) -> Saved;
+        /// The one answer of an agent that read logs, which ends its run in the same step.
+        answer_logs(worker: &Worker, answer: AnswerLogs) -> LogsAnswered;
     }
 }
 
@@ -565,7 +586,23 @@ told! {
         #[serde(skip_serializing_if = "Vec::is_empty")]
         artifacts: Vec<LinkedOutside>,
         skills: Vec<SkillToRead>,
+        /// Only for an agent that reads logs.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        logs: Option<LogsToRead>,
     }
+
+    /// What a log has of the time since a flag is where it is. Programs and strangers wrote `text`.
+    struct LogsToRead {
+        flag: String,
+        /// Who has it now, such as "10%", and who would get it next.
+        share: String,
+        next: String,
+        from: String,
+        until: String,
+        text: String,
+    }
+
+    struct LogsAnswered { says: LogsSay, }
 
     struct ToldBefore { phase: String, said: Message, }
 
@@ -1491,6 +1528,8 @@ taken! {
 
     struct ReadResult { result_id: Id, #[serde(default = "first_part")] part: usize, }
 
+    struct AnswerLogs { says: LogsSay, words: String, }
+
     struct AnswerResult {
         result_id: Id,
         answer: LeadWord,
@@ -1578,6 +1617,15 @@ pub enum About {
     Steered,
     WorkerSays,
     WorkerEvidence,
+}
+
+/// What an agent says of the logs that it read. None of it moves a flag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogsSay {
+    Clear,
+    Found,
+    CannotTell,
 }
 
 /// What a Lead can say about a result. There is no word for accepting despite a check.

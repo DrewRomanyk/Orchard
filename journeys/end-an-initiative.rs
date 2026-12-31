@@ -8,6 +8,7 @@ mod cuts;
 mod desk;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod outside;
+mod writers;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,6 +33,7 @@ use orchard_store::{
     WaitingWords, WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker, Would,
 };
 use sqlx::Result;
+use writers::writers;
 
 const AIM: Aim<'static> = Aim {
     name: "Install in one step",
@@ -1105,7 +1107,21 @@ const STILL: &[(&str, &str)] = &[
     ("acted_before", "only reads"),
     ("accept_end", "about a run that ended"),
     ("add_to_end", "about a run that ended"),
+    ("always_needs_person", "only takes a right away"),
+    ("start_is_kept", "only holds a log reader back"),
+    (
+        "answer_logs",
+        "refused after the rollout ends, see with_logs.rs",
+    ),
+    (
+        "needs_no_person",
+        "starts nothing, and a dropped task has nothing that would go on",
+    ),
     ("allow_reader", "about a connected tool"),
+    (
+        "let_logs_go",
+        "which provider may read a log of the project",
+    ),
     ("renew_reader", "about a connected tool"),
     ("take_back_reader", "about a connected tool"),
     ("start_thread", "about a thread, which has no task"),
@@ -1261,27 +1277,6 @@ const STILL: &[(&str, &str)] = &[
         "only says who has a flag, see `open-step-by-step`",
     ),
 ];
-
-/// The names of the methods that write, read from the store itself.
-fn writers() -> BTreeSet<String> {
-    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
-    let mut names = BTreeSet::new();
-    for file in std::fs::read_dir(folder).unwrap() {
-        let text = std::fs::read_to_string(file.unwrap().path()).unwrap_or_default();
-        for method in text.split("\n    pub async fn ").skip(1) {
-            let body = method.split("\n    }\n").next().unwrap();
-            let writes = ["INSERT", "UPDATE", "DELETE", ".commit()"];
-            let code: String = body.split_whitespace().collect();
-            let locks =
-                code.contains("self.write()") && writes.iter().any(|word| body.contains(word));
-            let locks = locks || code.contains("self.before_request(");
-            if locks || code.contains("self.change(") || body.contains("tap: Tap<'_>") {
-                names.insert(body.split(['(', '<']).next().unwrap().to_owned());
-            }
-        }
-    }
-    names
-}
 
 /// The work on a task as it goes to `tide/timer`.
 fn sending(result: &str) -> NewSending {
@@ -1608,6 +1603,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         artifact: &letter.artifact,
         action: "send",
         input: &input,
+        kind: &outside::letters("files"),
         reading: 1,
         digest: "",
         words: &words,
@@ -1752,7 +1748,8 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     let known: BTreeSet<_> = tried.union(&still).cloned().collect();
     // These are about a table of the first trial, before there were tasks.
     let first = ["advance_design", "approve_implementation", "acknowledge"].map(str::to_owned);
-    let writers: BTreeSet<_> = writers().difference(&first.into()).cloned().collect();
+    let writers: BTreeSet<_> = writers().into_keys().collect();
+    let writers: BTreeSet<_> = writers.difference(&first.into()).cloned().collect();
     assert_eq!(known, writers);
 
     // Taken up again, everything is what it was, but nothing goes on without the owner, see taken-up-again.rs.
