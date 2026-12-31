@@ -165,6 +165,9 @@
         ],
         "workflow": {
           "id": "engineering/build-a-change",
+          "leadMayAccept": [
+            "Build"
+          ],
           "name": "Build a change",
           "pack": "engineering",
           "packFrom": "orchard",

@@ -1107,6 +1107,8 @@ export type ByItself = {
    * last step. Absent is false, and then the owner accepts each one.
    */
   checksAccept?: boolean,
+  /** The exact commands beside the tap. Required when checks may accept. */
+  checksShown?: Array<CheckCommand>,
 };
 
 export type CameFrom = {
@@ -4138,6 +4140,11 @@ export type ProposalWorkflow = {
   pack: string,
   /** As they were when the Lead sent the list. The tap is refused if they are others now. */
   phases: Array<WorkflowPhase>,
+  /**
+   * The steps the Lead may accept. An empty list leaves all to the owner.
+   * Absent when the owner may let the checks accept a step.
+   */
+  leadMayAccept?: Array<string>,
   /** Absent if the pack is not there any more. */
   packFrom?: PackFrom,
 };
@@ -4361,6 +4368,8 @@ export type RenewChecks = {
   requestId: string,
   /** `Project.checks` as on screen. */
   checks: Array<CheckCommand>,
+  /** The number of the continuing approval if the owner ticked the choice again. */
+  acceptUnder?: number,
   /** `OlderChecks.checks` as on screen. */
   was: Array<CheckCommand>,
 };
@@ -5460,6 +5469,8 @@ export type StartByItself = {
   startsFrom: string,
   tries?: number,
   checksAccept?: boolean,
+  /** The exact commands beside the tap. Required when checks may accept. */
+  checksShown?: Array<CheckCommand>,
 };
 
 /**
@@ -5736,6 +5747,13 @@ export type Task = {
    * and whenever what they approved to start by itself is saved or ends.
    */
   pace: number,
+  /**
+   * The steps the Lead may accept. An empty list leaves all to the owner.
+   * Absent when the owner may let the checks accept a step.
+   */
+  leadMayAccept?: Array<string>,
+  /** Only the initial choice beside “Use the new checks”. Absent where it cannot apply. */
+  checksChoice?: boolean,
   /** What the owner approved to start by itself. Absent once all of it has started. */
   startsItself?: StartsItself,
   /**
@@ -6637,7 +6655,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Bundle: { later: "BundlePart" },
   BundlePart: { part: "PartKind" },
   Bundles: { refused: "Refused", attached: "Bundle" },
-  ByItself: { phases: "SeenWorker", before: "StartsShown", asks: "Asks" },
+  ByItself: { phases: "SeenWorker", before: "StartsShown", asks: "Asks", checksShown: "CheckCommand" },
   ChangeAnswer: { became: "FindingBecame" },
   ChangeFinding: { found: "Finding", chosen: "FindingChosen", answer: "ChangeAnswer" },
   ChangeLink: { wants: "Wanted", byItself: "ActsThen" },
@@ -6863,7 +6881,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Speaker: ["owner", "agent"],
   Stands: ["open", "closed", "merged"],
   Start: { asks: "Asks" },
-  StartByItself: { phases: "SeenWorker", before: "StartsShown", asks: "Asks" },
+  StartByItself: { phases: "SeenWorker", before: "StartsShown", asks: "Asks", checksShown: "CheckCommand" },
   StartPreview: { howToTry: "HowToTry" },
   StartReview: { id: "VersionOf", asks: "Asks" },
   StartThread: { asks: "Asks" },

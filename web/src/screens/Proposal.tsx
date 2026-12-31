@@ -495,7 +495,8 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
   const declining = useChange();
   const [tries, setTries] = useState(MOST_TRIES);
   const [accepts, setAccepts] = useState(CHECKS_ACCEPT);
-  const can = begins.some(({ line, phases }) => canAccept(line.workflow.phases.filter(({ name }) => phases.includes(name)), checks));
+  const can = begins.some(({ line, phases }) => !line.workflow.leadMayAccept && canAccept(line.workflow.phases, checks, ({ name }) => phases.includes(name)));
+  const lead = begins.flatMap(({ line, phases }) => line.workflow.leadMayAccept?.filter((name) => phases.includes(name)) ?? []);
   // An earlier phase that changes files can leave a failing test on purpose.
   const changers = begins.flatMap(({ line, phases }) => { const name = lastToChange(line.workflow.phases)?.name; return name !== undefined && phases.includes(name) ? [name] : []; });
   const used = [...Map.groupBy(begins, ({ agent }) => agent.accountId)];
@@ -564,7 +565,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
         );
       })}
       {begins.length > 0 && <HowOften tries={tries} set={setTries} runs={begins.reduce((all, { phases }) => all + phases.length + tries, 0)} change={[...new Set(changers)]} each={begins.length > 1} />}
-      <ChecksAccept on={accepts} set={setAccepts} can={can} busy={change.busy} />
+      <ChecksAccept lead={lead.length ? [...new Set(lead)] : undefined} on={accepts} set={setAccepts} can={can} busy={change.busy} />
       {briefs.length > 0 && <p>Agents only design <Titles of={briefs} />. You approve each design before anything is built.</p>}
       <p>
         {approved.length > 0 && <>You approve the {approved.length === 1 ? "brief" : "briefs"} of <Titles of={approved} />.</>}

@@ -492,6 +492,8 @@ pub struct PhaseSummary {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskView {
+    pub checks_choice: Option<bool>,
+    pub lead_may_accept: Option<Vec<String>>,
     pub summary: TaskSummary,
     pub outcome: String,
     /// The connected tool whose draft the owner made this task of, by the owner's name for it.
@@ -1233,7 +1235,32 @@ impl Store {
         .bind(task)
         .fetch_optional(&mut *tx)
         .await?;
+        let lead_may_accept = crate::who_accepts::at_approval(
+            &mut tx,
+            space,
+            &summary.project,
+            &snapshot,
+            Some(task),
+        )
+        .await?;
+        let checks_choice = match summary
+            .plan
+            .starts
+            .as_ref()
+            .filter(|_| lead_may_accept.is_none())
+        {
+            Some(starts) if starts.ended.is_none() => {
+                let current = crate::beforehand::read(&mut tx, space, Some(task)).await?;
+                match current.get(task) {
+                    Some(one) => crate::checks_accept::choice(&mut tx, space, task, one).await?,
+                    None => None,
+                }
+            }
+            _ => None,
+        };
         Ok(Some(TaskView {
+            checks_choice,
+            lead_may_accept,
             drafted_by,
             came_from: came_from(&mut tx, space, task).await?,
             review: review(&mut tx, space, task).await?,
@@ -2118,7 +2145,7 @@ async fn phase_summaries(
     let rows = sqlx::query(
         "SELECT r.*, b.revision, d.setting AS rested_setting, d.checks AS rested_checks,
         d.reviews AS rested_reviews, iif(d.role='lead',d.reason,NULL) AS lead_said,
-        d.role IS 'checks' AS by_checks, k.owner_because AS checks_because, k.touched AS checks_touched,
+        d.role IS 'checks' AS by_checks, k.owner_because AS checks_because, coalesce(d.owner_files,k.touched,o.touched) AS checks_touched,
         o.result IS NOT NULL AS was_offered, coalesce(o.owner_because,'') AS offer_because,
         coalesce(o.lead_note,'') AS offer_note, coalesce(o.repair,'') AS offer_repair,
         o.result IS NOT NULL AND o.owner_because IS NULL

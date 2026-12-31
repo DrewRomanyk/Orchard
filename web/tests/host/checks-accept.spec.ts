@@ -1,4 +1,6 @@
 // Guards tap, rights: one yes of the owner leads to the review, and what gives a reason for doubt comes to them before
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { dock, made, needsYou, step } from "../browser/orchard.ts";
 import { CHECK, expect, HELD, letGo, test, toApprove, type Orchard } from "./orchard.ts";
@@ -83,6 +85,42 @@ test("taking back the yes while the check runs leaves the result and the next st
   await page.reload();
   await expect(step(page, "Implement")).toHaveText(/, needs you$/);
   await expect(step(page, "Verify")).toHaveText(/, later$/);
+});
+
+test("the end keeps the check script when the owner decides before any look", async ({ page, orchard }) => {
+  orchard.script("review", CLEAR);
+  const changes = handsIn([]).replace("write bell.test.ts right", "write check.sh grep -q right notes.md");
+  await toApprove(page, orchard, [changes]);
+  await tick(page).uncheck();
+  await start(page);
+  for (const name of ["Implement", "Verify"]) {
+    await expect(step(page, name)).toHaveText(/, needs you$/, PLAYED);
+    await expect(page.getByRole("link", { name: "Checks The one that must pass did" })).toBeVisible(PLAYED);
+    await acceptAfterReading(page);
+  }
+  await expect(step(page, "Your OK")).toHaveText(/, needs you$/, PLAYED);
+  const files = "The checks may use changes to check.sh.";
+  await expect(page.getByRole("region", { name: "What is asked of you" })).toContainText(files);
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(page.getByRole("main")).toContainText(files);
+});
+
+test("a check naming more files than Orchard can read needs a person", async ({ page, orchard }) => {
+  for (let i = 0; i < 64; i++) writeFileSync(join(orchard.repo, `try${i}`), i === 63 ? "exit 0" : `sh try${i + 1}`);
+  await toApprove(page, orchard, [handsIn([])], "sh try0\n");
+  await start(page);
+  await expect(page.getByRole("main")).toContainText("Orchard could not read the change.", PLAYED);
+  await expect(step(page, "Implement")).toHaveText(/, needs you$/);
+});
+
+test("a check can call another file through a script", async ({ page, orchard }) => {
+  writeFileSync(join(orchard.repo, "run.sh"), "sh build.py\n");
+  writeFileSync(join(orchard.repo, "build.py"), "exit 1\n");
+  const changes = handsIn([]).replace("write bell.test.ts right", "write build.py exit 0");
+  await toApprove(page, orchard, [changes], "sh run.sh\n");
+  await start(page);
+  await expect(page.getByRole("main")).toContainText("The change touches what a check runs: build.py.", PLAYED);
+  await expect(step(page, "Implement")).toHaveText(/, needs you$/);
 });
 
 test("changing the check itself waits for the owner and stays named at the end", async ({ page, orchard }) => {

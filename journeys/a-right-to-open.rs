@@ -1731,6 +1731,7 @@ async fn a_later_request_cannot_publish_an_only_accept_result() -> Result<()> {
     let request = office.asks(&office.lead, &task, "Open it.").await?;
     office.declines(&task, &request.id).await?;
     let only = orchard_store::Decide {
+        touched: None,
         result: &result,
         commit: "base",
         publication: 1,
@@ -2251,6 +2252,7 @@ impl Office {
 
     async fn send_back(&self, result: &str, commit: &str) -> Result<()> {
         let back = Decide {
+            touched: None,
             result,
             commit,
             publication: 1,

@@ -10,18 +10,21 @@ export const CHECKS_ACCEPT = true;
 type Step = Pick<Phase | WorkflowPhase, "name" | "review" | "designs">;
 
 /** Whether the checks can accept any of these steps, which are all that start by themselves, in order. Never a review, a design or the last one. */
-export const canAccept = (steps: Step[], checks: CheckCommand[] | undefined): boolean =>
-  checks !== undefined && checks.length > 0 && steps.slice(0, -1).some(({ review, designs }) => !review && !designs);
+export const canAccept = (steps: Step[], checks: CheckCommand[] | undefined, selected: (step: Step) => boolean = () => true): boolean =>
+  checks !== undefined && checks.length > 0 && steps.some((step, index) =>
+    !step.review && !step.designs && selected(step) && steps[index + 1] !== undefined && selected(steps[index + 1]!));
 
 /** It stands beside the tap that gives it. Without a step that this is about, nothing is asked. */
-export function ChecksAccept({ on, set, can, busy = false }: { on: boolean; set: (on: boolean) => void; can: boolean; busy?: boolean }) {
-  if (!can) return null;
+export function ChecksAccept({ on, set, can, lead, busy = false }: { on: boolean; set: (on: boolean) => void; can: boolean; lead?: string[] | undefined; busy?: boolean }) {
+  const who = lead && <p>{lead.length ? <>The Lead may accept <Inert text={list(lead)} />.</> : "You accept each step before the next one starts."}</p>;
+  if (!can) return who ?? null;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)]">
       <Tick checked={on} disabled={busy} onTick={set}>Accept a step by itself if every check passes</Tick>
-      <p>{on
+      {who}
+      {!who && <p>{on
         ? "You still accept every review and the last step."
-        : "You accept each step before the next one starts."}</p>
+        : "You accept each step before the next one starts."}</p>}
     </div>
   );
 }

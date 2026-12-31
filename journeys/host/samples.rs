@@ -810,6 +810,8 @@ pub fn news() -> NewsLine {
 
 pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest>) -> Task {
     Task {
+        checks_choice: None,
+        lead_may_accept: None,
         summary: summary(),
         outcome: s("People sleep."),
         design,
@@ -2143,7 +2145,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "RenewChecks",
-            json!({"requestId": "1", "checks": [{"name": "test", "command": ["true"]}], "was": []}),
+            json!({"requestId": "1", "checks": [{"name": "test", "command": ["true"]}], "was": [], "acceptUnder": 3}),
         ),
         (
             "TryCheck",
@@ -2195,7 +2197,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "accepted": 1, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "review": "r2", "withoutReview": true, "leftOut": "l",
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
-            "asks": asks(), "startsFrom": "main", "tries": 3, "checksAccept": true},
+            "asks": asks(), "startsFrom": "main", "tries": 3, "checksAccept": true, "checksShown": [{"name": "Build", "command": ["make"]}]},
             "drafts": {"says": "s", "shown": "mark"},
             "optional": [{"part": "phase", "name": "Rollout", "on": true}],
             "rollouts": [{"says": "Orchard moves “menu” by itself.", "shown": "k1 k2"}]}),
@@ -2337,7 +2339,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "ByItself",
             json!({"accountId": "a", "phases": [{"phaseId": "p", "generation": 0}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 0, "holds": false},
-            "asks": asks(), "keep": true, "startsFrom": "main", "tries": 0, "checksAccept": false}),
+            "asks": asks(), "keep": true, "startsFrom": "main", "tries": 0, "checksAccept": true, "checksShown": [{"name": "Build", "command": ["make"]}]}),
         ),
         (
             "AwaitedFlag",
@@ -2348,7 +2350,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "StartByItself",
             json!({"requestId": "1", "accountId": "a", "phases": [{"phaseId": "p", "generation": 0}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": true},
-            "publication": 1, "newest": 1, "plan": 1, "asks": asks(), "startsFrom": "main", "tries": 3, "checksAccept": true}),
+            "publication": 1, "newest": 1, "plan": 1, "asks": asks(), "startsFrom": "main", "tries": 3, "checksAccept": true, "checksShown": [{"name": "Build", "command": ["make"]}]}),
         ),
         ("AskFirst", json!({"requestId": "1", "number": 1})),
         ("SeenRequest", json!({"id": "q", "version": 2})),
@@ -2538,6 +2540,7 @@ pub fn proposal_line(full: bool) -> ProposalLine {
         title: s("Export button"),
         outcome: s("Somebody can export a month."),
         workflow: ProposalWorkflow {
+            lead_may_accept: full.then(|| vec![s("Build")]),
             id: s("engineering/build-a-change"),
             name: s("Build a change"),
             pack: s("engineering"),
@@ -2875,6 +2878,8 @@ pub fn an_account() -> Account {
 pub fn full_task() -> Task {
     let task = task(full_design(), vec![phase(), full_phase()], vec![request()]);
     Task {
+        lead_may_accept: Some(vec![s("Build")]),
+        checks_choice: Some(false),
         artifacts: vec![task_artifact()],
         starts_itself: Some(StartsItself {
             number: 3,

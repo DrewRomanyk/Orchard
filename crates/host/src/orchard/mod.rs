@@ -226,6 +226,8 @@ pub struct Parts {
     stuck: Mutex<BTreeMap<String, (String, String)>>,
     /// Since when a phase waits for the end of a worker that nobody has confirmed.
     unconfirmed: Mutex<BTreeMap<String, tokio::time::Instant>>,
+    /// Results whose comparison or branch write is already under way.
+    comparing: Mutex<HashSet<String>>,
     /// The runs that the owner interrupted, as long as somebody waits for their end.
     interrupted: Mutex<HashSet<runs::Key>>,
     /// Phases that were to go on after a limit, and what the tools said against it, see [`limits`].
@@ -457,6 +459,7 @@ impl Orchard {
             giving: Mutex::default(),
             stuck: Mutex::default(),
             unconfirmed: Mutex::default(),
+            comparing: Mutex::default(),
             interrupted: Mutex::default(),
             asked_in_vain: Mutex::default(),
             maybe_free: Notify::new(),

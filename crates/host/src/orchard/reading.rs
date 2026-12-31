@@ -4,7 +4,11 @@
 
 use std::{collections::BTreeSet, mem::take};
 
-use orchard_core::{delivery::RESULT, review::Word, touched::Touched};
+use orchard_core::{
+    delivery::RESULT,
+    review::Word,
+    touched::{Touched, in_script, references},
+};
 use orchard_runner::{Changes, Commit, steers};
 use orchard_store::{Batch, Finding, Ran, Steered, Weight, Worker, Wrote};
 
@@ -259,8 +263,25 @@ impl Orchard {
             let steers = steers(&path);
             (path, steers)
         });
-        let commands = checks.iter().map(|(check, _)| check.command.clone());
-        let touched = Touched::of(&changed.collect::<Vec<_>>(), &commands.collect::<Vec<_>>());
+        let changed: Vec<_> = changed.collect();
+        let commands: Vec<_> = checks
+            .iter()
+            .map(|(check, _)| check.command.clone())
+            .collect();
+        let names = if !changed.is_empty() && !commands.is_empty() {
+            let copy = self.copy_of(project).await?;
+            let commit = commit.to_owned();
+            let first = commands
+                .iter()
+                .flatten()
+                .flat_map(|word| references(word))
+                .collect();
+            runner(move || copy.referenced_names(&Commit::parse(&commit)?, first, in_script))
+                .await?
+        } else {
+            Default::default()
+        };
+        let touched = Touched::following(&changed, &commands, &names);
         Ok(Touched { unread, ..touched })
     }
 

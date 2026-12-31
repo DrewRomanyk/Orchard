@@ -3014,10 +3014,13 @@ export class Mock {
     this.changed([], [project.id]);
   }
 
-  #renewChecks(task: T.Task, { checks, was }: T.RenewChecks): void {
+  #renewChecks(task: T.Task, { checks, was, acceptUnder }: T.RenewChecks): void {
     const project = this.project(task.projectId);
     const older = project.olderChecks?.find((o) => o.taskId === task.id);
     if (!older || JSON.stringify([older.checks, project.checks]) !== JSON.stringify([was, checks])) throw outdated("The checks were changed after this was shown.");
+    if (acceptUnder !== undefined && (!task.startsItself?.holds || task.startsItself.number !== acceptUnder)) throw outdated("Read the approval again.");
+    this.#checksAccept[acceptUnder === undefined ? "delete" : "add"](task.id);
+    if (task.checksChoice !== undefined) task.checksChoice = acceptUnder !== undefined;
     project.olderChecks = project.olderChecks!.filter((o) => o !== older);
     if (!project.olderChecks.length) delete project.olderChecks;
     const kept = (name: string) => JSON.stringify(older.checks.find((c) => c.name === name)) === JSON.stringify(checks.find((c) => c.name === name));

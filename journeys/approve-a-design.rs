@@ -413,7 +413,7 @@ fn by_itself<'a>(phases: &'a [(String, i64)], from: &'a str) -> ByItself<'a> {
         keep: false,
         starts_from: from,
         tries: 0,
-        checks_accept: false,
+        checks_accept: None,
     }
 }
 

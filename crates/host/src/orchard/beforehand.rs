@@ -443,6 +443,7 @@ impl Orchard {
         &self,
         tap: Tap<'_>,
         starts: Option<&'a crate::types::ByItself>,
+        checks: Option<&'a [store::ProjectCheck]>,
         phases: &'a [(String, i64)],
         asks: &'a store::Asks,
     ) -> Reply<Option<ByItself<'a>>> {
@@ -457,7 +458,7 @@ impl Orchard {
             keep: starts.keep == Some(true),
             starts_from: &starts.starts_from,
             tries: starts.tries.unwrap_or(0),
-            checks_accept: starts.checks_accept == Some(true),
+            checks_accept: checks,
             ..self.by_itself(tap, account, who, asks).await?
         }))
     }
@@ -487,7 +488,7 @@ impl Orchard {
             keep: false,
             starts_from: "",
             tries: 0,
-            checks_accept: false,
+            checks_accept: None,
         })
     }
 }

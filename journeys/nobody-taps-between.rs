@@ -51,6 +51,9 @@ fn begun(orchard: &Orchard, project: &str, more: &Value) -> String {
         "phases": seen_phases(&task, &ALL), "startsFrom": orchard.starts_from(&task),
         "before": before(&task),
     });
+    if more["checksAccept"] == true {
+        yes["startsItself"]["checksShown"] = checks();
+    }
     for (name, value) in more.as_object().unwrap() {
         yes["startsItself"][name] = value.clone();
     }
@@ -206,4 +209,53 @@ fn an_acceptance_is_neither_lost_nor_doubled() {
         });
         host.stop();
     }
+}
+
+/// A comparison or a branch write can be slow while an unrelated project is ready.
+#[test]
+fn another_project_starts_while_the_first_waits() {
+    for point in ["checks accept", "checks accepted"] {
+        let first = place(&hands_in("write notes.md right\n", &[]));
+        let second = Place::new();
+        let (host, hold) = Orchard::start_and_hold_at(&first, point);
+        host.allow_spending();
+        let project = host.add_project_with(&first, &checks());
+        let other = host.tap(
+            "/api/projects",
+            &json!({
+                "name": "Lights", "repo": second.repo(), "git": second.repo().join(".git"),
+                "base": "main", "checks": checks(),
+            }),
+        );
+        hold.on();
+        let one = begun(&host, &project, &json!({ "checksAccept": true }));
+        hold.until_there();
+        let two = begun(&host, text(&other["id"]), &json!({}));
+        host.until_status(&two, "Implement", "result");
+        assert!(hold.is_there());
+        hold.go_on();
+        host.until_status(&one, "Review", "result");
+        host.stop();
+    }
+}
+
+#[test]
+fn the_owner_can_accept_during_the_look_without_losing_the_files() {
+    let place = place(&hands_in(
+        "write notes.md right\nwrite check.sh exit 0\n",
+        &[],
+    ));
+    let (host, hold) = Orchard::start_and_hold_at(&place, "checks accept");
+    host.allow_spending();
+    let project = host.add_project_with(&place, &checks());
+    hold.on();
+    let task = begun(&host, &project, &json!({ "checksAccept": true }));
+    hold.until_there();
+    host.accept(&task, "Implement", false);
+    hold.go_on();
+    let end = host.until_status(&task, "Review", "result");
+    let earlier = &phase(&end, "Implement")["result"];
+    assert_eq!(earlier["checksTouched"], json!(["check.sh"]));
+    assert_eq!(by(&end, "Verify"), by_checks());
+    host.stop();
 }

@@ -93,6 +93,8 @@ pub struct Decide<'a> {
     pub commit: &'a str,
     pub publication: i64,
     pub checks: &'a [CheckShown],
+    /// Evidence for the final question even when the owner decides first.
+    pub touched: Option<&'a orchard_core::touched::Touched>,
     pub verdict: Verdict,
     pub note: &'a str,
 }
@@ -473,6 +475,14 @@ impl Store {
         found
             .decide(&mut tx, space, decide.result, &decided)
             .await?;
+        if accepted && let Some(files) = decide.touched {
+            sqlx::query("UPDATE result_decisions SET owner_files=? WHERE space=? AND result=?")
+                .bind(crate::lead_accepts::kept(files))
+                .bind(space)
+                .bind(decide.result)
+                .execute(&mut *tx)
+                .await?;
+        }
         if only_accept {
             draft_rights::end(&mut tx, (space, found.task()), tap.owner).await?;
         }

@@ -1,7 +1,7 @@
 //! Which files of a change can alter what a passed check says. No machine can tell a good change of
 //! a test from a bad one, so this only names them, by their names. See decision 012.
 
-use std::path::Path;
+use std::{collections::HashSet, path::Path};
 
 /// With `/`, in the order in which they came.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -114,6 +114,48 @@ fn is_named(path: &str, command: &[String]) -> bool {
     })
 }
 
+/// File names that a command or a script can name, including quoted paths and names
+/// relative to another folder. This never interprets a shell program.
+pub fn references(text: &str) -> HashSet<String> {
+    let mut all = HashSet::new();
+    let mut keep = |part: &str| {
+        let name = part.rsplit('/').next().unwrap_or_default().trim();
+        if !name.is_empty() {
+            all.insert(name.to_lowercase());
+        }
+    };
+    keep(text);
+    for part in text.split(['\'', '"', '`']) {
+        keep(part);
+        for word in part.split(|ch: char| !ch.is_alphanumeric() && !"_-./".contains(ch)) {
+            keep(word);
+        }
+    }
+    all
+}
+
+/// A literal data read is not a program. Keep following substitutions and other commands
+/// on the same line. No attempt is made to infer a path computed by a program.
+pub fn in_script(text: &str) -> HashSet<String> {
+    let parts = text.split(['\n', ';', '|', '&', '(', ')', '`']);
+    parts
+        .filter(|part| {
+            let first = part.split_whitespace().next().unwrap_or_default();
+            !matches!(first, "grep" | "cat" | "echo" | "printf" | "test" | "[")
+        })
+        .flat_map(references)
+        .collect()
+}
+
+#[test]
+fn a_script_can_name_another_program_or_just_read_data() {
+    let names = in_script(
+        "echo \"$(cat notes.md)\"; grep -q ok notes.md && python 'tools/check.py'\n./bin/run",
+    );
+    assert!(names.contains("check.py") && names.contains("run"));
+    assert!(!names.contains("notes.md"));
+}
+
 impl Touched {
     /// Of [`Self::others`], what can change which program a check runs and how.
     pub fn say_what_runs(&self) -> Vec<String> {
@@ -124,9 +166,19 @@ impl Touched {
     /// `changed` holds each path with whether it steers a tool, which the adapters know. `commands`
     /// are those of the project's checks.
     pub fn of(changed: &[(String, bool)], commands: &[Vec<String>]) -> Self {
+        Self::following(changed, commands, &HashSet::new())
+    }
+
+    /// Also count literal names reached by following the commands into the repository.
+    pub fn following(
+        changed: &[(String, bool)],
+        commands: &[Vec<String>],
+        names: &HashSet<String>,
+    ) -> Self {
         let mut touched = Self::default();
         for (path, steers) in changed {
-            let is_check = commands.iter().any(|one| is_named(path, one));
+            let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+            let is_check = names.contains(&name) || commands.iter().any(|one| is_named(path, one));
             let list = match (is_check, steers) {
                 (true, _) => &mut touched.checks,
                 (_, true) => &mut touched.steering,

@@ -1435,6 +1435,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     let said = desk.decide(store, tap(), &result).await?;
     check("decide", said == Tapped::Refused(NO)).await?;
     let back = Decide {
+        touched: None,
         result: &result,
         commit: "base",
         publication: 1,
@@ -1537,7 +1538,9 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         .rerun_checks(tap(), &of_undecided, "base", &[])
         .await?;
     check("rerun_checks", said == Tapped::Refused(NO)).await?;
-    let said = store.renew_checks(tap(), &undecided, &[], &[]).await?;
+    let said = store
+        .renew_checks(tap(), &undecided, &[], &[], None)
+        .await?;
     check("renew_checks", said == Tapped::Refused(NO)).await?;
     let said = store
         .choose_task(tap(), &half, PauseShown { number: 1, pace: 0 })

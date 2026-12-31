@@ -81,6 +81,7 @@ async fn is_due(
     tx: &mut SqliteConnection,
     space: &str,
     (task, phase, result): (&str, &str, &str),
+    resuming: bool,
 ) -> Result<Option<Beforehand>> {
     let Some(one) = read(tx, space, Some(task)).await?.remove(task) else {
         return Ok(None);
@@ -89,20 +90,96 @@ async fn is_due(
         return Ok(None);
     }
     let rests: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM held_tasks WHERE space=?1 AND task=?2)
+        "SELECT NOT ?4 AND EXISTS (SELECT 1 FROM held_tasks WHERE space=?1 AND task=?2)
         OR EXISTS (SELECT 1 FROM check_states WHERE space=?1 AND phase=?3
             AND counts=1 AND state IN ('waiting','running'))",
     )
     .bind(space)
     .bind(task)
     .bind(phase)
+    .bind(resuming)
     .fetch_one(&mut *tx)
     .await?;
     let rests = rests || goes_back(tx, space, phase).await?;
     Ok((!rests).then_some(one))
 }
 
+/// A change of commands can carry a new choice only for the steps of the same
+/// outstanding approval. A result already handed to the owner stays theirs.
+pub(crate) async fn choice(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    one: &Beforehand,
+) -> Result<Option<bool>> {
+    if one.ended.is_some() || one.phases.is_empty() || one.answers {
+        return Ok(None);
+    }
+    let steps: Vec<(String, bool, bool, bool)> = sqlx::query_as(
+        "SELECT f.phase, p.review, p.designs, f.accepted OR f.left_out OR EXISTS (
+            SELECT 1 FROM results r JOIN check_looks k ON k.space=r.space AND k.result=r.id
+            WHERE r.space=f.space AND r.phase=f.phase AND r.generation=f.generation)
+        FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
+        WHERE f.space=? AND f.task=? ORDER BY f.position",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(tx)
+    .await?;
+    let covers = |phase: &str| one.phases.iter().any(|next| next.id == phase);
+    let any = steps.windows(2).any(|pair| {
+        let (id, is_review, designs, over) = &pair[0];
+        !over
+            && (covers(id) || one.begun.iter().any(|p| p.id == *id))
+            && checks_may_accept(Step {
+                is_review: *is_review,
+                designs: *designs,
+                next_follows: covers(&pair[1].0),
+            })
+    });
+    Ok(any.then_some(one.checks_accept))
+}
+
+/// What lifting the pause can release before the next owner tap. The comparison of the
+/// repository can still give it to the owner, so the page lists this as a possible start.
+pub(crate) async fn after_acceptance(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    one: &Beforehand,
+    phase: &str,
+) -> Result<bool> {
+    let Some(result) = waits_for_checks(tx, space, one, phase).await? else {
+        return Ok(false);
+    };
+    if is_due(tx, space, (task, phase, &result), true)
+        .await?
+        .is_none()
+    {
+        return Ok(false);
+    }
+    let Some(found) = Proposal::read(tx, space, &result).await? else {
+        return Ok(false);
+    };
+    let nothing = Touched::default();
+    Ok(
+        why_owner(tx, space, &found, &result, one.number, Some(&nothing))
+            .await?
+            .is_none(),
+    )
+}
+
 impl Store {
+    /// The same commands Orchard compares, for an owner who accepts before that comparison.
+    pub async fn checks_on_result(
+        &self,
+        space: &str,
+        phase: &str,
+        commit: &str,
+    ) -> Result<Vec<Ran>> {
+        ran(&mut *self.0.begin().await?, space, phase, commit).await
+    }
+
     /// The results that the checks may accept now, oldest first. Pass each to
     /// [`Store::accept_by_checks`], which looks at everything again.
     pub async fn results_for_checks(&self, space: &str) -> Result<Vec<ToAccept>> {
@@ -127,7 +204,7 @@ impl Store {
         .await?;
         let mut all = vec![];
         for (result, phase, task, commit, project, base) in rows {
-            let Some(one) = is_due(&mut tx, space, (&task, &phase, &result)).await? else {
+            let Some(one) = is_due(&mut tx, space, (&task, &phase, &result), false).await? else {
                 continue;
             };
             all.push(ToAccept {
@@ -168,7 +245,7 @@ impl Store {
         let waits = found.facts.status == Status::Result && found.waits(&new.commit);
         let of = (found.task(), &*found.phase, result);
         let one = match waits {
-            true => is_due(&mut tx, space, of).await?,
+            true => is_due(&mut tx, space, of, false).await?,
             false => None,
         };
         // Whatever is another one by now is looked at anew, with what it touches.
