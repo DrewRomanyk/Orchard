@@ -11,6 +11,7 @@ use std::{
 
 use futures_util::{StreamExt, stream};
 use orchard_core::{Budget as Spending, RunFor, identity, phase::Blocker, question::Refused};
+use orchard_packs::workflow_copy::BUILD;
 use orchard_runner::{Becomes, Commit, is_a_model};
 use orchard_store::{
     self as store, Accept, Allows, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
@@ -573,18 +574,16 @@ impl Orchard {
         around.by_lead = self.store.lead_may_accept(SPACE, task).await?;
         around.without = self.all_without(&view, &project, &around).await?;
         let mut shown = show::task(&view, &around);
-        if let Some(version) = &mut shown.workflow_version
+        if brief::snapshot(&view).is_ok_and(|s| s.workflow.id == BUILD)
             && self
                 .store
-                .newer_workflow_copy(
-                    SPACE,
-                    &view.summary.project,
-                    orchard_packs::workflow_copy::BUILD,
-                    &view.snapshot,
-                )
+                .newer_workflow_copy(SPACE, &view.summary.project, BUILD, &view.snapshot)
                 .await?
         {
-            version.push_str(" (newer copy saved)");
+            shown
+                .workflow_version
+                .get_or_insert_with(|| "Supplied version".into())
+                .push_str(" (newer copy saved)");
         }
         if let (Some(sent), Some(one)) = (&mut shown.pull_request, &view.sending)
             && sent.state == SendingState::Half

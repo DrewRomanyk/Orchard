@@ -149,6 +149,8 @@ test("before Send a brief names the copy it kept, even after another save", asyn
   const send = page.getByRole("region", { name: "Send brief r1" });
   await expect(send).toBeVisible();
   await expect(send).not.toContainText("Version");
+  await expect(send).not.toContainText("Supplied version");
+  const firstTask = page.url();
   await page.goto(`${orchard.url}#/packs`);
   await page.getByRole("link", { name: /^Build a change/ }).click();
   await page.getByRole("radio", { name: "Bells" }).check();
@@ -162,6 +164,9 @@ test("before Send a brief names the copy it kept, even after another save", asyn
     await expect(page.getByText(`Project copy · Version ${version}`, { exact: false })).toBeVisible();
   };
   await save("Include the quiet hours.", 1);
+  await page.goto(firstTask);
+  await expect(send).toContainText("Build a change · Supplied version (newer copy saved)");
+  await expect(send).not.toContainText("Version 1");
   const id = await page.evaluate(async () => {
     const headers = { accept: "application/json", "content-type": "application/json", "x-orchard-page-key": localStorage.getItem("orchard.page-key") ?? "" };
     const [copy] = await (await fetch("/api/workflow-copies", { headers })).json();
