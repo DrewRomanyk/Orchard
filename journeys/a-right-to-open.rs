@@ -4647,7 +4647,7 @@ async fn a_draft_yes_names_the_rule_even_when_its_action_stays_the_same() -> Res
         };
         done(store.set_rule(tap(), &office.desk.project, new, 10).await?);
         if at == &other {
-            assert_eq!(office.acts().await?, [task.clone()]);
+            assert_eq!(office.acts().await?, std::slice::from_ref(&task));
         }
     }
     office
@@ -4655,8 +4655,12 @@ async fn a_draft_yes_names_the_rule_even_when_its_action_stays_the_same() -> Res
         .await?;
     let no = Allowed::No(NotNow::Rule(No::Draft(Drafted::Unapproved)));
     assert_eq!(office.begins(&task, &id).await?, no);
+    let live: i64 = sqlx::query_scalar("SELECT count(*) FROM draft_yeses WHERE ended IS NULL")
+        .fetch_one(&office.desk.raw)
+        .await?;
+    assert_eq!(live, 0, "the earlier yes cannot come back");
     done(office.says_yes(&id, "sent").await?);
-    assert_eq!(office.acts().await?, [task.clone()]);
+    assert_eq!(office.acts().await?, std::slice::from_ref(&task));
     // A copy from before the terms were kept has titles alone.
     sqlx::query("UPDATE draft_yeses SET names='[\"Print it\"]' WHERE ended IS NULL")
         .execute(&office.desk.raw)

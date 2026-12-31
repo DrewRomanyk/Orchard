@@ -1314,6 +1314,20 @@ async fn allowed(
     let Some(there) = there.filter(|there| there.readable) else {
         return Ok(Err(NotNow::Unknown.into()));
     };
+    if there.draft.was && !there.draft.given {
+        // A task can leave an initiative and come back. Once a rule found other
+        // terms, returning to the same ones must not restore the yes.
+        sqlx::query(
+            "UPDATE draft_yeses SET ended='terms' WHERE space=? AND artifact=? AND version=?
+                AND again=? AND ended IS NULL",
+        )
+        .bind(space)
+        .bind(wanted.what.artifact)
+        .bind(&there.reading.version)
+        .bind(there.draft.again)
+        .execute(&mut *tx)
+        .await?;
+    }
     if there.look != wanted.look {
         return Ok(Err(NotNow::NotLooked.into()));
     }
