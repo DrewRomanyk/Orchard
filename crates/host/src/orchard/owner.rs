@@ -2983,7 +2983,7 @@ impl OwnerDesk for Orchard {
             let by = StartedBy::Tap;
             let head = self.look_before_first(phase, &start.account_id, by).await?;
             let account = self.account(&start.account_id).await?;
-            self.check_tap(phase, &account, &asks, start.signed_in.as_deref())
+            self.check_tap(phase, &account, &asks, &start.signed_in)
                 .await?;
             head
         };
@@ -3034,7 +3034,7 @@ impl OwnerDesk for Orchard {
             let (view, position) = self.phase_in_task(phase).await?;
             let attempt = self.look_and_ask(&view, &resume.account_id).await?;
             let account = self.account(&resume.account_id).await?;
-            self.check_tap(phase, &account, &asks, resume.signed_in.as_deref())
+            self.check_tap(phase, &account, &asks, &resume.signed_in)
                 .await?;
             self.bring_together(&view, position, &resume, &attempt)
                 .await?

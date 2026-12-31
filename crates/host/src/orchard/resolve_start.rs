@@ -328,18 +328,19 @@ impl Orchard {
         phase: &str,
         account: &orchard_store::AccountView,
         asks: &orchard_store::Asks,
-        person: Option<&str>,
+        person: &Option<String>,
     ) -> Reply<()> {
         self.can_ask(account, asks, asks::For::Tap).await?;
         if matches!(
             account.kind,
             orchard_core::AccountKind::Codex | orchard_core::AccountKind::Claude
         ) {
+            self.same_person(&account.id, person)?;
             let bound = Bound {
                 phase,
                 account,
                 asks,
-                person,
+                person: person.as_deref(),
                 limited: false,
                 same: false,
             };

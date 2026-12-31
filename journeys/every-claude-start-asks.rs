@@ -867,7 +867,7 @@ fn forget_model(world: &World) {
     fs::write(place.path("tools/models"), format!("{list}\n")).unwrap();
 }
 
-fn same_with_choice(world: &World, way: &str) {
+fn same_with_choice(world: &World, task: &str, step: &str, way: &str) {
     world.until_began(&[CLAUDE, CLAUDE]);
     let launch = fs::read_to_string(world.place().path("tools/launch")).unwrap();
     assert!(launch.contains("--resume\0"), "{way}: {launch:?}");
@@ -875,6 +875,13 @@ fn same_with_choice(world: &World, way: &str) {
         launch.contains("--model\0claude-opus-5-6\0"),
         "{way}: {launch:?}"
     );
+    // The tool can write its arguments before the Host returns from starting it.
+    world.host().until(task, step, |_| {
+        world
+            .place()
+            .number("SELECT count(*) FROM conversations WHERE model IS NOT NULL")
+            == Some(1)
+    });
     assert_eq!(
         world.place().rows("SELECT model FROM conversations"),
         [FULL],
@@ -906,7 +913,7 @@ fn the_next_step_keeps_the_conversation_with_the_approved_full_name() {
         assert_eq!(world.runs(), Some(1));
     }
     host.tap(&path, &body);
-    same_with_choice(&world, "approved");
+    same_with_choice(&world, &task, "Fix", "approved");
 }
 
 #[test]
@@ -962,7 +969,7 @@ fn choosing_a_listed_model_fills_the_gap_in_the_same_conversation() {
             body["asks"] = json!({"model":FULL});
             host.tap(&path, &body);
         }
-        same_with_choice(&world, way);
+        same_with_choice(&world, &task, BUILD, way);
     }
 }
 
