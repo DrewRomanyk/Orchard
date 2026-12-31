@@ -1,6 +1,7 @@
 // Reads one pull request, with everything that is so now.
 import { apart, checksOf, countedOn, notPassed, ORDER, outcome, partsOf, requirementsOf, whyFailed } from "./checks.mjs";
 import { graphql } from "./github.mjs";
+import { heldBy, LABELS } from "./labels.mjs";
 
 const WHO = "__typename login ... on User { databaseId } ... on Bot { databaseId } ... on Mannequin { databaseId }";
 const PAGE = "pageInfo { hasNextPage endCursor }";
@@ -52,7 +53,7 @@ const ALL = `query($id: ID!) {
     tip: commits(last: 1) { nodes { commit { oid ${SUITES} } } }
     autoMergeRequest { enabledAt }
     mergeQueueEntry { position state }
-    labels(first: 100) { nodes { name } }
+    ${LABELS}
     readied: timelineItems(itemTypes: READY_FOR_REVIEW_EVENT, last: 1) { filteredCount }
     redrafted: timelineItems(itemTypes: CONVERT_TO_DRAFT_EVENT, last: 1) { filteredCount }
     reviewRequests(first: 100) { totalCount nodes { asCodeOwner requestedReviewer { ... on Actor { login } ... on Team { combinedSlug } } } }
@@ -243,8 +244,10 @@ function drafts(pr, known) {
 }
 
 /** `room` is how many bytes Orchard takes for this one. `why` is whether somebody wants to read what the failed checks said. */
-export async function look(host, id, room, follow = [], why = false) {
+export async function look(host, id, room, follow = [], settings, checkHold, why = false) {
   const { viewer, node: pr, hidden } = await graphql(host, ALL, { id });
+  const hold = heldBy(pr ?? {}, hidden, settings);
+  checkHold?.(hold, pr?.headRefOid);
   if (!viewer?.id) throw new Error("GitHub did not identify the signed-in account.");
   /** What GitHub did not say is unknown, and never none. */
   const known = (name, value) => (hidden.has(name) ? null : value);
@@ -341,6 +344,8 @@ export async function look(host, id, room, follow = [], why = false) {
       head: pr.isCrossRepository ? `${pr.headRepositoryOwner?.login ?? "ghost"}:${pr.headRefName}` : pr.headRefName,
       author: pr.author?.login ?? "ghost",
       labels: known("labels", (pr.labels?.nodes ?? []).map((label) => label.name).join(", ").slice(0, 2000)),
+      on_hold: hold.on,
+      held_by: hold.by,
       merge_methods: methods(pr.repository).join(", "),
     },
     // The fields need some room too.

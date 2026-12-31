@@ -1,8 +1,5 @@
-# For any task that a visitor makes. The one finding is true for every design that our script writes.
-say I read the brief first, and then the design. I change nothing.
 call get_brief {}
 call take_messages {}
-run git ls-files
-call save_progress {"note": "Compared the design with the brief.", "handled": "$ids"}
-call finish_phase {"summary": "I read the brief, the design and the list of files. What the design promises can be tried.", "gaps": [], "review": "findings", "findings": [{"weight": "matters", "text": "Acceptance: the design writes down the order of the work, but no case says how anybody sees that what the brief wants is there.", "evidence": "Both cases of the design are about the new file, and none names a wish of the brief."}]}
+call save_progress {"note": "Compared the first case with the brief.", "handled": "$ids"}
+call finish_phase {"summary": "The design starts with the example you chose and includes a test for it.", "gaps": [], "review": "clear"}
 finish

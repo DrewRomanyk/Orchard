@@ -22,9 +22,10 @@ export function useMerge({ id: taskId, pullRequest: sent, stage }: Task): { read
   const can = artifact.state === "known" && kind.agreedAt !== undefined && link?.confirmed && impossible(action, artifact) === undefined;
   // A question that is open stays, and says itself what changed.
   if (!can && !question) return undefined;
+  const data = parsePrData(artifact.data, artifact.dataLinks);
   return {
-    wrong: prWrong(artifact, parsePrData(artifact.data)),
-    ready: mergeHelps(artifact, parsePrData(artifact.data)),
+    wrong: prWrong(artifact, data),
+    ready: mergeHelps(artifact, data),
     ask: () => setQuestion({ action, input: starts(action, artifact.fields), from: "you" }),
     question: <AskToAct artifact={artifact} kind={kind} question={question && { ...question, action }} close={() => setQuestion(undefined)} tell={() => {}} />,
   };

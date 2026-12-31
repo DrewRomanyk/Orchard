@@ -177,7 +177,7 @@ test("Only accept leaves the pull request for a separate tap", async ({ page, st
 
 test("a pull request goes out and is merged, and what waited for it has a page to try", async ({ page, start, wrong }) => {
   test.setTimeout(240_000);
-  await open(page, start);
+  const go = await open(page, start);
   const main = page.getByRole("main");
   // Numbers that a worker measured stand there as a chart, before the checks.
   await task(page, "ridgeline-web", "Say what to bring to a class");
@@ -186,6 +186,22 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   await tap(page, "Open pull request");
   await expect(main.getByRole("heading", { name: /#213$/ })).toBeVisible();
   await main.getByRole("region", { name: "Sell day passes to guests #213" }).getByRole("button", { name: "All about this pull request" }).click();
+  const ready = "Pull request #213 is ready for you to merge.";
+  const request = main.getByRole("region", { name: "Sell day passes to guests #213" });
+  await expect(async () => {
+    await page.getByRole("button", { name: "Look again" }).click({ timeout: 3000 });
+    await expect(request).toContainText("ChecksPassed", { timeout: 2000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(page.getByRole("navigation", { name: "Orchard" }).getByRole("link", { name: /Sell day passes to guests *, ready to merge/ })).toBeVisible();
+  await expect(page.locator("[data-panel]").getByRole("button", { name: "Dismiss", exact: true })).toHaveCount(0);
+  await go("needs-you");
+  const needs = main.getByRole("table", { name: "Needs you" });
+  await expect(needs).not.toContainText("The automatic checks passed");
+  await expect(needs).toContainText(ready);
+  await task(page, "ridgeline-web", "Sell day passes to guests");
+  await expect(main.getByRole("region", { name: "What is asked of you" })).toContainText(ready);
+  await expect(main.getByRole("button", { name: "Dismiss", exact: true })).toHaveCount(0);
+  await request.getByRole("button", { name: "All about this pull request" }).click();
   await page.locator("[data-panel]").getByText("Conversations and files", { exact: true }).click();
   const panel = page.frameLocator("iframe[data-shown]");
   await panel.getByRole("button", { name: "Suggest to merge…" }).click();
@@ -196,6 +212,8 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   if (await look.isVisible()) await look.click();
   await merge.click();
   await expect(panel.getByText("Merged into main", { exact: true })).toBeVisible();
+  await go("needs-you");
+  await expect(needs).not.toContainText(ready);
   await lookNow(page, "Show the day pass as a code for the door");
   await task(page, "ridgeline-web", "Show the day pass as a code for the door");
   await tap(page, "Try it");

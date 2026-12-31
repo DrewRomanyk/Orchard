@@ -68,13 +68,34 @@ test("the settings name the agent for new work, and the owner chooses another or
   const area = page.getByRole("region", { name: "Agent for new tasks" });
   await expect(area).toContainText("Codex chooses the model · low");
   await area.getByRole("button", { name: "Change the agent for new tasks" }).click();
+  await expect(area.getByRole("heading")).toHaveText("Agent for new tasks (default)");
+  await expect(area).toContainText("You can choose another when you approve a task.");
   await expect(area.getByRole("button", { name: "Save this agent" })).toHaveCount(0);
   await audit(page);
   await takes(area, /^Ask me each time/);
   await expect(area).toContainText("Saved");
   await expect(area).toContainText("You choose at each start");
+  await expect(area).not.toContainText("Nothing was sent");
   expect(project(orchard).agent).toBeUndefined();
   await expect(area.getByRole("button", { name: /^Agent for new tasks/ })).toBeFocused();
+});
+
+test("the default agent warns when another window changed it", async ({ page, orchard }) => {
+  project(orchard).agent = { accountId: "acc-codex", asks: { effort: "low" } };
+  await orchard.open("projects/prj-orchard/settings/work");
+  const area = page.getByRole("region", { name: "Agent for new tasks" });
+  await area.getByRole("button", { name: "Change the agent for new tasks" }).click();
+  await page.route("**/api/projects/*/agent", async (route) => {
+    project(orchard).agent = { accountId: "acc-codex", asks: { effort: "high" } };
+    await route.continue();
+  }, { times: 1 });
+  await takes(area, /^Ask me each time/);
+  await expect(area).toContainText("Saved elsewhere: Codex · high");
+  await expect(area).toContainText("Yours: Ask me each time");
+  await area.getByRole("button", { name: "Use saved" }).click();
+  await expect(area).toContainText("Codex chooses the model · high");
+  await expect(area).not.toContainText("Saved elsewhere");
+  expect(project(orchard).agent?.asks?.effort).toBe("high");
 });
 
 test("the owner changes the settings of a project", async ({ page, orchard }) => {
@@ -132,7 +153,7 @@ test("the settings show one group at a time, each at its own address, and Back l
   const all: [Group, string, string[]][] = [
     ["General", "", ["Name", "Icon, color and key", "Folder", "Archive"]],
     ["Lead", "/lead", ["Project Lead", "Who accepts results"]],
-    ["Work", "/work", ["Agent for new tasks", "Work starts from", "Trying a result", "What workers reported", "Repository checks", "Recovery journey"]],
+    ["Work", "/work", ["Agent for new tasks (default)", "Work starts from", "Trying a result", "What workers reported", "Repository checks", "Recovery journey"]],
     ["Always needs a person", "/person", ["Start an agent", "Accept a result", "Push a commit", "Open a pull request", "Answer on a pull request", "Merge a pull request", "Open a flag for more people", "Change anything else outside Orchard"]],
     ["Connections", "/connections", ["On GitHub", "Your own tools"]],
   ];
@@ -1298,6 +1319,16 @@ test("each task of a project says what it needs, also when no phase is concerned
   await orchard.open("projects/prj-orchard");
   const row = page.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: "Write the first-run guide" });
   await expect(row).toContainText("Ready to approve");
+});
+
+test("a long project name stays on one line in the phone header", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  project(orchard).name = "ridgeline-web-and-mobile-applications";
+  await orchard.open("tasks/t-index");
+  const name = page.locator("header [data-project-name] .inert").filter({ hasText: project(orchard).name }).first();
+  await expect(name).toHaveCSS("white-space", "nowrap");
+  await expect(name).toHaveCSS("text-overflow", "ellipsis");
+  expect(await name.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
 });
 
 test("a pending name belongs to its project and cannot save hidden work", async ({ page, orchard }) => {

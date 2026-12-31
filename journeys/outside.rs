@@ -158,9 +158,11 @@ pub fn letters(digest: &str) -> OfKind {
             .into(),
         settings: Values::new(),
         share: None,
+        rollout_inputs: None,
         over: 0,
         draft: None,
         checks: None,
+        merge: None,
     }
 }
 
@@ -247,6 +249,15 @@ pub async fn see_as(
     said: &Look,
 ) -> Result<usize> {
     let look = store.begin_look(space, id, now).await?.unwrap();
+    if kind.merge.is_some() {
+        store
+            .observe_merge(
+                space,
+                id,
+                orchard_store::Observation::Reading(look, said, kind.merge.as_ref()),
+            )
+            .await?;
+    }
     match (store.keep_look(space, id, look, kind, Seen::Reading(said), now)).await? {
         Kept::Kept { news, .. } => Ok(news),
         Kept::Older => Ok(0),

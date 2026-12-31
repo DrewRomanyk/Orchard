@@ -17,7 +17,7 @@ export const LIMITS = { one: 600, all: 1200 };
 
 /**
  * In a joint check outside the queue, the only tests whose failure may count as chance. EVERY OTHER ONE IS A SAFETY TEST, also a new one that nobody has
- * looked at: the closed room, the closed frame, gateways, rights, starting, saved data and going back.
+ * looked at: the sandbox, the closed frame, gateways, rights, starting, saved data and going back.
  *
  * In each of these files every test is about how the page looks, where its focus is or how one finds something. None is
  * about what a tap decides, starts, sends or deletes, about signing in, or about a stranger's text. Tests against the

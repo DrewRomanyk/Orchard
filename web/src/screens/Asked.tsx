@@ -1,3 +1,4 @@
+import { Commit } from "../ui/comparison.tsx";
 import { useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { HelpRequest, Phase, PhaseResult, Task } from "../api/types.ts";
@@ -11,7 +12,7 @@ import { lastOfAgent } from "../ui/phases.ts";
 import { href } from "../ui/route.ts";
 import { answersIn, isUnreviewed, nameOf, newerIn, reviewOf, textAt, type TextAt } from "../ui/design.ts";
 import { ASKED_THERE, isText, type At } from "../ui/way.ts";
-import { accountName, isGoingOn, isRunning, list, short } from "../ui/words.ts";
+import { accountName, isGoingOn, isRunning, list } from "../ui/words.ts";
 import { canAskAbout } from "./about.ts";
 import { PhaseWaits } from "./Artifact.tsx";
 import { TalkAbout } from "./Ask.tsx";
@@ -74,7 +75,7 @@ export function Asked({ view, at, phase, named, looking, look }: {
   const above = typeof at !== "string" || at === "ok";
   // What comes after the owner's yes stands here in the Host's words, so that Home and this page say the same.
   const after = at === "pull-request" || at === "reviewers" || at === "merged" ? standing?.about.filter(({ phaseId }) => phaseId === undefined) : undefined;
-  const asks = after?.find(({ section, kind }) => section === "needs_you" && (kind === "to_open" || kind === "to_settle"));
+  const asks = after?.find(({ section, kind }) => section === "needs_you" && (kind === "to_open" || kind === "to_merge" || kind === "to_settle"));
   const rests = after?.find(({ section, kind }) => section === "waiting" && kind === "waiting");
   const mayOpen = rests && at === "pull-request" && !task.pullRequest && view.project?.upstream;
   const alone = !isText(at) && hasBar(named, task);
@@ -85,7 +86,7 @@ export function Asked({ view, at, phase, named, looking, look }: {
   return (
     <section aria-labelledby={ASKED} className={`${cardVariants({ tone: needs ? "needs" : "calm" })} relative min-h-13.5 scroll-mt-16 gap-5 ${goesIfEmpty}`}>
       <h2 id={ASKED} tabIndex={-1} className="sr-only">What is asked of you</h2>
-      {standing && !needs && !there && !dropped && <p className="flex items-center gap-2"><Check className="size-4 shrink-0 text-done" /><span>{rests ? <Inert text={rests.detail} /> : "Nothing needs you now."}{mayOpen && " You can open its pull request whenever you like."}</span></p>}
+      {standing && !needs && !there && !dropped && <p className="flex items-center gap-2"><Check className="size-4 shrink-0 text-done" /><span>{rests ? <Inert text={rests.detail} /> : task.merging ?? "Nothing needs you now."}{mayOpen && !task.merging && " You can open its pull request whenever you like."}</span></p>}
       <FlagsAsk task={task} lead={() => leadTo("rollout")} />
       {asks && <p className="font-semibold"><Inert text={asks.detail} /></p>}
       {named && !isText(at) && <Questions key={named.request.id} request={named.request} phase={named.phase} view={view} focus correcting={named.correcting} correct={named.correct} />}
@@ -148,7 +149,7 @@ function ResultAsks({ phase, view }: { phase: Phase; view: TaskView }) {
   return (
     <div>
       <p className="font-semibold">{says !== undefined ? <Inert text={says} /> : first ? <>Orchard looks at the checks of <Inert text={phase.name} /> first</> : lead ? <>The Lead is looking at the result of <Inert text={phase.name} /></> : <>The result of <Inert text={phase.name} /> waits for your decision</>}</p>
-      <p className="text-muted-foreground">{usedUp && "It is yours to decide. "}{first && "If every one passes and nothing gives a reason for doubt, Orchard accepts it. You can decide it yourself. "}Commit <code>{short(result.commit)}</code>. <Button variant="link" className="h-auto px-0" onClick={() => leadTo(`r-${phase.id}`)}>Read it below</Button></p>
+      <p className="text-muted-foreground">{usedUp && "It is yours to decide. "}{first && "If every one passes and nothing gives a reason for doubt, Orchard accepts it. You can decide it yourself. "}Commit <Commit task={view.task} phase={phase} commit={result.commit} />. <Button variant="link" className="h-auto px-0" onClick={() => leadTo(`r-${phase.id}`)}>Read it below</Button></p>
       {!first && !lead && !goesBack && <AcceptedSteps {...acceptedByChecks(view.task)} />}
       <TalkAboutResult result={result} view={view} />
     </div>

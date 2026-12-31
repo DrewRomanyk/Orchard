@@ -40,12 +40,12 @@ pub struct ToAccept {
 
 /// The newest result of this step, if the checks can accept it under this yes and Orchard did not look at
 /// it yet. Its checks can still run, and a no can still go back to the agent first.
-pub(crate) async fn waits_for_checks(
+async fn waits_for_checks(
     tx: &mut SqliteConnection,
     space: &str,
     one: &Beforehand,
     phase: &str,
-) -> Result<Option<String>> {
+) -> Result<Option<(String, String)>> {
     let covers = one.begun.iter().any(|named| named.id == phase);
     if !one.checks_accept || one.ended.is_some() || !covers {
         return Ok(None);
@@ -65,15 +65,15 @@ pub(crate) async fn waits_for_checks(
     .bind(phase)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((result, is_review, designs, next)) = found else {
+    let Some((result, is_review, designs, Some(next))) = found else {
         return Ok(None);
     };
     let step = Step {
         is_review,
         designs,
-        next_follows: next.is_some_and(|next| one.phases.iter().any(|named| named.id == next)),
+        next_follows: one.phases.iter().any(|named| named.id == next),
     };
-    Ok(checks_may_accept(step).then_some(result))
+    Ok(checks_may_accept(step).then_some((result, next)))
 }
 
 /// The yes that lets the checks accept this result now, or `None` if it is not its turn: a pause, a check
@@ -87,7 +87,10 @@ async fn is_due(
     let Some(one) = read(tx, space, Some(task)).await?.remove(task) else {
         return Ok(None);
     };
-    if waits_for_checks(tx, space, &one, phase).await?.as_deref() != Some(result) {
+    if waits_for_checks(tx, space, &one, phase)
+        .await?
+        .is_none_or(|(id, _)| id != result)
+    {
         return Ok(None);
     }
     let rests: bool = sqlx::query_scalar(
@@ -154,31 +157,32 @@ pub(crate) async fn after_acceptance(
     task: &str,
     one: &Beforehand,
     phase: &str,
-) -> Result<bool> {
-    let Some(result) = waits_for_checks(tx, space, one, phase).await? else {
-        return Ok(false);
+) -> Result<Option<String>> {
+    let Some((result, next)) = waits_for_checks(tx, space, one, phase).await? else {
+        return Ok(None);
     };
     if is_due(tx, space, (task, phase, &result), true)
         .await?
         .is_none()
     {
-        return Ok(false);
+        return Ok(None);
     }
     let Some(found) = Proposal::read(tx, space, &result).await? else {
-        return Ok(false);
+        return Ok(None);
     };
     if request_checks::of_result(tx, space, task, phase)
         .await?
         .doubt()
         .is_some()
     {
-        return Ok(false);
+        return Ok(None);
     }
     let nothing = Touched::default();
     Ok(
         why_owner(tx, space, &found, &result, one.number, Some(&nothing))
             .await?
-            .is_none(),
+            .is_none()
+            .then_some(next),
     )
 }
 

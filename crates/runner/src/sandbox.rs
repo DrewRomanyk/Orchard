@@ -26,7 +26,6 @@ use linux as system;
 pub(crate) use linux::{Id, SERVERS, SETTINGS, SYSTEM, id};
 #[cfg(not(target_os = "linux"))]
 use mac as system;
-pub(crate) use system::Ids;
 
 /// There is only one sandbox that was tried, and a [`CheckRoom`] is built exactly like it. So its
 /// notice is always about the same one.
@@ -46,12 +45,6 @@ impl Sandbox {
         // Before anything is written there or compared with it.
         real(private)?;
         system::try_out(private)
-    }
-
-    /// See [`crate::AgentRoom::try_out`].
-    pub(crate) fn for_agents(private: &Path, helper: &GuardCommand) -> Result<Self> {
-        let what = "Orchard cannot give an agent a closed room";
-        Self::that(private, what, |sandbox| system::try_agent(sandbox, helper))
     }
 
     /// See [`crate::OnlyGateway::try_out`].
@@ -77,20 +70,6 @@ impl Sandbox {
         let (program, args) = system::tool_command(self, folder);
         let args: Result<_> = args.iter().map(|path| text(path)).collect();
         Ok((program, args?))
-    }
-
-    /// With everything up to the program. Each of `shown` is there at its own path, from the
-    /// outside in, and the last part says what it was. `door` is where the socket of its way out
-    /// is.
-    pub(crate) fn around_agent(
-        &self,
-        shown: &[(&'static str, &Path)],
-        door: &Path,
-        folder: &Path,
-    ) -> Result<(PathBuf, Vec<String>, Ids)> {
-        let (program, args, ids) = system::agent_command(shown, door, self, folder)?;
-        let args: Result<_> = args.iter().map(|path| text(path)).collect();
-        Ok((program, args?, ids))
     }
 }
 

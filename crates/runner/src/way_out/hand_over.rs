@@ -126,7 +126,7 @@ pub(super) fn take(
     Ok((all, proof("host", &theirs, secret)))
 }
 
-/// Now the plugin's program may start.
+/// Now the tool may start.
 pub(super) fn done(mut to: UnixStream, answer: &Proof) -> io::Result<()> {
     to.write_all(answer)
 }

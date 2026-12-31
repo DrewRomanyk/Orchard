@@ -107,10 +107,12 @@ const objects = <T>(of: unknown, texts: (keyof T & string)[]): T[] => (Array.isA
 const number = (of: unknown): number | undefined => (typeof of === "number" ? of : undefined);
 
 /** What the kind's program handed in. It is a stranger's text, so whatever has another shape is left out. */
-export function parsePrData(raw: string | undefined): PrData | undefined {
+export function parsePrData(raw: string | undefined, dataLinks?: string[]): PrData | undefined {
   if (!raw) return undefined;
   try {
-    const parsed = JSON.parse(raw) as Partial<PrData> | null;
+    const allowed = new Set(dataLinks);
+    const parsed = JSON.parse(raw, (key, value: unknown) =>
+      key !== "link" || (typeof value === "string" && allowed.has(value)) ? value : undefined) as Partial<PrData> | null;
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
     const position = number(parsed.queue?.position);
     return {
@@ -161,7 +163,7 @@ export const mergeHelps = (artifact: Pick<Artifact, "fields">, data: PrData | un
  * One-line summary of what happens next on a pull request.
  * Leaves out anything the Host has not provided.
  */
-export function prNextStep(artifact: Pick<Artifact, "fields" | "actions" | "rules">, data: PrData | undefined): string | undefined {
+export function prNextStep(artifact: Pick<Artifact, "fields" | "actions" | "rules" | "hold">, data: PrData | undefined): string | undefined {
   const state = prState(artifact);
   if (!state) return undefined;
   const base = typeof fieldOf(artifact, "base") === "string" ? String(fieldOf(artifact, "base")) : undefined;
@@ -175,10 +177,11 @@ export function prNextStep(artifact: Pick<Artifact, "fields" | "actions" | "rule
     const pos = data?.queue?.position;
     return pos !== undefined ? `In merge queue (#${pos}).` : "In merge queue.";
   }
+  if (artifact.hold?.underWay && (artifact.hold.own || artifact.hold.there !== undefined)) return "It can still be merged outside Orchard.";
   if (state === "draft") return "Not ready for review yet.";
   if (fieldOf(artifact, "conflicts") === true) return base ? `Conflicts with ${base}.` : "Has merge conflicts.";
 
-  const parts: string[] = [];
+  const parts: string[] = artifact.hold?.own || artifact.hold?.there !== undefined ? ["On hold"] : [];
 
   if (data && data.checks.length > 0 && !data.cut.includes("checks")) {
     const reqFailed = data.checks.filter((c) => c.state === "failed" && c.required);

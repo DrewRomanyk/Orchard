@@ -2,7 +2,7 @@
   "why": "What strangers write stays text everywhere, and an address that runs something is no link",
   "steps": [
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -46,7 +46,8 @@
                 "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [{ "name": "<img src=x onerror=alert(1)>" }] },
+                "labels": { "totalCount": 1, "nodes": [{ "name": "<img src=x onerror=alert(1)>" }] },
+                "labeled": { "nodes": [ { "label": { "name": "<img src=x onerror=alert(1)>" }, "actor": { "login": "kim" } } ] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": {
@@ -184,6 +185,8 @@
               "base": "main",
               "head": "</script><script>alert(2)</script>",
               "author": "<img src=x onerror=alert(1)>",
+              "on_hold": false,
+              "held_by": null,
               "labels": "<img src=x onerror=alert(1)>",
               "merge_methods": "squash, rebase"
             },

@@ -7,7 +7,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
         "action": "merge",
         "input": { "method": "squash", "base": "main" },
-        "operation": "op-7",
+        "operation": "op-7", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" },
         "account": "user-sam"
       },
       "outside": [
@@ -41,6 +41,13 @@
           }
         },
         {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": { "data": { "node": { "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2", "labels": { "totalCount": 0, "nodes": [] }, "labeled": { "nodes": [] } } } }
+        },
+        {
           "method": "PUT",
           "url": "https://api.github.com/repos/cafe/shop/pulls/12/merge",
           "sends": { "sha": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2", "merge_method": "squash" },
@@ -56,7 +63,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "merge",
         "input": { "method": "squash", "base": "main" },
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -86,9 +93,24 @@
               }
             }
           }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": {
+            "data": {
+              "node": {
+                "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+                "labels": { "totalCount": 1, "nodes": [{ "name": "menu" }] },
+                "labeled": { "nodes": [] }
+              }
+            }
+          }
         }
       ],
-      "answers": [{ "refused": "Somebody changed it since you looked." }]
+      "answers": [{ "refused": "Somebody changed it since you looked. Nothing was merged." }]
     },
     {
       "ask": {
@@ -96,7 +118,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "merge",
         "input": { "method": "squash", "base": "main" },
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -128,6 +150,13 @@
           }
         },
         {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": { "data": { "node": { "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "labels": { "totalCount": 0, "nodes": [] }, "labeled": { "nodes": [] } } } }
+        },
+        {
           "method": "PUT",
           "url": "https://api.github.com/repos/cafe/shop/pulls/12/merge",
           "sends": { "sha": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "merge_method": "squash" },
@@ -143,7 +172,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "merge",
         "input": { "method": "squash", "base": "main" },
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -183,7 +212,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "merge",
         "input": { "method": "squash", "base": "main" },
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -223,7 +252,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "merge",
         "input": { "method": "squash", "base": "main" },
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -263,7 +292,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "merge",
         "input": { "method": "merge", "base": "main" },
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -303,7 +332,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "merge",
         "input": { "method": "squash", "base": "main" },
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -343,7 +372,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "merge",
         "input": { "method": "squash", "base": "main" },
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -383,7 +412,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "merge",
         "input": { "method": "squash", "base": "main" },
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -456,7 +485,8 @@
                 "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
@@ -534,7 +564,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "merge",
         "input": { "method": "squash", "base": "main", "despite": "build (test merge)" },
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -607,7 +637,8 @@
                 "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
@@ -677,6 +708,13 @@
           "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
         },
         {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": { "data": { "node": { "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "labels": { "totalCount": 0, "nodes": [] }, "labeled": { "nodes": [] } } } }
+        },
+        {
           "method": "PUT",
           "url": "https://api.github.com/repos/cafe/shop/pulls/12/merge",
           "sends": { "sha": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "merge_method": "squash" },
@@ -692,7 +730,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "merge",
         "input": { "method": "squash", "base": "main" },
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -763,17 +801,16 @@
                 "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "tip": { "nodes": [{ "commit": { "oid": "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0", "checkSuites": {
+                  "pageInfo": { "hasNextPage": false },
+                  "nodes": [{ "updatedAt": "2026-12-01T09:04:00Z", "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }]
+                } } }] },
                 "statusCheckRollup": {
-                  "commit": {
-                    "checkSuites": {
-                      "pageInfo": { "hasNextPage": false },
-                      "nodes": [{ "updatedAt": "2026-12-01T09:04:00Z", "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7 } } }]
-                    }
-                  },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -805,7 +842,6 @@
                   "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
                   "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
                   "statusCheckRollup": {
-                    "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                     "contexts": {
                       "pageInfo": { "hasNextPage": false, "endCursor": null },
                       "nodes": [
@@ -844,7 +880,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "merge",
         "input": { "method": "squash", "base": "main", "despite": "build" },
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -917,7 +953,8 @@
                 "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },

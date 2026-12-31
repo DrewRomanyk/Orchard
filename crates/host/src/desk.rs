@@ -95,6 +95,10 @@ desk! {
         /// It was a draft, and the owner did not end that themselves, or it is another version since.
         /// Their rules act at exactly this one from then on.
         yes_after_draft(owner: &str, artifact: &str, yes: YesAfterDraft) -> Artifact;
+        /// Nothing merges it until `end_hold`, also no tap.
+        hold_merge(owner: &str, artifact: &str, new: HoldMerge) -> Artifact;
+        /// This merges nothing.
+        end_hold(owner: &str, artifact: &str, end: EndHold) -> Artifact;
         /// The owner's yes to exactly this. It answers once the program has ended, and the program goes
         /// on if nobody waits for that.
         act(owner: &str, artifact: &str, act: ActOnArtifact) -> ArtifactAction;
@@ -107,6 +111,9 @@ desk! {
         let_logs_go(owner: &str, task: &str, new: LetLogsGo) -> Task;
         /// What the owner wants with a flag that Orchard moves. Off answers once that was tried.
         move_rollout(owner: &str, rollout: &str, new: MoveRollout) -> Task;
+        /// What the owner wants with a flag that everyone has. Deleting it answers once its program has
+        /// ended.
+        end_flag(owner: &str, rollout: &str, new: EndFlag) -> Task;
         /// What the task wants to hear of it. It also confirms a link of an agent.
         change_link(owner: &str, link: &str, new: ChangeLink) -> Artifact;
         unlink(owner: &str, link: &str, un: Unlink) -> Artifact;

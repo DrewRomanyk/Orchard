@@ -16,11 +16,16 @@ pub const KIND: &str = "cafe/pull";
 /// writes down every question.
 pub const PROGRAM: &str = r#"
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, readSync, writeFileSync } from "node:fs";
 const here = (name) => new URL(name, HERE);
 const is = (mode) => existsSync(here(`kind-${mode}`));
 const say = (line) => process.stdout.write(JSON.stringify(line) + "\n");
-const asked = JSON.parse(readFileSync(0, "utf8"));
+const line = () => {
+  const all = [];
+  for (const one = Buffer.alloc(1); readSync(0, one, 0, 1) && one[0] !== 10;) all.push(one[0]);
+  return JSON.parse(Buffer.from(all).toString() || "{}");
+};
+const asked = line();
 appendFileSync(here("kind-asked"), JSON.stringify(asked) + "\n");
 if (asked.question === "create") writeFileSync(here("kind-login"), process.env.GH_CONFIG_DIR ?? "");
 if (asked.question === "create") writeFileSync(here("kind-token"), `${process.env.ORCHARD_TOKEN} ${process.env.GH_TOKEN}`);
@@ -41,7 +46,7 @@ const look = ({ id, follow = [], whyFailed }) => {
   const seen = is("heads") ? readFileSync(here("kind-heads"), "utf8").split("\n") : [];
   if (is("checks") && !seen.includes(one.head.sha)) { seen.push(one.head.sha); writeFileSync(here("kind-heads"), seen.filter(Boolean).join("\n")); }
   const { why, ...checks } = all_checks[seen.filter(Boolean).indexOf(one.head.sha)] ?? {};
-  return { id, reading: { ...(whyFailed && { whyFailed: why }), parts, title: one.title, place, link: link(one), version: one.head.sha, fields: { state: one.state, draft: one.draft, was_draft: one.was_draft ?? one.draft, drafts_again: one.drafts_again ?? 0, ...checks }, entries: [], data: {} } };
+  return { id, reading: { ...(whyFailed && { whyFailed: why }), parts, title: one.title, place, link: link(one), version: one.head.sha, fields: { ...one.extra, state: one.state, draft: one.draft, was_draft: one.was_draft ?? one.draft, drafts_again: one.drafts_again ?? 0, on_hold: false, held_by: null, against: 0, checked: true, approvals: 1, ...checks }, entries: [], data: {} } };
 };
 switch (asked.question) {
   case "find": {
@@ -54,7 +59,10 @@ switch (asked.question) {
     for (const one of asked.artifacts) say(look(one));
     break;
   case "act":
+    say({ mayI: true });
+    if (!line().yes) { say({ refused: "Orchard said no." }); break; }
     appendFileSync(here(`${asked.action}s`), asked.artifact.id + "\n");
+    if (asked.action === "merge" && is("lost-merge")) { say({ unsure: "No answer." }); break; }
     if (asked.action === "merge" && is("squashes")) squash(all()[0]);
     if (asked.action === "ready") writeFileSync(here("all"), JSON.stringify(all().map((one) => ({ ...one, draft: false }))));
     say({ did: { says: asked.action === "merge" ? "It is merged." : "It is there." } });
@@ -98,7 +106,18 @@ impl Desk {
                 {"name": "state", "title": "State", "type": "choice", "values": ["open", "closed"]},
                 {"name": "draft", "title": "Draft", "type": "yes_no"},
                 {"name": "was_draft", "title": "Ever a draft", "type": "yes_no"},
-                {"name": "drafts_again", "title": "Times a draft again", "type": "number"}],
+                {"name": "drafts_again", "title": "Times a draft again", "type": "number"},
+                {"name": "on_hold", "title": "On hold", "type": "yes_no"},
+                {"name": "held_by", "title": "What holds it", "type": "text"},
+                {"name": "against", "title": "Who wants changes", "type": "number"},
+                {"name": "checked", "title": "Its checks passed", "type": "yes_no",
+                    "perVersion": true},
+                {"name": "approvals", "title": "Approvals", "type": "number", "perVersion": true}],
+            // Nothing merges by itself without checks and a review, and somebody did both here.
+            "merge": {"hold": "on_hold", "heldBy": "held_by",
+                "unopposed": [{"field": "against", "atMost": 0}],
+                "checked": [{"field": "checked", "is": true}],
+                "reviewed": [{"field": "approvals", "atLeast": 1}]},
             "draft": {"field": "draft", "ever": "was_draft", "again": "drafts_again", "ends": "ready"},
             "place": {"title": "Repository", "example": "github.com/cafe/shop"},
             "settings": [{"name": "team", "title": "Team", "type": "text", "value": "nobody"}],
@@ -110,12 +129,14 @@ impl Desk {
                     {"name": "draft", "title": "As a draft", "type": "yes_no"}],
                 "changes": "It is open.", "seenByOthers": true, "canBeUndone": false},
             "actions": [{"name": "merge", "title": "Merge", "says": "Merges it.", "input": [],
+                "asksBefore": true,
                 "changes": "It is merged.", "protects": "Its commit is the one you saw.",
                 "seenByOthers": true, "canBeUndone": false},
                 {"name": "ready", "title": "Make it ready", "says": "It is no draft any more.",
-                "input": [], "changes": "It is ready.", "protects": "Its commit is the one you saw.",
+                "input": [], "asksBefore": true, "changes": "It is ready.", "protects": "Its commit is the one you saw.",
                 "sets": ["draft"], "seenByOthers": true, "canBeUndone": true},
                 {"name": "comment", "title": "Comment", "says": "Writes a comment.",
+                "asksBefore": true,
                 "input": [{"name": "text", "title": "Text", "type": "long_text"}],
                 "changes": "It has your comment.", "protects": "Nothing.", "canAsk": true,
                 "seenByOthers": true, "canBeUndone": false}],

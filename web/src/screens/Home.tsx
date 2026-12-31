@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Loaded } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { AcceptProposal, ArtifactSummary, Inbox, InboxItem, Project, Proposal, ResultDecision, SortInbox, Sorted, Task, TaskSummary } from "../api/types.ts";
+import type { AcceptProposal, ArtifactSummary, Inbox, InboxItem, Phase, PhaseResult, Project, Proposal, ResultDecision, SortInbox, Sorted, Task, TaskSummary } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
 import { ChevronDown, ChevronRight } from "../components/icons.tsx";
@@ -17,6 +17,8 @@ import { Inert, LeadFace } from "../text/Text.tsx";
 import { Act, Place, Quote, Title, Wait } from "../ui/parts.tsx";
 import { ProjectLine, TaskName } from "../ui/project.tsx";
 import { href, NEW, parse, promptAt } from "../ui/route.ts";
+import { madeCommit } from "../ui/comparison.tsx";
+import { Effects } from "./Wish.tsx";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useAnswered, useChange, useDraft, useRead } from "../ui/use.ts";
 import { count, every, priorityWord, short } from "../ui/words.ts";
@@ -31,7 +33,7 @@ import { KindsWait } from "./Kinds.tsx";
 import { PausedThere } from "./Pause.tsx";
 import { LeftRunsWait } from "./LeftRuns.tsx";
 import { Bars, Level } from "./Priority.tsx";
-import { acceptable, against, checksInShort, inRow, isCut, ownPriority, plainList, reasoned, suggested, TITLES } from "./quick.ts";
+import { type Against, acceptable, against, checksInShort, inRow, isCut, ownPriority, plainList, reasoned, suggested, TITLES } from "./quick.ts";
 import { type Chosen, chosenIn } from "./suggested.ts";
 import { FoundAt } from "./ReviewText.tsx";
 import { checksFor } from "./Shown.tsx";
@@ -252,6 +254,19 @@ function Row({ id, one, said, tasks, ticket, open, decides }: { id: string; one:
 /** The row draws what it says and its own buttons, if it has any. "Open" stands beside them in any case. `plainly` is what it says while its decision is not short enough to be made there. */
 interface Draws { decides: Decides; plainly: ReactNode; draw: (about: ReactNode, quick?: ReactNode) => ReactNode }
 
+/** Only an expanded decision needs the comparison for its findings. */
+function Reasons({ task, phase, result, speaks }: { task: Task; phase: Phase; result: PhaseResult; speaks: Against[] }) {
+  const by = result.findings?.some((one) => one.place) ? madeCommit(task, phase, result.commit) : undefined;
+  const { value } = useRead(by && paths.read.changes(by.id, result.commit));
+  const changes = value?.of === result.commit ? value : undefined;
+  return speaks.map(({ title, all, every }, i) => all.map((one, n) => (
+    <p key={`${i} ${n}`} className="[&_a]:relative [&_a]:z-1">
+      {title !== undefined && (n === 0 || every) && <b className="font-semibold">{title}: </b>}
+      {typeof one === "string" ? <Inert text={one} /> : <><FoundAt finding={one} phase={by} changes={changes} /> <Inert text={one.text} /></>}
+    </p>
+  )));
+}
+
 /** A question or a result. Until all that it rests on is here, or if the answer needs more words, the row only opens it. */
 function OfTask({ item, project, decides, plainly, draw }: Draws & { item: InboxItem; project: Project | undefined }) {
   const task = useRead(paths.read.task(item.taskId)).value;
@@ -265,20 +280,21 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
   const speaks = ready && task ? against(ready, checks, task, project) : [];
   const decision = useShown(ready && task && {
     result: { id: ready.id, commit: ready.commit, publication: ready.publication, summary: ready.summary, gaps: ready.gaps, findings: ready.findings, review: ready.review?.word, scope: ready.review?.scope, outside: ready.outside },
+    effects: task.afterAcceptance?.accept.map(({ fact }) => fact) ?? [],
     design: approved(task), checks: checks.map(({ name, state, attempt }) => ({ name, state, attempt })),
     accepted: acceptedByChecks(task), steered: ready.steered, offer: ready.offer, checksLeft: ready.checksLeft, requestChecks: ready.requestChecks, newest: task.design.edit && task.design.latest.number, older: olderOf(task, project),
   }, {
-    result: "the result", design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)),
+    effects: "what accepting does", result: "the result", design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)),
     accepted: "which steps Orchard accepted", steered: steeredChanged, offer: "why you have this, and not the Lead", checksLeft: "why Orchard did not accept this by itself", requestChecks: requestChecksChanged, newest: "the newest revision", older: "the checks of the project",
   });
   const asking = `${decides.focus}-asks`;
   const yes = useAccept({
     id: asking, shown: decision, checks, label: "Accept", brief: true,
-    else: speaks.length > 0 && speaks.map(({ title, all, every }, i) => all.map((one, n) => <p key={`${i} ${n}`}>{title !== undefined && (n === 0 || every) && <b className="font-semibold">{title}: </b>}{typeof one === "string" ? <Inert text={one} /> : <><FoundAt finding={one} /> <Inert text={one.text} /></>}</p>)),
+    else: speaks.length > 0 && task && phase && ready && <Reasons task={task} phase={phase} result={ready} speaks={speaks} />,
     accept: (was, more) => {
       if (!task || !phase) return;
       decides.hold();
-      void accept.send<Task, ResultDecision>(`${paths.phase(phase.id)}/result`, { resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks, decision: "accept", ...more }, {
+      void accept.send<Task, ResultDecision>(`${paths.phase(phase.id)}/result`, { resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks, effects: was.effects, decision: "accept", ...more }, {
         say: "Accepted", shows: paths.read.task(task.id), focus: decides.focus, done: () => decides.says("Accepted"),
       }).then(decides.over);
     },
@@ -309,6 +325,7 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
         {task && <AcceptedSteps {...acceptedByChecks(task)} />}
         {next?.is === "owner" && <p><Inert text={next.says} /></p>}
         {!(yes.asked && isCut(ready)) && <p className={isCut(ready) ? "line-clamp-2" : ""}><Inert text={ready.summary} /></p>}
+        {task?.afterAcceptance && <Effects after={task.afterAcceptance} tap="accept" />}
         {yes.asked ?? <p className={cn("font-semibold", fine ? "text-done" : "text-foreground")}>{failed ? <Wrong>{ended}</Wrong> : ended}{few.length > 0 && <Inert text={` · ${few.join(" · ")}`} />}</p>}
       </>,
       <Above>

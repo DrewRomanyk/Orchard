@@ -2,7 +2,7 @@
   "why": "Check runs and commit statuses count together, and nothing passed while a required one is missing",
   "steps": [
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -56,7 +56,8 @@
                 },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
@@ -171,6 +172,8 @@
               "base": "main",
               "head": "new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },
@@ -252,7 +255,7 @@
       "events": []
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -306,7 +309,8 @@
                 },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
@@ -407,6 +411,8 @@
               "base": "main",
               "head": "new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },
@@ -464,7 +470,7 @@
       "events": ["ready_to_merge"]
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -518,7 +524,8 @@
                 },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
@@ -636,6 +643,8 @@
               "base": "main",
               "head": "new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },
@@ -693,7 +702,7 @@
       "events": ["checks_passed"]
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -747,7 +756,8 @@
                 },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
@@ -859,6 +869,8 @@
               "base": "main",
               "head": "new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },
@@ -929,7 +941,7 @@
       "events": ["checks_failed"]
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -973,7 +985,8 @@
                 "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
@@ -1043,6 +1056,8 @@
               "base": "main",
               "head": "new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },
@@ -1075,7 +1090,7 @@
       "events": []
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -1119,7 +1134,8 @@
                 "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
@@ -1190,6 +1206,8 @@
               "base": "main",
               "head": "new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },
@@ -1222,7 +1240,7 @@
       "events": []
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -1266,7 +1284,8 @@
                 "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": null },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
@@ -1360,6 +1379,8 @@
               "base": "main",
               "head": "new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },

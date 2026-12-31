@@ -2,7 +2,7 @@
   "why": "A check that said no is told apart from one that was cancelled or did not run. The end of its log is said only if somebody asks, without the token of GitHub at the other address, and cut",
   "steps": [
     {
-      "ask": { "question": "look", "artifacts": [{"id": "github.com/PR_kwDOAAAB2s4AAAAM", "whyFailed": true}] },
+      "ask": { "question": "look", "artifacts": [{"id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": {"hold_labels": "hold, on hold, do not merge, don't merge, dnm"}, "whyFailed": true}] },
       "outside": [
         {
           "method": "POST",
@@ -24,6 +24,7 @@
                 "readied": { "filteredCount": 0 },
                 "redrafted": { "filteredCount": 0 },
                 "createdAt": "2026-12-01T08:00:00Z",
+                "updatedAt": "2026-12-01T09:10:00Z",
                 "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
                 "headRefName": "new-menu",
                 "baseRefName": "main",
@@ -60,7 +61,8 @@
                 },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": {
                   "pageInfo": { "hasPreviousPage": false },
@@ -222,6 +224,7 @@
             "link": "https://github.com/cafe/shop/pull/12",
             "place": "github.com/cafe/shop",
             "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "changedAt": "2026-12-01T09:10:00Z",
             "actsAs": "sam",
             "whyFailed": [
               {
@@ -264,6 +267,8 @@
               "base": "main",
               "head": "new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },
@@ -364,7 +369,7 @@
       "events": []
     },
     {
-      "ask": { "question": "look", "artifacts": [{"id": "github.com/PR_kwDOAAAB2s4AAAAM", "whyFailed": true}] },
+      "ask": { "question": "look", "artifacts": [{"id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": {"hold_labels": "hold, on hold, do not merge, don't merge, dnm"}, "whyFailed": true}] },
       "outside": [
         {
           "method": "POST",
@@ -386,6 +391,7 @@
                 "readied": { "filteredCount": 0 },
                 "redrafted": { "filteredCount": 0 },
                 "createdAt": "2026-12-01T08:00:00Z",
+                "updatedAt": "2026-12-01T09:11:00Z",
                 "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
                 "headRefName": "new-menu",
                 "baseRefName": "main",
@@ -422,7 +428,8 @@
                 },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": {
                   "pageInfo": { "hasPreviousPage": false },
@@ -579,6 +586,7 @@
             "link": "https://github.com/cafe/shop/pull/12",
             "place": "github.com/cafe/shop",
             "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "changedAt": "2026-12-01T09:11:00Z",
             "actsAs": "sam",
             "whyFailed": [{"name": "safety", "says": "3 of 40 cases failed"}],
             "fields": {
@@ -615,6 +623,8 @@
               "base": "main",
               "head": "new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },
@@ -715,7 +725,7 @@
       "events": []
     },
     {
-      "ask": { "question": "look", "artifacts": [{"id": "github.com/PR_kwDOAAAB2s4AAAAM", "whyFailed": true}] },
+      "ask": { "question": "look", "artifacts": [{"id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": {"hold_labels": "hold, on hold, do not merge, don't merge, dnm"}, "whyFailed": true}] },
       "outside": [
         {
           "method": "POST",
@@ -737,6 +747,7 @@
                 "readied": { "filteredCount": 0 },
                 "redrafted": { "filteredCount": 0 },
                 "createdAt": "2026-12-01T08:00:00Z",
+                "updatedAt": "2026-12-01T09:12:00Z",
                 "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
                 "headRefName": "new-menu",
                 "baseRefName": "main",
@@ -773,7 +784,8 @@
                 },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": {
                   "pageInfo": { "hasPreviousPage": false },
@@ -930,6 +942,7 @@
             "link": "https://github.com/cafe/shop/pull/12",
             "place": "github.com/cafe/shop",
             "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "changedAt": "2026-12-01T09:12:00Z",
             "actsAs": "sam",
             "whyFailed": [{"name": "safety", "says": "3 of 40 cases failed"}],
             "fields": {
@@ -966,6 +979,8 @@
               "base": "main",
               "head": "new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },
@@ -1066,7 +1081,7 @@
       "events": []
     },
     {
-      "ask": { "question": "look", "artifacts": [{"id": "github.com/PR_kwDOAAAB2s4AAAAM"}] },
+      "ask": { "question": "look", "artifacts": [{"id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": {"hold_labels": "hold, on hold, do not merge, don't merge, dnm"}}] },
       "outside": [
         {
           "method": "POST",
@@ -1088,6 +1103,7 @@
                 "readied": { "filteredCount": 0 },
                 "redrafted": { "filteredCount": 0 },
                 "createdAt": "2026-12-01T08:00:00Z",
+                "updatedAt": "2026-12-01T09:13:00Z",
                 "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
                 "headRefName": "new-menu",
                 "baseRefName": "main",
@@ -1124,7 +1140,8 @@
                 },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": {
                   "pageInfo": { "hasPreviousPage": false },
@@ -1276,6 +1293,7 @@
             "link": "https://github.com/cafe/shop/pull/12",
             "place": "github.com/cafe/shop",
             "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "changedAt": "2026-12-01T09:13:00Z",
             "actsAs": "sam",
             "fields": {
               "state": "open",
@@ -1311,6 +1329,8 @@
               "base": "main",
               "head": "new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },

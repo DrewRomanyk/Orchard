@@ -6,7 +6,10 @@
         "question": "look",
         "artifacts": [
           {
-            "id": "github.com/PR_kwDOAAAB2s4AAAAM"
+            "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+            "settings": {
+              "hold_labels": "hold, on hold, do not merge, don't merge, dnm"
+            }
           }
         ]
       },
@@ -81,6 +84,10 @@
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
                 "labels": {
+                  "totalCount": 0,
+                  "nodes": []
+                },
+                "labeled": {
                   "nodes": []
                 },
                 "reviewRequests": {
@@ -211,6 +218,8 @@
               "base": "main",
               "head": "lou:new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },
@@ -265,7 +274,10 @@
         "question": "look",
         "artifacts": [
           {
-            "id": "github.com/PR_kwDOAAAB2s4AAAAM"
+            "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+            "settings": {
+              "hold_labels": "hold, on hold, do not merge, don't merge, dnm"
+            }
           }
         ]
       },
@@ -338,6 +350,10 @@
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
                 "labels": {
+                  "totalCount": 0,
+                  "nodes": []
+                },
+                "labeled": {
                   "nodes": []
                 },
                 "reviewRequests": {
@@ -478,6 +494,8 @@
               "base": "main",
               "head": "lou:new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },
@@ -532,7 +550,10 @@
         "question": "look",
         "artifacts": [
           {
-            "id": "github.com/PR_kwDOAAAB2s4AAAAM"
+            "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+            "settings": {
+              "hold_labels": "hold, on hold, do not merge, don't merge, dnm"
+            }
           }
         ]
       },
@@ -605,6 +626,10 @@
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
                 "labels": {
+                  "totalCount": 0,
+                  "nodes": []
+                },
+                "labeled": {
                   "nodes": []
                 },
                 "reviewRequests": {
@@ -745,6 +770,8 @@
               "base": "main",
               "head": "lou:new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },
@@ -799,7 +826,10 @@
         "question": "look",
         "artifacts": [
           {
-            "id": "github.com/PR_kwDOAAAB2s4AAAAM"
+            "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+            "settings": {
+              "hold_labels": "hold, on hold, do not merge, don't merge, dnm"
+            }
           }
         ]
       },
@@ -874,6 +904,10 @@
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
                 "labels": {
+                  "totalCount": 0,
+                  "nodes": []
+                },
+                "labeled": {
                   "nodes": []
                 },
                 "reviewRequests": {
@@ -1004,6 +1038,8 @@
               "base": "main",
               "head": "lou:new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },
@@ -1058,7 +1094,10 @@
         "question": "look",
         "artifacts": [
           {
-            "id": "github.com/PR_kwDOAAAB2s4AAAAM"
+            "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+            "settings": {
+              "hold_labels": "hold, on hold, do not merge, don't merge, dnm"
+            }
           }
         ]
       },
@@ -1133,6 +1172,10 @@
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
                 "labels": {
+                  "totalCount": 0,
+                  "nodes": []
+                },
+                "labeled": {
                   "nodes": []
                 },
                 "reviewRequests": {
@@ -1263,6 +1306,8 @@
               "base": "main",
               "head": "lou:new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },
@@ -1317,7 +1362,10 @@
         "question": "look",
         "artifacts": [
           {
-            "id": "github.com/PR_kwDOAAAB2s4AAAAM"
+            "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+            "settings": {
+              "hold_labels": "hold, on hold, do not merge, don't merge, dnm"
+            }
           }
         ]
       },
@@ -1392,6 +1440,10 @@
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
                 "labels": {
+                  "totalCount": 0,
+                  "nodes": []
+                },
+                "labeled": {
                   "nodes": []
                 },
                 "reviewRequests": {
@@ -1522,6 +1574,8 @@
               "base": "main",
               "head": "lou:new-menu",
               "author": "kim",
+              "on_hold": false,
+              "held_by": null,
               "labels": "",
               "merge_methods": "squash, rebase"
             },

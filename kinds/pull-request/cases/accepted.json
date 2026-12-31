@@ -3,7 +3,7 @@
   "steps": [
     {
       "ask": {
-        "question": "moment",
+        "question": "moment", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" },
         "moment": {
           "id": "moment-1",
           "name": "result_accepted",
@@ -57,7 +57,7 @@
     },
     {
       "ask": {
-        "question": "moment",
+        "question": "moment", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" },
         "moment": { "id": "moment-1", "name": "result_accepted", "at": "2026-12-02T12:00:00Z", "task": { "id": "task-1", "title": "A new menu" } },
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" }
       },
@@ -95,7 +95,7 @@
     },
     {
       "ask": {
-        "question": "moment",
+        "question": "moment", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" },
         "moment": {
           "id": "moment-1",
           "name": "result_accepted",
@@ -139,7 +139,7 @@
     },
     {
       "ask": {
-        "question": "moment",
+        "question": "moment", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" },
         "moment": {
           "id": "moment-1",
           "name": "result_accepted",
@@ -183,7 +183,7 @@
     },
     {
       "ask": {
-        "question": "moment",
+        "question": "moment", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" },
         "moment": {
           "id": "moment-1",
           "name": "result_accepted",
@@ -227,7 +227,7 @@
     },
     {
       "ask": {
-        "question": "moment",
+        "question": "moment", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" },
         "moment": {
           "id": "moment-1",
           "name": "result_accepted",
@@ -271,7 +271,7 @@
     },
     {
       "ask": {
-        "question": "moment",
+        "question": "moment", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" },
         "moment": {
           "id": "moment-1",
           "name": "result_accepted",
@@ -315,7 +315,7 @@
     },
     {
       "ask": {
-        "question": "moment",
+        "question": "moment", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" },
         "moment": {
           "id": "moment-1",
           "name": "result_accepted",

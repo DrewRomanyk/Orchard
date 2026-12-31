@@ -49,7 +49,7 @@ macro_rules! terms {
                 AND (r.task IS NULL OR r.task=l.id))
         ), personal AS (
             SELECT n.number, n.ended_at FROM needs_person n
-            WHERE n.space=a.space AND n.action IN (SELECT value FROM json_each(", $actions, "))
+            WHERE n.space=a.space AND n.artifact IS NULL AND n.action IN (SELECT value FROM json_each(", $actions, "))
             AND (n.project IS NULL
                 OR n.initiative IS NULL AND n.project IN (SELECT project FROM linked)
                 OR n.initiative IN (SELECT initiative FROM members
@@ -105,6 +105,8 @@ pub struct DraftYes<'a> {
     pub artifact: &'a str,
     /// What was on screen.
     pub version: &'a str,
+    /// The reading on which this was tapped. Older pages omit it.
+    pub reading: i64,
     /// [`DraftKept::again`] on screen.
     pub again: i64,
     /// What the owner read that happens there from then on without asking them.
@@ -221,7 +223,7 @@ impl Store {
         }
         let found = sqlx::query(&format!(
             "SELECT version, fields, gone=0 AND why IS NULL AND read_at IS NOT NULL AS readable,
-                link, was_draft, drafted_again, {HAS_YES}
+                link, was_draft, drafted_again, reading, merge_after, {HAS_YES}
             FROM artifacts a WHERE space=? AND id=?"
         ))
         .bind(tap.space)
@@ -242,7 +244,9 @@ impl Store {
         let overtaken = is_overtaken(&mut tx, tap.space, yes.artifact).await?;
         let on_screen = (&*version, kept.again) == (yes.version, yes.again);
         let read = names_all(&mut tx, tap.space, yes.artifact, yes.tasks).await?;
-        if !readable
+        let current = row.try_get::<i64, _>("merge_after")?..=row.try_get::<i64, _>("reading")?;
+        if !current.contains(&yes.reading)
+            || !readable
             || overtaken
             || !on_screen
             || !read
@@ -619,11 +623,11 @@ pub(crate) async fn forget_drafts(
     Ok(())
 }
 
-fn mark_of_id(kind: &str, theirs: &str) -> String {
+pub(crate) fn mark_of_id(kind: &str, theirs: &str) -> String {
     mark(&format!("id\n{kind}\n{theirs}"))
 }
 
-fn mark_of_link(link: &str) -> String {
+pub(crate) fn mark_of_link(link: &str) -> String {
     mark(&format!("link\n{}", link.to_lowercase()))
 }
 

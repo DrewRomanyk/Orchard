@@ -15,6 +15,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     conversations::{Conversation, left_of},
     drafted::forget_drafts,
+    holds,
     identities::{self, Identity},
     leads::{Which, hand_up, hand_up_held},
     needs_person::{keep_resting, resting_outside},
@@ -245,6 +246,7 @@ impl Store {
         }
         hand_up(&mut tx, space, project, Which::All, Skip::Paused).await?;
         hand_up_held(&mut tx, space, project).await?;
+        holds::mark_work(&mut tx, space, ("t.project", project)).await?;
         sqlx::query("INSERT INTO archives(pause) VALUES (?)")
             .bind(pause)
             .execute(&mut *tx)
@@ -286,6 +288,7 @@ impl Store {
         if back.rows_affected() == 0 {
             return Ok(Refusal::Outdated.into());
         }
+        crate::flag_ends::changed(&mut tx, space, None, Some(project)).await?;
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -583,6 +586,7 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
             SELECT id FROM sendings WHERE space=?1 AND task IN (SELECT value FROM json_each(?2))
             UNION SELECT id FROM create_wishes
                 WHERE space=?1 AND task IN (SELECT value FROM json_each(?2))
+            UNION SELECT id FROM rollouts WHERE space=?1 AND task IN (SELECT value FROM json_each(?2))
             UNION SELECT id FROM artifact_actions WHERE space=?1
                 AND (task IN (SELECT value FROM json_each(?2))
                     OR artifact IN (SELECT value FROM json_each(?3)))
@@ -616,6 +620,7 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
             .execute(&mut *tx)
             .await?;
     }
+    holds::forget(tx, space, &artifacts).await?;
     for (statement, which) in [
         ("DELETE FROM drafts WHERE space=? AND project IN ", &ids),
         // Its keys stay taken, or an old name could lead to a task of another project.

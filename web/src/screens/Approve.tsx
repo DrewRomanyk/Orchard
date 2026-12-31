@@ -14,6 +14,7 @@ import { chosenOf, everyStep, isLapsed, isOn, switchingOf, type Switched, type S
 import { useChange, useDraft } from "../ui/use.ts";
 import { isSent } from "../ui/way.ts";
 import { accountName, count, isRunning, list, stillTemplate } from "../ui/words.ts";
+import { Effects, endingFacts } from "./Wish.tsx";
 import { Plan } from "./Begin.tsx";
 import { Starting, starting, startingFacts, startingNames, unfinished, useStarting, whyNotStarting } from "./ByItself.tsx";
 import { ChecksReminder, RequestChecks } from "./ChecksAccept.tsx";
@@ -111,6 +112,8 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const chosenFor = (optional = task.optional ?? []) => chosenOf(optional, switched, task.design.publication !== undefined, steps);
   const optional = chosenFor();
   const on = steps.filter((step) => isOn(optional, step));
+  const last = on.at(-1);
+  const ending = last && "result" in last && last.result && last.result.id === task.afterEnding?.endsWith ? task.afterEnding : undefined;
   const phases = unfinished(task).filter(({ id }) => steps.some((step) => step.id === id));
   const drafts = useDrafts(project?.upstream && isSent(task) ? paths.read.mayDraft(task.id) : undefined);
   const itself = useStarting(view, phases.filter(({ id }) => on.some((step) => step.id === id)), undefined, !!(drafts.on && drafts.can && !drafts.kept));
@@ -129,7 +132,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
     closes: (edit?.closes ?? task.requests.filter((r) => r.state === "open").map((r) => r.id)).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
     running: publication || designing ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: p.name, accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
-    leftOut: leftOut(task), optional: task.optional, drafts: drafts.facts, found: reviewOf(task, revision), unread: designing?.needsReview,
+    effects: endingFacts(task.afterEnding), leftOut: leftOut(task), optional: task.optional, drafts: drafts.facts, found: reviewOf(task, revision), unread: designing?.needsReview,
     rollouts: plans.map(({ says, shown, before, missing }) => ({ says, shown, before, missing })), wrong, readers: readers.takes,
   };
   const { chosen, agent: { draft, picked, keeps, receipt } } = itself;
@@ -148,7 +151,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
     checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked), ...(publication && { checkCommands: () => undefined }), ...(!begins && { agent: () => undefined, takes: () => undefined }),
     closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT, optional: OPTIONAL_CHANGED, found: "what the review found", unread: (was, now) => (was && !now ? "that a review of it is complete" : "that no review of it is complete"),
-    drafts: draftsChanged,
+    effects: () => ending ? "what approving does" : undefined, drafts: draftsChanged,
     rollouts: "what Orchard would do with a flag", wrong: "what Orchard reads of the flags in it", readers: (was, now) => (moves ? readers.news(was, now) : undefined),
   }, before);
   const hasRead = before !== undefined && shown.facts !== undefined && !shown.changed.length;
@@ -168,7 +171,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const approve = (was: typeof now, startsItself?: ByItself) => {
     setRefused(false);
     void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
-      revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, ...(was.accepted && { accepted: was.accepted.number }), plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
+      ...(ending && { effects: was.effects }), revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, ...(was.accepted && { accepted: was.accepted.number }), plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
       stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id), ...(was.leftOut && { leftOut: was.leftOut.id }),
       // It can be about a version before, and the page says so.
       ...(was.found && { review: was.found.review.resultId }),
@@ -226,7 +229,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
       {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} all={on} of={itself} />}
       <OpensDraft of={drafts} busy={change.busy} />
       {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched, word)} /></p>}
-      <Decide about={<span>{designing ? "Design" : "Brief"} {name}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={!again && <Follows view={view} begins={phases.find(({ id }) => on.some((step) => step.id === id))?.name} />}
+      <Decide showNext={!!ending} about={<span>{designing ? "Design" : "Brief"} {name}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={ending ? <Effects after={ending} tap="accept" title="After you approve" /> : !again && <Follows view={view} begins={phases.find(({ id }) => on.some((step) => step.id === id))?.name} />}
          above={(running.length > 0 || ticked.length > 0 || (begins && (chosen.checksAccept || chosen.requestChecks))) && <>
            {begins && chosen.checksAccept && <ChecksReminder choice={itself.accepts.choice} />}
            {begins && chosen.requestChecks && <RequestChecks />}

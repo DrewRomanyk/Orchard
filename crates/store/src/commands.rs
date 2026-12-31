@@ -29,6 +29,7 @@ pub enum Refusal {
     Missing,
     /// What was on screen is no longer current.
     Outdated,
+    EffectsChanged,
     NoteNeeded,
     /// An agent has these words, so they can no longer be changed or taken back.
     AlreadyGiven,
@@ -89,6 +90,10 @@ pub enum Refusal {
     AlreadySent,
     /// Nor if it is merged.
     AlreadyMerged,
+    /// Somebody holds the merge of this change, in Orchard or at its source.
+    Held,
+    /// Nobody can tell whether somebody holds it.
+    HoldUnknown,
     /// The initiative is complete or being completed. It has to be opened again first.
     /// This is its name.
     InitiativeComplete(String),

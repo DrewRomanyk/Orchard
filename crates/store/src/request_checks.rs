@@ -304,7 +304,7 @@ async fn now(
     let Some(sent) = sent.filter(|sent| sent.what.files == files) else {
         let due = match after {
             true => draft_rights::due_then(tx, space, &task).await?,
-            false => draft_rights::due(tx, space, Some(&task)).await?,
+            false => draft_rights::due(tx, space, Some(&task), false).await?,
         };
         let follows = due.into_iter().find(|(_, of)| *of == files);
         return Ok(OfStep::only(match follows {

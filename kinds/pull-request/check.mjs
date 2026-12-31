@@ -136,7 +136,7 @@ const within = (part, all) => (part && typeof part === "object" && !Array.isArra
   ? all && typeof all === "object" && Object.entries(part).every(([name, value]) => within(value, all[name])) : JSON.stringify(part) === JSON.stringify(all));
 
 /** One question to the program in `folder`, with its answers. */
-async function play(step, folder = HERE, reply = { yes: true }) {
+async function play(step, folder = HERE, reply = { yes: true }, prepared = reply?.yes) {
   const waits = [...(step.outside ?? [])];
   const wrong = [];
   const server = createServer(async (request, response) => {
@@ -170,7 +170,11 @@ async function play(step, folder = HERE, reply = { yes: true }) {
   let output = "";
   program.stdout.on("data", (chunk) => {
     output += chunk;
-    if (output === '{"mayI":true}\n') program.stdin.end(reply ? JSON.stringify(reply) + "\n" : "");
+    if (output === '{"prepareMerge":true}\n') {
+      output = "";
+      if (prepared) program.stdin.write('{"ready":true}\n');
+      else program.stdin.end(reply ? JSON.stringify(reply) + "\n" : "");
+    } else if (output === '{"mayI":true}\n') program.stdin.end(reply ? JSON.stringify(reply) + "\n" : "");
   });
   if (step.ask.question !== "act") program.stdin.end();
   const [said, log] = await Promise.all([program.stdout, program.stderr].map(async (stream) => Buffer.concat(await stream.toArray()).toString()));
@@ -180,14 +184,25 @@ async function play(step, folder = HERE, reply = { yes: true }) {
   assert.deepEqual(waits.map(({ url }) => url), [], "It did not send all that the case knows");
   for (const token of Object.values(TOKENS)) assert(!`${said}${log}`.includes(token), "It told a token");
   const lines = said.trim().split("\n").map((line) => JSON.parse(line));
+  if (lines[0]?.prepareMerge) assert.deepEqual(lines.shift(), { prepareMerge: true });
   if (lines[0]?.mayI) assert.deepEqual(lines.shift(), { mayI: true });
-  else if (step.ask.question === "act") assert(lines[0]?.refused || lines[0]?.accountChanged, "An action succeeded without asking.");
+  else if (step.ask.question === "act") assert(lines[0]?.refused || lines[0]?.held || lines[0]?.accountChanged, "An action succeeded without asking.");
   assert.deepEqual(lines.pop(), { done: true }, log);
   return lines;
 }
 
 async function playCase(name, folder) {
-  for (const [at, step] of read(name).steps.entries()) {
+  const steps = read(name).steps;
+  if (name === "merge.json") {
+    // The extra look at failed checks may be the only one that sees the hold.
+    const held = structuredClone(steps.find(({ ask, answers }) => ask.input.despite && answers[0].did));
+    held.outside.splice(2);
+    const pr = held.outside[1].body.data.node;
+    pr.labels = { nodes: [{ name: "hold" }], totalCount: 1 };
+    held.answers = [{ held: { version: pr.headRefOid, says: "It is on hold: the label “hold”, and GitHub does not say who set it. Nothing was merged." } }];
+    steps.push(held);
+  }
+  for (const [at, step] of steps.entries()) {
     await play(step, folder).then((lines) => assert.deepEqual(lines, step.answers)).catch((error) => {
       throw new Error(`${name}, step ${at + 1}: ${error.message}`);
     });
@@ -196,6 +211,9 @@ async function playCase(name, folder) {
 
 /** Without each of these a case has to fail. The first three are those that nobody noticed once. */
 const FAULTS = [
+  ["merge.json", "look.mjs", "checkHold?.(hold, pr?.headRefOid);", ""],
+  ["merge-queue.json", "act.mjs", "  await stillFree();\n  await permission();", "  await permission();"],
+  ["merge-queue.json", "act.mjs", "  await beforeWrite();\n  written = true;\n  return graphql", "  written = true;\n  return graphql"],
   ["comment.json", "github.mjs", "answer.status === 408 || answer.status >= 500", "false"],
   ["create.json", "github.mjs", "answer.status === 408 || answer.status >= 500", "false"],
   ["merge-queue.json", "act.mjs", ", expectedHeadOid: $head", ""],
@@ -255,6 +273,21 @@ const FAULTS = [
   ["why-failed.json", "github.mjs", '!there?.startsWith("https://")', "!there"],
   ["whose-check.json", "checks.mjs", "checks_not_run: whole ? ", "checks_not_run: true ? "],
   ["parts.json", "look.mjs", 'pr.mergeable === "UNKNOWN" || counted.every(isFine)', "true"],
+  ["hold.json", "act.mjs", 'merges || action === "merge"', "merges"],
+  ["hold.json", "act.mjs", "prepareMerge = merges ||", "prepareMerge ="],
+  ["hold.json", "act.mjs", "if (on) throw", "if (false) throw"],
+  ["hold.json", "act.mjs", "if (error instanceof Held)", "if (false)"],
+  ["hold.json", "act.mjs", "if (on === null) no(", "if (false) no("],
+  ["hold.json", "labels.mjs", '!hidden.has("labels") && pr.labels && shown.length === pr.labels.totalCount', "true"],
+  ["hold.json", "labels.mjs", " && shown.length === pr.labels.totalCount", ""],
+  ["hold.json", "labels.mjs", "shown.some((_, from) => shown.some((_, to) => shown.slice(from, to + 1).join(\"\") === all))", 'shown.join("").includes(all)'],
+  ["hold.json", "labels.mjs", "shown.some((_, from) => shown.some((_, to) => shown.slice(from, to + 1).join(\"\") === all))", '` ${shown.join(" ")} `.includes(` ${words(wanted).join(" ")} `)'],
+  ["hold-and-push.json", "act.mjs", "version: error.version", "version"],
+  ["hold-and-push.json", "act.mjs", "if (node?.headRefOid !== version) no(", "if (false) no("],
+  ["hold-and-push.json", "act.mjs", "      await stillFree();\n      no(", "      no("],
+  ["hold-and-push.json", "act.mjs", "  const { on, by } = heldBy(", '  if (node?.headRefOid !== version) no("Another one.");\n  const { on, by } = heldBy('],
+  ["hold.json", "labels.mjs", "label.includes(wanted)", "false"],
+  ["hold.json", "labels.mjs", "findLast", "find"],
   ["merge-queue.json", "act.mjs", ".mergeQueueEntry.position}.`, version, asked: true }", ".mergeQueueEntry.position}.`, version }"],
   ["drafts.json", "look.mjs", "known(name, pr[name]?.filteredCount)", "pr[name]?.filteredCount ?? 0"],
   ["drafts.json", "look.mjs", "if (![readied, again].every(", "if (![readied, again].some("],
@@ -432,6 +465,13 @@ await fourAtOnce(readdirSync(join(HERE, "cases")).filter((name) => name.endsWith
   const partial = await fields();
   assert.equal(partial.checks_stopped, "CI");
   assert(!partial.checks_ended_well);
+}
+// A local hold taken during the last label check stops both kinds of write.
+for (const name of ["merge.json", "merge-queue.json"]) {
+  const step = read(name).steps.find(({ answers }) => answers[0].did);
+  step.outside.pop();
+  const no = "On hold in Orchard.";
+  assert.deepEqual(await play(step, HERE, { no }, true), [{ refused: no }]);
 }
 for (const action of ["merge", "comment"]) {
   const step = read(`${action}.json`).steps[0];

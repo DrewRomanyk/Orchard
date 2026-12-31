@@ -1,16 +1,27 @@
 [
   {
+    "key": "Weekly",
     "left": 11,
     "name": "Weekly",
     "pace": {
       "even": 5,
       "is": "under"
     },
-    "resets": "2026-12-29T01:42:22Z"
+    "resets": "2026-12-29T01:42:22Z",
+    "total": "100",
+    "unit": "%",
+    "used": "89",
+    "usedUp": false
   },
   {
+    "key": "Five hours",
     "left": 81,
     "name": "Five hours",
-    "of": "Gemini Models"
-  }
+    "of": "Gemini Models",
+    "total": "100",
+    "unit": "%",
+    "used": "19",
+    "usedUp": false
+  },
+  {}
 ]

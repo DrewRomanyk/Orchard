@@ -5,7 +5,7 @@ use std::{
     ffi::OsString,
     fs, io,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
@@ -21,7 +21,7 @@ const LIMIT: Duration = Duration::from_secs(10);
 /// One that is ended can have started another one just before.
 const ROUNDS: usize = 5;
 
-/// How often it asks about a program that `ps` did not show whole.
+/// How often it asks when a program was missing from a listing.
 const TRIES: usize = 3;
 /// Only these tell a program where its temporary files go. Others can have the same folder by chance:
 /// a shell of the owner's that was there keeps it in `PWD` and `OLDPWD`.
@@ -215,9 +215,47 @@ fn search(
 
 /// As `lsof` lists it. `None` if it could not look.
 fn working(may: &[Seen]) -> io::Result<Option<String>> {
+    look_again(may, Table::read_within, directories)
+}
+
+fn look_again(
+    may: &[Seen],
+    read: impl Fn(Duration) -> io::Result<Table>,
+    mut look: impl FnMut(&[Seen], Duration) -> io::Result<String>,
+) -> io::Result<Option<String>> {
     if may.is_empty() {
         return Ok(Some(String::new()));
     }
+    let began = Instant::now();
+    let left = || LIMIT.saturating_sub(began.elapsed());
+    let mut ask = may.to_vec();
+    for _ in 0..TRIES {
+        let remaining = left();
+        if remaining.is_zero() {
+            break;
+        }
+        if let Ok(said) = look(&ask, remaining) {
+            if !said.is_empty() {
+                return Ok(Some(said));
+            }
+            let remaining = left();
+            if remaining.is_zero() {
+                break;
+            }
+            ask = match read(remaining) {
+                Ok(table) => table.still(ask),
+                Err(error) if error.kind() == io::ErrorKind::TimedOut => return Ok(None),
+                Err(error) => return Err(error),
+            };
+            if ask.is_empty() {
+                return Ok(Some(said));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn directories(may: &[Seen], limit: Duration) -> io::Result<String> {
     let output = listed(
         crate::guard::own::command("/usr/sbin/lsof")
             // With its whole name, one fact in a line.
@@ -225,18 +263,10 @@ fn working(may: &[Seen]) -> io::Result<Option<String>> {
             .args(["-p", &ids(may)])
             .env_clear()
             .env("LC_ALL", LETTERS),
-        LIMIT,
-    );
+        limit,
+    )?;
     // It also fails if only one of them has ended meanwhile, and says the rest all the same.
-    let said = output.map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
-    match said {
-        Ok(said) if !said.is_empty() => Ok(Some(said)),
-        Ok(said) => {
-            let still = Table::read()?.still(may.to_vec());
-            Ok(still.is_empty().then_some(said))
-        }
-        Err(_) => Ok(None),
-    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn numbers(of: &[Seen]) -> Vec<u32> {
@@ -655,6 +685,78 @@ mod tests {
         );
         assert!(!near.contains("could not look"), "{near}");
         assert_eq!(unsure, [own()]);
+    }
+
+    #[test]
+    fn a_missing_folder_listing_gets_another_look_while_the_program_runs() {
+        let program = own();
+        let listing = format!("p{}\nctool\nfcwd\nn/data/work/p1-1\n", program.id);
+        for first in [Ok(String::new()), Err(io::Error::other("could not start"))] {
+            let mut first = Some(first);
+            let pause = Duration::from_millis(5);
+            let mut limits = vec![];
+            let said = look_again(
+                std::slice::from_ref(&program),
+                Table::read_within,
+                |ask, limit| {
+                    assert_eq!(ask, std::slice::from_ref(&program));
+                    limits.push(limit);
+                    if first.is_some() {
+                        std::thread::sleep(pause);
+                    }
+                    first.take().unwrap_or_else(|| Ok(listing.clone()))
+                },
+            )
+            .unwrap();
+            assert_eq!(said.as_ref(), Some(&listing));
+            assert_eq!(limits.len(), 2);
+            assert!(limits[1] + pause <= limits[0] && limits[0] <= LIMIT);
+        }
+    }
+
+    #[test]
+    fn a_missing_folder_listing_still_warns_when_ps_runs_out_of_time() {
+        let pause = Duration::from_millis(5);
+        let mut looks = 0;
+        let said = look_again(
+            &[own()],
+            |limit| {
+                assert!(limit + pause <= LIMIT);
+                Err(io::ErrorKind::TimedOut.into())
+            },
+            |_, _| {
+                looks += 1;
+                std::thread::sleep(pause);
+                Ok(String::new())
+            },
+        )
+        .unwrap();
+        assert_eq!(looks, 1);
+        assert_eq!(
+            traces().near(said.as_deref(), &[]).as_deref(),
+            Some("Orchard could not look which programs work in this run's folder.")
+        );
+    }
+
+    #[test]
+    fn a_missing_folder_listing_still_warns_after_the_last_look() {
+        for empty in [true, false] {
+            let mut tries = 0;
+            let said = look_again(&[own()], Table::read_within, |_, _| {
+                tries += 1;
+                if empty {
+                    Ok(String::new())
+                } else {
+                    Err(io::Error::other("could not start"))
+                }
+            })
+            .unwrap();
+            assert_eq!(tries, TRIES);
+            assert_eq!(
+                traces().near(said.as_deref(), &[]).as_deref(),
+                Some("Orchard could not look which programs work in this run's folder.")
+            );
+        }
     }
 
     #[test]
