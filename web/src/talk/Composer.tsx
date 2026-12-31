@@ -385,7 +385,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
   const was = written.told && !change.busy ? wayOf(written.told) : undefined;
   const half = was ? againOf(was, ways) : written.told && !change.busy ? undefined : halfOf(ways);
   return (
-    <Act change={change} shown={shown} off={off} hush={idle} look="go" button={tap} who={who} {...half} {...(says ? { size: "sm" as const } : !half && { className: ROUND })} {...(starts && askingFirst(account))} {...(starts && reads !== undefined && COPYING)}
+    <Act change={change} shown={shown} off={off} retry={written.told !== undefined && !change.busy} hush={idle} look="go" button={tap} who={who} {...half} {...(says ? { size: "sm" as const } : !half && { className: ROUND })} {...(starts && askingFirst(account))} {...(starts && reads !== undefined && COPYING)}
       about={[(written.told ? written.told.about : about && !about.gone) && `${focus}-about`, notesOf(focus, account, starts ? paused : undefined), starts && reads, thread?.says, draft && `${focus}-draft`].filter(Boolean).join(" ")} onAct={(was) => {
       const by = payer.of(was.payer);
       if (!by) return;
