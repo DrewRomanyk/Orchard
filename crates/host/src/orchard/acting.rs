@@ -708,6 +708,7 @@ pub(super) fn shown(view: ActionView) -> ArtifactAction {
         says: view.says,
         made: view.made,
         again_of: view.again_of,
+        tried_again: view.tried_again.then_some(true),
         request: view.request.map(|one| request(one, happened_to)),
         same_as: None,
     }
