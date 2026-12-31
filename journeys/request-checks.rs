@@ -460,6 +460,17 @@ async fn a_step_goes_on_only_once_they_passed_on_exactly_its_commit() -> Result<
     trial.sees("another", PASSED, 0).await?;
     trial.sees("another", PASSED, MINUTE).await?;
     trial.waits("they passed on another commit").await?;
+    // The pull request can still have a reading of an earlier push by Orchard.
+    sqlx::query(
+        "INSERT INTO request_checks(space,artifact,version,said,names,since,read_at)
+            VALUES ('home',?,'another','passed','',?,?)",
+    )
+    .bind(trial.artifact().await?)
+    .bind(trial.now - SETTLES)
+    .bind(trial.now)
+    .execute(&trial.desk.raw)
+    .await?;
+    trial.waits("even a recorded pass is for the other commit").await?;
     trial.sees("sent one", RUNNING, 0).await?;
     trial.sees("sent one", RUNNING, QUIET).await?;
     trial.waits("one still runs").await?;
