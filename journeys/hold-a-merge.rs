@@ -130,6 +130,7 @@ fn held(commit: &str) -> Look {
 }
 
 struct Change {
+    action: &'static str,
     desk: Desk,
     kind: OfKind,
     task: String,
@@ -145,6 +146,7 @@ impl Change {
         new.link = Some(ADDRESS);
         let ids = outside::link(&desk.store, "home", new).await?;
         let change = Self {
+            action: MERGE,
             desk,
             kind: kind(),
             task,
@@ -175,7 +177,7 @@ impl Change {
         };
         let new = NewRule {
             kind,
-            action: MERGE,
+            action: self.action,
             place: RulePlace::Project,
             choice: Some(&choice),
             says: "As soon as it can",
@@ -325,7 +327,7 @@ impl Change {
     fn wanted(&self) -> ToActFor<'_> {
         ToActFor {
             artifact: &self.id,
-            action: MERGE,
+            action: self.action,
             task: &self.task,
             draft: None,
         }
@@ -2395,6 +2397,69 @@ async fn every_review_that_the_workflow_asks_for_has_to_end_with_clear() -> Resu
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug)]
+enum By {
+    Rule,
+    Bot,
+    Owner,
+}
+
+impl Change {
+    async fn tries_merge(mut self, by: By, why: Merging) -> Result<()> {
+        match by {
+            By::Owner => {
+                done(self.taps(MERGE).await?);
+                return Ok(());
+            }
+            By::Bot => {
+                self.action = "comment";
+                let mut comment = outside::as_the_kind_has_it(self.action, "files");
+                comment
+                    .fixed
+                    .insert("text".into(), Value::Text("/merge".into()));
+                self.kind.acts.insert(self.action.into(), comment);
+                let kind = self
+                    .desk
+                    .store
+                    .artifact("home", &self.id)
+                    .await?
+                    .unwrap()
+                    .artifact
+                    .kind;
+                self.lets(&kind).await?;
+            }
+            By::Rule => {}
+        }
+        if why == Merging::Free {
+            assert!(self.plan().await?.is_some(), "{by:?}");
+            goes(self.by_rule().await?);
+        } else {
+            self.rests_as(why, &format!("{by:?}")).await?;
+        }
+        Ok(())
+    }
+}
+
+/// The source approves whatever is there now. That is no right to merge another commit.
+#[tokio::test]
+async fn a_rule_or_a_bot_merges_only_the_commit_of_its_change() -> Result<()> {
+    for several in [false, true] {
+        for (version, expected) in [("one", Merging::Free), ("other", Merging::Unreviewed)] {
+            for by in [By::Rule, By::Bot, By::Owner] {
+                let mut change = Change::open().await?;
+                change.sent("one").await?;
+                if several {
+                    change.desk.another_change(&change.task).await?;
+                    change.id = change.by_another_kind(ADDRESS).await?;
+                }
+                change.reads(&good(version)).await?;
+                change.tries_merge(by, expected).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Two changes of a task can have the same files and with them the same commit. Each pull request has the
 /// checks and reviews of its own change.
 #[tokio::test]
@@ -2695,6 +2760,18 @@ async fn what_a_kind_proposes_waits_as_long_as_the_hold() -> Result<()> {
 }
 
 /// The data of the version before had no hold. Everything in it stays as it was, and a hold works there.
+fn before_merge_holds() -> String {
+    let before = "DROP TRIGGER draft_yes_sent_back; DROP TRIGGER draft_yes_brought_back;
+        DROP VIEW link_phases; DROP VIEW linked_changes; DROP VIEW linked_steps;
+        DROP VIEW changes_of_artifacts; DROP VIEW artifacts_of_tasks;
+        CREATE VIEW artifacts_of_tasks AS SELECT space, task, artifact FROM linked_or_sent
+            UNION SELECT t.space, t.task, b.id FROM linked_or_sent t
+            JOIN artifacts a ON a.space = t.space AND a.id = t.artifact AND a.link IS NOT NULL
+            JOIN artifacts b ON b.space = a.space AND lower(b.link) = lower(a.link);
+        ";
+    format!("{before} {}", before_holds::BEFORE_HOLDS.join("; "))
+}
+
 #[tokio::test]
 async fn data_from_before_takes_a_hold() -> Result<()> {
     let mut change = Change::open().await?;
@@ -2712,20 +2789,10 @@ async fn data_from_before_takes_a_hold() -> Result<()> {
     let made = "SELECT name, sql FROM sqlite_master WHERE type IN ('view','trigger','index') ORDER BY name";
     let new: Vec<(String, Option<String>)> =
         sqlx::query_as(made).fetch_all(&change.desk.raw).await?;
-    let before = "DROP TRIGGER draft_yes_sent_back; DROP TRIGGER draft_yes_brought_back;
-        DROP VIEW link_phases; DROP VIEW linked_changes; DROP VIEW linked_steps;
-        DROP VIEW changes_of_artifacts; DROP VIEW artifacts_of_tasks;
-        CREATE VIEW artifacts_of_tasks AS SELECT space, task, artifact FROM linked_or_sent
-            UNION SELECT t.space, t.task, b.id FROM linked_or_sent t
-            JOIN artifacts a ON a.space = t.space AND a.id = t.artifact AND a.link IS NOT NULL
-            JOIN artifacts b ON b.space = a.space AND lower(b.link) = lower(a.link);
-        ";
-    let before = format!(
-        "{before} {}; PRAGMA user_version = {};",
-        before_holds::BEFORE_HOLDS.join("; "),
-        version - 1
-    );
-    change.sql(&before).await?;
+    let before = before_merge_holds();
+    change
+        .sql(&format!("{before}; PRAGMA user_version = {}", version - 1))
+        .await?;
     change.desk.restart().await?;
     let now: Vec<(String, Option<String>)> =
         sqlx::query_as(made).fetch_all(&change.desk.raw).await?;
@@ -2832,7 +2899,7 @@ async fn a_hold_after_an_update_knows_former_addresses() -> Result<()> {
         .fetch_one(&change.desk.raw)
         .await?;
     assert!(old.contains(ADDRESS), "{old}");
-    change.sql(&before_holds::BEFORE_HOLDS.join("; ")).await?;
+    change.sql(&before_merge_holds()).await?;
     change.desk.restart().await?;
     done(change.desk.store.hold_merge(tap(), &card).await?);
     assert_eq!(change.held_at(&change.id).await?, Some(card));
