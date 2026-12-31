@@ -814,7 +814,8 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     ];
     // Read each table once under the same write lock as the changes. Even data with today's
     // version can lack individual columns.
-    let tables: BTreeSet<_> = additions.iter().map(|(table, _, _)| *table).collect();
+    let mut tables: BTreeSet<_> = additions.iter().map(|(table, _, _)| *table).collect();
+    tables.insert("finding_answers");
     let columns: Vec<(String, String)> = sqlx::query_as(
         "SELECT t.value, c.name FROM json_each(?) t CROSS JOIN pragma_table_info(t.value) c",
     )
@@ -899,7 +900,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     rebuild::actions(&mut tx).await?;
     rebuild::requests(&mut tx).await?;
     rebuild::beforehand(&mut tx).await?;
-    rebuild::finding_answers(&mut tx).await?;
+    if known
+        .get("finding_answers")
+        .is_some_and(|columns| !columns.contains("result"))
+    {
+        rebuild::finding_answers(&mut tx).await?;
+    }
     // It knew only questions about an approval. Now one can be about a brief.
     tx.execute("DROP TRIGGER IF EXISTS a_question_is_about_an_approval")
         .await?;

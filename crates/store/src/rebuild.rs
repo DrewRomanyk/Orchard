@@ -60,10 +60,6 @@ pub(crate) async fn beforehand(tx: &mut SqliteConnection) -> Result<()> {
 
 /// Before this, only an agent that designs answered a finding, always with a version of its design.
 pub(crate) async fn finding_answers(tx: &mut SqliteConnection) -> Result<()> {
-    let has = columns(tx, "finding_answers").await?;
-    if has.is_empty() || has.iter().any(|column| column == "result") {
-        return Ok(());
-    }
     anew(tx, "finding_answers", &[]).await
 }
 
