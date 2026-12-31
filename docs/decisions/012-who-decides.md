@@ -203,14 +203,13 @@ The [rules](../../crates/core/src/accept.rs) and the [step](../../crates/store/s
 
 ### What a worker can weaken
 
-The owner chooses the command of a check, but what it runs lies in the repository. So a worker can change a test in the same change that it is meant to try. **No program can tell a good change of a test from a bad one.** Orchard goes [by names](../../crates/core/src/touched.rs):
+Changed settings, build files, scripts and anything of an [unknown kind](../../crates/core/src/touched.rs) need you. So do executable files, links, submodules and files in folders for scripts and tools. Orchard looks for the changed file's name or stem in the approved command. It also looks for the full file name in files the command names directly, at the commit of the result. If it cannot finish that comparison, it asks you.
 
-- **The owner decides** if the change touches a file named in the command, such as `check.mjs`, a program named in that file or one that agents follow. Orchard follows literal names in the commit, up to 64 files and two MiB in all. If the walk reaches a link, unreadable text or its limit, the owner decides. Every literal file name counts. Orchard follows shell scripts and the text given to a shell, make recipes, package scripts and Python modules run as commands. An expansion or an indirect choice of programs that Orchard cannot follow needs the owner. In Makefiles and package.json it counts literal names anywhere, even beside variables. Changing a link or submodule always needs the owner.
-- **The Lead and the page name** every changed test, script and setting. That sends nothing to the owner, because most good changes touch a test.
+Other changes to source and tests do not need you, even if a check runs them. Orchard cannot see whether a test became weaker. That is why a review and the last step are never accepted by checks, and the last step names the tests that changed. Accepting a step gives no right to run, publish or merge.
 
-Orchard does not follow program imports because a check imports the product it checks. The last step is always the owner's, names the changed tests and scripts, and accepting a step gives no right to run, publish or merge.
+Of 30 recent merges this rule let 21 through and asked about scripts, settings, agent instructions and files named by checks in nine, then let two more through when a path from the project root picked just that file.
 
-**This stays open:** names a program computes, a file with a name that says nothing, one that a tool finds by itself, a changed test, a test with an unusual name, and code that behaves differently while it is tried. The independent review reads the change and can see that. Whoever cannot live with it picks "You" for the Lead, and for the checks says that accepting [always needs a person](021-needs-a-person.md).
+The independent review can also catch a name a program computes or code that behaves differently while it is tried. Whoever cannot live with it picks "You" for the Lead, and for the checks says that accepting [always needs a person](021-needs-a-person.md).
 
 ### The "no" of the Lead
 

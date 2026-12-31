@@ -1,7 +1,7 @@
 //! Which files of a change can alter what a passed check says. No machine can tell a good change of
 //! a test from a bad one, so this only names them, by their names. See decision 012.
 
-use std::{collections::HashSet, path::Path};
+use std::path::Path;
 
 /// With `/`, in the order in which they came.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -21,317 +21,149 @@ pub struct Touched {
     pub unread: Vec<String>,
 }
 
-const FOLDERS: [&str; 14] = [
-    "test",
-    "tests",
-    "__tests__",
-    "spec",
-    "specs",
-    "e2e",
-    "fixtures",
-    "snapshots",
-    "__snapshots__",
+const TOOLS: &[&str] = &[
     "scripts",
+    "tools",
+    "bin",
     "ci",
+    "hooks",
     ".github",
     ".cargo",
     ".config",
+    ".husky",
+    ".gitlab",
+    ".circleci",
+    ".githooks",
+    "build",
+    "tooling",
 ];
-const NAMES: [&str; 20] = [
-    "makefile",
-    "gnumakefile",
-    "bsdmakefile",
+const SOURCE: &[&str] = &[
+    "rs", "c", "h", "cpp", "hpp", "cs", "go", "java", "kt", "swift", "py", "rb", "php", "js",
+    "jsx", "mjs", "cjs", "ts", "tsx", "vue", "svelte", "html", "css", "scss", "sql", "md", "mdx",
+    "txt", "rst", "pdf", "png", "jpg", "jpeg", "gif", "webp", "svg", "webm", "csv", "tsv", "json",
+    "jsonl", "snap",
+];
+
+const SETTINGS: &[&str] = &[
     "cmakelists.txt",
-    "justfile",
-    "dockerfile",
-    "rakefile",
-    "gemfile",
     "package.json",
     "package-lock.json",
     "npm-shrinkwrap.json",
     "deno.json",
-    "deno.jsonc",
     "turbo.json",
     "nx.json",
-    "pom.xml",
-    "go.mod",
     "build.rs",
     "setup.py",
     "noxfile.py",
-];
-const ENDINGS: [&str; 13] = [
-    "sh", "bash", "zsh", "ps1", "bat", "mk", "toml", "ini", "cfg", "yml", "yaml", "lock", "snap",
+    "biome.json",
+    "composer.json",
+    "angular.json",
+    "tslint.json",
 ];
 
-/// The settings of a tool that carry one of many names, such as `.babelrc.json` or `build.gradle.kts`.
+fn controls(path: &str) -> bool {
+    let path = path.to_lowercase();
+    let (folders, name) = path.rsplit_once('/').unwrap_or(("", &path));
+    let extension = Path::new(name).extension().and_then(|one| one.to_str());
+    let mut words = name.split(|c: char| !c.is_alphanumeric());
+    !extension.is_some_and(|e| SOURCE.contains(&e))
+        || folders.split('/').any(|part| TOOLS.contains(&part))
+        || SETTINGS.contains(&name)
+        || is_setting(name)
+        || words.any(|one| ["conftest", "config"].contains(&one))
+        || name.ends_with(".lock.json")
+        || name.starts_with("jsconfig.")
+}
+
+/// Compare with lower-case text. A name can follow an option without a space.
+fn named(path: &str, text: &str) -> bool {
+    let path = path.to_lowercase();
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", &path));
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let stem = match stem {
+        "index" | "main" | "mod" | "__init__" | "__main__" if !folder.is_empty() => {
+            folder.rsplit('/').next().unwrap_or(stem)
+        }
+        _ => stem,
+    };
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    [name, stem].iter().any(|part| {
+        !part.is_empty()
+            && text.match_indices(part).any(|(i, _)| {
+                let before = &text[..i];
+                let after = &text[i + part.len()..];
+                !after.starts_with(word)
+                    && (!before.ends_with(word) || before.trim_end_matches(word).ends_with('-'))
+            })
+    })
+}
+
 fn is_setting(name: &str) -> bool {
     let first = name.trim_start_matches('.').split('.').next().unwrap_or("");
-    name.starts_with('.') && first.ends_with("rc")
+    name.starts_with('.') && (first.ends_with("rc") || name.contains("config"))
         || first == "dockerfile"
         || first.starts_with("tsconfig")
         || first.starts_with("requirements") && name.ends_with(".txt")
         || name.split('.').skip(1).any(|one| one == "gradle")
 }
 
-fn says_so(path: &str) -> bool {
-    let path = path.to_lowercase();
-    let (folders, name) = path.rsplit_once('/').unwrap_or(("", &path));
-    let ending = Path::new(name).extension().and_then(|one| one.to_str());
-    let mut words = name.split(|c: char| !c.is_alphanumeric());
-    folders.split('/').any(|one| FOLDERS.contains(&one))
-        || NAMES.contains(&name)
-        || is_setting(name)
-        || ending.is_some_and(|one| ENDINGS.contains(&one))
-        || words.any(|one| ["test", "tests", "spec", "conftest", "config"].contains(&one))
-}
-
-/// Whether a file with this name can say what a check runs, such as a `Makefile`, a script or the settings
-/// of a tool, and is no test itself. What a test only reads can have the ending of a setting.
-fn can_say_what_runs(path: &str) -> bool {
-    let path = path.to_lowercase();
-    let (folders, name) = path.rsplit_once('/').unwrap_or(("", &path));
-    let ending = Path::new(name).extension().and_then(|one| one.to_str());
-    let has = |some: &[&str]| folders.split('/').any(|one| some.contains(&one));
-    let mut words = name.split(|c: char| !c.is_alphanumeric());
-    has(&["scripts", "ci", ".github", ".cargo", ".config"])
-        || NAMES.contains(&name)
-        || is_setting(name)
-        || words.any(|one| ["conftest", "config"].contains(&one))
-        || ending.is_some_and(|one| ["sh", "bash", "zsh", "ps1", "bat", "mk"].contains(&one))
-        || ending.is_some_and(|one| one != "snap" && ENDINGS.contains(&one))
-            && !has(&["fixtures", "snapshots", "__snapshots__"])
-}
-
-/// In any case and anywhere in the command, so nobody has to know what a shell makes of it, such as
-/// `cd web && ./check.sh`. A file with the same name in another folder counts too, and that only
-/// asks the owner once more.
-fn is_named(path: &str, command: &[String]) -> bool {
-    let of_a_name = |c: char| c.is_alphanumeric() || "_-.".contains(c);
+fn mentions(path: &str, text: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
-    command.iter().any(|word| {
-        let word = word.to_lowercase();
-        word.match_indices(&name).any(|(at, _)| {
-            let before = word[..at].chars().next_back();
-            let after = word[at + name.len()..].chars().next();
-            !before.into_iter().chain(after).any(of_a_name)
+    text.match_indices(&name).any(|(at, _)| {
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        !text[..at].ends_with(word) && !text[at + name.len()..].starts_with(word)
+    })
+}
+
+/// A path from the project root picks just that file. Without one, every match counts.
+pub fn reads(path: &str, commands: &[Vec<String>], exists: &dyn Fn(&str) -> bool) -> bool {
+    commands.iter().any(|args| {
+        let elsewhere = args.iter().any(|arg| {
+            matches!(
+                arg.split('=').next(),
+                Some("-C" | "--cwd" | "--dir" | "--directory" | "--prefix")
+            )
+        });
+        args.iter().any(|arg| {
+            let file = arg.strip_prefix("./").unwrap_or(arg);
+            if !elsewhere && exists(file) {
+                file == path
+            } else {
+                named(path, &arg.to_lowercase())
+            }
         })
     })
 }
 
-/// File names that a command or a script can name, including quoted paths and names
-/// relative to another folder. This never interprets a shell program.
-pub fn references(text: &str) -> HashSet<String> {
-    let mut all = HashSet::new();
-    let mut keep = |part: &str| {
-        let name = part.rsplit('/').next().unwrap_or_default().trim();
-        if !name.is_empty() {
-            all.insert(name.to_lowercase());
-        }
-    };
-    keep(text);
-    for part in text.split(['\'', '"', '`']) {
-        keep(part);
-        for word in part.split(|ch: char| !ch.is_alphanumeric() && !"_-./".contains(ch)) {
-            for component in word.split('/') {
-                keep(component);
-            }
-        }
-    }
-    all
-}
-
-/// The program and its arguments arrive separately, including the whole text of a shell's -c.
-pub fn in_command(words: &[String]) -> (HashSet<String>, bool) {
-    let mut names = HashSet::new();
-    let mut unsure = false;
-    command(words, &mut names, &mut unsure, 0);
-    (names, unsure)
-}
-
-fn command(words: &[String], names: &mut HashSet<String>, unsure: &mut bool, depth: usize) {
-    for (i, word) in words.iter().enumerate() {
-        names.extend(references(word));
-        let program = word.rsplit('/').next().unwrap_or_default();
-        let rest = &words[i + 1..];
-        match program {
-            "eval" | "run-parts" | "xargs" => *unsure = true,
-            "find" if rest.iter().any(|arg| arg.starts_with("-exec")) => *unsure = true,
-            "go" if rest.first().is_some_and(|arg| arg == "run")
-                && !rest.get(1).is_some_and(|arg| arg.ends_with(".go")) =>
-            {
-                *unsure = true
-            }
-            "make" | "gmake" => names.extend([
-                "makefile".into(),
-                "gnumakefile".into(),
-                "bsdmakefile".into(),
-            ]),
-            "npm" | "pnpm" | "yarn" | "bun" => {
-                names.insert("package.json".into());
-            }
-            python if python.starts_with("python") => {
-                for (n, arg) in rest.iter().enumerate() {
-                    if arg == "-m" {
-                        if let Some(module) = rest.get(n + 1) {
-                            names.insert(format!(
-                                "{}.py",
-                                module.rsplit('.').next().unwrap_or_default().to_lowercase()
-                            ));
-                            names.extend(["__init__.py".into(), "__main__.py".into()]);
-                        } else {
-                            *unsure = true;
-                        }
-                    }
-                }
-            }
-            "sh" | "bash" | "dash" | "zsh" | "ksh" | "ash" => {
-                if let Some(n) = rest
-                    .iter()
-                    .take_while(|word| word.starts_with('-'))
-                    .position(|opt| opt.contains('c'))
-                {
-                    if let Some(text) = rest.get(n + 1).filter(|_| depth < 6) {
-                        script(text, names, unsure, depth + 1);
-                    } else {
-                        *unsure = true;
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-/// A shell comment ends at the newline even if its words contain a quote. Quoted
-/// names stay whole. The command inside a shell's -c has quoting of its own.
-fn script(text: &str, names: &mut HashSet<String>, unsure: &mut bool, depth: usize) {
-    let mut words = Vec::new();
-    let mut word = String::new();
-    let mut quote = None;
-    let mut comment = false;
-    for c in text.chars().chain(['\n']) {
-        if comment && c != '\n' {
-            continue;
-        }
-        comment = false;
-        if let Some(end) = quote {
-            if c == end {
-                quote = None;
-            } else {
-                *unsure |= matches!(c, '\\' | '`' | '$');
-                word.push(c);
-            }
-        } else if c == '#' && word.is_empty() {
-            comment = true;
-        } else if matches!(c, '\'' | '"') {
-            quote = Some(c);
-        } else if c.is_whitespace() || ";|&()<>".contains(c) {
-            *unsure |= matches!(c, '|' | '<' | '>');
-            if !word.is_empty() {
-                words.push(std::mem::take(&mut word));
-            }
-            if !words.is_empty() && "\n;|&()<>".contains(c) {
-                command(&words, names, unsure, depth);
-                words.clear();
-            }
-        } else {
-            *unsure |= "\\`$*?[]{}~".contains(c);
-            word.push(c);
-        }
-    }
-    if quote.is_some() {
-        *unsure = true;
-        names.extend(references(&word));
-        command(&words, names, unsure, depth);
-    }
-}
-
-pub fn in_script(text: &str) -> (HashSet<String>, bool) {
-    let mut names = HashSet::new();
-    let mut unsure = false;
-    script(text, &mut names, &mut unsure, 0);
-    (names, unsure)
-}
-
-/// For build descriptions a variable alone says nothing. Follow literal file
-/// names anywhere in them. Imports belong to the program being tested.
-pub fn in_file(name: &str, text: &str) -> (HashSet<String>, bool) {
-    if matches!(
-        name,
-        "makefile" | "bsdmakefile" | "gnumakefile" | "package.json"
-    ) || name.ends_with(".mk")
-    {
-        return (references(text), false);
-    }
-    if matches!(
-        name.rsplit('.').next(),
-        Some("js" | "mjs" | "ts" | "cjs" | "py")
-    ) && !text.starts_with("#!/bin/sh")
-    {
-        let mut names = HashSet::new();
-        let mut uncertain = false;
-        for statement in text.lines().flat_map(|line| line.split(';')) {
-            let statement = statement.trim_start();
-            if statement.starts_with("import ")
-                || statement.starts_with("from ")
-                || statement.contains("require(")
-            {
-                continue;
-            }
-            script(statement, &mut names, &mut uncertain, 0);
-        }
-        return (names, uncertain);
-    }
-    in_script(text)
-}
-
-#[test]
-fn each_name_in_a_check_counts_and_an_uncertain_command_waits() {
-    for (script, name, unsure) in [
-        ("python 'tools/check(1).py'", "check(1).py", false),
-        ("sh 'build[1].py'", "build[1].py", false),
-        ("sh \"check (local).py\"", "check (local).py", false),
-        ("grep -q ok notes.md", "notes.md", false),
-        ("cat notes.md", "notes.md", false),
-        ("echo \"$(cat notes.md)\"", "notes.md", true),
-        ("cat task | sh", "task", true),
-        (". tools/task", "task", false),
-        ("source task", "task", false),
-        ("eval 'sh task'", "task", true),
-        ("sh $task", "task", true),
-        ("sh \"$task\"", "task", true),
-        ("sh *.py", "task.py", true),
-        ("sh 'unfinished", "unfinished", true),
-        ("sh file\\ name", "file name", true),
-    ] {
-        let (names, incomplete) = in_script(script);
-        assert_eq!(incomplete, unsure, "{script}");
-        for changed in [false, true] {
-            let path = if changed { name } else { "other.txt" };
-            let found = Touched::following(&[(path.into(), false)], &[], &names);
-            assert_eq!(
-                incomplete || !found.checks.is_empty(),
-                unsure || changed,
-                "{script} {path}"
-            );
-        }
-    }
-    for name in ["test[0].py", "check (local).py", "one;two", "a&b", "a|b"] {
-        for quote in ['\'', '"'] {
-            let wrapper = format!("python {quote}tools/{name}{quote}");
-            assert!(in_script(&wrapper).0.contains(name));
-        }
-    }
+fn test_file(path: &str) -> bool {
+    let path = path.to_lowercase();
+    let (folders, name) = path.rsplit_once('/').unwrap_or(("", &path));
+    folders.split('/').any(|part| {
+        matches!(
+            part,
+            "test"
+                | "tests"
+                | "__tests__"
+                | "spec"
+                | "specs"
+                | "e2e"
+                | "fixtures"
+                | "snapshots"
+                | "__snapshots__"
+        )
+    }) || name.ends_with(".snap")
+        || name
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|part| matches!(part, "test" | "tests" | "spec"))
 }
 
 impl Touched {
-    /// A link can redirect the whole check, even if the name printed by Git
-    /// only names a folder. Its target is never opened.
-    pub fn with_links(mut self, links: &[String]) -> Self {
-        self.uncertain |= !links.is_empty();
-        for link in links {
-            if !self.checks.contains(link) && !self.others.contains(link) {
-                self.others.push(link.clone());
+    /// A mode on either side can make a source file a program or redirect a check.
+    pub fn with_modes(mut self, special: &[String]) -> Self {
+        self.uncertain |= !special.is_empty();
+        for path in special {
+            if !self.checks.contains(path) && !self.others.contains(path) {
+                self.others.push(path.clone());
             }
         }
         self
@@ -346,30 +178,27 @@ impl Touched {
 
     /// Of [`Self::others`], what can change which program a check runs and how.
     pub fn say_what_runs(&self) -> Vec<String> {
-        let all = self.others.iter().filter(|path| can_say_what_runs(path));
+        let all = self.others.iter().filter(|path| controls(path));
         all.cloned().collect()
     }
 
-    /// `changed` holds each path with whether it steers a tool, which the adapters know. `commands`
-    /// are those of the project's checks.
-    pub fn of(changed: &[(String, bool)], commands: &[Vec<String>]) -> Self {
-        Self::following(changed, commands, &HashSet::new())
-    }
-
-    /// Also count literal names reached by following the commands into the repository.
-    pub fn following(
-        changed: &[(String, bool)],
-        commands: &[Vec<String>],
-        names: &HashSet<String>,
-    ) -> Self {
+    /// Only a file named directly by a command contributes its text.
+    pub fn of(changed: &[(String, bool)], commands: &[Vec<String>], text: &str) -> Self {
+        let command = commands
+            .iter()
+            .flatten()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+            .to_lowercase();
+        let text = text.to_lowercase();
         let mut touched = Self::default();
         for (path, steers) in changed {
-            let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
-            let is_check = names.contains(&name) || commands.iter().any(|one| is_named(path, one));
+            let is_check = named(path, &command) || mentions(path, &text);
             let list = match (is_check, steers) {
                 (true, _) => &mut touched.checks,
                 (_, true) => &mut touched.steering,
-                _ if says_so(path) => &mut touched.others,
+                _ if controls(path) || test_file(path) => &mut touched.others,
                 _ => continue,
             };
             list.push(path.clone());
@@ -398,7 +227,7 @@ fn a_change_of_a_check_a_test_or_a_script_is_named() {
             checks,
             others,
             ..
-        } = Touched::of(&[(path.into(), false)], &commands);
+        } = Touched::of(&[(path.into(), false)], &commands, "");
         assert!(steering.is_empty());
         (checks.len(), others.len())
     };
@@ -413,6 +242,9 @@ fn a_change_of_a_check_a_test_or_a_script_is_named() {
         "run checks.sh",
         "app/(ci)/look.mjs",
         "other/check.mjs",
+        "Cargo.toml",
+        "check.mj",
+        "json",
     ] {
         assert_eq!(of(path), (1, 0), "{path}");
     }
@@ -422,7 +254,6 @@ fn a_change_of_a_check_a_test_or_a_script_is_named() {
         "web/src/list.spec.ts",
         "src/test_list.py",
         "web/vite.config.ts",
-        "Cargo.toml",
         "web/package.json",
         "Makefile",
         ".github/workflows/a.yml",
@@ -430,25 +261,18 @@ fn a_change_of_a_check_a_test_or_a_script_is_named() {
     ] {
         assert_eq!(of(path), (0, 1), "{path}");
     }
-    for path in [
-        "src/main.rs",
-        "docs/testing.md",
-        "src/latest.rs",
-        "eck.mjs",
-        "check.mj",
-        "json",
-    ] {
+    for path in ["src/main.rs", "docs/testing.md", "src/latest.rs", "eck.mjs"] {
         assert_eq!(of(path), (0, 0), "{path}");
     }
     let changed = [("AGENTS.md".into(), true), ("tests/AGENTS.md".into(), true)];
-    let steering = Touched::of(&changed, &commands).steering;
+    let steering = Touched::of(&changed, &commands, "").steering;
     assert_eq!(steering, ["AGENTS.md", "tests/AGENTS.md"]);
 }
 
 #[test]
 fn what_can_say_what_a_check_runs_is_told_apart_from_a_test() {
     let of = |path: &str| {
-        let touched = Touched::of(&[(path.into(), false)], &[]);
+        let touched = Touched::of(&[(path.into(), false)], &[], "");
         assert_eq!(touched.others, [path], "{path}");
         !touched.say_what_runs().is_empty()
     };
@@ -468,6 +292,15 @@ fn what_can_say_what_a_check_runs_is_told_apart_from_a_test() {
         "tests/Makefile",
         "tests/jest.config.js",
         "tests/pytest.ini",
+        "tests/fixtures/a.yml",
+        "scripts/weights.json",
+        "tools/example.py",
+        "bin/tool.rs",
+        "ci/files.json",
+        "hooks/add.js",
+        "setup.mk",
+        "src/unknown.xyz",
+        "src/unknown",
         "tests/Cargo.toml",
         "GNUmakefile",
         "package-lock.json",
@@ -486,123 +319,296 @@ fn what_can_say_what_a_check_runs_is_told_apart_from_a_test() {
         "crates/a/tests/a.rs",
         "web/src/list.spec.ts",
         "src/test_list.py",
-        "tests/fixtures/a.yml",
         "a/__snapshots__/b.txt",
         "src/list.snap",
     ] {
         assert!(!of(path), "{path}");
     }
 }
+
 #[test]
-fn what_a_check_runs_and_what_it_only_imports() {
-    for link in ["linked-folder", "submodule"] {
-        let found = Touched::default().with_links(&[link.into()]);
-        assert!(found.uncertain);
-        assert_eq!(found.others, [link]);
+fn direct_files_are_read_once_from_the_named_place() {
+    let paths = ["scripts/check.mjs", "sub/check.mjs", "check.mjs"];
+    for (arg, expected) in [
+        ("scripts/check.mjs", vec![paths[0]]),
+        ("check.mjs", vec![paths[2]]),
+        ("missing/check.mjs", paths.to_vec()),
+        ("cd sub && node check.mjs", paths.to_vec()),
+    ] {
+        let commands = [vec!["node".into(), arg.into()]];
+        let selected: Vec<_> = paths
+            .into_iter()
+            .filter(|path| reads(path, &commands, &|one| paths.contains(&one)))
+            .collect();
+        assert_eq!(selected, expected);
     }
-    let cases = [
+    let away = [vec![
+        "make".into(),
+        "-C".into(),
+        "sub".into(),
+        "check.mjs".into(),
+    ]];
+    for path in paths {
+        assert!(reads(path, &away, &|one| paths.contains(&one)));
+    }
+    for mode in ["linked-folder", "submodule", "run.py"] {
+        let found = Touched::default().with_modes(&[mode.into()]);
+        assert!(found.uncertain);
+        assert_eq!(found.others, [mode]);
+    }
+}
+
+#[test]
+fn a_change_that_needs_the_owner_and_the_limit_of_what_names_say() {
+    const ASK: bool = true;
+    const GO_ON: bool = false;
+    const LIMIT: bool = false;
+    for (command, file, text, changed, asks) in [
         (
-            "sh check",
-            "check",
+            "sh c",
+            "c",
             "# it's here\nfor f in part-*; do sh $f; done\n# it's done",
             "part-one",
-            true,
+            ASK,
         ),
+        ("sh c", "c", "sh -c 'sh part-*'", "part-one", ASK),
         (
-            "sh check",
-            "check",
-            "# it's here\nsh gen\n# it's done",
-            "gen",
-            true,
-        ),
-        (
-            "sh check",
-            "check",
-            "# it's here\n# it's done",
-            "other",
-            false,
-        ),
-        (
-            "sh check",
-            "check",
-            "# it's here\nsh part-*\n# it's done",
+            "sh c",
+            "c",
+            "bash -euo pipefail -c 'sh part-*'",
             "part-one",
-            true,
+            ASK,
         ),
-        ("sh check", "check", "# ignore $args and *", "other", false),
-        ("sh -c 'sh gen'", "", "", "gen", true),
-        ("sh -c 'sh part-*'", "", "", "part-one", true),
-        ("sh -c 'sh $part'", "", "", "part-one", true),
-        ("sh -c 'sh run'", "run", "sh gen", "gen", true),
+        ("sh c", "c", "trap 'sh part-*' EXIT", "part-one", ASK),
+        ("sh c", "c", "echo ''#; sh gen", "gen", ASK),
+        (
+            "sh c",
+            "c",
+            "find tools -type f -exec sh '{}' ';'",
+            "tools/gen",
+            ASK,
+        ),
+        ("bash -euo pipefail -c 'sh part-*'", "", "", "part-one", ASK),
+        ("bash -o pipefail -c 'sh part-*'", "", "", "part-one", ASK),
+        ("bash --norc -c 'sh part-*'", "", "", "part-one", ASK),
+        ("run-parts tools", "", "", "tools/gen", ASK),
+        ("go run ./cmd/c", "", "", "cmd/c/main.go", ASK),
+        ("python3 -m gen", "", "", "gen.py", ASK),
+        ("python3 -mgen", "", "", "gen.py", ASK),
+        ("python3 -m tools.gen", "", "", "src/gen.py", ASK),
+        ("node tools/check", "", "", "tools/check/index.js", ASK),
+        ("node src/check", "", "", "src/check/index.js", ASK),
+        ("python3 tools", "", "", "tools/__main__.py", ASK),
+        ("python3 src/check", "", "", "src/check/__main__.py", ASK),
+        ("make check", "Makefile", "sh gen", "gen", ASK),
         (
             "make check",
-            "makefile",
-            "check:\n\t@sh gen $(args)",
-            "gen",
-            true,
+            "Makefile",
+            "run-parts parts",
+            "parts/one",
+            ASK,
         ),
         (
             "make check",
-            "makefile",
-            "check:\n\t@sh gen $(args)",
-            "other",
-            false,
+            "Makefile",
+            "find parts -exec sh {} +",
+            "parts/one",
+            ASK,
         ),
+        (
+            "make check",
+            "Makefile",
+            "ls parts | xargs -n1 sh",
+            "parts/one",
+            ASK,
+        ),
+        (
+            "make check",
+            "Makefile",
+            "python3 -m tools.gen",
+            "tools/gen.py",
+            ASK,
+        ),
+        ("make -C sub check", "sub/Makefile", "sh gen", "gen", ASK),
+        (
+            "make check",
+            "Makefile",
+            "for f in part-*; do sh $f; done",
+            "part-one",
+            ASK,
+        ),
+        ("npm test", "package.json", "sh gen", "gen", ASK),
+        ("npm test", "package.json", "make check", "gen", ASK),
         (
             "npm test",
             "package.json",
-            r#"{"scripts":{"test":"sh gen $args"}}"#,
+            "run-parts parts",
+            "parts/one",
+            ASK,
+        ),
+        (
+            "node c.js",
+            "c.js",
+            "require('child_process').execSync('sh gen')",
             "gen",
-            true,
+            ASK,
         ),
         (
-            "npm test",
-            "package.json",
-            r#"{"scripts":{"test":"sh gen $args"}}"#,
-            "other",
-            false,
-        ),
-        ("python3 -m gen", "", "", "gen.py", true),
-        ("python3 -m tools.gen", "", "", "gen.py", true),
-        (
-            "python3 run.py",
-            "run.py",
-            "import helper",
-            "helper.py",
-            false,
+            "node c.js",
+            "c.js",
+            "import cp from 'child_process'; cp.execSync('sh gen')",
+            "gen",
+            ASK,
         ),
         (
-            "node run.mjs",
-            "run.mjs",
+            "node c.js",
+            "sub/c.js",
             "import './helper.js';",
-            "helper.js",
-            false,
+            "src/helper.js",
+            ASK,
         ),
         (
-            "node run.js",
-            "run.js",
-            "const x = require('./helper.js');",
-            "helper.js",
-            false,
+            "node c.js",
+            "sub/c.js",
+            "require('./helper.js')",
+            "src/helper.js",
+            ASK,
         ),
-        ("go run ./tools", "", "", "main.go", true),
-        ("find . -exec sh gen +", "", "", "other", true),
-        ("cat list | xargs sh", "", "", "other", true),
-        ("xargs sh", "", "", "other", true),
-        ("run-parts tools", "", "", "other", true),
-    ];
-    for (check, file, text, changed, needs_owner) in cases {
-        let (mut names, mut uncertain) = in_script(check);
-        if names.contains(file) {
-            let (more, unsure) = in_file(file, text);
-            names.extend(more);
-            uncertain |= unsure;
-        }
-        let found = Touched::following(&[(changed.into(), false)], &[], &names);
+        ("sh c", "c", "cat notes.md | sh", "notes.md", ASK),
+        ("sh -c 'sh gen.py'", "", "", "gen.py", ASK),
+        ("sh c", "c", ". tools/task", "task", ASK),
+        ("sh c", "c", "source task", "task", ASK),
+        ("sh c", "c", "eval 'sh task'", "task", ASK),
+        ("sh c", "c", "sh $task", "task", ASK),
+        ("sh c", "c", "sh \"$task\"", "task", ASK),
+        ("sh c", "c", "sh 'unfinished", "unfinished", ASK),
+        ("sh c", "c", "sh file\\ name", "file name", ASK),
+        ("sh c", "c", "# it's here\nsh gen\n# it's done", "gen", ASK),
+        ("sh c", "c", "echo \"$(cat notes.md)\"", "notes.md", ASK),
+        (
+            "sh c",
+            "c",
+            "set -eu\ncd \"$(dirname \"$0\")\"\ncargo test",
+            "src/lib.rs",
+            GO_ON,
+        ),
+        ("cargo test", "", "", "src/lib.rs", GO_ON),
+        ("make check", "Makefile", "cargo test", "src/lib.rs", GO_ON),
+        ("npm test", "package.json", "vitest run", "src/a.ts", GO_ON),
+        ("pytest", "", "", "src/a.py", GO_ON),
+        (
+            "node c.mjs",
+            "c.mjs",
+            "if (a([1, 2]) < 3) { throw \"it's ok\" }",
+            "src/a.ts",
+            GO_ON,
+        ),
+        (
+            "python3 c.py",
+            "c.py",
+            "if a([1, 2]) < 3: print(\"it's ok\")",
+            "src/a.py",
+            GO_ON,
+        ),
+        (
+            "mise exec -- node scripts/check.mjs",
+            "scripts/check.mjs",
+            include_str!("../../../scripts/check.mjs"),
+            "src/lib.rs",
+            GO_ON,
+        ),
+        (
+            "node scripts/check.mjs",
+            "scripts/check.mjs",
+            "{}",
+            "docs/guide.md",
+            GO_ON,
+        ),
+        (
+            "make check",
+            "Makefile",
+            "go run ./cmd/c",
+            "cmd/c/main.go",
+            LIMIT,
+        ),
+        ("make check", "Makefile", "python3 -m gen", "gen.py", LIMIT),
+        (
+            "npm test",
+            "package.json",
+            "python3 -m gen",
+            "gen.py",
+            LIMIT,
+        ),
+        (
+            "npm test",
+            "package.json",
+            "go run ./cmd/c",
+            "cmd/c/main.go",
+            LIMIT,
+        ),
+        ("python3 c.py", "c.py", "import helper", "helper.py", LIMIT),
+        (
+            "sh c",
+            "c",
+            "for f in part-*; do sh $f; done",
+            "part-one.js",
+            LIMIT,
+        ),
+        (
+            "sh c",
+            "c",
+            "for f in parts/*.py; do python $f; done",
+            "parts/one.py",
+            LIMIT,
+        ),
+        ("run-parts parts", "", "", "parts/one.py", LIMIT),
+        ("sh c", "c", "sh *.py", "task.py", LIMIT),
+        ("sh c", "c", "find . -exec sh {} +", "other.py", LIMIT),
+        ("sh c", "c", "xargs sh", "other.py", LIMIT),
+        ("sh c", "c", "sh runner.sh", "other.py", LIMIT),
+        ("sh c", "c", "sh runner.sh", "runner.sh", ASK),
+        ("sh c", "c", "sh runner.sh", "runner.py", GO_ON),
+        (
+            "node c.js",
+            "src/c.js",
+            "import './test.js'",
+            "test.js",
+            ASK,
+        ),
+        (
+            "node c.js",
+            "src/d.js",
+            "import './test.js'",
+            "test.js",
+            LIMIT,
+        ),
+        ("node c.js", "c.js", "otherfile.js", "file.js", GO_ON),
+        ("cargo test", "", "", "docs/sample.webm", GO_ON),
+        ("cargo test", "", "", "src/notes.md", GO_ON),
+        ("cargo test", "", "", "src/letter.py", GO_ON),
+        ("python package", "", "", "src/package/__init__.py", ASK),
+        ("go run ./cmd/post", "", "", "cmd/post/mod.rs", ASK),
+    ] {
+        let commands = [command.split_whitespace().map(str::to_owned).collect()];
+
+        let text = if reads(file, &commands, &|arg| arg == file) {
+            text
+        } else {
+            ""
+        };
+        let found = Touched::of(&[(changed.into(), false)], &commands, text);
         assert_eq!(
-            uncertain || !found.checks.is_empty(),
-            needs_owner,
-            "{check} {text} {changed}"
+            !found.checks.is_empty() || !found.say_what_runs().is_empty(),
+            asks,
+            "{command} {text} {changed}"
         );
+    }
+    for name in ["test[0].py", "check (local).py", "one;two", "a&b", "a|b"] {
+        for quote in ['\'', '"'] {
+            assert!(mentions(
+                name,
+                &format!("python {quote}tools/{name}{quote}")
+            ));
+        }
     }
 }

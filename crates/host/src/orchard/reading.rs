@@ -8,7 +8,7 @@ use tokio::time::{Instant, timeout_at};
 use orchard_core::{
     delivery::RESULT,
     review::Word,
-    touched::{Touched, in_command, in_file},
+    touched::{Touched, reads},
 };
 use orchard_runner::{Changes, Commit, steers};
 use orchard_store::{Batch, Finding, Ran, Steered, Weight, Worker, Wrote};
@@ -282,7 +282,7 @@ impl Orchard {
         checks: &[Ran],
         before: Instant,
     ) -> Reply<Touched> {
-        let (files, unread, links) = self.to_read(project, base, commit).await?;
+        let (files, unread, special) = self.to_read(project, base, commit).await?;
         let all = files.into_iter().map(|(path, _)| path);
         let changed = all.chain(unread.iter().cloned()).map(|path| {
             let steers = steers(&path);
@@ -293,39 +293,32 @@ impl Orchard {
             .iter()
             .map(|(check, _)| check.command.clone())
             .collect();
-        let mut touched = Touched::of(&changed, &commands).with_links(&links);
-        touched.unread = unread;
+        let result = |text: &str| {
+            let mut touched = Touched::of(&changed, &commands, text).with_modes(&special);
+            touched.unread = unread.clone();
+            touched
+        };
+        let touched = result("");
         if changed.is_empty() || commands.is_empty() {
             return Ok(touched);
         }
         let follow = async {
             let copy = self.copy_of(project).await?;
             let commit = commit.to_owned();
-            let mut uncertain = touched.uncertain;
-            let mut first = std::collections::HashSet::new();
-            for command in &commands {
-                let (names, unsure) = in_command(command);
-                first.extend(names);
-                uncertain |= unsure;
-            }
-            let (names, incomplete, uncertain) = runner(move || {
-                let (names, incomplete) = copy.referenced_names(
-                    &Commit::parse(&commit)?,
-                    first.into_iter().collect(),
-                    |name, text| {
-                        let (more, unsure) = in_file(name, text);
-                        uncertain |= unsure;
-                        more
-                    },
-                )?;
-                Ok((names, incomplete, uncertain))
+            let terms = commands.clone();
+            let text = runner(move || {
+                copy.check_text(&Commit::parse(&commit)?, |path, exists| {
+                    reads(path, &terms, exists)
+                })
             })
             .await?;
-            Ok(Touched {
-                unread: touched.unread.clone(),
-                incomplete,
-                uncertain: uncertain || incomplete,
-                ..Touched::following(&changed, &commands, &names).with_links(&links)
+            Ok(match text {
+                Some(text) => result(&text),
+                None => Touched {
+                    incomplete: true,
+                    uncertain: true,
+                    ..touched.clone()
+                },
             })
         };
         // Both deadlines run from the start of the comparison. Even a slow first
@@ -350,9 +343,9 @@ impl Orchard {
         let changes =
             runner(move || copy.changes(&Commit::parse(&base)?, &Commit::parse(&commit)?));
         let mut changes = changes.await?;
-        let links = take(&mut changes.links);
+        let special = take(&mut changes.special);
         let (files, unread) = readable(changes);
-        Ok((files, unread, links))
+        Ok((files, unread, special))
     }
 
     /// The results among a Lead's messages that it can still answer, ready to be read. One that
@@ -654,7 +647,7 @@ mod tests {
         };
         let long = "x".repeat(PATCHES - 2);
         let (files, unread) = readable(Changes {
-            links: vec![],
+            special: vec![],
             files: vec![
                 file("fits", Some(&long)),
                 file("no room", Some("+ab")),
@@ -674,7 +667,7 @@ mod tests {
         let (most, more) = ("\u{1}".repeat(NAME / 6), "\u{1}".repeat(NAME / 6 + 1));
         let text = "\u{1}".repeat(PATCHES / 2);
         let (files, unread) = readable(Changes {
-            links: vec![],
+            special: vec![],
             files: vec![file(&most, Some(&text)), file(&more, Some(&text))],
             more: vec![],
         });

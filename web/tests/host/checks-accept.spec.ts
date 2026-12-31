@@ -1,5 +1,5 @@
 // Guards tap, rights: one yes of the owner leads to the review, and what gives a reason for doubt comes to them before
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { dock, made, needsYou, step } from "../browser/orchard.ts";
@@ -127,6 +127,7 @@ test("the final question names both a test and the file a check reads", async ({
 
 test("a command that cannot be followed has its own reason, even without names", async ({ page, orchard }) => {
   orchard.script("review", CLEAR);
+  writeFileSync(join(orchard.repo, "sh"), new Uint8Array([0]));
   const change = handsIn([]).replace("write bell.test.ts right", "");
   await toApprove(page, orchard, [change], "grep -rqx right . | cat\n");
   await start(page);
@@ -146,8 +147,12 @@ test("a command that cannot be followed has its own reason, even without names",
 
 test("a check naming more files than Orchard can read needs a person", async ({ page, orchard }) => {
   orchard.script("review", CLEAR);
-  for (let i = 0; i < 64; i++) writeFileSync(join(orchard.repo, `try${i}`), i === 63 ? "exit 0" : `sh try${i + 1}`);
-  await toApprove(page, orchard, [handsIn([])], "sh try0\n");
+  for (let i = 0; i < 64; i++) {
+    const folder = join(orchard.repo, `try${i}`);
+    mkdirSync(folder);
+    writeFileSync(join(folder, "sh"), "exit 0");
+  }
+  await toApprove(page, orchard, [handsIn([])], "grep -rqx right .\n");
   await start(page);
   await expect(page.getByRole("main")).toContainText("Orchard can't tell which files this check uses.", PLAYED);
   await expect(step(page, "Implement")).toHaveText(/, needs you$/, PLAYED);
@@ -173,10 +178,10 @@ for (const file of ["build[1].py", "build(1).py"]) {
 }
 
 test("a check can call another file through a script", async ({ page, orchard }) => {
-  writeFileSync(join(orchard.repo, "run.sh"), "sh build.py\n");
+  writeFileSync(join(orchard.repo, "run.sh"), 'sh "$1"\n');
   writeFileSync(join(orchard.repo, "build.py"), "exit 1\n");
   const changes = handsIn([]).replace("write bell.test.ts right", "write build.py exit 0");
-  await toApprove(page, orchard, [changes], "sh run.sh\n");
+  await toApprove(page, orchard, [changes], "sh run.sh build.py\n");
   await start(page);
   await expect(page.getByRole("main")).toContainText("The change touches what a check runs: build.py.", PLAYED);
   await expect(step(page, "Implement")).toHaveText(/, needs you$/);
