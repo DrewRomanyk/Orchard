@@ -10,6 +10,7 @@ mod board;
 mod briefs;
 mod came_back;
 mod checks;
+mod checks_accept;
 mod commands;
 mod contained;
 mod conversations;
@@ -66,7 +67,7 @@ mod workers;
 
 pub use action_rules::{
     Allowed, AskedByRule, ByRule, Draft, NewRule, NotNow, PreparedAction, RuleHere, RulePlace,
-    RuleView, RulesFor, ToActFor,
+    RuleQuestions, RuleView, RulesFor, ToActFor,
 };
 pub use archives::{
     ArchivedProject, Archiving, Deleted, Deleting, OpenPullRequest, SeenArchiving,
@@ -86,13 +87,15 @@ pub use artifacts::{
     OwnAction, Seen, ToLook, WholeArtifact,
 };
 pub use beforehand::{
-    ByItself, GoesOnView, SignIn, StartsByItself, StartsShown, StartsView, StepAgent, ToStart,
+    ByItself, GoesOnView, LaunchTerms, SignIn, StartsByItself, StartsShown, StartsView, StepAgent,
+    ToStart,
 };
 pub use begin::{Begin, BegunWithLead, In};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use briefs::{AcceptBrief, Designed};
 pub use came_back::{CameBack, LetAct, RestView, RestsAt, Would};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
+pub use checks_accept::ToAccept;
 pub use commands::{Refusal, Tap, Tapped};
 pub use contained::Change;
 pub use conversations::{Conversation, Known, Now, SameAgent, WhoGoesOn};
@@ -241,7 +244,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 90; // reviews of one commit together
+pub const VERSION: i64 = 100; // reviews of one commit together
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -558,6 +561,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("after_limits", "continued", "INTEGER CHECK (continued IS NULL OR (next IS NOT NULL AND continued>next))"),
         ("runs", "asked_model", "TEXT"),
         ("runs", "asked_effort", "TEXT"),
+        ("runs", "approved_by", "INTEGER"),
         ("beforehand", "asked_model", "TEXT"),
         ("beforehand", "asked_effort", "TEXT"),
         ("beforehand", "answers", "TEXT"),
@@ -567,8 +571,10 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "because",
             "TEXT CHECK (because IN ('budget', 'starts_from'))",
         ),
+        ("beforehand", "exact_models", "INTEGER NOT NULL DEFAULT 0 CHECK (exact_models IN (0, 1))"),
         ("beforehand", "lost_phase", "TEXT"),
-        ("beforehand_phases", "unidentified", "INTEGER NOT NULL DEFAULT 0 CHECK (unidentified IN (0, 1))"),
+        ("beforehand_phases", "unidentified", "INTEGER NOT NULL DEFAULT 0 CHECK (unidentified IN (0, 1, 2))"),
+        ("beforehand_phases", "keep_model", "INTEGER"),
         ("beforehand_phases", "retired", "INTEGER NOT NULL DEFAULT 0 CHECK (retired IN (0, 1))"),
         ("beforehand_phases", "agent", "TEXT"),
         ("beforehand_phases", "person", "TEXT"),
@@ -580,7 +586,14 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "tries",
             "INTEGER NOT NULL DEFAULT 0 CHECK (tries >= 0)",
         ),
+        (
+            "beforehand",
+            "checks_accept",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (checks_accept IN (0, 1))",
+        ),
+        ("news_waits", "through", "INTEGER"),
         ("runs", "signed_in", "TEXT"),
+        ("plan_limits", "signed_in", "TEXT"),
         (
             "runs",
             "reason",
@@ -681,6 +694,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1))",
         ),
         ("artifact_actions", "runs", "TEXT"),
+        ("artifact_actions", "settled_by", "TEXT"),
         ("artifact_actions", "rests", "TEXT"),
         (
             "artifact_actions",
@@ -743,6 +757,8 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("action_rules", "turn", "INTEGER"),
         ("result_decisions", "turn", "INTEGER"),
+        ("result_decisions", "owner_files", "TEXT CHECK (json_valid(owner_files))"),
+        ("result_decisions", "pending_send", "TEXT"),
         (
             "result_decisions",
             "only_accept",
@@ -760,10 +776,19 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "how_to_try",
             "TEXT CHECK (json_valid(how_to_try))",
         ),
+        // What a review from before did not say stays unknown.
+        (
+            "results",
+            "outside",
+            "TEXT CHECK (json_type(outside) = 'array')",
+        ),
         ("sendings", "stopped", "INTEGER NOT NULL DEFAULT 0"),
         ("sendings", "by_design", "INTEGER"),
         ("runs", "conversation", "INTEGER"),
         ("runs", "new_agent", "TEXT"),
+        ("deliveries", "receipt", "TEXT"),
+        ("lead_messages", "receipt", "TEXT"),
+        ("thread_messages", "receipt", "TEXT"),
         ("deliveries", "given", "TEXT"),
         ("deliveries", "first", "INTEGER"),
         ("lead_messages", "given", "TEXT"),
@@ -817,6 +842,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("rollouts", "next_turn", "INTEGER"),
         ("rollouts", "waited_for", "REAL"),
+        ("rollouts", "missing_since", "TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(missing_since))"),
         ("interrupts", "turn", "INTEGER"),
         (
             "workers",
@@ -827,7 +853,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     // Read each table once under the same write lock as the changes. Even data with today's
     // version can lack individual columns.
     let mut tables: BTreeSet<_> = additions.iter().map(|(table, _, _)| *table).collect();
-    tables.insert("finding_answers");
+    tables.extend(["finding_answers", "requests"]);
     let columns: Vec<(String, String)> = sqlx::query_as(
         "SELECT t.value, c.name FROM json_each(?) t CROSS JOIN pragma_table_info(t.value) c",
     )
@@ -843,6 +869,15 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         || known
             .get("after_limits")
             .is_some_and(|columns| !columns.contains("continued"));
+    let only_one_text = known
+        .get("beforehand")
+        .is_some_and(|columns| !columns.contains("checks_accept"));
+    let before_scope = known
+        .get("results")
+        .is_some_and(|columns| !columns.contains("outside"));
+    let older_actions = known
+        .get("artifact_actions")
+        .is_some_and(|columns| !columns.contains("settled_by"));
     for (table, column, is) in additions {
         // A table that is not there yet gets it with the schema.
         if let Some(there) = known.get_mut(table)
@@ -856,6 +891,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                     "UPDATE artifact_actions SET read=1 WHERE state NOT IN ('asks','running')",
                 )
                 .await?;
+            }
+            if (table, column) == ("news_waits", "through") {
+                // Earlier Hosts already marked incoming news. Count later arrivals even
+                // when a request finishes without changing the reading.
+                tx.execute("UPDATE news_waits SET through=(SELECT coalesce(max(seq),0) FROM events) WHERE ended IS NULL").await?;
             }
             if column == "given" {
                 own_words::given_before(&mut tx, table).await?;
@@ -908,15 +948,37 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             tx.execute(old).await?;
         }
     }
+    let (old_actions, old_pictures): (bool, bool) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table'
+            AND name='artifact_actions' AND sql NOT LIKE '%''asked''%'),
+            EXISTS (SELECT 1 FROM sqlite_master WHERE type='table'
+            AND name='evidence_files' AND sql NOT LIKE '%AUTOINCREMENT%')",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let lacks = |table: &str, column: &str| {
+        known
+            .get(table)
+            .is_some_and(|columns| !columns.contains(column))
+    };
     rebuild::phases(&mut tx).await?;
-    rebuild::actions(&mut tx).await?;
-    rebuild::requests(&mut tx).await?;
-    rebuild::beforehand(&mut tx).await?;
-    if known
-        .get("finding_answers")
-        .is_some_and(|columns| !columns.contains("result"))
-    {
+    if old_actions {
+        rebuild::actions(&mut tx).await?;
+    }
+    if lacks("requests", "place") {
+        rebuild::requests(&mut tx).await?;
+    }
+    if lacks("beforehand", "designs") {
+        rebuild::beforehand(&mut tx).await?;
+    }
+    if lacks("finding_answers", "result") {
         rebuild::finding_answers(&mut tx).await?;
+    }
+    if lacks("result_decisions", "beforehand") {
+        rebuild::decisions(&mut tx).await?;
+    }
+    if old_pictures {
+        rebuild::evidence_files(&mut tx).await?;
     }
     // It knew only questions about an approval. Now one can be about a brief.
     tx.execute("DROP TRIGGER IF EXISTS a_question_is_about_an_approval")
@@ -936,7 +998,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     // of the one of now, so its end has to be the same too.
     let made: Vec<(String, String)> = sqlx::query_as(
         "SELECT name, substr(sql,length('CREATE VIEW ')+1)||';' FROM sqlite_master WHERE type='view'
-        AND name IN ('steps_off','step_yeses','phase_facts','task_results','check_states','phase_owners','actions_for_owner')",
+        AND name IN ('steps_off','step_yeses','phase_facts','task_results','check_states','phase_owners','actions_for_owner','open_actions','action_attempts')",
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -949,6 +1011,25 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
+    if only_one_text {
+        lead_accepts::before_both_texts(&mut tx).await?;
+    }
+    if older_actions {
+        // An older Host allowed a plain tap after a refused retry. Touch only
+        // matching questions: even an unchanged row reports a change.
+        tx.execute(
+            "WITH settled AS MATERIALIZED (
+                SELECT x.space, x.id, (SELECT y.id FROM action_attempts y
+                    WHERE y.space=x.space AND y.artifact=x.artifact AND y.action=x.action
+                        AND y.input=x.input AND y.went_through
+                        AND (y.attempted,y.turn) > (x.attempted,x.turn)
+                    ORDER BY y.attempted,y.turn LIMIT 1) AS later
+                FROM action_attempts x WHERE x.state='unsure')
+            UPDATE artifact_actions AS a SET settled_by=s.later FROM settled s
+            WHERE s.later IS NOT NULL AND a.space=s.space AND a.id=s.id",
+        )
+        .await?;
+    }
     // What was opened as a draft before Orchard kept that.
     tx.execute(
         "UPDATE artifacts SET was_draft=1 WHERE was_draft=0 AND (space,id) IN
@@ -984,6 +1065,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     }
     if version < DESIGN_REVIEW {
         briefs::open_older_reviews(&mut tx).await?;
+    }
+    if before_scope {
+        lead_accepts::before_scope(&mut tx).await?;
     }
     if never_said_where_undone {
         // Of several times only the last one is known. The oldest data had no phases before the schema.

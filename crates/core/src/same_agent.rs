@@ -158,6 +158,11 @@ impl Agent {
 /// The same one goes on only inside of its own phase of the workflow, and never into a review or out of
 /// one, so nobody who made something reviews it here. The store looks for `last` only where that holds.
 pub fn next(last: Option<Facts<'_>>) -> Agent {
+    next_with_model(last, false)
+}
+
+/// A choice for the retained conversation can supply a name when the tool did not record one.
+pub fn next_with_model(last: Option<Facts<'_>>, keep: bool) -> Agent {
     let Some(last) = last else {
         return Agent::First;
     };
@@ -169,6 +174,8 @@ pub fn next(last: Option<Facts<'_>>) -> Agent {
     let model = match last.chosen {
         // By itself the tool can take another one today, so the old one has to be named to it.
         (None, None) => last.had.is_none().then_some(Why::UnknownModel),
+        (None, Some(_)) if keep && last.had.is_none() => None,
+        (_, Some(now)) if last.had.is_some() => (last.had != Some(now)).then_some(Why::OtherModel),
         // The page sends the full name, also of what was left to the tool or had a short name then.
         (then, now) => {
             (then != now && (now.is_none() || last.had != now)).then_some(Why::OtherModel)
@@ -244,6 +251,30 @@ mod tests {
             ..GOOD
         };
         assert_eq!(next(Some(by_itself)), Agent::New(Why::UnknownModel));
+        assert_eq!(
+            super::next_with_model(Some(by_itself), true),
+            Agent::New(Why::UnknownModel)
+        );
+        assert_eq!(
+            super::next_with_model(
+                Some(Facts {
+                    had: Some("large"),
+                    ..by_itself
+                }),
+                true
+            ),
+            Agent::Same
+        );
+        assert_eq!(
+            super::next_with_model(
+                Some(Facts {
+                    chosen: (None, Some("large")),
+                    ..by_itself
+                }),
+                true
+            ),
+            Agent::Same
+        );
         let named = Facts {
             had: Some("large"),
             ..by_itself

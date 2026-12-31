@@ -221,6 +221,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     : phase.yes === 0 ? phase.designs ? "Send the brief first." : `Approve the ${task.designing ? "design" : "brief"} first.`
     : !phase.baseCommit && phase.baseProblem ? "Not possible yet. The reason is above."
     : !phase.baseCommit ? "Off until it is known which commit this starts at."
+    : agent.keepsUnknown ? `Choose a model for ${phase.name}.`
     : !account ? "Choose an agent first."
     : whyNot(account) ? whyNot(account)
     : account.budget === "spent" ? "This account’s budget is used up."

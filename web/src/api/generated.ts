@@ -93,8 +93,9 @@ export type AcceptProposal = {
    * Absent if the project is not paused. If that is different now, the tap is outdated.
    */
   pause?: number,
-  /** As in `ByItself`, for each task of `starts`. Absent without one. */
+  /** Both as in `ByItself`, for each task of `starts`. Absent without one. */
   tries?: number,
+  checksAccept?: boolean,
   /**
    * With the same tap: Orchard may open the work of each task as a draft whose design this
    * approves.
@@ -251,6 +252,7 @@ export type ActionRule = {
    * yes that it needs.
    */
   rests?: string,
+  saveAgain?: boolean,
   kept?: KeptForPerson,
 };
 
@@ -272,6 +274,10 @@ export type ActsThen = {
   title: string,
   /** Stands for exactly what it does there, so a yes is one to that. */
   shown: string,
+  /** A personal setting still requires a tap for this action. */
+  asks?: boolean,
+  /** The rule may act, but a merge still needs the owner. */
+  asksToMerge?: boolean,
   /** The Lead or the worker, if one of them may do it. Absent if it happens by itself. */
   who?: WhoMay,
 };
@@ -294,6 +300,8 @@ export type AfterDraft = {
    * the Lead and the worker may do then.
    */
   byItself: Array<ActsThen>,
+  /** The last yes was given before Orchard kept the terms. */
+  beforeUpdate?: boolean,
 };
 
 /** The newest run of a phase ended at a limit for which the owner had chosen what follows. */
@@ -580,9 +588,9 @@ export type Artifact = {
   news: Array<ArtifactNews>,
   /** What can be done here. For this artifact it counts instead of `Kind.actions`. */
   can: Array<KindAction>,
-  /** The newest 50, the newest one first. */
+  /** The newest 50 and any older decisions waiting for the owner, newest first. */
   actions: Array<ArtifactAction>,
-  /** What counts for it now, for each action where the owner did not keep the choice. */
+  /** What counts on each linked task, for each action where the owner did not keep the choice. */
   rules: Array<RuleHere>,
   /** The fields of its kind with the owner's words for this place. */
   kindFields: Array<KindField>,
@@ -691,6 +699,8 @@ export type ArtifactAction = {
   made?: string,
   /** It is another try of this one, of which nobody knows whether it happened. */
   againOf?: string,
+  /** A later attempt has taken over this question or settled it. */
+  triedAgain?: boolean,
   /** If it can only ask. `asked` never says that anything happened. */
   request?: AskedOutside,
   /** A draft with words that do the same as this other action, which the owner gave the same ones. */
@@ -742,6 +752,9 @@ export type ArtifactLink = {
   confirmed: boolean,
   /** Goes up with each change. `ChangeLink` and `Unlink` send it back. */
   number: number,
+  /** Whether confirming or taking off this link changes a draft approval. */
+  confirmEndsYes?: boolean,
+  unlinkEndsYes?: boolean,
   /** The news goes only to this phase. */
   phaseId?: string,
   /**
@@ -749,6 +762,8 @@ export type ArtifactLink = {
    * is any. `ChangeLink` sends it back.
    */
   byItself?: Array<ActsThen>,
+  lead?: Array<ActsThen>,
+  worker?: Array<ActsThen>,
   /** An action through Orchard made the artifact, and so it was linked. */
   madeBy?: MadeBy,
 };
@@ -1071,6 +1086,14 @@ export type Bundles = {
   attached: Array<Bundle>,
 };
 
+export type ByChecks = {
+  /**
+   * Tests, scripts and settings that the same change touches, so a check can say something else
+   * because of it.
+   */
+  tests: Array<string>,
+};
+
 /**
  * The phases that start by themselves, and the account for that. One that had a worker goes on
  * from its save.
@@ -1095,6 +1118,13 @@ export type ByItself = {
   startsFrom: string,
   /** `StartsItself.tries` that the owner chose, at most 3. Absent is 0. */
   tries?: number,
+  /**
+   * Orchard may accept a step by itself if every check passes on it, but never a review or the
+   * last step. Absent is false, and then the owner accepts each one.
+   */
+  checksAccept?: boolean,
+  /** The exact commands beside the tap. Required when checks may accept. */
+  checksShown?: Array<CheckCommand>,
 };
 
 export type CameFrom = {
@@ -1161,6 +1191,9 @@ export type ChangeLink = {
   phaseId?: string,
   /** `ArtifactLink.byItself` as on screen, for one that is not confirmed yet. */
   byItself?: Array<ActsThen>,
+  lead?: Array<ActsThen>,
+  worker?: Array<ActsThen>,
+  endsYes?: boolean,
 };
 
 /** The same for a note to a phase. The new words count under the approval on screen. */
@@ -1195,6 +1228,12 @@ export type ChangeReview = {
   generation: number,
   at: string,
   word: ReviewWord,
+  scope: ReviewScope,
+  /**
+   * Each part of the change that is outside the approved design, in the reviewer's words. Only a
+   * claim of theirs.
+   */
+  outside: Array<string>,
   summary: string,
   /** What it should have looked at and could not. */
   gaps: Array<string>,
@@ -1552,8 +1591,15 @@ export type Decided = {
   by: string,
   at: string,
   note?: string,
+  /** The request that sent the owner's note back with this result. */
+  receipt?: string,
   /** Present if the Lead accepted it by the owner's setting. This is its own reason. */
   leadSaid?: string,
+  /**
+   * Present if nobody decided it: every check had passed, and the owner allows that with
+   * “Approve and start”.
+   */
+  byChecks?: ByChecks,
   /**
    * Every required check as it was at that moment, by name. One can run again later. Absent
    * for a decision from before Orchard kept this.
@@ -2803,6 +2849,8 @@ export type LeadMessage = {
   text: string,
   /** The lines across the conversation right below this message, oldest first. */
   marks: Array<LeadMark>,
+  /** The request that sent these words, on the owner's page. Absent for older messages. */
+  receipt?: string,
   /**
    * Only for the owner's. It starts nothing by itself. If the Lead is not at work, what
    * `waits` needs a tap.
@@ -3046,6 +3094,7 @@ export type LinkArtifact = {
   lead?: Array<ActsThen>,
   /** `WouldAct.worker` as on screen. The Host refuses if a worker can trigger something else now. */
   worker?: Array<ActsThen>,
+  endsYes?: boolean,
 };
 
 export type ListFor = {
@@ -3211,6 +3260,8 @@ export type Message = {
   kind: MessageKind,
   text: string,
   at: string,
+  /** The request that sent these words, on the owner's page. Absent for older messages. */
+  receipt?: string,
   /**
    * How a check ended that a phase still has to hear of. Only the owner's page gets it, which
    * names no commit. `text` is for agents and does.
@@ -3549,6 +3600,16 @@ export type OtherReview = {
   chosen: Array<FindingChosen>,
 };
 
+/** What one reviewer says, and nothing that Orchard checked. */
+export type OutsideClaim = {
+  resultId: string,
+  phaseId: string,
+  /** The run of that phase which said it. */
+  generation: number,
+  /** At least one, in the reviewer's words. */
+  parts: Array<string>,
+};
+
 /** What a text would do. Nothing of it is kept. */
 export type OverrideLook = {
   /** Without problems the owner can say yes to it. */
@@ -3788,10 +3849,26 @@ export type PhaseResult = {
   decision?: Decided,
   /** Present if the owner lets the Lead accept such results and Orchard looked at this one. */
   offer?: LeadOffer,
+  /**
+   * Present if the owner lets the checks accept such results and Orchard looks at this one before
+   * the owner has to. They may decide it in any case.
+   */
+  checksFirst?: boolean,
+  /** Why the owner has it although they let the checks accept such results. */
+  checksLeft?: string,
+  /** Tests or scripts changed in a step that the checks left to the owner. */
+  checksTouched?: Array<string>,
+  /** Orchard could only name part of what the checks might use. */
+  filesIncomplete?: boolean,
   /** Absent once it is decided, and if its phase changed no files. */
   testIt?: TestIt,
   /** Present if its phase is the independent review. */
   review?: Reviewed,
+  /**
+   * What reviews of exactly this commit say is outside the approved design, oldest first. One that
+   * went back or was replaced still counts. Absent if none says so.
+   */
+  outside?: Array<OutsideClaim>,
   /** What a review found, the heaviest first. Absent if it has no such list. */
   findings?: Array<Finding>,
   /**
@@ -3839,6 +3916,7 @@ export type PlanLogs = {
 export type PlannedAgent = {
   phaseId: string,
   accountId: string,
+  same?: boolean,
   asks?: Asks,
 };
 
@@ -4116,6 +4194,10 @@ export type ProposalWorkflow = {
   pack: string,
   /** As they were when the Lead sent the list. The tap is refused if they are others now. */
   phases: Array<WorkflowPhase>,
+  /** The Lead may accept these steps if started by hand, including those already underway. */
+  leadByHand?: Array<string>,
+  /** The checks may accept these steps if this approval starts both the step and its successor. */
+  checksTogether?: Array<string>,
   /** Absent if the pack is not there any more. */
   packFrom?: PackFrom,
 };
@@ -4334,11 +4416,20 @@ export type RemoveOverride = {
   files: string,
 };
 
+/** Changes just the name, independently of executable settings. */
+export type RenameProject = {
+  requestId: string,
+  name: string,
+  was: string,
+};
+
 /** Lets the project's present checks count for a task that keeps older ones. */
 export type RenewChecks = {
   requestId: string,
   /** `Project.checks` as on screen. */
   checks: Array<CheckCommand>,
+  /** The number of the continuing approval if the owner ticked the choice again. */
+  acceptUnder?: number,
   /** `OlderChecks.checks` as on screen. */
   was: Array<CheckCommand>,
 };
@@ -4470,6 +4561,12 @@ export type ReviewPart = {
 };
 
 /**
+ * Whether a change stayed inside the design that the owner approved.
+ * - `unknown`: the reviewer did not say, or it was before they were asked. That is no yes.
+ */
+export type ReviewScope = "inside" | "outside" | "unknown";
+
+/**
  * What the owner can copy from an accepted review to its pull request. Orchard sends none of it.
  * Each part is Markdown in which no word of the reviewer does anything on GitHub.
  */
@@ -4501,6 +4598,8 @@ export type Reviewed = {
   word: ReviewWord,
   /** Its run in the phase. */
   generation: number,
+  /** Absent if nobody asked it, because it reviews a design or somebody else's pull request. */
+  scope?: ReviewScope,
 };
 
 export type RevisionLine = {
@@ -4669,6 +4768,7 @@ export type RuleEverywhere = {
 
 export type RuleHere = {
   projectId: string,
+  taskId: string,
   /** `ActionRule.number`, and 0 for one that stands in what is different for the owner. */
   number: number,
   action: string,
@@ -5411,6 +5511,7 @@ export type Start = {
  * It takes the place of an earlier one.
  */
 export type StartByItself = {
+  keep?: boolean,
   choices?: Array<StepChoice>,
   agents?: Array<StepAgent>,
   requestId: string,
@@ -5430,9 +5531,12 @@ export type StartByItself = {
   /** `Task.plan.version` on screen. */
   plan: number,
   asks?: Asks,
-  /** Both as in `ByItself`. */
+  /** These as in `ByItself`. */
   startsFrom: string,
   tries?: number,
+  checksAccept?: boolean,
+  /** The exact commands beside the tap. Required when checks may accept. */
+  checksShown?: Array<CheckCommand>,
 };
 
 /**
@@ -5576,6 +5680,8 @@ export type StepAgent = {
 /** The choice the Host resolved, before a short model name became a full one. */
 export type StepChoice = {
   phaseId: string,
+  stepName?: string,
+  projectId?: string,
   source: string,
   accountId: string,
   model?: string,
@@ -5747,6 +5853,14 @@ export type Task = {
    * and whenever what they approved to start by itself is saved or ends.
    */
   pace: number,
+  /** The Lead may accept these steps if started by hand, including those already underway. */
+  leadByHand?: Array<string>,
+  /** The checks may accept these steps if this approval starts both the step and its successor. */
+  checksTogether?: Array<string>,
+  /** Only the initial choice beside “Use the new checks”. Absent where it cannot apply. */
+  checksChoice?: boolean,
+  /** The steps of the existing approval to which this choice applies. */
+  checksUnder?: Array<string>,
   /** What the owner approved to start by itself. Absent once all of it has started. */
   startsItself?: StartsItself,
   /**
@@ -5991,6 +6105,8 @@ export type ThreadMessage = {
   by: string,
   at: string,
   text: string,
+  /** The request that sent these words, on the owner's page. Absent for older messages. */
+  receipt?: string,
   /** Only for the owner's. `with_lead` means that the agent at work got it. */
   state?: TalkState,
   /** Only for the owner's. */
@@ -6091,6 +6207,7 @@ export type UnfinishedRequest = {
 export type Unlink = {
   requestId: string,
   number: number,
+  endsYes?: boolean,
 };
 
 /**
@@ -6483,6 +6600,7 @@ export type WouldAct = {
   lead: Array<ActsThen>,
   /** What the owner's rules let a worker trigger without asking. */
   worker: Array<ActsThen>,
+  endsYes?: boolean,
 };
 
 /** What Continue would bring into the work with one `newerBase`. It is refused if nobody can tell. */
@@ -6633,7 +6751,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", rulesRest: "RulesRest", kept: "KeptForPerson", panel: "PanelAt", byItself: "ActsThen", afterDraft: "AfterDraft", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
-  ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", madeBy: "MadeBy" },
+  ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen", madeBy: "MadeBy" },
   ArtifactNews: { entry: "ArtifactEntry", request: "AskedNews" },
   ArtifactState: ["new", "known", "unknown", "gone"],
   ArtifactSummary: { state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
@@ -6651,12 +6769,12 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Bundle: { later: "BundlePart" },
   BundlePart: { part: "PartKind" },
   Bundles: { refused: "Refused", attached: "Bundle" },
-  ByItself: { choices: "StepChoice", agents: "StepAgent", phases: "SeenWorker", before: "StartsShown", asks: "Asks" },
+  ByItself: { choices: "StepChoice", agents: "StepAgent", phases: "SeenWorker", before: "StartsShown", asks: "Asks", checksShown: "CheckCommand" },
   ChangeAnswer: { became: "FindingBecame" },
   ChangeFinding: { found: "Finding", chosen: "FindingChosen", answer: "ChangeAnswer" },
-  ChangeLink: { wants: "Wanted", byItself: "ActsThen" },
+  ChangeLink: { wants: "Wanted", byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
   ChangeProject: { checks: "CheckCommand", was: "SettingsShown" },
-  ChangeReview: { word: "ReviewWord", findings: "ChangeFinding" },
+  ChangeReview: { word: "ReviewWord", scope: "ReviewScope", findings: "ChangeFinding" },
   ChangeThere: { is: "ContainsIt" },
   ChangedName: { becomes: "FileKind" },
   Changes: { files: "FileChange", more: "ChangedName" },
@@ -6681,7 +6799,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Continues: { asks: "Asks" },
   CouldWait: { step: "StepKind", not: "CannotWait" },
   CreateChoice: { who: "WhoMay" },
-  Decided: { kind: "ResultVerdict", checks: "CheckThen", reviews: "ReviewThen" },
+  Decided: { kind: "ResultVerdict", byChecks: "ByChecks", checks: "CheckThen", reviews: "ReviewThen" },
   Delivery: { state: "DeliveryState" },
   DeliveryState: ["waiting", "delivered", "failed"],
   Design: { revisions: "RevisionLine", latest: "DesignRevision", publication: "Publication", edit: "DesignEdit", untouched: "Untouched" },
@@ -6797,7 +6915,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen" },
   Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", afterLimit: "AfterLimit", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait", sameAgent: "RunOfTask" },
   PhaseLine: { status: "PhaseStatus" },
-  PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", findings: "Finding", steered: "Steered" },
+  PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", outside: "OutsideClaim", findings: "Finding", steered: "Steered" },
   PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out", "waits"],
   PhaseWait: { on: "WaitsOn" },
   PlanLogs: { agents: "LogAgent" },
@@ -6831,10 +6949,11 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ResultDecision: { checks: "SeenCheck", decision: "Verdict", findings: "SendFindings", continues: "Continues", sends: "SendsThen" },
   ResultVerdict: ["accepted", "sent_back"],
   Review: { id: "VersionOf", whose: "Whose" },
+  ReviewScope: ["inside", "outside", "unknown"],
   ReviewText: { parts: "ReviewPart" },
   ReviewThen: { word: "ReviewWord" },
   ReviewWord: ["clear", "findings"],
-  Reviewed: { word: "ReviewWord" },
+  Reviewed: { word: "ReviewWord", scope: "ReviewScope" },
   Rollout: { state: "RolloutState", steps: "RolloutStep", numbers: "RolloutNumber", moves: "RolloutMove", can: "RolloutDoes", asks: "RolloutAsks", kept: "KeptForPerson", logs: "RolloutLogs" },
   RolloutDoes: ["pause", "go_on", "yes", "off", "leave"],
   RolloutLogs: { readings: "LogReading", asks: "Asks" },
@@ -6879,7 +6998,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Speaker: ["owner", "agent"],
   Stands: ["open", "closed", "merged"],
   Start: { asks: "Asks" },
-  StartByItself: { choices: "StepChoice", agents: "StepAgent", phases: "SeenWorker", before: "StartsShown", asks: "Asks" },
+  StartByItself: { choices: "StepChoice", agents: "StepAgent", phases: "SeenWorker", before: "StartsShown", asks: "Asks", checksShown: "CheckCommand" },
   StartPreview: { howToTry: "HowToTry" },
   StartReview: { id: "VersionOf", asks: "Asks" },
   StartThread: { asks: "Asks" },

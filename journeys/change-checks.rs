@@ -199,6 +199,7 @@ impl Desk {
 
     async fn accept(&self, task: &str, position: usize, result: &str, commit: &str) -> Result<()> {
         let decide = Decide {
+            touched: None,
             result,
             commit,
             publication: 1,
@@ -368,21 +369,29 @@ async fn the_owner_brings_a_task_to_the_present_checks() -> Result<()> {
     desk.change(&new, &old).await?;
 
     for (now, was) in [(&new, &new), (&old, &old), (&old, &new)] {
-        let refused = desk.one.renew_checks(tap(), &task, now, was).await?;
+        let refused = desk.one.renew_checks(tap(), &task, now, was, None).await?;
         assert_eq!(refused, Tapped::Refused(Refusal::Outdated));
     }
-    let missing = desk.one.renew_checks(tap(), "t9", &new, &old).await?;
+    let missing = desk.one.renew_checks(tap(), "t9", &new, &old, None).await?;
     assert_eq!(missing, Tapped::Refused(Refusal::Missing));
 
     let tap_it = tap();
-    done(desk.one.renew_checks(tap_it, &task, &new, &old).await?);
-    let again = desk.one.renew_checks(tap_it, &task, &new, &old).await?;
+    done(
+        desk.one
+            .renew_checks(tap_it, &task, &new, &old, None)
+            .await?,
+    );
+    let again = desk
+        .one
+        .renew_checks(tap_it, &task, &new, &old, None)
+        .await?;
     assert_eq!(again, Tapped::Repeat(task.clone()));
     assert_eq!(desk.view().await?.older, []);
     // The old pass is about another command.
     let waits = [row("test", Waiting, ""), row("lint", Waiting, "")];
     assert_eq!(desk.seen(&task, 0).await?, waits);
     let decide = Decide {
+        touched: None,
         result: &result,
         commit: "c1",
         publication: 1,
@@ -411,7 +420,10 @@ async fn a_dropped_task_takes_no_other_checks_until_it_is_taken_up() -> Result<(
         ..Dropping::default()
     };
     done(desk.one.drop_task(tap(), &task, shown).await?);
-    let refused = desk.one.renew_checks(tap(), &task, &new, &old).await?;
+    let refused = desk
+        .one
+        .renew_checks(tap(), &task, &new, &old, None)
+        .await?;
     assert_eq!(refused, Tapped::Refused(Refusal::Dropped));
     assert_eq!(desk.view().await?.older, []);
     assert_eq!(desk.run_all().await?, [], "nothing runs for it");
@@ -423,7 +435,11 @@ async fn a_dropped_task_takes_no_other_checks_until_it_is_taken_up() -> Result<(
     done(desk.one.take_up(tap(), &task, shown).await?);
     assert_eq!(desk.view().await?.older.len(), 1);
     assert_eq!(desk.seen(&task, 0).await?, [row("test", Waiting, "")]);
-    done(desk.one.renew_checks(tap(), &task, &new, &old).await?);
+    done(
+        desk.one
+            .renew_checks(tap(), &task, &new, &old, None)
+            .await?,
+    );
     assert_eq!(desk.run_all().await?, new);
     Ok(())
 }
@@ -441,7 +457,11 @@ async fn an_accepted_result_keeps_the_checks_it_was_accepted_with() -> Result<()
     desk.propose(&task, 1, "c1", "c1").await?;
     let shown = desk.shown(&task, 0).await?;
     desk.change(&new, &old).await?;
-    done(desk.one.renew_checks(tap(), &task, &new, &old).await?);
+    done(
+        desk.one
+            .renew_checks(tap(), &task, &new, &old, None)
+            .await?,
+    );
 
     let accepted = [row("test", Pass, "old")];
     assert_eq!(desk.seen(&task, 0).await?, accepted);
@@ -475,6 +495,7 @@ async fn an_accepted_result_keeps_no_check_running_for_good() -> Result<()> {
         .await?
         .unwrap();
     let decide = Decide {
+        touched: None,
         result: &result,
         commit: "c1",
         publication: 1,
@@ -486,7 +507,11 @@ async fn an_accepted_result_keeps_no_check_running_for_good() -> Result<()> {
     };
     done(desk.one.decide(tap(), decide).await?);
     desk.change(&new, &old).await?;
-    done(desk.one.renew_checks(tap(), &task, &new, &old).await?);
+    done(
+        desk.one
+            .renew_checks(tap(), &task, &new, &old, None)
+            .await?,
+    );
     let kept = [
         row("test", Pass, "old"),
         row("slow", CheckState::Cancelled, ""),
@@ -510,7 +535,11 @@ async fn a_command_that_nobody_wants_any_more_never_starts() -> Result<()> {
     let attempt = desk.one.start_check(slow, &build).await?.unwrap();
     desk.accept(&task, 0, &result, "c1").await?;
     desk.change(&new, &old).await?;
-    done(desk.one.renew_checks(tap(), &task, &new, &old).await?);
+    done(
+        desk.one
+            .renew_checks(tap(), &task, &new, &old, None)
+            .await?,
+    );
     desk.one.end_check(slow, attempt, Pass, "slow").await?;
     assert_eq!(desk.run_all().await?, []);
     // The review starts on that commit, and there the new command counts.
@@ -654,7 +683,11 @@ async fn a_check_that_nobody_needs_any_more_ends() -> Result<()> {
         Some(check("slow", "slow"))
     );
 
-    done(desk.one.renew_checks(tap(), &task, &new, &old).await?);
+    done(
+        desk.one
+            .renew_checks(tap(), &task, &new, &old, None)
+            .await?,
+    );
     for (on, attempt) in [(test, one), (slow, two)] {
         assert!(!desk.one.check_is_wanted(on, attempt).await?);
     }
@@ -719,7 +752,11 @@ async fn data_from_before_reads_as_it_did() -> Result<()> {
     assert_eq!(desk.seen(&task, 0).await?, accepted);
     assert_eq!(desk.seen(&task, 1).await?, under_way);
     assert_eq!(desk.run_all().await?, [check("lint", "lint")]);
-    done(desk.one.renew_checks(tap(), &task, &new, &old).await?);
+    done(
+        desk.one
+            .renew_checks(tap(), &task, &new, &old, None)
+            .await?,
+    );
     assert_eq!(desk.seen(&task, 0).await?, accepted);
     assert_eq!(desk.seen(&task, 1).await?, [row("test", Waiting, "")]);
     assert_eq!(desk.run_all().await?, new);
@@ -746,7 +783,11 @@ async fn a_check_with_a_network_is_another_check() -> Result<()> {
     desk.change(&open, &old).await?;
     assert_eq!(desk.view().await?.checks, open);
     assert_eq!(desk.seen(&task, 0).await?, passed);
-    done(desk.one.renew_checks(tap(), &task, &open, &old).await?);
+    done(
+        desk.one
+            .renew_checks(tap(), &task, &open, &old, None)
+            .await?,
+    );
     assert_eq!(desk.seen(&task, 0).await?, [row("test", Waiting, "")]);
     assert_eq!(desk.run_all().await?, open);
     Ok(())
@@ -1033,7 +1074,10 @@ async fn a_review_keeps_its_commit_and_its_checks() -> Result<()> {
     assert!(matches!(finished, Finished::Proposed(_)), "{finished:?}");
 
     desk.change(&new, &old).await?;
-    let refused = desk.one.renew_checks(tap(), &task, &new, &old).await?;
+    let refused = desk
+        .one
+        .renew_checks(tap(), &task, &new, &old, None)
+        .await?;
     assert_eq!(refused, Tapped::Refused(Refusal::ReviewKeepsChecks));
     assert_eq!(desk.view().await?.older, [], "nothing to bring up to date");
     assert_eq!(desk.run_all().await?, [check("test", "test")]);
@@ -1118,6 +1162,7 @@ async fn data_from_before_a_review_had_a_word_goes_on_without_one() -> Result<()
                 "Read it",
                 &[],
                 right,
+                None,
                 &listed,
                 None,
                 &[],

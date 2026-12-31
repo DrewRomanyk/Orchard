@@ -331,17 +331,30 @@ impl Adapter for Claude {
             &[gateway::QUIET],
             limit,
         )
-        .and_then(|a| serde_json::from_str::<Value>(&a.out).ok());
+        .and_then(|a| {
+            let status = serde_json::from_str::<Value>(&a.out).ok()?;
+            (a.success || status["loggedIn"] == false).then_some(status)
+        });
         // The same person can have a plan of their own and one of a team.
         let who = status.as_ref().and_then(|s| {
             let (email, team) = (s["email"].as_str()?, s["orgId"].as_str()?);
-            Some(format!("{email} {team}"))
+            (!email.trim().is_empty() && !team.trim().is_empty()).then(|| format!("{email} {team}"))
         });
         let why_not = match status {
             Some(s) if s["loggedIn"] == false => Some(WhyNot::signed_out(
                 "Claude Code is signed out. Run claude auth login",
             )),
-            Some(s) if s["loggedIn"] == true && at(&s, "/authMethod") == "claude.ai" => None,
+            Some(s)
+                if s["loggedIn"] == true
+                    && at(&s, "/authMethod") == "claude.ai"
+                    // A tap may start on a confirmed login even when the tool omits
+                    // the team. Only the pair above can prove a payer for a later start.
+                    && ["email", "orgId"].iter().all(|key| {
+                        s.get(key).is_none_or(|v| v.as_str().is_some_and(|x| !x.trim().is_empty()))
+                    }) =>
+            {
+                None
+            }
             Some(s)
                 if s["loggedIn"] == true
                     && matches!(at(&s, "/authMethod"), "api_key_helper" | "api_key") =>

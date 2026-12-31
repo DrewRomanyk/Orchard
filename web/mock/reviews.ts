@@ -25,7 +25,7 @@ export class Reviews {
         const by = [run, ...phase.history].find((one) => one?.generation === result.review!.generation);
         this.#kept.set(phase.id, {
           phaseId: phase.id, resultId: result.id, commit: result.commit, accountId: by?.accountId ?? "", generation: result.review.generation, at: result.at,
-          word: result.review.word, summary: result.summary, gaps: result.gaps, ...(madeBy !== undefined && { madeBy }),
+          word: result.review.word, scope: result.review.scope ?? "unknown", outside: result.outside?.find(({ resultId }) => resultId === result.id)?.parts ?? [], summary: result.summary, gaps: result.gaps, ...(madeBy !== undefined && { madeBy }),
           findings: (result.findings ?? []).map((found, n) => ({ ...(was?.resultId === result.id ? was.findings[n] : {}), found })),
         });
       }

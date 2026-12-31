@@ -191,7 +191,10 @@ impl Store {
             return Ok(None);
         }
         let own = sqlx::query(
-            "SELECT r.*, p.task IS NULL AS stands_alone, EXISTS (SELECT 1 FROM interrupts i
+            "SELECT r.*, EXISTS(SELECT 1 FROM beforehand_phases b WHERE b.space=r.space
+                AND b.phase=r.phase AND b.keep_model=r.generation) OR
+                (r.asked_model IS NOT NULL AND EXISTS (SELECT 1 FROM workers w WHERE w.space=r.space
+                 AND w.phase=r.phase AND w.generation=r.generation AND w.automatic=0)) AS keep_model, p.task IS NULL AS stands_alone, EXISTS (SELECT 1 FROM interrupts i
                 WHERE i.space=r.space AND i.phase=r.phase AND i.started=r.generation) AS interrupts
             FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
             WHERE r.space=? AND r.phase=? AND r.generation=?",
@@ -216,23 +219,26 @@ impl Store {
         };
         let agent = match &before {
             None if own.try_get("stands_alone")? => Agent::First,
-            Some(last) => same_agent::next(Some(Facts {
-                begins_anew: last.try_get("begins_anew")?,
-                has_undone: last.try_get("has_undone")?,
-                same_design: is_same::<i64>(last, &own, "publication")?,
-                same_account: is_same::<String>(last, &own, "account")?,
-                people: (last.try_get("person")?, now.person),
-                chosen: (last.try_get("asked_model")?, own.try_get("asked_model")?),
-                had: match now.had {
-                    Some(had) => Some(had),
-                    None => last.try_get("had")?,
-                },
-                tool_can: now.keeps,
-                is_kept: last.try_get::<Option<bool>, _>("is_kept")? == Some(true),
-                is_over: last.try_get("is_over")?,
-                was_stuck: last.try_get::<Option<bool>, _>("was_stuck")? == Some(true),
-                length: last.try_get("length")?,
-            })),
+            Some(last) => same_agent::next_with_model(
+                Some(Facts {
+                    begins_anew: last.try_get("begins_anew")?,
+                    has_undone: last.try_get("has_undone")?,
+                    same_design: is_same::<i64>(last, &own, "publication")?,
+                    same_account: is_same::<String>(last, &own, "account")?,
+                    people: (last.try_get("person")?, now.person),
+                    chosen: (last.try_get("asked_model")?, own.try_get("asked_model")?),
+                    had: match now.had {
+                        Some(had) => Some(had),
+                        None => last.try_get("had")?,
+                    },
+                    tool_can: now.keeps,
+                    is_kept: last.try_get::<Option<bool>, _>("is_kept")? == Some(true),
+                    is_over: last.try_get("is_over")?,
+                    was_stuck: last.try_get::<Option<bool>, _>("was_stuck")? == Some(true),
+                    length: last.try_get("length")?,
+                }),
+                own.try_get("keep_model")?,
+            ),
             None if worker.generation == 1 => Agent::First,
             // From before Orchard kept any. No step before it has an agent either then.
             None => Agent::New(Why::NotKept),
@@ -515,6 +521,8 @@ impl Store {
 /// Whose agent goes on with a step.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SameAgent {
+    pub account: String,
+    pub person: Option<String>,
     pub phase: String,
     pub generation: i64,
     /// The model that it keeps, if anybody knows it.
@@ -556,6 +564,8 @@ pub(crate) async fn could_go_on(
     }));
     match agent {
         Agent::Same => Ok(Some(SameAgent {
+            account: last.try_get("account")?,
+            person: person.map(str::to_owned),
             phase: last.try_get("phase")?,
             generation: last.try_get("generation")?,
             model: last.try_get("keeps_model")?,

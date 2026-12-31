@@ -279,6 +279,7 @@ impl Work {
                 "Read",
                 &[],
                 Some(word),
+                None,
                 found,
                 None,
                 &[],
@@ -414,6 +415,7 @@ fn by_itself<'a>(phases: &'a [(String, i64)], from: &'a str) -> ByItself<'a> {
         keep: false,
         starts_from: from,
         tries: 0,
+        checks_accept: None,
     }
 }
 
@@ -1106,6 +1108,7 @@ async fn what_became_of_a_finding_stands_with_the_version_that_says_it() -> Resu
         "",
         &[],
         None,
+        None,
         &light,
         None,
         &[],
@@ -1275,7 +1278,7 @@ async fn a_version_after_a_review_can_be_reviewed_and_starts_nobody() -> Result<
     store.confirm_stopped(&designer).await?;
     let reviewer = work.starts(1).await?.remove(0);
     let clear = Some(Word::Clear);
-    let read = store.finish_review(&reviewer, saving(0), "", &[], clear, &[], None, &[]);
+    let read = store.finish_review(&reviewer, saving(0), "", &[], clear, None, &[], None, &[]);
     assert!(matches!(read.await?, Finished::Proposed(_)));
     store.confirm_stopped(&reviewer).await?;
     assert_eq!(work.status(REVIEW).await?, Status::Done);

@@ -183,6 +183,8 @@ async fn whose_agent_goes_on_is_known_before_the_start() -> Result<()> {
     assert_eq!(hosts.whose().await?, None, "nobody is there yet");
     let same = |model: Option<&str>| {
         Some(SameAgent {
+            account: "any".into(),
+            person: Some("me".into()),
             phase: PHASE.into(),
             generation: 1,
             model: model.map(Into::into),

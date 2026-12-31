@@ -19,7 +19,7 @@ import { Bill, ExtraAccess, Paid, PaidBy } from "./Paid.tsx";
 import { hasLimits } from "./whatIsLeft.ts";
 
 /** Who works, how, and who pays, inside a sentence. `of` is what it is asked for. */
-export function AgentWords({ account, of = {}, ...rest }: { account: Account; of?: Knows | undefined; exact?: boolean }) {
+export function AgentWords({ account, of = {}, ...rest }: { account: Account; of?: Knows | undefined; exact?: boolean; listed?: boolean }) {
   return (
     <>
       <Is account={account} of={{ ...of, next: true }} {...rest} inSentence />
@@ -170,7 +170,7 @@ export function AgentLine({ unused = false, maySpend, steps, waitsFor, does, acc
   if (!account && !of.sure) return <p className="text-muted-foreground">The agent has not loaded.</p>;
   const before = phase?.chosenBefore ?? [];
   const was = goesOn && goesOn.asks?.model === undefined ? accounts.find(({ id, kind }) => id === goesOn.accountId && kind !== "stand_in") : undefined;
-  const same = was && {
+  const same = was && goesOn?.model !== undefined && {
     title: "Same model", says: `The same agent goes on${goesOn!.model === undefined ? "" : ` with ${modelName(goesOn!.model)}`}`,
     chosen: accountId === was.id && (keepsUnknown || (goesOn!.model !== undefined && agent?.asks?.model === goesOn!.model)),
     onPick: () => pick({ accountId: was.id, ...(accountId === was.id && agent?.asks?.effort !== undefined && { asks: { effort: agent.asks.effort } }) }),
@@ -180,13 +180,13 @@ export function AgentLine({ unused = false, maySpend, steps, waitsFor, does, acc
       <div className={steps ? "grid grid-cols-[minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 sm:grid-cols-[fit-content(35%)_minmax(0,1fr)]" : "flex flex-wrap items-center gap-x-3 gap-y-1.5"}>
         <span className={steps ? "font-semibold" : "font-semibold max-sm:order-1"}>{does}<span className="max-sm:hidden">:</span></span>
         <div className={steps ? "flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5" : "contents"}>
-          <ModelPicker accounts={accounts} chosen={agent} onPick={pick} whyNot={whyNot} alone={alone} keeps={keepsUnknown} {...(same && { others: [same] })} {...(before.length > 0 && { before: { title: "Chosen before", agents: before } })} />
+          <ModelPicker accounts={accounts} none={keepsUnknown && phase ? `Choose a model for ${phase.name}` : "Choose a model"} chosen={keepsUnknown ? undefined : alone && !unused && takes?.asks ? { accountId: takes.accountId, asks: takes.asks } : agent} onPick={pick} whyNot={whyNot} alone={alone} keeps={keepsUnknown} {...(same && { others: [same] })} {...(before.length > 0 && { before: { title: "Chosen before", agents: before } })} />
           {account && <PaidBy account={account} short={short} className="text-sm text-muted-foreground max-sm:order-2" />}
         </div>
         {steps}
       </div>
       {account && !unused && <NotListed account={account} asks={agent?.asks} alone={alone} />}
-      {account && takes && <IfNew account={account} asks={takes.asks} goesOn={goesOn} />}
+      {account && takes && !keepsUnknown && <IfNew account={account} asks={takes.asks} goesOn={goesOn} />}
       {account && takes && goesOn && !isSameAgent(goesOn, account.id, takes.asks) && <p className="note">With this choice a new agent takes over from the saved work.</p>}
       {keep && <Tick checked={keep.yes} onTick={keep.set}><span className="text-sm text-muted-foreground">Use for all new tasks in this project</span></Tick>}
       {account && !unused && alone && !short && takes?.asks?.model !== undefined && <MayGo name={account.name} />}

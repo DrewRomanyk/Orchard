@@ -543,6 +543,7 @@ impl Team {
         };
         let checks: Vec<_> = checks.into_iter().map(seen).collect();
         let decide = Decide {
+            touched: None,
             result,
             commit,
             publication: 1,
@@ -1271,6 +1272,7 @@ async fn an_approval_stops_work_and_outdates_results_and_leaves_finished_phases(
     done(team.approve(tap(), &team.task, 2, 2, &[]).await?);
     for publication in [2, 3] {
         let decide = Decide {
+            touched: None,
             result: &result,
             commit: "r1",
             publication,
@@ -1485,7 +1487,18 @@ async fn evidence_stays_from(number: &'static str) -> Result<()> {
         note: String::new(),
     };
     let save = saving(1, "c1");
-    let finished = store.finish_review(&worker, save, "Built", &[], None, &[], Some(&how), &[]);
+    let how_to_try = Some(&how);
+    let finished = store.finish_review(
+        &worker,
+        save,
+        "Built",
+        &[],
+        None,
+        None,
+        &[],
+        how_to_try,
+        &[],
+    );
     assert!(matches!(finished.await?, Finished::Proposed(_)));
     let project = store.projects("home").await?.remove(0);
     assert_eq!(project.proposed_to_try.map(|one| one.how), Some(how));
@@ -1546,6 +1559,7 @@ async fn a_result_is_accepted_for_the_commit_on_screen_or_goes_back_with_a_note(
     assert_eq!((next.after, &*next.files), (2, "c1"));
     let result = team.finish(&next.worker, 2, "c2").await?;
     let wrong = Decide {
+        touched: None,
         result: &result,
         commit: "c2",
         publication: 2,
@@ -1596,6 +1610,7 @@ async fn only_the_newest_of_two_results_for_one_commit_can_be_decided() -> Resul
     let build = &team.phases[0];
     let accept = async |result: &str, publication| {
         let decide = Decide {
+            touched: None,
             result,
             commit: "c1",
             publication,
@@ -1834,6 +1849,7 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
     let running = shown(CheckState::Running, CheckState::Pass).await?;
     let decide = async |request, checks: &[_], verdict| {
         let decide = Decide {
+            touched: None,
             result: &result,
             commit: "c1",
             publication: 1,
@@ -2463,6 +2479,7 @@ async fn a_crash_during_a_tap_leaves_the_whole_change_or_none_of_it() -> Result<
         finished,
         async |_, host, _, _, result| {
             let decide = Decide {
+                touched: None,
                 result,
                 commit: "c1",
                 publication: 1,
@@ -4230,6 +4247,7 @@ async fn a_note_and_an_acceptance_at_once_never_leave_the_note_unread() -> Resul
         let phase = &team.phases_of(&task).await?[0];
         let result = team.finish(&team.start(phase).await?, 0, "c1").await?;
         let decide = Decide {
+            touched: None,
             result: &result,
             commit: "c1",
             publication: 1,
@@ -4757,6 +4775,7 @@ async fn reopening_leaves_nothing_of_the_work_it_discards_to_answer() -> Result<
             let next = team.resume(build).await?;
             let result = team.finish(&next.worker, 1, "c2").await?;
             let decide = Decide {
+                touched: None,
                 result: &result,
                 commit: "c2",
                 publication,

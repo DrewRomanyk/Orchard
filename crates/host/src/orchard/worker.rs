@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use orchard_core::{
     RunFor,
     question::Refused,
-    review::{Misfit, Word},
+    review::{Misfit, Scope, Word, outside},
 };
 use orchard_runner::{Commit, Misplaced};
 use orchard_store::{
@@ -28,8 +28,8 @@ use crate::{
     by_use::Token,
     desk::*,
     types::{
-        Finding, HelpKind, HelpState, Id, NOT_ANSWERED, NOT_READ, Problem, Refusal, ReviewWord,
-        TaskStage, TaskSummary, Weight, With,
+        Finding, HelpKind, HelpState, Id, NOT_ANSWERED, NOT_READ, Problem, Refusal, ReviewScope,
+        ReviewWord, TaskStage, TaskSummary, Weight, With,
     },
 };
 
@@ -212,6 +212,21 @@ fn does_not_fit(misfit: Misfit) -> Refusal {
         Misfit::FindingsWithoutText => {
             "The word `findings` needs one that is more than `small` in the list `findings`, or in \
              `gaps` something that you could not check. A `small` one alone goes with `clear`."
+        }
+        Misfit::NoScope => {
+            "Nobody asked this phase whether a change stayed inside an approved design. Leave `scope` \
+             and `outside` out."
+        }
+        Misfit::InsideWithParts => {
+            "`scope` says `inside`, and `outside` names a part that is not. If a part is outside the \
+             approved design, keep it and say `outside`."
+        }
+        Misfit::OutsideWithoutParts => {
+            "`scope` says `outside`. Name each part that the approved design does not ask for in the \
+             list `outside`."
+        }
+        Misfit::PartsWithoutScope => {
+            "`outside` names parts, and `scope` is missing. Add `outside` as its word."
         }
     };
     not_proposed(why)
@@ -1154,6 +1169,12 @@ impl WorkerDesk for Orchard {
         if !finish.findings.is_empty() && !has_list {
             return Err(not_proposed(NO_LIST));
         }
+        let has_scope = written.standing.review
+            && !written.standing.designs
+            && written.standing.before.is_none();
+        if (finish.scope.is_some() || !finish.outside.is_empty()) && !has_scope {
+            return Err(does_not_fit(Misfit::NoScope));
+        }
         self.is_solved(
             &worker.phase,
             project_of(&written.standing)?,
@@ -1178,6 +1199,12 @@ impl WorkerDesk for Orchard {
             ReviewWord::Clear => Word::Clear,
             ReviewWord::Findings => Word::Findings,
         });
+        let scope = finish.scope.map_or(Scope::Unknown, |scope| match scope {
+            ReviewScope::Inside => Scope::Inside,
+            ReviewScope::Outside => Scope::Outside,
+            ReviewScope::Unknown => Scope::Unknown,
+        });
+        let outside = outside(scope, finish.outside).map_err(does_not_fit)?;
         let (summary, gaps) = (&finish.summary, &finish.gaps);
         let finished = (self.store)
             .finish_review(
@@ -1186,6 +1213,7 @@ impl WorkerDesk for Orchard {
                 summary,
                 gaps,
                 word,
+                outside.as_deref(),
                 &findings,
                 how_to_try.as_ref(),
                 &answered,
@@ -1432,6 +1460,15 @@ impl WorkerDesk for Orchard {
     ) -> Reply<Replied> {
         // The message keeps the call itself, so there is nothing to begin.
         let worker = holder(worker);
+        if let Err(missing) = self.has_read(&worker, Tool::TakeMessages) {
+            // A retry of an earlier answer need not read a later delivery.
+            return self
+                .store
+                .prior_reply(&worker, call)
+                .await?
+                .map(|message| Replied { message })
+                .ok_or(missing);
+        }
         let said = self
             .store
             .reply_to_owner(&worker, call, reply.answers, &reply.text);

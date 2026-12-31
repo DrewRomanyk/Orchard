@@ -546,6 +546,7 @@ async fn an_approval_names_no_phase_that_had_a_worker() -> Result<()> {
                 keep: false,
                 starts_from: &from,
                 tries: 0,
+                checks_accept: None,
             },
             publication: 1,
             newest: 1,
@@ -622,12 +623,16 @@ async fn a_change_ends_what_would_start_by_itself() -> Result<()> {
         (waits, "its flag or what it waits for changed"),
         (
             account,
-            "its account was taken away, or a phase started on another one",
+            "Implement stopped automatic starts. The Codex account changed.",
         ),
     ];
     for ((task, _), why) in why {
         let starts = desk.plan(task).await?.starts.unwrap();
-        let says = format!("It does not start by itself any more, because {why}.");
+        let says = if task == &account.0 {
+            why.to_owned()
+        } else {
+            format!("It does not start by itself any more, because {why}.")
+        };
         assert_eq!((starts.ended.is_some(), starts.says), (true, says));
         // A Host that had asked a moment before gets nothing either.
         let phase = desk.phases(task).await?.remove(0).0;
@@ -3092,8 +3097,25 @@ async fn an_approval_ends_when_somebody_else_is_signed_in() -> Result<()> {
     let task = desk.ready("Alarms").await?;
     done(desk.by_itself(&task, &[0]).await?);
     let phase = desk.phases(&task).await?.remove(0).0;
-    // Also if the tool does not say it any more.
-    for who in [Some("anna"), None] {
+    // Silence can pass. A different payer ends the approval.
+    let held = store
+        .start_approved("home", &phase, "base", order(), None)
+        .await?;
+    assert_eq!(held.unwrap_err(), Refusal::Handoff(Blocked::AskOwner));
+    let starts = desk.plan(&task).await?.starts.unwrap();
+    assert_eq!(starts.says, "Waits until you are signed in to Codex.");
+    assert!(starts.ended.is_none());
+    assert!(store.to_start("home").await?.is_empty());
+    store
+        .observed_person(
+            "home",
+            order().account,
+            orchard_store::SignIn::In(Some("drew".into())),
+        )
+        .await?;
+    assert_eq!(store.to_start("home").await?.len(), 1);
+    {
+        let who = Some("anna");
         let start = store.start_approved("home", &phase, "base", order(), who);
         let said = start.await?.unwrap_err();
         assert_eq!(said, Refusal::Handoff(Blocked::AskOwner));
@@ -3336,6 +3358,7 @@ async fn each_step_uses_only_its_own_approved_agent() -> Result<()> {
     let phases = [(all[0].0.clone(), 0), (all[1].0.clone(), 0)];
     let from = desk.starts_from().await?;
     let mut second = orchard_store::StepAgent {
+        same_model: false,
         phase: phases[1].0.clone(),
         account: "other".into(),
         policy: order().policy,
@@ -3352,6 +3375,7 @@ async fn each_step_uses_only_its_own_approved_agent() -> Result<()> {
                 &task,
                 StartsByItself {
                     starts: ByItself {
+                        checks_accept: None,
                         agents,
                         account: "codex",
                         phases: &phases,
@@ -3418,6 +3442,12 @@ async fn each_step_uses_only_its_own_approved_agent() -> Result<()> {
         .start_approved("home", &phases[0].0, "base", order(), Some("first"))
         .await?
         .unwrap();
+    let terms = store.launch_terms(&built.worker).await?;
+    assert_eq!(terms.exact, Some(true));
+    assert_eq!(terms.account, "codex");
+    assert_eq!(terms.person.as_deref(), Some("first"));
+    assert_eq!(terms.asks, Asks::NOTHING);
+    assert!(!terms.limited && !terms.paused && !terms.same && !terms.answer);
     desk.finish(&built).await?;
     let next = store.to_start("home").await?.remove(0);
     assert_eq!(next.account, "other");
@@ -3469,6 +3499,56 @@ async fn each_step_uses_only_its_own_approved_agent() -> Result<()> {
 }
 
 #[tokio::test]
+async fn an_older_same_model_waits_until_the_model_is_known() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.ready("Quiet hours").await?;
+    let all = desk.phases(&task).await?;
+    let phases = [(all[0].0.clone(), 0)];
+    let from = desk.starts_from().await?;
+    let agent = orchard_store::StepAgent {
+        same_model: true,
+        phase: phases[0].0.clone(),
+        account: "codex".into(),
+        policy: order().policy,
+        signed_in: Some("first".into()),
+        asks: Asks::NOTHING,
+    };
+    done(
+        desk.store
+            .start_by_itself(
+                tap(),
+                &task,
+                StartsByItself {
+                    starts: ByItself {
+                        checks_accept: None,
+                        agents: &[agent],
+                        account: "codex",
+                        phases: &phases,
+                        policy: order().policy,
+                        signed_in: Some("first"),
+                        before: StartsShown::default(),
+                        asks: &Asks::NOTHING,
+                        pause: PauseShown::default(),
+                        keep: false,
+                        starts_from: &from,
+                        tries: 0,
+                    },
+                    publication: 1,
+                    newest: 1,
+                    plan: 0,
+                },
+            )
+            .await?,
+    );
+    let shown = desk.plan(&task).await?.starts.unwrap();
+    assert!(shown.waiting);
+    assert_eq!(shown.says, "Choose a model for Implement.");
+    assert_eq!(shown.same_models, [phases[0].0.clone()]);
+    assert!(desk.store.to_start("home").await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn losing_only_a_finished_steps_account_does_not_stop_the_rest() -> Result<()> {
     for (loss, finished) in [
         ("paused", false),
@@ -3494,6 +3574,7 @@ async fn losing_only_a_finished_steps_account_does_not_stop_the_rest() -> Result
         let all = desk.phases(&task).await?;
         let phases = [(all[0].0.clone(), 0), (all[1].0.clone(), 0)];
         let choice = orchard_store::StepAgent {
+            same_model: false,
             phase: phases[usize::from(!finished)].0.clone(),
             account: "paid-test".into(),
             policy: order().policy,
@@ -3502,6 +3583,7 @@ async fn losing_only_a_finished_steps_account_does_not_stop_the_rest() -> Result
         };
         let starts = StartsByItself {
             starts: ByItself {
+                checks_accept: None,
                 agents: std::slice::from_ref(&choice),
                 account: "codex",
                 phases: &phases,
@@ -3558,6 +3640,21 @@ async fn losing_only_a_finished_steps_account_does_not_stop_the_rest() -> Result
                 .observed_person("home", "paid-test", orchard_store::SignIn::In(None))
                 .await?;
             assert!(store.to_start("home").await?.is_empty());
+            assert!(
+                store
+                    .waiting_for_sign_in("home")
+                    .await?
+                    .contains("paid-test")
+            );
+            let paused = desk.plan(&task).await?.starts.unwrap();
+            assert!(
+                paused.ended.is_none()
+                    && paused
+                        .says
+                        .contains("Waits until you are signed in to Second."),
+                "{}",
+                paused.says
+            );
             store
                 .observed_person(
                     "home",
@@ -3570,6 +3667,7 @@ async fn losing_only_a_finished_steps_account_does_not_stop_the_rest() -> Result
                 1,
                 "the approved person returned"
             );
+            assert!(store.waiting_for_sign_in("home").await?.is_empty());
             continue;
         }
         if loss == "budget" {
@@ -3607,7 +3705,7 @@ async fn losing_only_a_finished_steps_account_does_not_stop_the_rest() -> Result
 }
 
 #[tokio::test]
-async fn a_sign_out_ends_an_approval_even_if_the_tool_names_nobody() -> Result<()> {
+async fn a_sign_out_waits_for_the_owner_if_the_tool_names_nobody() -> Result<()> {
     let desk = Desk::open().await?;
     let store = &desk.store;
     store
@@ -3622,6 +3720,7 @@ async fn a_sign_out_ends_an_approval_even_if_the_tool_names_nobody() -> Result<(
     let all = desk.phases(&task).await?;
     let phases = [(all[0].0.clone(), 0), (all[1].0.clone(), 0)];
     let choice = orchard_store::StepAgent {
+        same_model: false,
         phase: phases[1].0.clone(),
         account: "reviewer".into(),
         signed_in: None,
@@ -3633,6 +3732,7 @@ async fn a_sign_out_ends_an_approval_even_if_the_tool_names_nobody() -> Result<(
     };
     let starts = StartsByItself {
         starts: ByItself {
+            checks_accept: None,
             agents: &[choice],
             account: "codex",
             phases: &phases,
@@ -3651,8 +3751,14 @@ async fn a_sign_out_ends_an_approval_even_if_the_tool_names_nobody() -> Result<(
     };
     done(store.start_by_itself(tap(), &task, starts).await?);
     store
+        .observed_person("home", "reviewer", orchard_store::SignIn::Uncertain)
+        .await?;
+    assert!(desk.plan(&task).await?.starts.unwrap().waiting);
+    assert!(store.to_start("home").await?.is_empty());
+    store
         .observed_person("home", "reviewer", orchard_store::SignIn::In(None))
         .await?;
+    assert!(!desk.plan(&task).await?.starts.unwrap().waiting);
     assert!(desk.plan(&task).await?.starts.unwrap().ended.is_none());
     store
         .observed_person("home", "reviewer", orchard_store::SignIn::Out)
@@ -3662,7 +3768,7 @@ async fn a_sign_out_ends_an_approval_even_if_the_tool_names_nobody() -> Result<(
         .await?;
     let start = desk.plan(&task).await?.starts.unwrap();
     assert!(
-        start.ended.is_some() && start.says.contains("Verify"),
+        start.ended.is_none() && start.says.contains("Verify") && start.says.contains("approve"),
         "{}",
         start.says
     );
@@ -3681,6 +3787,7 @@ async fn a_funded_retry_comes_before_an_unfunded_review() -> Result<()> {
     let phases = [(all[0].0.clone(), 0), (all[1].0.clone(), 0)];
     let from = desk.starts_from().await?;
     let second = orchard_store::StepAgent {
+        same_model: false,
         phase: phases[1].0.clone(),
         account: "other".into(),
         policy: order().policy,
@@ -3697,6 +3804,7 @@ async fn a_funded_retry_comes_before_an_unfunded_review() -> Result<()> {
                 &task,
                 StartsByItself {
                     starts: ByItself {
+                        checks_accept: None,
                         agents,
                         account: "codex",
                         phases: &phases,
@@ -3731,7 +3839,9 @@ async fn a_funded_retry_comes_before_an_unfunded_review() -> Result<()> {
     assert!(!review.again && !review.may_spend && review.phase == second.phase);
     assert_eq!(review.agent.asks, second.asks);
     assert!(
-        starts.says.contains("Verify waits") && !starts.says.contains("nothing starts"),
+        starts.says.contains("Verify waits")
+            && !starts.says.contains("nothing starts")
+            && !starts.says.contains("Verify starts"),
         "{}",
         starts.says
     );

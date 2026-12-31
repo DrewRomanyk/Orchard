@@ -798,7 +798,14 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "start_lead",
         ],
     ),
-    (ByItself::Asks(&[Action::Accept]), &["accept_as_lead"]),
+    (
+        ByItself::Asks(&[Action::Accept]),
+        &["accept_as_lead", "accept_by_checks"],
+    ),
+    (
+        ByItself::No("checks for a past reply and fences an overdue run"),
+        &["prior_reply"],
+    ),
     // Opening one pushes first, so each of these asks both.
     (
         ByItself::Asks(&[Action::Push, Action::Open]),

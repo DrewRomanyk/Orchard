@@ -32,6 +32,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 |---|---|---|
 | `POST /api/new-folder` | The folder must still be free. | `name` `folder` |
 | `POST /api/projects` | `git` | `name` `repo` `base` `checks` `howToTry` |
+| `POST /api/projects/:id/name` | `was` | `name` |
 | `POST /api/projects/:id/settings` | `was` | `name` `base` `checks` |
 | `POST /api/projects/:id/priority` | `was` | `priority` |
 | `POST /api/projects/:id/identity` | `was` | `identity` |
@@ -65,7 +66,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/beginnings` | `accountId` `signedIn` `pause`, and that a project named by `projectId` has no Lead | `projectId`, or `project` with the name and the folder of a new one. `text` `thread` `draft` `initiative` as above, `newInitiative` and `asks` |
 | `POST /api/projects/:id/lead/messages/change` | `message` `was` | `text` |
 | `POST /api/projects/:id/lead/messages/interrupt` | `message` `was` `generation` | |
-| `POST /api/projects/:id/proposals/accept` | `proposal` `base` `flags` `startsFrom` `usual` `pause` `optional` `drafts` | `tries`, `leaves` for the tasks left out of the list that is compared already, and `starts`, which also carries the tool of each account on screen and who was signed in |
+| `POST /api/projects/:id/proposals/accept` | `proposal` `base` `flags` `startsFrom` `usual` `pause` `optional` `drafts` | `checksAccept`, `tries`, `leaves` for the tasks left out of the list that is compared already, and `starts`, which also carries the tool of each account on screen and who was signed in |
 | `POST /api/projects/:id/proposals/decline` | `proposal` | |
 | `POST /api/tasks/:id/design` | `after`, and `accepted` for a design | `text` `isDesign` |
 | `POST /api/tasks/:id/accept-brief` | `revision` `newest` `accepted` `plan` `closes` `stops` `undoes` `startsItself` | `text` |
@@ -73,10 +74,10 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/tasks/:id/rollouts` | `publication` `revision` `rollouts` | |
 | `POST /api/rollouts/:id` | `asks` `shown` | `does`. A pause and "off" carry neither and count from an old page as well. |
 | `POST /api/tasks/:id/log-readers` | `artifactId` | `accountId` `yes` |
-| `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` `phases` `before` `signedIn` `pause` `pace` `startsFrom` | `accountId` `asks` `tries` |
+| `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` `phases` `before` `signedIn` `pause` `pace` `startsFrom` `choices` `agents` `checksShown` | `accountId` `asks` `tries` `checksAccept` `keep` |
 | `POST /api/tasks/:id/ask-first` | `number` | |
 | `POST /api/tasks/:id/end-drafts` | `number` | |
-| `POST /api/tasks/:id/checks` | `checks` `was` | |
+| `POST /api/tasks/:id/checks` | `checks` `was` `acceptUnder` | |
 | `POST /api/phases/:id/start` | `signedIn` `publication` `design` `plan` `generation` `baseCommit` `earlier` `waiting` `pause` `pace` | `accountId` `asks` `keep` |
 | `POST /api/phases/:id/continue` | `signedIn` `publication` `design` `plan` `generation` `baseCommit` `earlier` `waiting` `save` `setAside` `newerBase` `pause` `pace` | `accountId` `asks` |
 | `POST /api/phases/:id/stop` | `generation` | |
@@ -109,7 +110,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/kinds/:kind/override` | `after` `files` | `text` |
 | `POST /api/kinds/:kind/override/remove` | `after` `files` | |
 | `POST /api/kinds/:kind/people` | | `person` `name` `choose` |
-| `POST /api/artifacts` | `byItself` `lead` `worker` | `kindId` `theirs` `taskId` `role` `wants` `phaseId`, and `place`, which the first reading is compared with |
+| `POST /api/artifacts` | `byItself` `lead` `worker` `endsYes` | `kindId` `theirs` `taskId` `role` `wants` `phaseId`, and `place`, which the first reading is compared with |
 | `POST /api/artifacts/:id/seen` | | `newest`, which only ever goes up |
 | `POST /api/artifacts/:id/look` | | |
 | `POST /api/artifacts/:id/place` | `place` `byItself` | |
@@ -117,8 +118,8 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/artifacts/:id/act` | `version` `reading` `shown` `proposal` `againOf` `retryOf` | `action` `input`, and `byItself`, which is compared only if the action ends a draft |
 | `POST /api/actions/:id/decline` | | |
 | `POST /api/actions/:id/settle` | | `happened` |
-| `POST /api/links/:id` | `number` `byItself` | `role` `wants` `phaseId` |
-| `POST /api/links/:id/unlink` | `number` | |
+| `POST /api/links/:id` | `number` `byItself` `lead` `worker` `endsYes` | `role` `wants` `phaseId` |
+| `POST /api/links/:id/unlink` | `number` `endsYes` | |
 | `POST /api/links/:id/news` | | `news`, each by its ID, and what is left out goes on waiting. `send` |
 | `POST /api/threads` | `signedIn` `git` `commit` | `text` `accountId` `asks` `folder` |
 | `POST /api/threads/:id/messages` | `generation` `working` `newest` | `text` `asks`, `accountId`, which has to be the one of the agent at work if there is one, `interrupt`, which only ends an agent that was at work on screen and still is, `steer`, which only tells an agent that was at work on screen and still is, and `signedIn`, which is compared only if no agent was at work |

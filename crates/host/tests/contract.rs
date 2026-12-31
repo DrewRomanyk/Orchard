@@ -292,6 +292,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         vec![
             json(&planned),
             json(&PlannedAgent {
+                same: None,
                 asks: None,
                 ..planned
             }),
@@ -437,7 +438,28 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Chart", charts);
     add("ProposedToTry", vec![json(&proposed_to_try())]);
     let decided = all(ResultVerdict::ALL, |kind| json(&result(Some(kind))));
-    add("PhaseResult", [vec![json(&result(None))], decided].concat());
+    let mut checking = result(None);
+    checking.offer = None;
+    checking.checks_first = Some(true);
+    checking.gaps.clear();
+    let mut accepted = result(Some(ResultVerdict::Accepted));
+    accepted.gaps.clear();
+    let decision = accepted.decision.as_mut().unwrap();
+    decision.by = "orchard".into();
+    decision.lead_said = None;
+    decision.note = None;
+    decision.setting = None;
+    decision.by_checks = Some(ByChecks {
+        tests: vec!["tests/ring.rs".into()],
+    });
+    add(
+        "PhaseResult",
+        [
+            vec![json(&result(None)), json(&checking), json(&accepted)],
+            decided,
+        ]
+        .concat(),
+    );
     let deliveries = |state| {
         let why = (state == DeliveryState::Failed).then(|| "The folder is not there.".into());
         let failed = why.is_some();
@@ -852,6 +874,10 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ..artifact_news()
     };
     let link = ArtifactLink {
+        lead: None,
+        worker: None,
+        confirm_ends_yes: Some(true),
+        unlink_ends_yes: Some(true),
         phase_id: None,
         by_itself: None,
         made_by: None,
@@ -887,6 +913,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ..found_artifact()
     };
     let rule = ActionRule {
+        save_again: Some(true),
         task_id: None,
         artifact_id: None,
         every_hours: None,
@@ -906,7 +933,16 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ("Kind", vec![json(&updated), json(&new_kind)]),
         ("OverrideLook", vec![json(&override_look())]),
         ("Found", vec![json(&found())]),
-        ("WouldAct", vec![json(&would_act())]),
+        (
+            "WouldAct",
+            vec![
+                json(&would_act()),
+                json(&WouldAct {
+                    ends_yes: Some(true),
+                    ..would_act()
+                }),
+            ],
+        ),
         (
             "FoundArtifact",
             vec![json(&found_artifact()), json(&found_new)],
@@ -1029,6 +1065,7 @@ const PARTS: &[&str] = &[
     "Wanted",
     "Became",
     "CameFrom",
+    "ByChecks",
     "CheckThen",
     "ClearThis",
     "CheckNews",
@@ -1063,6 +1100,7 @@ const PARTS: &[&str] = &[
     "Model",
     "Original",
     "OneFolder",
+    "OutsideClaim",
     "PhaseLine",
     "RevisionLine",
     "RunningWorker",
@@ -1152,6 +1190,7 @@ fn the_host_reads_what_the_client_sends() {
         assert_eq!(&keys(&body), all, "{name}");
         match name {
             "NewProject" => reads::<NewProject>(name, &body, required),
+            "RenameProject" => reads::<RenameProject>(name, &body, required),
             "ChangeProject" => reads::<ChangeProject>(name, &body, required),
             "SetIdentity" => reads::<SetIdentity>(name, &body, required),
             "SetUpstream" => reads::<SetUpstream>(name, &body, required),

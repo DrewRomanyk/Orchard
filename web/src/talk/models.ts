@@ -84,7 +84,7 @@ export type LastRun = Run & { model?: string | undefined };
  * the full name of the model that it has already. The Host has the same rule.
  */
 export const isSameAgent = (run: Pick<LastRun, "accountId" | "asks" | "model">, accountId: Id | undefined, asks: Asks | undefined): boolean =>
-  run.accountId === accountId && (run.asks?.model === asks?.model || (asks?.model !== undefined && run.model === asks.model));
+  run.accountId === accountId && ((!run.asks?.model && !run.model) || run.asks?.model === asks?.model || (asks?.model !== undefined && run.model === asks.model));
 
 /** The same for that agent. A chosen model is asked for again by the same name. Without one it keeps the model that it had, also one that its tool took by itself. */
 export const goesOnAs = (asks: Asks | undefined, { model }: LastRun): Knows =>

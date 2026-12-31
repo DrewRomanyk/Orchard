@@ -10,6 +10,7 @@ import { Sign } from "../frame/Glyph.tsx";
 import { useLines } from "../frame/lines.ts";
 import { useWork } from "../frame/Sidebar.tsx";
 import { PanelLink, useLeadOpen } from "../frame/SidePanel.tsx";
+import { useBegunIn } from "./ToLead.tsx";
 import { useWritten } from "../talk/Composer.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Act, Facts, Missing, More, Quote, Summary, Title, WaitPage, When } from "../ui/parts.tsx";
@@ -41,6 +42,7 @@ import { ownPriority } from "./quick.ts";
 import { askingAbout, type Chosen, chosenIn, leftOut } from "./suggested.ts";
 import { HowOften, MOST as MOST_TRIES } from "./Tries.tsx";
 import { WholeWay, type Doer } from "./WholeWay.tsx";
+import { CHECKS_ACCEPT, ChecksAccept, decisions } from "./ChecksAccept.tsx";
 import { eachShown, needOf } from "./WorkView.tsx";
 
 /** Where one of the Lead's lists stands. Each message of the owner has its own. */
@@ -147,17 +149,22 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
   const plans = usePlans(lines.map((line, i) => ({
     steps: line.workflow.phases.filter((p) => line.starts?.phases.includes(p.name)).map((p) => ({ ...p, id: p.name })),
     suggestions: open ? line.starts?.suggestedModels : undefined, usual: starters[i] ?? undefined,
+    ...(!Object.hasOwn(chosen, line.key) && !line.starts?.accountId && project.agent && { projectId: project.id }),
     draft: mine?.steps?.[line.key], set: (next) => setMine({ ...mine, steps: { ...mine?.steps, [line.key]: next } }),
-  })), accounts);
+  })));
   const all = lines.flatMap((line, i): Wanted[] => {
-    const agent = starters[i];
-    if (!open || !line.starts || agent === null) return [];
+    const starter = starters[i];
+    if (!open || !line.starts || starter === null) return [];
+    const { agents, all: resolved } = plans[i]!;
+    const assigned = line.starts.phases.length === agents.length && agents.every((step) => step.plan && !step.plan.blocked)
+      ? agents[0]?.takes : undefined;
+    const agent = starter ?? assigned;
     const account = accounts?.find((a) => a.id === agent?.accountId);
     const why = !accounts ? undefined : agent === undefined ? "Choose an agent first." : account ? whyNotItself(account) : "Its account is not here any more.";
-    const { agents, all: resolved } = plans[i]!;
-    const waiting = takes[i]?.needsFullName || resolved.some(({ takes }) => takes.needsFullName);
+    const inherited = resolved.find((one) => !one.exception)?.takes;
+    const waiting = resolved.find(({ takes }) => takes.needsFullName);
     const blocked = agents.some(({ takes, missing, plan }) => plan?.blocked || missing || !accounts?.some((a) => a.id === takes.accountId && !whyNotItself(a)));
-    return [{ line, resolved, agents, agent, takes: takes[i], phases: line.starts.phases, why: waiting ? WAIT_FOR_NAME : blocked ? "Choose an available agent for each step." : why, from: Object.hasOwn(chosen, line.key) ? "owner" : line.starts.accountId === undefined ? "usual" : "Lead" }];
+    return [{ line, resolved, agents, agent, takes: inherited ?? takes[i] ?? assigned, phases: line.starts.phases, why: waiting ? waiting.plan?.blocked ?? WAIT_FOR_NAME : blocked ? "Choose an available agent for each step." : inherited || !assigned ? why : undefined, from: Object.hasOwn(chosen, line.key) ? "owner" : line.starts.accountId === undefined ? "usual" : "Lead" }];
   });
   const wants = all.filter(({ line }) => !without.has(line.key));
   const known = accounts !== undefined && (sure || later || !wants.some((one) => one.from === "usual"));
@@ -284,7 +291,8 @@ function Task({ line, list, project, initiative, shows, fold, agent, left, toggl
   const undecided = list.state === "open";
   const open = waits.filter(({ reached }) => !reached);
   const after = list.tasks.filter((other) => other.waits.some(({ onNew, reached }) => onNew === key && !reached));
-  const { text, set } = useWritten(`lead ${list.projectId}`);
+  const { text, set, told, key: draftKey } = useWritten(`lead ${list.projectId}`);
+  const begun = useBegunIn(draftKey);
   // Once it is open, nothing else takes the owner to its field.
   const asking = useLeadOpen(list.projectId);
   const gone = left !== undefined || (list.state === "accepted" && taskId === undefined);
@@ -308,7 +316,7 @@ function Task({ line, list, project, initiative, shows, fold, agent, left, toggl
         )}
         {undecided && (
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {!gone && <PanelLink className={ASK} panel={`lead.${list.projectId}`} open={false} onClick={() => { set(askingAbout(text, title)); if (asking) focusOn(TO_LEAD); }}>Ask the Lead to change it</PanelLink>}
+            {!gone && !told && !begun && <PanelLink className={ASK} panel={`lead.${list.projectId}`} open={false} onClick={() => { set(askingAbout(text, title)); if (asking) focusOn(TO_LEAD); }}>Ask the Lead to change it</PanelLink>}
             {/* What went with another one comes back with that one. */}
             {because === undefined && <Button variant="outline" size="sm" className="touch:min-h-touch" focusableWhenDisabled disabled={off} onClick={toggle}>{gone ? "Take it back" : "Leave it out"}</Button>}
           </div>
@@ -509,6 +517,12 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
   useHandsOver(box, "title");
   const declining = useChange();
   const [tries, setTries] = useState(MOST_TRIES);
+  const [accepts, setAccepts] = useState(CHECKS_ACCEPT);
+  const steps = begins.flatMap(({ line, phases }) => {
+    const choices = decisions(line.workflow, line.workflow.phases.map(({ name }) => name), phases, checks);
+    return begins.length === 1 ? choices : choices.map((step) => ({ ...step, name: `${step.name} of “${line.title}”` }));
+  });
+  const can = steps.some((step) => step.byChecks);
   // An earlier phase that changes files can leave a failing test on purpose.
   const changers = begins.flatMap(({ line, phases }) => { const name = lastToChange(line.workflow.phases)?.name; return name !== undefined && phases.includes(name) ? [name] : []; });
   const used = [...Map.groupBy(begins, ({ agent }) => agent.accountId)];
@@ -518,7 +532,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
   });
   const suggestions = [...new Set(wants.flatMap(({ from, agent }) => (from === "Lead" && agent ? [agent.accountId] : [])))];
   // Also one that cannot start anything now, because it can by the time of the tap.
-  const watched = later ? [] : [...new Set(wants.flatMap(({ agent, agents }) => [...(agent ? [agent.accountId] : []), ...agents.map((a) => a.takes.accountId)]))];
+  const watched = later ? [] : [...new Set(wants.flatMap(({ resolved }) => resolved.map(({ takes }) => takes.accountId)))];
   const [approved, briefs, unapproved] = [tasks.filter((line) => line.approves && !line.isBrief), tasks.filter((line) => line.approves && line.isBrief), tasks.filter((line) => !line.approves)];
   const builds = (some: ProposalLine[]) => some.some((line) => line.approves && !line.isBrief && line.workflow.phases.some((phase) => !phase.readOnly));
   // Of the whole list, so that leaving out a task is no news about this.
@@ -546,8 +560,8 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
   });
   const untouched = [...briefs, ...approved].filter((line) => line.untouched);
   // What cannot start says so at its line, and the rest can. The button waits only where nothing is left to start, or for a tool's first answer.
-  const stuck = later || !accounts ? undefined : wants.flatMap(({ line, agent, agents, why }) => {
-    const held = why !== undefined && (why === WAIT_FOR_NAME || agents.length || !begins.length || accounts.some((a) => a.id === agent?.accountId && a.asking)) ? why : undefined;
+  const stuck = later || !accounts ? undefined : wants.flatMap(({ line, agent, agents, resolved, why }) => {
+    const held = why !== undefined && (resolved.some(({ takes }) => takes.needsFullName) || agents.length || !begins.length || accounts.some((a) => a.id === agent?.accountId && a.asking)) ? why : undefined;
     return held === undefined ? [] : [`“${line.title}” cannot start by itself. ${held} Or choose “Ask me first” for it.`];
   })[0];
   const accept = (
@@ -560,10 +574,10 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
           const agents = steps.filter((s) => s.exception).map(({ phaseId, takes }) => ({
             phaseId, ...chosenAccount(was.accounts.find((a) => a.id === takes.accountId)!), ...sentAsks(takes),
           }));
-          return on ? [{ choices: steps.map((s) => s.input), ...(agents.length > 0 && { agents }), key: line.key, kind: on.kind, ...chosenAccount(on), ...sentAsks(takes) }] : [];
+          return on ? [{ choices: steps.map((s) => s.input), ...(agents.length > 0 && { agents }), key: line.key, kind: on.kind, ...chosenAccount(on), ...sentAsks(steps.find((step) => !step.exception)?.takes) }] : [];
         }),
         ...(begins.some((one) => one.from === "usual") && { usual: was.agent ? { agent: was.agent } : {} }),
-        ...(begins.length > 0 && { ...was.pause, tries }), ...(builds(tasks) && yesTo(was.drafts)),
+        ...(begins.length > 0 && { ...was.pause, tries, ...(can && accepts && { checksAccept: true }) }), ...(builds(tasks) && yesTo(was.drafts)),
         ...(tasks.some(chooses) && { optional: tasks.filter(chooses).map((line) => ({ key: line.key, chosen: chosen(line) })) }),
       }, { say: `${count(was.list.tasks.length - was.leaves.length, "task")} created`, shows: paths.read.proposals(list.projectId), sent: draft, focus: "title" })}>{wants.length ? later ? WAYS.later : WAYS.now : left.length ? `Accept ${count(tasks.length, "task")}` : tasks.length === 1 ? "Accept" : `Accept ${every(tasks.length)}`}</Act>
   );
@@ -581,7 +595,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
         return (
           <div key={id} role="group" aria-label={`Starts with ${account.name}`} className="grid grid-cols-[minmax(0,1fr)] gap-2">
             {ways.map((some) => (
-              <p key={some[0]!.line.key}>{ways.length > 1 ? <Titles of={some.map(({ line }) => line)} /> : left.length > 0 && tasks.length === 1 ? <Titles of={tasks} /> : share(single.length, tasks.length)} {some.length === 1 ? "starts by itself" : "start by themselves"}{project.paused && " once the project goes on,"} with <AgentWords exact account={account} of={{ next: true, ...(some[0]!.agent.asks && { asks: some[0]!.agent.asks }) }} /></p>
+              <p key={some[0]!.line.key}>{ways.length > 1 ? <Titles of={some.map(({ line }) => line)} /> : left.length > 0 && tasks.length === 1 ? <Titles of={tasks} /> : share(single.length, tasks.length)} {some.length === 1 ? "starts by itself" : "start by themselves"}{project.paused && " once the project goes on,"} with <AgentWords exact listed={some[0]!.takes.listed === true && some[0]!.takes.by !== some[0]!.takes.asks?.model} account={account} of={{ next: true, ...(some[0]!.takes.asks && { asks: some[0]!.takes.asks }) }} /></p>
             ))}
             {mine.filter(({ agents }) => agents.length).flatMap(({ line, resolved }) => {
               const groups = Map.groupBy(resolved, ({ takes }) => JSON.stringify([takes.accountId, takes.asks]));
@@ -597,6 +611,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
         );
       })}
       {begins.length > 0 && <HowOften tries={tries} set={setTries} runs={begins.reduce((all, { phases }) => all + phases.length + tries, 0)} change={[...new Set(changers)]} each={begins.length > 1} />}
+      <ChecksAccept steps={steps} on={accepts} set={setAccepts} busy={change.busy} />
       {briefs.length > 0 && <p>Agents only design <Titles of={briefs} />. You approve each design before anything is built.</p>}
       <p>
         {approved.length > 0 && <>You approve the {approved.length === 1 ? "brief" : "briefs"} of <Titles of={approved} />.</>}

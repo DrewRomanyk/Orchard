@@ -78,9 +78,117 @@ pub fn ended(since: Since) -> Option<Ended> {
     first.map(|(_, why)| why)
 }
 
+/// What the owner is allowing, or which part of a previous yes is due.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Moment {
+    Approve,
+    Start,
+    Retry,
+    Answer,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Payer {
+    Same,
+    SignedOut,
+    Uncertain,
+    Changed,
+    /// A known sign-out on a tool that cannot identify who returns.
+    CannotProve,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Model {
+    /// A resolved name, or no model was requested.
+    Known,
+    Alias,
+    Unreadable,
+    Missing,
+    /// Only for names already kept by an older approval.
+    Legacy,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Decision {
+    Start,
+    Wait,
+    AskAgain,
+    Refuse(Model),
+}
+
+pub fn choose_model(step: &str) -> String {
+    format!("Choose a model for {step}.")
+}
+
+/// One decision for a new approval, the dispatcher and every view of the same start.
+pub fn decide(at: Moment, payer: Payer, model: Model) -> Decision {
+    match payer {
+        Payer::Changed | Payer::CannotProve => Decision::AskAgain,
+        Payer::SignedOut | Payer::Uncertain => Decision::Wait,
+        Payer::Same => match model {
+            Model::Known => Decision::Start,
+            Model::Legacy if at != Moment::Approve => Decision::Start,
+            _ => Decision::Refuse(model),
+        },
+    }
+}
+
+impl Decision {
+    pub fn reason(self, at: Moment, account: &str, step: &str) -> Option<String> {
+        Some(match self {
+            Self::Start => return None,
+            Self::Wait if at == Moment::Answer => format!("Sign in to {account}."),
+            Self::Wait => format!("Waits until you are signed in to {account}."),
+            Self::AskAgain => {
+                format!("Please approve {step} again. {account} cannot confirm the same sign-in.")
+            }
+            Self::Refuse(Model::Unreadable) => format!(
+                "Orchard cannot read the models of {account} now. Try again or choose another account."
+            ),
+            Self::Refuse(Model::Missing) => format!(
+                "{account} does not list the model {step}. You can still try it with a tap on Start."
+            ),
+            Self::Refuse(_) => format!(
+                "Choose the full name of {step} on {account} before approving a later start."
+            ),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_approved_start_has_one_decision() {
+        use super::{
+            Decision,
+            Decision::{AskAgain, Refuse, Wait},
+            Model::*,
+            Moment::*,
+            Payer::*,
+            decide,
+        };
+        for at in [Approve, Start, Retry, Answer] {
+            for model in [Known, Alias, Unreadable, Missing, Legacy] {
+                for payer in [Same, SignedOut, Uncertain, Changed, CannotProve] {
+                    let allowed = model == Known || (model == Legacy && at != Approve);
+                    let expected = match payer {
+                        Same if allowed => Decision::Start,
+                        Same => Refuse(model),
+                        SignedOut | Uncertain => Wait,
+                        Changed | CannotProve => AskAgain,
+                    };
+                    let result = decide(at, payer, model);
+                    assert_eq!(result, expected, "{at:?} {payer:?} {model:?}");
+                    assert_eq!(
+                        result.reason(at, "Claude Code", "Review").is_none(),
+                        result == Decision::Start
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn each_change_alone_ends_it() {

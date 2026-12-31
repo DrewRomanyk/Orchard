@@ -103,7 +103,8 @@
             "properties": {
               "account": { "$ref": "#/$defs/ref" },
               "agents": {
-                "type": "array", "maxItems": 20,
+                "description": "At most 12 steps can differ from the workflow. Leave out a choice the workflow already makes on the task account.",
+                "type": "array", "maxItems": 12,
                 "items": {
                   "type": "object", "additionalProperties": false,
                   "required": ["step", "account", "model"],

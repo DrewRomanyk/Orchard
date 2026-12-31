@@ -1422,6 +1422,7 @@ async fn no_longer_wanted(undone: bool) -> Result<()> {
     store.confirm_stopped(&scene.agent).await?;
     store.set_aside(&scene.agent, None).await?;
     let decide = orchard_store::Decide {
+        touched: None,
         result: &result,
         commit: "saved",
         publication: 1,

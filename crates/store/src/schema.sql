@@ -493,6 +493,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
     -- When a worker got it last, also if that one is over. Empty if a worker got it before Orchard
     -- wrote that down.
     given TEXT,
+    receipt TEXT,
     -- The delivery whose place this one took, because the owner gave a note other words. Always the
     -- first of them.
     first INTEGER,
@@ -744,6 +745,8 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     entry TEXT,
     made TEXT,
     again_of TEXT,
+    -- Before retries kept the first question open, an ordinary tap could settle it.
+    settled_by TEXT,
     reading INTEGER,
     done INTEGER,
     read INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1)),
@@ -769,6 +772,8 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
 
 CREATE INDEX IF NOT EXISTS actions_by_artifact ON artifact_actions (space, artifact);
 
+CREATE INDEX IF NOT EXISTS retries_of_action ON artifact_actions (space, again_of)
+    WHERE again_of IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS actions_by_call ON artifact_actions (space, proposed_by)
     WHERE proposed_by IS NOT NULL;
 CREATE INDEX IF NOT EXISTS drafts_of_kinds ON artifact_actions (moment)
@@ -815,6 +820,8 @@ CREATE TABLE IF NOT EXISTS rollouts (
     -- What it said the last time, and the numbers that this rests on.
     stands TEXT CHECK (json_valid(stands)),
     stands_since INTEGER,
+    -- Start of silence for each number, including the time of a report of no traffic.
+    missing_since TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(missing_since)),
     measured TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(measured)),
     -- When the owner said yes to the next step, on the one clock.
     next_turn INTEGER,
@@ -1063,11 +1070,25 @@ WHEN new.state IN ('happened', 'failed', 'no_answer') AND old.state NOT IN ('sen
         WHERE space = new.space AND id = new.artifact) WHERE space = new.space AND id = new.action;
 END;
 
--- Those that are not over. An unsure one is over once it was tried again.
+-- A request that went through counts even if its answer comes later.
+CREATE VIEW IF NOT EXISTS action_attempts AS
+SELECT space, id, artifact, action, input, again_of, state, state IN ('did', 'asked') AS went_through,
+    coalesce(decided_at, at) AS attempted, rowid AS turn
+FROM artifact_actions;
+
+-- Recovery may rule out an intermediate try after its retry succeeded.
+-- Only when every later try did nothing does the earlier question return.
 CREATE VIEW IF NOT EXISTS open_actions AS
 SELECT x.space, x.id, x.artifact, x.action, x.state, x.task FROM artifact_actions x
-WHERE x.state IN ('asks', 'running') OR (x.state = 'unsure' AND NOT EXISTS (
-    SELECT 1 FROM artifact_actions y WHERE y.space = x.space AND y.again_of = x.id))
+WHERE x.state IN ('asks', 'running') OR (x.state = 'unsure' AND x.settled_by IS NULL AND NOT EXISTS (
+    WITH RECURSIVE retries(id, state, went_through) AS (
+        SELECT id, state, went_through FROM action_attempts
+            WHERE space = x.space AND again_of = x.id
+        UNION
+        SELECT y.id, y.state, y.went_through
+            FROM retries r JOIN action_attempts y ON y.space = x.space AND y.again_of = r.id
+    )
+    SELECT 1 FROM retries WHERE went_through OR state IN ('running', 'unsure')))
 OR (x.state = 'asked' AND EXISTS (SELECT 1 FROM action_requests r WHERE r.space = x.space
     AND r.action = x.id AND r.replaced = 0 AND r.state IN ('asked', 'running', 'no_answer')));
 
@@ -1269,6 +1290,7 @@ CREATE TABLE IF NOT EXISTS news_waits (
     phase TEXT NOT NULL,
     generation INTEGER NOT NULL,
     for_events TEXT NOT NULL CHECK (json_valid(for_events)),
+    through INTEGER,
     since INTEGER NOT NULL,
     until INTEGER NOT NULL,
     ended INTEGER,
@@ -1323,6 +1345,7 @@ CREATE TABLE IF NOT EXISTS runs (
     aside_ref TEXT,
     asked_model TEXT,
     asked_effort TEXT,
+    approved_by INTEGER,
     -- As in `beforehand`, when the Host launched it. Empty also for a run from before this column.
     signed_in TEXT,
     -- Why it ended without what it was for, see `Reason` in runs.rs. NULL if the owner or Orchard's
@@ -1513,7 +1536,7 @@ CREATE TABLE IF NOT EXISTS evidence (
 -- The files that evidence shows, as they were when the worker attached them. `hash` names the bytes, which
 -- the Host keeps. `before` is how the same thing looked before the change.
 CREATE TABLE IF NOT EXISTS evidence_files (
-    id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     space TEXT NOT NULL,
     evidence INTEGER NOT NULL REFERENCES evidence (id),
     before INTEGER NOT NULL CHECK (before IN (0, 1)),
@@ -1581,8 +1604,10 @@ CREATE TABLE IF NOT EXISTS result_checks (
 -- `superseded` means that this phase or an earlier one was reopened after it, or that the owner
 -- told the phase something before deciding it. The next worker proposes again. `review` is the word
 -- with which a review ends, see `orchard_core::review`. `findings` is what the review of a pull request
--- found, as `Finding` in results.rs. `how_to_try` is how its worker would show it in a browser, as the
--- table of that name has it. Only the owner makes that the project's.
+-- found, as `Finding` in results.rs. `outside` is what the review of a change says is outside the approved
+-- design: a list of its parts, empty if there is none, and NULL if it did not say. `how_to_try` is how
+-- its worker would show it in a browser, as the table of that name has it. Only the owner makes that the
+-- project's.
 CREATE TABLE IF NOT EXISTS results (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -1603,6 +1628,7 @@ CREATE TABLE IF NOT EXISTS results (
     review TEXT CHECK (review IN ('clear', 'findings')),
     findings TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(findings)),
     how_to_try TEXT CHECK (json_valid(how_to_try)),
+    outside TEXT CHECK (json_type(outside) = 'array'),
     PRIMARY KEY (space, id),
     -- Finishing ends the run, so a worker has at most one result.
     UNIQUE (space, phase, generation),
@@ -1651,30 +1677,62 @@ FROM tasks t JOIN who_accepts w ON w.space = t.space AND w.project = t.project
         WHERE n.space = t.space AND n.project = t.project AND n.snapshot = t.snapshot)
 WHERE w.ended_at IS NULL;
 
+-- The tasks for whose workflow the owner set who accepts, also if the task has another text of it and the
+-- setting does not count there. No yes lets the checks accept in one of them.
+CREATE VIEW IF NOT EXISTS tasks_with_setting AS
+SELECT DISTINCT t.space, t.id AS task
+FROM tasks t JOIN who_accepts w ON w.space = t.space AND w.project = t.project
+    AND (w.snapshot = t.snapshot OR w.workflow = json_extract(t.snapshot, '$.workflow.id'))
+WHERE w.ended_at IS NULL;
+
 -- What the decision about a result rested on, beside what the result itself has. Nothing changes it
 -- later, and one from before this has none. `setting` is the number that counted for its phase then,
 -- also if the owner decided. `generation` is the run of the Lead that decided and `reason` its own
 -- words. `checks` is a JSON list of name, state and attempt. `reviews` is one of
--- result and word, for each review of the same commit and approval. `checks` as a
--- role is for a later step of decision 012. `turn` is when it was, on the one `clock`.
+-- result and word, for each review of the same commit and approval. With `checks` as the role nobody
+-- decided: every check had passed, and `beforehand` is the number of the owner's yes that allows it.
+-- `turn` is when it was, on the one `clock`.
 CREATE TABLE IF NOT EXISTS result_decisions (
     space TEXT NOT NULL,
     result TEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('owner', 'lead', 'checks')),
-    permission TEXT NOT NULL CHECK (permission IN ('own_tap', 'setting')),
+    permission TEXT NOT NULL CHECK (permission IN ('own_tap', 'setting', 'beforehand')),
     setting INTEGER,
+    beforehand INTEGER,
     generation INTEGER,
     reason TEXT NOT NULL DEFAULT '',
     checks TEXT NOT NULL CHECK (json_valid(checks)),
     reviews TEXT NOT NULL CHECK (json_valid(reviews)),
     turn INTEGER,
+    -- The owner's choice while the second half of Accept and open is still to be recorded.
+    pending_send TEXT,
     -- The owner reserved publication of this result for a separate tap.
     only_accept INTEGER NOT NULL DEFAULT 0 CHECK (only_accept IN (0, 1)),
+    owner_files TEXT CHECK (json_valid(owner_files)),
     PRIMARY KEY (space, result),
     FOREIGN KEY (space, result) REFERENCES results (space, id),
     CHECK ((role = 'owner') = (permission = 'own_tap')),
-    CHECK (role = 'owner' OR setting IS NOT NULL),
+    CHECK ((role = 'checks') = (permission = 'beforehand')),
+    CHECK ((role = 'checks') = (beforehand IS NOT NULL)),
+    -- Where the project says who accepts, the checks do not.
+    CHECK (iif(role = 'checks', setting IS NULL, role = 'owner' OR setting IS NOT NULL)),
     CHECK ((role = 'lead') = (generation IS NOT NULL))
+) STRICT;
+
+-- A result that Orchard looked at because the owner's yes with the number `beforehand` lets the checks
+-- accept such a step. It happens once for each result, after every check has ended. `touched` and
+-- `checks` are as in `result_offers`. `owner_because` says in plain words why the owner has it, and
+-- without it Orchard accepted the result in the same step.
+CREATE TABLE IF NOT EXISTS check_looks (
+    space TEXT NOT NULL,
+    result TEXT NOT NULL,
+    beforehand INTEGER NOT NULL,
+    touched TEXT NOT NULL CHECK (json_valid(touched)),
+    checks TEXT NOT NULL CHECK (json_valid(checks)),
+    owner_because TEXT CHECK (owner_because <> ''),
+    PRIMARY KEY (space, result),
+    FOREIGN KEY (space, result) REFERENCES results (space, id),
+    FOREIGN KEY (beforehand) REFERENCES beforehand (number)
 ) STRICT;
 
 -- A result that Orchard gave to the project's Lead, or did not, although the owner lets it accept such
@@ -2300,6 +2358,12 @@ CREATE TRIGGER IF NOT EXISTS results_insert AFTER INSERT ON results BEGIN
         FROM phase_owners WHERE space = new.space AND phase = new.phase;
 END;
 
+CREATE TRIGGER IF NOT EXISTS check_looks_insert AFTER INSERT ON check_looks BEGIN
+    INSERT INTO changes (space, task) SELECT p.space, p.task FROM results r
+        JOIN phases p ON p.space = r.space AND p.id = r.phase
+        WHERE r.space = new.space AND r.id = new.result;
+END;
+
 CREATE TRIGGER IF NOT EXISTS result_offers_insert AFTER INSERT ON result_offers BEGIN
     INSERT INTO changes (space, task) SELECT p.space, p.task FROM results r
         JOIN phases p ON p.space = r.space AND p.id = r.phase
@@ -2469,6 +2533,7 @@ CREATE TABLE IF NOT EXISTS lead_messages (
     call TEXT,
     answer INTEGER REFERENCES lead_messages (seq),
     given TEXT,
+    receipt TEXT,
     UNIQUE (space, phase, generation, call),
     CHECK (speaker = 'owner' OR (generation IS NOT NULL AND call IS NOT NULL AND answer IS NULL)),
     FOREIGN KEY (space, project) REFERENCES projects (space, id),
@@ -2617,6 +2682,7 @@ CREATE TABLE IF NOT EXISTS thread_messages (
     call TEXT,
     answer INTEGER REFERENCES thread_messages (seq),
     given TEXT,
+    receipt TEXT,
     UNIQUE (space, phase, generation, call),
     CHECK (speaker = 'owner' OR (generation IS NOT NULL AND call IS NOT NULL AND answer IS NULL)),
     FOREIGN KEY (space, phase) REFERENCES threads (space, phase),
@@ -3120,6 +3186,7 @@ END;
 -- phase go on that this is from. `without` is what the page said then about merges that the next worker
 -- does not start with.
 CREATE TABLE IF NOT EXISTS beforehand (
+    exact_models INTEGER NOT NULL DEFAULT 0 CHECK (exact_models IN (0, 1)),
     number INTEGER PRIMARY KEY AUTOINCREMENT,
     space TEXT NOT NULL,
     task TEXT NOT NULL,
@@ -3145,6 +3212,8 @@ CREATE TABLE IF NOT EXISTS beforehand (
     review_rounds INTEGER NOT NULL DEFAULT 0 CHECK (review_rounds BETWEEN 0 AND tries),
     -- 1 if it came with the yes to a brief. Then `publication` is the number of that yes.
     designs INTEGER NOT NULL DEFAULT 0 CHECK (designs IN (0, 1)),
+    -- 1 if the checks may accept its steps. A yes from before this column does not say so.
+    checks_accept INTEGER NOT NULL DEFAULT 0 CHECK (checks_accept IN (0, 1)),
     -- Whoever deletes a project finds what belongs to its tasks by these keys.
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, account) REFERENCES accounts (space, id)
@@ -3171,7 +3240,9 @@ CREATE TABLE IF NOT EXISTS beforehand_phases (
     -- Its right ended while the step was accepted. Reopening work cannot restore it.
     retired INTEGER NOT NULL DEFAULT 0 CHECK (retired IN (0, 1)),
     -- Set until the tool identifies the same payer again, or the owner gives another approval.
-    unidentified INTEGER NOT NULL DEFAULT 0 CHECK (unidentified IN (0, 1)),
+    unidentified INTEGER NOT NULL DEFAULT 0 CHECK (unidentified IN (0, 1, 2)),
+    -- Zero pending, then the generation explicitly approved to keep its conversation’s model.
+    keep_model INTEGER,
     -- A null account inherits the entire choice, as before steps could name their own agent.
     agent TEXT,
     person TEXT,
@@ -3238,6 +3309,7 @@ END;
 -- Only what can still matter to the plan when a project is deleted. A hit has its end
 -- and reset, a recovery its start and no reset. Neither names a project or run.
 CREATE TABLE IF NOT EXISTS plan_limits (
+    signed_in TEXT,
     space TEXT NOT NULL,
     account TEXT NOT NULL,
     asked_model TEXT,

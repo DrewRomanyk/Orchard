@@ -17,6 +17,7 @@ mod brief;
 mod bundles;
 mod came_back;
 mod checks;
+mod checks_accept;
 mod conversations;
 mod demo;
 mod disk_room;
@@ -55,6 +56,7 @@ mod projects;
 mod readers;
 mod reading;
 mod repair;
+mod resolve_start;
 mod review_text;
 mod reviews;
 mod rollouts;
@@ -226,6 +228,8 @@ pub struct Parts {
     stuck: Mutex<BTreeMap<String, (String, String)>>,
     /// Since when a phase waits for the end of a worker that nobody has confirmed.
     unconfirmed: Mutex<BTreeMap<String, tokio::time::Instant>>,
+    /// Results whose comparison or branch write is already under way.
+    comparing: Mutex<HashSet<String>>,
     /// The runs that the owner interrupted, as long as somebody waits for their end.
     interrupted: Mutex<HashSet<runs::Key>>,
     /// Phases that were to go on after a limit, and what the tools said against it, see [`limits`].
@@ -457,6 +461,7 @@ impl Orchard {
             giving: Mutex::default(),
             stuck: Mutex::default(),
             unconfirmed: Mutex::default(),
+            comparing: Mutex::default(),
             interrupted: Mutex::default(),
             asked_in_vain: Mutex::default(),
             maybe_free: Notify::new(),
@@ -622,6 +627,19 @@ impl Orchard {
             self.throw_away_old_drafts().await;
             self.wake_snoozed().await;
             self.ask_tools(Ask::Due);
+            let due = self.tools.to_ask(Ask::Waiting);
+            if !due.is_empty() {
+                match self.store.waiting_for_sign_in(SPACE).await {
+                    Ok(waiting) => {
+                        for id in due.into_iter().filter(|id| waiting.contains(*id)) {
+                            self.begin_to_ask(id, Ask::Waiting);
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("Could not check which starts wait for a sign-in: {error}")
+                    }
+                }
+            }
             if let Err(refusal) = self.look_outside().await {
                 eprintln!("What is outside could not be read: {}", refusal.message);
             }
@@ -690,7 +708,9 @@ impl Orchard {
         let (orchard, tool, at) = (self.clone(), id.to_owned(), self.store.now().await?);
         // Whether an account can be used is not in the store.
         let (changed, sign_in) = blocking(move || orchard.tools.observe(&tool, when, &at)).await?;
-        if changed {
+        if changed
+            || (when == Ask::Waiting && matches!(sign_in, Some(orchard_store::SignIn::In(_))))
+        {
             if let Some(sign_in) = sign_in {
                 self.store.observed_person(SPACE, id, sign_in).await?;
             }
@@ -739,8 +759,15 @@ impl Orchard {
         }
     }
 
+    async fn accounts_on_current_plans(&self) -> Reply<Vec<AccountView>> {
+        Ok(self
+            .store
+            .accounts_for(SPACE, |id| self.tools.who(id))
+            .await?)
+    }
+
     async fn account(&self, id: &str) -> Reply<AccountView> {
-        let accounts = self.store.accounts(SPACE).await?;
+        let accounts = self.accounts_on_current_plans().await?;
         let found = accounts.into_iter().find(|account| account.id == id);
         found.ok_or_else(|| nothing_here("account"))
     }

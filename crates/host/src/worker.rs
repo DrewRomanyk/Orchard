@@ -71,7 +71,16 @@ async fn call<D: WorkerDesk>(
         ));
     };
     let arguments = schema::whole_numbers(arguments);
-    schema::check(&tool.contract(), &arguments)
+    let mut contract = tool.contract();
+    if tool == Tool::ProposeTasks {
+        // The contract counts only exceptions. Check every submitted entry
+        // here, up to one per step. Only the Host knows which ones repeat
+        // the saved workflow and removes them before counting exceptions.
+        let starts =
+            &mut contract["properties"]["tasks"]["items"]["properties"]["starts"]["properties"];
+        starts["agents"]["maxItems"] = starts["phases"]["maxItems"].clone();
+    }
+    schema::check(&contract, &arguments)
         .map_err(|why| Refusal::new(Problem::Invalid, format!("{why}. Nothing was done.")))?;
     let desk = &*app.desk;
     if let Tool::GetBrief | Tool::TakeMessages | Tool::ReadPlan = tool {
@@ -444,6 +453,7 @@ mod tests {
                 "chart": {"kind": "bar", "x": "run", "y": ["ms"], "before": "ms"}}),
         );
         let mut review = json!({"summary": "Done.", "gaps": ["Windows"], "review": "findings", "handled": ["m-1"],
+            "scope": "outside", "outside": ["A dark mode"],
             "howToTry": {"command": ["node", "serve.mjs"], "opens": "/", "note": "Made-up data."}, "answered": [],
             "findings": [{"weight": "small", "text": "Late.", "evidence": "Read.", "place": {"file": "a.rs", "line": 1}}]});
         fits::<FinishPhase>(Tool::FinishPhase, review.clone());

@@ -86,6 +86,8 @@ pub enum Ask {
     Often,
     /// If it said nothing definite the last time, and it is time to ask again.
     Due,
+    /// An approved start waits for this account to return, even without a page open.
+    Waiting,
     /// In any case. If somebody else is asking it already, that answer can be from before the owner
     /// signed in another way. So it is asked again after that one.
     Now,
@@ -1040,7 +1042,7 @@ impl Tools {
                     program: program.clone(),
                     args: vec!["stand-in".into()],
                     script,
-                    model: says.as_ref().and_then(|says| played(&says.models, asked)),
+                    model: played(says.as_ref().map_or(&[], |s| &s.models), asked),
                 }))
             }
         }
@@ -1353,6 +1355,7 @@ impl Tool {
         };
         match when {
             Ask::Often => asked.elapsed() >= FRESH,
+            Ask::Waiting => asked.elapsed() >= fault::limit("waiting for sign-in", FRESH),
             Ask::Due => known.miss.as_ref().is_some_and(|miss| {
                 let wait = AGAIN[miss.in_a_row.min(AGAIN.len()) - 1];
                 asked.elapsed() >= wait
@@ -1406,6 +1409,7 @@ impl Tool {
         let sign_in = match &why_not {
             None => Some(orchard_store::SignIn::In(who.clone())),
             Some(why) if why.signed_out => Some(orchard_store::SignIn::Out),
+            Some(why) if why.passing => Some(orchard_store::SignIn::Uncertain),
             _ => None,
         };
         let found = Found {

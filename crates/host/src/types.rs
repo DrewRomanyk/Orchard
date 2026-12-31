@@ -200,6 +200,10 @@ words! {
     /// - `clear`: nothing has to be repaired before going on.
     /// - `findings`: something has to be, or could not be checked. `gaps` and `findings` name each one.
     enum ReviewWord { Clear, Findings, }
+    /// Whether a change stayed inside the design that the owner approved.
+    ///
+    /// - `unknown`: the reviewer did not say, or it was before they were asked. That is no yes.
+    enum ReviewScope { Inside, Outside, Unknown, }
     /// - `yes`: somebody did.
     /// - `unknown`: Orchard cannot tell.
     enum SteeredWord { Yes, Unknown, }
@@ -990,6 +994,14 @@ sent! {
         /// and whenever what they approved to start by itself is saved or ends.
         pace: i64,
         ;
+        /// The Lead may accept these steps if started by hand, including those already underway.
+        lead_by_hand: Vec<String>,
+        /// The checks may accept these steps if this approval starts both the step and its successor.
+        checks_together: Vec<String>,
+        /// Only the initial choice beside “Use the new checks”. Absent where it cannot apply.
+        checks_choice: bool,
+        /// The steps of the existing approval to which this choice applies.
+        checks_under: Vec<String>,
         /// What the owner approved to start by itself. Absent once all of it has started.
         starts_itself: StartsItself,
         /// The newest such approval, also once all of it has started. Send it back as `before` when
@@ -1074,6 +1086,10 @@ sent! {
         generation: i64,
         at: String,
         word: ReviewWord,
+        scope: ReviewScope,
+        /// Each part of the change that is outside the approved design, in the reviewer's words. Only a
+        /// claim of theirs.
+        outside: Vec<String>,
         summary: String,
         /// What it should have looked at and could not.
         gaps: Vec<String>,
@@ -1363,6 +1379,7 @@ sent! {
         phase_id: Id,
         account_id: Id,
         ;
+        same: bool,
         asks: Asks,
     }
 
@@ -1578,6 +1595,8 @@ sent! {
         /// The lines across the conversation right below this message, oldest first.
         marks: Vec<LeadMark>,
         ;
+        /// The request that sent these words, on the owner's page. Absent for older messages.
+        receipt: String,
         /// Only for the owner's. It starts nothing by itself. If the Lead is not at work, what
         /// `waits` needs a tap.
         state: TalkState,
@@ -1993,10 +2012,22 @@ sent! {
         decision: Decided,
         /// Present if the owner lets the Lead accept such results and Orchard looked at this one.
         offer: LeadOffer,
+        /// Present if the owner lets the checks accept such results and Orchard looks at this one before
+        /// the owner has to. They may decide it in any case.
+        checks_first: bool,
+        /// Why the owner has it although they let the checks accept such results.
+        checks_left: String,
+        /// Tests or scripts changed in a step that the checks left to the owner.
+        checks_touched: Vec<String>,
+        /// Orchard could only name part of what the checks might use.
+        files_incomplete: bool,
         /// Absent once it is decided, and if its phase changed no files.
         test_it: TestIt,
         /// Present if its phase is the independent review.
         review: Reviewed,
+        /// What reviews of exactly this commit say is outside the approved design, oldest first. One that
+        /// went back or was replaced still counts. Absent if none says so.
+        outside: Vec<OutsideClaim>,
         /// What a review found, the heaviest first. Absent if it has no such list.
         findings: Vec<Finding>,
         /// Whether somebody wrote to its agents outside of Orchard. Absent if nobody did, and if
@@ -2044,11 +2075,30 @@ sent! {
         repair: String,
     }
 
+    struct ByChecks {
+        /// Tests, scripts and settings that the same change touches, so a check can say something else
+        /// because of it.
+        tests: Vec<String>,
+    }
+
     /// What one worker says, and never a check that passed. So show who said it.
     struct Reviewed {
         word: ReviewWord,
         /// Its run in the phase.
         generation: i64,
+        ;
+        /// Absent if nobody asked it, because it reviews a design or somebody else's pull request.
+        scope: ReviewScope,
+    }
+
+    /// What one reviewer says, and nothing that Orchard checked.
+    struct OutsideClaim {
+        result_id: Id,
+        phase_id: Id,
+        /// The run of that phase which said it.
+        generation: i64,
+        /// At least one, in the reviewer's words.
+        parts: Vec<String>,
     }
 
     /// How the owner gets exactly this commit into a folder of its own, to test it before they
@@ -2067,8 +2117,13 @@ sent! {
         at: String,
         ;
         note: String,
+        /// The request that sent the owner's note back with this result.
+        receipt: String,
         /// Present if the Lead accepted it by the owner's setting. This is its own reason.
         lead_said: String,
+        /// Present if nobody decided it: every check had passed, and the owner allows that with
+        /// “Approve and start”.
+        by_checks: ByChecks,
         /// Every required check as it was at that moment, by name. One can run again later. Absent
         /// for a decision from before Orchard kept this.
         checks: Vec<CheckThen>,
@@ -2090,6 +2145,8 @@ sent! {
         text: String,
         at: String,
         ;
+        /// The request that sent these words, on the owner's page. Absent for older messages.
+        receipt: String,
         /// How a check ended that a phase still has to hear of. Only the owner's page gets it, which
         /// names no commit. `text` is for agents and does.
         check: CheckNews,
@@ -2373,6 +2430,8 @@ sent! {
         at: String,
         text: String,
         ;
+        /// The request that sent these words, on the owner's page. Absent for older messages.
+        receipt: String,
         /// Only for the owner's. `with_lead` means that the agent at work got it.
         state: TalkState,
         /// Only for the owner's.
@@ -2536,6 +2595,10 @@ sent! {
         /// As they were when the Lead sent the list. The tap is refused if they are others now.
         phases: Vec<WorkflowPhase>,
         ;
+        /// The Lead may accept these steps if started by hand, including those already underway.
+        lead_by_hand: Vec<String>,
+        /// The checks may accept these steps if this approval starts both the step and its successor.
+        checks_together: Vec<String>,
         /// Absent if the pack is not there any more.
         pack_from: PackFrom,
     }
@@ -3499,6 +3562,13 @@ received! {
         how_to_try: Option<HowToTry>,
     }
 
+    /// Changes just the name, independently of executable settings.
+    struct RenameProject {
+        request_id: RequestId,
+        name: String,
+        was: String,
+    }
+
     struct ChangeProject {
         request_id: RequestId,
         name: String,
@@ -3645,6 +3715,8 @@ received! {
         request_id: RequestId,
         /// `Project.checks` as on screen.
         checks: Vec<CheckCommand>,
+        /// The number of the continuing approval if the owner ticked the choice again.
+        accept_under: Option<i64>,
         /// `OlderChecks.checks` as on screen.
         was: Vec<CheckCommand>,
     }
@@ -3818,6 +3890,8 @@ received! {
     /// The choice the Host resolved, before a short model name became a full one.
     struct StepChoice {
         phase_id: Id,
+        step_name: Option<String>,
+        project_id: Option<Id>,
         source: String,
         account_id: Id,
         model: Option<String>,
@@ -3854,11 +3928,17 @@ received! {
         starts_from: String,
         /// `StartsItself.tries` that the owner chose, at most 3. Absent is 0.
         tries: Option<i64>,
+        /// Orchard may accept a step by itself if every check passes on it, but never a review or the
+        /// last step. Absent is false, and then the owner accepts each one.
+        checks_accept: Option<bool>,
+        /// The exact commands beside the tap. Required when checks may accept.
+        checks_shown: Option<Vec<CheckCommand>>,
     }
 
     /// The same for a design that is approved already, and only for phases without a worker so far.
     /// It takes the place of an earlier one.
     struct StartByItself {
+        keep: Option<bool>,
         choices: Option<Vec<StepChoice>>,
         agents: Option<Vec<StepAgent>>,
         request_id: RequestId,
@@ -3878,9 +3958,12 @@ received! {
         /// `Task.plan.version` on screen.
         plan: i64,
         asks: Option<Asks>,
-        /// Both as in `ByItself`.
+        /// These as in `ByItself`.
         starts_from: String,
         tries: Option<i64>,
+        checks_accept: Option<bool>,
+        /// The exact commands beside the tap. Required when checks may accept.
+        checks_shown: Option<Vec<CheckCommand>>,
     }
 
     /// Nothing of this starts by itself any more.
@@ -4145,6 +4228,7 @@ received! {
 
     /// As `SendPullRequest`. Once it is accepted it stays so, whatever becomes of this. How far that
     /// came stands in `Task.pullRequest`.
+    #[derive(Serialize)]
     struct SendsThen {
         sends: Sends,
         instead: Option<SendingShown>,
@@ -4521,8 +4605,9 @@ received! {
         /// `Paused.number` on screen, with `starts`. What starts then waits until the project goes on.
         /// Absent if the project is not paused. If that is different now, the tap is outdated.
         pause: Option<i64>,
-        /// As in `ByItself`, for each task of `starts`. Absent without one.
+        /// Both as in `ByItself`, for each task of `starts`. Absent without one.
         tries: Option<i64>,
+        checks_accept: Option<bool>,
         /// With the same tap: Orchard may open the work of each task as a draft whose design this
         /// approves.
         drafts: Option<YesToDrafts>,
