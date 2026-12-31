@@ -1859,3 +1859,36 @@ async fn a_deleted_projects_limit_still_belongs_to_the_same_plan() -> Result<()>
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn deleting_a_success_keeps_the_model_that_answered() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let other = desk.elsewhere().await?;
+    desk.in_project(&other, async |there| {
+        let hit = there.ready("At the limit").await?;
+        large_hits(there, &hit).await?;
+        let waiting = there.ready("Waiting").await?;
+        done(there.by_itself(&waiting, &[0]).await?);
+        Ok::<_, sqlx::Error>(())
+    })
+    .await?;
+    sqlx::query("UPDATE runs SET ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute')")
+        .execute(&desk.raw)
+        .await?;
+    let task = desk.ready("Try anyway").await?;
+    let asks = Asks {
+        model: Some("alias".into()),
+        effort: None,
+    };
+    let run = done(desk.start_on(&task, 0, "codex", &asks).await?);
+    let named = orchard_store::Named {
+        model: "large".into(),
+        answered: true,
+    };
+    assert!(desk.store.name_model(&run.worker, &named).await?);
+    desk.finish(&run).await?;
+    assert!(!desk.store.to_start("home").await?.remove(0).limited);
+    delete_and_reopen(&mut desk).await?;
+    assert_eq!(desk.start_approved().await?.len(), 1);
+    Ok(())
+}

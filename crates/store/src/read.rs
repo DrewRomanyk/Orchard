@@ -821,18 +821,31 @@ pub struct Changes {
     pub artifacts: Vec<String>,
 }
 
-pub(crate) struct Limits(Vec<(String, Option<String>, AtLimit)>);
+struct Hold {
+    account: String,
+    person: Option<String>,
+    limit: AtLimit,
+    shown: bool,
+    free: Vec<Option<String>>,
+}
+
+pub(crate) struct Limits(Vec<Hold>);
 
 impl Limits {
     // Without a confirmed identity any hold on the account may apply. Keep the query's priority order.
-    pub(crate) fn for_plan(&self, id: &str, who: Option<&str>) -> Option<&AtLimit> {
-        self.0
-            .iter()
-            .rev()
-            .find(|(account, person, _)| {
-                account == id && (person.is_none() || who.is_none() || person.as_deref() == who)
-            })
-            .map(|(_, _, limit)| limit)
+    fn on_plan<'a>(&'a self, id: &'a str, who: Option<&'a str>) -> impl Iterator<Item = &'a Hold> {
+        self.0.iter().rev().filter(move |h| {
+            h.account == id && (h.person.is_none() || who.is_none() || h.person.as_deref() == who)
+        })
+    }
+
+    pub(crate) fn for_plan<'a>(&'a self, id: &'a str, who: Option<&'a str>) -> Option<&'a AtLimit> {
+        self.on_plan(id, who).find(|h| h.shown).map(|h| &h.limit)
+    }
+
+    pub(crate) fn holds(&self, id: &str, who: Option<&str>, model: Option<&str>) -> bool {
+        self.on_plan(id, who)
+            .any(|h| !h.free.iter().any(|m| m.as_deref() == model))
     }
 
     pub(crate) fn contains_key(&self, id: &str) -> bool {
@@ -847,21 +860,33 @@ pub(crate) async fn limits(
     space: &str,
     more: i64,
 ) -> Result<Limits> {
-    type Row = (String, Option<String>, String, String, i64, bool);
+    type Row = (
+        String,
+        Option<String>,
+        String,
+        String,
+        i64,
+        bool,
+        bool,
+        String,
+        Option<String>,
+    );
     let rows: Vec<Row> = sqlx::query_as(concat!(
-        crate::limits::limit_facts!(),
-        ", held AS (SELECT * FROM hits h WHERE NOT EXISTS (
-            SELECT 1 FROM worked n WHERE n.account=h.account AND n.started_at>h.ended_at
-            AND n.person IS h.person AND (h.person IS NOT NULL OR h.account NOT IN plans)
-            -- Only the chosen model proves recovery on it. A normal run still clears the
-            -- account hold of a fallback, whose own model stays held in busy_model.
-            AND (h.asked_model IS n.asked_model OR NOT n.lighter AND (h.asked_model IS NULL OR h.lighter))))
-        SELECT account, person, detail, strftime('%Y-%m-%dT%H:%M:%SZ',until_at,'unixepoch'), until_at, guessed
-        FROM held h WHERE unixepoch()-?2<until_at
-        -- A guess says nothing if a tool named the time of a limit that held at that moment. Otherwise it
-        -- would come back once that time is over.
-        AND NOT (guessed AND EXISTS (SELECT 1 FROM held k WHERE k.account=h.account AND k.person IS h.person AND NOT k.guessed
-            AND k.until_at>unixepoch(h.ended_at)))
+        crate::limits::recoveries!(),
+        ", holds AS (SELECT h.*,
+            -- A fallback keeps its own model hold even when an ordinary run clears the account display.
+            NOT recovered AND NOT (h.lighter AND EXISTS (SELECT 1 FROM worked w
+                WHERE w.account=h.account AND w.person IS h.person AND NOT w.lighter
+                AND w.started_at>h.ended_at AND (h.person IS NOT NULL OR h.account NOT IN plans))) AS shown
+            FROM recovery h),
+        timed AS (SELECT h.*,
+            -- A new hit cancels earlier proof even when a known reset takes precedence over its guess.
+            CASE WHEN guessed THEN (SELECT max(k.until_at) FROM holds k WHERE k.shown AND k.account=h.account
+                AND k.person IS h.person AND NOT k.guessed AND k.until_at>unixepoch(h.ended_at)) END AS named
+            FROM holds h)
+        SELECT account, person, detail, strftime('%Y-%m-%dT%H:%M:%SZ',until_at,'unixepoch'), until_at, guessed,
+            shown AND named IS NULL, proven, CASE WHEN recovered THEN hit_models END
+        FROM timed WHERE unixepoch()-?2<min(until_at,coalesce(named,until_at))
         -- The last row counts: what a tool said before a guess, and of those the one that takes longest.
         ORDER BY guessed DESC, until_at, ended_at"
     ))
@@ -871,16 +896,28 @@ pub(crate) async fn limits(
     .await?;
     Ok(Limits(
         rows.into_iter()
-            .map(|(account, person, said, until, until_at, guessed)| {
-                let limit = AtLimit {
-                    said,
-                    until,
-                    until_at,
-                    guessed,
-                };
-                (account, person, limit)
-            })
-            .collect(),
+            .map(
+                |(account, person, said, until, until_at, guessed, shown, proven, recovered)| {
+                    let mut free: Vec<Option<String>> = from_json(&proven)?;
+                    if let Some(names) = recovered {
+                        free.extend(from_json::<Vec<Option<String>>>(&names)?);
+                    }
+                    let limit = AtLimit {
+                        said,
+                        until,
+                        until_at,
+                        guessed,
+                    };
+                    Ok(Hold {
+                        account,
+                        person,
+                        limit,
+                        shown,
+                        free,
+                    })
+                },
+            )
+            .collect::<Result<_>>()?,
     ))
 }
 
