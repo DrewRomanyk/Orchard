@@ -1449,6 +1449,18 @@ async fn a_try_that_nobody_knows_waits_for_a_look_before_the_next() -> Result<()
         .fetch_one(&shop.desk.raw)
         .await?;
     assert!(!open, "a successful retry closes the question");
+    for happened in [true, false] {
+        assert!(
+            matches!(
+                shop.desk
+                    .store
+                    .settle_action(tap(), &first, happened, shop.now)
+                    .await?,
+                Tapped::Refused(Refusal::Outdated)
+            ),
+            "a stale page cannot answer the earlier attempt"
+        );
+    }
     assert_eq!(
         answer, "unsure",
         "a second try says nothing about the first"
