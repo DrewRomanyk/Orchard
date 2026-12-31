@@ -29,12 +29,46 @@ macro_rules! overtaken {
     };
 }
 
-/// The same for [`DraftKept::given`]. One day something else than a tap may give it, and that counts only
-/// once somebody lets it.
+/// The rule numbers are immutable within their project. Keep the live ones and a count or the last
+/// number issued, so adding and then withdrawing a rule cannot bring an old yes back.
+/// Personal settings on any task that shares the artifact count, even before confirmation.
+macro_rules! terms {
+    () => {
+        "(WITH linked AS MATERIALIZED (
+            SELECT t.id, t.project, l.confirmed FROM artifact_links l
+            JOIN tasks t ON t.space=l.space AND t.id=l.task
+            WHERE l.space=a.space AND l.artifact=a.id AND l.ended IS NULL
+        ), rules AS (
+            SELECT r.project, r.number, r.ended_at FROM action_rules r
+            WHERE r.space=a.space AND r.kind=a.kind AND r.binds IS NULL
+            AND (r.artifact IS NULL OR r.artifact=a.id)
+            AND EXISTS (SELECT 1 FROM linked l WHERE l.confirmed AND r.project=l.project
+                AND (r.task IS NULL OR r.task=l.id))
+        ), personal AS (
+            SELECT n.number, n.ended_at FROM needs_person n
+            WHERE n.space=a.space AND n.action IN ('merge','answer','flag','outside')
+            AND (n.project IS NULL
+                OR n.initiative IS NULL AND n.project IN (SELECT project FROM linked)
+                OR n.initiative IN (SELECT initiative FROM members
+                    WHERE space=a.space AND task IN (SELECT id FROM linked)))
+        )
+        SELECT json_array(
+            (SELECT json_group_array(json_array(project,number) ORDER BY project,number)
+                FROM rules WHERE ended_at IS NULL),
+            (SELECT count(*) FROM rules),
+            (SELECT json_group_array(number ORDER BY number) FROM personal WHERE ended_at IS NULL),
+            (SELECT max(number) FROM personal),
+            (SELECT number FROM kind_overrides WHERE space=a.space AND kind=a.kind AND ended_at IS NULL),
+            (SELECT max(number) FROM kind_overrides WHERE space=a.space AND kind=a.kind)))"
+    };
+}
+
+/// A yes from before Orchard kept the terms has only titles and must be given again.
 macro_rules! given {
     () => {
-        "EXISTS (SELECT 1 FROM draft_yeses y WHERE y.space=a.space AND y.artifact=a.id
-            AND y.version=a.version AND y.again=a.drafted_again AND y.by='owner' AND y.ended IS NULL)"
+        concat!("EXISTS (SELECT 1 FROM draft_yeses y WHERE y.space=a.space AND y.artifact=a.id
+            AND y.version=a.version AND y.again=a.drafted_again AND y.by='owner' AND y.ended IS NULL
+            AND y.names->'terms'=", terms!(), ")")
     };
 }
 pub(crate) const GIVEN: &str = given!();
@@ -77,6 +111,20 @@ pub struct DraftYes<'a> {
 }
 
 impl Store {
+    /// Part of what stands for each action on the after-draft page.
+    pub async fn draft_terms(&self, space: &str, artifact: &str) -> Result<String> {
+        let terms: String = sqlx::query_scalar(concat!(
+            "SELECT ",
+            terms!(),
+            " FROM artifacts a WHERE a.space=? AND a.id=?"
+        ))
+        .bind(space)
+        .bind(artifact)
+        .fetch_one(&self.0)
+        .await?;
+        Ok(mark(&terms))
+    }
+
     /// It was a draft, and somebody else than the owner ended that, or it is another version since. The
     /// owner lets their rules act at exactly this one.
     pub async fn say_yes_after_draft(
@@ -251,10 +299,12 @@ pub(crate) async fn keep_yes(
     .bind(yes.artifact)
     .execute(&mut *tx)
     .await?;
-    sqlx::query(
+    sqlx::query(concat!(
         "INSERT INTO draft_yeses(space,artifact,version,again,by,who,names,action,at)
-        VALUES (?,?,?,?,'owner',?,?,?,?)",
-    )
+        SELECT ?1,?2,?3,?4,'owner',?5,json_object('read',json(?6),'terms',json(",
+        terms!(),
+        ")),?7,?8 FROM artifacts a WHERE a.space=?1 AND a.id=?2"
+    ))
     .bind(tap.space)
     .bind(yes.artifact)
     .bind(yes.version)

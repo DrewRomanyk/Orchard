@@ -272,6 +272,8 @@ export type ActsThen = {
   title: string,
   /** Stands for exactly what it does there, so a yes is one to that. */
   shown: string,
+  /** A personal setting still requires a tap for this action. */
+  asks?: boolean,
   /** The Lead or the worker, if one of them may do it. Absent if it happens by itself. */
   who?: WhoMay,
 };

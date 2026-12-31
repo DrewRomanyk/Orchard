@@ -2896,7 +2896,7 @@ async fn the_tap_that_ends_the_draft_is_the_yes_if_it_happened() -> Result<()> {
     office.reads(&id, ADDRESS, "sent", Some(true)).await?;
     let ends = done(office.finishes(&id).await?);
     office.nothing_acts("it is one still").await?;
-    let kept = sqlx::query_as("SELECT version, by, who, names, action FROM draft_yeses");
+    let kept = sqlx::query_as("SELECT version, by, who, names->'read', action FROM draft_yeses");
     let kept: Vec<(String, String, String, String, String)> = kept.fetch_all(raw).await?;
     let one = ["sent", "owner", "drew", r#"["Print it"]"#, &ends].map(String::from);
     let [version, by, who, names, action] = one;
@@ -3579,7 +3579,9 @@ async fn the_yes_names_what_agents_may_do_from_then_on() -> Result<()> {
         let named = async |whose: &[Who]| -> Result<Vec<_>> {
             let all = store.without_asking("home", at, (KIND, &kind), whose);
             let all = all.await?.into_iter();
-            Ok(all.map(|rule| (rule.action, rule.choice.who)).collect())
+            Ok(all
+                .map(|(rule, _)| (rule.action, rule.choice.who))
+                .collect())
         };
         let everybody = [Who::ByItself, Who::Lead, Who::Worker];
         let names = named(&everybody).await?;
@@ -4617,5 +4619,51 @@ async fn a_draft_right_never_outlives_a_person_setting() -> Result<()> {
         assert_eq!(office.due(&another).await?, None);
         assert_eq!(store.may_ask("home", shown).await?, Err(Stops::RuleEnded));
     }
+    Ok(())
+}
+
+/// The same action can belong to a different rule. The old yes was for the earlier one.
+#[tokio::test]
+async fn a_draft_yes_names_the_rule_even_when_its_action_stays_the_same() -> Result<()> {
+    let (office, task, other) = with_a_rule().await?;
+    let (_, id) = office.has_a_draft(&task).await?;
+    office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+    done(office.says_yes(&id, "sent").await?);
+    let store = &office.desk.store;
+    let rule = store
+        .rules_here("home", &id, &kind(), 9)
+        .await?
+        .remove(0)
+        .rule;
+    for at in [&other, &task] {
+        let new = NewRule {
+            kind: KIND,
+            action: PRINT,
+            place: RulePlace::Task(at),
+            choice: Some(&rule.choice),
+            says: &rule.says,
+            digest: &rule.digest,
+            was: 0,
+        };
+        done(store.set_rule(tap(), &office.desk.project, new, 10).await?);
+        if at == &other {
+            assert_eq!(office.acts().await?, [task.clone()]);
+        }
+    }
+    office
+        .nothing_acts("a new rule for the same action")
+        .await?;
+    let no = Allowed::No(NotNow::Rule(No::Draft(Drafted::Unapproved)));
+    assert_eq!(office.begins(&task, &id).await?, no);
+    done(office.says_yes(&id, "sent").await?);
+    assert_eq!(office.acts().await?, [task.clone()]);
+    // A copy from before the terms were kept has titles alone.
+    sqlx::query("UPDATE draft_yeses SET names='[\"Print it\"]' WHERE ended IS NULL")
+        .execute(&office.desk.raw)
+        .await?;
+    office.nothing_acts("titles carry no terms").await?;
+    assert_eq!(office.begins(&task, &id).await?, no);
+    done(office.says_yes(&id, "sent").await?);
+    assert_eq!(office.acts().await?, [task]);
     Ok(())
 }

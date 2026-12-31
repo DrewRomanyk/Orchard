@@ -882,3 +882,100 @@ fn a_draft_after_a_design_retries_from_where_building_began() {
     has(&desk, &orchard, &task, &result(&orchard, &task));
     assert_eq!(desk.read("opened"), "7\n");
 }
+
+fn keeps_for_a_person(orchard: &Orchard, project: &str, action: &str) -> Value {
+    let here = format!("/api/projects/{project}/needs-person");
+    let all = orchard.tap(&here, &json!({ "action": action }));
+    let mut all = all.as_array().unwrap().iter();
+    let one = all.find(|one| one["action"] == action).unwrap();
+    one["here"]["number"].clone()
+}
+
+fn needs_no_person(orchard: &Orchard, project: &str, number: &Value) {
+    let end = format!("/api/projects/{project}/needs-person/end");
+    orchard.tap(&end, &json!({ "number": number, "shown": [], "lets": [] }));
+}
+
+#[test]
+fn the_yes_after_a_draft_promises_nothing_that_needs_a_person() {
+    let (desk, orchard, project) = begun(Orchard::start);
+    let task = drafts(&orchard, &project, "Alarms");
+    merges_by_itself(&orchard, &project);
+    let sent = has(&desk, &orchard, &task, &hands_in(&orchard, &task));
+    // Its workflow asks for a review, and nothing merges by itself before that ended.
+    orchard.accept(&task, "Implement", true);
+    orchard.accept_all(&task);
+    let id = text(&sent["artifactId"]).to_owned();
+    let names = || orchard.get(&format!("/api/artifacts/{id}"))["afterDraft"]["byItself"].clone();
+    assert_eq!(names()[0]["asks"], Value::Null, "{:#}", names());
+    // The right of the whole project names it in its sentence too.
+    let promised = || {
+        let may = orchard.get(&format!("/api/projects/{project}/may-create"));
+        let all = may["choices"].as_array().unwrap().iter();
+        all.filter(|one| text(&one["says"]).contains("“Merge"))
+            .count()
+    };
+    assert!(promised() > 0);
+    let number = keeps_for_a_person(&orchard, &project, "merge");
+    assert_eq!(promised(), 0, "a person has to do it");
+    let read = names();
+    assert_eq!(read[0]["asks"], true, "{read:#}");
+
+    at_github(&desk, |one| one["draft"] = false.into());
+    let now = orchard.tap(&format!("/api/artifacts/{id}/look"), &json!({}));
+    assert_eq!(now["afterDraft"]["still"], false, "{now:#}");
+    needs_no_person(&orchard, &project, &number);
+    let yes = |names: &Value| json!({ "version": now["version"], "again": 0, "byItself": names });
+    let path = format!("/api/artifacts/{id}/after-draft");
+    assert_eq!(orchard.refused(&path, &yes(&read)).0, 409);
+    assert_eq!(desk.merges(), 0);
+    orchard.tap(&path, &yes(&names()));
+    until("the choice acts", || desk.merges() == 1);
+}
+
+/// A setting can end between the look and the question, or after the question is saved.
+#[test]
+fn lifting_a_personal_setting_ends_the_yes_even_before_the_question_is_saved() {
+    for (say_yes, before_question) in [(false, false), (true, false), (true, true)] {
+        let (desk, orchard, project, hold) = held("looked for a rule");
+        let task = drafts(&orchard, &project, "Alarms");
+        let sent = has(&desk, &orchard, &task, &hands_in(&orchard, &task));
+        orchard.accept(&task, "Implement", true);
+        orchard.accept_all(&task);
+        let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+        let look = || orchard.tap(&format!("{at}/look"), &json!({}));
+        let number = keeps_for_a_person(&orchard, &project, "merge");
+        merges_by_itself(&orchard, &project);
+        at_github(&desk, |one| one["draft"] = false.into());
+        let now = look();
+        assert_eq!(now["afterDraft"]["byItself"][0]["action"], "merge");
+        assert_eq!(now["rules"][0]["kept"]["action"], "merge");
+        if before_question {
+            hold.on();
+        }
+        if say_yes {
+            orchard.tap(
+                &format!("{at}/after-draft"),
+                &json!({
+                    "version":now["version"],"again":0,"byItself":now["afterDraft"]["byItself"]
+                }),
+            );
+            if before_question {
+                hold.until_there();
+            } else {
+                until("asks the owner", || {
+                    orchard.get(&at)["actions"][0]["state"] == "asks"
+                });
+            }
+        }
+        assert_eq!(desk.merges(), 0);
+        needs_no_person(&orchard, &project, &number);
+        if before_question {
+            hold.go_on();
+        }
+        let after = look();
+        assert_eq!(after["afterDraft"]["still"], false, "{after}");
+        assert_eq!(desk.merges(), 0);
+        orchard.stop();
+    }
+}

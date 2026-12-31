@@ -680,9 +680,10 @@ impl Store {
         &self,
         space: &str,
         at: RulesFor<'_>,
-        (name, of_kind): (&str, &OfKind),
+        kind: (&str, &OfKind),
         whose: &[Who],
-    ) -> Result<Vec<RuleView>> {
+    ) -> Result<Vec<(RuleView, Option<NeedsPerson>)>> {
+        let (name, of_kind) = kind;
         let mut tx = self.0.begin().await?;
         let (project, task, artifact) = match at {
             RulesFor::Project(project) => (project.to_owned(), "", None),
@@ -712,9 +713,19 @@ impl Store {
                 continue;
             };
             // Opening accepted work again ends each yes to it, and nothing else that comes back does.
-            if rule.choice.who == Who::ByItself || !is_accepted(&mut tx, space, task).await? {
-                all.push(rule);
+            if rule.choice.who != Who::ByItself && is_accepted(&mut tx, space, task).await? {
+                continue;
             }
+            let about = match at {
+                RulesFor::Project(project) => About::Project(project),
+                RulesFor::Task(task, artifact) => About::Artifact {
+                    artifact: artifact.unwrap_or_default(),
+                    task,
+                },
+            };
+            let says = rule.choice.says_already();
+            let needs = needs_at(&mut tx, space, about, (action.as_str(), &says), kind).await?;
+            all.push((rule, needs));
         }
         Ok(all)
     }
@@ -1510,18 +1521,28 @@ pub(crate) fn what_it_is(
     does.all()
 }
 
+async fn needs_at(
+    tx: &mut SqliteConnection,
+    space: &str,
+    about: About<'_>,
+    (action, says): (&str, &Values),
+    kind: (&str, &OfKind),
+) -> Result<Option<NeedsPerson>> {
+    let mut all = Vec::new();
+    for one in what_it_is(kind, action, says) {
+        all.extend(held(tx, space, one, about).await?);
+    }
+    Ok(strictest(all.into_iter().map(|one| (one.level, one))).map(|(_, one)| one))
+}
+
 async fn needs(
     tx: &mut SqliteConnection,
     (space, artifact, action): (&str, &str, &str),
     (task, says): (&str, &Values),
-    (name, kind): (&str, &OfKind),
+    kind: (&str, &OfKind),
 ) -> Result<Option<NeedsPerson>> {
     let about = About::Artifact { artifact, task };
-    let mut all = Vec::new();
-    for one in what_it_is((name, kind), action, says) {
-        all.extend(held(tx, space, one, about).await?);
-    }
-    Ok(strictest(all.into_iter().map(|one| (one.level, one))).map(|(_, one)| one))
+    needs_at(tx, space, about, (action, says), kind).await
 }
 
 /// A question of a rule that waits for the owner.

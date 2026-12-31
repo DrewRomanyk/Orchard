@@ -39,7 +39,10 @@ pub(super) fn has_read(shown: Option<&[ActsThen]>, now: &[ActsThen]) -> bool {
     let shown = shown.unwrap_or_default();
     (now.iter()).all(|now| {
         let mut shown = shown.iter();
-        shown.any(|one| (&one.action, &one.shown, one.who) == (&now.action, &now.shown, now.who))
+        shown.any(|one| {
+            let same = (&one.action, &one.shown, one.who) == (&now.action, &now.shown, now.who);
+            same && (one.asks != Some(true) || now.asks == Some(true))
+        })
     })
 }
 
@@ -64,6 +67,16 @@ pub(super) fn read_all(shown: Option<&[ActsThen]>, now: &[ActsThen]) -> Reply<()
             "Your rules let something else happen by itself now.",
         )),
     }
+}
+
+/// Each term of an after-draft approval must still be the one on screen.
+pub(super) fn read_draft(shown: Option<&[ActsThen]>, now: &[ActsThen]) -> Reply<()> {
+    if shown.unwrap_or_default() != now {
+        return Err(outdated(
+            "What your rules can do has changed. Read them again.",
+        ));
+    }
+    Ok(())
 }
 
 /// The same for rules that let the Lead or a worker trigger an action without asking.
@@ -350,12 +363,13 @@ impl Orchard {
             let of_kind = known.of_kind_in(place);
             let kind = (&*known.kind.name, &of_kind);
             let here = self.store.without_asking(SPACE, at, kind, whose);
-            for rule in here.await? {
+            for (rule, needs) in here.await? {
                 let title = known.action_in(place, &rule.action).map(|one| one.title);
                 all.push(ActsThen {
                     title: title.unwrap_or_default(),
                     action: rule.action,
                     shown: rule.digest,
+                    asks: needs.map(|_| true),
                     who: Some(who(rule.choice.who)).filter(|who| *who != WhoMay::ByItself),
                 });
             }
@@ -389,12 +403,13 @@ impl Orchard {
             let here = self
                 .store
                 .without_asking(SPACE, at, (&known.kind.name, &of_kind), &whose);
-            for rule in here.await? {
+            for (rule, needs) in here.await? {
                 let title = known.action_in(place, &rule.action).map(|one| one.title);
                 let act = ActsThen {
                     title: title.unwrap_or_default(),
                     action: rule.action,
                     shown: rule.digest,
+                    asks: needs.map(|_| true),
                     who: None,
                 };
                 match rule.choice.who {
@@ -446,6 +461,12 @@ impl Orchard {
             let here = self.acts_for(known, known.places(&there.place), at, &whose);
             all.extend(here.await?);
         }
+        if !all.is_empty() {
+            let terms = self.store.draft_terms(SPACE, &there.id).await?;
+            for one in &mut all {
+                one.shown.push_str(&terms);
+            }
+        }
         Ok(in_order(all))
     }
 
@@ -479,7 +500,7 @@ impl Orchard {
         let known = known.ok_or_else(|| nothing_here("kind"))?;
         if !self.store.was_made(tap).await? {
             let then = self.acts_after_draft(known, &there).await?;
-            read_all(yes.by_itself.as_deref(), &then)?;
+            read_draft(yes.by_itself.as_deref(), &then)?;
         }
         let of_kind = known.of_kind(&there);
         let said = DraftYes {
@@ -828,11 +849,13 @@ const ONLY_YOU: &str = "Only you can do this now, because your rules act there f
 /// What the owner read, for what is kept with their yes.
 pub(super) fn titles(shown: Option<&[ActsThen]>) -> Vec<String> {
     let shown = shown.unwrap_or_default().iter();
-    let named = shown.map(|one| match one.who {
-        Some(WhoMay::Lead) => format!("The Lead: {}", one.title),
-        Some(WhoMay::Worker) => format!("The worker: {}", one.title),
-        _ => one.title.clone(),
-    });
+    let named = shown
+        .filter(|one| one.asks != Some(true))
+        .map(|one| match one.who {
+            Some(WhoMay::Lead) => format!("The Lead: {}", one.title),
+            Some(WhoMay::Worker) => format!("The worker: {}", one.title),
+            _ => one.title.clone(),
+        });
     named.collect()
 }
 
@@ -1057,8 +1080,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn what_asks_first_is_no_yes_to_the_same_by_itself() {
+        let one = |asks| ActsThen {
+            action: "merge".into(),
+            title: "Merge".into(),
+            shown: "k1".into(),
+            asks,
+            who: None,
+        };
+        let (acts, asks) = ([one(None)], [one(Some(true))]);
+        assert!(has_read(Some(&acts), &acts) && has_read(Some(&asks), &asks));
+        assert!(has_read(Some(&acts), &asks), "less is no news");
+        assert!(!has_read(Some(&asks), &acts));
+        assert_eq!(titles(Some(&acts)), ["Merge"]);
+        assert!(titles(Some(&asks)).is_empty(), "nobody said yes to it");
+    }
+
+    #[test]
     fn whoever_read_that_the_lead_may_did_not_read_that_it_happens_by_itself() {
         let merge = |who| ActsThen {
+            asks: None,
             action: "merge".into(),
             title: "Merge".into(),
             shown: "k1".into(),

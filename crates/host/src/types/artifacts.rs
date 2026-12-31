@@ -77,6 +77,10 @@ pub struct ActsThen {
     pub title: String,
     /// Stands for exactly what it does there, so a yes is one to that.
     pub shown: String,
+    /// A personal setting still requires a tap for this action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub asks: Option<bool>,
     /// The Lead or the worker, if one of them may do it. Absent if it happens by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]

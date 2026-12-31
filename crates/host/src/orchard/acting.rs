@@ -22,7 +22,7 @@ use super::{
     owner::{Did, did, outdated, refused, tap},
     runs::now,
     show::moment,
-    who_may::{read_all, tasks_of, titles},
+    who_may::{read_draft, tasks_of, titles},
 };
 use crate::{secret, types::*};
 
@@ -180,7 +180,7 @@ impl Orchard {
             let now = self.store.artifact(SPACE, artifact).await?;
             let now = now.ok_or_else(|| nothing_here("artifact"))?.artifact;
             let then = self.acts_after_draft(known, &now).await?;
-            read_all(new.by_itself.as_deref(), &then)?;
+            read_draft(new.by_itself.as_deref(), &then)?;
             tasks = tasks_of(&now);
         }
         let names = titles(new.by_itself.as_deref());
