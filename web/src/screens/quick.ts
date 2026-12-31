@@ -3,6 +3,7 @@ import { count, steeredSays } from "../ui/words.ts";
 import { nameOf, textAt } from "../ui/design.ts";
 import { askedWith } from "./answer.ts";
 import { olderOf } from "./facts.ts";
+import { titleOfGaps } from "./findings.ts";
 
 // Which decisions can be made in a row of Home. An answer and a list are, if the row can draw every word that they rest on. A
 // result always is: the row says in short what speaks against it, and all of that before it takes the yes.
@@ -82,7 +83,7 @@ export function against(result: PhaseResult, checks: unknown[], task: Pick<Task,
     checks.length === 0 && { all: ["This task has no checks, so nothing but the worker’s word supports this result."] },
     findings.length > 0 ? { few: foundInShort(findings), title: "What the reviewer found", all: findings }
       : review?.word === "findings" && { few: "The review says: findings", all: ["Something has to be repaired or could not be checked."] },
-    gaps.length > 0 && { few: `The ${review ? "reviewer" : "agent"} names ${count(gaps.length, "gap")}`, title: review ? "What the review could not check" : "What the worker did not show", all: gaps },
+    gaps.length > 0 && { few: `The ${review ? "reviewer" : "agent"} names ${count(gaps.length, "gap")}`, title: review ? titleOfGaps(review.word, findings) : "What the worker did not show", all: gaps },
     offer?.because !== undefined && { few: offer.note || offer.repair ? "The Lead leaves it to you" : bareEnd(offer.because), title: "Why you have this, and not the Lead", all: [offer.because, offer.note, offer.repair].filter((one) => one !== undefined && one !== "") as string[] },
     steered?.word === "yes" && { few: "Somebody also wrote to this agent", all: [steeredSays(steered)] },
     task.design.edit && newest && { few: `A newer ${word} waits for you`, all: [`${nameOf(task, newest.number)} of the ${word} waits for you. This was made with ${nameOf(task, result.revision)}.`] },

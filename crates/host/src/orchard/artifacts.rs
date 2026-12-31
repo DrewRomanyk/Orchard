@@ -13,7 +13,7 @@ use std::{
 
 use orchard_core::{
     artifact::{
-        self, Contained, Contains, Drafted, GAP, GONE, Logs, Measured, Of, Type, Value, Values,
+        self, Contained, Contains, Drafted, GAP, GONE, Logs, Measurement, Of, Type, Value, Values,
         shown,
     },
     moment::moment_of,
@@ -100,7 +100,7 @@ pub(super) struct Over {
 /// What it was, and nothing of it is kept with the look.
 #[derive(Default)]
 pub(super) struct Then {
-    pub number: Option<Measured>,
+    pub number: Option<Measurement>,
     pub logs: Option<Logs>,
 }
 

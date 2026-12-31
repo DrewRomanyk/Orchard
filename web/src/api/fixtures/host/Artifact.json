@@ -357,6 +357,7 @@
         "projectId": "pr-1",
         "rests": "The project is paused.",
         "says": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
+        "taskId": "t-1",
         "waitsFor": [
           {
             "is": "failed",
@@ -723,6 +724,7 @@
         "projectId": "pr-1",
         "rests": "The project is paused.",
         "says": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
+        "taskId": "t-1",
         "waitsFor": [
           {
             "is": "failed",

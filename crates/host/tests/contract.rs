@@ -191,6 +191,17 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("DesignFinding", review.findings.iter().map(json).collect());
     let answers = review.findings.iter().filter_map(|one| one.answer.as_ref());
     add("FindingAnswer", answers.map(json).collect());
+    let looked = change_review();
+    let nobody = ChangeReview {
+        made_by: None,
+        ..change_review()
+    };
+    add("ChangeReview", vec![json(&looked), json(&nobody)]);
+    add("ChangeFinding", looked.findings.iter().map(json).collect());
+    let answers = looked.findings.iter().filter_map(|one| one.answer.as_ref());
+    add("ChangeAnswer", answers.map(json).collect());
+    let chosen = looked.findings.iter().filter_map(|one| one.chosen.as_ref());
+    add("FindingChosen", chosen.map(json).collect());
     let alone = OffStep {
         part_of: None,
         ..off_step()
@@ -1112,6 +1123,7 @@ fn the_host_reads_what_the_client_sends() {
         assert_eq!(&keys(&body), all, "{name}");
         match name {
             "NewProject" => reads::<NewProject>(name, &body, required),
+            "RenameProject" => reads::<RenameProject>(name, &body, required),
             "ChangeProject" => reads::<ChangeProject>(name, &body, required),
             "SetIdentity" => reads::<SetIdentity>(name, &body, required),
             "SetUpstream" => reads::<SetUpstream>(name, &body, required),
@@ -1226,6 +1238,7 @@ fn the_host_reads_what_the_client_sends() {
             "FinishPullRequest" => reads::<FinishPullRequest>(name, &body, required),
             "LeavePullRequest" => reads::<LeavePullRequest>(name, &body, required),
             "BringKind" => reads::<BringKind>(name, &body, required),
+            "SendFindings" => reads::<SendFindings>(name, &body, required),
             "AcceptBrief" => reads::<AcceptBrief>(name, &body, required),
             "TakeOutKind" => reads::<TakeOutKind>(name, &body, required),
             "AgreeToKind" => reads::<AgreeToKind>(name, &body, required),
