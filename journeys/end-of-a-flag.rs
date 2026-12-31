@@ -3454,3 +3454,158 @@ async fn a_linked_deployment_counts_even_before_its_first_answer() -> Result<()>
     assert_eq!(shop.desk.start_approved().await?.len(), 1);
     Ok(())
 }
+
+/// A linked place that never answered cannot be silently dropped to make a yes.
+#[tokio::test]
+async fn a_changed_list_of_places_starts_the_evidence_again() -> Result<()> {
+    for late in [false, true] {
+        let mut shop = Shop::everyone_has(MENU).await?;
+        let commit = shop.is_ready("menu").await?;
+        shop.desk
+            .store
+            .deployment_kinds("home", &["deploy".into()])
+            .await?;
+        let stage = in_kind(&shop.desk, "staging", &shop.task, "deploy").await?;
+        shop.places
+            .insert("staging", (stage.clone(), BTreeMap::new()));
+        assert!(!shop.view("menu").await?.runs_everywhere);
+        shop.look_at_place("production").await?;
+        shop.look_at_flag("menu").await?;
+        let prod = &shop.places["production"].0;
+        let pending = shop
+            .desk
+            .store
+            .begin_look("home", prod, shop.now)
+            .await?
+            .unwrap();
+        shop.takes_from(&shop.task, &stage).await?;
+        shop.now -= DAY;
+        if late {
+            let answer = Contained {
+                is: Contains::Yes,
+                asked: true,
+                ..Contained::cannot_tell(&commit, "Running.")
+            };
+            let reply = look("production", "7".into(), vec![], Some(vec![answer]));
+            let kept = shop
+                .desk
+                .store
+                .keep_look(
+                    "home",
+                    prod,
+                    pending,
+                    &OfKind::default(),
+                    Seen::Reading(&reply),
+                    shop.now,
+                )
+                .await?;
+            assert!(matches!(kept, Kept::Kept { .. }));
+        }
+        let view = shop.view("menu").await?;
+        assert!(
+            !view.runs_everywhere && view.next != Some(Next::Asks(Ask::Delete)),
+            "unlink, late={late}"
+        );
+        shop.look_at_place("production").await?;
+        shop.look_at_flag("menu").await?;
+        assert_eq!(shop.view("menu").await?.next, Some(Next::Asks(Ask::Delete)));
+        shop.now += 40 * DAY;
+        let same = in_kind(&shop.desk, "staging", &shop.task, "deploy").await?;
+        assert_eq!(stage, same);
+        shop.runs("staging", &commit, Contains::Yes).await?;
+        assert!(
+            !shop.view("menu").await?.runs_everywhere,
+            "relink needs a new production look"
+        );
+        shop.look_at_place("production").await?;
+        shop.look_at_flag("menu").await?;
+        assert_eq!(shop.view("menu").await?.next, Some(Next::Asks(Ask::Delete)));
+    }
+    Ok(())
+}
+
+/// No store state or production rule in the oracle. Read the history backwards
+/// until the last break. A yes has to precede an absence in that suffix.
+#[tokio::test]
+async fn every_order_of_the_two_answers_and_the_gaps() -> Result<()> {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Event {
+        Live,
+        Gone,
+        Unclear,
+        Restart,
+        Resumed,
+        Relinked,
+        Rollback,
+    }
+    use Event::*;
+    let alphabet = [Live, Gone, Unclear, Restart, Resumed, Relinked, Rollback];
+    let mut shop = Shop::everyone_has(MENU).await?;
+    shop.desk
+        .store
+        .deployment_kinds("home", &["deploy".into()])
+        .await?;
+    let stage = in_kind(&shop.desk, "staging", &shop.task, "deploy").await?;
+    shop.places
+        .insert("staging", (stage.clone(), BTreeMap::new()));
+    let commit = shop.is_taken_out("menu").await?;
+    let wait = shop.desk.ready("Next menu").await?;
+    done(
+        shop.desk
+            .set(&wait, None, &[until(&shop.task, Point::FlagEveryone)])
+            .await?
+            .unwrap(),
+    );
+    shop.flags.get_mut("menu").unwrap().is_there = false;
+    let mut checked = 0;
+    for len in 0..=4 {
+        for mut n in 0..alphabet.len().pow(len) {
+            let mut history = Vec::new();
+            // As at startup, no answer from a previous history is usable.
+            shop.desk.store.forget_reads().await?;
+            shop.desk.merged(&shop.task, true).await?;
+            for step in 0..len {
+                let event = alphabet[n % alphabet.len()];
+                n /= alphabet.len();
+                history.push(event);
+                shop.now = BEGIN + if step % 2 == 0 { 40 * DAY } else { DAY };
+                match event {
+                    Live => {
+                        shop.runs("production", &commit, Contains::Yes).await?;
+                        shop.runs("staging", &commit, Contains::Yes).await?;
+                    }
+                    Gone => {
+                        shop.look_at_flag("menu").await?;
+                    }
+                    Unclear => shop.runs("staging", &commit, Contains::CannotTell).await?,
+                    Restart => {
+                        shop.desk.store.forget_reads().await?;
+                        shop.desk.merged(&shop.task, true).await?;
+                    }
+                    Resumed => {
+                        shop.desk.drop(&shop.task).await?;
+                        shop.desk.take_up(&shop.task).await?;
+                    }
+                    Relinked => {
+                        shop.takes_from(&shop.task, &stage).await?;
+                        in_kind(&shop.desk, "staging", &shop.task, "deploy").await?;
+                    }
+                    Rollback => shop.runs("production", &commit, Contains::No).await?,
+                }
+            }
+            let mut suffix = history
+                .iter()
+                .rev()
+                .take_while(|e| matches!(e, Live | Gone));
+            let may = suffix.any(|e| *e == Gone) && suffix.any(|e| *e == Live);
+            let view = shop.view("menu").await?;
+            let released = shop.desk.plan(&wait).await?.waits[0].reads
+                == orchard_core::point::Reading::Reached;
+            assert_eq!(view.next == Some(Next::Over), may, "end {history:?}");
+            assert_eq!(released, may, "release {history:?}");
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 2801);
+    Ok(())
+}

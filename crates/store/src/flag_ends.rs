@@ -282,7 +282,7 @@ async fn interrupt(
     source: Option<&str>,
 ) -> Result<()> {
     // The caller skips continuing yes answers.
-    let again = event.again(false);
+    let again = event.again();
     if again.places {
         sqlx::query(
             "UPDATE artifact_links AS l SET deploy_after=a.looks FROM artifacts a, tasks t
@@ -307,8 +307,9 @@ async fn interrupt(
             ON CONFLICT(space,artifact) DO UPDATE SET after_look=excluded.after_look"
         ).bind(space).bind(task).bind(project).execute(&mut *tx).await?;
     }
-    if again.absence {
-        sqlx::query(&format!(
+    // All of these changes require a new absence, even if a known
+    // percentage would stand on its own.
+    sqlx::query(&format!(
             "{REQUIRE_LOOK}rollout IN (SELECT r.id FROM rollouts r
                 JOIN tasks t ON t.space=r.space AND t.id=r.task JOIN artifacts a ON a.space=r.space AND a.id=r.artifact
                 WHERE r.space=?1 AND (?2 IS NULL OR t.id=?2) AND (?3 IS NULL OR t.project=?3)
@@ -316,7 +317,6 @@ async fn interrupt(
         )).bind(space).bind(task).bind(project).bind(source)
             .bind(again.flag)
             .execute(tx).await?;
-    }
     Ok(())
 }
 
