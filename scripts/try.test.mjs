@@ -712,6 +712,8 @@ test("the try summary and the local answer count the same tests even when the jo
 test("works", () => {});
 test("breaks", () => { throw new Error("## misleading title"); });
 test.skip("later", () => {});`);
+  git("add", "scripts/a.test.mjs");
+  git("commit", "--quiet", "--message", "Tests to try");
   for (const [words, code, title] of [
     ["", 1, "1 failed, 1 passed, 1 skipped"],
     [" works", 0, "all passed (1 passed, 0 skipped)"],
