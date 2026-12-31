@@ -435,7 +435,50 @@ fn a_failure_seen_while_dropped_keeps_its_next_try_only_until_the_rule_ends() {
     let request = &ended["actions"][0]["request"];
     assert_eq!(request["stopped"], "rule", "{request}");
     assert!(request["nextAt"].is_null(), "{request}");
+    assert_eq!(events(&desk.look()), ["request.failed"]);
     assert_eq!(desk.wishes(), 1);
+    desk.stop();
+}
+
+#[test]
+fn a_drop_at_the_last_look_holds_the_retry_and_gives_no_rule_to_a_new_tap() {
+    let mut hold = None;
+    let desk = Desk::open(with_a_bot(), |place| {
+        let (host, held) = Orchard::start_and_hold_at(place, "looked for a rule");
+        hold = Some(held);
+        host
+    });
+    let (host, task, hold) = (&desk.host, &desk.task, hold.unwrap());
+    host.tap(&desk.rules(), &desk.rule(json!({"when": "tested"})));
+    desk.passes();
+    desk.until_asked(1, "asked");
+    desk.bot("failed");
+    desk.look();
+    hold.on();
+    desk.pause_over();
+    hold.until_there();
+    let there = host.task(task);
+    let path = format!("/api/tasks/{task}");
+    host.tap(&format!("{path}/drop"), &dropping(&there));
+    hold.go_on();
+    let dropped = desk.look();
+    assert!(
+        dropped["actions"][0]["request"]["nextAt"].is_string(),
+        "{dropped}"
+    );
+    assert_eq!(desk.wishes(), 1);
+
+    // Only the owner asks again. Taking the task up gives neither request a next try.
+    let asked = host.tap(&at(&desk.artifact, "/act"), &desk.tap());
+    assert_eq!(asked["state"], "asked", "{asked}");
+    let up = json!({"publication": approval(&there)["publication"]});
+    host.tap(&format!("{path}/take-up"), &up);
+    desk.bot("failed");
+    let now = desk.look();
+    assert_eq!(now["actions"][0]["request"]["stopped"], "no_rule", "{now}");
+    assert!(now["actions"][1]["request"]["nextAt"].is_null(), "{now}");
+    assert_eq!(events(&desk.look()), ["request.failed"]);
+    assert_eq!(desk.wishes(), 2);
     desk.stop();
 }
 
