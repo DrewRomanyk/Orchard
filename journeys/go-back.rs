@@ -1836,15 +1836,29 @@ fn a_single_agent_approval_upgrades_and_going_back_restores_no_right() {
     let (path, body) = by_itself(&host, &host.task(&task), STAND_IN, &[PART, "Verify"]);
     let approved = host.tap(&path, &body)["startsItself"].clone();
     host.stop();
-    for column in ["agent", "person", "model", "effort", "retired"] {
+    for column in [
+        "agent",
+        "person",
+        "model",
+        "effort",
+        "retired",
+        "unidentified",
+        "keep_model",
+    ] {
         place.rows(&format!(
             "ALTER TABLE beforehand_phases DROP COLUMN {column}"
         ));
     }
     place.rows("ALTER TABLE beforehand DROP COLUMN lost_phase");
+    place.rows("ALTER TABLE beforehand DROP COLUMN exact_models");
     let old = make_older(&place);
     let host = Orchard::start(&place);
     let upgraded = host.task(&task)["startsItself"].clone();
+    assert!(
+        place
+            .rows("SELECT number FROM beforehand WHERE exact_models<>0")
+            .is_empty()
+    );
     for key in ["holds", "accountId", "phaseIds", "asks", "number"] {
         assert_eq!(upgraded[key], approved[key]);
     }

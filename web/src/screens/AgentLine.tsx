@@ -22,7 +22,7 @@ import { hasLimits } from "./whatIsLeft.ts";
 export function AgentWords({ account, of = {}, ...rest }: { account: Account; of?: Knows | undefined; exact?: boolean }) {
   return (
     <>
-      <Is account={account} of={{ ...of, next: true }} {...rest} inSentence />
+      <Is account={account} of={{ ...of, next: true }} listed={rest.exact === true} {...rest} inSentence />
       <Paid account={account} />
     </>
   );

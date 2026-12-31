@@ -3,19 +3,22 @@
 
 use super::{Orchard, Reply, SPACE, blocking, owner::outdated};
 use crate::types::{Account, AccountKind, Asks, OfferedModel, StepAgent, StepChoice, StepPlan};
+use orchard_core::beforehand::{Decision, Model, Moment, Payer, decide};
 use orchard_store::Tap;
 
-fn unavailable(account: &Account) -> Option<String> {
+fn payer(account: &Account) -> Payer {
     if account.plugin.is_some() || (!account.available && account.limit.is_none()) {
-        return Some(
-            account
-                .why
-                .clone()
-                .unwrap_or_else(|| "Choose an available account.".into()),
-        );
+        Payer::SignedOut
+    } else if account.signed_in.is_none() && account.runs_as.is_none() {
+        Payer::Uncertain
+    } else {
+        Payer::Same
     }
-    (account.signed_in.is_none() && account.runs_as.is_none())
-        .then(|| "The tool has not said who is signed in.".into())
+}
+
+fn unavailable(account: &Account) -> Option<String> {
+    let at = Moment::Approve;
+    decide(at, payer(account), Model::Known).reason(at, &account.name, "the start")
 }
 
 fn offered(models: &[OfferedModel], name: Option<&str>) -> Option<usize> {
@@ -70,16 +73,19 @@ fn resolve(choice: &StepChoice, accounts: &[(Account, Vec<OfferedModel>)]) -> St
         plan.may_spend =
             super::beforehand::spending(&account.name, super::show::spending(account.budget))
                 .is_ok();
-        if let Some(index) = offered(list, named) {
+        if let Some(index) = offered(list, named).filter(|_| choice.source != "same") {
             let one = &list[index];
             model = Some(one.stands_for.as_ref().unwrap_or(&one.name).clone());
-        } else if let Some(name) = named {
-            plan.missing = (!list.is_empty()).then_some(true);
-            let short = name.strip_suffix("[1m]").unwrap_or(name);
-            plan.needs_full_name = (list.is_empty()
-                && matches!(account.kind, AccountKind::Codex | AccountKind::Claude)
-                && short.bytes().all(|c| c.is_ascii_lowercase()))
-            .then_some(true);
+        }
+        if let Some(name) = model.as_deref() {
+            let named_tool = matches!(account.kind, AccountKind::Codex | AccountKind::Claude);
+            let evidence = super::asks::evidence(list, name, named_tool);
+            let decision = decide(Moment::Approve, payer(account), evidence);
+            plan.missing = (decision == Decision::Refuse(Model::Missing)).then_some(true);
+            plan.needs_full_name =
+                matches!(decision, Decision::Refuse(Model::Unreadable | Model::Alias))
+                    .then_some(true);
+            plan.blocked = decision.reason(Moment::Approve, &account.name, name);
         }
     } else {
         plan.blocked = Some("Choose an account.".into());
@@ -177,9 +183,15 @@ impl Orchard {
         for choice in choices {
             if !matches!(
                 choice.source.as_str(),
-                "owner" | "task" | "workflow" | "lead" | "previous"
-            ) || (matches!(choice.source.as_str(), "workflow" | "task")
-                && choice.account_id != default.0)
+                "owner" | "task" | "workflow" | "lead" | "previous" | "same"
+            ) || (choice.source == "same"
+                && (choice.model.is_some()
+                    || !agents
+                        .unwrap_or_default()
+                        .iter()
+                        .any(|a| a.phase_id == choice.phase_id)))
+                || (matches!(choice.source.as_str(), "workflow" | "task" | "same")
+                    && choice.account_id != default.0)
             {
                 return Err(changed());
             }
@@ -204,6 +216,63 @@ mod tests {
     use orchard_core::{AccountKind as Kind, Budget};
     use orchard_store::AccountView;
     use std::path::Path;
+
+    #[test]
+    fn the_host_names_the_same_wait_as_the_page() {
+        let page: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../web/tests/start-decisions.json"))
+                .unwrap();
+        for (key, at, step) in [
+            ("approve", Moment::Approve, "the start"),
+            ("start", Moment::Start, "Build"),
+            ("retry", Moment::Retry, "the retry"),
+            ("answer", Moment::Answer, "the start"),
+        ] {
+            let row = &page["moments"][key];
+            for (i, payer) in [
+                Payer::Same,
+                Payer::SignedOut,
+                Payer::Uncertain,
+                Payer::Changed,
+                Payer::CannotProve,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                assert_eq!(page["payers"][i], format!("{payer:?}"));
+                for (j, model) in [
+                    Model::Known,
+                    Model::Alias,
+                    Model::Unreadable,
+                    Model::Missing,
+                    Model::Legacy,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    assert_eq!(page["models"][j], format!("{model:?}"));
+                    let line = if i == 0 {
+                        &row["same"][j]
+                    } else {
+                        &row["others"][i - 1]
+                    };
+                    let expected = line.as_str().map(|id| page["words"][id].as_str().unwrap());
+                    let decision = decide(at, payer, model);
+                    let what = if matches!(decision, Decision::Refuse(_)) {
+                        "opus"
+                    } else {
+                        step
+                    };
+                    assert_eq!(
+                        decision.reason(at, "Claude Code", what).as_deref(),
+                        expected,
+                        "{at:?} {payer:?} {model:?}"
+                    );
+                    assert_eq!(decision == Decision::Start, expected.is_none());
+                }
+            }
+        }
+    }
 
     #[test]
     fn the_agent_shown_and_the_one_that_may_start_agree() {
@@ -262,11 +331,14 @@ mod tests {
                         };
                         assert_eq!(plan.account_id, id);
                         assert_eq!(plan.asks.as_ref(), Some(&asks));
-                        assert_eq!(matches_shown(&plan, (id, Some(&asks))), identity == "in");
+                        assert_eq!(
+                            matches_shown(&plan, (id, Some(&asks))),
+                            identity == "in" && listed
+                        );
                         assert_eq!(plan.may_spend, may_spend(&selected).is_ok());
                         assert_eq!(
                             plan.blocked.is_none() && plan.may_spend,
-                            identity == "in" && budget == Budget::NoLimit
+                            identity == "in" && listed && budget == Budget::NoLimit
                         );
                         assert!(!matches_shown(&plan, ("other", Some(&asks))));
                         assert!(!matches_shown(&plan, (id, None)));

@@ -22,7 +22,7 @@ export function HowOften({ tries, set, ...what }: { tries: number; set: (tries: 
   return (
     <>
       <p className="text-muted-foreground">
-        <Inert text={triesSay({ tries, ...what })} /> · <button type="button" aria-label="Change how often it tries again" className="link relative touch:after:absolute touch:after:inset-x-0 touch:after:top-1/2 touch:after:min-h-touch touch:after:-translate-y-1/2" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>Change</button>
+        <Inert text={triesSay({ tries, ...what })} /> · <button type="button" aria-label="Change how often it tries again" className="link touch:min-h-touch touch:-my-3" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>Change</button>
       </p>
       {open && (
         <fieldset id={id}>

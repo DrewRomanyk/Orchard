@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
     AccountKind, Budget, Disposition, Pace, RoutePolicy, Trigger,
-    beforehand::{Ended, Since, ended},
+    beforehand::{Decision, Ended, Model, Moment, Payer, Since, decide, ended},
     handoff::{Asker, Blocked},
     needs_person::Action,
     phase::Status,
@@ -30,6 +30,7 @@ use crate::{
 /// A complete exception to the task choice. A missing model lets this tool choose.
 #[derive(Clone, Debug)]
 pub struct StepAgent {
+    pub same_model: bool,
     pub phase: String,
     pub account: String,
     pub policy: RoutePolicy,
@@ -137,6 +138,7 @@ pub struct Upcoming {
 /// The owner answered a question or sent a result back, and the phase goes on because of that tap.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GoesOnView {
+    pub waiting: Option<String>,
     /// As [`StartsView::number`]. [`Store::ask_first`] takes it back.
     pub number: i64,
     /// The one of the run that asked, and what the owner chose for that.
@@ -148,6 +150,7 @@ pub struct GoesOnView {
 /// A phase that may start or go on now, because the owner said so.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToStart {
+    pub exact_models: bool,
     pub task: String,
     pub phase: String,
     pub account: String,
@@ -188,6 +191,7 @@ pub(crate) struct ApprovedAgent {
 /// The newest one of a task, or for a phase with an answer.
 #[derive(Clone)]
 pub(crate) struct Beforehand {
+    pub exact_models: bool,
     pub number: i64,
     pub default: ApprovedAgent,
     pub agents: BTreeMap<String, ApprovedAgent>,
@@ -195,6 +199,7 @@ pub(crate) struct Beforehand {
     pub at: i64,
     pub ended: Option<Ended>,
     pub lost: Option<String>,
+    pub uncertain: bool,
     /// One of its phases that works now.
     pub working: Option<String>,
     /// It is for an answer, and names the phase that asked.
@@ -222,6 +227,24 @@ pub(crate) struct Named {
 }
 
 impl Beforehand {
+    pub(crate) fn decision(&self, at: Moment) -> Decision {
+        let payer = match self.lost.as_deref() {
+            None => Payer::Same,
+            Some(_) if self.ended.is_some() => Payer::Changed,
+            Some(_) if self.uncertain => Payer::Uncertain,
+            Some(id) if self.on(id).signed_in.is_none() && !self.on(id).kind.says_who() => {
+                Payer::CannotProve
+            }
+            Some(_) => Payer::SignedOut,
+        };
+        decide(at, payer, Model::Known)
+    }
+
+    pub(crate) fn waiting(&self, at: Moment, step: &str) -> Option<String> {
+        let agent = self.on(self.lost.as_deref()?);
+        self.decision(at).reason(at, &agent.name, step)
+    }
+
     pub fn on(&self, phase: &str) -> &ApprovedAgent {
         self.agents.get(phase).unwrap_or(&self.default)
     }
@@ -271,6 +294,7 @@ impl Beforehand {
     pub fn goes_on(&self) -> impl Iterator<Item = (String, GoesOnView)> {
         self.phases.iter().map(|phase| {
             let view = GoesOnView {
+                waiting: self.waiting(Moment::Answer, "the start"),
                 number: self.number,
                 account: self.default.account.clone(),
                 asks: self.default.asks.clone(),
@@ -424,20 +448,33 @@ impl Store {
         };
         // Where the way names somebody now, a yes that names nobody can have been for another payer.
         let agent = one.on(phase);
-        let known = signed_in.is_some() || !agent.kind.says_who();
-        if signed_in.is_none() && (agent.signed_in.is_some() || !known) {
-            sqlx::query("UPDATE beforehand_phases SET unidentified=1 WHERE number=? AND phase=?")
+        let at = if one.answers {
+            Moment::Answer
+        } else if again.is_some() {
+            Moment::Retry
+        } else {
+            Moment::Start
+        };
+        let payer = match (agent.signed_in.as_deref(), signed_in) {
+            (Some(_), None) => Payer::Uncertain,
+            (None, None) if agent.kind.says_who() => Payer::Uncertain,
+            (expected, seen) if expected != seen => Payer::Changed,
+            _ => Payer::Same,
+        };
+        let hold = match decide(at, payer, Model::Known) {
+            Decision::Start => None,
+            Decision::Wait => {
+                Some("UPDATE beforehand_phases SET unidentified=1 WHERE number=?1 AND phase=?2")
+            }
+            Decision::AskAgain => {
+                Some("UPDATE beforehand SET ended='signed_in', lost_phase=?2 WHERE number=?1")
+            }
+            Decision::Refuse(_) => return Ok(Err(Refusal::Handoff(Blocked::Denied))),
+        };
+        if let Some(sql) = hold {
+            sqlx::query(sql)
                 .bind(one.number)
                 .bind(phase)
-                .execute(&mut *tx)
-                .await?;
-            tx.commit().await?;
-            return Ok(Err(Refusal::Handoff(Blocked::AskOwner)));
-        }
-        if agent.signed_in.as_deref() != signed_in {
-            sqlx::query("UPDATE beforehand SET ended='signed_in', lost_phase=? WHERE number=?")
-                .bind(phase)
-                .bind(one.number)
                 .execute(&mut *tx)
                 .await?;
             tx.commit().await?;
@@ -485,6 +522,8 @@ impl Store {
             }
         };
         if let Ok(handed) = &handed {
+            sqlx::query("UPDATE beforehand_phases SET keep_model=? WHERE number=? AND phase=? AND keep_model IS NOT NULL")
+                .bind(handed.worker.generation).bind(one.number).bind(phase).execute(&mut *tx).await?;
             if let Some(no) = &again {
                 went_on(&mut tx, &handed.worker, &one, no).await?;
             }
@@ -566,7 +605,15 @@ async fn given(
 ) -> Result<Vec<(String, Beforehand)>> {
     let mut all = answered(tx, space, task).await?;
     all.extend(read(tx, space, task).await?);
-    all.retain(|(_, one)| one.ended.is_none() && one.lost.is_none() && one.has_left());
+    all.retain(|(_, one)| {
+        one.ended.is_none()
+            && one.decision(if one.answers {
+                Moment::Answer
+            } else {
+                Moment::Start
+            }) == Decision::Start
+            && one.has_left()
+    });
     Ok(all)
 }
 
@@ -626,6 +673,7 @@ pub(crate) async fn ready(
             }
             let (about, tapped) = (About::Phase(&phase), one.answers.then_some(one.at));
             found.push(ToStart {
+                exact_models: one.exact_models,
                 needs: held_since(&mut *tx, space, Action::Start, about, tapped).await?,
                 task: task.id.clone(),
                 phase,
@@ -719,6 +767,7 @@ pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str) -> Result<Ve
                 let (about, tapped) = (About::Phase(&phase.id), one.answers.then_some(one.at));
                 let agent = one.on(&phase.id);
                 all.push(ToStart {
+                    exact_models: one.exact_models,
                     needs: held_since(&mut *tx, space, Action::Start, about, tapped).await?,
                     task: task.clone(),
                     phase: phase.id.clone(),
@@ -850,7 +899,7 @@ pub(crate) fn told(starts: Option<ByItself<'_>>) -> String {
         let agents: Vec<_> = starts
             .agents
             .iter()
-            .map(|a| (&a.phase, &a.account, &a.signed_in, &a.asks))
+            .map(|a| (&a.phase, &a.account, &a.signed_in, &a.asks, a.same_model))
             .collect();
         json(&(said, starts.signed_in, agents))
     })
@@ -895,12 +944,14 @@ pub(crate) async fn add(
             return Ok(Err(Refusal::Outdated));
         }
     }
-    let choices = std::iter::once((account, starts.policy, starts.signed_in)).chain(
-        starts
-            .agents
-            .iter()
-            .map(|a| (a.account.as_str(), a.policy, a.signed_in.as_deref())),
-    );
+    let choices = std::iter::once((account, starts.policy, starts.signed_in))
+        .filter(|_| phases.len() != named.len())
+        .chain(
+            starts
+                .agents
+                .iter()
+                .map(|a| (a.account.as_str(), a.policy, a.signed_in.as_deref())),
+        );
     for (account, policy, person) in choices {
         let Some(stored) = stored_policy(tx, space, account).await? else {
             return Ok(Err(Refusal::Missing));
@@ -1032,9 +1083,9 @@ async fn write(
     let space = tap.space;
     let at = tick(tx).await?;
     let number: i64 = sqlx::query_scalar(
-        "INSERT INTO beforehand(space,task,at,by,account,signed_in,asked_model,asked_effort,
+        "INSERT INTO beforehand(exact_models,space,task,at,by,account,signed_in,asked_model,asked_effort,
             answers,without,tries,designs,publication,revision,plan)
-        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, p.designs,
+        SELECT 1,?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, p.designs,
             (SELECT max(number) FROM step_yeses WHERE space=?1 AND phase=p.id),
             (SELECT max(number) FROM revisions WHERE space=?1 AND task=?2),
             (SELECT version FROM plans WHERE space=?1 AND task=?2)
@@ -1056,7 +1107,7 @@ async fn write(
     .await?;
     for (phase, follows) in phases {
         let agent = on.agents.iter().find(|a| a.phase == *phase);
-        sqlx::query("INSERT INTO beforehand_phases(number,space,phase,follows,agent,person,model,effort) VALUES (?,?,?,?,?,?,?,?)")
+        sqlx::query("INSERT INTO beforehand_phases(number,space,phase,follows,agent,person,model,effort,keep_model) VALUES (?,?,?,?,?,?,?,?,?)")
             .bind(number)
             .bind(space)
             .bind(phase)
@@ -1065,6 +1116,7 @@ async fn write(
             .bind(agent.and_then(|a| a.signed_in.as_ref()))
             .bind(agent.and_then(|a| a.asks.model.as_ref()))
             .bind(agent.and_then(|a| a.asks.effort.as_ref()))
+            .bind(agent.filter(|a| a.same_model).map(|_| 0_i64))
             .execute(&mut *tx)
             .await?;
     }
@@ -1105,10 +1157,7 @@ async fn select(
     which: &str,
 ) -> Result<Vec<(String, Beforehand)>> {
     let sql = format!(
-        "SELECT b.number, b.task, b.account, a.name, a.kind, b.by, b.at, b.ended, b.because, b.signed_in, coalesce(b.lost_phase, (SELECT s.phase FROM beforehand_phases s
-            JOIN phase_facts f ON f.space=s.space AND f.phase=s.phase
-            WHERE s.number=b.number AND s.unidentified=1 AND s.retired=0
-            AND NOT (f.accepted OR f.left_out) ORDER BY f.position LIMIT 1)) AS lost_phase,
+        "SELECT b.number, b.exact_models, b.task, b.account, a.name, a.kind, b.by, b.at, b.ended, b.because, b.signed_in, b.lost_phase,
         b.answers IS NOT NULL AS answers, b.without, b.asked_model, b.asked_effort, b.tries,
         (SELECT count(n) FROM went_on g WHERE g.number=b.number) AS used,
         c.id AS change, c.name AS change_name,
@@ -1152,7 +1201,7 @@ async fn select(
         let tries: i64 = row.try_get("tries")?;
         // Only a yes with tries asks further, because this is read for every task again and again.
         let phases = sqlx::query(
-            "SELECT p.id, p.position, b.follows, b.agent, b.person, b.model, b.effort,
+            "SELECT p.id, p.position, b.follows, b.unidentified, b.agent, b.person, b.model, b.effort,
             a.name, a.kind, a.budget NOT IN ('not_set','spent') AS may_spend, EXISTS (SELECT 1 FROM workers w
                 WHERE w.space=p.space AND w.phase=p.id AND w.generation>b.follows) AS begun,
             ?2=0 OR coalesce((SELECT f.accepted OR f.left_out FROM phase_facts f
@@ -1182,6 +1231,9 @@ async fn select(
         let mut agents = BTreeMap::new();
         let mut begun = Vec::new();
         let mut pending = Vec::new();
+        let mut lost: Option<String> = row.try_get("lost_phase")?;
+        let mut uncertain = false;
+        let used: i64 = row.try_get("used")?;
         for step in phases {
             let phase = Named {
                 id: step.try_get("id")?,
@@ -1205,7 +1257,13 @@ async fn select(
                     },
                 );
             }
-            if step.try_get("begun")? {
+            let started: bool = step.try_get("begun")?;
+            let paused: i64 = step.try_get("unidentified")?;
+            if lost.is_none() && paused != 0 && (!started || (!phase.over && used < tries)) {
+                lost = Some(phase.id.clone());
+                uncertain = paused == 2;
+            }
+            if started {
                 begun.push(phase);
             } else {
                 pending.push(phase);
@@ -1213,6 +1271,7 @@ async fn select(
         }
         let one = Beforehand {
             number,
+            exact_models: row.try_get("exact_models")?,
             default: ApprovedAgent {
                 account: row.try_get("account")?,
                 name: row.try_get("name")?,
@@ -1222,7 +1281,8 @@ async fn select(
                 may_spend: row.try_get("may_spend")?,
             },
             agents,
-            lost: row.try_get("lost_phase")?,
+            lost,
+            uncertain,
             by: row.try_get("by")?,
             at: row.try_get("at")?,
             ended: ended(since),
@@ -1232,7 +1292,7 @@ async fn select(
             phases: pending,
             begun,
             tries,
-            used: row.try_get("used")?,
+            used,
             change: Option::zip(row.try_get("change")?, row.try_get("change_name")?),
         };
         all.push((row.try_get("task")?, one));
@@ -1243,6 +1303,7 @@ async fn select(
 /// Only a definite answer. Some tools can confirm sign-in without identifying the person.
 #[derive(Debug, PartialEq, Eq)]
 pub enum SignIn {
+    Uncertain,
     Out,
     In(Option<String>),
 }
@@ -1253,7 +1314,7 @@ impl Store {
         let mut tx = self.0.begin().await?;
         let any: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM beforehand_phases s
-            JOIN beforehand b ON b.number=s.number WHERE s.space=? AND s.unidentified=1
+            JOIN beforehand b ON b.number=s.number WHERE s.space=? AND s.unidentified<>0
             AND s.retired=0 AND b.ended IS NULL)",
         )
         .bind(space)
@@ -1284,7 +1345,7 @@ impl Store {
             sqlx::query(
                 "UPDATE beforehand_phases AS s SET unidentified=0
                 FROM beforehand b WHERE s.space=? AND s.number=b.number AND b.ended IS NULL
-                AND s.unidentified=1 AND coalesce(s.agent,b.account)=?
+                AND s.unidentified<>0 AND coalesce(s.agent,b.account)=?
                 AND iif(s.agent IS NULL,b.signed_in,s.person)=?",
             )
             .bind(space)
@@ -1293,15 +1354,20 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         } else {
-            let out = sign_in == SignIn::Out;
-            sqlx::query("UPDATE beforehand_phases AS s SET unidentified=1
+            // A temporary failure can be cleared by a definite answer on a tool
+            // without identities. A real sign-out always needs the original payer.
+            let uncertain = sign_in == SignIn::Uncertain;
+            let anonymous = sign_in == SignIn::In(None);
+            sqlx::query("UPDATE beforehand_phases AS s SET unidentified=
+                CASE WHEN ?3 THEN 2 WHEN ?4 AND iif(s.agent IS NULL,b.signed_in,s.person) IS NULL THEN 0 ELSE 1 END
                 FROM beforehand b, phase_facts f
-                WHERE s.space=? AND s.number=b.number AND b.ended IS NULL
-                AND f.space=s.space AND f.phase=s.phase AND s.retired=0 AND s.unidentified=0
-                AND coalesce(s.agent,b.account)=? AND (? OR iif(s.agent IS NULL,b.signed_in,s.person) IS NOT NULL)
+                WHERE s.space=?1 AND s.number=b.number AND b.ended IS NULL
+                AND f.space=s.space AND f.phase=s.phase AND s.retired=0
+                AND coalesce(s.agent,b.account)=?2 AND s.unidentified<>1
+                AND (NOT ?3 OR s.unidentified=0)
                 AND NOT (f.accepted OR f.left_out) AND (coalesce(f.generation,0)<=s.follows
                     OR b.tries>(SELECT count(n) FROM went_on g WHERE g.number=b.number))")
-                .bind(space).bind(account).bind(out).execute(&mut *tx).await?;
+                .bind(space).bind(account).bind(uncertain).bind(anonymous).execute(&mut *tx).await?;
         }
         tx.commit().await
     }

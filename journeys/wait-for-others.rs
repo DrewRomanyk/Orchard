@@ -3336,6 +3336,7 @@ async fn each_step_uses_only_its_own_approved_agent() -> Result<()> {
     let phases = [(all[0].0.clone(), 0), (all[1].0.clone(), 0)];
     let from = desk.starts_from().await?;
     let mut second = orchard_store::StepAgent {
+        same_model: false,
         phase: phases[1].0.clone(),
         account: "other".into(),
         policy: order().policy,
@@ -3494,6 +3495,7 @@ async fn losing_only_a_finished_steps_account_does_not_stop_the_rest() -> Result
         let all = desk.phases(&task).await?;
         let phases = [(all[0].0.clone(), 0), (all[1].0.clone(), 0)];
         let choice = orchard_store::StepAgent {
+            same_model: false,
             phase: phases[usize::from(!finished)].0.clone(),
             account: "paid-test".into(),
             policy: order().policy,
@@ -3638,6 +3640,7 @@ async fn a_sign_out_waits_for_the_owner_if_the_tool_names_nobody() -> Result<()>
     let all = desk.phases(&task).await?;
     let phases = [(all[0].0.clone(), 0), (all[1].0.clone(), 0)];
     let choice = orchard_store::StepAgent {
+        same_model: false,
         phase: phases[1].0.clone(),
         account: "reviewer".into(),
         signed_in: None,
@@ -3667,8 +3670,14 @@ async fn a_sign_out_waits_for_the_owner_if_the_tool_names_nobody() -> Result<()>
     };
     done(store.start_by_itself(tap(), &task, starts).await?);
     store
+        .observed_person("home", "reviewer", orchard_store::SignIn::Uncertain)
+        .await?;
+    assert!(desk.plan(&task).await?.starts.unwrap().waiting);
+    assert!(store.to_start("home").await?.is_empty());
+    store
         .observed_person("home", "reviewer", orchard_store::SignIn::In(None))
         .await?;
+    assert!(!desk.plan(&task).await?.starts.unwrap().waiting);
     assert!(desk.plan(&task).await?.starts.unwrap().ended.is_none());
     store
         .observed_person("home", "reviewer", orchard_store::SignIn::Out)
@@ -3697,6 +3706,7 @@ async fn a_funded_retry_comes_before_an_unfunded_review() -> Result<()> {
     let phases = [(all[0].0.clone(), 0), (all[1].0.clone(), 0)];
     let from = desk.starts_from().await?;
     let second = orchard_store::StepAgent {
+        same_model: false,
         phase: phases[1].0.clone(),
         account: "other".into(),
         policy: order().policy,

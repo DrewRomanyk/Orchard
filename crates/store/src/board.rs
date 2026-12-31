@@ -816,20 +816,14 @@ impl<'a> Look<'a> {
             }
             None if waiting => {
                 let lost = one.lost.as_deref().unwrap();
-                let on = one.on(lost);
                 let step = one
                     .upcoming()
                     .find(|(step, ..)| step.id == lost)
                     .map(|(step, ..)| known.name_of(Step::Phase(step.position)));
-                if on.signed_in.is_none() && !on.kind.says_who() {
-                    format!(
-                        "{} cannot tell who signed in again. Please approve {} again.",
-                        on.name,
-                        step.unwrap_or("the start")
-                    )
-                } else {
-                    format!("Waits until you are signed in to {}.", on.name)
-                }
+                one.waiting(
+                    orchard_core::beforehand::Moment::Start,
+                    step.unwrap_or("the start"),
+                )?
             }
             None => {
                 let list = known.list();

@@ -18,6 +18,7 @@ export interface PickedStep { phaseId: Id; takes: Takes; requested: Agent; missi
 export type Choices = Record<string, Agent | null>;
 
 interface Plan {
+  sameModel?: Id | undefined;
   steps: Step[];
   usual: Agent | undefined;
   suggestions: SuggestedModel[] | undefined;
@@ -53,20 +54,20 @@ export function changedSteps(was: PickedStep[], now: PickedStep[]) {
 }
 
 export function usePlans(plans: Plan[], accounts: Account[] | undefined) {
-  const rows = plans.map(({ steps, previous, suggestions, usual, draft, set }) => conversations(steps).map((group) => {
+  const rows = plans.map(({ steps, previous, suggestions, usual, draft, set, sameModel }) => conversations(steps).map((group) => {
     const old = previous?.find((one) => group.ids.includes(one.phaseId));
     const suggested = suggestions?.filter((one) => group.names.includes(one.step));
     const one = suggested?.find((a) => a.accountId !== undefined) ?? suggested?.[0];
     const proposed = draft?.[group.id] === undefined;
     const saved = old ? { accountId: old.accountId, ...(old.asks && { asks: old.asks }) }
       : one && { accountId: one.accountId ?? usual?.accountId ?? "", asks: { model: one.model } };
-    const source = !proposed ? "owner" : old ? "previous" : !one ? "task" : one.accountId ? "lead" : "workflow";
+    const source = !one && !old && sameModel && group.ids.includes(sameModel) && !draft?.[group.id] ? "same" : !proposed ? "owner" : old ? "previous" : !one ? "task" : one.accountId ? "lead" : "workflow";
     const raw = (proposed ? saved : draft?.[group.id]) ?? usual;
     const pick = (agent: Agent | null) => set({ ...draft, [group.id]: same(agent, usual) ? null : agent });
     return { ...group, raw, source, usual, pick };
   }));
   const flat = rows.flat();
-  const named = useAllTakes(flat.map((row) => row.source === "workflow" ? undefined : row.raw), accounts);
+  const named = useAllTakes(flat.map((row) => row.source === "workflow" || row.source === "same" ? undefined : row.raw), accounts);
   const inputs = flat.map(({ ids, source, raw }, i) => ({
     phaseId: ids[0]!, source, accountId: raw?.accountId ?? "", ...raw?.asks,
     ...(source !== "workflow" && raw?.asks?.model && named[i]?.listed && named[i]?.asks),
@@ -95,12 +96,12 @@ export function usePlans(plans: Plan[], accounts: Account[] | undefined) {
   });
 }
 
-export function useStepAgents(task: Task, ids: Id[], usual: Agent | undefined, accounts: Account[] | undefined) {
+export function useStepAgents(task: Task, ids: Id[], usual: Agent | undefined, accounts: Account[] | undefined, sameModel?: Id) {
   const [draft, set] = useDraft<Choices>(`steps ${task.id}`);
   const steps = everyStep(task).filter(({ id }) => ids.includes(id));
   const prior = task.startsItself;
   const suggestions = task.suggestedModels?.filter((one) => !steps.some((step) => step.name === one.step && prior?.phaseIds.includes(step.id)));
-  return usePlans([{ steps, usual, suggestions, previous: prior?.agents, draft, set }], accounts)[0]!;
+  return usePlans([{ steps, sameModel, usual, suggestions, previous: prior?.agents, draft, set }], accounts)[0]!;
 }
 
 export function StepAgents({ of, accounts, usual, whyNot, inline = false }: {
@@ -128,7 +129,7 @@ export function StepAgents({ of, accounts, usual, whyNot, inline = false }: {
         </div>
         {choice && !account && <p className="note col-span-full"><Inert text={choice.asks?.model ?? choice.accountId} /> · Choose an account.</p>}
         {account && whyNot(account) && <p className="note col-span-full"><Inert text={label} /> needs <Inert text={account.name} />. <Inert text={whyNot(account)!} /> <a href={href(["accounts"])}>Agents and plans</a></p>}
-        {of.agents.some(({ phaseId, takes }) => takes.needsFullName && ids.includes(phaseId)) && <p className="note col-span-full">{WAIT_FOR_NAME}</p>}
+        {of.agents.some(({ phaseId, takes }) => takes.needsFullName && ids.includes(phaseId)) && <p className="note col-span-full"><Inert text={of.agents.find(({ phaseId }) => ids.includes(phaseId))?.plan?.blocked ?? WAIT_FOR_NAME} /></p>}
         {account && <div className="col-span-full grid gap-1 empty:hidden"><NotListed account={account} asks={choice?.asks} alone /><BeforeStart account={account} alone short step={label} maySpend={of.all.find((one) => ids.includes(one.phaseId))?.plan?.maySpend} /></div>}
       </div>;
     })}

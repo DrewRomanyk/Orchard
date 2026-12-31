@@ -2522,6 +2522,11 @@ fn a_tool_says_whether_its_answer_is_definite() {
     assert_eq!(claude(r#"echo '{"loggedIn": false}'"#), definite(out));
     let unclear = "Claude Code did not say whether it is signed in";
     assert_eq!(claude("exit 3"), passing(unclear));
+    assert_eq!(claude(&format!("echo '{known}'; exit 1")), passing(unclear));
+    for empty in [known.replace("a@b.c", " "), known.replace('7', "")] {
+        assert_eq!(who(&empty), None);
+        assert_eq!(claude(&format!("echo '{empty}'")), passing(unclear));
+    }
     for said in [
         "{}",
         r#"{"loggedIn":true}"#,
@@ -2538,14 +2543,25 @@ fn a_tool_says_whether_its_answer_is_definite() {
     };
     let (none, empty) = ("echo 'No MCP servers configured.'", "echo '[]'");
     assert_eq!(setup(none, empty, "echo gemini"), None);
+    assert_eq!(setup(none, empty, "echo gemini-3-pro"), None);
     let slow = setup(none, empty, "echo timed out >&2; exit 1");
     assert_eq!(slow, passing("Antigravity could not list its models"));
+    assert_eq!(setup(none, empty, "echo Could not list Gemini models"), slow);
+    assert_eq!(setup(none, empty, "echo Gemini sign in failed"), slow);
     let unclear = setup(
         none,
         empty,
         "echo Could not check sign in status >&2; exit 1",
     );
     assert_eq!(unclear, slow);
+    assert_eq!(
+        setup(none, empty, "echo Could not check sign in status"),
+        slow
+    );
+    assert_eq!(
+        setup(none, empty, "echo Please sign in"),
+        definite("Antigravity is signed out. Run agy login")
+    );
     let out = setup(none, empty, "echo Please sign in; exit 1");
     assert_eq!(out, definite("Antigravity is signed out. Run agy login"));
     let failed = setup("exit 1", empty, "echo gemini");

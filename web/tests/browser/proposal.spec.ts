@@ -1,4 +1,5 @@
 // Guards tap, rights, data: one tap accepts the list that was read, once
+import { readFileSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
 import { audit, expect, needsYou, sidebar, test, type Orchard, takes, chosen, picker } from "./orchard.ts";
 
@@ -737,10 +738,12 @@ test("the unused task account holds back no step in the proposal", async ({ page
   mock.offers.set("acc-claude", [{ name: "claude-opus-5" }]);
   mock.world.accounts.find((a) => a.id === "acc-claude")!.budget = "no_limit";
   mock.world.accounts.find((a) => a.id === "acc-codex")!.budget = "not_set";
+  Object.assign(mock.world.accounts.find((a) => a.id === "acc-codex")!, { available: false, why: "Signed out." });
   await orchard.open(AT);
   await expect(decide(page)).toContainText(/Review ·\s+Claude Code/);
   await expect(decide(page)).not.toContainText("Nothing starts");
   await expect(decide(page)).not.toContainText("what Codex may spend");
+  await expect(accept(page)).toBeEnabled();
 });
 
 for (const tool of ["antigravity", "claude"] as const) {
@@ -797,4 +800,19 @@ test("a task alias resolves even when its name has a dash", async ({ page, orcha
   await accept(page).click();
   await expect.poll(() => lists(orchard).length).toBe(1);
   expect(lists(orchard)[0]!.body["starts"]).toMatchObject([{}, { asks: { model: "claude-opus-5" } }]);
+});
+
+test("a missing model list cannot hide an alias with a dash", async ({ page, orchard }) => {
+  usual(orchard);
+  const { mock } = orchard;
+  mock.proposes().tasks[0]!.starts!.suggestedModels = [{ step: "Review", accountId: "acc-claude", model: "latest-opus" }];
+  mock.offers.set("acc-claude", []);
+  await orchard.open(AT);
+  await expect(accept(page)).toBeDisabled();
+  const { words } = JSON.parse(readFileSync(new URL("../start-decisions.json", import.meta.url), "utf-8"));
+  await expect(page.getByText(words.unreadable).first()).toBeVisible();
+  mock.offers.set("acc-claude", [{ name: "latest-opus", standsFor: "claude-opus-5" }]);
+  mock.changed();
+  await expect(decide(page)).toContainText("Opus 5");
+  await expect(accept(page)).toBeEnabled();
 });

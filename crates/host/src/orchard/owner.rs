@@ -2412,7 +2412,11 @@ impl OwnerDesk for Orchard {
             }
             let account = self.account(&one.account_id).await?;
             if !made {
-                self.same_person(&account.id, &one.signed_in)?;
+                if one.choices.as_ref().is_none_or(|steps| {
+                    steps.len() != one.agents.as_deref().unwrap_or_default().len()
+                }) {
+                    self.same_person(&account.id, &one.signed_in)?;
+                }
                 if let Some((_, Err(why))) = asks.get(&*one.key) {
                     let why = lists::cannot_start(&line.title, why);
                     let why = format!("Nothing was created. {why}");
@@ -2421,7 +2425,11 @@ impl OwnerDesk for Orchard {
             }
             let policy = self.tools.policy(&account);
             if let Some(steps) = &one.agents {
-                agents.insert(one.key.as_str(), self.step_agents(tap, Some(steps)).await?);
+                agents.insert(
+                    one.key.as_str(),
+                    self.step_agents(tap, Some(steps), one.choices.as_deref())
+                        .await?,
+                );
             }
             chosen.push((one, policy));
         }
@@ -2627,7 +2635,9 @@ impl OwnerDesk for Orchard {
         }
         let _turn = self.owner_turn.lock().await;
         let (closes, stops) = (seen(accept.closes), workers(&accept.stops));
-        let agents = self.step_agents(tap, steps).await?;
+        let agents = self
+            .step_agents(tap, steps, starts.and_then(|s| s.choices.as_deref()))
+            .await?;
         let phases = starts.map_or_else(Vec::new, |starts| workers(&starts.phases));
         let shown = store::AcceptBrief {
             revision: accept.revision,
@@ -2701,7 +2711,9 @@ impl OwnerDesk for Orchard {
         let closes = seen(approval.closes);
         let chosen = optional::chosen(approval.optional.unwrap_or_default());
         let stops = workers(&approval.stops);
-        let agents = self.step_agents(tap, steps).await?;
+        let agents = self
+            .step_agents(tap, steps, starts.and_then(|s| s.choices.as_deref()))
+            .await?;
         let phases = starts.map_or_else(Vec::new, |starts| workers(&starts.phases));
         let read = approval.rollouts.as_deref().unwrap_or_default();
         let of = (None, approval.revision);
@@ -2762,8 +2774,16 @@ impl OwnerDesk for Orchard {
         );
         self.can_ask_later(tap, account, &asks).await?;
         let _turn = self.owner_turn.lock().await;
-        let agents = self.step_agents(tap, new.agents.as_deref()).await?;
-        let starts = self.by_itself(tap, account, &new.signed_in, &asks);
+        let agents = self
+            .step_agents(tap, new.agents.as_deref(), new.choices.as_deref())
+            .await?;
+        let starts = self.by_itself(
+            tap,
+            account,
+            &new.signed_in,
+            &asks,
+            agents.len() < phases.len(),
+        );
         let shown = StartsByItself {
             starts: ByItself {
                 agents: &agents,

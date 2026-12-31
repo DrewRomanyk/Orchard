@@ -704,7 +704,7 @@ impl Orchard {
         // Whether an account can be used is not in the store.
         let (changed, sign_in) = blocking(move || orchard.tools.observe(&tool, when, &at)).await?;
         if changed
-            || (when == Ask::Waiting && matches!(sign_in, Some(orchard_store::SignIn::In(Some(_)))))
+            || (when == Ask::Waiting && matches!(sign_in, Some(orchard_store::SignIn::In(_))))
         {
             if let Some(sign_in) = sign_in {
                 self.store.observed_person(SPACE, id, sign_in).await?;

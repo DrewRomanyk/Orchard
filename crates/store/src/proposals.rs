@@ -539,9 +539,16 @@ impl Store {
             let named: Vec<_> = agents
                 .iter()
                 .flat_map(|(key, choices)| {
-                    choices
-                        .iter()
-                        .map(move |a| (*key, &a.phase, &a.account, &a.signed_in, &a.asks))
+                    choices.iter().map(move |a| {
+                        (
+                            *key,
+                            &a.phase,
+                            &a.account,
+                            &a.signed_in,
+                            &a.asks,
+                            a.same_model,
+                        )
+                    })
                 })
                 .collect();
             what = json(&(what, named));

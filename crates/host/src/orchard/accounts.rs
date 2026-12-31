@@ -1409,6 +1409,7 @@ impl Tool {
         let sign_in = match &why_not {
             None => Some(orchard_store::SignIn::In(who.clone())),
             Some(why) if why.signed_out => Some(orchard_store::SignIn::Out),
+            Some(why) if why.passing => Some(orchard_store::SignIn::Uncertain),
             _ => None,
         };
         let found = Found {

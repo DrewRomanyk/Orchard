@@ -787,7 +787,7 @@ export class Mock {
         } else if (phase.status === "stopped" && phase.asksAt !== undefined) {
           add({ ...at, section: "waiting", kind: "waiting", title: name, detail: `${this.#account(phase.run!.accountId).name} is at its limit. Orchard asks you after the reset.`, at: phase.run!.endedAt! });
         } else if (phase.status === "stopped") {
-          add({ ...at, section: "needs_you", kind: "stopped", title: name, detail: this.#atTheLimit(phase) ?? phase.run?.detail ?? "It ended without a result.", at: phase.run?.endedAt ?? task.updatedAt });
+          add({ ...at, section: "needs_you", kind: "stopped", title: name, detail: phase.tries?.next?.is === "owner" ? phase.tries.next.says : this.#atTheLimit(phase) ?? phase.run?.detail ?? "It ended without a result.", at: phase.run?.endedAt ?? task.updatedAt });
         } else if (phase.status === "continue") {
           if (!phase.goesOn?.holds || phase.goesOn.stuck) add({ ...at, section: "needs_you", kind: "continue", title: name, detail: phase.goesOn?.stuck ?? phase.waiting.at(-1)?.text ?? "Something waits for the next worker.", at: task.updatedAt });
         } else if (phase.status === "ready" && !edit) {
@@ -1187,12 +1187,14 @@ export class Mock {
     const selected = source === "workflow" ? choices.find((a) => a.id === accountId)
       ?? (choices.length === 1 && choices[0]?.signedIn && !this.world.accounts.some((a) => a.asking) ? choices[0] : undefined)
       : this.world.accounts.find((a) => a.id === accountId);
-    const item = selected && match(selected);
+    const item = source === "same" ? undefined : selected && match(selected);
     const exact = item?.standsFor ?? item?.name ?? model;
+    const unreadable = selected && model && this.offers.has(selected.id) && !listed(selected).length && (selected.kind === "codex" || selected.kind === "claude");
     return { phaseId, source, accountId: selected?.id ?? (source === "workflow" ? "" : accountId),
       maySpend: selected?.budget === "no_limit" || selected?.budget === "left",
       ...((exact || effort) && { asks: { ...(exact && { model: exact }), ...(effort && { effort }) } }),
       ...(!selected || !can(selected) ? { blocked: selected?.why ?? "Choose an account." } : {}),
+      ...(unreadable && { needsFullName: true, blocked: `Orchard cannot read the models of ${selected.name} now. Try again or choose another account.` }),
       ...(selected && model && !item && listed(selected).length > 0 && { missing: true }),
     };
   }

@@ -49,6 +49,19 @@ fn passed(coming: Moments, found: Moments, until: i64) -> (Vec<String>, Moments)
     (tasks.into_iter().collect(), rest)
 }
 
+fn model_check(one: &ToStart) -> For {
+    use orchard_core::beforehand::Moment;
+    if !one.exact_models {
+        For::Start
+    } else if one.answers {
+        For::Approved(Moment::Answer)
+    } else if one.again {
+        For::Approved(Moment::Retry)
+    } else {
+        For::Approved(Moment::Start)
+    }
+}
+
 impl Orchard {
     pub(super) async fn start_what_is_approved(self) {
         let mut closing = self.closing.subscribe();
@@ -178,7 +191,7 @@ impl Orchard {
         let by = StartedBy::Itself;
         let head = self.look_before_first(&one.phase, &one.account, by).await?;
         let looked = self.leaves_the_rest(&account).await?;
-        self.can_ask(&account, &one.asks, For::Start).await?;
+        self.can_ask(&account, &one.asks, model_check(one)).await?;
         let _turn = self.owner_turn.lock().await;
         if self.is_closing() {
             return Ok(());
@@ -237,7 +250,7 @@ impl Orchard {
             false => self.leaves_the_rest(account).await?,
         };
         fault::point("may go on");
-        self.can_ask(account, &one.asks, For::Start).await?;
+        self.can_ask(account, &one.asks, model_check(one)).await?;
         let _turn = self.owner_turn.lock().await;
         if self.is_closing() {
             return Ok(());
@@ -452,14 +465,19 @@ impl Orchard {
         &self,
         tap: Tap<'_>,
         steps: Option<&[crate::types::StepAgent]>,
+        choices: Option<&[crate::types::StepChoice]>,
     ) -> Reply<Vec<store::StepAgent>> {
         let mut agents = Vec::new();
         for step in steps.unwrap_or_default() {
             let asks = super::asks::asked(step.asks.as_ref());
             let checked = self
-                .by_itself(tap, &step.account_id, &step.signed_in, &asks)
+                .by_itself(tap, &step.account_id, &step.signed_in, &asks, true)
                 .await?;
             agents.push(store::StepAgent {
+                same_model: choices
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|one| one.phase_id == step.phase_id && one.source == "same"),
                 phase: step.phase_id.clone(),
                 account: step.account_id.clone(),
                 policy: checked.policy,
@@ -491,7 +509,9 @@ impl Orchard {
             keep: starts.keep == Some(true),
             starts_from: &starts.starts_from,
             tries: starts.tries.unwrap_or(0),
-            ..self.by_itself(tap, account, who, asks).await?
+            ..self
+                .by_itself(tap, account, who, asks, agents.len() < phases.len())
+                .await?
         }))
     }
 
@@ -503,10 +523,11 @@ impl Orchard {
         account: &'a str,
         signed_in: &'a Option<String>,
         asks: &'a store::Asks,
+        used: bool,
     ) -> Reply<ByItself<'a>> {
         let view = self.account(account).await?;
         // The same tap again only shows what it did.
-        if !self.store.was_made(tap).await? {
+        if used && !self.store.was_made(tap).await? {
             self.same_person(account, signed_in)?;
         }
         Ok(ByItself {

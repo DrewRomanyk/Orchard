@@ -1056,12 +1056,17 @@ fn phase(
             number: one.number,
             account_id: one.account.clone(),
             holds: one.ended.is_none(),
-            says: match one.ended {
-                Some(why) => goes_no_more(why),
-                None if view.summary.plan.held => "It goes on once the project does.".into(),
-                None => format!("It goes on with {}.", around.account(&one.account)),
+            says: match (one.ended, &one.waiting) {
+                (Some(why), _) => goes_no_more(why),
+                (_, Some(why)) => why.clone(),
+                _ if view.summary.plan.held => "It goes on once the project does.".into(),
+                _ => format!("It goes on with {}.", around.account(&one.account)),
             },
-            stuck: around.stuck(&line.id).filter(|_| one.ended.is_none()),
+            stuck: one
+                .waiting
+                .clone()
+                .or_else(|| around.stuck(&line.id))
+                .filter(|_| one.ended.is_none()),
         }),
         after_limit: (line.after_limit.as_ref())
             .map(|one| limits::after(one, around.stuck(&line.id))),
@@ -1170,6 +1175,9 @@ fn tries(phase: &store::PhaseSummary) -> Option<Tries> {
 
 fn next_try(phase: &store::PhaseSummary) -> Option<(TryStep, String)> {
     let tries = &phase.tries;
+    if let Some(reason) = &tries.waiting {
+        return Some((TryStep::Owner, reason.clone()));
+    }
     let (n, of) = (tries.used + 1, tries.allowed);
     match &tries.next {
         Next::Later => Some((
@@ -3417,13 +3425,19 @@ fn phase_item(
         Status::Ready | Status::Continue | Status::Stopped | Status::Waits | Status::Result
     );
     // It is about to go on. If it cannot, the owner has to know.
-    let waiting = task.plan.starts.as_ref().filter(|one| one.waiting);
-    let stuck = match can && is_about_to(task, &phase.id) {
-        true => Some(
-            waiting
-                .map(|one| one.says.clone())
-                .or_else(|| around.stuck(&phase.id))?,
-        ),
+    let waiting = goes_on(task, &phase.id)
+        .filter(|one| one.ended.is_none())
+        .and_then(|one| one.waiting.as_ref())
+        .or(phase.tries.waiting.as_ref())
+        .or_else(|| {
+            task.plan
+                .starts
+                .as_ref()
+                .filter(|one| one.waiting && one.phases.contains(&phase.id))
+                .map(|one| &one.says)
+        });
+    let stuck = match can && (waiting.is_some() || is_about_to(task, &phase.id)) {
+        true => Some(waiting.cloned().or_else(|| around.stuck(&phase.id))?),
         false => None,
     };
     Some(match phase.status {

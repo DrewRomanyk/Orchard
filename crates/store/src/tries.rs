@@ -20,6 +20,7 @@ use crate::{
 /// How a phase stands with the tries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TriesView {
+    pub waiting: Option<String>,
     /// Of the yes that holds and names this phase, see [`crate::StartsView`]. Otherwise both are 0.
     pub allowed: i64,
     pub used: i64,
@@ -97,7 +98,10 @@ pub(crate) async fn due(
     let Some(one) = read(tx, space, Some(task)).await?.remove(task) else {
         return Ok(None);
     };
-    if one.lost.is_some() || one.may_try().is_none() {
+    if one.decision(orchard_core::beforehand::Moment::Retry)
+        != orchard_core::beforehand::Decision::Start
+        || one.may_try().is_none()
+    {
         return Ok(None);
     }
     let Some(facts) = PhaseFacts::read(tx, space, phase).await? else {
@@ -317,13 +321,28 @@ pub(crate) async fn view(
         one.ended.is_none() && named.any(|named| named.id == phase)
     });
     Ok(match holds {
-        Some(one) => TriesView {
-            allowed: one.tries,
-            used: one.used,
-            next: next_of(tx, space, one, phase, status).await?,
-            all,
-        },
+        Some(one) => {
+            let next = next_of(tx, space, one, phase, status).await?;
+            let waiting = match next {
+                Next::Again(_) | Next::Later => {
+                    one.waiting(orchard_core::beforehand::Moment::Retry, "the retry")
+                }
+                _ => None,
+            };
+            TriesView {
+                allowed: one.tries,
+                used: one.used,
+                next: if waiting.is_some() {
+                    Next::Nothing
+                } else {
+                    next
+                },
+                waiting,
+                all,
+            }
+        }
         None => TriesView {
+            waiting: None,
             allowed: 0,
             used: 0,
             next: Next::Nothing,

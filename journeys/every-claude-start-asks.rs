@@ -788,8 +788,21 @@ fn an_answer_gives_claude_the_owners_words_and_no_more_access() {
     assert_eq!(question["recommendation"], question["options"][0]["label"]);
     let (path, mut body) = answer_and_go_on(host, &shown);
     host.choose(&mut body["continues"], CLAUDE);
+    world.free(LITTLE);
     host.tap(&path, &body);
-
+    fs::write(world.place().path("tools/who"), r#"{"loggedIn":false}"#).unwrap();
+    host.tap("/api/accounts/claude/ask", &json!({}));
+    let waiting = host.task(&task);
+    let answer = &phase(&waiting, BUILD)["goesOn"];
+    assert_eq!(answer["says"], "Sign in to Claude Code.", "{answer}");
+    assert_eq!(answer["holds"], true);
+    assert!(
+        host.get("/api/inbox")
+            .to_string()
+            .contains("Sign in to Claude Code.")
+    );
+    world.signs_in("anna");
+    world.free(PLENTY);
     world.until_began(&[CLAUDE, CLAUDE]);
     let after = received(&world, &task, 2);
     assert!(after.flags == before.flags, "Claude’s access flags changed");
@@ -1049,6 +1062,11 @@ fn a_model_of_the_unused_task_agent_cannot_hold_back_a_step() {
     starts["accountId"] = CLAUDE.into();
     starts["signedIn"] = host.signed_in(CLAUDE);
     starts["asks"] = json!({"model":"opus"});
+    fs::write(world.place().path("tools/who"), r#"{"loggedIn":false}"#).unwrap();
+    assert_eq!(
+        host.tap("/api/accounts/claude/ask", &json!({}))["account"]["available"],
+        false
+    );
     starts["agents"] =
         json!([{"phaseId":id,"accountId":STAND_IN,"signedIn":host.signed_in(STAND_IN)}]);
     starts["choices"] = json!([{"phaseId":id,"accountId":STAND_IN,"source":"owner"}]);
@@ -1057,4 +1075,40 @@ fn a_model_of_the_unused_task_agent_cannot_hold_back_a_step() {
     world.until_began(&[STAND_IN]);
     world.is_done(&task, BUILD);
     assert_eq!(world.runs(), Some(1));
+}
+
+#[test]
+fn a_signed_out_retry_needs_the_owner_while_no_agent_works() {
+    let world = World::new();
+    let host = world.host();
+    let task = world.task("Retry after sign-in");
+    let shown = host.task(&task);
+    let (path, mut yes) = by_itself(host, &shown, CLAUDE, &[BUILD]);
+    yes["tries"] = 1.into();
+    host.tap(&path, &yes);
+    world.until_began(&[CLAUDE]);
+    world.asks(&task, BUILD, "get_brief", &json!({}));
+    fs::write(world.place().path("tools/who"), r#"{"loggedIn":false}"#).unwrap();
+    host.tap("/api/accounts/claude/ask", &json!({}));
+    world.ends();
+    let stopped = host.until_status(&task, BUILD, "stopped");
+    let next = &phase(&stopped, BUILD)["tries"]["next"];
+    assert_eq!(next["is"], "owner", "{next}");
+    let inbox = host.get("/api/inbox");
+    let item = inbox["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|one| one["taskId"] == task)
+        .unwrap();
+    assert_eq!(item["section"], "needs_you", "{item}");
+    assert_eq!(item["detail"], next["says"]);
+    assert!(
+        host.get("/api/inbox")
+            .to_string()
+            .contains("Waits until you are signed in")
+    );
+    world.signs_in("anna");
+    world.until_began(&[CLAUDE, CLAUDE]);
+    world.ends();
 }

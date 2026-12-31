@@ -3104,6 +3104,7 @@ END;
 -- phase go on that this is from. `without` is what the page said then about merges that the next worker
 -- does not start with.
 CREATE TABLE IF NOT EXISTS beforehand (
+    exact_models INTEGER NOT NULL DEFAULT 0 CHECK (exact_models IN (0, 1)),
     number INTEGER PRIMARY KEY AUTOINCREMENT,
     space TEXT NOT NULL,
     task TEXT NOT NULL,
@@ -3154,7 +3155,9 @@ CREATE TABLE IF NOT EXISTS beforehand_phases (
     -- Its right ended while the step was accepted. Reopening work cannot restore it.
     retired INTEGER NOT NULL DEFAULT 0 CHECK (retired IN (0, 1)),
     -- Set until the tool identifies the same payer again, or the owner gives another approval.
-    unidentified INTEGER NOT NULL DEFAULT 0 CHECK (unidentified IN (0, 1)),
+    unidentified INTEGER NOT NULL DEFAULT 0 CHECK (unidentified IN (0, 1, 2)),
+    -- Zero pending, then the generation explicitly approved to keep its conversation’s model.
+    keep_model INTEGER,
     -- A null account inherits the entire choice, as before steps could name their own agent.
     agent TEXT,
     person TEXT,

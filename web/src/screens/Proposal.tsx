@@ -156,9 +156,9 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
     const why = !accounts ? undefined : agent === undefined ? "Choose an agent first." : account ? whyNotItself(account) : "Its account is not here any more.";
     const { agents, all: resolved } = plans[i]!;
     const inherited = resolved.find((one) => !one.exception)?.takes;
-    const waiting = resolved.some(({ takes }) => takes.needsFullName);
+    const waiting = resolved.find(({ takes }) => takes.needsFullName);
     const blocked = agents.some(({ takes, missing, plan }) => plan?.blocked || missing || !accounts?.some((a) => a.id === takes.accountId && !whyNotItself(a)));
-    return [{ line, resolved, agents, agent, takes: inherited ?? takes[i], phases: line.starts.phases, why: waiting ? WAIT_FOR_NAME : blocked ? "Choose an available agent for each step." : why, from: Object.hasOwn(chosen, line.key) ? "owner" : line.starts.accountId === undefined ? "usual" : "Lead" }];
+    return [{ line, resolved, agents, agent, takes: inherited ?? takes[i], phases: line.starts.phases, why: waiting ? waiting.plan?.blocked ?? WAIT_FOR_NAME : blocked ? "Choose an available agent for each step." : inherited || !resolved.length ? why : undefined, from: Object.hasOwn(chosen, line.key) ? "owner" : line.starts.accountId === undefined ? "usual" : "Lead" }];
   });
   const wants = all.filter(({ line }) => !without.has(line.key));
   const known = accounts !== undefined && (sure || later || !wants.some((one) => one.from === "usual"));
@@ -519,7 +519,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
   });
   const suggestions = [...new Set(wants.flatMap(({ from, agent }) => (from === "Lead" && agent ? [agent.accountId] : [])))];
   // Also one that cannot start anything now, because it can by the time of the tap.
-  const watched = later ? [] : [...new Set(wants.flatMap(({ agent, agents }) => [...(agent ? [agent.accountId] : []), ...agents.map((a) => a.takes.accountId)]))];
+  const watched = later ? [] : [...new Set(wants.flatMap(({ resolved }) => resolved.map(({ takes }) => takes.accountId)))];
   const [approved, briefs, unapproved] = [tasks.filter((line) => line.approves && !line.isBrief), tasks.filter((line) => line.approves && line.isBrief), tasks.filter((line) => !line.approves)];
   const builds = (some: ProposalLine[]) => some.some((line) => line.approves && !line.isBrief && line.workflow.phases.some((phase) => !phase.readOnly));
   // Of the whole list, so that leaving out a task is no news about this.
@@ -547,8 +547,8 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
   });
   const untouched = [...briefs, ...approved].filter((line) => line.untouched);
   // What cannot start says so at its line, and the rest can. The button waits only where nothing is left to start, or for a tool's first answer.
-  const stuck = later || !accounts ? undefined : wants.flatMap(({ line, agent, agents, why }) => {
-    const held = why !== undefined && (why === WAIT_FOR_NAME || agents.length || !begins.length || accounts.some((a) => a.id === agent?.accountId && a.asking)) ? why : undefined;
+  const stuck = later || !accounts ? undefined : wants.flatMap(({ line, agent, agents, resolved, why }) => {
+    const held = why !== undefined && (resolved.some(({ takes }) => takes.needsFullName) || agents.length || !begins.length || accounts.some((a) => a.id === agent?.accountId && a.asking)) ? why : undefined;
     return held === undefined ? [] : [`“${line.title}” cannot start by itself. ${held} Or choose “Ask me first” for it.`];
   })[0];
   const accept = (

@@ -1,4 +1,5 @@
 // Guards tap: a tap starts exactly the model that its button names
+import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 
 import type { Mock } from "../../mock/server.ts";
@@ -776,11 +777,13 @@ test("the unused task account holds back no step on the task", async ({ page, or
   mock.offers.set("acc-claude", [{ name: "claude-opus-5" }]);
   mock.world.accounts.find((a) => a.id === "acc-claude")!.budget = "no_limit";
   mock.world.accounts.find((a) => a.id === "acc-codex")!.budget = "not_set";
+  Object.assign(mock.world.accounts.find((a) => a.id === "acc-codex")!, { available: false, why: "Signed out." });
   await orchard.open("tasks/t-logs");
   const offer = await more(page, "Let phases start by themselves…");
   await expect(offer.getByRole("button", { name: /^Agent for Review:/ })).toBeVisible();
   await expect(offer).not.toContainText("Nothing starts");
   await expect(offer).not.toContainText("what Codex may spend");
+  await expect(offer.getByRole("button", { name: "Let them start by themselves" })).toBeEnabled();
 });
 
 test("Who and what names a funded retry before a review that waits", async ({ page, orchard }) => {
@@ -803,3 +806,58 @@ test("Who and what names a funded retry before a review that waits", async ({ pa
   await expect(itself).toContainText("gpt-large");
   await expect(itself).toContainText("claude-opus-5");
 });
+
+test("Same model never sends the new default to a returning conversation", async ({ page, orchard }) => {
+  goesOnWithClaude(orchard);
+  orchard.mock.offers.set("acc-claude", OFFERS);
+  await orchard.open("tasks/t-logs");
+  const offer = await more(page, "Let phases start by themselves…");
+  await expect(chosen(offer)).toHaveAccessibleName("Agent and model: Claude Code, Same model");
+  await offer.getByRole("button", { name: "Let them start by themselves" }).click();
+  await expect.poll(() => orchard.sent().length).toBe(1);
+  const { choices } = orchard.sent()[0]!.body;
+  expect(choices).toContainEqual(expect.objectContaining({ phaseId: "t-logs-build", source: "same" }));
+  expect((choices as {phaseId: string}[]).find(({ phaseId }) => phaseId === "t-logs-build")).not.toHaveProperty("model");
+});
+
+const decisions = JSON.parse(readFileSync(new URL("../start-decisions.json", import.meta.url), "utf-8")) as {
+  words: Record<string, string>;
+  moments: Record<"answer" | "retry" | "start", { same: (string | null)[]; others: string[] }>;
+};
+
+for (const moment of ["answer", "retry", "start"] as const) {
+  test(`a paused ${moment} has the same words in Needs you and on the task`, async ({ page, orchard }) => {
+    const { mock } = orchard;
+    const [phase, task] = mock.phase(moment === "start" ? "t-logs-build" : "t-aside-build");
+    task.requests = [];
+    const { same, others } = decisions.moments[moment];
+    const show = (reason: string) => {
+      if (moment === "answer") {
+        phase.status = "continue";
+        phase.goesOn = { number: 1, holds: true, accountId: "acc-claude", says: reason, stuck: reason };
+      } else if (moment === "retry") {
+        phase.status = "stopped";
+        phase.tries = { all: [], next: { is: "owner", says: reason } };
+      } else {
+        task.startsItself = {
+          number: 3, holds: true, phaseIds: [phase.id], accountId: "acc-claude", by: "owner",
+          at: new Date().toISOString(), tries: 1, triesUsed: 0, says: reason, stuck: reason,
+        };
+      }
+    };
+    const reasons = [...new Set([...others, ...same])].flatMap((key) => key ? [decisions.words[key]!] : []);
+    show(reasons[0]!);
+    await orchard.open("needs-you");
+    for (const reason of reasons) {
+      show(reason);
+      mock.changed();
+      await expect(page.getByRole("table", { name: "Needs you" })).toContainText(reason);
+    }
+    await page.goto(`${orchard.url}#/tasks/${task.id}`);
+    for (const reason of reasons.toReversed()) {
+      show(reason);
+      mock.changed();
+      await expect(page.getByRole("main")).toContainText(reason);
+    }
+  });
+}

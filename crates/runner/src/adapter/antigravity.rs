@@ -464,11 +464,19 @@ fn signed_out(program: &Path) -> Option<WhyNot> {
     match probe::ask(program, &["models"], &[], Duration::from_secs(20)) {
         // Google's service sometimes takes a minute to answer this.
         None => Some(WhyNot::slow("Antigravity")),
-        Some(a) if !a.success && (a.out.clone() + &a.err).trim() == "Please sign in" => Some(
-            WhyNot::signed_out("Antigravity is signed out. Run agy login"),
-        ),
-        Some(a) if !a.success => Some(WhyNot::passing("Antigravity could not list its models")),
-        Some(_) => None,
+        Some(a) if (a.out.clone() + &a.err).trim() == "Please sign in" => Some(WhyNot::signed_out(
+            "Antigravity is signed out. Run agy login",
+        )),
+        Some(a)
+            if a.success
+                && a.out.split_whitespace().any(|word| {
+                    let word = word.to_ascii_lowercase();
+                    word == "gemini" || word.starts_with("gemini-")
+                }) =>
+        {
+            None
+        }
+        Some(_) => Some(WhyNot::passing("Antigravity could not list its models")),
     }
 }
 

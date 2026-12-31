@@ -1,6 +1,7 @@
 //! Which model a run asks for, and how hard it thinks. The owner chooses, in the tool's own words.
 //! Orchard never puts another one in the place of what they chose.
 
+use orchard_core::beforehand::{Model, Moment, Payer, decide};
 use orchard_runner::is_a_model;
 use orchard_store::{self as store, AccountView};
 
@@ -40,10 +41,11 @@ pub(super) enum For {
     /// the tool as it is, because the list can be older than the model.
     Tap,
     /// Later, while nobody looks on: the owner approves such a start now. A name that is not in the
-    /// list could be a mistake then. Without a list nobody knows, and the tool decides.
+    /// list could be a mistake then. A tool that resolves aliases must name the full target.
     Later,
     /// It is such a start. Only a list from this moment counts, because a model can have gone since.
     Start,
+    Approved(Moment),
 }
 
 impl Orchard {
@@ -70,7 +72,7 @@ impl Orchard {
         let look = move || {
             let offered = match when {
                 For::Tap | For::Later => orchard.tools.models(&id),
-                For::Start => orchard.tools.models_for_a_start(&id, &unfit),
+                For::Start | For::Approved(_) => orchard.tools.models_for_a_start(&id, &unfit),
             };
             unfit(&offered.models)
         };
@@ -115,6 +117,29 @@ fn is_named(model: &OfferedModel, name: &str) -> bool {
     model.name == name || model.stands_for.as_deref() == Some(name)
 }
 
+pub(super) fn evidence(list: &[OfferedModel], name: &str, can_name: bool) -> Model {
+    if list.is_empty() {
+        return if can_name {
+            Model::Unreadable
+        } else {
+            Model::Known
+        };
+    }
+    if list.iter().any(|one| {
+        one.name == name
+            && one
+                .stands_for
+                .as_deref()
+                .is_some_and(|target| target != name)
+    }) {
+        Model::Alias
+    } else if list.iter().any(|one| is_named(one, name)) {
+        Model::Known
+    } else {
+        Model::Missing
+    }
+}
+
 /// Why a tool that offers these cannot be asked for this. `listed` if its list has to have the model.
 fn unfit(
     account: &AccountView,
@@ -130,27 +155,18 @@ fn unfit(
     move |offered| {
         let missing = || {
             let name = asks.model.as_ref().filter(|_| listed)?;
-            // A moving name cannot bind a later start, even from a page that did not wait for the list.
-            let short = name.strip_suffix("[1m]").unwrap_or(name);
-            let alias = offered.iter().any(|model| {
-                model.name == *name && model.stands_for.as_ref().is_some_and(|full| full != name)
-            });
-            if when == For::Later
-                && (alias
-                    || (can_name
-                        && offered.is_empty()
-                        && short.bytes().all(|c| c.is_ascii_lowercase())))
-            {
-                return Some(format!(
-                    "Choose the full name of {name} on {by} before approving a later start."
-                ));
-            }
-            let there = offered.is_empty() || offered.iter().any(|model| is_named(model, name));
-            (!there).then(|| {
-                format!(
-                    "{by} does not list the model {name}. You can still try it with a tap on Start."
-                )
-            })
+            let at = match when {
+                For::Later => Moment::Approve,
+                For::Approved(at) => at,
+                For::Start => Moment::Start,
+                For::Tap => return None,
+            };
+            let model = evidence(offered, name, can_name);
+            let model = match (when, model) {
+                (For::Start, Model::Alias | Model::Unreadable) => Model::Legacy,
+                _ => model,
+            };
+            decide(at, Payer::Same, model).reason(at, &by, name)
         };
         misfit(offered, &asks).or_else(missing)
     }
@@ -256,6 +272,7 @@ mod tests {
         let alias = asks("opus", "high");
         assert!(unfit(&account, &alias, For::Later)(&offers("claude-opus-5")).is_some());
         assert!(unfit(&account, &alias, For::Later)(&[]).is_some());
+        assert!(unfit(&account, &asks("latest-opus", "high"), For::Later)(&[]).is_some());
         assert_eq!(
             unfit(&account, &alias, For::Tap)(&offers("claude-opus-5")),
             None
@@ -267,6 +284,9 @@ mod tests {
                 None,
                 "older approvals keep the name they stored"
             );
+            for at in [Moment::Start, Moment::Retry, Moment::Answer] {
+                assert!(unfit(&account, &alias, For::Approved(at))(&list).is_some());
+            }
         }
         let unfit = unfit(&account, &asked, For::Start);
         assert_eq!(unfit(&offers("claude-opus-5")), None);
