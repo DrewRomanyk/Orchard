@@ -108,7 +108,8 @@
           "links": [
             {
               "names": "{folder}/flags/flags.json#free-places",
-              "role": "Turns it on for visitors"
+              "role": "Turns it on for visitors",
+              "allowChange": true
             }
           ]
         },

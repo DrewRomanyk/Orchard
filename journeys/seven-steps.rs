@@ -566,6 +566,7 @@ fn the_demo_has_things_outside_that_really_change() {
 
     // The owner switches the flag on, and their rule takes the next step by itself.
     let flag = of("Show free places before signing in", "orchard/flag-file");
+    assert_eq!(orchard.get(&flag)["links"][0]["access"]["change"], true);
     act(
         &flag,
         "switch",

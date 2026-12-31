@@ -136,6 +136,8 @@ struct ToLink {
     /// As the owner would write it, see [`Story::named`].
     names: String,
     role: String,
+    #[serde(default, rename = "allowChange")]
+    allow_change: bool,
 }
 
 /// What the owner wrote to a Lead before.
@@ -320,7 +322,8 @@ impl Visitor {
         for account in self.orchard.accounts().await? {
             self.let_spend(&account.id).await?;
         }
-        let (tasks, ()) = tokio::try_join!(self.add_all(), self.agree_to_kinds())?;
+        let (tasks, ()) =
+            tokio::try_join!(Box::pin(self.add_all()), Box::pin(self.agree_to_kinds()))?;
         let (projects, mut all) = tasks;
         for project in projects.values() {
             self.let_a_flag_go_on(project).await?;
@@ -582,10 +585,7 @@ impl Visitor {
         let approved = if to == Stand::Design {
             None
         } else {
-            Some(
-                self.approve(task, account, &asks, by_itself, told.tries)
-                    .await?,
-            )
+            Some(Box::pin(self.approve(task, account, &asks, by_itself, told.tries)).await?)
         };
         // Approval changes what the link card promises. It must not land between reading and confirming it.
         if self.only.is_none() {
@@ -1044,7 +1044,36 @@ impl Visitor {
             wants: vec![],
             phase_id: None,
         };
-        desk.link_artifact(owner, link).await.map(drop)
+        let mut artifact = desk.link_artifact(owner, link).await?;
+        if !told.allow_change {
+            return Ok(());
+        }
+        for _ in 0..TRIES {
+            let link = artifact
+                .summary
+                .links
+                .iter()
+                .find(|link| &link.task_id == task_id);
+            if let Some(link) = link
+                && let Some(access) = &link.access
+                && access.change == Some(false)
+            {
+                let allow = SetTaskAccess {
+                    request_id: Self::tap(),
+                    number: link.number,
+                    shown: access.shown.clone(),
+                    action: "change".into(),
+                    allow: true,
+                };
+                match desk.set_task_access(owner, &link.id, allow).await {
+                    Err(refusal) if matches!(refusal.error, Problem::Outdated) => {}
+                    done => return done.map(drop),
+                }
+            }
+            sleep(BETWEEN).await;
+            artifact = desk.artifact(&artifact.summary.id).await?;
+        }
+        Err(too_slow())
     }
 
     /// As the page shows it once everything that the design names is linked and was read.

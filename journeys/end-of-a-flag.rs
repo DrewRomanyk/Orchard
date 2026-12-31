@@ -2964,6 +2964,7 @@ fn every_reader_of_a_flag_uses_the_same_evidence() {
         }
     }
     let expected = [
+        "artifact_access::permissions gone",
         "artifact_links::why_over gone",
         "artifacts::keep_look gone",
         "flag_ends::places gone",
