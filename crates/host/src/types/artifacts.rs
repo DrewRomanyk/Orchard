@@ -515,6 +515,9 @@ sent! {
         /// What the owner's rules let happen after that yes, for every task that it belongs to. With what
         /// the Lead and the worker may do then.
         by_itself: Vec<ActsThen>,
+        ;
+        /// The last yes was given before Orchard kept the terms.
+        before_update: bool,
     }
 
     /// An answer about one change. It counts for the last look only.

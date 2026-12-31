@@ -757,11 +757,13 @@ impl Orchard {
     }
 
     pub(super) async fn end_link(&self, owner: &str, link: &str, un: Unlink) -> Reply<Artifact> {
+        let turn = self.owner_turn.lock().await;
         let tap = tap(owner, &un.request_id);
         let artifact = match did(self.store.unlink(tap, link, un.number, now()).await?)? {
             Did::Now(ids) => ids.artifact,
             Did::Before(link) => self.store.artifact_of_link(SPACE, &link).await?,
         };
+        drop(turn);
         self.changed();
         self.show_artifact(&self.all_kinds().await?, &artifact)
             .await
@@ -864,6 +866,8 @@ impl Orchard {
         Ok(Some(AfterDraft {
             still,
             again: there.draft.again,
+            before_update: (!still && self.store.draft_before_update(SPACE, &there.id).await?)
+                .then_some(true),
             by_itself: self.acts_after_draft(known, there).await?,
         }))
     }
@@ -1257,6 +1261,20 @@ fn of_two(first: Option<Seen>, again: Seen, elsewhere: bool) -> Seen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_owner_link_change_waits_for_the_same_turn() {
+        let code = include_str!("artifacts.rs");
+        for (method, write) in [
+            ("link", ".link_artifact("),
+            ("set_link", ".change_link("),
+            ("end_link", ".unlink("),
+        ] {
+            let body = code.split_once(&format!("async fn {method}(")).unwrap().1;
+            let before = body.split_once(write).unwrap().0;
+            assert!(before.contains("self.owner_turn.lock().await"), "{method}");
+        }
+    }
 
     #[test]
     fn of_two_answers_in_one_turn_an_older_one_never_counts() {

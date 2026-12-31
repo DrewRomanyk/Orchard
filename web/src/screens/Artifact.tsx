@@ -491,12 +491,12 @@ function KindRests({ kind, name, id }: { kind: Kind | undefined; name: string; i
 }
 
 /** Somebody else ended the draft, or there is another version since. The yes is to that one alone, so a later one asks again. */
-function WasDraft({ artifact, after: { again, byItself: acts }, primary }: { artifact: Artifact; after: NonNullable<Artifact["afterDraft"]>; primary: boolean }) {
+function WasDraft({ artifact, after: { again, byItself: acts, beforeUpdate }, primary }: { artifact: Artifact; after: NonNullable<Artifact["afterDraft"]>; primary: boolean }) {
   const change = useChange();
   const shown = useShown({ version: artifact.version ?? "", again, byItself: acts }, { version: "what stands there", again: "it was a draft again", byItself: actsChanged });
   return (
     <section className={cardVariants({ tone: "needs" })} aria-label="It was a draft">
-      <p><b className="font-semibold">It was a draft, or can have been one, so your rules rest here.</b> Look at what is there now{artifact.version && <>, <code>{versionSaid(artifact.version)}</code></>}. Your yes counts for exactly that.</p>
+      <p><b className="font-semibold">{beforeUpdate ? "An update ended your earlier approval. Please look again." : "It was a draft, or can have been one, so your rules rest here."}</b> {beforeUpdate ? "Your yes counts for what is here now" : "Look at what is there now"}{artifact.version && <>, <code>{versionSaid(artifact.version)}</code></>}.{!beforeUpdate && " Your yes counts for exactly that."}</p>
       <ActsThen of={acts} />
       <Act change={change} shown={shown} look={primary ? "go" : "plain"} onAct={(was) => void change.send<Artifact, YesAfterDraft>(`${paths.artifact(artifact.id)}/after-draft`, was, { say: "Your rules count here now", shows: paths.read.artifact(artifact.id), focus: "artifact" })}>Let my rules act</Act>
     </section>

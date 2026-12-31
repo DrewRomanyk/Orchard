@@ -278,3 +278,21 @@ test("lifting a person setting never ticks the draft choice on an open approval"
   await expect.poll(() => orchard.mock.task("t-guide").design.publication?.number).toBe(1);
   expect(body(orchard)).not.toHaveProperty("drafts");
 });
+
+test("the card explains once when an update ended the earlier yes", async ({ page, orchard }) => {
+  lets(orchard, "comment", thanks);
+  const { id } = await drafted(page, orchard);
+  const { artifacts } = orchard.mock;
+  const shown = artifacts.shown.bind(artifacts);
+  artifacts.shown = (key) => {
+    const one = shown(key);
+    if (key === id && one.afterDraft) Object.assign(one.afterDraft, { beforeUpdate: true });
+    return one;
+  };
+  artifacts.happens(id, "pushed", { draft: false }, { version: "1".repeat(40) });
+  const message = page.getByText("An update ended your earlier approval. Please look again.");
+  await expect(message).toHaveCount(1);
+  await expect(message).toBeVisible();
+  await rested(page).getByRole("button", { name: "Let my rules act" }).click();
+  await expect(message).toHaveCount(0);
+});

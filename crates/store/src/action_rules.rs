@@ -393,6 +393,48 @@ struct Now {
     draft: DraftKept,
 }
 
+pub(crate) async fn rules_for(
+    tx: &mut SqliteConnection,
+    space: &str,
+    at: RulesFor<'_>,
+    kind: (&str, &OfKind),
+    whose: &[Who],
+) -> Result<Vec<RuleView>> {
+    let (name, of_kind) = kind;
+    let (project, task, artifact) = match at {
+        RulesFor::Project(project) => (project.to_owned(), "", None),
+        RulesFor::Task(task, artifact) => {
+            let Some(project) = project_of(tx, space, task).await? else {
+                return Ok(vec![]);
+            };
+            (project, task, artifact)
+        }
+    };
+    let mut all = Vec::new();
+    let acts = of_kind.acts.iter();
+    for (action, act) in acts.filter(|(_, act)| !act.may_differ && !of_kind.ends_draft(&act.runs)) {
+        let place = Place {
+            space,
+            project: &project,
+            task,
+            artifact: artifact.unwrap_or_default(),
+            action,
+        };
+        let rule = counts(tx, place, name, of_kind).await?;
+        let Some(rule) =
+            rule.filter(|rule| whose.contains(&rule.choice.who) && rule.digest == act.digest)
+        else {
+            continue;
+        };
+        // Opening accepted work again ends each yes to it, and nothing else that comes back does.
+        if rule.choice.who != Who::ByItself && is_accepted(tx, space, task).await? {
+            continue;
+        }
+        all.push(rule);
+    }
+    Ok(all)
+}
+
 impl Store {
     /// The owner says who may trigger an action. Another choice for the same place ends with this.
     pub async fn set_rule(
@@ -683,39 +725,10 @@ impl Store {
         kind: (&str, &OfKind),
         whose: &[Who],
     ) -> Result<Vec<(RuleView, Option<NeedsPerson>)>> {
-        let (name, of_kind) = kind;
         let mut tx = self.0.begin().await?;
-        let (project, task, artifact) = match at {
-            RulesFor::Project(project) => (project.to_owned(), "", None),
-            RulesFor::Task(task, artifact) => {
-                let Some(project) = project_of(&mut tx, space, task).await? else {
-                    return Ok(vec![]);
-                };
-                (project, task, artifact)
-            }
-        };
+        let rules = rules_for(&mut tx, space, at, kind, whose).await?;
         let mut all = Vec::new();
-        let acts = of_kind.acts.iter();
-        for (action, act) in
-            acts.filter(|(_, act)| !act.may_differ && !of_kind.ends_draft(&act.runs))
-        {
-            let place = Place {
-                space,
-                project: &project,
-                task,
-                artifact: artifact.unwrap_or_default(),
-                action,
-            };
-            let rule = counts(&mut tx, place, name, of_kind).await?;
-            let Some(rule) =
-                rule.filter(|rule| whose.contains(&rule.choice.who) && rule.digest == act.digest)
-            else {
-                continue;
-            };
-            // Opening accepted work again ends each yes to it, and nothing else that comes back does.
-            if rule.choice.who != Who::ByItself && is_accepted(&mut tx, space, task).await? {
-                continue;
-            }
+        for rule in rules {
             let about = match at {
                 RulesFor::Project(project) => About::Project(project),
                 RulesFor::Task(task, artifact) => About::Artifact {
@@ -724,7 +737,8 @@ impl Store {
                 },
             };
             let says = rule.choice.says_already();
-            let needs = needs_at(&mut tx, space, about, (action.as_str(), &says), kind).await?;
+            let needs =
+                needs_at(&mut tx, space, about, (rule.action.as_str(), &says), kind).await?;
             all.push((rule, needs));
         }
         Ok(all)

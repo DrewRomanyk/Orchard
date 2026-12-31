@@ -1610,6 +1610,7 @@ async fn the_right_does_nothing_with_what_is_there_already() -> Result<()> {
         proposal: None,
         again_of: None,
         names: &[],
+        places: &[],
         tasks: &[],
         retry_of: None,
     };
@@ -2024,6 +2025,7 @@ impl Office {
             version: commit,
             again,
             names: &["Print it".into()],
+            places: &[],
             tasks,
             kind: &kind(),
         };
@@ -2065,6 +2067,7 @@ impl Office {
             proposal: None,
             again_of,
             names: &["Print it".into()],
+            places: &[],
             tasks,
             retry_of: None,
         };
@@ -4661,12 +4664,102 @@ async fn a_draft_yes_names_the_rule_even_when_its_action_stays_the_same() -> Res
     assert_eq!(live, 0, "the earlier yes cannot come back");
     done(office.says_yes(&id, "sent").await?);
     assert_eq!(office.acts().await?, std::slice::from_ref(&task));
+    assert!(!store.draft_before_update("home", &id).await?);
     // A copy from before the terms were kept has titles alone.
     sqlx::query("UPDATE draft_yeses SET names='[\"Print it\"]' WHERE ended IS NULL")
         .execute(&office.desk.raw)
         .await?;
     office.nothing_acts("titles carry no terms").await?;
     assert_eq!(office.begins(&task, &id).await?, no);
+    assert!(store.draft_before_update("home", &id).await?);
+    done(office.says_yes(&id, "sent").await?);
+    assert!(!store.draft_before_update("home", &id).await?);
+    assert_eq!(office.acts().await?, [task]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_draft_yes_counts_only_settings_for_its_actions() -> Result<()> {
+    for action in [Action::Flag, Action::Outside] {
+        let (office, task, _) = with_a_rule().await?;
+        let (_, id) = office.has_a_draft(&task).await?;
+        office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+        done(office.says_yes(&id, "sent").await?);
+        let store = &office.desk.store;
+        let here = NeedsAt::Project(&office.desk.project);
+        let number = done(store.always_needs_person(tap(), here, action).await?);
+        if action == Action::Flag {
+            assert_eq!(office.acts().await?, std::slice::from_ref(&task));
+        }
+        done(
+            store
+                .needs_no_person(tap(), here, number, (&[], &[]))
+                .await?,
+        );
+        if action == Action::Outside {
+            office.nothing_acts("the setting for Print changed").await?;
+            done(office.says_yes(&id, "sent").await?);
+        }
+        assert_eq!(office.acts().await?, [task]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_terms_include_the_agreed_version_of_the_kind() -> Result<()> {
+    let (office, task, _) = with_a_rule().await?;
+    let (_, id) = office.has_a_draft(&task).await?;
+    office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+    let store = &office.desk.store;
+    let files = BTreeMap::new();
+    done(store.agree_to_kind(tap(), KIND, "files", &files).await?);
+    done(office.says_yes(&id, "sent").await?);
+    done(
+        store
+            .agree_to_kind(tap(), OTHER_KIND, "files", &files)
+            .await?,
+    );
+    assert_eq!(office.acts().await?, std::slice::from_ref(&task));
+    done(store.agree_to_kind(tap(), KIND, "files", &files).await?);
+    office.nothing_acts("the agreed version").await?;
+    done(office.says_yes(&id, "sent").await?);
+    assert_eq!(office.acts().await?, [task]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_draft_yes_ends_even_if_a_new_rule_was_withdrawn_before_the_next_look() -> Result<()> {
+    let (office, task, _) = with_a_rule().await?;
+    let (_, id) = office.has_a_draft(&task).await?;
+    office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+    done(office.says_yes(&id, "sent").await?);
+    let store = &office.desk.store;
+    let project = &office.desk.project;
+    let rule = store
+        .rules_here("home", &id, &kind(), 9)
+        .await?
+        .remove(0)
+        .rule;
+    let new = NewRule {
+        kind: KIND,
+        action: PRINT,
+        place: RulePlace::Task(&task),
+        choice: Some(&rule.choice),
+        says: &rule.says,
+        digest: &rule.digest,
+        was: 0,
+    };
+    done(store.set_rule(tap(), project, new, 10).await?);
+    let was = store.rules("home", project).await?[0].number;
+    let withdraw = NewRule {
+        choice: None,
+        was,
+        ..new
+    };
+    done(store.set_rule(tap(), project, withdraw, 11).await?);
+    office
+        .nothing_acts("the owner has not read the rules since")
+        .await?;
     done(office.says_yes(&id, "sent").await?);
     assert_eq!(office.acts().await?, [task]);
     Ok(())

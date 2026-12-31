@@ -135,6 +135,8 @@ pub struct NewAction<'a> {
     pub again_of: Option<&'a str>,
     /// What the owner read that their rules do here from then on, if it ends a draft.
     pub names: &'a [String],
+    /// As in [`DraftYes::places`].
+    pub places: &'a [OfKind],
     /// The tasks whose rules those are.
     pub tasks: &'a [String],
     pub retry_of: Option<&'a str>,
@@ -490,6 +492,7 @@ impl Store {
                 version: new.version,
                 again,
                 names: new.names,
+                places: new.places,
                 tasks: new.tasks,
                 kind: new.kind,
             };

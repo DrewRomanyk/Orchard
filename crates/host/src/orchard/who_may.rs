@@ -462,7 +462,10 @@ impl Orchard {
             all.extend(here.await?);
         }
         if !all.is_empty() {
-            let terms = self.store.draft_terms(SPACE, &there.id).await?;
+            let terms = self
+                .store
+                .draft_terms(SPACE, &there.id, &known.draft_places(there))
+                .await?;
             for one in &mut all {
                 one.shown.push_str(&terms);
             }
@@ -508,6 +511,7 @@ impl Orchard {
             version: &yes.version,
             again: yes.again,
             names: &titles(yes.by_itself.as_deref()),
+            places: &known.draft_places(&there),
             tasks: &tasks_of(&there),
             kind: &of_kind,
         };

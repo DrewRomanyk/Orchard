@@ -3407,6 +3407,7 @@ pub fn artifact() -> Artifact {
         by_itself: Some(vec![acts_then()]),
         after_draft: Some(AfterDraft {
             still: true,
+            before_update: None,
             again: 1,
             by_itself: vec![
                 acts_then(),

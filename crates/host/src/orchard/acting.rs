@@ -176,12 +176,14 @@ impl Orchard {
         // Everything that decides what acts from then on is read while nothing else can be saved.
         let owner_turn = self.owner_turn.lock().await;
         let mut tasks = vec![];
+        let mut places = vec![];
         if known.is_yes_after_draft(&action) {
             let now = self.store.artifact(SPACE, artifact).await?;
             let now = now.ok_or_else(|| nothing_here("artifact"))?.artifact;
             let then = self.acts_after_draft(known, &now).await?;
             read_draft(new.by_itself.as_deref(), &then)?;
             tasks = tasks_of(&now);
+            places = known.draft_places(&now);
         }
         let names = titles(new.by_itself.as_deref());
         let begun = self.store.begin_action(
@@ -201,6 +203,7 @@ impl Orchard {
                 proposal: new.proposal.as_deref(),
                 again_of: new.again_of.as_deref(),
                 names: &names,
+                places: &places,
                 tasks: &tasks,
                 retry_of: new.retry_of.as_deref(),
             },

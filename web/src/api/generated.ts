@@ -296,6 +296,8 @@ export type AfterDraft = {
    * the Lead and the worker may do then.
    */
   byItself: Array<ActsThen>,
+  /** The last yes was given before Orchard kept the terms. */
+  beforeUpdate?: boolean,
 };
 
 /** The newest run of a phase ended at a limit for which the owner had chosen what follows. */
