@@ -32,6 +32,7 @@ export function WorkflowCopy({ flow, project, copy, close }: { flow: Workflow; p
   const beside = useRoomForPanel();
   const panel = useId();
   const changes = changesIn(latest);
+  const refusedStep = draft.lanes.flatMap((lane) => lane.steps).sort((a, b) => b.step.name.length - a.step.name.length).find(({ step }) => error.includes(step.name));
   const chosen = draft.lanes.find((lane) => lane.steps.some(({ key }) => key === selected));
   const one = chosen?.steps.find(({ key }) => key === selected);
   function reveal() {
@@ -71,7 +72,7 @@ export function WorkflowCopy({ flow, project, copy, close }: { flow: Workflow; p
                         <span className="font-semibold"><Inert text={step.name} />{status && <span className="text-sm font-normal text-primary"> · {status}</span>}</span>
                         <span className="text-xs text-muted-foreground">{step.review && "Independent review · "}{step.readOnly ? "Reads only" : "May change files"}</span>
                       </button>
-                      {error.includes(step.name) && <p role="alert" className="text-destructive"><Inert text={error} /></p>}
+                      {refusedStep?.key === key && <p role="alert" className="text-destructive"><Inert text={error} /></p>}
                       {!beside && open && inspector}
                     </li>
                   );
@@ -83,6 +84,7 @@ export function WorkflowCopy({ flow, project, copy, close }: { flow: Workflow; p
         </ol>
         {beside && inspector}
       </div>
+      {stale && !changes.length && <p>Your edits match the latest version.</p>}
       {changes.length > 0 && (
         <More title={stale ? "Compare with the latest version" : "Compare with the original"}>{() => <div className="grid gap-3">{changes.map(({ name, was, now }) => (
           <div key={name} className="grid w-full grid-cols-[minmax(0,1fr)] gap-1">

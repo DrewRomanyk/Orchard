@@ -2696,12 +2696,8 @@ fn a_copy_grants_nothing_even_when_restoring_the_same_text() {
     ] {
         let mut forged = steps.clone();
         forged[at][field] = bad;
-        assert_ne!(
-            host.try_tap(save, &json!({"base":base,"steps":forged}))
-                .unwrap()
-                .0,
-            200
-        );
+        let (_, why) = host.refused(save, &json!({"base":base,"steps":forged}));
+        assert!(why.contains(text(&forged[at]["name"])), "{why}");
     }
     for at in 0..steps.len() {
         let mut fewer = steps.clone();

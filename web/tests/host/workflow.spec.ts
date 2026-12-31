@@ -1,4 +1,4 @@
-// Guards nothing
+// Guards tap, data: edits survive another save and restoring creates a version
 import { fileURLToPath } from "node:url";
 import { useRepository, newTask } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";

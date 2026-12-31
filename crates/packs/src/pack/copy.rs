@@ -136,3 +136,56 @@ impl Snapshot {
         Ok(copy)
     }
 }
+
+// Guards rights: changes to a pack cannot make a required review optional or part of the writer's conversation.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn save(original: &Snapshot) -> Result<Snapshot, String> {
+        let steps = original
+            .workflow
+            .steps
+            .iter()
+            .map(|step| EditStep {
+                name: &step.name,
+                lane: step.phase.as_deref().unwrap(),
+                purpose: &step.purpose,
+                proof: &step.proof,
+            })
+            .collect::<Vec<_>>();
+        original.edited(&steps)
+    }
+
+    #[test]
+    fn each_required_role_survives_every_path_and_model_suggestions_stay() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs/engineering");
+        let mut original = Pack::load(&path).unwrap().snapshot(BUILD).unwrap();
+        original.workflow.steps[2].model = Some("small".into());
+        assert_eq!(save(&original).unwrap(), original);
+        for (index, field) in [
+            (0, "write"),
+            (1, "review"),
+            (1, "optional"),
+            (2, "optional"),
+            (2, "read"),
+            (3, "shared"),
+            (4, "review"),
+            (4, "optional"),
+            (4, "write"),
+        ] {
+            let mut forged = original.clone();
+            let step = &mut forged.workflow.steps[index];
+            match field {
+                "write" => step.read_only = false,
+                "read" => step.read_only = true,
+                "review" => step.review = None,
+                "shared" => step.own_agent = None,
+                _ => step.optional = Some("Skip it".into()),
+            }
+            let name = step.name.clone();
+            let reason = save(&forged).unwrap_err();
+            assert!(reason.contains(&name), "{name} {field}: {reason}");
+        }
+    }
+}

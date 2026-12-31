@@ -1054,6 +1054,7 @@ const STILL: &[(&str, &str)] = &[
     ("looked", "what GitHub says of a tap from before"),
     ("stands", "what GitHub says of a tap from before"),
     ("was_made", "only reads"),
+    ("saved_workflow", "only reads a workflow receipt"),
     ("made_task", "only reads"),
     ("take_up", "ends it"),
     ("let_rules_act", "refused, see the next test"),

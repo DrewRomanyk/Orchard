@@ -539,6 +539,11 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
     .fetch_one(&mut *tx)
     .await?;
     crate::limits::keep(tx, space, &ids).await?;
+    sqlx::query("DELETE FROM workflow_versions WHERE space=? AND scope=?")
+        .bind(space)
+        .bind(project)
+        .execute(&mut *tx)
+        .await?;
     let lists: String = sqlx::query_scalar(
         "SELECT json_group_array(CAST(number AS TEXT)) FROM proposals WHERE space=? AND project=?",
     )

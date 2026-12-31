@@ -924,6 +924,14 @@ async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Resu
     });
     let there = there.await?;
     let before = rows(&desk).await?;
+    let private = orchard_store::NewWorkflowVersion {
+        workflow: "engineering/build-a-change",
+        project: Some(&desk.project),
+        base: None,
+        source: "pack",
+        snapshot: r#"{"purpose":"Secret instruction"}"#,
+    };
+    done(desk.store.save_workflow(tap(), "copy", private).await?);
     let task = desk.ready("Secret alarms").await?;
     desk.accept(&task, 0).await?;
     done(desk.by_itself(&task, &[1]).await?);

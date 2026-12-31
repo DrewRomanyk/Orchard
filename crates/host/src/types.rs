@@ -3617,6 +3617,7 @@ received! {
         steps: Option<Vec<EditedStep>>,
     }
 
+    #[serde(try_from = "StepFields")]
     struct EditedStep {
         name: String,
         lane: String,
@@ -4806,5 +4807,37 @@ received! {
         goes_on: Option<Vec<SeenWorker>>,
         /// `Allowing.later` on screen. Refused if it is true by now and was not there.
         later: Option<bool>,
+    }
+}
+
+#[derive(Deserialize)]
+struct StepFields {
+    name: String,
+    lane: String,
+    purpose: String,
+    proof: String,
+    #[serde(flatten)]
+    other: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
+}
+
+impl TryFrom<StepFields> for EditedStep {
+    type Error = String;
+    fn try_from(fields: StepFields) -> Result<Self, String> {
+        let StepFields {
+            name,
+            lane,
+            purpose,
+            proof,
+            other,
+        } = fields;
+        if let Some(field) = other.keys().next() {
+            return Err(format!("{name} cannot change {field}"));
+        }
+        Ok(Self {
+            name,
+            lane,
+            purpose,
+            proof,
+        })
     }
 }

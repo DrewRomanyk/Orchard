@@ -271,10 +271,11 @@ function Tap({ flow, part, className, children }: { flow: Workflow; part: FlowPa
 
 function Below({ part, name, ...one }: Known & { part: FlowPart; name: string }) {
   const { query } = usePlace();
+  const { value: copies } = useRead(paths.read.workflowCopies);
   if (useRoomForPanel() || query.get("panel") !== flowPanel(one.flow.id, part)) return null;
   return (
     <section aria-label={name} className="mt-1.5 grid grid-cols-[minmax(0,1fr)] gap-4 rounded-md border border-border bg-background p-3">
-      <PartBody {...one} part={part} />
+      <PartBody {...one} part={part} kept={one.flow.id === BUILD && copies ? copyFor(copies, query.get("scope") ?? "all") : undefined} />
     </section>
   );
 }
@@ -304,25 +305,26 @@ export function FlowPanel({ of }: { of: string }) {
     <Wait of={usePacks()} what="the workflow">
       {({ packs, bundles, copies }) => {
         const one = at && known(at.id, withCopies(packs, copies, scope), bundles);
+        const kept = at?.id === BUILD ? copyFor(copies, scope) : undefined;
         const name = one && nameOf(one.flow, at.part);
         if (!one || name === undefined) return <><PanelTitle name="Workflow">Workflow</PanelTitle><p className="p-4 text-muted-foreground">{GONE}</p></>;
         return <>
           <PanelTitle name={plain(name)}><Inert text={name} /></PanelTitle>
-          <div className="grid grid-cols-[minmax(0,1fr)] gap-5 px-4 py-4"><PartBody {...one} part={at.part} /></div>
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-5 px-4 py-4"><PartBody {...one} part={at.part} kept={kept} /></div>
         </>;
       }}
     </Wait>
   );
 }
 
-function PartBody({ flow, pack, words, part }: Known & { part: FlowPart }) {
+function PartBody({ flow, pack, words, part, kept }: Known & { part: FlowPart; kept: Copy | undefined }) {
   if (part.is === "design") return <BriefBody flow={flow} words={words} />;
   if (part.is === "phase") {
     const phase = phasesOfFlow(flow).find(({ word }) => word === part.name);
     return phase && <PhaseBody phase={phase} words={words} />;
   }
   const found = stepsOfFlow(flow).find(({ one }) => one.step.name === part.name);
-  return found && <StepBody {...found} {...{ flow, pack, words }} />;
+  return found && <StepBody {...found} {...{ flow, pack, words, kept }} />;
 }
 
 function Has({ name, children }: { name: string; children: ReactNode }) {
@@ -358,7 +360,7 @@ const WHEN = {
 };
 const HOW_OFTEN = `You choose how often, up to ${MOST} times for all steps together.`;
 
-function StepBody({ flow, pack, words, phase, one }: Known & { phase: FlowPhase; one: FlowStep }) {
+function StepBody({ flow, pack, words, phase, one, kept }: Known & { phase: FlowPhase; one: FlowStep; kept: Copy | undefined }) {
   const { step, off } = one;
   const { from, maybe } = agentOf(phase, one);
   const again = goesAgainFor(flow, step.name);
@@ -371,8 +373,12 @@ function StepBody({ flow, pack, words, phase, one }: Known & { phase: FlowPhase;
       {step.designs && !step.review && <Has name="A new design starts from this text"><Doc text={flow.designTemplate} top={4} /></Has>}
       {step.skills.length > 0 && (
         <Has name="Skills it gets">
-          {step.skills.map((name) => (pack.skills.some((skill) => skill.name === name)
-            ? <More key={name} title={<Inert text={name} />}>{() => <SkillText pack={pack.name} name={name} />}</More> : <p key={name}><Inert text={name} /></p>))}
+          {step.skills.map((name) => {
+            const old = kept?.changes.find(({ place }) => place[0] === "skills" && place[1] === name && place[2] === "text")?.was;
+            if (old) return <More key={name} title={<Inert text={name} />}>{() => <Doc text={old} top={4} />}</More>;
+            return pack.skills.some((skill) => skill.name === name)
+              ? <More key={name} title={<Inert text={name} />}>{() => <SkillText pack={pack.name} name={name} />}</More> : <p key={name}><Inert text={name} /></p>;
+          })}
         </Has>
       )}
     </Framed>
