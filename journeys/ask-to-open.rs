@@ -2353,9 +2353,14 @@ fn a_link_by_hand_leaves_the_other_change_waiting_to_open() {
         for name in ["Implement", "Verify", "Review"] {
             let (path, body) = start(&mine(), name);
             orchard.tap(&path, &body);
-            until("the result", || phase(&mine(), name)["status"] == "result");
-            let (path, mut body) = decide(&mine(), name, "accept");
-            body["despiteChecks"] = true.into();
+            until("the result and its checks", || {
+                let task = mine();
+                let step = phase(&task, name);
+                step["status"] == "result"
+                    && step.get("handoffBlocked").is_none()
+                    && checks_ended(step)
+            });
+            let (path, body) = decide(&mine(), name, "accept");
             orchard.tap(&path, &body);
         }
     }
