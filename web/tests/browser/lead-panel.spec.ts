@@ -698,7 +698,7 @@ test("the right to start by itself never goes along to another account, and none
   expect(orchard.sent()).toHaveLength(had);
   await asks(page).getByRole("button", { name: "Remove the Lead" }).click();
   await expect(page.getByText("Orchard has no Lead yet.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Model for the Lead: Choose a model for the Lead" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Model for the Lead: Lead model" })).toBeVisible();
   expect(last(orchard).body).not.toHaveProperty("accountId");
 });
 

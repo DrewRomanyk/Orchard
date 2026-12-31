@@ -372,7 +372,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
         }}
         tools={<>{tools}{where !== undefined && accounts && accounts.length > 0 && (
           <Tool account={account}>
-            <ModelPicker quiet setting called="Model for the Lead" none="Choose a model for the Lead" accounts={accounts} chosen={agent} onPick={(agent) => set({ agent })} whyNot={notReady} disabled={locked} />
+            <ModelPicker quiet setting called="Model for the Lead" none="Lead model" accounts={accounts} chosen={agent} onPick={(agent) => set({ agent })} whyNot={notReady} disabled={locked} />
           </Tool>
         )}{project?.paused && <Note of="pause">The project is paused.</Note>}</>}>
         {tapped || leftOver ? <Act key="send" {...button} shown={nothing} off={off} onAct={() => (tapped ? send(tapped) : leftOver?.again?.())}>{says ?? SEND}</Act>
