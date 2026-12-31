@@ -840,7 +840,8 @@ async fn data_from_before_phases_keeps_an_agent_for_each_step() -> Result<()> {
     .fetch_one(&hosts.raw)
     .await?;
     let before = format!(
-        "{readers} ALTER TABLE phases DROP COLUMN shares_agent;
+        "{readers} ALTER TABLE phases DROP COLUMN parallel;
+        ALTER TABLE phases DROP COLUMN shares_agent;
         ALTER TABLE phases DROP COLUMN designs; ALTER TABLE phases DROP COLUMN part_of;
         ALTER TABLE runs DROP COLUMN conversation_in; ALTER TABLE runs DROP COLUMN read_step;
         PRAGMA user_version = {};",

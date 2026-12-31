@@ -689,6 +689,7 @@ fn a_yes_from_before_has_no_tries() {
     orchard.stop();
     for back in [
         "DROP TABLE went_on",
+        "ALTER TABLE beforehand DROP COLUMN review_rounds",
         "ALTER TABLE beforehand DROP COLUMN tries",
         "ALTER TABLE runs DROP COLUMN reason",
         "PRAGMA user_version = 54",
