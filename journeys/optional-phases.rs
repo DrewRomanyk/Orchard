@@ -1,4 +1,6 @@
 // Guards rights, tap, data: what is off never starts, a tap approves exactly the choice on screen, and no work is lost by it
+// Runs with: rights
+// In Orchard: yes
 //! A workflow leaves a phase or a step to the owner. It is off until an approval switches it on, and what
 //! is off is not there for anybody. The Host and the workers are stand-ins.
 

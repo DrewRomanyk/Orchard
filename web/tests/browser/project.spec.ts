@@ -433,15 +433,16 @@ test("the owner's own save is never news, also if they went on writing or the an
   await settings(orchard, page, "General");
   const name = page.getByLabel("Name", { exact: true });
   const newer = page.getByRole("group", { name: "Changed since you began" });
+  const pendingChange = mock.holdChange();
   await name.fill("One");
-  mock.slow = 600;
-  await expect.poll(() => orchard.sent().length).toBe(1);
+  await pendingChange.asked;
+  expect(orchard.sent()).toHaveLength(1);
   await name.fill("One two");
+  pendingChange.release();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of One");
   await expect(newer).toHaveCount(0);
   await expect(page.getByText(/Saved elsewhere/)).toHaveCount(0);
   await expect(name).toHaveValue("One two");
-  mock.slow = 0;
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of One two");
   expect(orchard.sent().at(-1)!.body.was).toBe("One");
 
@@ -837,12 +838,13 @@ test("a message to the Lead whose answer was lost arrives once, whatever happens
   expect(said(orchard).slice(1)).toEqual(["Do it once", "Do this too"]);
   // The session ends before the answer. What was written is there again after the sign-in, unless it arrived.
   await field.fill("And that");
-  mock.slow = 1500;
+  const pendingChange = mock.holdChange();
   await send.click();
+  await pendingChange.asked;
   await expect(field).toBeDisabled();
   mock.endSessions();
   await expect(page.getByLabel("One-time code")).toBeVisible();
-  mock.slow = 0;
+  pendingChange.release();
   await expect.poll(() => said(orchard).length).toBe(4);
   await page.getByLabel("One-time code").fill(mock.code);
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -890,10 +892,11 @@ test("the field for the Lead is locked while a message is sent, and stays in vie
   // A long conversation opens at its end.
   await expect(field).toBeInViewport({ ratio: 1 });
   await field.fill("First");
-  mock.slow = 600;
+  const pendingChange = mock.holdChange();
   await send.click();
+  await pendingChange.asked;
   await expect(field).toBeDisabled();
-  mock.slow = 0;
+  pendingChange.release();
   await expect(field).toHaveValue("");
   await expect(field).toBeFocused();
   await page.keyboard.type("Second");
@@ -1172,6 +1175,7 @@ test("new work starts from the branch that the folder stands on, unless the owne
 
 test("a lost answer is asked again for the same branch, also if the folder stands on another one by then", async ({ page, orchard }) => {
   const { mock } = orchard;
+  orchard.oneRequestPerConnection();
   await orchard.open("projects/new");
   await useRepository(page);
   await page.getByLabel("Repository folder").fill("/Users/drew/guide");
@@ -1180,6 +1184,7 @@ test("a lost answer is asked again for the same branch, also if the folder stand
   mock.loseAnswers = true;
   await add(page).click();
   await expect(page.getByRole("alert")).toContainText("not known whether this happened");
+  expect(orchard.sent()).toHaveLength(1);
   mock.loseAnswers = false;
   mock.standsOn.set("/Users/drew/guide", "topic");
   await page.goto(`${orchard.url}#/accounts`);
@@ -1187,6 +1192,7 @@ test("a lost answer is asked again for the same branch, also if the folder stand
   await expect(base(page)).toHaveValue("main");
   await add(page).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Guide");
+  expect(orchard.sent()).toHaveLength(2);
   const [first, again] = orchard.sent();
   expect(again!.body).toEqual(first!.body);
 });
