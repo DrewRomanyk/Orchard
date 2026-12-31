@@ -80,7 +80,9 @@ test("each file of crates/ that is there has its place, and each name in the tab
 test("a file that counts as ordinary has none of the words of a decision", () => {
   const files = execFileSync("git", ["ls-files", "crates/*/src/*.rs"], { cwd: root, encoding: "utf8" }).split("\n").filter(file => file && existsSync(join(root, file)) && isOrdinary(file, readFileSync(join(root, file), "utf8")) && !file.endsWith("/tests.rs"));
   assert(files.length > 5);
-  assert.deepEqual(files.filter(file => decisionWord(readFileSync(join(root, file), "utf8"))), Object.keys(EXCEPTIONS));
+  const word = file => decisionWord(readFileSync(join(root, file), "utf8"));
+  for (const file of Object.keys(EXCEPTIONS)) assert(word(file), `No decision word left in ${file}`);
+  assert.deepEqual(files.filter(file => word(file) && !EXCEPTIONS[file]), []);
 });
 
 /** A folder with these files committed, and what makes its changes strict. */
