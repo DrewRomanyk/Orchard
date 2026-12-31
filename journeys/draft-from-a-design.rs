@@ -1179,7 +1179,7 @@ fn the_draft_card_and_the_saved_terms_agree_for_each_input() {
                 rule["who"] = "worker".into();
                 rule["input"] = limits.clone();
                 if let Some(previous) = previous {
-                    rule["number"] = named(&previous["rules"], name)["number"].clone();
+                    rule["number"] = named(&previous["rules"], name, None)["number"].clone();
                 }
                 orchard.tap(&rules, &rule);
             }
@@ -1201,7 +1201,7 @@ fn the_draft_card_and_the_saved_terms_agree_for_each_input() {
             let shown = &before["afterDraft"]["byItself"];
             assert_eq!(shown.as_array().unwrap().len(), 3);
             for (name, _) in &choices {
-                let one = named(shown, name);
+                let one = named(shown, name, None);
                 let asks = personal && *name == "comment";
                 assert!(one["asks"].is_null(), "{one}");
                 assert_eq!(one["asksToMerge"] == true, asks, "{one}");
@@ -1218,8 +1218,8 @@ fn the_draft_card_and_the_saved_terms_agree_for_each_input() {
             let page = orchard.get(&at);
             let project_rules = orchard.get(&rules);
             for (name, _) in &choices {
-                for all in [&page, &project_rules] {
-                    let line = named(&all["rules"], name);
+                for (all, id) in [(&page, Some(task.as_str())), (&project_rules, None)] {
+                    let line = named(&all["rules"], name, id);
                     assert!(line["kept"].is_null(), "{line}");
                     assert_eq!(
                         text(&line["says"]).contains("asks you before a merge"),
@@ -1227,7 +1227,7 @@ fn the_draft_card_and_the_saved_terms_agree_for_each_input() {
                         "{line}"
                     );
                 }
-                let line = named(&page["rules"], name);
+                let line = named(&page["rules"], name, Some(&task));
                 assert_eq!(line["rests"].is_null(), approved, "{line}");
             }
             if approved {
@@ -1247,7 +1247,7 @@ fn the_draft_card_and_the_saved_terms_agree_for_each_input() {
                 orchard.refused(&path, &read);
                 let project_rules = orchard.get(&rules);
                 for (name, _) in &choices {
-                    let line = named(&page["rules"], name);
+                    let line = named(&page["rules"], name, Some(&task));
                     assert!(
                         text(&line["rests"]).contains(if agreed {
                             "Save it again"
@@ -1256,7 +1256,7 @@ fn the_draft_card_and_the_saved_terms_agree_for_each_input() {
                         }),
                         "{line}"
                     );
-                    let rule = named(&project_rules["rules"], name);
+                    let rule = named(&project_rules["rules"], name, None);
                     assert_eq!(rule["saveAgain"] == true, agreed, "{rule}");
                 }
                 if agreed {
@@ -1268,13 +1268,15 @@ fn the_draft_card_and_the_saved_terms_agree_for_each_input() {
     }
 }
 
-fn named<'a>(rules: &'a Value, name: &str) -> &'a Value {
+fn named<'a>(rules: &'a Value, name: &str, task: Option<&str>) -> &'a Value {
     rules
         .as_array()
         .unwrap()
         .iter()
-        .find(|one| one["action"] == name && one["taskId"].is_null() && one["artifactId"].is_null())
-        .unwrap()
+        .find(|one| {
+            one["action"] == name && one["taskId"].as_str() == task && one["artifactId"].is_null()
+        })
+        .unwrap_or_else(|| panic!("Missing {name} for {task:?} in {rules}"))
 }
 
 /// The same terms stand. A new set of rules needs a yes in either direction.
