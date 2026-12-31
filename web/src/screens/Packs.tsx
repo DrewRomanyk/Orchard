@@ -11,11 +11,12 @@ import { Quote, Wait } from "../ui/parts.tsx";
 import { phasesOfFlow } from "../ui/phases.ts";
 import { go, href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
+import { withCopies } from "./workflowDraft.ts";
 import { count, packFrom, quoted } from "../ui/words.ts";
 
 /** The list of the workflows, each with a page of its own. What is unfolded stands in the address, so that Back and a bookmark find it again. */
 export function PacksSection({ params }: { params: URLSearchParams }) {
-  const all = together({ packs: useRead(paths.read.packs), bundles: useRead(paths.read.bundles) });
+  const all = together({ copies: useRead(paths.read.workflowCopies), packs: useRead(paths.read.packs), bundles: useRead(paths.read.bundles) });
   const { value: uses } = useRead(paths.read.workflowUses);
   const open = params.get("open")?.split(" ").filter(Boolean) ?? [];
   const fold: Fold = {
@@ -31,10 +32,11 @@ export function PacksSection({ params }: { params: URLSearchParams }) {
     <div className="grid grid-cols-[minmax(0,1fr)] content-start gap-4">
       <p className="text-muted-foreground">You accept each step unless you let the Lead do it.</p>
       <Wait of={all} what="workflows">
-        {({ packs, bundles }) => (open.length === 1 && packs.some((pack) => wasOpen(pack, open[0]!)) ? <ToFlow id={open[0]!} /> : (
+        {({ packs, bundles, copies }) => (open.length === 1 && packs.some((pack) => wasOpen(pack, open[0]!)) ? <ToFlow id={open[0]!} /> : (
           <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
             {bundles.refused.length > 0 && <LeftOut refused={bundles.refused} />}
-            {packs.some(({ workflows }) => workflows.length > 0) ? packs.filter(({ from }) => from === "orchard").map((pack) => <Flows key={pack.folder} pack={pack} uses={uses} />) : <p>There is no workflow.</p>}
+            {copies.filter((c) => c.blocked).map((copy) => <a key={copy.scope} href={href(flowPath(copy.flow.id), { scope: copy.scope })}><Inert text={copy.flow.name} /> · <Inert text={copy.scope} /> · Version {copy.revision} · <Inert text={copy.blocked!} /></a>)}
+            {packs.some(({ workflows }) => workflows.length > 0) ? withCopies(packs, copies).filter(({ from }) => from === "orchard").map((pack) => <Flows key={pack.folder} pack={pack} uses={uses} />) : <p>There is no workflow.</p>}
             {packs.filter(({ from, workflows }) => from !== "orchard" && workflows.length > 0).map((pack) => (
               <Said key={pack.folder} by={wordsOf(pack, bundles)!}><Flows pack={pack} uses={uses} /></Said>
             ))}

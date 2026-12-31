@@ -31,7 +31,9 @@
           "review"
         ]
       }
-    ]
+    ],
+    "stale": "Ask the Lead for a new list.",
+    "version": "All projects · Version 1"
   },
   {
     "id": "engineering/build-a-change",

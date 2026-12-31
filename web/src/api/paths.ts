@@ -6,6 +6,7 @@ function segment(id: T.Id): string {
   return encodeURIComponent(/^\.*$/.test(id) ? "_" : id);
 }
 
+export const saveWorkflow = (scope: string) => `/api/workflow-copies/${segment(scope)}`;
 export const task = (id: T.Id) => `/api/tasks/${segment(id)}`;
 export const phase = (id: T.Id) => `/api/phases/${segment(id)}`;
 export const request = (id: T.Id) => `/api/requests/${segment(id)}`;

@@ -1,8 +1,8 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useState, useEffect, useId, useRef, type ReactNode } from "react";
 import { cn } from "cn";
 import { together, type Loaded } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { Bundles, Pack, Project, WhoAccepts, Workflow, WorkflowUse } from "../api/types.ts";
+import type { WorkflowCopy as Copy, SaveWorkflow, Bundles, Pack, Project, WhoAccepts, Workflow, WorkflowUse } from "../api/types.ts";
 import { ArrowDown, ArrowLeft, ArrowRight } from "../components/icons.tsx";
 import { PanelLink, PanelTitle, useRoomForPanel } from "../frame/SidePanel.tsx";
 import { whatScrolls } from "../talk/follow.ts";
@@ -10,14 +10,20 @@ import { plain } from "../text/inert.ts";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { acceptsPanel, agentOf, designsIn, flowPanel, goesAgainFor, isOfPullRequest, readFlowPanel, stepsOfFlow, type FlowPart, type FlowPhase, type FlowStep } from "../ui/flow.ts";
 import { toSettings } from "../ui/groups.ts";
-import { Facts, Missing, More, Title, Wait, WaitPage } from "../ui/parts.tsx";
+import { Act, Place, Facts, Missing, More, Title, Wait, WaitPage } from "../ui/parts.tsx";
 import { phasesOfFlow } from "../ui/phases.ts";
 import { ProjectName } from "../ui/project.tsx";
-import { cameBack, closeThis, href, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
-import { useRead, useReads } from "../ui/use.ts";
+import { go, cameBack, closeThis, href, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
+import { useChange, useRead, useReads } from "../ui/use.ts";
 import { count, NEW_AGENT, quoted, suggestionWords } from "../ui/words.ts";
 import { acceptWords, isForLead, stateOf } from "./acceptDraft.ts";
 import { Folder, Off, SkillText, Source, wordsOf } from "./Packs.tsx";
+import { Button } from "../components/button.tsx";
+import { Choices, Choice } from "../components/choice.tsx";
+import { useShown } from "../ui/shown.ts";
+import { Changes } from "./Accepts.tsx";
+import { WorkflowCopy } from "./WorkflowCopy.tsx";
+import { BUILD, copyFor, withCopies } from "./workflowDraft.ts";
 import { MOST } from "./Tries.tsx";
 
 const QUIET = "text-sm text-muted-foreground";
@@ -38,7 +44,7 @@ function known(id: string, packs: Pack[], bundles: Bundles): Known | undefined {
   return pack && { flow: pack.workflows.find((flow) => flow.id === id)!, pack, words: wordsOf(pack, bundles) };
 }
 
-const usePacks = () => together({ packs: useRead(paths.read.packs), bundles: useRead(paths.read.bundles) });
+const usePacks = () => together({ copies: useRead(paths.read.workflowCopies), packs: useRead(paths.read.packs), bundles: useRead(paths.read.bundles) });
 
 /** Without a frame a stranger's name for something stands in quotes, or it could pass for a sentence of Orchard's. */
 const named = (words: string | undefined, name: string) => (words === undefined ? name : quoted(name));
@@ -49,11 +55,14 @@ const Framed = ({ by, children }: { by: string | undefined; children: ReactNode 
 
 /** One workflow: what a task of it goes through, from the left to the right. */
 export function WorkflowPage({ id }: { id: string }) {
+  const scope = usePlace().query.get("scope") ?? "all";
   return (
     <WaitPage of={usePacks()} name="workflow">
-      {({ packs, bundles }) => {
+      {({ packs, bundles, copies }) => {
         const one = known(id, packs, bundles);
-        return one ? <FlowDetail {...one} bundles={bundles} /> : (
+        const copy = id === BUILD ? copyFor(copies, scope) : undefined;
+        if (!one && copy) return <Unavailable copy={copy} />;
+        return one ? <FlowDetail key={scope} {...one} copy={copy} scope={scope} bundles={bundles} /> : (
           <Missing title="This workflow does not exist" why="No pack has it any more. A task that began with it keeps it.">
             <p><a href={ALL}>All workflows</a></p>
           </Missing>
@@ -63,8 +72,21 @@ export function WorkflowPage({ id }: { id: string }) {
   );
 }
 
-function FlowDetail({ flow, pack, bundles, words }: Known & { bundles: Bundles }) {
+function Unavailable({ copy }: { copy: Copy }) {
+  return <section className="grid gap-4 p-4">
+    <a href={ALL}>All workflows</a><Title name={copy.flow.name}><Inert text={copy.flow.name} /></Title>
+    <p>Version {copy.revision} · <Inert text={copy.blocked ?? "Enable the pack to use this workflow."} /></p>
+    {copy.flow.phases.map((step) => <div key={step.name}><h2 className={HEAD}><Inert text={step.name} /></h2><p><Inert text={step.purpose} /></p><p>Done when · <Inert text={step.proof} /></p></div>)}
+  </section>;
+}
+
+function FlowDetail({ flow: supplied, pack, bundles, words, copy, scope }: Known & { bundles: Bundles; copy: Copy | undefined; scope: string }) {
+  const flow = copy?.flow ?? supplied;
   const who = useWhoAccepts(flow);
+  const [editing, edit] = useState(false);
+  const place = usePlace();
+  const restore = useChange();
+  const shown = useShown({ scope, base: flow.fingerprint, restore: supplied.fingerprint }, { scope: "the project", base: "the workflow", restore: "the supplied version" });
   return (
     <div className="mx-auto grid w-full max-w-[calc(var(--col-table)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-7 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
       <header className="grid grid-cols-[minmax(0,1fr)] gap-1">
@@ -76,9 +98,31 @@ function FlowDetail({ flow, pack, bundles, words }: Known & { bundles: Bundles }
       <Framed by={words}>
         <p className="max-w-(--col-reading)"><Inert text={flow.description} /></p>
       </Framed>
-      <Lanes {...{ flow, pack, words, who }} />
+      {flow.id === BUILD && <Wait of={who.projects} what="projects">{(projects) => {
+        const project = projects.find((one) => one.id === scope);
+        const choose = (id?: string) => go(href(place.path, { scope: id }));
+        return <section className="grid grid-cols-[minmax(0,1fr)] gap-3">
+          <fieldset><legend className={HEAD}>Use for</legend>
+            <Choices className="max-w-96">
+              <Choice group="scope" title="All projects" checked={scope === "all"} onChoose={() => choose()} />
+              {projects.map((one) => <Choice key={one.id} group="scope" title={<ProjectName of={one} />} checked={scope === one.id} onChoose={() => choose(one.id)} />)}
+            </Choices>
+          </fieldset>
+          <p>{copy ? `${copy.scope === "all" ? "All projects" : "Project copy"} · Version ${copy.revision}` : "Supplied version"} · Current tasks stay as they are.</p>
+          {scope !== "all" && !project ? <p>Choose an available project.</p> : copy?.blocked ? <p><Inert text={copy.blocked} /></p> : editing ?
+            <WorkflowCopy {...{ flow, project, copy }} close={() => edit(false)} /> :
+            <div><Button onClick={() => edit(true)}>Edit a copy</Button></div>}
+          {copy && !copy.blocked && !editing && (scope === "all" || project) && <More title={copy.source === supplied.fingerprint ? "Compare with the supplied version" : "Compare with the new supplied version"}>{() => <div className="grid gap-3">
+            <Changes all={copy.changes} />
+            <p>Restoring saves another version. Choose who accepts again for new tasks.</p>
+            <Place id={restore.place} />
+            <Act change={restore} shown={shown} onAct={({ scope, ...body }) => void restore.send<Copy[], SaveWorkflow>(paths.saveWorkflow(scope), body, { shows: paths.read.workflowCopies, say: "Supplied version restored for future tasks." })}>Restore supplied version</Act>
+          </div>}</More>}
+        </section>;
+      }}</Wait>}
+      {!editing && <Lanes {...{ flow, pack, words, who }} />}
       <WhoAcceptsIt {...{ flow, words, who }} />
-      <HowToChange pack={pack} />
+      {flow.id !== BUILD && <HowToChange pack={pack} />}
     </div>
   );
 }
@@ -255,10 +299,11 @@ function nameOf(flow: Workflow, part: FlowPart): string | undefined {
 /** One part of a workflow beside its page. */
 export function FlowPanel({ of }: { of: string }) {
   const at = readFlowPanel(of);
+  const scope = usePlace().query.get("scope") ?? "all";
   return (
     <Wait of={usePacks()} what="the workflow">
-      {({ packs, bundles }) => {
-        const one = at && known(at.id, packs, bundles);
+      {({ packs, bundles, copies }) => {
+        const one = at && known(at.id, withCopies(packs, copies, scope), bundles);
         const name = one && nameOf(one.flow, at.part);
         if (!one || name === undefined) return <><PanelTitle name="Workflow">Workflow</PanelTitle><p className="p-4 text-muted-foreground">{GONE}</p></>;
         return <>

@@ -34,3 +34,43 @@ test("the owner’s own workflow has a page, which says how many of their tasks 
   // The project has no Lead, so there is nothing to change about who accepts.
   await expect(page.getByRole("link", { name: "Choose a Lead for Bells" })).toBeVisible();
 });
+
+test("edit a copy, compare two editors and restore the supplied steps", async ({ page, orchard }) => {
+  await orchard.open("packs");
+  await page.getByRole("link", { name: /^Build a change/ }).click();
+  const button = (name: string | RegExp) => page.getByRole("button", { name, exact: typeof name === "string" });
+  await button("Edit a copy").click();
+  await expect(button("Add a read-only step to Design")).toHaveCount(0);
+  await button(/^Implement/).click();
+  await page.getByLabel("Instruction", { exact: true }).fill("Keep both doors open.");
+  await button("Add a read-only step to Build").click();
+  await page.getByLabel("Instruction", { exact: true }).fill("Read the tests.");
+  await page.getByLabel("Done when", { exact: true }).fill("Name the tests.");
+  await button("Move up").click();
+  await page.getByText("Compare with the original", { exact: true }).click();
+  await expect(page.getByText("Read the tests.", { exact: true })).toBeVisible();
+  await button("Save new version").click();
+  await expect(page.getByText(/All projects · Version 1/)).toBeVisible();
+  await button("Edit a copy").click();
+  await button(/^Read through/).click();
+  await button("Remove").click();
+  await button(/^Implement/).click();
+  await page.getByLabel("Instruction", { exact: true }).fill("Keep my edit.");
+
+  const other = await page.context().newPage();
+  try {
+    await other.goto(page.url());
+    await other.getByText("Compare with the supplied version", { exact: true }).click();
+    await other.getByRole("button", { name: "Restore supplied version" }).click();
+    await expect(other.getByText(/All projects · Version 2/)).toBeVisible();
+    await expect(page.getByText(/Your edits are here/)).toBeVisible();
+    await expect(page.getByLabel("Instruction", { exact: true })).toHaveValue("Keep my edit.");
+    await page.getByText("Compare with the latest version", { exact: true }).click();
+    await button("Use the latest version as the base").click();
+    await button("Save new version").click();
+    await expect(page.getByText(/All projects · Version 3/)).toBeVisible();
+    await expect(button(/^Read through/)).toHaveCount(0);
+  } finally {
+    await other.close();
+  }
+});

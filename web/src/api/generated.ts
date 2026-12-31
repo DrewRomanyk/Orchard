@@ -1815,6 +1815,13 @@ export type EarlierReview = {
   version: string,
 };
 
+export type EditedStep = {
+  name: string,
+  lane: string,
+  purpose: string,
+  proof: string,
+};
+
 /** Nothing more of the task goes to its place without a tap. */
 export type EndDrafts = {
   requestId: string,
@@ -4182,6 +4189,8 @@ export type ProposalWorkflow = {
   pack: string,
   /** As they were when the Lead sent the list. The tap is refused if they are others now. */
   phases: Array<WorkflowPhase>,
+  version?: string,
+  stale?: string,
   /** The Lead may accept these steps if started by hand, including those already underway. */
   leadByHand?: Array<string>,
   /** The checks may accept these steps if this approval starts both the step and its successor. */
@@ -4939,6 +4948,13 @@ export type Save = {
   commit: string,
   note: string,
   at: string,
+};
+
+export type SaveWorkflow = {
+  requestId: string,
+  base: string,
+  restore?: string,
+  steps?: Array<EditedStep>,
 };
 
 /** The owner says by hand that a point of a task is reached, or not any more. */
@@ -5839,6 +5855,7 @@ export type Task = {
    * and whenever what they approved to start by itself is saved or ends.
    */
   pace: number,
+  workflowVersion?: string,
   /** The Lead may accept these steps if started by hand, including those already underway. */
   leadByHand?: Array<string>,
   /** The checks may accept these steps if this approval starts both the step and its successor. */
@@ -6537,6 +6554,16 @@ export type WorkflowChange = {
   now?: string,
 };
 
+export type WorkflowCopy = {
+  scope: string,
+  revision: number,
+  source: string,
+  flow: Workflow,
+  removable: Array<string>,
+  changes: Array<WorkflowChange>,
+  blocked?: string,
+};
+
 export type WorkflowPhase = {
   name: string,
   purpose: string,
@@ -6952,6 +6979,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Run: { asks: "Asks", ending: "Ending", setAside: "SetAside", interrupted: "Interrupted", hears: "Hears", models: "Model" },
   RunChecks: { checks: "SeenCheck" },
   SaidBy: ["repository", "connector", "owner"],
+  SaveWorkflow: { steps: "EditedStep" },
   SayPoint: { point: "Point" },
   Section: ["needs_you", "working", "waiting", "settled", "paused"],
   SeenCheck: { state: "CheckState" },
@@ -7036,6 +7064,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   With: ["lead", "owner"],
   Word: { by: "SaidBy", point: "Point" },
   Workflow: { phases: "WorkflowPhase", optional: "Optional" },
+  WorkflowCopy: { flow: "Workflow", changes: "WorkflowChange" },
   WorkflowPhase: { accept: "SuggestedAccept" },
   WouldAct: { byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
   WriteInThread: { asks: "Asks" },

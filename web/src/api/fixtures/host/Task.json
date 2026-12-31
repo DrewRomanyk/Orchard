@@ -1610,6 +1610,7 @@
       "state": "asks",
       "why": "The team reads it there."
     },
-    "workflow": "Build a change"
+    "workflow": "Build a change",
+    "workflowVersion": "All projects · Version 1"
   }
 ]

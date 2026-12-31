@@ -1,3 +1,4 @@
+pub mod copy;
 use std::{
     collections::BTreeSet,
     fs, io,
@@ -872,4 +873,3 @@ mod tests {
         assert!(why.contains("## Outcome"), "{why}");
     }
 }
-pub mod copy;

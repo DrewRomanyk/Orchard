@@ -1,7 +1,7 @@
 //! The supplied pack must still be available. Its newer text never replaces a kept copy.
 use orchard_packs::{
     Pack, Snapshot,
-    copy::{BUILD, EditStep, removable},
+    workflow_copy::{BUILD, EditStep, removable},
 };
 use orchard_store::{NewWorkflowVersion, WorkflowVersion};
 use serde_json::{Value, json};
@@ -224,5 +224,69 @@ impl Orchard {
         did(self.store.save_workflow(tap, &request, new).await?)?;
         self.changed();
         self.workflows().await?.copies()
+    }
+}
+
+// Guards rights, data: the page and the tap agree even when the pack changed or disappeared.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn a_copy_keeps_the_original_skills_but_needs_the_pack_for_new_work() {
+        let packs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs");
+        let mut flows = Workflows {
+            own: Pack::load(&packs.join("orchard")).unwrap(),
+            packs: vec![Pack::load(&packs.join("engineering")).unwrap()],
+            copies: vec![],
+        };
+        let supplied = flows.resolve("p", BUILD).unwrap();
+        let mut original: Value = serde_json::from_str(&supplied.text).unwrap();
+        for scope in ["", "p"] {
+            original["workflowCopy"] = json!({"scope":public(scope),"revision":1});
+            flows.copies.push(WorkflowVersion {
+                scope: scope.into(),
+                revision: 1,
+                source: supplied.fingerprint.clone(),
+                snapshot: original.to_string(),
+            });
+        }
+        flows.packs[0].version = "9.0.0".into();
+        flows.packs[0]
+            .skills
+            .iter_mut()
+            .for_each(|s| s.text.push_str("New skill."));
+        assert_ne!(flows.supplied(BUILD).unwrap().text, supplied.text);
+        for (project, index) in [("other", 0), ("p", 1)] {
+            let shown = &flows.copies().unwrap()[index];
+            let now = flows.resolve(project, BUILD).unwrap();
+            assert_eq!(shown.flow.fingerprint, now.fingerprint);
+            assert!(shown.blocked.is_none());
+            assert_eq!(now.text, flows.copies[index].snapshot);
+            assert_eq!(
+                read(&now.text).unwrap().skills,
+                read(&supplied.text).unwrap().skills
+            );
+            assert!(flows.stale(project, BUILD, &now.text).is_none());
+            assert!(
+                flows
+                    .stale(project, BUILD, &supplied.text)
+                    .unwrap()
+                    .contains("new list")
+            );
+        }
+        flows.packs.clear();
+        for copy in flows.copies().unwrap() {
+            assert!(copy.blocked.unwrap().contains("Enable"));
+            assert_eq!(copy.flow.name, "Build a change");
+            assert!(flows.resolve(&copy.scope, BUILD).is_none());
+            assert!(
+                flows
+                    .stale(&copy.scope, BUILD, &supplied.text)
+                    .unwrap()
+                    .contains("Enable")
+            );
+        }
     }
 }
