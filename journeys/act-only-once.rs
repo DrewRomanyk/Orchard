@@ -172,6 +172,7 @@ impl Post {
             proposal: draft,
             again_of,
             names: &[],
+            places: &[],
             tasks: &[],
             retry_of: None,
         };
@@ -2291,6 +2292,7 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
                         proposal: None,
                         again_of,
                         names: &[],
+                        places: &[],
                         tasks: &[],
                         retry_of: None,
                     };
@@ -2416,6 +2418,7 @@ async fn owner_does(
         proposal: None,
         again_of: None,
         names: &[],
+        places: &[],
         tasks: &[],
         retry_of: None,
     };
@@ -2714,6 +2717,7 @@ async fn what_was_sent_stays_known_whatever_the_owner_changes_meanwhile() -> Res
         proposal: None,
         again_of: None,
         names: &[],
+        places: &[],
         tasks: &[],
         retry_of: None,
     };

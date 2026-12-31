@@ -1816,6 +1816,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "checks" | "was" if commands => json!({ "name": "Another", "command": ["true"] }),
         "waiting" | "message" => json!("m99"),
         "retryOf" => json!("x99"),
+        "endsYes" => json!(true),
         "was" if right.is_some_and(Value::is_string) => json!("Another"),
         "outdates" | "undoes" | "earlier" | "results" | "resultId" => json!("r99"),
         "waitedForBy" => json!("t99"),
@@ -2675,12 +2676,12 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
         (
             format!("/api/links/{}", text(&link["id"])),
             link["number"].clone(),
-            link["byItself"].clone(),
+            link,
         )
     };
-    let (path, number, by_itself) = link(&menu);
+    let (path, number, shown) = link(&menu);
     let seen = json!({"number": number, "role": "The switch of the menu", "wants": [],
-        "byItself": by_itself});
+        "byItself": shown["byItself"], "lead":shown["lead"], "worker":shown["worker"]});
     taps.tap("POST /api/links/:id", &path, &seen);
     outside.change("new-menu", |switch| switch["on"] = false.into());
     switch::look(&orchard, &menu);

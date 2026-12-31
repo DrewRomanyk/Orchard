@@ -21,5 +21,29 @@
         "title": "Change the switch"
       }
     ]
+  },
+  {
+    "byItself": [
+      {
+        "action": "set_percent",
+        "shown": "3f9a",
+        "title": "Change the switch"
+      }
+    ],
+    "endsYes": true,
+    "lead": [
+      {
+        "action": "merge",
+        "shown": "c04d",
+        "title": "Merge"
+      }
+    ],
+    "worker": [
+      {
+        "action": "set_percent",
+        "shown": "3f9a",
+        "title": "Change the switch"
+      }
+    ]
   }
 ]
