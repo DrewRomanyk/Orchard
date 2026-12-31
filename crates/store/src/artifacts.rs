@@ -249,11 +249,14 @@ pub struct ToLook {
 }
 
 impl ToLook {
-    /// Only this source's own deadline or an outstanding request can
-    /// change its pace. A stale answer stops a decision, not the clock.
+    /// A retry date can only postpone the next automatic look. The source's
+    /// clock may be behind ours, so even its next date can be in the past.
     pub fn due(&self, every: i64, now: i64, request: Option<i64>) -> bool {
         if let Some(until) = self.not_before {
-            return now >= until;
+            return now >= until
+                && self
+                    .asked_at
+                    .is_none_or(|at| at.saturating_add(every) <= now);
         }
         let Some(at) = self.asked_at else { return true };
         at > now

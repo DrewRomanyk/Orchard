@@ -1793,3 +1793,42 @@ fn sources_that_are_back_after_hours_are_asked_at_their_usual_interval() {
         host.stop();
     }
 }
+
+#[test]
+fn a_retry_date_in_the_past_never_calls_a_source_back_at_once() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    until_state(&host, &task, "waits");
+    fs::write(shop.path("shop.json"), "?").unwrap();
+    let id = shop
+        .place
+        .rows(&format!("SELECT id FROM artifacts WHERE kind='{PLACE}'"))[0]
+        .clone();
+    let looks = || {
+        shop.place
+            .number(&format!("SELECT looks FROM artifacts WHERE id='{id}'"))
+            .unwrap()
+    };
+    for wait in [None, Some("-30"), Some("3600")] {
+        if let Some(seconds) = wait {
+            fs::write(shop.path("shop.json.until"), seconds).unwrap();
+        }
+        host.tap(&format!("/api/artifacts/{id}/look"), &json!({}));
+        let before = looks();
+        let date = shop
+            .place
+            .number(&format!("SELECT not_before FROM artifacts WHERE id='{id}'"));
+        match wait {
+            None => assert!(date.is_none()),
+            Some("-30") => assert!(date.unwrap() < shop.now()),
+            _ => assert!(date.unwrap() > shop.now()),
+        }
+        // The Host has several rounds in two seconds. The place's own interval is a minute.
+        sleep(Duration::from_secs(2));
+        assert_eq!(looks(), before, "retry date {wait:?}");
+    }
+    host.stop();
+}
