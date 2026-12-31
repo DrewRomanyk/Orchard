@@ -332,7 +332,7 @@ export function Summary({ id, className, children }: { id?: string; className?: 
 }
 
 /** What is inside only exists while it is open, so it always starts from the newest state. It also unfolds when `open` turns true later, or when `of` changes, which is what stands in it. */
-export function More({ title, open: begins = false, of = String(begins), children }: { title: ReactNode; open?: boolean; of?: string; children: () => ReactNode }) {
+export function More({ title, summaryClassName = "", open: begins = false, of = String(begins), children }: { title: ReactNode; summaryClassName?: string; open?: boolean; of?: string; children: () => ReactNode }) {
   const [open, setOpen] = useState(begins);
   const [was, now] = useState(of);
   if (was !== of) {
@@ -341,7 +341,7 @@ export function More({ title, open: begins = false, of = String(begins), childre
   }
   return (
     <details open={open} onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.currentTarget.open); }}>
-      <Summary>{title}</Summary>
+      <Summary className={summaryClassName}>{title}</Summary>
       <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 pt-1 pb-3 pl-5.5 *:max-w-full">{open && children()}</div>
     </details>
   );

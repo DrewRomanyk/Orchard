@@ -85,7 +85,7 @@ function Step({ phase, view, open, bar, above }: { phase: Phase; view: TaskView;
   // The work can have gone on after the result was sent back.
   const newer = save && save.commit !== result?.commit ? save : undefined;
   const taken = asidesOf(phase).flatMap((one) => whoTakes(one) ?? []);
-  const title = <span className="flex flex-wrap items-baseline justify-between gap-x-4"><span id={`made-${phase.id}`} tabIndex={-1}><Inert text={phase.name} /></span><span className="text-sm font-normal text-muted-foreground"><Says phase={phase} view={view} /></span></span>;
+  const title = <span className="flex flex-wrap items-baseline justify-between gap-x-4"><span id={`made-${phase.id}`} tabIndex={-1}><Inert text={phase.name} /></span><span className="ml-auto text-right text-sm font-normal text-muted-foreground"><Says phase={phase} view={view} /></span></span>;
   const body = () => (
     <Made phase={phase}>
       {newer && <p className="text-muted-foreground">{isRunning(phase) ? "Not finished yet. " : !result && "It did not get to a result. "}The newest save is <Quote text={newer.note} />, <Commit task={view.task} phase={phase} commit={newer.commit} />.</p>}
@@ -110,7 +110,7 @@ function Step({ phase, view, open, bar, above }: { phase: Phase; view: TaskView;
   );
   // It has the bar at the bottom, which would go away with it. So nobody can fold it before they decided.
   if (bar) return <><div className="flex min-h-8 items-center text-base font-semibold *:flex-1 touch:min-h-touch">{title}</div><div className="pt-1 pb-3">{body()}</div></>;
-  return <More key={`${phase.id} ${open}`} open={open} title={title}>{body}</More>;
+  return <More key={`${phase.id} ${open}`} open={open} title={title} summaryClassName="[&>span]:flex-1">{body}</More>;
 }
 
 /** It folds once it is decided, also by a tap elsewhere. Its line then has the focus. */

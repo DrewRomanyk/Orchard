@@ -7,7 +7,7 @@ import { Check, Failed } from "../components/icons.tsx";
 import { DockBeside, DockPlace } from "../frame/Bar.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
 import { PanelLink, PanelTitle } from "../frame/SidePanel.tsx";
-import { Inert } from "../text/Text.tsx";
+import { Inert, OneName } from "../text/Text.tsx";
 import { menuOf } from "../ui/more.tsx";
 import { Commit, comparisonOf, ExactLink, readComparison, type Target } from "../ui/comparison.tsx";
 import { Act, Output, Quote, Wait, When } from "../ui/parts.tsx";
@@ -138,7 +138,7 @@ function ChangesPage({ phase, of, since, task, target }: { target: Target | unde
                   <ExactLink panel={panel}>From <code>{short(answer.from)}</code> to {aside ? "the edits set aside" : <code>{short(answer.to)}</code>}</ExactLink>
                   {since === undefined && saved && wanted === newest?.commit && <>, save {newest.number}: <Quote text={newest.note} /></>}
                 </p>
-                {path !== undefined && <p><ExactLink panel={panel}>All files</ExactLink> · <Inert text={path} /></p>}
+                {path !== undefined && <p><ExactLink panel={panel}>All files</ExactLink> · <OneName text={path} /></p>}
                 {path !== undefined && count !== 1 ? <p>{count ? "More than one file has this name." : "This file is not in this comparison."}</p>
                   : path !== undefined && more.length ? <p>Only the name is available.</p>
                   : count ? <Files changes={{ ...answer, files, more }} at={{ phase, since, proposal }} reviewed={reviewed && !aside} /> : <p>No file changed.</p>}

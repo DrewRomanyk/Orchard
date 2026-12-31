@@ -206,12 +206,13 @@ export const factsOf = ({ sends, instead, wish, changes, leaves, title, text, dr
 /** Where one reads it, if that is at the host that Orchard sent it to. */
 export const addressOf = (sent: SentPullRequest | undefined) => sent?.number && sent.address === `https://${sent.host}/${sent.repository}/pull/${sent.number}` ? openableAddress(sent.address) : undefined;
 
-function Named({ task, sent }: { task: Task; sent: SentPullRequest }) {
+function linksOf(task: Task, sent: SentPullRequest) {
   const address = addressOf(sent);
   const name = <>#{sent.number} at <Inert text={sent.repository} /></>;
   const linked = task.artifacts.filter(({ artifact }) => artifact.id === sent.artifactId);
-  return <>{linked.length === 1 ? <ExactLink panel={artifactPanel(task.id, sent.artifactId!)}>{name}</ExactLink> : name}
-    {address && <> <a className="text-primary" href={address} target="_blank" rel="noopener noreferrer">GitHub</a></>}</>;
+  const link = linked.length === 1 ? <ExactLink panel={artifactPanel(task.id, sent.artifactId!)}>{name}</ExactLink> : name;
+  const github = address && <a className="text-primary touch:min-h-touch touch:content-center" href={address} target="_blank" rel="noopener noreferrer">GitHub</a>;
+  return { link, github };
 }
 
 /** What stands at GitHub and that a later commit does not change. It was written for what was sent before. */
@@ -407,17 +408,18 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, free, ask
   const merged = task.plan.merged.includes(sent.resultId);
   const against = heard(task.plan.words, { resultId: sent.resultId, flag: task.plan.flag }, "merged").some((word) => word.reached);
   const into = project && project.base !== sent.base ? "the project’s base branch" : <Name of={sent.base} />;
-  const link = <Named task={task} sent={sent} />;
+  const { link, github } = linksOf(task, sent);
   const state = standsOf(task, sent);
 
   return (
     <>
       {sent.state === "sending" && <p role="status" className="text-muted-foreground">Opening on <Name of={sent.repository} />…</p>}
-      {sent.state === "half" && <p><b>Did not finish.</b>{sent.onto && <> Commit for {link}.</>}{sent.letBe && " Dismissed."}</p>}
+      {sent.state === "half" && <p><b>Did not finish.</b>{sent.onto && <> Commit for {link}.</>}{sent.letBe && " Dismissed."}{sent.onto && github && <> {github}</>}</p>}
       {sent.state === "opened" && !quiet && (
         <div className="flex flex-wrap items-center gap-2">
           {state && <PrBadge state={state} />}
           {link}
+          {github}
           <span className="text-sm text-muted-foreground">· <When at={sent.sentAt} /></span>
         </div>
       )}
@@ -469,9 +471,9 @@ export function WhatWasSent({ task, sent }: { task: Task; sent: SentPullRequest 
 
 /** What reopening leaves at GitHub, for the owner to read before that tap. */
 export function StaysSent({ task, sent }: { task: Task; sent: SentPullRequest }) {
-  const link = <Named task={task} sent={sent} />;
+  const { link, github } = linksOf(task, sent);
   if (task.plan.merged.includes(sent.resultId) || sent.stands === "merged") {
-    return <p className="note"><b>{link} stays merged in <Name of={sent.base} />.</b> New work will need another pull request.</p>;
+    return <p className="note"><b>{link} stays merged in <Name of={sent.base} />.</b> New work will need another pull request. {github}</p>;
   }
   if (sent.state === "sending") {
     return <p className="note"><b>Orchard is opening this on <Name of={sent.repository} /> now.</b> Reopening does not stop it.</p>;
@@ -479,10 +481,10 @@ export function StaysSent({ task, sent }: { task: Task; sent: SentPullRequest })
   if (sent.state === "half") {
     return <p className="note"><b>Incomplete pull request stays on GitHub.</b> Reopening ends Finish for this attempt.</p>;
   }
-  if (sent.stands === "closed") return <p className="note"><b>{link} stays closed.</b> New work can go into another pull request.</p>;
+  if (sent.stands === "closed") return <p className="note"><b>{link} stays closed.</b> New work can go into another pull request. {github}</p>;
   return (
     <p className="note">
-      <b>{link} stays open on GitHub.</b>{" "}
+      <b>{link} stays open on {github || "GitHub"}.</b>{" "}
       {sent.changed ? "Because it was changed on GitHub, close it there before opening another." : "New work can be added onto it."}
     </p>
   );
