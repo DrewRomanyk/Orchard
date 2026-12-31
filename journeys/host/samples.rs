@@ -3458,7 +3458,8 @@ pub fn artifact() -> Artifact {
             says: s("Deployment 7 has it."),
             link: Some(s("https://shop.test/deployments/7")),
         }],
-        data: s("{\"history\":[5,10]}"),
+        data: s(r#"{"history":[5,10],"file":"https://shop.test/changes"}"#),
+        data_links: Some(vec![s("https://shop.test/changes")]),
         rules_rest: vec![rules_rest()],
         panel: Some(PanelAt {
             address: s("p1"),

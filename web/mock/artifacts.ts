@@ -129,6 +129,7 @@ function pullRequest(): Kept {
       changes: comment.changes, protects: comment.protects, ...(comment.risk && { risk: comment.risk }), seenByOthers: comment.seenByOthers, canBeUndone: comment.canBeUndone, actsAs: "drew",
       why: "mira asked whether a long account name still fits. The change is in the last commit.",
     }],
+    dataLinks: [HERE, ...[1, 2, 3, 4].map((n) => `${HERE}/checks?run=${n}`), `${HERE}#review-77`],
     data: JSON.stringify({
       checks: [
         { name: "Rust checks", on: "head", app: "GitHub Actions", workflow: "CI", state: "passed", required: true, says: "success", link: `${HERE}/checks?run=1`, started: at(56), finished: at(54.8) }, { name: "Lint", on: "head", app: "GitHub Actions", workflow: "CI", state: "passed", required: true, says: "success", link: `${HERE}/checks?run=2`, started: at(56), finished: at(55.7) },
