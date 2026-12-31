@@ -459,7 +459,7 @@ fn a_step_that_runs_is_never_stopped_by_a_wait() {
             open_question: false,
             news: false,
             waits: false,
-            stands_on_open: false,
+            below: phase::Below::Usual,
             elsewhere: false,
             outcome: match case["result"].as_str() {
                 None => Outcome::Nothing,

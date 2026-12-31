@@ -214,6 +214,9 @@ pub(super) fn refused(why: No) -> Refusal {
             Problem::Blocked,
             "Another brief that this one builds on has changed. Read this one again first.",
         ),
+        No::PhaseBlocked(Blocker::MergeUnconfirmed) => {
+            (Problem::Blocked, super::show::MERGE_UNCONFIRMED)
+        }
         No::PhaseBlocked(Blocker::ChangeBelow) => (
             Problem::Blocked,
             "The change that this one stands on has to be accepted first.",

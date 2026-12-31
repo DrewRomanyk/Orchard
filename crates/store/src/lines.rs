@@ -74,7 +74,8 @@ pub(crate) async fn place(
     (space, artifact): (&str, &str),
     version: &str,
 ) -> Result<(Place, String)> {
-    let rows: Vec<(String, bool, Option<String>, Option<String>, bool, bool)> = sqlx::query_as(
+    type Row = (String, bool, Option<String>, Option<String>, bool, bool);
+    let rows: Vec<Row> = sqlx::query_as(
         "WITH own AS (SELECT c.line FROM changes_of_artifacts c WHERE c.space=?1 AND c.artifact=?2
             -- Nobody linked it yet.
             UNION SELECT s.line FROM sendings s WHERE s.space=?1 AND s.commit_id=?3 AND ?3<>''

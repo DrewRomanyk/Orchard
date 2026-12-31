@@ -755,6 +755,8 @@ fn task_change(view: &store::TaskView, line: &store::LineView, around: &Around) 
     }
 }
 
+pub(super) const MERGE_UNCONFIRMED: &str = "Waiting to confirm the merge on the base branch.";
+
 /// Where one of several changes stands, and what it waits for.
 fn how_it_stands(
     task: &store::TaskSummary,
@@ -801,6 +803,7 @@ fn how_it_stands(
                 (Blocker::ChangeBelow, Some((_, title))) => {
                     format!("Waits until “{title}” is accepted.")
                 }
+                (Blocker::MergeUnconfirmed, _) => MERGE_UNCONFIRMED.into(),
                 (Blocker::OtherChange, _) => {
                     "Next, once its agent is done with the other one.".into()
                 }
@@ -1107,6 +1110,7 @@ fn phase(
                 Blocker::ReadAgain => {
                     "Another brief that this one builds on has changed. Read this one again.".into()
                 }
+                Blocker::MergeUnconfirmed => MERGE_UNCONFIRMED.into(),
                 Blocker::ChangeBelow => {
                     let below = line.line.as_deref().and_then(|own| view.line(own));
                     let below = below.and_then(|own| view.line(own.stands_on.as_deref()?));

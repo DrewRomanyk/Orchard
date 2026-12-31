@@ -1,6 +1,6 @@
 use orchard_core::{
     RunFor,
-    phase::{Facts, Outcome, Status, Worker, status, went_ahead},
+    phase::{Below, Facts, Outcome, Status, Worker, status, went_ahead},
     point::Point,
     wait::Step,
 };
@@ -123,17 +123,34 @@ pub(crate) struct PhaseFacts {
 
 /// The columns of the `phase_facts` view, as `f`, that decide what a phase is doing.
 pub(crate) const FACTS: &str =
-    "f.task, f.line, f.place, f.stands_on, f.below, f.elsewhere, f.is_first, f.publication, f.base, f.generation,
+    "f.task, f.line, f.place, f.stands_on, f.below, f.began_here, f.elsewhere, f.is_first, f.publication, f.base, f.generation,
     f.redo_after, f.active, f.open_question, f.has_message, f.news_wait, f.accepted, f.left_out,
     f.proposed";
 
-/// Whether the change that this one stands on is not merged.
-fn stands_on_open(row: &SqliteRow, look: Option<&Look<'_>>) -> Result<bool> {
-    let on: Option<&str> = row.try_get("stands_on")?;
-    let of = row.try_get::<Option<&str>, _>("task")?.zip(on);
-    Ok(look
-        .zip(of)
-        .is_some_and(|(look, (task, line))| !look.is_merged(task, line)))
+/// A reported merge and an accepted but unmerged result are two different starting points.
+fn below(row: &SqliteRow, look: Option<&Look<'_>>, first: bool, generation: i64) -> Result<Below> {
+    let Some(line) = row.try_get::<Option<&str>, _>("stands_on")? else {
+        return Ok(Below::Usual);
+    };
+    let task: &str = row.try_get("task")?;
+    if !first || generation > 0 && row.try_get("began_here")? {
+        return Ok(Below::Usual);
+    }
+    let Some(look) = look else {
+        return Ok(Below::WaitForBranch);
+    };
+    if look.is_merged(task, line) {
+        return Ok(if look.has_the_code_of(task, line) {
+            Below::Usual
+        } else {
+            Below::WaitForBranch
+        });
+    }
+    Ok(if row.try_get::<Option<&str>, _>("below")?.is_some() {
+        Below::Accepted
+    } else {
+        Below::WaitForWork
+    })
 }
 
 impl PhaseFacts {
@@ -161,17 +178,7 @@ impl PhaseFacts {
         let place: i64 = row.try_get("place")?;
         let holds = |look: &Look<'_>| task.is_some_and(|task| look.holds(task, place));
         let is_first: bool = row.try_get("is_first")?;
-        let below: Option<&str> = row.try_get("below")?;
         let generation = row.try_get::<Option<i64>, _>("generation")?.unwrap_or(0);
-        let waits_for_branch = is_first
-            && generation == 0
-            && task
-                .zip(row.try_get::<Option<&str>, _>("stands_on")?)
-                .is_some_and(|(task, line)| {
-                    look.is_some_and(|look| {
-                        look.is_merged(task, line) && !look.has_the_code_of(task, line)
-                    })
-                });
         // Earlier work was reopened and accepted again since the last worker here.
         let news_wait: Option<&str> = row.try_get("news_wait")?;
         let new_base = generation > 0 && generation == row.try_get::<i64, _>("redo_after")?;
@@ -181,7 +188,7 @@ impl PhaseFacts {
             held: look.is_some_and(holds),
             // Nothing stores yet which other design one was written against.
             read_again: false,
-            stands_on_open: waits_for_branch || below.is_none() && stands_on_open(row, look)?,
+            below: below(row, look, is_first, generation)?,
             elsewhere: row.try_get("elsewhere")?,
             worker: if generation == 0 {
                 Worker::Never
@@ -208,10 +215,11 @@ impl PhaseFacts {
     pub fn from(row: &SqliteRow, look: Option<&Look<'_>>) -> Result<Self> {
         let facts = Self::rules(row, look)?;
         let generation = row.try_get::<Option<i64>, _>("generation")?.unwrap_or(0);
-        // Where the first step begins if its change stands on another one, until the base branch has the
-        // work of that one. What began goes on from where it did.
-        let on_below = generation == 0 && row.try_get("is_first")? && stands_on_open(row, look)?;
-        let base: Option<String> = row.try_get(if on_below { "below" } else { "base" })?;
+        let base: Option<String> = row.try_get(if facts.below == Below::Accepted {
+            "below"
+        } else {
+            "base"
+        })?;
         let is_anew = generation > 0 && generation == row.try_get::<i64, _>("redo_after")?;
         let begins_again = match is_anew && row.try_get("is_first")? {
             true => row.try_get("task_began")?,

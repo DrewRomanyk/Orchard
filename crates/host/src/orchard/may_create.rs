@@ -1032,18 +1032,26 @@ impl Orchard {
         let Some(rule) = rule.filter(|rule| rule.number == one.rule.number()) else {
             return Ok(());
         };
-        if of_design {
-            if one.needs.is_some() {
-                return Ok(());
-            }
-            return self.draft_one(one, &rule).await;
-        }
         let view = self.task_view(&one.task).await?;
         let Some(view) = view.change(Some(&one.line)) else {
             return Ok(());
         };
-        if !show::may_go_on(&view.summary, &one.line) || waits_for_below(&view) {
+        if of_design {
+            if one.needs.is_some()
+                || matches!(view.summary.plan.stage, Stage::Dropped | Stage::Done)
+            {
+                return Ok(());
+            }
+        } else if !show::may_go_on(&view.summary, &one.line) {
             return Ok(());
+        }
+        match waits_for_below(&view) {
+            Ok(true) => return Ok(()),
+            Err(why) => return self.ask_owner(one, &why).await,
+            Ok(false) => {}
+        }
+        if of_design {
+            return self.draft_one(one, &rule, &view).await;
         }
         let project = self.project_view(&one.project).await?;
         // They hid it, or have to agree to the kind again. Both say so elsewhere.
@@ -1088,12 +1096,7 @@ impl Orchard {
 
     /// A draft of the work that was just handed in, or the next commit for it. The owner said yes to where
     /// it goes and who can read it, and to nothing about the work itself.
-    async fn draft_one(&self, one: &ToCreate, rule: &CreateRule) -> Reply<()> {
-        let view = self.task_view(&one.task).await?;
-        let on_unsent = (view.change(Some(&one.line))).is_some_and(|view| waits_for_below(&view));
-        if matches!(view.summary.plan.stage, Stage::Dropped | Stage::Done) || on_unsent {
-            return Ok(());
-        }
+    async fn draft_one(&self, one: &ToCreate, rule: &CreateRule, view: &OneChange) -> Reply<()> {
         let project = self.project_view(&one.project).await?;
         let Ok((how, _)) = self.how_now(&project).await else {
             return Ok(());

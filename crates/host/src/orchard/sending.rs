@@ -652,12 +652,26 @@ pub(super) struct Ready {
     pub programs: Vec<String>,
 }
 
-/// It cannot go out before the change below did. Nobody has to do anything about that here.
-pub(super) fn waits_for_below(view: &OneChange) -> bool {
-    view.below.as_ref().is_some_and(|below| {
-        let state = below.sending.as_ref().map(|one| &one.state);
-        !below.is_merged && !matches!(state, Some(SendingState::Opened { .. }))
-    })
+/// Waiting for a draft needs no tap. A closed pull request needs the owner and no further tries.
+pub(super) fn waits_for_below(view: &OneChange) -> Result<bool, String> {
+    let Some(below) = view.below.as_ref().filter(|one| !one.is_merged) else {
+        return Ok(false);
+    };
+    let state = below.sending.as_ref().map(|one| &one.state);
+    match state {
+        Some(SendingState::Opened {
+            number,
+            stood: Stood::Closed,
+            ..
+        }) => {
+            let title = below.title.as_deref().unwrap_or("the change below");
+            Err(format!(
+                "This stands on “{title}”, and pull request #{number} of that one was closed. Open it again at GitHub, or change the design."
+            ))
+        }
+        Some(SendingState::Opened { .. }) => Ok(false),
+        _ => Ok(true),
+    }
 }
 
 /// Of several changes of a task, one that is not there.
@@ -2380,6 +2394,7 @@ impl Orchard {
         let Some(below) = &view.below else {
             return Ok(());
         };
+        let waits = waits_for_below(view).map_err(blocked)?;
         let sent = self.store.opened_so_far(SPACE, &below.id).await?;
         let its = |what: &NewSending| {
             let start = span.parent.as_str();
@@ -2390,17 +2405,11 @@ impl Orchard {
         if let Some(Arrived { what, .. }) = sent.iter().find(|one| its(&one.what)) {
             // Its newest one can be another pull request, and that one says how the change stands.
             let newest = below.sending.as_ref().map(|one| &one.state);
-            let Some(SendingState::Opened { number, stood, .. }) = newest else {
+            let Some(SendingState::Opened { number, .. }) = newest else {
                 return Err(blocked(format!(
                     "This stands on “{title}”, and Orchard does not know yet how that one was sent."
                 )));
             };
-            if *stood == Stood::Closed && !below.is_merged {
-                return Err(blocked(format!(
-                    "This stands on “{title}”, and pull request #{number} of that one was closed. Its work \
-                     would go along with this. Open it again at GitHub, or change the design."
-                )));
-            }
             span.parent = Commit::parse(&what.commit)?;
             span.on = On::Sent {
                 number: *number,
@@ -2421,7 +2430,7 @@ impl Orchard {
         }
         let first = view.summary.steps_of(&view.line.id).next();
         let first = first.map_or("the first phase", |phase| &phase.name);
-        Err(blocked(if waits_for_below(view) {
+        Err(blocked(if waits {
             format!("This stands on “{title}”. Open the pull request of that one first.")
         } else if below.is_merged {
             format!(

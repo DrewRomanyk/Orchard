@@ -836,6 +836,33 @@ async fn one_agent_works_on_one_change_after_the_other() -> Result<()> {
 }
 
 #[tokio::test]
+async fn a_stopped_change_keeps_its_start_when_the_one_below_is_sent_back() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Alarms").await?;
+    approved(&desk, &task, &THREE).await?;
+    let data = builds(&desk, &task, "data").await?;
+    let page = first_of(&desk, &task, "page").await?;
+    let began = done(desk.start(&task, page).await?);
+    desk.store.fence(&began.worker).await?;
+    assert!(
+        desk.store
+            .end_run(&began.worker, Ending::Stopped, "", None)
+            .await?
+    );
+    let undoes = Undoes {
+        publication: 1,
+        ..Undoes::default()
+    };
+    done(desk.store.reopen(tap(), &data, undoes, "Again").await?);
+    assert_eq!(desk.phases(&task).await?[page].1, Status::Stopped);
+    let resumed = done(desk.start(&task, page).await?);
+    assert_eq!(resumed.files, began.files);
+    accepts(&desk, &task, &resumed).await?;
+    assert_eq!(desk.phases(&task).await?[page + 1].1, Status::Ready);
+    Ok(())
+}
+
+#[tokio::test]
 async fn another_version_takes_a_change_out_and_brings_it_back_with_its_work() -> Result<()> {
     let desk = Desk::open().await?;
     let task = desk.task("Alarms").await?;
@@ -963,9 +990,13 @@ async fn the_owner_says_that_one_change_is_merged_whatever_became_of_the_others(
     assert_eq!(desk.phases(&task).await?[page].1, Status::Ready);
     assert_eq!(told(&desk, &task).await?[0], "1 data merged");
     done(says(false).await?);
-    let below = Status::Blocked(Blocker::ChangeBelow);
-    assert_eq!(desk.phases(&task).await?[page].1, below);
     assert_eq!(told(&desk, &task).await?[0], "1 data");
+    assert!(desk.plan(&task).await?.merged.is_empty());
+    // This rules out the branch that was shown before. Only the accepted work can be used.
+    let stale = desk.start_from(&task, page, "the old branch").await?;
+    assert_eq!(why(stale), Some(Refusal::Outdated));
+    let handed = done(desk.start(&task, page).await?);
+    assert_eq!(handed.files, "base");
     Ok(())
 }
 
@@ -992,7 +1023,7 @@ async fn a_change_begins_only_on_a_merge_that_can_be_seen_now() -> Result<()> {
     let steps = desk.phases(&task).await?;
     assert_eq!(steps[page].1, Status::Ready, "that is about another one");
     cannot_read(&data).await?;
-    let below = Refusal::PhaseBlocked(Blocker::ChangeBelow);
+    let below = Refusal::PhaseBlocked(Blocker::MergeUnconfirmed);
     assert_eq!(why(desk.start(&task, page).await?), Some(below));
     let now = ["1 data merged", "2 page", "3 watch merged"];
     assert_eq!(told(&desk, &task).await?, now);
