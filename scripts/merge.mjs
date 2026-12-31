@@ -173,10 +173,16 @@ const openIn = (reviews, head) => reviews.filter((bad, at) => !bad.isGood && !re
 
 /** This commit, then each one before it after which nothing came but `main`, merged as Git does it by itself. What somebody found at one of them goes on counting. */
 function* onlyMerged(head) {
+  let base, result;
   for (let at = head; ;) {
     yield at;
     const [tree, ...parents] = git("show", "--no-patch", "--format=%T %P", at).split(" ");
-    if (parents.length !== 2 || !isBefore(parents[1], ORIGINS) || joined(...parents).tree !== tree) return;
+    if (parents.length !== 2) return;
+    base ??= git("rev-parse", ORIGINS);
+    if (!isBefore(parents[1], base) || joined(...parents).tree !== tree) return;
+    // A clean join can lose a reviewed line when the trunk has since reverted that line.
+    result ??= joined(base, head).tree;
+    if (!result || joined(base, parents[0]).tree !== result) return;
     [at] = parents;
   }
 }
