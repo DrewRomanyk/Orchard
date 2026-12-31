@@ -1350,8 +1350,11 @@ fn what_comes_between_a_tap_and_its_program_deletes_a_flag_once_or_not_at_all() 
     let flag = text(&rollout(&host, &task)["artifactId"]).to_owned();
     host.tap(&format!("/api/artifacts/{flag}/look"), &json!({}));
     until_done(&host, &task);
-    let ends = ends(&shop);
-    assert_eq!((ends.len(), &*ends[2]), (3, "end did owner"), "{ends:?}");
+    // The flag is gone, but neither interrupted attempt left a receipt.
+    assert_eq!(
+        ends(&shop),
+        ["end refused owner", "end unsure owner", "end unsure owner"]
+    );
     host.stop();
 }
 
