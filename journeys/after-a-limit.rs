@@ -1,4 +1,6 @@
 // Guards rights, tap, data: after a limit it goes on once, and only as the owner chose
+// Runs with: start
+// In Orchard: no, A local port, and to start a sandbox for a project's checks
 //! A plan is used up in the middle of the work. The owner chose beforehand what follows, for each
 //! account, or they are asked. Here the whole Host does it, with agents that are played. What may follow
 //! is in `at-a-limit`.
@@ -130,6 +132,72 @@ fn signs_in(place: &Place, name: &str) {
     std::fs::write(place.scripts().join("signed-in"), name).unwrap();
 }
 
+#[test]
+fn waiting_names_just_the_steps_the_limit_holds_across_a_restart() {
+    for choice in [None, Some("reset")] {
+        let (place, orchard, project) = world();
+        if let Some(step) = choice {
+            choose(&orchard, step, STAND_IN, None);
+        }
+        let waits = |orchard: &Orchard| account(orchard, STAND_IN)["waitingAtLimit"].clone();
+        assert!(waits(&orchard).is_null());
+        let task = limited(&orchard, &project, "Alarms");
+        let phase = implement(&orchard, &task);
+        let until = if choice.is_some() {
+            &phase["afterLimit"]["at"]
+        } else {
+            &phase["asksAt"]
+        };
+        assert!(until.is_string());
+        let expected = json!([{"taskId":task,"phaseId":phase["id"],"title":"Alarms","step":"Implement","until":until}]);
+        assert_eq!(waits(&orchard), expected);
+        assert!(orchard.stop().success());
+        let orchard = Orchard::start(&place);
+        assert_eq!(waits(&orchard), expected);
+        assert_eq!(row(&orchard, &task)["section"], "waiting");
+        assert!(orchard.stop().success());
+        two_hours_later(&place);
+        let orchard = Orchard::start(&place);
+        assert!(waits(&orchard).is_null());
+        if choice.is_some() {
+            orchard.until_status(&task, "Implement", "result");
+        }
+        assert_eq!(ran(&orchard, &task), if choice.is_some() { 2 } else { 1 });
+        orchard.stop();
+    }
+}
+
+#[test]
+fn a_success_on_the_model_asks_the_owner_before_the_old_reset() {
+    let (place, orchard, project) = world();
+    let task = limited(&orchard, &project, "Alarms");
+    let waits = || account(&orchard, STAND_IN)["waitingAtLimit"].clone();
+    let until = implement(&orchard, &task)["asksAt"].clone();
+    assert!(until.is_string());
+    assert_eq!(waits()[0]["until"], until);
+    assert_eq!(row(&orchard, &task)["section"], "waiting");
+
+    place.script(
+        "implement",
+        "call finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n",
+    );
+    let other = new_task(&orchard, &project, "Chimes");
+    orchard.start_phase(&other, "Implement");
+    orchard.until_status(&other, "Implement", "result");
+    let phase = implement(&orchard, &task);
+    assert!(waits().is_null());
+    assert_eq!(phase.get("asksAt"), None);
+    assert_eq!(phase["limitIsOver"], true);
+    let item = row(&orchard, &task);
+    assert_eq!(item["section"], "needs_you");
+    assert_eq!(
+        item["detail"],
+        "The limit of Stand-in no longer applies. Continue when you want."
+    );
+    assert_eq!(ran(&orchard, &task), 1);
+    orchard.stop();
+}
+
 /// Also for every account from before the owner could choose.
 #[test]
 fn without_a_choice_the_owner_is_asked() {
@@ -197,7 +265,7 @@ fn an_open_page_hears_when_it_is_asked() {
     assert!(lines.any(hears), "nobody said that {task} changed");
     let asks = row(&orchard, &task);
     assert_eq!(asks["section"], "needs_you");
-    let says = "The limit of Stand-in has reset. Continue when you want.";
+    let says = "The limit of Stand-in no longer applies. Continue when you want.";
     assert_eq!(asks["detail"], says);
     assert_eq!(implement(&orchard, &task).get("asksAt"), None);
     orchard.stop();
@@ -304,6 +372,8 @@ fn a_host_that_dies_beside_it_starts_nothing_twice() {
     let (place, orchard, project) = world();
     choose(&orchard, "reset", STAND_IN, None);
     let tasks = ["Alarms", "Bells", "Chimes"].map(|title| limited(&orchard, &project, title));
+    let waits = account(&orchard, STAND_IN)["waitingAtLimit"].clone();
+    assert_eq!(waits.as_array().unwrap().len(), tasks.len());
     orchard.stop();
     two_hours_later(&place);
     for point in ["limit is over", "went on after a limit", "start recorded"] {
@@ -313,6 +383,7 @@ fn a_host_that_dies_beside_it_starts_nothing_twice() {
         assert_eq!(place.number(twice), Some(0));
     }
     let orchard = Orchard::start(&place);
+    assert!(account(&orchard, STAND_IN)["waitingAtLimit"].is_null());
     for task in &tasks {
         let ended = |phase: &Value| {
             phase["run"]["generation"] == 2
@@ -342,6 +413,9 @@ fn ask_me_instead_holds_for_this_run() {
     let next = after(&orchard, &task);
     assert_eq!(next["next"], "asks");
     assert_eq!(next["says"], "Orchard asks you, because you wanted that.");
+    let waits = account(&orchard, STAND_IN)["waitingAtLimit"].clone();
+    assert_eq!(waits.as_array().unwrap().len(), 1);
+    assert_eq!(waits[0]["taskId"], other);
     assert_eq!(row(&orchard, &task)["section"], "needs_you");
     two_hours_later(&place);
     orchard.until_status(&other, "Implement", "result");
@@ -902,6 +976,10 @@ fn nothing_new_starts_by_itself_below_what_the_owner_keeps() {
     let says = "Stand-in has 19% of its limit \u{201c}Weekly\u{201d} left, and you keep 20%. It resets at ";
     assert!(why.starts_with(says), "{why}");
     assert!(why.ends_with("You can still start it yourself."), "{why}");
+    let waiting = account(&orchard, STAND_IN)["waitingAtLimit"].clone();
+    assert_eq!(waiting[0]["taskId"], task);
+    assert_eq!(waiting[0]["why"], "19% left, you keep 20%");
+    assert!(waiting[0]["until"].is_string());
     stays_with(&orchard, &project, &task, 0);
     // The owner's own tap asks nobody.
     let other = new_task(&orchard, &project, "Bells");
@@ -939,6 +1017,9 @@ fn nothing_new_starts_by_itself_below_what_the_owner_keeps() {
     until("nobody knows", || {
         stuck(&orchard, &task).starts_with("Orchard cannot tell how much")
     });
+    let waiting = account(&orchard, STAND_IN)["waitingAtLimit"].clone();
+    assert_eq!(waiting[0]["why"], "Amount left unknown, you keep 20%");
+    assert!(waiting[0]["until"].is_null());
     stays_with(&orchard, &project, &task, 0);
 
     has_left(&place, 20);
@@ -969,6 +1050,10 @@ fn after_a_reset_it_waits_for_the_rest_but_a_lighter_model_does_not() {
     });
     let why = text(&phase(&shown, "Implement")["afterLimit"]["stuck"]).to_owned();
     assert!(why.starts_with("Stand-in has 5% of its limit"), "{why}");
+    let waiting = account(&orchard, STAND_IN)["waitingAtLimit"].clone();
+    assert_eq!(waiting[0]["taskId"], task);
+    assert_eq!(waiting[0]["why"], "5% left, you keep 10%");
+    assert!(waiting[0]["until"].is_string());
     stays_with(&orchard, &project, &task, 1);
     has_left(&place, 100);
     new_task(&orchard, &project, "Wakes it");
@@ -1601,3 +1686,73 @@ fn a_question_goes_to_the_owner_if_the_lead_has_less_left_than_they_keep() {
 const ASKS_THE_LEAD: &str = "call request_help {\"kind\": \"clarification\", \"goal\": \"g\", \
     \"situation\": \"s\", \"ask\": \"Which one?\", \"blocking\": true, \
     \"safeDefault\": \"Wait.\"}\nfinish\n";
+
+#[test]
+fn a_start_on_another_account_never_waits_for_the_old_reset() {
+    for limited_too in [false, true] {
+        let place = Place::lasting();
+        let codex = MadeUpCodex::at(&place);
+        codex.uses(100);
+        let orchard = Orchard::start(&place);
+        let project = settle_in(&place, &orchard);
+        may_use_codex(&orchard);
+        let id = limited(&orchard, &project, "Alarms");
+        assert!(implement(&orchard, &id)["asksAt"].is_string());
+
+        if limited_too {
+            let other = new_task(&orchard, &project, "Bells");
+            let (path, mut body) = start(&orchard.task(&other), "Implement");
+            orchard.choose(&mut body, "codex");
+            orchard.tap(&path, &body);
+            until_settled(&orchard, &other, 1);
+        }
+        let pause = format!("/api/projects/{project}/pause");
+        orchard.tap(&pause, &json!({ "newest": 0 }));
+        let new = json!({ "text": format!("{DESIGN}\nAnother design."), "after": 1 });
+        let task = orchard.tap(&format!("/api/tasks/{id}/design"), &new);
+        let mut body = approval(&task);
+        body["requestId"] = new_id().into();
+        body["startsItself"] = json!({
+            "accountId": "codex", "signedIn": orchard.signed_in("codex"), "pause": 1,
+            "phases": seen_phases(&task, &["Implement"]), "startsFrom": orchard.starts_from(&task),
+            "before": before(&task),
+        });
+        orchard.tap(&format!("/api/tasks/{id}/approve"), &body);
+        let first = orchard.get(&pause)["starts"][0].clone();
+        if !limited_too {
+            codex.is("echo Not logged in; exit 1");
+        }
+        let starts = json!([{ "phaseId": first["phaseId"], "approval": first["approval"] }]);
+        orchard.tap(
+            &format!("/api/projects/{project}/go-on"),
+            &json!({ "pause": 1, "starts": starts }),
+        );
+        let why = stuck(&orchard, &id);
+        let (section, detail) = if limited_too {
+            ("waiting", "Codex has reached its limit for now.")
+        } else {
+            ("needs_you", "Codex is signed out. Run codex login.")
+        };
+        assert_eq!(why, detail);
+        for over in [false, true] {
+            if over {
+                place.sql("UPDATE runs SET limited_until=limited_until-7200,
+                ended_at=strftime('%Y-%m-%dT%H:%M:%fZ',ended_at,'-2 hours') WHERE account='stand-in'");
+            }
+            let line = row(&orchard, &id);
+            assert_eq!(line["section"], section, "{line}");
+            assert_eq!(line["detail"], why);
+            let phase = implement(&orchard, &id);
+            assert!(phase.get("asksAt").is_none());
+            assert!(phase.get("limitIsOver").is_none());
+            assert!(account(&orchard, STAND_IN)["waitingAtLimit"].is_null());
+            let codex = account(&orchard, "codex");
+            let listed = codex["waitingAtLimit"]
+                .as_array()
+                .is_some_and(|all| all.iter().any(|one| one["taskId"] == id));
+            assert_eq!(listed, limited_too);
+            assert_eq!(ran(&orchard, &id), 1);
+        }
+        orchard.stop();
+    }
+}

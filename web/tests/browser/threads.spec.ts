@@ -375,13 +375,15 @@ test("the first tap stops the agent that the owner just started", async ({ page,
 
 test("an answer that comes while the page says that it showed the one before is not left bold", async ({ page, orchard }) => {
   const seen = () => sentTo(orchard, "/h2/seen").map(({ newest }) => newest);
-  orchard.mock.slow = 1000;
+  const receipt = Promise.withResolvers<void>();
+  orchard.mock.holdAnswers = receipt.promise;
   await orchard.open("threads/h2");
   await expect.poll(seen).toEqual([4]);
   startsElsewhere(orchard, "h2", "acc-claude");
   orchard.mock.agentReplies("h2", "Then make it shorter.");
   await expect(page.getByRole("log").getByText("Then make it shorter.")).toBeInViewport();
   expect(seen()).toEqual([4]);
+  receipt.resolve();
   await expect.poll(seen).toEqual([4, 6]);
   await expect(await row(page, "h2")).not.toHaveAccessibleName(/new answer/);
 });
@@ -639,4 +641,17 @@ test("a message to an agent whose last run is still cleaned up waits, and is not
   await expect(late).toHaveCount(0);
   await send(page).click();
   await expect.poll(() => lead.status).toBe("working");
+});
+
+test("on a phone the send options stay beside Stop as a reply begins", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await orchard.open("threads/h2");
+  await field(page).fill("Would you charge a fee?");
+  const box = page.locator("[data-slot=words]").filter({ has: field(page) });
+  const height = () => box.evaluate((node) => node.clientHeight);
+  const before = await height();
+  await send(page).click();
+  await works(page);
+  await expect(stop(page)).toBeVisible();
+  expect(await height()).toBeLessThanOrEqual(before + 4);
 });

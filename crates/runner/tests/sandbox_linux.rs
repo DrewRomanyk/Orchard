@@ -1,4 +1,6 @@
 // Guards room: attacks on the sandbox of Linux
+// Runs with: room
+// In Orchard: no, To start a sandbox. On macOS it is empty.
 //! Attacks on the sandbox of Linux, one or more for each promise in the README. Each names what
 //! stops it, and fails without that.
 #![cfg(target_os = "linux")]
@@ -546,7 +548,6 @@ fn the_script_for_a_real_computer_looks_before_it_says_that_nothing_is_left() {
     // Without process numbers of its own, the room ends nothing, and something really stays.
     let (code, said) = try_it(&changed(&[
         (
-            // The room of a check, not the one for an agent.
             "--unshare-all --cap-drop ALL --die-with-parent",
             "--unshare-net --unshare-ipc --unshare-uts --unshare-cgroup-try --cap-drop ALL --die-with-parent",
         ),

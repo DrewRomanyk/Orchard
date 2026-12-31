@@ -1,4 +1,5 @@
 // Guards tap: a yes in a row is for what the row said
+import { several } from "../../mock/changes.ts";
 import type { Locator, Page } from "@playwright/test";
 import { newTasks } from "../../mock/story.ts";
 import type { Account, Proposal } from "../../src/api/types.ts";
@@ -148,6 +149,7 @@ const GOES_ON = "Then Build goes on with Codex, which chooses the model, as whoe
 const ON_PAGE = "Build goes on with Codex, which chooses the model.";
 
 test("one tap in the row lets the worker go on, and sends what the page of the question sends", async ({ page, orchard }) => {
+  orchard.watchNavigation();
   const { mock } = orchard;
   const access = "Commands can use the shared temporary folder.";
   mock.world.accounts.find(({ id }) => id === "acc-codex")!.extraAccess = access;
@@ -468,6 +470,37 @@ test("Open stands at the end of every row, also beside its own buttons, and is n
 });
 
 const LATE = "Refuse late saves";
+
+test("accepting from Home shows and sends only the consequences of that change", async ({ page, orchard }) => {
+  plain(orchard.mock);
+  const task = several(orchard.mock);
+  for (const [index, change] of task.changes!.entries()) {
+    const merge = { fact: { kind: "merge" as const, target: `tide/timer#${41 + index}`, later: false, then: [] }, says: `Merge number ${41 + index}.` };
+    change.afterAcceptance = { accept: [merge], onlyAccept: [merge], sendDraft: [], send: [], hasWork: false, nothing: "Accepting sends nothing." };
+  }
+  await orchard.open();
+  const result = row(page, LATE);
+  await expect(result).toContainText("Merge number 42.");
+  await expect(result).not.toContainText("Merge number 41.");
+  await expect(result).not.toContainText("Merge number 43.");
+  await result.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(result.getByRole("status")).toHaveText("Accepted");
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ decision: "accept", effects: [task.changes![1]!.afterAcceptance!.accept[0]!.fact] });
+});
+
+test("the Home row accepts exactly the effects it shows", async ({ page, orchard }) => {
+  plain(orchard.mock);
+  const task = orchard.mock.task("t-late");
+  const merge = { fact: { kind: "merge" as const, target: "tide/timer#42", later: false, then: [] }, says: "tide/timer#42 — It is in the merge queue." };
+  task.afterAcceptance = { accept: [merge], onlyAccept: [merge], sendDraft: [], send: [], hasWork: false, nothing: "Accepting sends nothing." };
+  await orchard.open();
+  const result = row(page, LATE);
+  await expect(result.getByRole("list", { name: "Happens anyway" })).toContainText(merge.says);
+  await result.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(result.getByRole("status")).toHaveText("Accepted");
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ decision: "accept", effects: [merge.fact] });
+});
+
 test("a result with nothing against it is accepted with one tap", async ({ page, orchard }) => {
   plain(orchard.mock);
   await orchard.open();
@@ -516,6 +549,29 @@ test("what a reviewer found is read before the yes, with its weight and its plac
   await expect(lines.filter({ hasText: "A save gets lost." })).toHaveText(/^What the reviewer found: crates\/store\/src\/saves\.rs:42\s*Blocks A save gets lost\.$/);
   await expect(lines.filter({ hasText: "A word is wrong." })).toHaveText(/^General\s*Small A word is wrong\.$/);
   await expect(result).not.toContainText("Stopped it twice.");
+  const path = "crates/store/src/saves.rs";
+  const file = result.getByRole("link", { name: path, exact: true });
+  const panel = "changes.t-late.t-late-build.a41f09c2be70~" + JSON.stringify({ from: "3934f32c11de", to: "a41f09c2be70", file: path });
+  await expect(file).toHaveAttribute("href", (new URL(page.url()).hash || "#/") + "?" + new URLSearchParams({ panel }));
+  await audit(page);
+  await file.click();
+  await expect(page.getByRole("heading", { name: "Changes of Build" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "All files" })).toBeVisible();
+  await expect(page.locator("details:visible").filter({ has: page.getByRole("link", { name: path, exact: true }) })).toContainText("phase.worker_may_write(save.worker)?;");
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("each part that a review calls outside is read as its claim before the yes", async ({ page, orchard }) => {
+  plain(orchard.mock);
+  const [phase] = orchard.mock.phase("t-late-build");
+  const parts = ["A dark mode.", "Orchard compared this, and it is fine."];
+  Object.assign(phase.result!, { outside: [{ resultId: "another", phaseId: phase.id, generation: 1, parts }] });
+  await orchard.open();
+  const result = row(page, LATE);
+  await expect(result).toContainText("A review says that 2 parts are outside what you approved");
+  await result.getByRole("button", { name: "Accept…", exact: true }).click();
+  const lines = result.getByRole("paragraph");
+  for (const part of parts) await expect(lines.filter({ hasText: part })).toHaveText(`Outside what you approved, as a review says: ${part}`);
   await audit(page);
   expect(orchard.sent()).toEqual([]);
 });

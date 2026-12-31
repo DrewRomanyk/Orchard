@@ -1,4 +1,6 @@
 // Guards rights, tap, data: a tap starts what it approved, once and nothing more
+// Runs with: start
+// In Orchard: no, A local port, and to start a sandbox for a project's checks
 //! One yes is enough. The owner approves a design and its phases start, one after the other. They answer
 //! a question or send a result back, and the same phase goes on. They accept the last result, and its
 //! pull request opens. Nobody taps a second time, and nothing happens twice.
@@ -1108,6 +1110,7 @@ fn accept_and_send(orchard: &Orchard, task: &str) -> (String, Value) {
     let would = orchard.get(&format!("/api/tasks/{task}/pull-request?result={result}"));
     let (path, mut body) = decide(&shown, LAST, "accept");
     body["requestId"] = new_id().into();
+    body["effects"] = effects(&shown, "send");
     body["sends"] = send_all(&would);
     (path, body)
 }

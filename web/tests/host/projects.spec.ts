@@ -73,7 +73,7 @@ test("a project gets an emoji and another key, and the old name of its task stil
   await area.getByRole("button", { name: "Change the icon, color and key" }).click();
   await area.getByLabel("Or any emoji").fill("👩‍🚀");
   await area.getByRole("textbox", { name: "Key" }).fill("rgw");
-  await area.getByRole("button", { name: "Save", exact: true }).click();
+  await area.getByRole("button", { name: "Change key", exact: true }).click();
   await expect(area).toContainText("Tasks are called RGW-1, RGW-2 and so on");
   await expect(area.locator("[data-mark='👩‍🚀']").first()).toBeVisible();
   for (const name of ["BEL-1", "rgw-1"]) {
@@ -82,8 +82,12 @@ test("a project gets an emoji and another key, and the old name of its task stil
     await expect(page.locator("#main [data-task-name]").first()).toHaveText("RGW-1");
     await page.goto(`${orchard.url}#/settings`);
   }
+  const missing = page.waitForResponse(`${orchard.url}api/task-names/CHI-1`);
   await page.goto(`${orchard.url}#/tasks/CHI-1`);
+  expect((await missing).status()).toBe(404);
   await expect(page.locator("#main")).toContainText("This task does not exist");
+  // A live refresh can ask for the missing name again until the page closes.
+  await page.close();
   wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^404 .*\/api\/(task-names\/CHI-1|repository\?)/.test(what)));
 });
 
@@ -105,4 +109,73 @@ test("the settings offer the branches of the folder, and a project without a Lea
   await expect(page.getByText("Bells has no Lead yet.")).toBeVisible();
   await expect(page.getByText("Orchard has no such Lead.")).toHaveCount(0);
   expect(wrong).toEqual([]);
+});
+
+test("a name saves alone while a check stays a draft, including after reload", async ({ page, orchard, wrong }) => {
+  await orchard.open("projects/new");
+  await useRepository(page);
+  await page.getByLabel("Repository folder").fill(orchard.repo);
+  await page.getByLabel("Name", { exact: true }).fill("Bells");
+  await page.getByRole("button", { name: "Add project" }).click();
+  await expect(page.locator("h1")).toHaveText("Bells");
+  const settings = page.url() + "/settings";
+  await page.goto(settings + "/work");
+  await page.getByRole("button", { name: "Add a check" }).click();
+  await page.getByLabel("Name of check 1").fill("Hidden");
+  await page.getByLabel("Command of check 1").fill("false");
+  await page.goto(settings);
+  const name = page.getByLabel("Name", { exact: true });
+  await name.fill("Chimes");
+  await expect(page.getByRole("button", { name: "Save the settings" })).toHaveCount(0);
+  await expect(page.locator("h1")).toHaveText("Settings of Chimes");
+  await name.fill("");
+  await expect(page.getByText("Give the project a name.")).toBeVisible();
+  await page.reload();
+  await expect(page.locator("h1")).toHaveText("Settings of Chimes");
+  await expect(name).toHaveValue("");
+  await page.goto(settings + "/work");
+  await expect(page.getByText(/None here, so nothing tests/)).toBeVisible();
+  wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^404 .*\/api\/repository\?/.test(what)));
+});
+
+test("two windows compare only the name and retry without starting work", async ({ page, orchard, wrong }) => {
+  await orchard.open("projects/new");
+  await useRepository(page);
+  await page.getByLabel("Repository folder").fill(orchard.repo);
+  await page.getByLabel("Name", { exact: true }).fill("Bells");
+  await page.getByRole("button", { name: "Add project" }).click();
+  await expect(page.locator("h1")).toHaveText("Bells");
+  await page.goto(page.url() + "/settings");
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  const name = page.getByLabel("Name", { exact: true });
+  const began = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/projects/*/name", async (route) => {
+    began.resolve();
+    await release.promise;
+    await route.continue();
+  }, { times: 1 });
+  const before = orchard.sent().length;
+  await name.fill("Mine");
+  await began.promise;
+  await other.getByLabel("Name", { exact: true }).fill("Theirs");
+  await expect(other.locator("h1")).toHaveText("Settings of Theirs");
+  release.resolve();
+  await expect(page.getByText("Saved elsewhere: Theirs")).toBeVisible();
+  await expect(page.getByText("Yours: Mine")).toBeVisible();
+  await page.getByRole("button", { name: "Keep mine" }).click();
+  await expect(other.locator("h1")).toHaveText("Settings of Mine");
+  await other.close();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  orchard.stop();
+  await name.fill("Offline change");
+  await expect(page.getByText("Offline. Not saved.")).toBeVisible();
+  orchard.up = true;
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.locator("h1")).toHaveText("Settings of Offline change");
+  const writes = orchard.sent().slice(before);
+  expect(writes.map(({ path }) => path.split("/").pop())).toEqual(["name", "name", "name", "name"]);
+  for (const { body } of writes) expect(Object.keys(body).sort()).toEqual(["name", "requestId", "was"]);
+  wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^404 .*\/api\/repository\?|^409 .*\/name$/.test(what)));
 });

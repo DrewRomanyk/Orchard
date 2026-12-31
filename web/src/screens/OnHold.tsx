@@ -10,31 +10,37 @@ import { LinkOutside } from "./OpenLink.tsx";
 
 type Own = NonNullable<MergeHold["own"]>;
 
-/** What stops every merge of it, who set that, and the way to take it back. Taking it back merges nothing. */
+/** What stops every merge of it, who set that, and the way to take it back. */
 export function OnHold({ artifact, hold }: { artifact: Artifact; hold: MergeHold }) {
   // Nobody could read the rest of it either, and the page says that already.
   const address = openableAddress(hold.stopAt) ?? openableAddress(artifact.link);
   const unknown = hold.unknown && artifact.state === "known";
-  if (!hold.own && hold.there === undefined && !unknown) return null;
+  const warning = hold.takenBack && <p className="note bad"><Inert text={hold.takenBack} /></p>;
+  const held = !!hold.own || hold.there !== undefined || unknown;
+  if (!held && !(warning && hold.underWay)) return warning || null;
   return (
-    <section id="on-hold" tabIndex={-1} className={cardVariants()} aria-label="On hold">
+    <section id="on-hold" tabIndex={-1} className={cardVariants()} aria-label={held ? "On hold" : "Merge under way"}>
+      {warning}
       {hold.there !== undefined && <p><b className="font-semibold">On hold where it is{hold.there && <>: <Inert text={hold.there} /></>}.</b> Orchard does not merge it before somebody takes that away there.</p>}
       {unknown && <p><b className="font-semibold">Nobody can tell now whether somebody holds this merge.</b> Orchard does not merge it before that is known.</p>}
-      {hold.underWay && <p className="note bad">It can still be merged: that goes on by itself where it is, or Orchard asked for it before. A hold in Orchard does not stop that. Stop it there.{address && <> <LinkOutside className="link" url={address}>{artifact.kindId === "orchard/pull-request" ? "Open the pull request" : "Open outside"}</LinkOutside></>}</p>}
-      {hold.own && <p><b className="font-semibold">On hold in Orchard{hold.own.on && <>, on “<Inert text={hold.own.on} />”</>}.</b> <Inert text={hold.own.by} /> set this <When at={hold.own.at} />{hold.own.on !== undefined && (hold.own.on ? " there, and that is the same change" : " for the same change, in a project that is deleted now")}. Until it is taken away, nothing merges this from Orchard, and your own tap does not either.</p>}
+      {hold.underWay && <p className="note bad">It can still be merged outside Orchard. Stop it there.{address && <> <LinkOutside className="link" url={address}>{artifact.kindId === "orchard/pull-request" ? "Open the pull request" : "Open outside"}</LinkOutside></>}</p>}
+      {hold.own && <p><b className="font-semibold">On hold since <When at={hold.own.at} />, by <Inert text={hold.own.by} />.</b> Nothing in Orchard merges this.</p>}
+      {hold.own?.on && <p>Also on “<Inert text={hold.own.on} />”, the same change.</p>}
+      {hold.own?.on === "" && <p>This is the same change in a project that is deleted now.</p>}
       {/* The one set here follows on one set elsewhere because the owner tapped, so it is no news to them. */}
-      {hold.own && <End key={hold.own.on === undefined ? "here" : "there"} artifact={artifact} own={hold.own} />}
+      {hold.own && <End key={hold.own.on === undefined ? "here" : "there"} artifact={artifact} own={hold.own} afterHold={hold.afterHold} />}
     </section>
   );
 }
 
-function End({ artifact, own }: { artifact: Artifact; own: Own }) {
+function End({ artifact, own, afterHold }: { artifact: Artifact; own: Own; afterHold: string | undefined }) {
   const change = useChange();
-  const shown = useShown({ number: own.number }, { number: "the hold" });
+  const shown = useShown({ number: own.number, afterHold }, { number: "the hold", afterHold: "what happens without it" });
   return (
     <>
-      <p className="text-sm text-muted-foreground">Taking it away merges nothing{own.on && ", and ends it there too"}. What is there now then waits for your tap, and your rules act again from the next version on.</p>
-      <Act change={change} shown={shown} onAct={({ number }) => void change.send<Artifact, EndHold>(`${paths.artifact(artifact.id)}/hold/end`, { number }, { say: ({ hold }) => hold?.own ? "There is still a hold in Orchard." : "The hold is gone. Nothing was merged.", shows: paths.read.artifact(artifact.id), focus: "artifact" })}>Take the hold away</Act>
+      {own.on && <p>Taking it away ends the hold there too.</p>}
+      <p>{afterHold ? <Inert text={afterHold} /> : "Without the hold you merge it with a tap."}</p>
+      <Act change={change} shown={shown} onAct={({ number, afterHold }) => void change.send<Artifact, EndHold>(`${paths.artifact(artifact.id)}/hold/end`, { number, ...(afterHold !== undefined && { afterHold }) }, { say: ({ hold }) => hold?.own ? "There is still a hold in Orchard." : "The hold is gone.", shows: paths.read.artifact(artifact.id), focus: "artifact" })}>Take the hold away</Act>
     </>
   );
 }

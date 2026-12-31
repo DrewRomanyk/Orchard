@@ -85,9 +85,9 @@ On Linux the tests pass, and a script went from a new Ubuntu to an accepted resu
 - **Sends:** Orchard has no telemetry and looks for no updates. **But each agent sends what it reads, such as your code, to its maker.** If you connect a project to GitHub, Orchard asks there about once a minute with the sign-in of `gh`. Each artifact type that you allow also asks its own service while you follow something there, and those for pull requests and for deployments get your GitHub token. A pull request, a comment or a merge leaves only after your tap, or by a rule that you made for it.
 - **Starts:** the agent tools, `git`, `gh`, your project's checks, and programs of artifact types that you agreed to. While it runs, its page answers only on your own computer, and only after you signed in with a link from the terminal.
 
-## What the rooms protect against
+## What the sandboxes protect against
 
-Agents and checks run programs, so most of them get a closed room. The table says which do not. **None of this makes code safe that you do not trust.**
+Orchard starts agent tools itself. Each tool puts its commands in a sandbox. Orchard runs project checks in a separate sandbox. **None of this makes code safe that you do not trust.**
 
 | | Kept out | Not kept out |
 |---|---|---|

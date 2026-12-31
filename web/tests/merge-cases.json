@@ -1,0 +1,29 @@
+{
+  "rules": [
+    { "rule": "none", "needsYou": true, "merging": null },
+    { "rule": "waiting", "needsYou": false, "merging": "It merges by itself once a reviewer approves." },
+    { "rule": "merging", "needsYou": false, "merging": "The merge is in progress." },
+    { "rule": "resting", "needsYou": true, "merging": null },
+    { "rule": "person", "needsYou": true, "merging": null }
+  ],
+  "linked": [
+    { "upstream": false, "before": "The merge is in progress.", "effect": "merges" },
+    { "upstream": false, "before": "It merges by itself once the checks pass and a reviewer approves.", "effect": "merges" },
+    { "upstream": false, "before": "It merges by itself once a reviewer approves.", "effect": "merges" },
+    { "upstream": false, "before": "Merge the change yourself after accepting.", "effect": "nothing" }
+  ],
+  "opening": [
+    { "who": "by_itself", "hidden": true, "right": false, "reachable": true, "tap": "accept", "opens": false, "before": "Accepting sends nothing." },
+    { "who": "by_itself", "paused": true, "right": true, "reachable": true, "tap": "accept", "opens": true, "before": "Can open a pull request for {task} in tide/timer when the project goes on." },
+    { "who": "worker", "asks": true, "outdated": true, "right": false, "reachable": true, "tap": "accept", "opens": false, "before": "Accepting sends nothing." },
+    { "who": "worker", "right": false, "reachable": false, "tap": "accept", "opens": false, "before": "Accepting sends nothing." },
+    { "who": "by_itself", "right": true, "reachable": false, "tap": "accept", "opens": true, "before": "Can open a pull request for {task} in tide/timer." },
+    { "who": "worker", "right": false, "reachable": true, "tap": "send", "opens": true, "before": "Can open a pull request for {task} in tide/timer." },
+    { "who": "by_itself", "right": true, "reachable": true, "tap": "send", "opens": true, "before": "Can open a pull request for {task} in tide/timer." },
+    { "who": "worker", "asks": true, "right": true, "reachable": true, "tap": "accept", "opens": true, "before": "Can open a pull request for {task} in tide/timer." },
+    { "who": "worker", "asks": true, "right": true, "reachable": false, "tap": "accept", "opens": true, "before": "Can open a pull request for {task} in tide/timer." },
+    { "who": "by_itself", "right": true, "reachable": true, "tap": "accept", "opens": true, "before": "Can open a pull request for {task} in tide/timer." },
+    { "who": "by_itself", "sent": true, "right": false, "reachable": true, "tap": "accept", "opens": false, "before": "Accepting sends nothing." },
+    { "who": "by_itself", "right": true, "reachable": true, "tap": "onlyAccept", "opens": false, "before": "Accepting sends nothing." }
+  ]
+}

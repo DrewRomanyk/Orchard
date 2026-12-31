@@ -77,6 +77,26 @@ pub struct ActsThen {
     pub title: String,
     /// Stands for exactly what it does there, so a yes is one to that.
     pub shown: String,
+    /// A personal setting still requires a tap for this action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub asks: Option<bool>,
+    /// The rule may act, but a merge still needs the owner.
+    #[serde(
+        default,
+        rename = "asksToMerge",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(test, ts(optional))]
+    pub asks_to_merge: Option<bool>,
+    /// An unconfirmed link asks now. The approval still allows the rule to act once that link ends.
+    #[serde(
+        default,
+        rename = "waitsForLink",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(test, ts(optional))]
+    pub waits_for_link: Option<bool>,
     /// The Lead or the worker, if one of them may do it. Absent if it happens by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
@@ -471,9 +491,9 @@ sent! {
         news: Vec<ArtifactNews>,
         /// What can be done here. For this artifact it counts instead of `Kind.actions`.
         can: Vec<KindAction>,
-        /// The newest 50, the newest one first.
+        /// The newest 50 and any older decisions waiting for the owner, newest first.
         actions: Vec<ArtifactAction>,
-        /// What counts for it now, for each action where the owner did not keep the choice.
+        /// What counts on each linked task, for each action where the owner did not keep the choice.
         rules: Vec<RuleHere>,
         /// The fields of its kind with the owner's words for this place.
         kind_fields: Vec<KindField>,
@@ -487,6 +507,8 @@ sent! {
         /// What always needs a person in one of its tasks.
         kept: Vec<KeptForPerson>,
         ;
+        /// Only these whole values of `data` may open outside. The rest stays text.
+        data_links: Vec<String>,
         /// Absent if the kind has none, or if its files changed.
         panel: PanelAt,
         /// Since when Orchard compares anew, because the files of its kind changed. What happened right
@@ -513,6 +535,12 @@ sent! {
         /// earlier version. No hold in Orchard stops that any more.
         under_way: bool,
         ;
+        /// The owner took back the result sent as this commit. Only their own tap can merge it.
+        taken_back: String,
+        /// A rule can merge this once every hold is gone.
+        by_itself: bool,
+        /// What can merge by itself if the owner releases the hold, across the whole address.
+        after_hold: String,
         /// The address that reported a queue entry, which can be different from this card.
         stop_at: String,
         /// The owner set it in Orchard.
@@ -540,6 +568,9 @@ sent! {
         /// What the owner's rules let happen after that yes, for every task that it belongs to. With what
         /// the Lead and the worker may do then.
         by_itself: Vec<ActsThen>,
+        ;
+        /// The last yes was given before Orchard kept the terms.
+        before_update: bool,
     }
 
     /// An answer about one change. It counts for the last look only.
@@ -652,11 +683,16 @@ sent! {
         /// Goes up with each change. `ChangeLink` and `Unlink` send it back.
         number: i64,
         ;
+        /// Whether confirming or taking off this link changes a draft approval.
+        confirm_ends_yes: bool,
+        unlink_ends_yes: bool,
         /// The news goes only to this phase.
         phase_id: Id,
         /// What can happen by itself once the owner confirms it. Only at one artifact, and only if there
         /// is any. `ChangeLink` sends it back.
         by_itself: Vec<ActsThen>,
+        lead: Vec<ActsThen>,
+        worker: Vec<ActsThen>,
         /// An action through Orchard made the artifact, and so it was linked.
         made_by: MadeBy,
     }
@@ -676,6 +712,8 @@ sent! {
         lead: Vec<ActsThen>,
         /// What the owner's rules let a worker trigger without asking.
         worker: Vec<ActsThen>,
+        ;
+        ends_yes: bool,
     }
 
     /// The same, for the page of the task.
@@ -742,6 +780,10 @@ sent! {
         made: Id,
         /// It is another try of this one, of which nobody knows whether it happened.
         again_of: Id,
+        /// A later attempt has taken over this question or settled it.
+        tried_again: bool,
+        /// Three starts ended before permission. Only a tap can retry this merge.
+        merge_stopped: bool,
         /// If it can only ask. `asked` never says that anything happened.
         request: AskedOutside,
         /// A draft with words that do the same as this other action, which the owner gave the same ones.
@@ -790,6 +832,7 @@ sent! {
 
     struct RuleHere {
         project_id: Id,
+        task_id: Id,
         /// `ActionRule.number`, and 0 for one that stands in what is different for the owner.
         number: i64,
         action: String,
@@ -871,6 +914,7 @@ sent! {
         /// Why it does nothing now, such as that the files of its kind changed. Saving it again is the
         /// yes that it needs.
         rests: String,
+        save_again: bool,
         kept: KeptForPerson,
     }
 }
@@ -940,11 +984,13 @@ received! {
     /// Nothing merges it from then on, also no tap. It counts from an old page too.
     struct HoldMerge { request_id: RequestId, }
 
-    /// This merges nothing: what is there now waits for a tap.
+    /// After a fresh look the owner's rules count again.
     struct EndHold {
         request_id: RequestId,
         /// `OwnHold.number` on screen.
         number: i64,
+        /// The automatic merge and its conditions as shown by `MergeHold`.
+        after_hold: Option<String>,
     }
 
     /// It also takes back the yes.
@@ -988,6 +1034,7 @@ received! {
         lead: Option<Vec<ActsThen>>,
         /// `WouldAct.worker` as on screen. The Host refuses if a worker can trigger something else now.
         worker: Option<Vec<ActsThen>>,
+        ends_yes: Option<bool>,
     }
 
     /// Also confirms a link that an agent made.
@@ -999,9 +1046,16 @@ received! {
         phase_id: Option<Id>,
         /// `ArtifactLink.byItself` as on screen, for one that is not confirmed yet.
         by_itself: Option<Vec<ActsThen>>,
+        lead: Option<Vec<ActsThen>>,
+        worker: Option<Vec<ActsThen>>,
+        ends_yes: Option<bool>,
     }
 
-    struct Unlink { request_id: RequestId, number: i64, }
+    struct Unlink {
+        request_id: RequestId,
+        number: i64,
+        ends_yes: Option<bool>,
+    }
 
     struct LookAgain { request_id: RequestId, }
 

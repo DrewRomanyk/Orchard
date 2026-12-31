@@ -1,4 +1,6 @@
 // Guards data, rights: each change of a task keeps its own work, and no old yes counts for more
+// Runs with: data, rights
+// In Orchard: yes
 //! One task can have several changes. Each has steps, an accepted result and a pull request of its own,
 //! and nothing that becomes of one changes another. A task from before has one.
 
@@ -54,8 +56,12 @@ fn sending(result: &str, files: &str) -> NewSending {
 /// The numbers before knew only tasks. This makes such data out of what a store of today wrote, with the
 /// indexes, views and triggers that knew nothing of a change. Another build can have left some of it: then
 /// only these tables have no `line`, the others say nothing in it, and the changes themselves are gone or not.
-/// The number right before this one knew them all, but no design with several.
-async fn without_lines(desk: &Desk, missing: &[&str], no_changes: bool) -> Result<()> {
+async fn without_lines(
+    desk: &Desk,
+    missing: &[&str],
+    no_changes: bool,
+    version: i64,
+) -> Result<()> {
     let options = SqliteConnectOptions::new().filename(&desk.file);
     let options = options
         .foreign_keys(false)
@@ -73,6 +79,9 @@ async fn without_lines(desk: &Desk, missing: &[&str], no_changes: bool) -> Resul
             }
         })
         .collect();
+    if version < 97 {
+        gone += "DROP TRIGGER sending_result_changed; DROP TABLE sending_results;";
+    }
     if no_changes {
         gone += "DROP TABLE lines;";
     }
@@ -92,7 +101,7 @@ async fn without_lines(desk: &Desk, missing: &[&str], no_changes: bool) -> Resul
     sqlx::raw_sql(&format!(
         "{} ALTER TABLE phases DROP COLUMN place; {gone} PRAGMA user_version = {};",
         include_str!("one-change-each.sql"),
-        orchard_store::VERSION - if knew_all { 1 } else { 2 }
+        version
     ))
     .execute(&mut one)
     .await?;
@@ -126,7 +135,10 @@ const TABLES: [&str; 3] = ["phases", "sendings", "create_wishes"];
 
 #[tokio::test]
 async fn a_task_from_before_is_one_change_with_its_yes_unchanged() -> Result<()> {
-    goes_on_without(&TABLES, true).await
+    for version in [95, 96, 97, orchard_store::VERSION - 1] {
+        goes_on_without(&TABLES, true, version).await?;
+    }
+    Ok(())
 }
 
 /// Data of another build can have some of this already. What is missing is filled as if all of it was.
@@ -139,14 +151,14 @@ async fn data_that_knows_only_some_of_it_is_the_same_afterwards() -> Result<()> 
             // With all of it missing that is the test above.
             if (some, no_changes) != (7, true) {
                 println!("without {missing:?} and the changes: {no_changes}");
-                goes_on_without(&missing, no_changes).await?;
+                goes_on_without(&missing, no_changes, orchard_store::VERSION - 1).await?;
             }
         }
     }
     Ok(())
 }
 
-async fn goes_on_without(missing: &[&str], no_changes: bool) -> Result<()> {
+async fn goes_on_without(missing: &[&str], no_changes: bool, version: i64) -> Result<()> {
     let mut desk = Desk::open().await?;
     let begun = desk.ready("Begun").await?;
     let first = desk.accept(&begun, 0).await?;
@@ -200,9 +212,14 @@ async fn goes_on_without(missing: &[&str], no_changes: bool) -> Result<()> {
     .execute(&desk.raw)
     .await?;
     let tasks = [&begun, &sent];
+    if version < 97 {
+        sqlx::query("DELETE FROM sending_results")
+            .execute(&desk.raw)
+            .await?;
+    }
     let made = whole(&desk.file).await?;
     let before = shows(&desk.store, &tasks).await?;
-    without_lines(&desk, missing, no_changes).await?;
+    without_lines(&desk, missing, no_changes, version).await?;
     let old = whole(&desk.file).await?;
     assert_eq!(!old.1.contains_key("lines"), no_changes);
     desk.restart().await?;

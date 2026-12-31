@@ -1,3 +1,5 @@
+import { FileLink } from "../ui/comparison.tsx";
+import { openableAddress } from "../ui/chips.ts";
 import { useRef, type ReactNode } from "react";
 import { cn } from "cn";
 import * as paths from "../api/paths.ts";
@@ -21,20 +23,21 @@ const HEAD = "review-text";
 /** GitHub takes no longer one. */
 const LONGEST = 65_536;
 
-const WEIGHT_BADGE: Record<Weight, { label: string; className: string }> = {
+export const WEIGHT_BADGE: Record<Weight, { label: string; className: string }> = {
   blocks: { label: "Blocks", className: "bg-destructive-soft text-destructive" },
   matters: { label: "Matters", className: "bg-muted text-foreground" },
   small: { label: "Small", className: "bg-muted text-muted-foreground" },
 };
 
 /** Where a finding is and how much it weighs, which stands before its words. */
-export function FoundAt({ finding: { place, weight } }: { finding: Pick<Finding, "place" | "weight"> }) {
+export function FoundAt({ finding: { place, weight }, phase, changes }: { finding: Pick<Finding, "place" | "weight">; phase?: Phase | undefined; changes?: Changes | undefined }) {
   const badge = WEIGHT_BADGE[weight];
+  const known = place && phase && changes && changes.of === changes.to && [...changes.files, ...changes.more].filter((one) => one.path === place.file).length === 1;
   return (
     <>
       {place ? (
         <span className="font-mono text-xs wrap-anywhere">
-          <OneName text={place.file} />{place.line !== undefined && <span className="text-muted-foreground">:{place.line}</span>}
+          {known ? <FileLink path={place.file} at={{ phase }} changes={changes} /> : <OneName text={place.file} />}{place.line !== undefined && <span className="text-muted-foreground">:{place.line}</span>}
         </span>
       ) : (
         <span className="text-xs font-medium text-muted-foreground">General</span>
@@ -45,32 +48,42 @@ export function FoundAt({ finding: { place, weight } }: { finding: Pick<Finding,
 }
 
 /** A single GitHub-style review comment: file, line, surrounding code lines, and comment words. */
-export function FindingCard({ finding, id, changes, action, body }: {
+export function FindingCard({ finding, id, phase, changes, code, lead, action, body, chosen = false, children }: {
+  phase?: Phase | undefined;
   finding: Finding;
   /** Of its words, for what can be done with it. */
   id?: string;
   changes?: Changes | undefined;
+  /** In place of the lines that `changes` has. */
+  code?: ReactNode;
+  /** Before the place, such as its number. */
+  lead?: ReactNode;
   action?: ReactNode;
   body?: ReactNode;
+  chosen?: boolean;
+  /** Below its words, such as what one decides about it. */
+  children?: ReactNode;
 }) {
   const { place, text, evidence } = finding;
   const snippet = place?.line !== undefined ? diffSnippet(changes, place.file, place.line) : undefined;
   return (
-    <div className="overflow-clip rounded-lg border border-border bg-background">
+    <div className={cn("overflow-clip rounded-lg border border-border bg-background", chosen && "border-primary")}>
       <div className="flex items-center justify-between gap-x-2 max-sm:flex-wrap border-b border-border bg-muted px-3 py-1.5 text-sm">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <FoundAt finding={finding} />
+          {lead}
+          <FoundAt finding={finding} phase={phase} changes={changes} />
         </div>
         {action && <div className="ml-auto shrink-0">{action}</div>}
       </div>
-      {snippet && <CodeSnippet lines={snippet} path={place!.file} />}
-      <div className="grid gap-1.5 px-3 py-2.5 text-base">
+      {code ?? (snippet && <CodeSnippet lines={snippet} path={place!.file} />)}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5 px-3 py-2.5 text-base">
         {body ?? (
           <>
             <p id={id}><Prose text={text} /></p>
             <p className="text-sm text-muted-foreground">Evidence: <Prose text={evidence} /></p>
           </>
         )}
+        {children}
       </div>
     </div>
   );
@@ -78,7 +91,7 @@ export function FindingCard({ finding, id, changes, action, body }: {
 
 const SIGNS = { add: "+", del: "-", ctx: " " };
 
-function CodeSnippet({ lines, path }: { lines: SnippetLine[]; path: string }) {
+export function CodeSnippet({ lines, path }: { lines: SnippetLine[]; path: string }) {
   const signed = lines.map((line) => SIGNS[line.kind] + line.text);
   const { box, parts } = useColors(path, signed.join("\n"));
   return (
@@ -105,8 +118,8 @@ export function ReviewTextPart({ task }: { task: Task }) {
     <section className={cardVariants()} aria-labelledby={HEAD}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 id={HEAD} tabIndex={-1} className="text-lg font-semibold">Send review comments</h3>
-        {task.review.link.startsWith(`https://${task.review.host}/`) && (
-          <a href={task.review.link} target="_blank" rel="noreferrer" className="inline-flex min-h-6 items-center gap-1 text-sm font-medium text-primary touch:min-h-touch">
+        {openableAddress(task.review.link)?.startsWith(`https://${task.review.host}/`) && (
+          <a href={task.review.link} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-6 items-center gap-1 text-sm font-medium text-primary touch:min-h-touch">
             Open #{task.review.id.name} on GitHub <Outside className="size-3.5" />
           </a>
         )}
@@ -121,7 +134,7 @@ function Prepared({ task, phase, result, review, draft }: { task: Task; phase: P
   const changes = useRead(paths.read.changes(phase.id, result.commit)).value;
   return (
     <Wait of={reviewText} what="review comments">
-      {(of) => <Text of={of} result={result} changes={changes} review={review} draft={draft} />}
+      {(of) => <Text of={of} result={result} phase={phase} changes={changes?.of === result.commit ? changes : undefined} review={review} draft={draft} />}
     </Wait>
   );
 }
@@ -136,7 +149,7 @@ function removePart(text: string, part: string): string {
   return wrapped.replace(target, "\n\n").replace(/^\n\n/, "").replace(/\n\n$/, "");
 }
 
-function Text({ of, result, changes, review, draft }: { of: ReviewText; result: PhaseResult; changes: Changes | undefined; review: Review; draft: string }) {
+function Text({ of, result, phase, changes, review, draft }: { of: ReviewText; phase: Phase; result: PhaseResult; changes: Changes | undefined; review: Review; draft: string }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const [said, copy] = useCopy(() => box.current?.select());
   const theirs = review.whose === "others_copy";
@@ -170,7 +183,7 @@ function Text({ of, result, changes, review, draft }: { of: ReviewText; result: 
             if (item.kind === "finding") {
               return (
                 <li key={item.index}>
-                  <FindingCard finding={item.finding} changes={changes} action={include} body={<Doc text={withoutPlace(item.part.read)} top={5} />} />
+                  <FindingCard finding={item.finding} phase={phase} changes={changes} action={include} body={<Doc text={withoutPlace(item.part.read)} top={5} />} />
                 </li>
               );
             }

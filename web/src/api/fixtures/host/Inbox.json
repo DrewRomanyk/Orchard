@@ -512,6 +512,30 @@
         "title": "Wake a snoozed task?",
         "unreviewed": "changed",
         "why": "The test passed."
+      },
+      {
+        "actionId": "action-1",
+        "artifactId": "artifact-1",
+        "at": "2026-12-21T22:20:00Z",
+        "changeId": "t-1-2",
+        "detail": "Build",
+        "id": "i-1",
+        "isDesign": true,
+        "kind": "to_merge",
+        "phaseId": "p-1",
+        "project": "Orchard",
+        "questions": 3,
+        "requestId": "q-1",
+        "section": "needs_you",
+        "step": {
+          "at": "2026-12-21T22:20:00Z",
+          "kind": "ran",
+          "text": "cargo test alarm"
+        },
+        "taskId": "t-1",
+        "title": "Wake a snoozed task?",
+        "unreviewed": "changed",
+        "why": "The test passed."
       }
     ],
     "kinds": [

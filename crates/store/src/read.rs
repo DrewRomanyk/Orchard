@@ -12,7 +12,7 @@ use orchard_core::{
     point::{Point, Stage},
     priority::{Ranked, Sorted},
     question::{Kind, State},
-    review::Word,
+    review::{Scope, Word},
     same_agent::Agent as NextAgent,
 };
 use serde::Deserialize;
@@ -21,9 +21,10 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 use crate::{
     Named, PluginRun, Steered, Store, archives,
     board::{Board, ChangeLine, Look, PlanView},
-    briefs::{self, FindingAnswer},
+    briefs,
     checks::{CheckState, ProjectCheck},
     conversations::{self, SameAgent, could_go_on},
+    findings::{self, ChangeReview, FindingAnswer},
     home::{self, Priorities, Step},
     identities::{self, Identity},
     initiatives::{asking, members},
@@ -87,6 +88,87 @@ pub struct AccountView {
     pub at_limit: Option<LimitChoiceView>,
     /// The percent of its limit that the owner keeps, see [`orchard_core::limit::rest`].
     pub keeps: Option<u8>,
+}
+
+/// What the owner is waiting for, in Unix seconds. Recovery can come before the reset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AskAfterLimit {
+    At(i64),
+    Over,
+}
+
+#[derive(Default)]
+pub struct LimitWaits {
+    pub by_account: BTreeMap<String, Vec<LimitWait>>,
+    asks: BTreeMap<String, (i64, AskAfterLimit)>,
+    starts: BTreeMap<String, (i64, String)>,
+}
+
+impl LimitWaits {
+    /// The account whose limit holds this approved start, while it still follows this worker.
+    pub fn held_start(&self, phase: &PhaseSummary) -> Option<&str> {
+        let (follows, account) = self.starts.get(&phase.id)?;
+        (*follows == phase.run.as_ref().map_or(0, |run| run.generation)).then_some(account)
+    }
+
+    /// An answer read for an earlier worker never describes its replacement.
+    pub fn ask(&self, phase: &PhaseSummary) -> Option<AskAfterLimit> {
+        let (generation, ask) = self.asks.get(&phase.id)?;
+        (*generation == phase.run.as_ref()?.generation).then_some(*ask)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reserve {
+    pub left: Option<u8>,
+    pub keeps: u8,
+    pub resets: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WaitingFor {
+    Until(i64),
+    Reserve(Reserve),
+}
+
+/// A current wait, independent of whether the tool can name its window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LimitWait {
+    pub task: String,
+    pub phase: String,
+    pub title: String,
+    pub step: String,
+    pub model: Option<String>,
+    pub why: WaitingFor,
+}
+
+/// A new hit can move a known reset later. A guess cannot make a promise, and a
+/// successful run on this model can release it before the reported reset.
+fn ask_after_limit(
+    row: &SqliteRow,
+    choice: Option<&AfterLimitView>,
+    hit: Option<&AtLimit>,
+    now: i64,
+) -> Result<Option<AskAfterLimit>> {
+    let reset: i64 = row.try_get("limited_until")?;
+    if !(1..=253_402_300_799).contains(&reset) {
+        return Ok(None);
+    }
+    let default = choice.is_none_or(|one| {
+        one.needs.is_some() && one.step == orchard_core::limit::Step::Reset
+            || matches!(
+                one.next,
+                crate::NextAfterLimit::Asks(crate::WhyAsks::Over(_))
+            )
+    });
+    let Some(hit) = hit else {
+        let ended: Option<i64> = row.try_get("ended")?;
+        return Ok(ended
+            .is_some_and(|at| at < reset)
+            .then_some(AskAfterLimit::Over));
+    };
+    let at = if hit.guessed { reset } else { hit.until_at };
+    Ok((default && at > now).then_some(AskAfterLimit::At(at)))
 }
 
 /// What a tap on such an account rests on.
@@ -282,6 +364,10 @@ pub struct ResultView {
     pub gaps: Vec<String>,
     /// How it ended if it is a review.
     pub review: Option<Word>,
+    /// What it says about the approved design if it is the review of a change of this task.
+    pub scope: Option<Scope>,
+    /// What any review of exactly this commit under this approval says is outside of it, oldest first.
+    pub outside: Vec<Outside>,
     /// The heaviest first.
     pub findings: Vec<Finding>,
     pub at: String,
@@ -290,6 +376,17 @@ pub struct ResultView {
     /// Present if the owner lets the Lead accept such results and Orchard looked at this one.
     pub offer: Option<Offer>,
     pub decision: Option<Decision>,
+}
+
+/// The parts of a change that are outside the approved design, in the words of one review. It holds also
+/// after that review went back or another one took its place, because a no is stronger than a later yes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outside {
+    pub result: String,
+    pub phase: String,
+    /// The run of that phase which said it.
+    pub generation: i64,
+    pub parts: Vec<String>,
 }
 
 /// Who has a result that the owner lets the Lead accept.
@@ -307,6 +404,7 @@ pub struct Offer {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Decision {
+    pub receipt: Option<String>,
     pub accepted: bool,
     pub by: String,
     pub at: String,
@@ -480,6 +578,8 @@ pub struct TaskView {
     pub design: Option<String>,
     /// The newest review of each version that has one, in the order of the versions.
     pub design_reviews: Vec<DesignReview>,
+    /// The newest review of the change by each step that is one.
+    pub change_reviews: Vec<ChangeReview>,
     /// What changed since the approved revision, if the newest one is not approved.
     pub edit: Option<Edit>,
     /// The open questions that the next approval closes.
@@ -722,6 +822,7 @@ pub enum Returned {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MessageView {
+    pub receipt: Option<String>,
     /// The delivery's ID.
     pub id: i64,
     /// One of the kinds in `orchard_core::delivery`.
@@ -862,25 +963,80 @@ pub struct Changes {
     pub artifacts: Vec<String>,
 }
 
+struct Hold {
+    account: String,
+    person: Option<String>,
+    limit: AtLimit,
+    shown: bool,
+    free: Vec<Option<String>>,
+}
+
+pub(crate) struct Limits(Vec<Hold>);
+
+impl Limits {
+    // Without a confirmed identity any hold on the account may apply. Keep the query's priority order.
+    fn on_plan<'a>(&'a self, id: &'a str, who: Option<&'a str>) -> impl Iterator<Item = &'a Hold> {
+        self.0.iter().rev().filter(move |h| {
+            h.account == id && (h.person.is_none() || who.is_none() || h.person.as_deref() == who)
+        })
+    }
+
+    pub(crate) fn for_plan<'a>(&'a self, id: &'a str, who: Option<&'a str>) -> Option<&'a AtLimit> {
+        self.on_plan(id, who).find(|h| h.shown).map(|h| &h.limit)
+    }
+
+    pub(crate) fn for_model<'a>(
+        &'a self,
+        id: &'a str,
+        who: Option<&'a str>,
+        model: Option<&str>,
+    ) -> Option<&'a AtLimit> {
+        self.on_plan(id, who)
+            .find(|h| !h.free.iter().any(|m| m.as_deref() == model))
+            .map(|h| &h.limit)
+    }
+
+    pub(crate) fn holds(&self, id: &str, who: Option<&str>, model: Option<&str>) -> bool {
+        self.for_model(id, who, model).is_some()
+    }
+}
+
 /// The accounts that are at their usage limit now. A time after the year 9999 has no name in
 /// SQLite, so it counts like none. One counts for `more` seconds after its end.
 pub(crate) async fn limits(
     from: impl sqlx::SqliteExecutor<'_>,
     space: &str,
     more: i64,
-) -> Result<HashMap<String, AtLimit>> {
-    let rows: Vec<(String, String, String, i64, bool)> = sqlx::query_as(concat!(
-        crate::limits::limit_facts!(),
-        ", held AS (SELECT * FROM hits h WHERE NOT EXISTS (
-            SELECT 1 FROM worked n WHERE n.account=h.account AND n.started_at>h.ended_at
-            -- A lighter model that works says nothing about another one that reached the limit.
-            AND NOT (h.asked_model IS NOT n.asked_model AND n.lighter)))
-        SELECT account, detail, strftime('%Y-%m-%dT%H:%M:%SZ',until_at,'unixepoch'), until_at, guessed
-        FROM held h WHERE unixepoch()-?2<until_at
-        -- A guess says nothing if a tool named the time of a limit that held at that moment. Otherwise it
-        -- would come back once that time is over.
-        AND NOT (guessed AND EXISTS (SELECT 1 FROM held k WHERE k.account=h.account AND NOT k.guessed
-            AND k.until_at>unixepoch(h.ended_at)))
+) -> Result<Limits> {
+    type Row = (
+        String,
+        Option<String>,
+        String,
+        String,
+        i64,
+        bool,
+        bool,
+        String,
+    );
+    let rows: Vec<Row> = sqlx::query_as(concat!(
+        crate::limits::recoveries!(),
+        ", holds AS (SELECT h.*,
+            -- A fallback keeps its own model hold even when an ordinary run clears the account display.
+            EXISTS (SELECT value FROM json_each(iif(h.own,'[null]',h.hit_models))
+                EXCEPT SELECT value FROM json_each(h.free))
+            AND NOT (h.lighter AND json_array_length(h.hit_models)=1 AND EXISTS (SELECT 1 FROM worked w
+                WHERE w.account=h.account AND w.person IS h.person AND NOT w.lighter
+                AND w.started_at>h.ended_at AND (h.person IS NOT NULL OR h.account NOT IN plans))) AS shown
+            FROM recovery h),
+        timed AS (SELECT h.*,
+            -- A new hit cancels earlier proof even when a known reset takes precedence over its guess.
+            CASE WHEN guessed THEN (SELECT max(k.until_at) FROM holds k WHERE k.shown AND k.account=h.account
+                AND k.person IS h.person AND NOT k.guessed AND k.until_at>unixepoch(h.ended_at)) END AS named
+            FROM holds h)
+        SELECT account, person, detail, strftime('%Y-%m-%dT%H:%M:%SZ',coalesce(named,until_at),'unixepoch'),
+            coalesce(named,until_at), guessed AND named IS NULL,
+            shown AND named IS NULL, free
+        FROM timed WHERE unixepoch()-?2<min(until_at,coalesce(named,until_at))
         -- The last row counts: what a tool said before a guess, and of those the one that takes longest.
         ORDER BY guessed DESC, until_at, ended_at"
     ))
@@ -888,18 +1044,28 @@ pub(crate) async fn limits(
     .bind(more)
     .fetch_all(from)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(account, said, until, until_at, guessed)| {
-            let limit = AtLimit {
-                said,
-                until,
-                until_at,
-                guessed,
-            };
-            (account, limit)
-        })
-        .collect())
+    Ok(Limits(
+        rows.into_iter()
+            .map(
+                |(account, person, said, until, until_at, guessed, shown, free)| {
+                    let free = from_json(&free)?;
+                    let limit = AtLimit {
+                        said,
+                        until,
+                        until_at,
+                        guessed,
+                    };
+                    Ok(Hold {
+                        account,
+                        person,
+                        limit,
+                        shown,
+                        free,
+                    })
+                },
+            )
+            .collect::<Result<_>>()?,
+    ))
 }
 
 pub(crate) async fn upstream(
@@ -1024,6 +1190,26 @@ impl Store {
     }
 
     pub async fn accounts(&self, space: &str) -> Result<Vec<AccountView>> {
+        self.accounts_for(space, |_| None).await
+    }
+
+    /// Use the plan the tool reports now, even before its first run.
+    pub async fn accounts_for(
+        &self,
+        space: &str,
+        who: impl Fn(&str) -> Option<String>,
+    ) -> Result<Vec<AccountView>> {
+        let mut tx = self.0.begin().await?;
+        let active = limits(&mut *tx, space, 0).await?;
+        Self::account_views(&mut tx, space, who, &active).await
+    }
+
+    async fn account_views(
+        tx: &mut SqliteConnection,
+        space: &str,
+        mut who: impl FnMut(&str) -> Option<String>,
+        limits: &Limits,
+    ) -> Result<Vec<AccountView>> {
         type Row = (
             String,
             String,
@@ -1035,9 +1221,7 @@ impl Store {
             Option<String>,
             Option<u8>,
         );
-        let mut tx = self.0.begin().await?;
-        let mut limits = limits(&mut *tx, space, 0).await?;
-        let mut chosen = choices(&mut tx, space).await?;
+        let mut chosen = choices(tx, space).await?;
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT id,name,kind,budget,balanced,by_use,choice,plugin,keeps FROM accounts a
             LEFT JOIN plugin_accounts p ON p.space=a.space AND p.account=a.id
@@ -1050,7 +1234,7 @@ impl Store {
         Ok(rows
             .map(
                 |(id, name, kind, budget, balanced, by_use, number, plugin, keeps)| AccountView {
-                    limit: limits.remove(&id),
+                    limit: limits.for_plan(&id, who(&id).as_deref()).cloned(),
                     at_limit: chosen.remove(&id),
                     id,
                     name,
@@ -1063,6 +1247,183 @@ impl Store {
                 },
             )
             .collect())
+    }
+
+    /// One snapshot for the task, its inbox row and the account. Only the Host knows the signed-in
+    /// person and the latest reading that still counts for the reserve.
+    pub async fn accounts_with_waits(
+        &self,
+        space: &str,
+        who: impl Fn(&str) -> Option<String>,
+        kept: impl Fn(&AccountView) -> Option<Reserve>,
+    ) -> Result<(Vec<AccountView>, LimitWaits)> {
+        let mut tx = self.0.begin().await?;
+        let active = limits(&mut *tx, space, 0).await?;
+        let mut people = BTreeMap::new();
+        let accounts = Self::account_views(
+            &mut tx,
+            space,
+            |id| {
+                let person = who(id);
+                people.insert(id.to_owned(), person.clone());
+                person
+            },
+            &active,
+        )
+        .await?;
+        let reserves: BTreeMap<_, _> = accounts
+            .iter()
+            .filter_map(|a| Some((a.id.as_str(), kept(a)?)))
+            .collect();
+        // An approval, answer or retry replaces the last run's wait, even after its reset
+        // and even if the new start needs a person instead.
+        let mut starts = BTreeMap::new();
+        let mut pending = BTreeMap::new();
+        {
+            let mut add = |phase: String,
+                           account: String,
+                           person: Option<String>,
+                           asks: Asks,
+                           counts: bool| {
+                // An approval names its own plan, even if another one is signed in now.
+                let held = active.for_model(&account, person.as_deref(), asks.model.as_deref());
+                let why = held.map(|h| WaitingFor::Until(h.until_at)).or_else(|| {
+                    let reserve = reserves.get(account.as_str())?;
+                    counts.then(|| WaitingFor::Reserve(reserve.clone()))
+                });
+                if let Some(why) = why {
+                    pending.insert(phase, (account, asks.model, why));
+                }
+            };
+            for one in crate::beforehand::ready(&mut tx, space, None, Some(&active)).await? {
+                starts.insert(one.phase.clone(), one.follows);
+                if one.needs.is_none() {
+                    add(
+                        one.phase,
+                        one.account,
+                        one.signed_in,
+                        one.asks,
+                        !one.answers,
+                    );
+                }
+            }
+            if !active.0.is_empty() || !reserves.is_empty() {
+                for one in crate::artifact_links::news_for_limits(&mut tx, space, &active).await? {
+                    if !starts.contains_key(&one.phase) {
+                        add(one.phase, one.account, None, one.asks, true);
+                    }
+                }
+            }
+        }
+        // Only a pending start or a latest run that hit a limit can wait. In particular, the
+        // account page needs neither the results nor the history of the other tasks.
+        let rows = sqlx::query(
+            "WITH candidates AS (
+                SELECT value AS phase FROM json_each(?2)
+                UNION SELECT phase FROM runs r WHERE space=?1 AND limited_until IS NOT NULL
+                    AND ending='failed' AND generation=(SELECT max(w.generation) FROM workers w
+                        WHERE w.space=r.space AND w.phase=r.phase))
+            SELECT t.id, t.title, p.id AS phase, p.name, r.account, r.asked_model, r.signed_in,
+                r.generation, r.limited_until, unixepoch(r.ended_at) AS ended
+            FROM candidates c JOIN phases p ON p.space=?1 AND p.id=c.phase
+            JOIN tasks t ON t.space=p.space AND t.id=p.task
+            JOIN plans b ON b.space=t.space AND b.task=t.id AND b.done IS NULL
+            LEFT JOIN runs r ON r.space=p.space AND r.phase=p.id AND r.ending='failed'
+                AND r.limited_until IS NOT NULL AND r.generation=(SELECT max(w.generation)
+                    FROM workers w WHERE w.space=p.space AND w.phase=p.id)
+            WHERE NOT EXISTS (SELECT 1 FROM held_tasks h WHERE h.space=t.space AND h.task=t.id)
+                AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=t.space AND d.task=t.id AND d.taken_up IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM archived_projects a WHERE a.space=t.space AND a.project=t.project)
+            ORDER BY t.rowid, p.position"
+        ).bind(space).bind(json(&pending.keys().collect::<Vec<_>>())).fetch_all(&mut *tx).await?;
+        let mut hits = vec![];
+        for row in &rows {
+            if row.try_get::<Option<&str>, _>("account")?.is_some()
+                && !starts.contains_key(row.try_get::<&str, _>("phase")?)
+            {
+                hits.push(row.try_get::<&str, _>("id")?);
+            }
+        }
+        let mut after = if hits.is_empty() {
+            BTreeMap::new()
+        } else {
+            views(&mut tx, space, None).await?
+        };
+        let now: i64 = sqlx::query_scalar("SELECT unixepoch()")
+            .fetch_one(&mut *tx)
+            .await?;
+        let turns = turns(&mut tx, space, &hits, None).await?;
+        let status: BTreeMap<_, _> = turns.into_iter().flat_map(|one| one.phases).collect();
+        let mut waits = LimitWaits::default();
+        for row in &rows {
+            let phase: String = row.try_get("phase")?;
+            let waiting = if let Some((account, model, why)) = pending.remove(&phase) {
+                if let Some(&follows) = starts.get(&phase)
+                    && matches!(why, WaitingFor::Until(_))
+                {
+                    waits
+                        .starts
+                        .insert(phase.clone(), (follows, account.clone()));
+                }
+                Some((account, model, why))
+            } else if starts.contains_key(&phase) {
+                continue;
+            } else if let Some(account) = row.try_get::<Option<String>, _>("account")? {
+                if !matches!(status.get(&phase), Some(Status::Continue | Status::Stopped)) {
+                    continue;
+                }
+                let choice = after.remove(&phase);
+                if let Some(one) = choice.as_ref()
+                    && let crate::NextAfterLimit::GoesOn(at) = one.next
+                {
+                    let why = if at > now {
+                        Some(WaitingFor::Until(at))
+                    } else {
+                        reserves
+                            .get(one.account.as_str())
+                            .filter(|_| orchard_core::limit::counts_the_rest(one.step))
+                            .cloned()
+                            .map(WaitingFor::Reserve)
+                    };
+                    why.map(|why| (one.account.clone(), one.asks.model.clone(), why))
+                } else {
+                    let model: Option<String> = row.try_get("asked_model")?;
+                    let person: Option<&str> = row.try_get("signed_in")?;
+                    let current = people.get(&account).and_then(Option::as_deref);
+                    if person.is_some() && current.is_some() && person != current {
+                        continue;
+                    }
+                    let hit = active.for_model(&account, person, model.as_deref());
+                    let Some(ask) = ask_after_limit(row, choice.as_ref(), hit, now)? else {
+                        continue;
+                    };
+                    waits
+                        .asks
+                        .insert(phase.clone(), (row.try_get("generation")?, ask));
+                    match ask {
+                        AskAfterLimit::At(at) => Some((account, model, WaitingFor::Until(at))),
+                        AskAfterLimit::Over => None,
+                    }
+                }
+            } else {
+                None
+            };
+            if let Some((account, model, why)) = waiting {
+                waits
+                    .by_account
+                    .entry(account)
+                    .or_default()
+                    .push(LimitWait {
+                        task: row.try_get("id")?,
+                        phase,
+                        title: row.try_get("title")?,
+                        step: row.try_get("name")?,
+                        model,
+                        why,
+                    });
+            }
+        }
+        Ok((accounts, waits))
     }
 
     /// Without the ones that the owner archived, see [`Store::archived_projects`].
@@ -1255,6 +1616,7 @@ impl Store {
             brief,
             design,
             design_reviews,
+            change_reviews: findings::of_change(&mut tx, space, task).await?,
             edit,
             closes,
             phases,
@@ -1554,6 +1916,65 @@ async fn older_checks(
     .collect()
 }
 
+pub(crate) struct Turn {
+    pub task: String,
+    pub phases: BTreeMap<String, Status>,
+    pub lines: BTreeMap<String, Option<String>>,
+}
+
+/// Only the steps a pending approval or a run at its limit can still affect.
+/// A dependency may need the full board. Without one the phase facts suffice.
+pub(crate) async fn turns(
+    tx: &mut SqliteConnection,
+    space: &str,
+    tasks: &[&str],
+    project: Option<&str>,
+) -> Result<Vec<Turn>> {
+    if tasks.is_empty() {
+        return Ok(vec![]);
+    }
+    let rows = sqlx::query(&format!(
+        "SELECT f.phase, {FACTS}, EXISTS (SELECT 1 FROM waits w WHERE w.space=f.space AND w.task=f.task) OR f.stands_on IS NOT NULL AS waits
+        FROM phase_facts f LEFT JOIN changes c ON c.space=f.space AND c.task=f.task
+        WHERE f.space=?1 AND f.task IN (SELECT value FROM json_each(?2))
+            AND (?3 IS NULL OR f.project=?3)
+        ORDER BY c.at DESC, f.task DESC, f.position"
+    ))
+    .bind(space)
+    .bind(json(&tasks))
+    .bind(project)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut board = None;
+    for row in &rows {
+        if row.try_get("waits")? {
+            board = Some(Board::read(tx, space).await?);
+            break;
+        }
+    }
+    let words = board.as_ref().map(Board::words).unwrap_or_default();
+    let look = board.as_ref().map(|board| board.look(&words));
+    let mut tasks: Vec<Turn> = vec![];
+    for row in &rows {
+        let task: &str = row.try_get("task")?;
+        let state = status(PhaseFacts::rules(row, look.as_ref())?);
+        let phase: String = row.try_get("phase")?;
+        let line = row.try_get("line")?;
+        match tasks.last_mut() {
+            Some(one) if one.task == task => {
+                one.lines.insert(phase.clone(), line);
+                one.phases.insert(phase, state);
+            }
+            _ => tasks.push(Turn {
+                task: task.to_owned(),
+                lines: BTreeMap::from([(phase.clone(), line)]),
+                phases: BTreeMap::from([(phase, state)]),
+            }),
+        }
+    }
+    Ok(tasks)
+}
+
 /// See [`Store::task_lines`].
 pub(crate) async fn lines(
     tx: &mut SqliteConnection,
@@ -1686,7 +2107,7 @@ async fn lead(
     .await?;
     let waiting = sqlx::query(
         "SELECT d.id, e.kind, e.artifact AS key, e.value, '' AS consequence,
-        '' AS ran_on, '' AS output, 0 AS outdated, e.author, e.at, NULL AS fate, d.given, d.first,
+        '' AS ran_on, '' AS output, 0 AS outdated, e.author, e.at, NULL AS fate, d.given, d.first, d.receipt,
         0 AS has_it FROM lead_queue q
         JOIN events e USING(space,seq) JOIN deliveries d USING(space,seq)
         WHERE q.space=? AND q.lead=? AND d.phase=q.lead ORDER BY q.seq",
@@ -2034,6 +2455,7 @@ impl ResultView {
     fn from(row: &SqliteRow) -> Result<Self> {
         let decision = match row.try_get::<Option<&str>, _>("decision")? {
             Some(decision) => Some(Decision {
+                receipt: row.try_get("receipt")?,
                 accepted: decision == "accepted",
                 by: row.try_get("decided_by")?,
                 at: row.try_get("decided_at")?,
@@ -2044,7 +2466,15 @@ impl ResultView {
             }),
             None => None,
         };
-        let findings = briefs::in_order(row.try_get("findings")?)?;
+        let findings = findings::in_order(row.try_get("findings")?)?;
+        let said: Vec<(String, String, i64, Vec<String>)> = from_json(row.try_get("all_outside")?)?;
+        let said = said.into_iter();
+        let said = said.map(|(result, phase, generation, parts)| Outside {
+            result,
+            phase,
+            generation,
+            parts,
+        });
         Ok(Self {
             id: row.try_get("id")?,
             generation: row.try_get("generation")?,
@@ -2056,6 +2486,11 @@ impl ResultView {
             review: row
                 .try_get::<Option<&str>, _>("review")?
                 .and_then(Word::named),
+            scope: match row.try_get("asks_scope")? {
+                true => Some(Scope::of(findings::outside(row)?.as_deref())),
+                false => None,
+            },
+            outside: said.collect(),
             findings,
             at: row.try_get("at")?,
             steered: None,
@@ -2215,12 +2650,23 @@ async fn phase_summaries(
     }
     let rows = sqlx::query(
         "SELECT r.*, b.revision, d.setting AS rested_setting, d.checks AS rested_checks,
+        CASE WHEN r.decision='sent_back' THEN (
+            SELECT m.receipt FROM deliveries m JOIN events e USING(space,seq)
+            WHERE m.space=r.space AND m.phase=r.phase AND e.kind='note' AND e.connection IS NULL
+                AND e.key=r.id LIMIT 1) END AS receipt,
         d.reviews AS rested_reviews, iif(d.role='lead',d.reason,NULL) AS lead_said,
         o.result IS NOT NULL AS was_offered, coalesce(o.owner_because,'') AS offer_because,
         coalesce(o.lead_note,'') AS offer_note, coalesce(o.repair,'') AS offer_repair,
         o.result IS NOT NULL AND o.owner_because IS NULL
             AND r.decision IS NULL AND EXISTS (SELECT 1 FROM lead_queue q
-                WHERE q.space=r.space AND q.result=r.id) AS with_lead
+                WHERE q.space=r.space AND q.result=r.id) AS with_lead,
+        p.review=1 AND p.designs=0 AND NOT EXISTS (SELECT 1 FROM reviews v
+            WHERE v.space=p.space AND v.task=p.task) AS asks_scope,
+        (SELECT json_group_array(json_array(id,phase,generation,json(outside)))
+            FROM (SELECT x.* FROM results x JOIN phases y ON y.space=x.space AND y.id=x.phase
+                WHERE x.space=r.space AND y.task=p.task AND y.designs=0 AND p.designs=0
+                AND x.files=r.files AND x.publication=r.publication
+                AND json_array_length(x.outside)>0 ORDER BY x.rowid)) AS all_outside
         FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
         JOIN step_yeses b ON b.space=r.space AND b.phase=r.phase AND b.number=r.publication
         LEFT JOIN result_decisions d ON d.space=r.space AND d.result=r.id
@@ -2841,6 +3287,7 @@ impl MessageView {
                 None => None,
             },
             first: row.try_get("first")?,
+            receipt: row.try_get("receipt")?,
             has_it: row.try_get("has_it")?,
         })
     }

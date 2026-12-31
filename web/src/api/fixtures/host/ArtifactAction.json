@@ -136,6 +136,7 @@
       }
     ],
     "made": "artifact-2",
+    "mergeStopped": true,
     "protects": "The switch still says what it said when you looked.",
     "request": {
       "also": [
@@ -460,6 +461,7 @@
     "state": "unsure",
     "taskId": "t-1",
     "title": "Change how many people get it",
+    "triedAgain": true,
     "version": "9c1d",
     "why": "The test passed."
   },

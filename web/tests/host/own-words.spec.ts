@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import type { Task } from "../../src/api/types.ts";
 import { dock, takes, SEND, sendAs } from "../browser/orchard.ts";
-import { expect, HELD, letGo, test, toApprove } from "./orchard.ts";
+import { expect, HELD, letGo, loses, test, toApprove } from "./orchard.ts";
 
 const mine = (page: Page, text: string) => page.getByRole("group", { name: "You", exact: true }).filter({ hasText: text });
 const send = async (page: Page, text: string) => {
@@ -215,4 +215,27 @@ for (const passes of [false, true]) test(`a worker that has its result right aft
   expect(orchard.sent().filter(({ path }) => path.endsWith("/notes"))).toHaveLength(1);
   expect(orchard.sent().filter(({ path }) => path.endsWith("/result"))).toHaveLength(passes ? 2 : 1);
   await expect(mine(page, "And say which bells ring")).toHaveCount(1);
+});
+
+test("a lost answer settles only its own message before the same words go out again", async ({ page, orchard }) => {
+  orchard.script("thread", "hang\n");
+  await orchard.open("threads/new");
+  await page.getByLabel("What do you want to think over?").fill("Plan the export");
+  await takes(page, /^Stand-in/);
+  const button = page.getByRole("button", { name: SEND });
+  await button.click();
+  const field = page.getByRole("textbox", { name: "Write back" });
+  await field.fill("Count the rows");
+  await expect(button).toHaveText("Queue");
+  const path = `/api${new URL(page.url()).hash.slice(1).split("?")[0]}/messages`;
+  await loses(page, orchard, path, () => button.click());
+  await expect(field).toHaveValue("");
+  await expect(mine(page, "Count the rows")).toHaveCount(1);
+  await field.fill("Count the rows");
+  await button.click();
+  await expect(mine(page, "Count the rows")).toHaveCount(2);
+  const ids = orchard.sent().filter((one) => one.path === path).map(({ body }) => body.requestId);
+  expect(new Set(ids).size).toBe(2);
+  const messages = await orchard.ask<{ receipt?: string; text: string }[]>(path);
+  expect(messages.filter((one) => one.text === "Count the rows").map((one) => one.receipt)).toEqual([...new Set(ids)]);
 });

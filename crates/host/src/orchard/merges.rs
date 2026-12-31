@@ -420,7 +420,7 @@ impl Orchard {
         if needed.is_empty() {
             return Ok(None);
         }
-        let mut accepted = self.store.accepted_commits(SPACE, &project.id).await?;
+        let mut accepted = self.store.waited_commits(SPACE, &project.id).await?;
         let result = below.and_then(|below| below.result.as_ref());
         let counts = |one: &AcceptedCommit| one.task != own || Some(&one.result) == result;
         accepted.retain(|one| !one.is_out && needed.contains_key(&*one.task) && counts(one));

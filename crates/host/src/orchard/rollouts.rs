@@ -9,7 +9,7 @@ use std::{
 
 use futures_util::future;
 use orchard_core::{
-    artifact::{Input, Measured, Type, Value, Values},
+    artifact::{Input, Measured, Measurement, Value, Values},
     effective::Effective,
     rollout::{
         self as rule, Ask, CleanUp, Crossed, Ended, Hold, Live, Logs, Next, Now, Off, Says,
@@ -51,16 +51,20 @@ const IN_ONE_GO: usize = 8;
 
 /// How long a tap waits for the look at a flag. The page gives up after 40 seconds and then says nothing
 /// of the flag, and a kind may take minutes.
-const LOOK_BEFORE_A_TAP: Duration = Duration::from_secs(20);
+pub(super) const LOOK_BEFORE_A_TAP: Duration = Duration::from_secs(20);
 
 /// How much of a text from outside stands in a sentence of Orchard.
 const MOST_QUOTED: usize = 200;
 
 /// Text of somebody else in a sentence that the owner takes for one of Orchard. It cannot end its own
 /// quotes or begin a new line, so whatever it says stays theirs.
-fn quoted(text: &str) -> String {
+fn inside_quotes(text: &str) -> String {
     let words: Vec<_> = text.split_whitespace().collect();
-    let text = words.join(" ").replace(['“', '”', '„', '‟', '"'], "'");
+    words.join(" ").replace(['“', '”', '„', '‟', '"'], "'")
+}
+
+pub(super) fn quoted(text: &str) -> String {
+    let text = inside_quotes(text);
     match text.char_indices().nth(MOST_QUOTED) {
         Some((end, _)) => format!("“{}…”", &text[..end]),
         None => format!("“{text}”"),
@@ -68,7 +72,7 @@ fn quoted(text: &str) -> String {
 }
 
 /// How the kind of a flag does what a schedule says.
-struct Way {
+pub(super) struct Way {
     share: orchard_core::artifact::ByShare,
     with: Values,
     shows: BTreeMap<String, String>,
@@ -77,7 +81,7 @@ struct Way {
 }
 
 impl Way {
-    fn for_store(&self) -> store::Way<'_> {
+    pub fn for_store(&self) -> store::Way<'_> {
         store::Way {
             share: &self.share,
             with: &self.with,
@@ -86,7 +90,7 @@ impl Way {
     }
 }
 
-fn way(known: &Known, there: &ArtifactView, schedule: &Schedule) -> Result<Way, String> {
+pub(super) fn way(known: &Known, there: &ArtifactView, schedule: &Schedule) -> Result<Way, String> {
     let title = &known.kind.title;
     if let Some(why) = known.why_not() {
         return Err(why);
@@ -115,7 +119,7 @@ fn way(known: &Known, there: &ArtifactView, schedule: &Schedule) -> Result<Way, 
                 "The schedule says “with: {name}”, and the kind {title} asks for no such thing."
             )
         })?;
-        let read = value_of(input, value);
+        let read = input.schedule_value(value);
         let read =
             read.ok_or_else(|| format!("“{}” at this flag cannot be “{value}”.", input.title))?;
         with.insert(name.clone(), read);
@@ -139,19 +143,6 @@ fn way(known: &Known, there: &ArtifactView, schedule: &Schedule) -> Result<Way, 
         set,
         digest,
     })
-}
-
-fn value_of(input: &Input, text: &str) -> Option<Value> {
-    let value = match input.of {
-        Type::Number => Value::Number(text.parse().ok().filter(|n: &f64| n.is_finite())?),
-        Type::YesNo => Value::YesNo(match text {
-            "yes" => true,
-            "no" => false,
-            _ => return None,
-        }),
-        _ => Value::Text(text.into()),
-    };
-    input.takes(&value).then_some(value)
 }
 
 /// One flag of a design with everything that the owner's yes to it is about.
@@ -431,8 +422,8 @@ fn says(
     }
     if let Some(why) = &schedule.not_enough {
         says.push(format!(
-            "Turning it off is not enough. The schedule says: {}.",
-            quoted(why)
+            "Turning it off is not enough. The schedule says: “{}”.",
+            inside_quotes(why)
         ));
     }
     says.join(" ")
@@ -528,8 +519,44 @@ fn clean_up(schedule: &Schedule) -> String {
     }
 }
 
-/// Why it is where it is.
+fn missing(one: &RolloutView, id: &str) -> bool {
+    one.may_be_open
+        && one
+            .last_report
+            .get(id)
+            .is_some_and(|&at| rule::overdue(at, one.at.asked_at))
+}
+
+fn overdue(one: &RolloutView) -> bool {
+    one.numbers.iter().any(|id| missing(one, id))
+}
+
 fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
+    if !overdue(one)
+        || matches!(
+            said,
+            Next::Stands(Why::Hold(Hold::KindChanged | Hold::LinkEnded))
+        )
+    {
+        return progress(one, titles, said);
+    }
+    let mut words = match said {
+        Next::Stands(Why::Hold(Hold::Owner)) => "It is paused.".into(),
+        Next::Stands(Why::Hold(Hold::Project)) => "Its project is paused.".into(),
+        Next::Stands(Why::Watching { .. } | Why::NumberUnknown(_)) => "It stands still.".into(),
+        _ => progress(one, titles, said),
+    };
+    for (id, title) in one.numbers.iter().zip(titles) {
+        if missing(one, id) {
+            words.push_str(&format!(" {} is unavailable.", quoted(title)));
+        }
+    }
+    words.push_str(" Check the source or turn the flag off.");
+    words
+}
+
+/// Why it is where it is.
+fn progress(one: &RolloutView, titles: &[String], said: &Next) -> String {
     let title = |watch: usize| match titles.get(watch) {
         Some(title) => quoted(title),
         None => "A number".into(),
@@ -909,7 +936,10 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
         steps,
         now,
         numbers: watched
-            .map(|(((watch, id), title), last)| number(watch, id, title, last, is_open))
+            .map(|(((watch, id), title), last)| {
+                let last = last.filter(|value| watch.crosses(value) || !missing(one, id));
+                number(watch, id, title, last, is_open)
+            })
             .collect(),
         moves: one
             .moves
@@ -935,6 +965,7 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
             })
         }),
         not_enough: one.schedule.not_enough.clone(),
+        end: None,
         kept: (one.needs.as_ref())
             .filter(|_| one.ended.is_none())
             .map(super::needs_person::kept),
@@ -1006,14 +1037,16 @@ pub(super) fn asks_owner(one: &RolloutView, titles: &BTreeMap<String, String>) -
     // As long as somebody has it, nobody may believe that it is watched.
     let is_stuck = match said {
         Next::Stands(Why::Hold(Hold::KindChanged | Hold::LinkEnded)) => true,
-        Next::Stands(Why::FlagUnknown | Why::NumberUnknown(_)) => {
-            one.at.asked_at - since > rule::FRESH
+        Next::Stands(Why::FlagUnknown) => rule::overdue(*since, one.at.asked_at),
+        // A rollout saved before the first per-number clock only knows when it stopped.
+        Next::Stands(Why::NumberUnknown(_)) if one.last_report.is_empty() => {
+            rule::overdue(*since, one.at.asked_at)
         }
         Next::Stands(Why::TriesAt(_)) => one.at.off,
         Next::Off(_) => turned_off(one).count() > 1,
         _ => false,
     };
-    (matches!(said, Next::Asks(_)) || is_stuck && one.may_be_open)
+    (matches!(said, Next::Asks(_)) || overdue(one) || is_stuck && one.may_be_open)
         .then(|| now_says(one, &numbers, said))
 }
 
@@ -1182,7 +1215,7 @@ impl Orchard {
     }
 
     /// Which look it was. `None` if nobody could look.
-    async fn look_at_flag(
+    pub(super) async fn look_at_flag(
         &self,
         turn: &OwnedMutexGuard<()>,
         all: &AllKinds,
@@ -1365,7 +1398,13 @@ impl Orchard {
     }
 
     /// How a number was in this time. `None` if nobody can say it, whatever the reason.
-    async fn measure(&self, all: &AllKinds, id: &str, from: i64, until: i64) -> Option<Measured> {
+    async fn measure(
+        &self,
+        all: &AllKinds,
+        id: &str,
+        from: i64,
+        until: i64,
+    ) -> Option<Measurement> {
         let turn = self.artifacts.turn(id).await;
         let over = Over {
             number: Some((from, until)),
@@ -1456,6 +1495,7 @@ impl Orchard {
                 }
                 task.rollouts.push(shown);
             }
+            self.with_flag_ends(&mut task, &all).await?;
         }
         Ok(task)
     }
@@ -1652,6 +1692,7 @@ mod tests {
             publication: 1,
             flag: "a1".into(),
             flag_title: "menu".into(),
+            flag_source: "/shop/flags.json#menu".into(),
             place: None,
             numbers: vec!["a2".into()],
             schedule: Schedule::read(LINES).unwrap(),
@@ -1677,6 +1718,7 @@ mod tests {
             shown: String::new(),
             stands: Some((said, 0)),
             measured: vec![None],
+            last_report: BTreeMap::new(),
             moves: vec![],
             logs: None,
             found: None,
@@ -1698,6 +1740,27 @@ mod tests {
 
     fn asks(one: &RolloutView) -> Option<String> {
         asks_owner(one, &BTreeMap::new())
+    }
+
+    #[test]
+    fn the_pause_stays_but_a_missing_number_needs_the_owner_after_one_allowance() {
+        let mut one = at(10.0, Next::Stands(Why::Hold(Hold::Owner)));
+        one.paused = true;
+        one.last_report.insert("a2".into(), 0);
+        one.at.asked_at = rule::FRESH - 1;
+        assert_eq!(asks(&one), None);
+        one.at.asked_at = rule::FRESH + 1;
+        let warning = asks(&one).unwrap();
+        assert!(
+            warning.contains("paused") && warning.contains("unavailable"),
+            "{warning}"
+        );
+        assert!(!warning.contains("still turns it off"));
+        assert_eq!(shown(&one, &BTreeMap::new()).now, warning);
+        one.stands = Some((Next::Stands(Why::NumberUnknown(0)), rule::FRESH));
+        assert!(asks(&one).is_some());
+        one.may_be_open = false;
+        assert_eq!(asks(&one), None);
     }
 
     #[test]
@@ -1866,6 +1929,27 @@ mod tests {
             assert_eq!(name_of(title), name);
             assert!(plans::flag(&Some(name_of(title))).is_ok(), "{title}");
         }
+    }
+
+    #[test]
+    fn approval_keeps_the_whole_warning_about_turning_off() {
+        let reason = format!(
+            "{}keep the “old” table until Friday",
+            "Remaining rows must be copied. ".repeat(8)
+        );
+        assert!(reason.chars().count() > MOST_QUOTED);
+        let lines = LINES.replace(
+            "off is enough: yes",
+            &format!("off is enough: no, because {reason}"),
+        );
+        let schedule = Schedule::read(&lines).unwrap();
+        let approval = says(&schedule, "menu", (false, None), &[], None, 0.0);
+        assert_eq!(approval.matches("Turning it off is not enough").count(), 1);
+        let whole = reason.replace(['“', '”'], "'");
+        assert!(
+            approval.ends_with(&format!("The schedule says: “{whole}”.")),
+            "{approval}"
+        );
     }
 
     #[test]

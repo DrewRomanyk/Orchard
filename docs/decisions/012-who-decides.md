@@ -51,12 +51,38 @@ They are always about exactly the commit of the result and the approval in force
 
 ### The word of a review
 
-A phase marked with `review` ends with `clear`, which means that nothing has to be repaired before going on, or with `findings`, where each gap is one. The review of a design sends them as a list instead, see [022](022-design-phase.md).
+A phase marked with `review` ends with `clear`, which means that nothing has to be repaired before going on, or with `findings`. What it found stands in a list of findings, and its gaps name only what it could not check. For a design see [022](022-design-phase.md) too.
 
 - **It is the reviewer's word.** Orchard knows who said it and about which commit, not if it is true. The page never shows it as a check that passed, and the owner still decides about the result.
 - **Orchard refuses a result without it,** and one whose gaps do not fit. A phase without the mark cannot have the word.
 - **What Orchard checks itself is no gap.** That a command of the project cannot run inside a run stands in the summary. Otherwise `clear` would hardly ever come. So `clear` never says that such a command passed.
-- The gaps of an accepted review stand in the [text proposed for a pull request](014-publishing.md). That is wanted.
+- **`clear` can come with small findings.** They do not take the result from a Lead that may accept it, but it has to read them first, like every other part.
+- **Reviews from before there was a list** have what they found in their gaps. Nobody can tell that from what was not checked, so the page says that it can be either.
+- What an accepted review found and its gaps stand in the [text proposed for a pull request](014-publishing.md). That is wanted.
+
+### Whether the change stayed inside the design
+
+The review of a change also says `inside`, or `outside` with each part that the approved design does not ask for.
+
+- **It is another question than `clear`.** A part can be good and still be something that nobody approved.
+- **Outside goes to the owner, and so does no word.** It holds whatever conditions were named, and the Lead cannot overrule it. A reviewer that cannot tell leaves it out, because one that is made to answer would guess.
+- **One among several is enough.** If any review of the commit says outside, a later or another `inside` changes nothing until there is another commit or approval. Sending back or replacing a review leaves its unanswered question open. Only a later `inside` from that same step on the same commit and approval settles it.
+- **A review only claims it.** The owner sees the parts in the reviewer's words beside the result, with who said it, and Orchard compares nothing itself. No review widens a design. If the owner accepts the result, the design stays as it is.
+- **It is asked only about an approved design.** The review of a design comes before there is one, and nobody approved one for [somebody else's pull request](016-review-of-others.md). A result that nobody reviewed yet, such as that of Implement, is not held up by this, because [accepting comes before the review](#012--who-decides-at-a-checkpoint).
+- **A review from before Orchard asked is unknown.** During the update, a result with such a review goes to the owner even if the Lead already read it. A late yes from the Lead is refused. The results of later steps on the same commit go to the owner too, unless the review ran again.
+- **The [text proposed for a pull request](014-publishing.md) leaves these parts out,** because they say what the owner approved and nothing is missing.
+
+### What becomes of a finding in a change
+
+The owner reads the findings beside the code and chooses for each: follow, set aside or ask, with their own words. One tap sends them to the agent that made the change, and it goes on.
+
+- **A review counts for exactly the commit that it looked at.** A repair takes the review away as a result, so the step has to run again before the task is done. Until then its findings stay on the page, which says that nobody reviewed the newer commit. An agent can say that a finding is repaired, and that says nothing about a review.
+- **The repair is not reviewed by itself.** The owner starts the review as they start any step that ran before. One that ran after each repair could go round for ever at the owner's cost.
+- **The words of a finding are data.** The reviewer read what strangers wrote. So the owner's note has only the numbers and the owner's own words, and the findings stand in the brief beside it, each with what the owner chose.
+- **The agent gets only what was sent,** without what was set aside, and can answer only that: repaired, not followed and why, or an answer. What the owner sets aside later is not its to answer any more. It says so together with its result or not at all. After an answer to a question the finding is as open as before, and the owner chooses again.
+- **Only the newest review of a step can be sent,** and only to the last step before it that changes files. After the newest one went back to its reviewer there is none, and no older one takes its place.
+- **A choice belongs to the result that it would send back.** So one that nobody sent, or whose answer was lost, is not there again once the agent has said something new.
+- **Both ways to look at it are one:** beside the code or in the code, the same findings, choices and words. This browser remembers which one the owner took.
 
 ### What makes a review independent
 
@@ -97,13 +123,14 @@ The last two rows cannot be changed. Whoever wrote an edit cannot pass it.
 A Lead can always say that it is unsure, but it can also be sure and wrong. So with `lead_when_sure` the Host also looks for signs:
 
 - The result names a gap, or a review of this commit found something or gave no clear word.
+- A review of this commit says that a part of the change is [outside the approved design](#whether-the-change-stayed-inside-the-design), or did not say whether one is.
 - The Lead answered a question itself in this phase. It would accept what rests on its own reading. If the same agent does several steps, an answer in one of them counts for all, also after a new agent took over.
 - The change touches a file whose name stands in a check's own command, or one that agents follow, such as `AGENTS.md`.
 - A check changed or ran again after Orchard looked at the change.
 - The Lead cannot read all of the change, or Orchard cannot tell what it touches.
 - The brief says something under Money, Permissions, Personal data or Release, or Orchard cannot read a heading for certain.
 
-**They are signs and no proof:** a worker can leave out a gap, and a design can change what customers pay under the heading Scope. Whoever has work where that must not happen picks "You". Most honest results name a gap, so this still asks often. That is meant. Orchard counts which sign sent how much to the owner. Nobody adds another sign before that was looked at on real tasks.
+**They are signs and no proof:** a worker can leave out a gap, and a design can change what customers pay under the heading Scope. Whoever has work where that must not happen picks "You". Most honest results name a gap, so this still asks often. That is meant. Orchard counts which sign sent how much to the owner. Nobody adds another sign before that was looked at on real tasks. The one about the approved design is an exception that the owner asked for on 2026-12-28, because no other sign sees a good change that nobody wanted.
 
 ## The Host enforces it
 
@@ -114,6 +141,7 @@ In the step that stores the Lead's answer, the Host compares everything that [th
 The [rules](../../crates/core/src/accept.rs) and the [step](../../crates/store/src/lead_accepts.rs) have a [test](../../journeys/lead-accepts.rs) for each way around the owner. What closes the less obvious ones:
 
 - **Accept something else than it read:** its yes is refused until it was given [every part](../../contracts/worker-tools/README.md#the-lead-and-a-result), and names one result.
+- **Accept what nobody asked for:** one review that says outside, or nothing about it, gives the result to the owner.
 - **Accept its own work, or steer the review:** only a worker makes a result, only the Lead has the tool, and an answer of the Lead in that phase sends the result to the owner.
 - **Tire the owner out:** the Lead cannot send work back, so no round goes on without a tap.
 - **Decide while the owner is at it:** whoever is stored first counts. The owner can reopen what the Lead accepted.
@@ -143,7 +171,6 @@ Each gets its own choice and conditions, and the format refuses them until Orcha
 ## What remains
 
 - **A text can talk the Lead into a yes.** Checks and a review make that harder, because the Lead writes neither. They do not show that the Lead judged for itself. The page says so where the owner confirms.
-- Somebody who writes to the agent in its plugin's product at the moment of the Lead's yes can come too late. The result says so only afterwards.
 - The reviewer may be the same model as the maker and miss the same mistake.
 - How often normal work reaches the owner is not known.
 - Each change of a pack asks again in every project that handed something over. So does an update of Orchard that changes its own skill for workers.

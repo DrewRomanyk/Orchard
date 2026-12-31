@@ -42,13 +42,15 @@ for (const slow of [true, false]) {
     const selected = open.getByRole("button", { name: "Claude Code chooses the model", exact: true });
     await expect(choice).toHaveAttribute("aria-disabled", "true");
     await expect(selected).toHaveAttribute("aria-current", "true");
-    mock.slow = 500;
+    const pendingChange = mock.holdChange();
     mock.toolsHang = slow;
     mock.toolSays = { available: true, why: undefined } as object;
     const retry = open.getByRole("button", { name: "Ask Codex again" });
     await expect(retry).toBeVisible();
     await retry.click();
+    await pendingChange.asked;
     await expect(open.getByText("Asking Codex. This can take half a minute.")).toBeVisible();
+    pendingChange.release();
     await expect(open.getByText(slow ? /^Asked at .*: Codex has not answered yet\./ : /^Asked at .*: Codex is ready\./)).toBeVisible();
     await expect(selected).toHaveAttribute("aria-current", "true");
     expect(mock.project("prj-pack").lead).toEqual(saved);

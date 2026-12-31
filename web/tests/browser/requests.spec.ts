@@ -83,9 +83,10 @@ test("each try stands there with its own link, and after the last one a tap asks
   await needs.getByText("2 attempts").click();
   await expect(needs.getByRole("list", { name: "Attempts" }).getByRole("listitem")).toHaveCount(2);
   await audit(page);
-  await needs.getByRole("button", { name: /^View ?: attempt 1 of acme.merge$/ }).click();
-  await expect(question(page)).toContainText("https://ci.example.com/1");
-  await page.keyboard.press("Escape");
+  const attempt = needs.getByRole("link", { name: /^View ?: attempt 1 of acme.merge$/ });
+  await expect(attempt).toHaveAttribute("href", "https://ci.example.com/1");
+  await expect(attempt).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(needs).toContainText("https://ci.example.com/1");
   await needs.getByRole("button", { name: "Retry…" }).click();
   await question(page).getByRole("button", { name: "Merge with the bot" }).click();
   await expect(needs).toBeHidden();
@@ -127,8 +128,13 @@ test("nobody answered: the owner says how it went, or asks again and reads what 
   await merge(page).getByRole("button", { name: "Merge with the bot…" }).click();
   await question(page).getByRole("button", { name: "Merge with the bot" }).click();
   await expect(question(page)).toBeHidden();
-  artifacts.answers("art-pull", { state: "no_answer", why: "silent" });
+  const run = "https://ci.example.com/retained-run";
+  artifacts.answers("art-pull", { state: "no_answer", why: "silent", link: run });
   const needs = page.getByRole("region", { name: "Did “Merge with the bot” happen?" });
+  const link = needs.getByRole("link", { name: "View run" });
+  await expect(link).toHaveAttribute("href", run);
+  await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(needs).toContainText(run);
   await expect(needs).toContainText("It was asked for, and nobody answered in time.");
   await audit(page);
   await needs.getByRole("button", { name: "Retry…" }).click();

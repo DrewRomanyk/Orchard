@@ -15,6 +15,7 @@ use sqlx::{Error, Result, Row, SqliteConnection};
 use crate::{
     Store,
     beforehand::{self, Beforehand, GoesOnView, Named, StartsShown, StartsView, note_rests},
+    flag_ends,
     leads::may_act,
     values::{json, point_name, point_named, step_name, step_named},
     workers::Worker,
@@ -325,6 +326,8 @@ pub(crate) struct Known {
     results: Vec<Option<String>>,
     /// The other changes, on which nobody works, with the same.
     left_out: Vec<(String, Option<String>)>,
+    pub rollout: Option<f64>,
+    ends: Ends,
 }
 
 impl Known {
@@ -354,8 +357,12 @@ impl Known {
         self.results.iter().flatten().map(String::as_str)
     }
 
+    pub fn counted_results(&self) -> impl Iterator<Item = &str> {
+        self.also().into_iter().chain(self.counted())
+    }
+
     /// The results beside [`Known::result`], for [`Known::task`].
-    fn also(&self) -> Vec<&str> {
+    pub fn also(&self) -> Vec<&str> {
         let whole = self.result().is_some();
         let mut all: Vec<_> = self.results().collect();
         if whole {
@@ -388,8 +395,28 @@ impl Known {
         });
     }
 
+    /// The result that the points of the task are about. The change that takes a flag out of the code
+    /// is none of what others wait for, so until that one is the work of the task, and while it is, the
+    /// one from before stands for it.
+    pub fn counted(&self) -> Option<&str> {
+        let now = self.result();
+        let stands = self.ends.was.as_ref().filter(|(_, by)| match by {
+            None => true,
+            Some(merged) => now == Some(merged),
+        });
+        stands.map_or(now, |(was, _)| Some(was))
+    }
+
+    /// The task as its points read it, see [`Known::counted`].
+    pub fn counts<'a>(&'a self, words: &'a (Vec<Word<'a>>, Vec<&'a str>)) -> point::Task<'a> {
+        point::Task {
+            result: self.counted(),
+            ..self.task(words)
+        }
+    }
+
     /// `words` are its own, in the form that the rules take, and `also` is what [`Known::also`] gives.
-    fn task<'a>(&'a self, (words, also): &'a (Vec<Word<'a>>, Vec<&'a str>)) -> point::Task<'a> {
+    pub fn task<'a>(&'a self, (words, also): &'a (Vec<Word<'a>>, Vec<&'a str>)) -> point::Task<'a> {
         point::Task {
             approved: self.approved(),
             result: self.result(),
@@ -399,6 +426,7 @@ impl Known {
             new_flag: false,
             dropped: self.dropped.is_some(),
             only_reads: self.only_reads,
+            clean_up: self.ends.clean_up,
             words,
         }
     }
@@ -424,9 +452,17 @@ impl Known {
 
     /// Everything that was said about it, in the form that the rules take.
     pub fn words(&self) -> Vec<Word<'_>> {
-        let words = self.heard.iter().map(|heard| Word {
-            old: Some(heard.view.read_at) < self.flag_at,
-            ..heard.word()
+        let was = self.ends.was.as_ref().map(|(was, _)| &**was);
+        let words = self.heard.iter().map(|heard| {
+            let word = heard.word();
+            // Nobody asks about these any more: that work gave way to the change that takes the flag
+            // out, and no code asks for the flag.
+            let rests = Some(word.result) == was && word.reached && word.point == Point::Merged;
+            Word {
+                old: Some(heard.view.read_at) < self.flag_at,
+                fresh: word.fresh || rests,
+                ..word
+            }
         });
         words.collect()
     }
@@ -442,15 +478,18 @@ impl Known {
                 .max_by_key(|word| word.at)
                 .is_some_and(|word| word.reached)
         };
-        self.result().is_some() && self.results().all(has)
+        self.counted().is_some() && self.counted_results().all(has)
     }
 
     /// What GitHub said last about the accepted result of each change, for a wait that only a merge ends.
     /// One that is open is what is missing, whatever is merged beside it.
     fn sent(&self, until: Point) -> Option<Sent> {
         let is_merge = until == Point::Merged || until == Point::Done && self.flag.is_none();
-        self.result().filter(|_| is_merge)?;
-        let sent: Option<Vec<_>> = self.results().map(|one| self.sent.get(one)).collect();
+        self.counted().filter(|_| is_merge)?;
+        let sent: Option<Vec<_>> = self
+            .counted_results()
+            .map(|one| self.sent.get(one))
+            .collect();
         let sent = sent?;
         let open = sent.iter().find(|one| ***one == Sent::Open);
         open.or(sent.first()).map(|one| **one)
@@ -474,6 +513,15 @@ impl Known {
             Step::Merging => "Merging",
         }
     }
+}
+
+/// How far the flags of a task are on their way out, see [`crate::flag_ends`].
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Ends {
+    pub clean_up: point::CleanUp,
+    /// The result that was accepted before the newest change that takes one out, and the result of that
+    /// change once it is merged.
+    pub was: Option<(String, Option<String>)>,
 }
 
 /// The task, the place in the workflow, the name, the accepted result, whether it was left out, whether a
@@ -578,6 +626,8 @@ impl Board {
                 names: Vec::new(),
                 results: Vec::new(),
                 left_out: Vec::new(),
+                rollout: None,
+                ends: Ends::default(),
             })
         });
         let tasks = tasks.collect::<Result<Vec<_>>>()?;
@@ -675,6 +725,9 @@ impl Board {
             tasks[place(&task)?].sent.insert(result, sent);
         }
 
+        for (task, ends) in flag_ends::of_tasks(tx, space).await? {
+            tasks[place(&task)?].ends = ends;
+        }
         for (task, one) in beforehand::read(tx, space, None).await? {
             tasks[place(&task)?].beforehand = Some(one);
         }
@@ -740,11 +793,30 @@ impl Board {
                 }
             }
         }
-        Ok(Self {
+        let mut board = Self {
             tasks,
             places,
             waiting,
-        })
+        };
+        let current = crate::rollouts::current(tx, space, &board).await?;
+        for task in &mut board.tasks {
+            task.rollout = current.get(&task.id).copied().flatten();
+            for heard in &mut task.heard {
+                let word = &mut heard.view;
+                if matches!(&word.by, Speaker::Connector(name) if name == crate::rollouts::CONNECTOR)
+                {
+                    word.fresh &= task.rollout.is_some_and(|share| {
+                        let reached = match word.point {
+                            Point::FlagEveryone => orchard_core::rollout::is(share, 100.0),
+                            Point::FlagSome => share > 0.0,
+                            _ => return false,
+                        };
+                        reached == word.reached
+                    });
+                }
+            }
+        }
+        Ok(board)
     }
 
     /// `None` if nothing about this task needs it: it waits for no other one, and none of its changes stands
@@ -790,6 +862,14 @@ impl Board {
 
     pub fn find(&self, task: &str) -> Option<&Known> {
         self.places.get(task).map(|at| &self.tasks[*at])
+    }
+
+    /// Each task of this project with the result that its points are about, see [`Known::counted`].
+    pub fn counted_of(&self, project: &str) -> Vec<(&str, &str)> {
+        let tasks = self.tasks.iter().filter(|known| known.project == project);
+        tasks
+            .flat_map(|known| known.counted_results().map(|result| (&*known.id, result)))
+            .collect()
     }
 
     /// How many of its first phases design.
@@ -851,7 +931,7 @@ impl<'a> Look<'a> {
         let known = self.board.find(id)?;
         Some(point::Task {
             new_flag: self.new_flag == Some(id),
-            ..known.task(&self.words[&*known.id])
+            ..known.counts(&self.words[&*known.id])
         })
     }
 
@@ -922,8 +1002,13 @@ impl<'a> Look<'a> {
     }
 
     pub fn stage(&self, known: &Known) -> Stage {
-        let task = known.task(&self.words[&*known.id]);
-        task.stage(known.said.done.is_some())
+        let task = known.counts(&self.words[&*known.id]);
+        // What others wait for is accepted, and its own work goes on: a flag is taken out of the code.
+        let works = !task.dropped && known.result().is_none() && known.counted().is_some();
+        match works {
+            true => Stage::Open,
+            false => task.stage(known.said.done.is_some()),
+        }
     }
 
     fn sent(&self, wait: &Wait<String>) -> Option<Sent> {

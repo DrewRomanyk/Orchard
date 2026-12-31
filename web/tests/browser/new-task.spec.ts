@@ -35,6 +35,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(folder(page, `${CODE}/recipe-box`)).toBeVisible();
     await expect(page.locator("#new-project-what")).toHaveText(`New local repository ${CODE}/recipe-box · main`);
     await expect(create(page)).toHaveAttribute("aria-disabled", "true");
+    const prompt = page.getByRole("button", { name: "Model for the Lead: Lead model" }).getByText("Lead model", { exact: true });
+    await expect(prompt).toBeVisible();
+    expect(await prompt.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
     await expect(create(page)).toHaveAccessibleDescription(/Choose a model for the Lead first\./);
     await audit(page);
     await takes(page, /^Codex/);

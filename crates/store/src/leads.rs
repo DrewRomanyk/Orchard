@@ -759,9 +759,11 @@ impl Lead {
         let answer = dispatch(tx, &self.space, &self.account, policy, trigger, start).await?;
         let answer = answer.unwrap_or(Disposition::Block);
         let pace = pace(tx, &self.space, start, None).await?;
-        let at_limit = limits(tx, &self.space, 0)
-            .await?
-            .contains_key(&self.account);
+        let at_limit = limits(tx, &self.space, 0).await?.holds(
+            &self.account,
+            None,
+            self.asks.model.as_deref(),
+        );
         let last = match self.goes_on {
             true => LastRun::Working,
             false => self.last,

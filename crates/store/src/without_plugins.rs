@@ -260,7 +260,7 @@ mod tests {
             .connect()
             .await
             .unwrap();
-        // Version 75 had these same tables and one more view. Write its rows before opening the store.
+        // This fixture uses today's tables for the paused run from 75, including its one change.
         for sql in [
             include_str!("schema.sql"),
             include_str!("host.sql"),
@@ -278,9 +278,10 @@ mod tests {
                 VALUES ('s','j1','Bells','/bells','/bells/.git','main','[]','plugin-g');
             INSERT INTO tasks(space,id,project,title,outcome,workflow,snapshot)
                 VALUES ('s','t1','j1','Bells','Quiet','Build','{}');
-            INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills)
-                VALUES ('s','p1','j1','t1',1,'Build','','',0,'[]'),
-                       ('s','p2','j1','t1',2,'Review','','',1,'[]');
+            INSERT INTO lines(space,id,task,number) VALUES ('s','t1-1','t1',1);
+            INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills,line)
+                VALUES ('s','p1','j1','t1',1,'Build','','',0,'[]','t1-1'),
+                       ('s','p2','j1','t1',2,'Review','','',1,'[]','t1-1');
             INSERT INTO workers(space,phase,generation,state,automatic,own_logins,stopped,paused_since_start)
                 VALUES ('s','p1',1,'fenced',0,1,1,0), ('s','p2',1,'active',0,1,0,1);
             INSERT INTO runs(space,phase,generation,account,publication,base,ending,ended_at)

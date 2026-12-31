@@ -93,8 +93,10 @@ export function testsInReport(root, report) {
   const found = [];
   const look = (suite, above) => {
     for (const { title, file, line, tests = [] } of suite.specs ?? []) {
-      for (const { projectName: project, status, results } of tests) {
+      for (const { projectName: project, status, expectedStatus, results } of tests) {
+        const skipped = status === "skipped" && expectedStatus === "skipped" && results?.length > 0 && results.every(one => one.status === "skipped");
         found.push({ file: relative(root, resolve(report.config.rootDir, file)), line, titles: [...above, title], project,
+          ...(skipped && { skipped }),
           ...(status === "expected" && results.length > 0 && { seconds: results.reduce((sum, one) => sum + one.duration, 0) / 1000 }) });
       }
     }

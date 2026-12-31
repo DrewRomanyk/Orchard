@@ -49,10 +49,31 @@ impl Store {
         .bind(project)
         .fetch_optional(&mut *tx)
         .await?;
-        match now.map(read) {
-            None => return Ok(Refusal::Missing.into()),
-            Some((_, now)) if now != *was => return Ok(Refusal::Outdated.into()),
-            Some(_) => {}
+        let Some((_, now)) = now.map(read) else {
+            return Ok(Refusal::Missing.into());
+        };
+        // An emoji and its fallback icon are one choice. Only compare and replace
+        // fields the owner changed. A stale no-op is still no confirmation.
+        let mark = new.icon != was.icon || new.emoji != was.emoji;
+        let color = new.color != was.color;
+        let key = new.key != was.key;
+        if (mark && (was.icon != now.icon || was.emoji != now.emoji))
+            || (color && was.color != now.color)
+            || (key && was.key != now.key)
+            || (new == was && now != *was)
+        {
+            return Ok(Refusal::Outdated.into());
+        }
+        let mut new = new.clone();
+        if !mark {
+            new.icon = now.icon;
+            new.emoji = now.emoji;
+        }
+        if !color {
+            new.color = now.color;
+        }
+        if !key {
+            new.key = now.key;
         }
         let taken: Option<(Option<String>, Option<String>, bool)> = sqlx::query_as(
             "SELECT k.project, j.name, i.key IS NOT NULL FROM project_keys k

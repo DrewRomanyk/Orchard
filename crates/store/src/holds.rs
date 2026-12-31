@@ -3,11 +3,12 @@
 //! [`orchard_core::merging`], and decision 023 says why. Every start checks [`merge_gate`] in the write
 //! that lets it proceed. Rules must also pass [`merging`].
 
-use std::collections::BTreeMap;
+mod begin;
+pub(crate) use begin::Start;
 
 use orchard_core::{
-    artifact::{Look, Values},
-    merging::{HeldThere, InOrchard, MergeOf, Merging, held_there},
+    artifact::{Known, Look, Values},
+    merging::{HeldThere, InOrchard, MergeOf, Merging, Work, held_there},
     needs_person::{Action, orders_any_merge},
 };
 use sqlx::{Result, SqliteConnection};
@@ -34,11 +35,7 @@ pub struct HoldView {
     pub on: Option<(String, Option<String>)>,
 }
 
-/// With this in a query, `?1` is the space and `?2` an artifact, and it is that one with everything else that is
-/// the same change. Two kinds can know the same thing, and a hold on one
-/// of them is one on the other. **What once named the same address stays the same change for good:** nobody can
-/// tell which of the two went elsewhere since, so this holds too much rather than too little. See the view
-/// `same_changes`. One that was deleted can be among them, and counts like any other one.
+/// The card and the cards at its current address. Prior addresses never connect two changes.
 const SAME: &str =
     "(SELECT ?2 AS id UNION SELECT s.other FROM same_changes s WHERE s.space=?1 AND s.artifact=?2)";
 
@@ -115,40 +112,104 @@ async fn own_hold(
     Ok(hold.filter(|hold| hold.on.is_none()))
 }
 
-/// This one is or was held a moment ago, and with it everything that is the same change. Each of them keeps
-/// what is there now, at itself and at the others. What was held is not merged by itself later either, so whoever
-/// takes the hold away starts nothing. A look that began before now can have missed what came in the
-/// meantime, so only a later one ends that. **What is on its way already does not go on either,** also if the hold
-/// is over before its program asks.
-async fn mark(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<()> {
-    let versions: Vec<(String, String)> = sqlx::query_as(&format!(
-        "WITH these AS MATERIALIZED {SAME},
-            live AS MATERIALIZED (SELECT a.id, a.version FROM these t
-                CROSS JOIN artifacts a ON a.space=?1 AND a.id=t.id)
-        SELECT id, '' FROM live UNION ALL SELECT id, version FROM live
-        UNION ALL SELECT t.id, o.version FROM live t
-            CROSS JOIN same_changes s ON s.space=?1 AND s.artifact=t.id
-            CROSS JOIN artifacts o ON o.space=?1 AND o.id=s.other
-            WHERE o.id IN (SELECT id FROM these)"
+/// Cancel a merge on its way. A tap made before the hold cannot wait out the hold.
+/// After release a rule needs a complete look that began after the release.
+async fn changed_hold(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    receipt: Option<(&str, &str)>,
+) -> Result<()> {
+    sqlx::query(&format!(
+        "UPDATE artifacts SET merge_after=reading+1, reading=reading+1, look_after_hold=looks
+        WHERE space=?1 AND id IN {SAME}"
     ))
     .bind(space)
     .bind(artifact)
+    .execute(&mut *tx)
+    .await?;
+    stop_waiting(tx, space, Stop::Hold(artifact, receipt)).await?;
+    Ok(())
+}
+
+pub(crate) enum Stop<'a> {
+    Hold(&'a str, Option<(&'a str, &'a str)>),
+    Moved(&'a str),
+    Restart(i64),
+    One(&'a str, &'a str),
+}
+
+/// A reservation has no effect once it loses permission. End it and restore its
+/// predecessor before a card, a new rule or the waiting program can read again.
+pub(crate) async fn stop_waiting(
+    tx: &mut SqliteConnection,
+    space: &str,
+    why: Stop<'_>,
+) -> Result<usize> {
+    let one = match why {
+        Stop::One(id, _) => Some(id),
+        _ => None,
+    };
+    let receipt = match why {
+        Stop::Hold(_, receipt) => receipt,
+        _ => None,
+    };
+    let (artifact, siblings, now, says) = match why {
+        Stop::Hold(id, _) => (
+            Some(id),
+            true,
+            None,
+            "A hold stopped this merge before it was sent.",
+        ),
+        Stop::One(_, says) => (None, false, None, says),
+        Stop::Moved(id) => (
+            Some(id),
+            false,
+            None,
+            "The link changed before this merge was sent.",
+        ),
+        Stop::Restart(now) => (
+            None,
+            false,
+            Some(now),
+            "Orchard stopped before it sent this merge.",
+        ),
+    };
+    let stopped: Vec<String> = sqlx::query_scalar(&format!(
+        "UPDATE artifact_actions SET state='refused',merge_send='stopped',merge_grounds=NULL,
+            ended_at=coalesce(?4,CAST(unixepoch('subsec')*1000 AS INTEGER)),
+            says=iif(artifact=?2 AND id=?6,?7,?5)
+        WHERE space=?1 AND state='running' AND merge_send='waiting' AND (?8 IS NULL OR id=?8)
+        AND (?2 IS NULL OR artifact=?2 OR (?3 AND artifact IN {SAME})) RETURNING id"
+    ))
+    .bind(space)
+    .bind(artifact)
+    .bind(siblings)
+    .bind(now)
+    .bind(says)
+    .bind(receipt.map(|(id, _)| id))
+    .bind(receipt.map(|(_, says)| says))
+    .bind(one)
     .fetch_all(&mut *tx)
     .await?;
-    remember(tx, space, versions).await?;
-    for statement in [
-        format!("UPDATE artifacts SET held_until=looks WHERE space=?1 AND id IN {SAME}"),
-        format!(
-            "UPDATE artifact_actions SET held=1
-            WHERE space=?1 AND artifact IN {SAME} AND state='running'"
-        ),
-    ] {
-        sqlx::query(&statement)
-            .bind(space)
-            .bind(artifact)
-            .execute(&mut *tx)
-            .await?;
+    for id in &stopped {
+        crate::requests_outside::cancel(tx, space, id).await?;
     }
+    Ok(stopped.len())
+}
+
+pub(crate) async fn count_attempt(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    by_rule: bool,
+) -> Result<()> {
+    sqlx::query("UPDATE artifacts SET in_a_row=iif(?,in_a_row+1,0) WHERE space=? AND id=?")
+        .bind(by_rule)
+        .bind(space)
+        .bind(artifact)
+        .execute(tx)
+        .await?;
     Ok(())
 }
 
@@ -159,15 +220,14 @@ pub(crate) async fn mark_if_held(
     space: &str,
     artifact: &str,
 ) -> Result<()> {
-    let held: bool = sqlx::query_scalar(
-        "SELECT hold IS 'yes' OR held_until IS NOT NULL FROM artifacts WHERE space=? AND id=?",
-    )
-    .bind(space)
-    .bind(artifact)
-    .fetch_one(&mut *tx)
-    .await?;
+    let held: bool =
+        sqlx::query_scalar("SELECT hold IS 'yes' FROM artifacts WHERE space=? AND id=?")
+            .bind(space)
+            .bind(artifact)
+            .fetch_one(&mut *tx)
+            .await?;
     match held {
-        true => changed_hold(tx, space, artifact).await,
+        true => changed_hold(tx, space, artifact, None).await,
         false => Ok(()),
     }
 }
@@ -192,125 +252,105 @@ pub(crate) async fn mark_work(
     Ok(())
 }
 
-/// The addresses of all that was there before Orchard kept them.
 pub(crate) async fn addresses_so_far(tx: &mut SqliteConnection) -> Result<()> {
-    let all: Vec<(String, String, String, String)> =
-        sqlx::query_as("SELECT space, id, kind, link FROM artifacts WHERE link IS NOT NULL
-            UNION ALL SELECT a.space, a.id, a.kind, e.value FROM artifacts a, json_each(a.addresses) e")
+    let rows: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT space,id,link FROM artifacts WHERE link IS NOT NULL")
             .fetch_all(&mut *tx)
             .await?;
-    for (space, id, kind, link) in all {
-        name(tx, &space, (&id, &kind), &link).await?;
+    for (space, id, link) in rows {
+        address(tx, &space, &id, Some(&link)).await?;
     }
     Ok(())
 }
 
-/// Keeps that this one names this address. Gives whether it never did before.
-async fn name(
+async fn address(
     tx: &mut SqliteConnection,
     space: &str,
-    (artifact, kind): (&str, &str),
-    link: &str,
-) -> Result<bool> {
-    let done = sqlx::query(
-        "INSERT OR IGNORE INTO artifact_addresses(space,artifact,kind,address) VALUES (?,?,?,?)",
-    )
-    .bind(space)
-    .bind(artifact)
-    .bind(mark_of_kind(kind))
-    .bind(mark_of_link(link))
-    .execute(tx)
-    .await?;
-    Ok(done.rows_affected() > 0)
-}
-
-/// Takes in what this one is called and where it is now, as soon as Orchard hears of it and with each look. So
-/// it finds what else is the same change, and what is known of it from a project that was deleted.
-pub(crate) async fn meet(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<()> {
-    let (kind, theirs, link): (String, String, Option<String>) =
-        sqlx::query_as("SELECT kind, theirs, link FROM artifacts WHERE space=? AND id=?")
+    id: &str,
+    link: Option<&str>,
+) -> Result<()> {
+    let next = link.map(mark_of_link);
+    let old: Option<String> =
+        sqlx::query_scalar("SELECT address FROM artifact_addresses WHERE space=? AND artifact=?")
             .bind(space)
-            .bind(artifact)
-            .fetch_one(&mut *tx)
+            .bind(id)
+            .fetch_optional(&mut *tx)
             .await?;
-    let is_back = comes_back(tx, space, (&mark_of_id(&kind, &theirs), artifact)).await?;
-    let is_new = match link {
-        Some(link) => name(tx, space, (artifact, &kind), &link).await?,
-        None => false,
-    };
-    if !is_back && !is_new {
+    if old == next {
         return Ok(());
     }
-    share(tx, space, artifact).await
-}
-
-async fn share(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<()> {
-    // It can be between two others now, so each of these hears from each that is the same change.
-    let mut news: Vec<String> = sqlx::query_scalar(&format!(
-        "INSERT OR IGNORE INTO held_versions(space,artifact,version)
-        SELECT ?1, t.id, v.version FROM {SAME} i
-            CROSS JOIN artifacts t ON t.space=?1 AND t.id=i.id
-            CROSS JOIN same_changes s ON s.space=?1 AND s.artifact=t.id
-            CROSS JOIN held_versions v ON v.space=?1 AND v.artifact=s.other
-        RETURNING artifact"
-    ))
-    .bind(space)
-    .bind(artifact)
-    .fetch_all(&mut *tx)
-    .await?;
-    // What one of them does not know yet about the end of a hold, the others do not either. Nobody looks at a
-    // deleted one, so that never knows.
-    let unsure: Vec<String> = sqlx::query_scalar(&format!(
-        "SELECT DISTINCT s.artifact FROM {SAME} i
-            CROSS JOIN same_changes s ON s.space=?1 AND s.artifact=i.id
-            CROSS JOIN held_versions v ON v.space=?1 AND v.artifact=s.other
-            LEFT JOIN artifacts o ON o.space=?1 AND o.id=s.other
-        WHERE o.id IS NULL OR o.held_until IS NOT NULL"
-    ))
-    .bind(space)
-    .bind(artifact)
-    .fetch_all(&mut *tx)
-    .await?;
-    news.extend(unsure);
-    // Even two entries which already knew the same held commit can now learn of a
-    // different hold. The old taps on either side no longer speak for both.
-    let shared: bool = sqlx::query_scalar(&format!(
-        "SELECT EXISTS(SELECT 1 FROM {SAME} s JOIN held_versions v ON v.space=?1 AND v.artifact=s.id
-        WHERE s.id<>?2)"
-    ))
-    .bind(space)
-    .bind(artifact)
-    .fetch_one(&mut *tx)
-    .await?;
-    if !news.is_empty() || shared {
-        changed_hold(tx, space, artifact).await?;
+    let own = own_hold(tx, space, id).await?.is_some();
+    if old.is_some() && (own || at_source(tx, space, id).await?) {
+        changed_hold(tx, space, id, None).await?;
+    }
+    sqlx::query("DELETE FROM artifact_addresses WHERE space=? AND artifact=?")
+        .bind(space)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    if let Some(next) = next {
+        sqlx::query("INSERT INTO artifact_addresses(space,artifact,address) VALUES (?,?,?)")
+            .bind(space)
+            .bind(id)
+            .bind(next)
+            .execute(&mut *tx)
+            .await?;
+        if own {
+            changed_hold(tx, space, id, None).await?;
+        }
     }
     Ok(())
 }
 
-/// It is here again after its project was deleted, so what stayed of it is its own again. Gives whether there was
-/// anything.
-async fn comes_back(
+/// An agent can rediscover a card before a look knows about its new address.
+/// Refuse both a stale tap and a look that was already in flight.
+pub(crate) async fn linked_at(
     tx: &mut SqliteConnection,
     space: &str,
-    (was, artifact): (&str, &str),
-) -> Result<bool> {
-    let mut rows = 0;
-    for statement in [
-        "UPDATE artifact_addresses SET artifact=?3 WHERE space=?1 AND artifact=?2",
-        "UPDATE held_versions SET artifact=?3 WHERE space=?1 AND artifact=?2",
-        "UPDATE needs_person SET artifact=?3 WHERE space=?1 AND artifact=?2 AND ended_at IS NULL",
-        // Nobody looked at it since, so this version can have come while it was on hold.
-        "UPDATE artifacts SET held_until=looks WHERE space=?1 AND id=?3 AND ?2=?2
-            AND EXISTS (SELECT 1 FROM held_versions WHERE space=?1 AND artifact=?3)",
-    ] {
-        let done = sqlx::query(statement).bind(space).bind(was).bind(artifact);
-        rows += done.execute(&mut *tx).await?.rows_affected();
-        if rows == 0 && statement.contains("held_versions SET") {
-            return Ok(false);
-        }
+    id: &str,
+    link: &str,
+) -> Result<()> {
+    let changed = sqlx::query(
+        "UPDATE artifacts SET link=?3, queue_seen=NULL, kept=looks, read_at=NULL, not_before=NULL,
+        merge_after=reading+1, reading=reading+1, look_after_hold=looks
+        WHERE space=?1 AND id=?2 AND link IS NOT ?3 COLLATE NOCASE",
+    )
+    .bind(space)
+    .bind(id)
+    .bind(link)
+    .execute(&mut *tx)
+    .await?;
+    if changed.rows_affected() != 0 {
+        address(tx, space, id, Some(link)).await?;
+        set_source(tx, space, id, None).await?;
+        stop_waiting(tx, space, Stop::Moved(id)).await?;
     }
-    Ok(true)
+    Ok(())
+}
+
+pub(crate) async fn meet(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<()> {
+    let (kind, theirs, link): (String, String, Option<String>) =
+        sqlx::query_as("SELECT kind,theirs,link FROM artifacts WHERE space=? AND id=?")
+            .bind(space)
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    let was = mark_of_id(&kind, &theirs);
+    sqlx::query(
+        "UPDATE needs_person SET artifact=?3 WHERE space=?1 AND artifact=?2 AND ended_at IS NULL",
+    )
+    .bind(space)
+    .bind(&was)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE artifact_addresses SET artifact=?3 WHERE space=?1 AND artifact=?2")
+        .bind(space)
+        .bind(was)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    address(tx, space, id, link.as_deref()).await
 }
 
 async fn keep_hold(
@@ -331,187 +371,116 @@ async fn keep_hold(
     .await
 }
 
-/// These go with their project. **Each that was ever held, or that is the same change as one that stays, goes on
-/// counting for the others,** under a hash instead of its ID. So nothing that holds something now holds less or more
-/// afterwards. The others leave nothing.
+/// The owner's active hold can still be ended at another card at this address.
 pub(crate) async fn forget(tx: &mut SqliteConnection, space: &str, leaving: &str) -> Result<()> {
-    let stay: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT g.id, g.kind, g.theirs FROM json_each(?2) l
-            CROSS JOIN artifacts g ON g.space=?1 AND g.id=l.value
-        WHERE EXISTS (SELECT 1 FROM held_versions v WHERE v.space=?1 AND v.artifact=g.id)
-        OR EXISTS (SELECT 1 FROM same_changes s WHERE s.space=?1 AND s.artifact=g.id
-            AND s.other NOT IN (SELECT value FROM json_each(?2)))",
-    )
-    .bind(space)
-    .bind(leaving)
-    .fetch_all(&mut *tx)
-    .await?;
-    let marks: BTreeMap<String, String> = (stay.into_iter())
-        .map(|(id, kind, theirs)| (id, mark_of_id(&kind, &theirs)))
-        .collect();
-    let addresses: Vec<(String, String, String)> = sqlx::query_as(
-        "DELETE FROM artifact_addresses WHERE space=? AND artifact IN (SELECT value FROM json_each(?))
-        RETURNING artifact, kind, address",
-    )
-    .bind(space)
-    .bind(leaving)
-    .fetch_all(&mut *tx)
-    .await?;
-    let addresses =
-        (addresses.iter()).filter_map(|(id, kind, at)| Some((marks.get(id)?, kind, at)));
-    sqlx::query(
-        "INSERT INTO artifact_addresses(space,artifact,kind,address)
-        SELECT ?, value->>0, value->>1, value->>2 FROM json_each(?)",
-    )
-    .bind(space)
-    .bind(json(&addresses.collect::<Vec<_>>()))
-    .execute(&mut *tx)
-    .await?;
-    for (id, mark) in &marks {
-        sqlx::query("UPDATE held_versions SET artifact=? WHERE space=? AND artifact=?")
-            .bind(mark)
-            .bind(space)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+    let rows: Vec<(String,String,String)> = sqlx::query_as(
+        "SELECT id,kind,theirs FROM artifacts WHERE space=? AND id IN (SELECT value FROM json_each(?))")
+        .bind(space).bind(leaving).fetch_all(&mut *tx).await?;
+    for (id, kind, theirs) in rows {
+        if own_hold(tx, space, &id).await?.is_some() {
+            let key = mark_of_id(&kind, &theirs);
+            for sql in [
+                "UPDATE needs_person SET artifact=?3 WHERE space=?1 AND artifact=?2 AND ended_at IS NULL",
+                "UPDATE artifact_addresses SET artifact=?3 WHERE space=?1 AND artifact=?2",
+            ] {
+                sqlx::query(sql)
+                    .bind(space)
+                    .bind(&id)
+                    .bind(&key)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+        for sql in [
+            "DELETE FROM artifact_addresses WHERE space=? AND artifact=?",
+            "DELETE FROM needs_person WHERE space=? AND artifact=?",
+        ] {
+            sqlx::query(sql)
+                .bind(space)
+                .bind(&id)
+                .execute(&mut *tx)
+                .await?;
+        }
     }
-    let holds: Vec<(i64, String)> = sqlx::query_as(
-        "SELECT number, artifact FROM needs_person WHERE space=? AND ended_at IS NULL
-        AND artifact IN (SELECT value FROM json_each(?))",
-    )
-    .bind(space)
-    .bind(leaving)
-    .fetch_all(&mut *tx)
-    .await?;
-    for (number, id) in holds {
-        sqlx::query("UPDATE needs_person SET artifact=? WHERE space=? AND number=?")
-            .bind(marks.get(&id))
-            .bind(space)
-            .bind(number)
-            .execute(&mut *tx)
-            .await?;
-    }
-    // No key leads from a hold to its artifact, because the column came later.
-    sqlx::query(
-        "DELETE FROM needs_person WHERE space=? AND artifact IN (SELECT value FROM json_each(?))",
-    )
-    .bind(space)
-    .bind(leaving)
-    .execute(tx)
-    .await?;
     Ok(())
 }
 
-/// The same for all of a kind.
-fn mark_of_kind(kind: &str) -> String {
-    mark_of_id("kind", kind)
-}
-
-fn mark_of_version(version: &str) -> String {
-    format!("deleted {}", mark_of_id("version", version))
-}
-
-async fn remember(
+async fn set_source(
     tx: &mut SqliteConnection,
     space: &str,
-    versions: Vec<(String, String)>,
+    artifact: &str,
+    says: Option<&str>,
 ) -> Result<()> {
-    if versions.is_empty() {
-        return Ok(());
-    }
-    let marks: Vec<_> = versions
-        .into_iter()
-        .map(|(id, version)| (id, mark_of_version(&version)))
-        .collect();
-    sqlx::query(
-        "INSERT OR IGNORE INTO held_versions(space,artifact,version)
-        SELECT ?,value->>0,value->>1 FROM json_each(?)",
-    )
-    .bind(space)
-    .bind(json(&marks))
-    .execute(tx)
-    .await?;
+    sqlx::query("UPDATE artifacts SET hold=?3 WHERE space=?1 AND id=?2 AND hold IS NOT ?3")
+        .bind(space)
+        .bind(artifact)
+        .bind(says)
+        .execute(tx)
+        .await?;
     Ok(())
 }
 
-/// A tap may still be waiting for a look, without an action row. Give the page a new reading
-/// even when the commit stayed the same. No tap or draft approval from before it can count.
-async fn changed_hold(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<()> {
-    for sql in [
-        format!(
-            "UPDATE artifacts SET merge_after=reading+1, reading=reading+1 WHERE space=?1 AND id IN {SAME}"
-        ),
-        format!(
-            "UPDATE draft_yeses SET ended='held' WHERE space=?1 AND artifact IN {SAME} AND ended IS NULL"
-        ),
-    ] {
-        sqlx::query(&sql)
-            .bind(space)
-            .bind(artifact)
-            .execute(&mut *tx)
-            .await?;
-    }
-    mark(tx, space, artifact).await
-}
-
-/// Every answer that can tell Orchard about a held commit, even if it cannot be kept as a reading.
+/// A complete look can be followed by another one for parts, or be the only
+/// answer of a broken batch. A hold must already count between those looks.
 pub enum Observation<'a> {
-    Reading(&'a Look, Option<&'a MergeOf>),
-    Held(Option<&'a str>),
+    Reading(i64, &'a Look, Option<&'a MergeOf>),
+    Held(Option<(&'a str, &'a str)>),
+    Stopped(&'a str, &'a str),
 }
 
-pub(crate) async fn observe(
+async fn observe(
     tx: &mut SqliteConnection,
     space: &str,
     artifact: &str,
     answer: Observation<'_>,
 ) -> Result<()> {
-    let (label, version) = match answer {
-        Observation::Held(version) => (true, version),
-        Observation::Reading(look, merge) => {
-            if let Some(link) = &look.link {
-                let kind: String =
-                    sqlx::query_scalar("SELECT kind FROM artifacts WHERE space=? AND id=?")
-                        .bind(space)
-                        .bind(artifact)
-                        .fetch_one(&mut *tx)
-                        .await?;
-                if name(tx, space, (artifact, &kind), link).await? {
-                    share(tx, space, artifact).await?;
-                }
-            }
-            (
-                held_there(merge, &look.reading.fields) == HeldThere::Yes,
-                Some(look.reading.version.as_str()),
-            )
+    if let Observation::Stopped(id, why) = answer {
+        stop_waiting(tx, space, Stop::One(id, why)).await?;
+        return Ok(());
+    }
+    if let Observation::Reading(number, look, merge) = answer {
+        let held = held_there(merge, &look.reading.fields) == HeldThere::Yes;
+        let queued = merge.is_some_and(|one| one.is_under_way(&look.reading.fields));
+        if !held && !queued {
+            return Ok(());
         }
-    };
-    if label && !at_source(tx, space, artifact).await? {
-        sqlx::query("UPDATE artifacts SET hold='yes' WHERE space=? AND id=?")
+        let (version, source_at, kept): (String, Option<i64>, i64) =
+            sqlx::query_as("SELECT version,source_at,kept FROM artifacts WHERE space=? AND id=?")
+                .bind(space)
+                .bind(artifact)
+                .fetch_one(&mut *tx)
+                .await?;
+        let known = Known {
+            version,
+            source_at,
+            ..Known::default()
+        };
+        if number <= kept || known.may_be_after(&look.reading) {
+            return Ok(());
+        }
+        if queued {
+            sqlx::query(
+                "UPDATE artifacts SET queue_seen=json_array(?3,?4)
+                WHERE space=?1 AND id=?2 AND (queue_seen IS NULL OR queue_seen->>0<=?3)",
+            )
             .bind(space)
             .bind(artifact)
+            .bind(number)
+            .bind(&look.link)
             .execute(&mut *tx)
             .await?;
-        changed_hold(tx, space, artifact).await?;
+        }
+        if !held {
+            return Ok(());
+        }
     }
-    let Some(version) = version else {
-        return Ok(());
-    };
-    // A hold just lifted still covers the first answer that could have crossed its end.
-    let covered: bool = sqlx::query_scalar(&format!(
-        "SELECT EXISTS(SELECT 1 FROM {SAME} t JOIN artifacts o ON o.space=?1 AND o.id=t.id
-            WHERE t.id=?2 AND (o.hold='yes' OR o.held_until IS NOT NULL)
-                OR o.hold='yes' AND o.gone=0 AND {STILL_READ})
-        OR EXISTS(SELECT 1 FROM needs_person WHERE space=?1 AND artifact IN {SAME} AND ended_at IS NULL)"
-    )).bind(space).bind(artifact).fetch_one(&mut *tx).await?;
-    if covered {
-        let versions = sqlx::query_as(&format!("SELECT id, ?3 FROM {SAME}"))
-            .bind(space)
-            .bind(artifact)
-            .bind(version)
-            .fetch_all(&mut *tx)
-            .await?;
-        remember(tx, space, versions).await?;
+    if !at_source(tx, space, artifact).await? {
+        set_source(tx, space, artifact, Some("yes")).await?;
+        let receipt = match answer {
+            Observation::Held(receipt) => receipt,
+            _ => None,
+        };
+        changed_hold(tx, space, artifact, receipt).await?;
     }
     Ok(())
 }
@@ -564,7 +533,7 @@ impl Store {
             Some(hold) => hold.number,
             None => {
                 let now = tick(&mut tx).await?;
-                changed_hold(&mut tx, tap.space, artifact).await?;
+                changed_hold(&mut tx, tap.space, artifact, None).await?;
                 keep_hold(&mut tx, tap.space, artifact, (tap.owner, now)).await?
             }
         };
@@ -576,7 +545,7 @@ impl Store {
     }
 
     /// The hold with this number ends. If the owner set it anew since, that is another number, so an old
-    /// page loosens nothing. **This merges nothing:** what is there now waits for a tap.
+    /// page loosens nothing. Only a fresh look can let a rule merge.
     ///
     /// If it was set on something else that is the same change, it ends there. Another hold that counts here too
     /// goes on.
@@ -601,32 +570,21 @@ impl Store {
         let Some(there) = there else {
             return Ok(Refusal::Outdated.into());
         };
-        changed_hold(&mut tx, tap.space, &there).await?;
+        changed_hold(&mut tx, tap.space, &there, None).await?;
+        sqlx::query(
+            "DELETE FROM artifact_addresses WHERE space=?1 AND artifact=?2 AND NOT EXISTS
+            (SELECT 1 FROM artifacts WHERE space=?1 AND id=?2)",
+        )
+        .bind(tap.space)
+        .bind(&there)
+        .execute(&mut *tx)
+        .await?;
 
         tap.record(&mut tx, &what, &number.to_string(), None)
             .await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
     }
-}
-
-/// Marks for each hold that counts here what that one holds. This one can be between it and a third one that
-/// the hold says nothing about. Gives whether there is any.
-async fn mark_what_holds(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<bool> {
-    let holding: Vec<String> = sqlx::query_scalar(&format!(
-        "SELECT n.artifact FROM needs_person n
-            WHERE n.space=?1 AND n.ended_at IS NULL AND n.artifact IN {SAME}
-        UNION SELECT o.id FROM artifacts o WHERE o.space=?1 AND o.id<>?2 AND o.id IN {SAME}
-            AND o.hold='yes' AND o.gone=0 AND {STILL_READ}"
-    ))
-    .bind(space)
-    .bind(artifact)
-    .fetch_all(&mut *tx)
-    .await?;
-    for one in &holding {
-        mark(tx, space, one).await?;
-    }
-    Ok(!holding.is_empty())
 }
 
 /// What the look with this number says about a hold at its source. While nobody can tell, a hold from
@@ -636,8 +594,11 @@ pub(crate) async fn read_hold(
     (space, artifact, look): (&str, &str, i64),
     kind: &OfKind,
     now: &Values,
+    (before, link): (Option<&str>, Option<&str>),
 ) -> Result<()> {
-    meet(tx, space, artifact).await?;
+    if before != link {
+        address(tx, space, artifact, link).await?;
+    }
     name_older(tx, space, artifact, kind).await?;
     let says = match held_there(kind.merge.as_ref(), now) {
         HeldThere::NoSuch => "none",
@@ -645,67 +606,42 @@ pub(crate) async fn read_hold(
         HeldThere::Yes => "yes",
         HeldThere::Unknown => "unknown",
     };
-    let (was, until): (bool, Option<i64>) =
-        sqlx::query_as("SELECT hold IS 'yes', held_until FROM artifacts WHERE space=? AND id=?")
-            .bind(space)
-            .bind(artifact)
-            .fetch_one(&mut *tx)
-            .await?;
-    let says = match says {
-        "unknown" if was => "yes",
-        _ => says,
+    let (was, fresh): (bool, bool) = sqlx::query_as(
+        "SELECT hold IS 'yes', look_after_hold IS NULL OR look_after_hold<? FROM artifacts WHERE space=? AND id=?")
+        .bind(look).bind(space).bind(artifact).fetch_one(&mut *tx).await?;
+    let says = if was && says == "unknown" {
+        "yes"
+    } else {
+        says
     };
-    sqlx::query("UPDATE artifacts SET hold=?3 WHERE space=?1 AND id=?2")
-        .bind(space)
-        .bind(artifact)
-        .bind(says)
-        .execute(&mut *tx)
-        .await?;
-    // Also if it was held a moment ago: this version can have come in between.
-    let changed = was != (says == "yes");
-    if changed {
-        changed_hold(tx, space, artifact).await?;
-    } else if was {
-        mark(tx, space, artifact).await?;
-    }
-    if mark_what_holds(tx, space, artifact).await? || says == "yes" {
-        return Ok(());
-    }
-    // The first look that began after the end is the last one that has something to mark. Another one of the same
-    // change that did not look since hears of it, because it may never see this version itself.
-    let versions: Vec<(String, String)> = sqlx::query_as(&format!(
-        "SELECT t.id, a.version FROM artifacts a CROSS JOIN artifacts t ON t.space=?1 AND t.id IN {SAME}
-        WHERE a.space=?1 AND a.id=?2 AND a.held_until IS NOT NULL AND t.held_until IS NOT NULL"
-    ))
-    .bind(space)
-    .bind(artifact)
-    .fetch_all(&mut *tx)
-    .await?;
-    remember(tx, space, versions).await?;
-    sqlx::query("UPDATE artifacts SET held_until=NULL WHERE space=? AND id=? AND ?")
-        .bind(space)
-        .bind(artifact)
-        .bind(until.is_none_or(|until| until < look))
-        .execute(tx)
-        .await?;
-    Ok(())
-}
-
-/// Whether exactly this version was held at any time, wherever Orchard saw that. Then only a tap merges it.
-pub(crate) async fn was_held(
-    tx: &mut SqliteConnection,
-    space: &str,
-    artifact: &str,
-    version: &str,
-) -> Result<bool> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM held_versions WHERE space=? AND artifact=? AND version=?)",
+    set_source(tx, space, artifact, Some(says)).await?;
+    // Only a complete reading can replace what a first answer already showed.
+    sqlx::query(
+        "UPDATE artifacts SET queue_seen=NULL WHERE space=? AND id=? AND queue_seen->>0<=?",
     )
     .bind(space)
     .bind(artifact)
-    .bind(mark_of_version(version))
-    .fetch_one(tx)
-    .await
+    .bind(look)
+    .execute(&mut *tx)
+    .await?;
+    if was != (says == "yes") {
+        changed_hold(tx, space, artifact, None).await?;
+    }
+    // This complete answer can itself show that the label went away. A look
+    // from before an Orchard release cannot answer for what happened after it.
+    if fresh && matches!(says, "no" | "none") {
+        sqlx::query("UPDATE artifacts SET look_after_hold=NULL WHERE space=? AND id=? AND look_after_hold IS NOT NULL")
+            .bind(space).bind(artifact).execute(tx).await?;
+    }
+    Ok(())
+}
+
+async fn waiting(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<bool> {
+    sqlx::query_scalar("SELECT look_after_hold IS NOT NULL FROM artifacts WHERE space=? AND id=?")
+        .bind(space)
+        .bind(artifact)
+        .fetch_one(tx)
+        .await
 }
 
 /// A final check or an intermediate reading can be newer than the fields on file.
@@ -741,6 +677,150 @@ pub fn merges(kind: (&str, &OfKind), action: &str, says: &Values) -> bool {
 /// The commit that still counts for the change. A newer sending or another push gives no right.
 pub(crate) const AS_SENT: &str = "s.state='opened' AND s.later IS NULL AND s.as_sent=1";
 
+/// An outside approval cannot replace acceptance in Orchard. A link alone
+/// does not make somebody else's pull request one of Orchard's sendings.
+pub(crate) async fn work_at(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    version: &str,
+) -> Result<(Work, Option<(String, String)>)> {
+    type Sent = (String, String, bool, bool, Option<String>);
+    let rows: Vec<Sent> = sqlx::query_as(&format!(
+        "SELECT s.id, s.line, s.commit_id=?3 AND ?3<>'', {AS_SENT}, t.result
+         FROM changes_of_artifacts c JOIN sendings s ON s.space=c.space AND s.id=c.sending
+         LEFT JOIN task_results t ON t.space=s.space AND t.line=s.line AND t.files=s.files AND NOT t.is_out
+            AND (t.result=s.result OR EXISTS (SELECT 1 FROM sending_results h WHERE h.space=s.space
+                AND h.sending=s.id AND h.commit_id=s.commit_id AND h.result=t.result))
+         WHERE c.space=?1 AND c.artifact=?2"
+    ))
+    .bind(space)
+    .bind(artifact)
+    .bind(version)
+    .fetch_all(tx)
+    .await?;
+    let Some(first) = rows.first() else {
+        return Ok((Work::LinkedOnly, None));
+    };
+    if rows.iter().any(|one| one.1 != first.1) {
+        return Ok((Work::Unknown, None));
+    }
+    let mut matching = rows.iter().filter(|one| one.2 && one.3);
+    Ok(match (matching.next(), matching.next()) {
+        (Some((id, _, _, _, Some(result))), None) => {
+            (Work::Accepted, Some((id.clone(), result.clone())))
+        }
+        (Some(_), None) => (Work::Unaccepted, None),
+        (None, _) if rows.iter().any(|one| one.2) => (Work::Replaced, None),
+        _ => (Work::Unknown, None),
+    })
+}
+
+/// A hold can hide another reason the rule will still wait after release.
+pub(crate) async fn after_hold(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    version: &str,
+) -> Result<bool> {
+    let (back, sending) = sending_state(tx, space, artifact, version).await?;
+    Ok(back.is_none()
+        && (sending
+            || matches!(
+                work_at(tx, space, artifact, version).await?.0,
+                Work::LinkedOnly | Work::Accepted
+            )))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TakenBack {
+    Commit,
+    OlderDraft,
+}
+
+/// Nothing is pushed when the final result has the files already in this
+/// pull request. Only that sending and that head gain its new acceptance.
+pub(crate) async fn record_acceptance(
+    tx: &mut SqliteConnection,
+    space: &str,
+    sending: &str,
+    result: &str,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT OR IGNORE INTO sending_results(space,sending,commit_id,result,first)
+        SELECT s.space,s.id,s.commit_id,t.result,0 FROM task_results t
+        JOIN sendings s ON s.space=t.space AND s.task=t.task AND s.line=t.line AND s.files=t.files
+        JOIN artifacts a ON a.space=s.space AND a.id=s.artifact AND a.version=s.commit_id
+        WHERE t.space=? AND s.id=? AND t.result=? AND s.state='opened' AND s.stood='open'
+        AND s.later IS NULL AND s.as_sent AND NOT a.gone AND s.commit_id<>''",
+    )
+    .bind(space)
+    .bind(sending)
+    .bind(result)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// Only a new acceptance by the owner can clear the same commit. Before
+/// sending_results, a draft could have changed results without leaving a trace.
+async fn sending_state(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    version: &str,
+) -> Result<(Option<TakenBack>, bool)> {
+    let (uncertain,pending): (Option<bool>,bool) = sqlx::query_as(&format!(
+        "WITH sent AS (
+            SELECT s.id,s.task,s.line,s.result,s.files,s.by_design,s.state,s.host,s.repository,
+                coalesce(s.number,s.onto) AS number FROM sendings s
+            JOIN artifacts a ON a.space=s.space AND a.id=?2
+            WHERE s.space=?1 AND s.state IN ('opened','sending','half')
+                AND s.commit_id=?3 AND ?3<>''
+                AND (s.artifact IN {SAME} OR s.artifact IS NULL AND
+                    (lower(a.link)=lower('https://'||s.host||'/'||s.repository||'/pull/'||coalesce(s.number,s.onto))
+                    OR coalesce(s.number,s.onto) IS NULL AND
+                        instr(lower(a.link),lower('https://'||s.host||'/'||s.repository||'/pull/'))=1))
+        ), links AS (
+            SELECT id AS sending,result,0 AS uncertain FROM sent
+            UNION ALL
+            SELECT s.id,h.result,0 FROM sent s JOIN sending_results h
+                ON h.space=?1 AND h.sending=s.id AND h.commit_id=?3
+            UNION ALL
+            SELECT s.id,r.id,1 FROM sent s JOIN phases p ON p.space=?1 AND p.task=s.task AND p.line=s.line
+                JOIN results r ON r.space=p.space AND r.phase=p.id AND r.files=s.files
+                WHERE s.by_design IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM sending_results h WHERE h.space=?1 AND h.sending=s.id AND h.first)
+        )
+        SELECT (SELECT l.uncertain FROM links l JOIN results old ON old.space=?1 AND old.id=l.result
+        WHERE (old.superseded AND old.decision='accepted' OR old.decision='sent_back') AND NOT EXISTS (
+            SELECT 1 FROM links newer JOIN sent accepted ON accepted.id=newer.sending
+            JOIN sent previous ON previous.id=l.sending AND previous.line=accepted.line
+            JOIN results r ON r.space=?1 AND r.id=newer.result
+            JOIN result_decisions d ON d.space=r.space AND d.result=r.id
+            WHERE NOT newer.uncertain AND (accepted.id=previous.id OR
+                (accepted.host,accepted.repository,accepted.number)=(previous.host,previous.repository,previous.number))
+                AND r.rowid>old.rowid AND r.decision='accepted'
+                AND NOT r.superseded AND d.role='owner')
+        ORDER BY l.uncertain LIMIT 1), EXISTS (SELECT 1 FROM sent WHERE state<>'opened')"
+    ))
+    .bind(space)
+    .bind(artifact)
+    .bind(version)
+    .fetch_one(tx)
+    .await?;
+    Ok((
+        uncertain.map(|older| {
+            if older {
+                TakenBack::OlderDraft
+            } else {
+                TakenBack::Commit
+            }
+        }),
+        pending,
+    ))
+}
+
 /// Orchard sends exactly the files of a result, so what is known about those holds for that commit.
 async fn in_orchard(
     tx: &mut SqliteConnection,
@@ -750,6 +830,7 @@ async fn in_orchard(
     let own =
         hold_on(tx, space, artifact).await?.is_some() || at_source(tx, space, artifact).await?;
     let other = elsewhere(tx, space, artifact).await?;
+    let waiting = waiting(tx, space, artifact).await?;
     let (checked, opposed, by_owner, asked, awaited): (bool, bool, bool, bool, bool) = sqlx::query_as(&format!(
         "WITH matching AS (SELECT s.task,s.line,s.files,s.artifact=?2 AS here FROM sendings s
                 WHERE s.space=?1 AND s.commit_id=?3 AND ?3<>'' AND {AS_SENT}),
@@ -787,11 +868,15 @@ async fn in_orchard(
     .bind(space)
     .bind(artifact)
     .bind(version)
-    .fetch_one(tx)
+    .fetch_one(&mut *tx)
     .await?;
+    let (back, sending) = sending_state(tx, space, artifact, version).await?;
     Ok(InOrchard {
+        taken_back: back.is_some(),
+        work: work_at(tx, space, artifact, version).await?.0,
+        sending,
         held: own || other.as_ref().is_some_and(|one| one.held),
-        hold_unknown: other.is_some_and(|one| !one.held),
+        hold_unknown: waiting || other.is_some_and(|one| !one.held),
         checked,
         opposed,
         reviewed: if asked { !awaited } else { by_owner },
@@ -820,16 +905,14 @@ pub(crate) async fn says_now(
 }
 
 /// A tap can wait for a look, a program can wait for its turn and a rule may have prepared different input.
-pub(crate) enum MergeBy<'a> {
+pub(crate) enum MergeBy {
     Tap {
         reading: i64,
         after: i64,
         ends_draft: bool,
     },
-    Running {
-        held: bool,
-    },
-    Rule(&'a str),
+    Running,
+    Rule,
 }
 
 /// The last check on the actual action and input, inside the write that permits them.
@@ -838,7 +921,7 @@ pub(crate) async fn merge_gate(
     (space, artifact): (&str, &str),
     kind: (&str, &OfKind),
     (action, says): (&str, &Values),
-    by: MergeBy<'_>,
+    by: MergeBy,
 ) -> Result<Option<Refusal>> {
     if let MergeBy::Tap {
         reading,
@@ -861,72 +944,163 @@ pub(crate) async fn merge_gate(
         (HeldThere::Yes, _) | (_, Some(HeldElsewhere { held: true, .. })) => Some(Refusal::Held),
         (HeldThere::Unknown, _) | (_, Some(_)) => Some(Refusal::HoldUnknown),
         (HeldThere::No | HeldThere::NoSuch, None) => match by {
-            MergeBy::Running { held: true } => Some(Refusal::Held),
             MergeBy::Tap { reading, after, .. } if reading < after => Some(Refusal::Outdated),
-            MergeBy::Rule(version) if was_held(tx, space, artifact, version).await? => {
-                Some(Refusal::Held)
-            }
+            _ if waiting(tx, space, artifact).await? => Some(Refusal::HoldUnknown),
             _ => None,
         },
     })
 }
 
+/// What the page says about a hold and anything already on the way, from one read.
+pub struct MergeView {
+    pub own: Option<HoldView>,
+    pub elsewhere: Option<HeldElsewhere>,
+    pub held_at_source: bool,
+    pub fields: Values,
+    pub link: Option<String>,
+    pub sources: Vec<MergeSource>,
+    pub under_way: bool,
+    pub taken_back: Option<TakenBack>,
+    pub sending: bool,
+}
+
+pub struct MergeSource {
+    pub queued: bool,
+    pub id: String,
+    pub kind: String,
+    pub link: Option<String>,
+    pub fields: Values,
+}
+
 impl Store {
-    /// A queue can be known to just one of the kinds. The last reading still counts if
-    /// its source could not be reached since.
-    pub async fn merge_sources(
+    /// Home may ask for a tap only if the same change is free for it.
+    /// A rule can be waiting even when there is no promise of a merge to show.
+    pub async fn needs_owner_merge(
+        &self,
+        space: &str,
+        there: &crate::ArtifactView,
+        kind: &OfKind,
+        input: &Values,
+        now: i64,
+    ) -> Result<bool> {
+        let rules = self.rules_here(space, &there.id, kind, now).await?;
+        if rules
+            .iter()
+            .any(|one| one.rule.action == "merge" && one.merges_by_itself)
+            || self.action_progress(space, there, "merge").await?.is_some()
+        {
+            return Ok(false);
+        }
+        let mut tx = self.0.begin().await?;
+        let of = (&*there.kind, kind);
+        Ok(
+            !crate::artifact_actions::only_archived(&mut *tx, space, &there.id).await?
+                && merge_gate(
+                    &mut tx,
+                    (space, &there.id),
+                    of,
+                    ("merge", input),
+                    MergeBy::Running,
+                )
+                .await?
+                .is_none()
+                && !under_way(&mut tx, space, &there.id, of).await?,
+        )
+    }
+
+    pub async fn merge_view(
         &self,
         space: &str,
         artifact: &str,
-    ) -> Result<Vec<(String, Option<String>, Values)>> {
-        let sources: Vec<(String, Option<String>, String)> = sqlx::query_as(&format!(
-            "SELECT kind,link,fields FROM artifacts WHERE space=?1 AND id IN {SAME} AND gone=0
-            ORDER BY link IS NULL, id<>?2, id"
+        kind: (&str, &OfKind),
+    ) -> Result<MergeView> {
+        let mut tx = self.0.begin().await?;
+        let own = hold_on(&mut tx, space, artifact).await?;
+        let elsewhere = elsewhere(&mut tx, space, artifact).await?;
+        let (held_at_source, fields, link,version):(bool,String,Option<String>,String)=sqlx::query_as(
+            "SELECT hold IS 'yes', iif(gone=0 AND why IS NULL,fields,'{}'),link,version FROM artifacts WHERE space=? AND id=?")
+            .bind(space).bind(artifact).fetch_one(&mut *tx).await?;
+        // Even a failed look cannot cancel a queue entry.
+        let sources = sqlx::query(&format!(
+            "SELECT id,kind,coalesce(queue_seen->>1,link) AS address,fields,queue_seen IS NOT NULL AS queued
+            FROM artifacts WHERE space=?1 AND id IN {SAME} AND (gone=0 OR queue_seen IS NOT NULL)
+            ORDER BY address IS NULL, id<>?2, id"
         ))
         .bind(space)
         .bind(artifact)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await?;
-        sources
+        let sources = sources
             .into_iter()
-            .map(|(kind, link, fields)| Ok((kind, link, values(&fields)?)))
-            .collect()
+            .map(|row| {
+                use sqlx::Row;
+                Ok(MergeSource {
+                    id: row.try_get("id")?,
+                    kind: row.try_get("kind")?,
+                    link: row.try_get("address")?,
+                    queued: row.try_get("queued")?,
+                    fields: values(row.try_get("fields")?)?,
+                })
+            })
+            .collect::<Result<_>>()?;
+        let under_way = under_way(&mut tx, space, artifact, kind).await?;
+        let (taken_back, sending) = sending_state(&mut tx, space, artifact, &version).await?;
+        Ok(MergeView {
+            taken_back,
+            sending,
+            own,
+            elsewhere,
+            held_at_source,
+            fields: values(&fields)?,
+            link,
+            sources,
+            under_way,
+        })
     }
 
-    /// The page shows only recent actions. An earlier request can still merge a change outside Orchard.
     pub async fn merge_under_way(
         &self,
         space: &str,
         artifact: &str,
         kind: (&str, &OfKind),
     ) -> Result<bool> {
-        let sql = format!(
+        under_way(&mut *self.0.begin().await?, space, artifact, kind).await
+    }
+}
+
+/// The page shows only recent actions. An earlier request can still merge a change outside Orchard.
+async fn under_way(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    kind: (&str, &OfKind),
+) -> Result<bool> {
+    let sql = format!(
             "SELECT x.action,coalesce(x.runs,x.action),x.input,x.version,iif(x.artifact=?2,NULL,a.kind),
                 x.state='did' AND x.version<>a.version,
                 EXISTS (SELECT 1 FROM json_each(x.does) d WHERE d.value='merge')
             FROM artifact_actions x
             JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
             LEFT JOIN action_requests r ON r.space=x.space AND r.action=x.id
-            WHERE x.space=?1 AND x.artifact IN {SAME} AND (x.state IN ('running','unsure','did')
+            WHERE x.space=?1 AND x.artifact IN {SAME} AND (x.state='running' AND x.merge_send IS NOT 'waiting' OR x.state IN ('unsure','did')
                 OR x.state='asked' AND coalesce(r.state,'') NOT IN ('failed','happened'))"
         );
-        type Row = (String, String, String, String, Option<String>, bool, bool);
-        let actions: Vec<Row> = sqlx::query_as(&sql)
-            .bind(space)
-            .bind(artifact)
-            .fetch_all(&self.0)
-            .await?;
-        for (action, runs, input, sent, other, older, recorded) in actions {
-            let input = values(&input)?;
-            // Earlier versions recorded effects only for proposals. Never apply this type's overrides to another.
-            let bare = OfKind::default();
-            let kind = other.as_deref().map_or(kind, |name| (name, &bare));
-            if (!older || orders_any_merge(&input, &sent))
-                && (recorded || merges(kind, &action, &input) || merges(kind, &runs, &input))
-            {
-                return Ok(true);
-            }
+    type Row = (String, String, String, String, Option<String>, bool, bool);
+    let actions: Vec<Row> = sqlx::query_as(&sql)
+        .bind(space)
+        .bind(artifact)
+        .fetch_all(tx)
+        .await?;
+    for (action, runs, input, sent, other, older, recorded) in actions {
+        let input = values(&input)?;
+        // Earlier versions recorded effects only for proposals. Never apply this type's overrides to another.
+        let bare = OfKind::default();
+        let kind = other.as_deref().map_or(kind, |name| (name, &bare));
+        if (!older || orders_any_merge(&input, &sent))
+            && (recorded || merges(kind, &action, &input) || merges(kind, &runs, &input))
+        {
+            return Ok(true);
         }
-        Ok(false)
     }
+    Ok(false)
 }

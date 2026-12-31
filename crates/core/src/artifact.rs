@@ -180,7 +180,7 @@ pub struct Look {
     /// Exactly what was asked, in that order. `None` if its kind cannot tell.
     pub contains: Option<Vec<Contained>>,
     /// `None` if nobody asked, or its source knows nothing about that time.
-    pub measured: Option<Measured>,
+    pub measured: Option<Measurement>,
     /// The same for the text of a log.
     pub logs: Option<Logs>,
 }
@@ -191,6 +191,13 @@ pub struct Logs {
     pub text: String,
     /// Nothing of that time is missing, as its source says it.
     pub whole: bool,
+}
+
+/// A quiet source can confirm it is still reporting without supplying a value for a step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Measurement {
+    Values(Measured),
+    EmptyUntil(i64),
 }
 
 /// How a number was between two moments, as its source says it.
@@ -816,6 +823,8 @@ pub struct Standing {
     pub last_ago: Option<i64>,
     /// Actions here since the last tap of the owner.
     pub in_a_row: i64,
+    /// The program stopped before a merge. True if only the owner can retry it.
+    pub interrupted: Option<bool>,
     /// How the last request for this action went. `None` if there was none, or if it only does things.
     pub last: Option<Last>,
     /// A run of its part is at work.
@@ -862,6 +871,11 @@ pub enum No {
 }
 
 impl Choice {
+    /// A number or a fixed value leaves no words for an agent to supply.
+    pub fn leaves_open(&self) -> bool {
+        self.input.values().any(|limit| *limit == Limit::Open)
+    }
+
     /// What the owner said for it already, whoever does it and whatever is known by then.
     pub fn says_already(&self) -> Values {
         let is = |(name, limit): (&String, &Limit)| match limit {
@@ -928,6 +942,8 @@ impl Choice {
             (standing.paused, No::Paused),
             (standing.unplaced, No::Unplaced),
             (standing.rests, No::Rests),
+            (standing.interrupted == Some(true), No::NoMoreTries),
+            (standing.interrupted == Some(false), No::Pause),
             (by_itself && already, No::Already),
             (too_soon, No::TooSoon),
             (standing.in_a_row >= IN_A_ROW, No::TooOften),
@@ -1123,6 +1139,20 @@ pub struct Input {
 }
 
 impl Input {
+    /// A value in an approved schedule, with the type of this input.
+    pub fn schedule_value(&self, text: &str) -> Option<Value> {
+        let value = match self.of {
+            Type::Number => Value::Number(text.parse().ok().filter(|n: &f64| n.is_finite())?),
+            Type::YesNo => Value::YesNo(match text {
+                "yes" => true,
+                "no" => false,
+                _ => return None,
+            }),
+            _ => Value::Text(text.into()),
+        };
+        self.takes(&value).then_some(value)
+    }
+
     pub fn takes(&self, value: &Value) -> bool {
         match (self.of, value) {
             (Type::Number, Value::Number(n)) => {

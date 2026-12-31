@@ -38,11 +38,11 @@ use super::{
     fault,
     fits::Sides,
     kinds::{self, AllKinds, Known},
-    lock,
-    may_create::{self, covers},
+    lock, may_create,
     merges::COMPARING,
     newer,
     owner::{Did, did, outdated, tap},
+    review_text::named_place,
     runner,
     runs::now,
     show,
@@ -139,6 +139,19 @@ pub(super) fn becomes(all: &AllKinds, to: &UpstreamView) -> Reply<Option<New>> {
 
 fn or_gh(why: &str) -> Refusal {
     blocked(format!("{why} {OR_GH}"))
+}
+
+pub(super) fn current_request(task: &str, one: &orchard_store::ArtifactView) -> bool {
+    one.kind == "orchard/pull-request" && one.why.is_none() && show::is_open_for(task, one)
+}
+
+pub(super) fn needs_merge(fields: &Values) -> bool {
+    matches!(fields.get("merge"), Some(Value::Text(value)) if value == "ready")
+        && !matches!(fields.get("checks"), Some(Value::Text(value)) if value == "failed" || value == "waiting")
+        && !matches!(fields.get("changes_requested"), Some(Value::Number(n)) if *n > 0.)
+        && ["draft", "in_queue", "auto_merge", "conflicts"]
+            .iter()
+            .all(|name| fields.get(*name) != Some(&Value::YesNo(true)))
 }
 
 /// How this kind opens one there now, or why it does not.
@@ -319,12 +332,19 @@ impl<'a> Finished<'a> {
         }
         // A phase that changed no file can still know what is missing.
         let mut told = BTreeSet::new();
-        let gaps = self.done.iter().flat_map(|(_, _, result)| &result.gaps);
-        let gaps: Vec<_> = gaps.filter(|gap| told.insert(*gap)).collect();
+        let gaps = self.done.iter().flat_map(|(_, _, result)| {
+            // The owner accepted this review with what it found.
+            let found = result.findings.iter().map(|one| match &one.place {
+                None => one.text.clone(),
+                Some((file, line)) => format!("{}: {}", named_place(file, *line), one.text),
+            });
+            found.chain(result.gaps.iter().cloned())
+        });
+        let gaps: Vec<_> = gaps.filter(|gap| told.insert(gap.clone())).collect();
         if !gaps.is_empty() {
             text += "**What is missing**\n\n";
             for gap in gaps {
-                let _ = writeln!(text, "- {}", gap.trim());
+                let _ = writeln!(text, "- {}", gap.trim().replace('\n', "\n  "));
             }
             text += "\n";
         }
@@ -795,6 +815,7 @@ impl Orchard {
         phase.status = Status::Done;
         if let Some(own) = &mut phase.result {
             own.decision = Some(Decided {
+                receipt: None,
                 accepted: true,
                 by: String::new(),
                 at: String::new(),
@@ -1340,6 +1361,7 @@ impl Orchard {
             let why = "Only the result that this accepts can be sent with it.";
             return Err(Refusal::new(Problem::Invalid, why));
         }
+        let choice = serde_json::to_string(&then).expect("publication fields have JSON values");
         let send = SendPullRequest {
             request_id: decision.request_id.second(),
             sends: then.sends,
@@ -1378,7 +1400,12 @@ impl Orchard {
             // A right to open must not send it first, without the words that the owner saw.
             lock(&orchard.accepting).insert(change.clone());
             let done = async {
-                orchard.decide(&owner, &phase, decision).await?;
+                let how = super::owner::Acceptance::Send {
+                    draft: send.draft.unwrap_or_default(),
+                };
+                orchard
+                    .decide(&owner, &phase, decision, Some(&choice), how)
+                    .await?;
                 let sent = orchard.record(&owner, &task, send, new).await;
                 sent.map_err(accepted)
             };
@@ -1908,11 +1935,53 @@ impl Orchard {
                 let about = (word.point, &*word.result) == (Point::Merged, result);
                 about && matches!(word.by, Speaker::Owner(_))
             });
+            let mut owner_merges = false;
+            let mut linked_merge = None;
+            for one in requests
+                .iter()
+                .copied()
+                .filter(|one| current_request(&task.id, one) && needs_merge(&one.fields))
+            {
+                if by_hand.get(&one.id).map_or_else(
+                    || task.plan.changes.len() == 1,
+                    |lines| lines.contains(change),
+                ) && let Some(known) = linked.known(&one.kind)
+                    && known.may_run()
+                    && let Some(action) = known.action_at(one, "merge")
+                    && action.rests.is_none()
+                    && known.impossible(one, &action).is_none()
+                    && self
+                        .store
+                        .needs_owner_merge(
+                            SPACE,
+                            one,
+                            &known.of_kind(one),
+                            &action.fixed_at(Some(&one.version)),
+                            now(),
+                        )
+                        .await?
+                {
+                    if last.and_then(|sent| sent.artifact.as_ref()) == Some(&one.id) {
+                        owner_merges = true;
+                    } else if let Some(Value::Number(number)) = one.fields.get("number") {
+                        linked_merge = Some(*number as i64);
+                    }
+                }
+            }
             let way = show::Way {
+                owner_merges,
+                linked_merge,
                 has_place: project.is_some_and(|one| one.upstream.is_some()),
                 said_no: noes.contains(change),
-                opens_itself: due.iter().any(|one| covers(one, change))
-                    || accepting.contains(change),
+                opens_itself: accepting.contains(change)
+                    || match (
+                        project,
+                        due.iter()
+                            .find(|one| super::may_create::covers(one, change)),
+                    ) {
+                        (Some(project), Some(one)) => self.opening(one, project).await?.is_some(),
+                        _ => false,
+                    },
                 has_other: requests.iter().any(|one| {
                     !own.contains(&&one.id)
                         && show::is_open_for(&task.id, one)
@@ -2522,6 +2591,29 @@ impl Orchard {
             }
         }
         Ok(who.join(" and "))
+    }
+}
+
+#[test]
+fn only_ready_work_waits_for_a_manual_merge() {
+    let ready = Values::from([
+        ("merge".into(), Value::Text("ready".into())),
+        ("checks".into(), Value::Text("passed".into())),
+    ]);
+    assert!(needs_merge(&ready));
+    for (field, value) in [
+        ("merge", Value::Text("needs_update".into())),
+        ("checks", Value::Text("failed".into())),
+        ("checks", Value::Text("waiting".into())),
+        ("changes_requested", Value::Number(1.)),
+        ("draft", Value::YesNo(true)),
+        ("conflicts", Value::YesNo(true)),
+        ("auto_merge", Value::YesNo(true)),
+        ("in_queue", Value::YesNo(true)),
+    ] {
+        let mut other = ready.clone();
+        other.insert(field.into(), value);
+        assert!(!needs_merge(&other), "{field}");
     }
 }
 

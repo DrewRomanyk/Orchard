@@ -11,15 +11,15 @@ const input = createInterface({ input: process.stdin });
 const lines = input[Symbol.asyncIterator]();
 const asked = JSON.parse((await lines.next()).value);
 
-async function permission() {
-  say({ mayI: true });
+async function permission(prepare = false) {
+  say(prepare ? { prepareMerge: true } : { mayI: true });
   // Orchard can wait over a minute for its busy database. If it ends, the input closes at once.
   const timeout = setTimeout(() => input.close(), 90_000);
   try {
     const line = await lines.next();
     if (line.done) throw new Error("Orchard gave no answer.");
     const answer = JSON.parse(line.value);
-    if (answer.yes !== true || Object.keys(answer).length !== 1) throw new Error(answer.no ?? "Orchard did not say yes.");
+    if (answer[prepare ? "ready" : "yes"] !== true || Object.keys(answer).length !== 1) throw new Error(answer.no ?? "Orchard did not say yes.");
   } finally {
     clearTimeout(timeout);
   }

@@ -4,7 +4,10 @@
 
 use std::collections::BTreeSet;
 
-use crate::{artifact::Measured, block};
+use crate::{
+    artifact::{Measured, Measurement},
+    block,
+};
 
 const HOUR: i64 = 60 * 60_000;
 const MOST_STEPS: usize = 10;
@@ -732,6 +735,23 @@ pub fn open_at_most(share: Option<f64>, at: &At, tried: Option<&Tried>) -> f64 {
 /// Whether the numbers say something about the flag.
 pub fn may_be_open(share: Option<f64>, at: &At, tried: Option<&Tried>) -> bool {
     open_at_most(share, at, tried) > SAME
+}
+
+/// Whether a number has been unavailable longer than its allowance.
+pub fn overdue(since: i64, now: i64) -> bool {
+    now.saturating_sub(since) > FRESH
+}
+
+/// Silence starts when the flag can first be open or at the last report, including a
+/// report of no traffic. An older answer or a change of step cannot restart the allowance.
+pub fn last_report(previous: Option<i64>, report: Option<Measurement>, now: i64) -> i64 {
+    let since = previous.unwrap_or(now);
+    let heard = match report {
+        Some(Measurement::Values(value)) => value.until,
+        Some(Measurement::EmptyUntil(at)) => at,
+        None => since,
+    };
+    heard.max(since).min(now)
 }
 
 /// Where the rollout is then, and what comes next. Whoever keeps the first does it in one step with

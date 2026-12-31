@@ -1,4 +1,6 @@
 // Guards rights, data: nothing happens twice after a lost answer, and only for who may ask
+// Runs with: rights
+// In Orchard: yes
 //! A worker that lost a reply hears what its call really did, and nothing happens twice. The
 //! Host finds what is left to do after a crash. Two connections to one SQLite file. The Host,
 //! git and the checks are stand-ins.

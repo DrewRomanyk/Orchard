@@ -27,11 +27,6 @@ pub(crate) async fn phases(tx: &mut SqliteConnection) -> Result<()> {
 
 /// Before this, an action was done or not. Now it can have asked for something that comes later.
 pub(crate) async fn actions(tx: &mut SqliteConnection) -> Result<()> {
-    let old = "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table'
-        AND name='artifact_actions' AND sql NOT LIKE '%''asked''%')";
-    if !sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
-        return Ok(());
-    }
     anew(
         tx,
         "artifact_actions",
@@ -42,20 +37,33 @@ pub(crate) async fn actions(tx: &mut SqliteConnection) -> Result<()> {
 
 /// Before this, a run asked one question. Each of those keeps everything and is the first of its run.
 pub(crate) async fn requests(tx: &mut SqliteConnection) -> Result<()> {
-    let has = columns(tx, "requests").await?;
-    if has.is_empty() || has.iter().any(|column| column == "place") {
-        return Ok(());
-    }
     anew(tx, "requests", &[]).await
 }
 
 /// Before this, whatever started by itself came with the approval of a design. Each of those still does.
 pub(crate) async fn beforehand(tx: &mut SqliteConnection) -> Result<()> {
-    let has = columns(tx, "beforehand").await?;
-    if has.is_empty() || has.iter().any(|column| column == "designs") {
-        return Ok(());
-    }
     anew(tx, "beforehand", &[]).await
+}
+
+/// Before this, only an agent that designs answered a finding, always with a version of its design.
+pub(crate) async fn finding_answers(tx: &mut SqliteConnection) -> Result<()> {
+    anew(tx, "finding_answers", &[]).await
+}
+
+/// A page can still have a file by number after another page deleted its project.
+pub(crate) async fn evidence_files(tx: &mut SqliteConnection) -> Result<()> {
+    anew(tx, "evidence_files", &[]).await?;
+    // An open page may still have pictures whose numbers the old table forgot on deletion.
+    let moved = tx
+        .execute(
+            "UPDATE sqlite_sequence SET seq=seq+(1<<40)
+             WHERE name='evidence_files' AND seq+(1<<40)+1 < (1<<53)",
+        )
+        .await?;
+    if moved.rows_affected() != 1 {
+        return Err(not_moved("no safe number for the next picture"));
+    }
+    Ok(())
 }
 
 /// `schema.sql` and `host.sql` make again whatever is in `old`.
@@ -101,8 +109,16 @@ async fn anew(tx: &mut SqliteConnection, name: &str, old: &[&str]) -> Result<()>
 /// A number that was given once is never given again, also if its row is gone. SQLite remembers the last
 /// one of a table with `AUTOINCREMENT`, but the new table only knows of the rows that were copied.
 async fn keep_numbers(tx: &mut SqliteConnection, name: &str) -> Result<()> {
-    let counts = "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name='sqlite_sequence')";
-    if !sqlx::query_scalar(counts).fetch_one(&mut *tx).await? {
+    // Copying an empty table creates a zero counter even if it never had one.
+    // Keep the copy's counter only when AUTOINCREMENT itself is new.
+    let counted: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table'
+            AND name=?||'_before' AND sql LIKE '%AUTOINCREMENT%')",
+    )
+    .bind(name)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !counted {
         return Ok(());
     }
     sqlx::query("DELETE FROM sqlite_sequence WHERE name=?")

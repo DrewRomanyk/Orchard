@@ -278,3 +278,63 @@ test("lifting a person setting never ticks the draft choice on an open approval"
   await expect.poll(() => orchard.mock.task("t-guide").design.publication?.number).toBe(1);
   expect(body(orchard)).not.toHaveProperty("drafts");
 });
+
+test("the card explains once when an update ended the earlier yes", async ({ page, orchard }) => {
+  lets(orchard, "comment", thanks);
+  const { id } = await drafted(page, orchard);
+  const { artifacts } = orchard.mock;
+  const shown = artifacts.shown.bind(artifacts);
+  artifacts.shown = (key) => {
+    const one = shown(key);
+    if (key === id && one.afterDraft) Object.assign(one.afterDraft, { beforeUpdate: true });
+    return one;
+  };
+  artifacts.happens(id, "pushed", { draft: false }, { version: "1".repeat(40) });
+  const message = page.getByText("An update ended your earlier approval. Please look again.");
+  await expect(message).toHaveCount(1);
+  await expect(message).toBeVisible();
+  await rested(page).getByRole("button", { name: "Let my rules act" }).click();
+  await expect(message).toHaveCount(0);
+});
+
+test("the owner can save an unchanged rule again from the card after agreeing to the files", async ({ page, orchard }) => {
+  lets(orchard, "comment", thanks);
+  const { artifacts } = orchard.mock;
+  const rules = artifacts.rules.bind(artifacts);
+  const shown = artifacts.shown.bind(artifacts);
+  const rests = "The files of this kind changed. Save it again.";
+  artifacts.rules = (project) => {
+    const current = rules(project);
+    const rule = current.rules.find((one) => one.action === "comment");
+    if (rule) Object.assign(rule, { rests, saveAgain: true });
+    return current;
+  };
+  artifacts.shown = (key) => {
+    const one = shown(key);
+    const rule = one.rules.find((rule) => rule.action === "comment");
+    if (rule) rule.rests = rests;
+    return one;
+  };
+  await drafted(page, orchard);
+  const line = page.getByText(rests, { exact: false }).first();
+  await expect(line).toBeVisible();
+  await page.getByRole("button", { name: "Change", exact: true }).first().click();
+  await question(page).getByRole("button", { name: "Save it again" }).click();
+  await expect(question(page)).toBeHidden();
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/rules", body: { action: "comment", who: "by_itself", input: thanks } });
+});
+
+test("an unconfirmed link asks before a merge while the draft approval still counts", async ({ page, orchard }) => {
+  lets(orchard, "merge");
+  const { id } = await drafted(page, orchard);
+  const { artifacts } = orchard.mock;
+  const shown = artifacts.shown.bind(artifacts);
+  artifacts.shown = (key) => {
+    const one = shown(key);
+    if (key === id && one.afterDraft) one.afterDraft.byItself[0]!.waitsForLink = true;
+    return one;
+  };
+  artifacts.happens(id, "pushed", { draft: false }, { version: "1".repeat(40) });
+  await expect(rested(page)).toContainText("Merge asks you first because of an unconfirmed link. Without that link, your rule can merge this by itself.");
+  await expect(rested(page).getByRole("button", { name: "Let my rules act" })).toBeEnabled();
+});
