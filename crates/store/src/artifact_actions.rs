@@ -865,7 +865,10 @@ async fn actions(
     of: &str,
 ) -> Result<Vec<ActionView>> {
     let rows = sqlx::query(&format!(
-        "SELECT x.*, {COLUMNS}, a.title, a.kind, a.theirs,
+        "SELECT x.id, x.artifact, x.action, x.runs, x.input, x.settings, x.version, x.digest,
+            x.operation, x.words, x.state, x.by, x.task, x.task_gone, x.why, x.at, x.decided_by,
+            x.rule, x.decided_at, x.ended_at, x.says, x.made, x.after, x.again_of,
+            {COLUMNS}, a.title, a.kind, a.theirs,
             CASE WHEN x.state='unsure' THEN NOT EXISTS
                 (SELECT 1 FROM open_actions o WHERE o.space=x.space AND o.id=x.id)
                 ELSE 0 END AS tried_again,

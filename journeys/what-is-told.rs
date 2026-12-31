@@ -5443,7 +5443,10 @@ fn a_host_that_starts_trusts_no_old_reading_and_no_newer_data() {
     }
     orchard.stop();
 
-    place.rows("PRAGMA user_version = 99");
+    place.rows(&format!(
+        "PRAGMA user_version = {}",
+        orchard_store::VERSION + 1
+    ));
     let said = Command::new(own(env!("CARGO_BIN_EXE_orchard")))
         .args(["serve", "--port", "0", "--data"])
         .arg(place.data())
