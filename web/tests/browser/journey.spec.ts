@@ -591,6 +591,36 @@ test("text from a worker stays text", async ({ page, orchard }) => {
   expect(page.url()).toContain(orchard.url);
 });
 
+test("a file with a web address, direction mark and line break keeps its own comparison", async ({ page, orchard }) => {
+  const files = orchard.mock.world.changes.get("t-late-build")!;
+  const path = "www.example.org/\u202Ename\n.txt";
+  files[0]!.path = path;
+  files[1]!.path = "no\0file";
+  await orchard.open("tasks/t-late?panel=changes.t-late.t-late-build");
+  const panel = beside(page, "Changes");
+  const shown = "www.example.org/[U+202E]name␊.txt";
+  const link = panel.getByRole("link").filter({ hasText: shown });
+  await expect(link).toHaveText(shown);
+  await expect(panel).toContainText("no␀file");
+  await expect(panel.getByRole("link").filter({ hasText: "no␀file" })).toHaveCount(0);
+  const address = (await link.getAttribute("href"))!;
+  expect(address).toMatch(/^#\/tasks\/t-late\?panel=changes\.t-late\.t-late-build\./);
+  expect(address).not.toMatch(/[\u202E\n]/);
+  const target = new URLSearchParams(address.split("?")[1]).get("panel")!;
+  expect(JSON.parse(target.slice(target.indexOf("~") + 1)).file).toBe(path);
+  expect(await page.content()).not.toContain("\u202E");
+  await link.click();
+  await expect(page).toHaveURL(orchard.url + address);
+  await expect(panel.getByRole("paragraph").filter({ hasText: "All files" })).toContainText(shown);
+  await expect(panel).toContainText("tx.insert_save");
+  await page.reload();
+  await expect(link).toBeVisible();
+  const invalid = target.slice(0, target.indexOf("~") + 1) + JSON.stringify({ from: "3934f32c11de", to: "a41f09c2be70", file: files[1]!.path });
+  await page.goto(orchard.url + "#/tasks/t-late?" + new URLSearchParams({ panel: invalid }));
+  await expect(panel).toContainText("This comparison address is incomplete.");
+  expect(orchard.sent()).toEqual([]);
+});
+
 test("Back from the changes gives your place back", async ({ page, orchard }) => {
   orchard.mock.phase("t-late-build")[0].result!.summary = Array.from({ length: 60 }, (_, i) => `Line ${i}.`).join("\n\n");
   await orchard.open("tasks/t-late");

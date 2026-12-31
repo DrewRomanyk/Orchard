@@ -1,3 +1,4 @@
+import { madeCommit, Commit } from "../ui/comparison.tsx";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { ChangeReview, Check, Finding, Phase, PhaseResult, ResultDecision, SeenCheck, TakeResult, Task } from "../api/types.ts";
@@ -65,7 +66,7 @@ export function Result({ result, phase, view, bar = true }: {
       {open && why && <p className="note">{task.stage !== "dropped" && <b>Outdated. </b>}{why}</p>}
       {review ? <ReviewOfChange review={review} view={view} bar={bar && waits} /> : (
         <>
-          {result.review && <ReviewSays review={result.review} commit={result.commit} phase={phase} accounts={view.accounts} />}
+          {result.review && <ReviewSays task={task} review={result.review} commit={result.commit} phase={phase} accounts={view.accounts} />}
           <Said plain by="What the worker says it made"><Doc text={result.summary} top={3} /></Said>
         </>
       )}
@@ -84,7 +85,7 @@ export function Result({ result, phase, view, bar = true }: {
         // How the phase goes on has to be on the screen then.
         : shows.length > 0 && <More title="What the worker showed">{() => <Proof evidence={shows} />}</More>}
       <TryIt result={result} phase={phase} view={view} waits={waits} />
-      {!review && found.length > 0 && <Findings found={found} phase={phase} commit={result.commit} older={!waits && isOlder(task, phase)} />}
+      {!review && found.length > 0 && <Findings found={found} phase={madeCommit(task, phase, result.commit)} commit={result.commit} older={!waits && isOlder(task, phase)} />}
       {!review && result.gaps.length > 0 && (
         <div className={waits ? "note grid grid-cols-[minmax(0,1fr)] gap-2" : ""}>
           <p className="font-semibold">{result.review ? titleOfGaps(result.review.word, found) : "What the worker did not show"}</p>
@@ -106,15 +107,17 @@ export function Result({ result, phase, view, bar = true }: {
       {result.decision ? <Decided result={result} phase={phase} view={view} />
         : withLead ? <WithLead result={result} phase={phase} task={task} />
         : waits && (bar ? <Decision result={result} phase={phase} view={view} checks={checks} review={review} /> : <p><a className="font-semibold text-primary" href={href(["tasks", task.id], { phase: phase.id })}>Decide about this result</a></p>)}
-      {waits && result.testIt && <TestIt result={result} how={result.testIt} phase={phase} open={testing} onOpen={setTesting} />}
+      {waits && result.testIt && <TestIt task={task} result={result} how={result.testIt} phase={phase} open={testing} onOpen={setTesting} />}
     </section>
   );
 }
 
 /** The files of one exact commit, which open beside the task. */
 export function ChangesRow({ phase, commit, view }: { phase: Phase; commit: string; view: TaskView }) {
-  const { value } = useRead(paths.read.changes(phase.id, commit));
-  return <ToMade what="changes" phase={phase} of={commit} beside={view.beside} className={ROW}><Opens icon={<Changed className="text-muted-foreground" />} title="Changes" end={value && <Size of={value} />} /></ToMade>;
+  const by = madeCommit(view.task, phase, commit);
+  const { value } = useRead(by && paths.read.changes(by.id, commit));
+  if (!by) return <span className={ROW}>Changes</span>;
+  return <ToMade what="changes" phase={by} of={commit} beside={view.beside} className={ROW}><Opens icon={<Changed className="text-muted-foreground" />} title="Changes" end={value && <Size of={value} />} /></ToMade>;
 }
 
 /** What changed and what Orchard ran on it, each in one line. */
@@ -141,13 +144,13 @@ const worst = (checks: Check[]): Check["state"] => WORST.find((state) => checks.
 const checksSay = (checks: Check[]): string => doubt(checks) ?? (checks.length === 0 ? "None" : checks.length === 1 ? "The one that must pass did" : `All ${checks.length} that must pass did`);
 
 /** The Host sorts them and has looked at each place. What stands there is the reviewer's word. */
-function Findings({ found, phase, commit, older }: { found: Finding[]; phase: Phase; commit: string; older: boolean }) {
-  const needsDiff = found.some((one) => one.place?.line !== undefined);
-  const changes = useRead(needsDiff ? paths.read.changes(phase.id, commit) : undefined).value;
+function Findings({ found, phase, commit, older }: { found: Finding[]; phase: Phase | undefined; commit: string; older: boolean }) {
+  const needsDiff = found.some((one) => one.place !== undefined);
+  const changes = useRead(needsDiff && phase ? paths.read.changes(phase.id, commit) : undefined).value;
   const all = (
     <ul className="grid w-full list-none grid-cols-[minmax(0,1fr)] gap-2.5">
       {found.map((finding, i) => (
-        <li key={i}><FindingCard finding={finding} changes={changes} /></li>
+        <li key={i}><FindingCard finding={finding} phase={phase} changes={changes?.of === commit ? changes : undefined} /></li>
       ))}
     </ul>
   );
@@ -197,7 +200,7 @@ function Decided({ result, phase, view: { task, accounts } }: { result: PhaseRes
       {/* Until the next worker takes it, the note stands with whatever else that one gets first. */}
       {d.note && !(task.stage !== "dropped" && phase.waiting.some((m) => m.text === d.note)) && <Said by={d.kind === "accepted" ? "What you tested yourself" : d.note === repair ? "With the note, in the Lead’s words" : "With the note"}><Doc text={d.note} top={3} /></Said>}
       {repair && d.note !== repair && <Said by="What the Lead would have asked the worker to change"><Doc text={repair} top={3} /></Said>}
-      {d.kind === "accepted" && phase.delivery && <Delivery phase={phase} dropped={task.stage === "dropped"} />}
+      {d.kind === "accepted" && phase.delivery && <Delivery task={task} phase={phase} />}
     </div>
   );
 }
@@ -319,7 +322,7 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   const says = result.offer?.because || own || tested.old || sendsBack || (last && !back && !only);
 
   // The address can have led to another step, or the page can be scrolled to one.
-  const exact = <><span><Inert text={phase.name} />,</span><span>commit <code>{short(result.commit)}</code></span></>;
+  const exact = <><span><Inert text={phase.name} />,</span><span>commit <Commit task={task} phase={phase} commit={result.commit} /></span></>;
   let dock: ReactNode;
   if (back) {
     dock = (

@@ -380,17 +380,18 @@ test("a draft that is gone says so behind the search", async ({ page, orchard })
   await expect(wish).toHaveValue("Ring later");
 });
 
-test("a question whose button is gone gives its focus to the title", async ({ page, orchard }) => {
+test("a dialog whose opener is gone gives its focus to the title", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
   artifacts.fill();
   await orchard.open("tasks/t-pays?panel=artifact.t-pays.art-pull");
-  const button = page.getByRole("button", { name: "Open outside" });
-  await button.click();
+  const button = page.getByRole("link", { name: "Open outside" });
+  await button.focus();
+  await search(page, "late");
   await expect(page.getByRole("dialog")).toBeVisible();
   const pull = artifacts.all.get("art-pull")!;
   delete pull.link;
   artifacts.changed(pull);
-  await expect(page.locator("button[aria-label='Open outside']")).toHaveCount(0);
+  await expect(page.locator("a[aria-label='Open outside']")).toHaveCount(0);
   await closeSearch(page);
   await expect(title(page)).toBeFocused();
 });

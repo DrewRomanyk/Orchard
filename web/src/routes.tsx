@@ -123,7 +123,7 @@ const isPanel = (at: string): boolean => Object.hasOwn(PANELS, partsOf(at).kind)
 function panelIn(place: Place): Omit<Panel, "tabs" | "box"> | undefined {
   const { hash, query } = place;
   const at = query.get("panel");
-  if (at === null || hash.length > LONGEST || !isPanel(at)) return undefined;
+  if (at === null || !fits(hash, query) || !isPanel(at)) return undefined;
   const { kind, of } = partsOf(at);
   const { name, fills, spreads, same, draw } = PANELS[kind]!;
   const isOther = kind === "task" && !(place.path[0] === "tasks" && place.path[1] === of);
@@ -144,8 +144,15 @@ const NOWHERE = "There is nothing at this address";
 /** Orchard's own addresses are shorter, also with the name of a step in it, in which one letter can take 20. A longer one is not worth asking the Host about. */
 const LONGEST = 2000;
 
+// An exact file address can also hold a percent-encoded path.
+function fits(hash: string, query: URLSearchParams) {
+  if (hash.length <= LONGEST) return true;
+  const panel = query.get("panel");
+  return hash.length <= 32_768 && panel?.startsWith("changes.") && panel.includes("~") && hash.split("?")[0]!.length <= LONGEST;
+}
+
 function draw({ hash, path, query }: Place): ReactNode {
-  const found = hash.length <= LONGEST && ROUTES.find(({ parts }) =>
+  const found = fits(hash, query) && ROUTES.find(({ parts }) =>
     parts.length === path.length && parts.every((part, i) => part.startsWith(":") || part === path[i]));
   if (!found) return <Missing title={NOWHERE} />;
   return found.draw(Object.fromEntries(found.parts.map((part, i) => [part.slice(1), path[i]!])), query);
@@ -169,7 +176,7 @@ export function Pages() {
     last.current = { page, instead };
     return returnToSpot(stayed);
   }, [place]);
-  const at = place.hash.length <= LONGEST && place.path[0] === "tasks" ? place.path[1] : undefined;
+  const at = fits(place.hash, place.query) && place.path[0] === "tasks" ? place.path[1] : undefined;
   const task = at !== undefined && taskName(at) ? undefined : at;
   // The window can also get narrow while the page is there.
   useEffect(() => { if (!instead) seen.current = task; });
