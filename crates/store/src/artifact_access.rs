@@ -66,10 +66,9 @@ fn fingerprint(value: &impl Serialize) -> String {
 }
 
 /// Merge rules, including a command to a bot, keep their own existing checks.
-fn class(name: &str, kind: &OfKind, action: &str) -> Option<usize> {
+fn class(name: &str, kind: &OfKind, action: &str, says: &Values) -> Option<usize> {
     let act = kind.acts.get(action)?;
-    if kind.ends_draft(&act.runs)
-        || what_it_is((name, kind), action, &Values::new()).contains(&Action::Merge)
+    if kind.ends_draft(&act.runs) || what_it_is((name, kind), action, says).contains(&Action::Merge)
     {
         return None;
     }
@@ -80,8 +79,30 @@ fn class(name: &str, kind: &OfKind, action: &str) -> Option<usize> {
 }
 
 impl LinkAccess {
-    pub(crate) fn missing(&self, name: &str, kind: &OfKind, action: &str) -> Option<&'static str> {
-        let index = class(name, kind, action)?;
+    pub(crate) fn allows(
+        &self,
+        name: &str,
+        kind: &OfKind,
+        action: &str,
+        says: &Values,
+        input: &Values,
+    ) -> bool {
+        let Some(index) = class(name, kind, action, says) else {
+            return true;
+        };
+        // A grant for this class covers only input that stays in it.
+        [self.comment, self.change][index] == Some(true)
+            && class(name, kind, action, input) == Some(index)
+    }
+
+    pub(crate) fn missing(
+        &self,
+        name: &str,
+        kind: &OfKind,
+        action: &str,
+        says: &Values,
+    ) -> Option<&'static str> {
+        let index = class(name, kind, action, says)?;
         ([self.comment, self.change][index] != Some(true)).then_some(ACTIONS[index])
     }
 }
@@ -97,12 +118,13 @@ pub(crate) async fn read(
         "SELECT l.id,l.number,a.kind,a.version,a.place,a.reading,a.title,t.title AS task_title,a.gone,l.confirmed,
          (SELECT count(*) FROM drops d WHERE d.space=l.space AND d.task=l.task) AS drops,
          (SELECT max(number) FROM action_rules WHERE space=l.space AND project=t.project) AS rules,
-         (SELECT max(ended_at) FROM action_rules WHERE space=l.space AND project=t.project) AS ended,
+         (SELECT count(*) FROM action_rules WHERE space=l.space AND project=t.project AND ended_at IS NOT NULL) AS ended,
+         (SELECT max(number) FROM kind_overrides WHERE space=l.space AND kind=a.kind) AS latest_override,
          (SELECT number FROM kind_yes WHERE space=l.space AND kind=a.kind AND ended_at IS NULL) AS agreed,
          (SELECT max(number) FROM pauses WHERE space=l.space AND project=t.project) AS paused,
          (SELECT through FROM earlier_publications e WHERE e.space=l.space AND e.link=l.id
             AND e.kind_number=?4 AND EXISTS (SELECT 1 FROM sendings s WHERE s.space=l.space
-                AND s.task=l.task AND s.artifact=l.artifact AND s.stood='open')) AS published,
+                AND s.task=l.task AND s.artifact=l.artifact AND s.stood='open' AND s.state='opened' AND s.onto IS NULL)) AS published,
          EXISTS (SELECT 1 FROM task_results r WHERE r.space=l.space AND r.task=l.task)
              OR EXISTS (SELECT 1 FROM plans p WHERE p.space=l.space AND p.task=l.task AND p.done IS NOT NULL) AS finished,
          EXISTS (SELECT 1 FROM artifact_actions x WHERE x.space=l.space AND x.task=l.task
@@ -136,14 +158,17 @@ pub(crate) async fn read(
             .bind(id)
             .fetch_all(&mut *tx)
             .await?;
+    let latest: Option<i64> = row.try_get("latest_override")?;
     let scopes = [0, 1].map(|index| {
         let acts: Vec<_> = kind
             .acts
             .iter()
-            .filter(|(key, act)| !act.may_differ && class(name, kind, key) == Some(index))
+            .filter(|(key, act)| {
+                !act.may_differ && class(name, kind, key, &Values::new()) == Some(index)
+            })
             .map(|(key, act)| (key, &act.digest))
             .collect();
-        (!acts.is_empty()).then(|| fingerprint(&(name, &kind.digest, kind.over, acts)))
+        (!acts.is_empty()).then(|| fingerprint(&(name, &kind.digest, kind.over, latest, acts)))
     });
     let [comment, change] = [0, 1].map(|i| {
         scopes[i]
@@ -338,7 +363,7 @@ async fn waiting(
     let mut wanted = [false; 2];
     let mut old = [false; 2];
     for rule in rules {
-        if let Some(i) = class(&name, kind, &rule.action)
+        if let Some(i) = class(&name, kind, &rule.action, &rule.choice.says_already())
             && [access.comment, access.change][i] == Some(false)
         {
             wanted[i] = true;

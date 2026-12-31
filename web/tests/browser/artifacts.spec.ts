@@ -2058,3 +2058,55 @@ test("only a type that can tell it says what it contains", async ({ page, orchar
   await expect(page.getByRole("region", { name: "Artifact overview" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Does it contain this change?" })).toHaveCount(0);
 });
+
+test("access for this task waits for the answer and stays with one link", async ({ page, orchard }) => {
+  const pull = orchard.mock.artifacts.get("art-pull");
+  const first = pull.links[0]!;
+  first.access = { shown: "first", comment: false, change: false };
+  const second = { ...first, id: "another-link", taskId: "another-task", access: { shown: "second", comment: false, change: false } };
+  pull.links.push(second);
+  const path = `/api/links/${first.id}/access`;
+  const hold = holdRequest(orchard.mock, "POST", path);
+  await orchard.open(PULL);
+  const controls = page.getByRole("region", { name: "Access for this task" });
+  const comment = controls.getByRole("checkbox", { name: "Comment" });
+  const change = controls.getByRole("checkbox", { name: "Change" });
+  await expect(controls.getByRole("checkbox")).toHaveCount(2);
+  await expect(comment).not.toBeChecked();
+  await expect(change).not.toBeChecked();
+  await comment.click();
+  await hold.asked;
+  await expect(comment).not.toBeChecked();
+  hold.release();
+  await expect(comment).toBeChecked();
+  await expect(change).not.toBeChecked();
+  expect(second.access.comment).toBe(false);
+  expect(orchard.sent().find((one) => one.path === path)?.body).toMatchObject({ number: 1, shown: "first", action: "comment", allow: true });
+  await controls.getByRole("button", { name: "I read what changed" }).first().click();
+  await comment.click();
+  await expect(comment).not.toBeChecked();
+  await audit(page);
+});
+
+test("one question lists earlier publications and leaves out a changed link", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  mock.earlierPublications = ["Show the bill", "Try the new menu", "Add delivery"].map((task, i) => ({
+    linkId: `link-${i}`, artifactId: `a-${i}`, taskId: `t-${i}`, task, title: `Pull request #${i + 7}`, comment: i !== 1, change: i !== 0, shown: `was-${i}`,
+  }));
+  const hold = holdRequest(mock, "POST", "/api/links/earlier");
+  await orchard.open("");
+  const list = page.getByRole("region", { name: "Let these go on by themselves as before?" });
+  await expect(list.getByRole("checkbox")).toHaveCount(3);
+  await list.getByRole("checkbox", { name: "Try the new menu" }).uncheck();
+  await list.getByRole("button", { name: "Let them go on" }).click();
+  await hold.asked;
+  mock.earlierPublications[2]!.shown = "changed";
+  hold.release();
+  await expect(page.getByText(/Changed or closed, left out: Pull request #9/).first()).toBeVisible();
+  const body = orchard.sent().find(({ path }) => path === "/api/links/earlier")?.body;
+  expect(body).toMatchObject({ links: [
+    { linkId: "link-0", shown: "was-0", allow: true },
+    { linkId: "link-1", shown: "was-1", allow: false },
+    { linkId: "link-2", shown: "was-2", allow: true },
+  ] });
+});

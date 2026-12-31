@@ -193,11 +193,15 @@ impl Desk {
     }
 
     fn allow_comment(&self, ticket: &Value) {
+        self.allow(ticket, "comment");
+    }
+
+    fn allow(&self, ticket: &Value, action: &str) {
         let shown = self.host.get(&at(ticket, ""));
         let link = &shown["links"][0];
-        assert_eq!(link["access"]["comment"], false, "{link}");
+        assert_eq!(link["access"][action], false, "{link}");
         let route = format!("/api/links/{}/access", text(&link["id"]));
-        self.host.tap(&route,&json!({"number":link["number"],"shown":link["access"]["shown"],"action":"comment","allow":true}));
+        self.host.tap(&route,&json!({"number":link["number"],"shown":link["access"]["shown"],"action":action,"allow":true}));
     }
 
     fn link(&self, name: &str) -> Value {
@@ -1031,6 +1035,8 @@ fn what_an_update_takes_away_rests_alone_and_a_rule_only_for_what_changed() {
         desk.host.tap(&desk.rules(""), &rule);
     }
     desk.set(&over(by_bot(Value::Null), json!({})));
+    desk.allow_comment(&ticket);
+    desk.allow(&ticket, "change");
     let rests = || {
         let now = desk.host.get(&at(&ticket, ""));
         let all = now["rules"].as_array().unwrap().iter();
@@ -1259,6 +1265,7 @@ fn where_nobody_knows_the_place_no_rule_does_what_is_different_somewhere() {
     let known = desk.host.get(&at(&ticket, ""));
     let finish = can(&known, "finish").unwrap();
     assert_eq!(finish.get("unsure"), None, "{known}");
+    desk.allow(&ticket, "change");
     lets(finish, "by_itself", 2);
     until("finished", || {
         (desk.says("nowhere")["column"] == "Done").then_some(())
@@ -1364,6 +1371,7 @@ fn taking_all_of_it_away_says_first_what_happens_at_once() {
     );
     let yes = json!({"after": kind["override"]["number"], "files": kind["shown"]});
     desk.host.tap(&format!("{KIND}/override/remove"), &yes);
+    desk.allow(&ticket, "change");
     until("finished", || {
         (desk.says("menu")["column"] == "Done").then_some(())
     });
@@ -1542,6 +1550,25 @@ fn linking_a_ticket_gives_neither_task_the_right_to_comment() {
     desk.host
         .tap("/api/artifacts", &desk.to_link_to(&other, "shared", true));
     let shown = desk.waits(&first);
+    let waiting = || {
+        let inbox = desk.host.get("/api/inbox");
+        let mut tasks: Vec<_> = inbox["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|one| {
+                one["kind"] == "action"
+                    && one["artifactId"] == first["id"]
+                    && one.get("actionId").is_none()
+            })
+            .map(|one| text(&one["taskId"]).to_owned())
+            .collect();
+        tasks.sort();
+        tasks
+    };
+    let mut both = [desk.task.clone(), other.clone()];
+    both.sort();
+    assert_eq!(waiting(), both);
     assert_eq!(desk.comments("shared"), [""; 0]);
     let link = &shown["links"][0];
     assert_eq!(link["taskId"], desk.task);
@@ -1558,6 +1585,7 @@ fn linking_a_ticket_gives_neither_task_the_right_to_comment() {
     assert_eq!(now["links"][0]["access"]["comment"], true);
     assert_eq!(now["links"][0]["access"]["change"], false);
     assert_eq!(now["links"][1]["access"]["comment"], false);
+    assert_eq!(waiting(), [other]);
     assert_eq!(desk.host.refused(&route, &grant).0, 409);
     assert_eq!(desk.comments("shared"), ["Tell the shop"]);
 }

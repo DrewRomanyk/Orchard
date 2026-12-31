@@ -1878,11 +1878,20 @@ fn one_question_for_earlier_publications_grants_only_the_choices_still_on_screen
             .all(|one| one["change"] == true && one["comment"] == false)
     );
     assert_eq!(place.number("SELECT count(*) FROM link_access"), Some(0));
-    assert!(inbox["items"].as_array().unwrap().iter().all(|item| {
-        !earlier
-            .iter()
-            .any(|one| one["artifactId"] == item["artifactId"])
-    }));
+    let permissions: Vec<_> = inbox["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["kind"] == "action" && item.get("actionId").is_none())
+        .collect();
+    assert_eq!(permissions.len(), 2, "{inbox}");
+    for permission in permissions {
+        assert!(
+            earlier
+                .iter()
+                .all(|one| one["artifactId"] != permission["artifactId"])
+        );
+    }
     host.stop();
     place.sql(&format!(
         "UPDATE sendings SET stood='closed' WHERE id='{}'",
@@ -1895,6 +1904,22 @@ fn one_question_for_earlier_publications_grants_only_the_choices_still_on_screen
         let answer = host.tap("/api/links/earlier", &body);
         assert_eq!(answer["skipped"], json!([links[2]]));
     }
+    let unchecked = earlier
+        .iter()
+        .find(|one| one["linkId"] == links[1])
+        .unwrap();
+    let page = host.get(&format!(
+        "/api/artifacts/{}",
+        text(&unchecked["artifactId"])
+    ));
+    assert_eq!(page["links"][0]["access"]["change"], false);
+    let versions = || place.rows("SELECT id||':'||number FROM artifact_links ORDER BY id");
+    let before = versions();
+    let another = json!({"links":answers,"requestId":new_id()});
+    let answer = host.tap("/api/links/earlier", &another);
+    let ids: Vec<_> = earlier.iter().map(|one| &one["linkId"]).collect();
+    assert_eq!(answer["skipped"], json!(ids));
+    assert_eq!(versions(), before);
     assert_eq!(
         place.rows("SELECT link||':'||action FROM link_access"),
         [format!("{}:change", links[0])]

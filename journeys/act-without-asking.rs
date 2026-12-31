@@ -266,6 +266,8 @@ fn an_agent_does_what_it_may_and_the_rest_is_a_draft() {
     let link = &theirs["links"][0];
     let seen = json!({"number": link["number"], "role": link["role"], "wants": []});
     host.tap(&format!("/api/links/{}", text(&link["id"])), &seen);
+    assert_eq!(propose(&other["artifact"], "19")["state"], "asks");
+    allow_changes(host, &theirs, &desk.task);
     assert_eq!(propose(&other["artifact"], "21")["state"], "did");
 
     // The kind says what every rule needs. Nobody chose it here, and the owner reads it.
@@ -833,6 +835,16 @@ impl Desk {
         self.host.tap(&format!("{path}/drop"), &dropping(&shown));
         let up = json!({"publication": approval(&shown)["publication"]});
         self.host.tap(&format!("{path}/take-up"), &up);
+        for one in self.host.get("/api/artifacts").as_array().unwrap() {
+            if one["links"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|link| link["taskId"] == task)
+            {
+                allow_changes(&self.host, one, task);
+            }
+        }
     }
 
     /// What rules would do once they act again, if that is another list than this one.
@@ -1248,6 +1260,7 @@ fn a_rule_rests_in_a_pause_and_after_changed_files_and_one_tap_ends_all() {
     let shown = look(host, &artifact);
     assert!(rests(&shown).contains("have changed"), "{shown}");
     assert_eq!(desk.acts(), 0);
+    allow_changes(host, &shown, &desk.task);
     desk.let_act("by_itself", if_passed(50));
     desk.until_acted(&artifact, 1);
     assert_eq!(desk.outside.says("new-menu")["percent"], 50);
@@ -1533,7 +1546,7 @@ fn unlink_during_the_last_look_and_restart_never_revives_permission() {
     assert_ne!(new["id"], old["id"]);
     assert_eq!(new["access"]["change"], false);
     let stale = json!({"number":old["number"],"shown":old["access"]["shown"],"action":"change","allow":true});
-    assert_eq!(host.refused(&format!("{path}/access"), &stale).0, 409);
+    assert_eq!(host.refused(&format!("{path}/access"), &stale).0, 404);
     let shown = look(&host, &again);
     assert_eq!(shown["rules"][0]["missing"], "change");
     assert_eq!(desk.outside.says("new-menu")["percent"], 10);

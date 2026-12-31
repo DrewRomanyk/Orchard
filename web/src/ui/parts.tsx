@@ -3,6 +3,7 @@ import { createPortal, flushSync } from "react-dom";
 import type { Loaded } from "../api/host.ts";
 import type { Check, Command } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
+import { TickMark } from "../components/choice.tsx";
 import { ChevronRight } from "../components/icons.tsx";
 import { Inert } from "../text/Text.tsx";
 import { firstFailure } from "./failure.ts";
@@ -84,8 +85,8 @@ export function Act<T extends object>({ checked, children, shown, onAct, change,
       id={i === 0 ? own : undefined}
       type="button"
       title={title}
-      className={cn(buttonVariants({ variant: disabled ? "outline" : LOOKS[look], size }), look === "first" && "border-primary bg-accent text-primary", "font-sans transition-none", IS_OFF, className)}
-      role={checked === undefined ? undefined : "switch"}
+      className={cn(checked !== undefined ? "flex min-h-touch cursor-pointer items-center gap-2 text-sm font-semibold" : buttonVariants({ variant: disabled ? "outline" : LOOKS[look], size }), look === "first" && "border-primary bg-accent text-primary", "font-sans transition-none", IS_OFF, className)}
+      role={checked === undefined ? undefined : "checkbox"}
       aria-checked={checked}
       aria-disabled={disabled}
       aria-describedby={[about, reason && id].filter(Boolean).join(" ") || undefined}
@@ -110,6 +111,7 @@ export function Act<T extends object>({ checked, children, shown, onAct, change,
         onAct(facts);
       }}
     >
+      {checked !== undefined && <TickMark checked={checked} />}
       {name}
     </button>
   );

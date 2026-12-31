@@ -70,7 +70,7 @@ function inList(line: T.LogLine): T.LogLine {
 }
 
 export class Mock {
-  earlier: T.EarlierPublication[] = [];
+  earlierPublications: T.EarlierPublication[] = [];
   world: World;
   code = "orchard-demo";
   /** False makes every connection drop, as if the Host had stopped. */
@@ -878,7 +878,7 @@ export class Mock {
     const threads = this.threads.waiting();
     return {
       sorted: this.home.sorted, lines: this.home.lines({ items, asks, leads, proposals, drafts, threads }, this.threads.list()),
-      ...(this.earlier.length > 0 && { earlier: this.earlier }),
+      ...(this.earlierPublications.length > 0 && { earlier: this.earlierPublications }),
       items, asks, leads, proposals, drafts, leftRuns: this.world.leftRuns.length,
       threads,
       kinds: this.artifacts.kinds.filter(({ id, changed }) => changed.length > 0 && [...this.artifacts.all.values()].some((one) => one.kindId === id)).map(({ id }) => id),
@@ -1400,8 +1400,8 @@ export class Mock {
     }
     if (kind === "links" && id === "earlier") {
       const { links } = body as T.AllowEarlier;
-      const skipped = links.filter(({ linkId, shown }) => !this.earlier.some((one) => one.linkId === linkId && one.shown === shown)).map(({ linkId }) => linkId);
-      this.earlier = this.earlier.filter(({ linkId }) => skipped.includes(linkId));
+      const skipped = links.filter(({ linkId, shown }) => !this.earlierPublications.some((one) => one.linkId === linkId && one.shown === shown)).map(({ linkId }) => linkId);
+      this.earlierPublications = this.earlierPublications.filter(({ linkId }) => skipped.includes(linkId));
       return { skipped };
     }
     if (kind === "artifacts" && !id) return this.artifacts.shown(repeat ?? this.artifacts.link(body));

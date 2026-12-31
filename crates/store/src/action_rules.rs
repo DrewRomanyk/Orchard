@@ -656,9 +656,9 @@ impl Store {
                 let of = (&**task, &*rule.says);
                 let asked = asked_owner(&mut tx, here, &there.reading.version, of).await?;
                 all.push(RuleHere {
-                    missing: access
-                        .as_ref()
-                        .and_then(|access| access.missing(&there.kind, kind, action)),
+                    missing: access.as_ref().and_then(|access| {
+                        access.missing(&there.kind, kind, action, &rule.choice.says_already())
+                    }),
                     asked_owner: !asked.is_empty(),
                     asks_anew: !asked.is_empty() && !is_settled(&asked),
                     came_back,
@@ -820,15 +820,16 @@ impl Store {
         }))
     }
 
-    pub async fn account_changed(
+    pub async fn rule_did_not_start(
         &self,
         space: &str,
         plan: &PreparedAction,
         now: i64,
         why: &str,
+        refused: bool,
     ) -> Result<()> {
         let mut tx = self.write().await?;
-        plan.stopped(&mut tx, space, now, why).await?;
+        plan.stopped(&mut tx, space, now, why, refused).await?;
         tx.commit().await
     }
 
@@ -904,7 +905,7 @@ impl Store {
                 Err(NotNow::Held(_)) => "Another request is in the way.",
                 _ => "The rule, approval or work changed before it could be sent.",
             };
-            plan.stopped(tx, space, now, reason).await?;
+            plan.stopped(tx, space, now, reason, false).await?;
             Ok(Err(reason))
         })
         .await
@@ -1020,6 +1021,7 @@ impl PreparedAction {
         space: &str,
         now: i64,
         reason: &str,
+        refused: bool,
     ) -> Result<()> {
         if let Some((id, _, _)) = &self.draft {
             sqlx::query(
@@ -1032,11 +1034,14 @@ impl PreparedAction {
             .await?;
         } else {
             let id = new_id(tx, "x").await?;
-            sqlx::query("INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,task,at,ended_at,says)
-                SELECT ?,?,?,?,?,?,?,?,'outdated','rule',?,?,?,? WHERE EXISTS(SELECT 1 FROM tasks WHERE space=? AND id=?)
+            sqlx::query("INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,task,at,ended_at,says,operation,decided_by,rule,decided_at)
+                SELECT ?,?,?,?,?,?,?,?,?,'rule',?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM tasks WHERE space=? AND id=?)
                 AND EXISTS(SELECT 1 FROM artifacts WHERE space=? AND id=?)")
                 .bind(space).bind(id).bind(&self.artifact).bind(&self.action).bind(values_json(&self.input)).bind(&self.version)
-                .bind(&self.kind.digest).bind(json(&self.words)).bind(&self.task).bind(now).bind(now).bind(reason)
+                .bind(&self.kind.digest).bind(json(&self.words)).bind(if refused {"refused"} else {"outdated"})
+                .bind(&self.task).bind(now).bind(now).bind(reason)
+                .bind(refused.then_some(&self.operation)).bind(refused.then_some(&self.rule.by))
+                .bind(refused.then_some(&self.rule.says)).bind(refused.then_some(now))
                 .bind(space).bind(&self.task).bind(space).bind(&self.artifact).execute(tx).await?;
         }
         Ok(())
@@ -1441,9 +1446,13 @@ async fn allowed(
     }
     if let Some(access) =
         crate::artifact_access::read(tx, space, place.artifact, place.task, wanted.kind).await?
-        && access
-            .missing(&there.kind, wanted.kind, place.action)
-            .is_some()
+        && !access.allows(
+            &there.kind,
+            wanted.kind,
+            place.action,
+            &rule.choice.says_already(),
+            &input,
+        )
     {
         return Ok(Err(NotNow::Rule(No::NotTheirs).into()));
     }
@@ -1987,35 +1996,6 @@ async fn end(
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_rule_from_before_reads_and_writes_as_it_was() -> Result<()> {
-        let before = r#"{"conditions":[["checks",{"is":"passed"}]],"input":{},"every_hours":null}"#;
-        let old = choice("by_itself", before)?;
-        assert_eq!((&old.ready, old.again), (&None, None));
-        assert_eq!(stored(&old), before);
-
-        let part = Condition {
-            of: Of::Part("acme/e2e".into()),
-            test: Test::Is(Value::Text("passed".into())),
-        };
-        let new = Choice {
-            conditions: vec![part],
-            ready: Some("all_agreed".into()),
-            again: Some(Again {
-                tries: 2,
-                minutes: 9,
-            }),
-            ..old
-        };
-        assert_eq!(choice("by_itself", &stored(&new))?, new);
-        Ok(())
-    }
-}
-
 pub(crate) async fn without_asking(
     tx: &mut SqliteConnection,
     space: &str,
@@ -2054,4 +2034,33 @@ pub(crate) async fn without_asking(
         }
     }
     Ok(all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rule_from_before_reads_and_writes_as_it_was() -> Result<()> {
+        let before = r#"{"conditions":[["checks",{"is":"passed"}]],"input":{},"every_hours":null}"#;
+        let old = choice("by_itself", before)?;
+        assert_eq!((&old.ready, old.again), (&None, None));
+        assert_eq!(stored(&old), before);
+
+        let part = Condition {
+            of: Of::Part("acme/e2e".into()),
+            test: Test::Is(Value::Text("passed".into())),
+        };
+        let new = Choice {
+            conditions: vec![part],
+            ready: Some("all_agreed".into()),
+            again: Some(Again {
+                tries: 2,
+                minutes: 9,
+            }),
+            ..old
+        };
+        assert_eq!(choice("by_itself", &stored(&new))?, new);
+        Ok(())
+    }
 }

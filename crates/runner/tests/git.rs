@@ -3650,9 +3650,8 @@ fn one_commit_one_branch_and_one_pull_request_however_often_it_is_asked_for() {
     other.author = "Kim, <kim@example.com>".into();
     let said = there.desk.project.commit_to_send(&other).unwrap_err();
     assert!(said.to_string().contains("another commit"), "{said}");
-    for _ in 0..2 {
-        assert_eq!(there.send(), Ok(ours(7)));
-    }
+    assert_eq!(there.send(), Ok(created(7)));
+    assert_eq!(there.send(), Ok(ours(7)));
     assert_eq!(there.posts(), 1);
     let added = format!("{main}orchard/t1-alarms {}\n", there.one.commit);
     assert_eq!(there.branches(), added);
@@ -3700,7 +3699,7 @@ fn a_lost_answer_is_looked_for() {
     assert_eq!(look(true).unwrap().got, none);
     let before = there.branches();
     there.gh("");
-    assert_eq!(there.send_after(half.got), Ok(ours(7)));
+    assert_eq!(there.send_after(half.got), Ok(created(7)));
     assert_eq!(there.branches(), before);
 
     // Nobody can be asked any more, so nobody knows.
@@ -3725,7 +3724,7 @@ fn a_draft_is_asked_for_in_words_that_github_knows() {
     let mut there = There::new();
     there.one.draft = true;
     // It says what is there, and not what was asked for.
-    assert_eq!(there.send(), Ok(ours(7)));
+    assert_eq!(there.send(), Ok(created(7)));
     let all = fs::read_to_string(there.path("all")).unwrap();
     let as_draft = all.replace(r#""number":7"#, r#""number":7,"draft":true"#);
     fs::write(there.path("all"), as_draft).unwrap();
@@ -3795,6 +3794,7 @@ fn one_that_somebody_else_opens_counts_once_it_is_there() {
         // Without a number of its own it can be the one of somebody else.
         let opened_7 = Opened {
             by_us: said == did(),
+            created: said == did(),
             ..ours(7)
         };
         assert_eq!(opened, Ok(opened_7));
@@ -3812,7 +3812,7 @@ fn one_that_somebody_else_opens_counts_once_it_is_there() {
     });
     let more = Opened {
         as_sent: false,
-        ..ours(7)
+        ..created(7)
     };
     assert_eq!(opened, Ok(more));
 
@@ -3832,7 +3832,9 @@ fn only_the_one_with_our_account_and_our_words_is_ours_after_a_lost_answer() {
             .iter()
             .for_each(|name| fs::write(there.path(name), "").unwrap());
         there.gh("exit 1");
-        assert_eq!(there.send().unwrap().by_us, files.is_empty());
+        let found = there.send().unwrap();
+        assert_eq!(found.by_us, files.is_empty());
+        assert!(!found.created);
         let mut all: serde_json::Value =
             serde_json::from_slice(&fs::read(there.path("all")).unwrap()).unwrap();
         change(&mut all[0]);
@@ -3842,6 +3844,7 @@ fn only_the_one_with_our_account_and_our_words_is_ours_after_a_lost_answer() {
             panic!("it has our commit")
         };
         assert_eq!(opened.number, all[0]["number"].as_u64().unwrap());
+        assert!(!opened.created);
         opened.by_us
     };
     assert!(by_us(&|_| {}, &[]));
@@ -3908,7 +3911,7 @@ fn nothing_leaves_if_the_last_question_before_the_push_says_no() {
 fn a_push_whose_answer_is_lost_goes_on_once_the_branch_is_there() {
     let there = There::new();
     there.hook("post-receive", "kill -9 $PPID");
-    assert_eq!(there.send(), Ok(ours(7)));
+    assert_eq!(there.send(), Ok(created(7)));
     assert_eq!(there.posts(), 1);
 }
 
@@ -3922,7 +3925,7 @@ fn a_push_that_ends_without_a_clear_no_can_still_arrive() {
     assert_eq!(there.branches(), before, "it is not there yet");
     assert_eq!(half.got, got(Known::Maybe, Known::No), "{half:?}");
     there.hook("pre-receive", "");
-    assert_eq!(there.send_after(half.got), Ok(ours(7)));
+    assert_eq!(there.send_after(half.got), Ok(created(7)));
     assert_eq!(there.posts(), 1);
 }
 
@@ -3958,6 +3961,7 @@ fn one_that_somebody_went_on_with_is_found_by_our_commit() {
         as_sent: false,
         merged_as: None,
         by_us: false,
+        created: false,
     };
     assert_eq!(there.send_after(sent), Ok(found));
 
@@ -3977,7 +3981,7 @@ fn one_that_somebody_went_on_with_is_found_by_our_commit() {
 
     // Before the first try there is nothing to find.
     fs::write(there.path("all"), serde_json::json!(all).to_string()).unwrap();
-    assert_eq!(there.send(), Ok(ours(7)));
+    assert_eq!(there.send(), Ok(created(7)));
 }
 
 #[test]
@@ -4012,6 +4016,13 @@ fn a_branch_with_more_than_ours_is_no_missing_one() {
     assert_eq!(there.posts(), 1);
 }
 
+fn created(number: u64) -> Opened {
+    Opened {
+        created: true,
+        ..ours(number)
+    }
+}
+
 fn ours(number: u64) -> Opened {
     Opened {
         number,
@@ -4020,6 +4031,7 @@ fn ours(number: u64) -> Opened {
         as_sent: true,
         merged_as: None,
         by_us: true,
+        created: false,
     }
 }
 
@@ -4081,7 +4093,7 @@ fn a_branch_that_was_merged_and_removed_does_not_come_back() {
         all.to_string().replace(commit, &"2".repeat(40)),
     )
     .unwrap();
-    assert_eq!(there.send(), Ok(ours(7)));
+    assert_eq!(there.send(), Ok(created(7)));
 }
 
 #[test]
@@ -4104,7 +4116,7 @@ fn one_from_a_copy_of_the_repository_or_behind_a_full_list_is_never_taken_for_ou
     assert_eq!(there.posts(), 0);
     // The same owner has a copy with a branch of the same name and the same commit.
     list(vec![one(there.one.commit.as_str(), "tide/copy")]);
-    assert_eq!(there.send(), Ok(ours(7)));
+    assert_eq!(there.send(), Ok(created(7)));
 }
 
 #[test]
@@ -4129,6 +4141,7 @@ fn what_somebody_changed_in_between_is_said() {
         as_sent: false,
         merged_as: None,
         by_us: true,
+        created: true,
     };
     assert_eq!(has(&[ours_there, &other]), Ok(opened));
     let without = has(&[&other]).unwrap_err();

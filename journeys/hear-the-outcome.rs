@@ -112,7 +112,7 @@ impl Desk {
         let project = host.add_project(&outside.place);
         let task = host.add_task(&project, "New menu");
         agree(&host);
-        let artifact = link(&host, &outside, "new-menu", &task);
+        let artifact = link_with_changes(&host, &outside, "new-menu", &task);
         Self {
             host,
             outside,
@@ -451,7 +451,7 @@ fn waits_and_says_so(says_no: bool) {
         let no = format!("/api/actions/{}/decline", text(&asks["then"][0]["id"]));
         host.tap(&no, &json!({}));
         let other = host.add_task(&desk.project, "Old menu");
-        link(host, &desk.outside, "new-menu", &other);
+        link_with_changes(host, &desk.outside, "new-menu", &other);
         host.tap(&format!("{path}/drop"), &dropping(&host.task(task)));
     }
     assert_eq!(told(), <[Value; 0]>::default(), "it can still come soon");
@@ -584,6 +584,7 @@ fn a_line_for_a_bot_stands_in_and_the_job_of_the_bot_tells_how_it_went() {
         "/api/kinds/example%2Fswitch-file/override",
         &json!({"text": acme.to_string(), "after": 0, "files": files}),
     );
+    allow_changes(&desk.host, &desk.artifact, &desk.task);
     let now = desk.look();
     let can = now["can"].as_array().unwrap();
     let off = can.iter().find(|one| one["name"] == "turn_off").unwrap();

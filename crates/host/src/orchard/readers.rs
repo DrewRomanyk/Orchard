@@ -607,20 +607,20 @@ impl Orchard {
                 let Some(title) = linked.title(&one.artifact) else {
                     continue;
                 };
-                if let Some(shown) = one.earlier {
-                    if !task.plan.held {
-                        earlier.push(crate::types::EarlierPublication {
-                            link_id: one.link,
-                            task_id: one.task,
-                            artifact_id: one.artifact,
-                            title: title.into(),
-                            task: task.title.clone(),
-                            comment: one.comment,
-                            change: one.change,
-                            shown,
-                        });
-                        continue;
-                    }
+                if let Some(shown) = one.earlier
+                    && !task.plan.held
+                {
+                    earlier.push(crate::types::EarlierPublication {
+                        link_id: one.link,
+                        task_id: one.task,
+                        artifact_id: one.artifact,
+                        title: title.into(),
+                        task: task.title.clone(),
+                        comment: one.comment,
+                        change: one.change,
+                        shown,
+                    });
+                    continue;
                 }
                 items.push(InboxItem {
                     id: format!("{}:access:{}", task.id, one.link),

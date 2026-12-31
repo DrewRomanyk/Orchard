@@ -1,6 +1,7 @@
 import { useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { AccessResult, AllowEarlier, Artifact, ArtifactLink, EarlierPublication, SetTaskAccess } from "../api/types.ts";
+import { Tick } from "../components/choice.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act } from "../ui/parts.tsx";
@@ -18,19 +19,19 @@ export function Permission({ artifact, link, action }: { artifact: Artifact; lin
     { id: "the link", number: "this permission", shown: "the task or its rules", action: "this action", allow: "this permission" });
   if (on === undefined) return null;
   return (
-    <Act change={save} shown={shown} checked={on} size="sm" onAct={({ id, ...body }) => void save.send<Artifact, SetTaskAccess>(`${paths.link(id)}/access`, body, {
+    <Act change={save} shown={shown} checked={on} onAct={({ id, ...body }) => void save.send<Artifact, SetTaskAccess>(`${paths.link(id)}/access`, body, {
       shows: paths.read.artifact(artifact.id),
       say: body.allow ? `${words[body.action]} is on for this task` : `${words[body.action]} is off for this task`,
     })}>
-      {words[action]} <span aria-hidden="true">{on ? "On" : "Off"}</span>
+      {words[action]}
     </Act>
   );
 }
 
 export function TaskPermissions({ artifact, link }: { artifact: Artifact; link: ArtifactLink }) {
   return (
-    <section aria-label="Access for this task" className="flex flex-wrap items-center gap-2">
-      <h3 className="text-sm font-semibold">Agents and rules for this task</h3>
+    <section aria-label="Access for this task" className="flex flex-wrap items-center gap-x-4">
+      <h3 className="basis-full text-sm font-semibold sm:basis-auto">May do here by itself</h3>
       <Permission artifact={artifact} link={link} action="comment" />
       <Permission artifact={artifact} link={link} action="change" />
     </section>
@@ -44,13 +45,13 @@ export function PublishedBefore({ links }: { links: EarlierPublication[] }) {
   const shown = useShown({ links, choices }, { links: "the pull requests or their rules", choices: () => undefined });
   return (
     <section aria-labelledby="before-update" className={cardVariants({ tone: "needs" })}>
-      <h3 id="before-update" className="font-semibold">Published for these tasks before the update</h3>
+      <h3 id="before-update" className="font-semibold">Let these go on by themselves as before?</h3>
+      <p className="text-sm text-muted-foreground">Published for these tasks before the update</p>
       {choices.map(({ linkId, taskId, artifactId, task, title, comment, change, allow }) => (
         <div className="flex flex-wrap items-center gap-x-3" key={linkId}>
-          <label className="flex min-h-9 min-w-0 items-center gap-2 touch:min-h-touch">
-            <input type="checkbox" checked={allow} disabled={save.busy} onChange={() => setLeftOut((all) => allow ? [...all, linkId] : all.filter((id) => id !== linkId))} />
+          <Tick checked={allow} disabled={save.busy || shown.changed.length > 0} onTick={(yes) => setLeftOut((all) => yes ? all.filter((id) => id !== linkId) : [...all, linkId])}>
             <Inert text={task} />
-          </label>
+          </Tick>
           <a href={href(["tasks", taskId], { panel: artifactPanel(taskId, artifactId) })}><Inert text={title} /></a>
           <span className="text-sm text-muted-foreground">{[comment && words.comment, change && words.change].filter(Boolean).join(", ")}</span>
         </div>
@@ -60,7 +61,7 @@ export function PublishedBefore({ links }: { links: EarlierPublication[] }) {
         void save.send<AccessResult, AllowEarlier>(paths.earlier, { links: picked }, {
           say: ({ skipped }) => skipped.length === 0 ? "The rules can continue for your selection" : `Changed or closed, left out: ${was.links.filter(({ linkId }) => skipped.includes(linkId)).map(({ title }) => title).join(", ")}`,
         });
-      }}>Let these rules continue</Act>
+      }}>Let them go on</Act>
     </section>
   );
 }

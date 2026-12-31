@@ -178,6 +178,29 @@ impl World {
         Ok(world)
     }
 
+    async fn allow_jobs(&self) -> Result<()> {
+        let store = &self.desk.store;
+        done(
+            store
+                .agree_to_kind(tap(), "pulls", "files", &BTreeMap::new())
+                .await?,
+        );
+        let access = store
+            .link_access("home", &self.ids.artifact, &self.task, &self.kind)
+            .await?
+            .unwrap();
+        assert_eq!(access.change, Some(false));
+        let grant = orchard_store::AccessChange {
+            link: self.ids.link.clone(),
+            number: 1,
+            shown: access.shown,
+            action: "change".into(),
+            allow: true,
+        };
+        done(store.set_access(tap(), &grant, &self.kind, 1).await?);
+        Ok(())
+    }
+
     /// Everything that is ready merges by itself.
     async fn by_itself() -> Result<Self> {
         let world = Self::open().await?;
@@ -660,6 +683,7 @@ async fn a_missing_part_uses_up_no_try_and_a_failed_one_is_a_real_reason() -> Re
     };
     let missing = || vec![is(part(E2E), text("missing"))];
     let world = World::open().await?;
+    world.allow_jobs().await?;
     world.rule(MERGE, conditions(), None).await?;
     world.rule(CI, missing(), None).await?;
     assert_eq!(world.holds(MERGE).await?, NotNow::Rule(No::Condition(1)));
@@ -1696,6 +1720,7 @@ async fn an_action_without_an_outcome_to_come_stays_once_for_each_version() -> R
 #[tokio::test]
 async fn what_the_source_cannot_tell_is_not_missing() -> Result<()> {
     let world = World::open().await?;
+    world.allow_jobs().await?;
     world
         .rule(CI, vec![is(part(E2E), text("missing"))], None)
         .await?;

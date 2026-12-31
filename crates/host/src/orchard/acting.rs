@@ -281,6 +281,7 @@ impl Orchard {
             Last::Rule(plan) => Some(plan.clone()),
             _ => None,
         };
+        let immediate = !known.kind.asks_before.contains(&asked.runs);
         let (old, only_asks) = (asked.id.clone(), asked.only_asks);
         let host = tokio::runtime::Handle::current();
         let orchard = self.clone();
@@ -336,7 +337,7 @@ impl Orchard {
             };
             // A kind that never asks can write as soon as it starts.
             if matches!(asked.last, Last::Rollout | Last::Rule(_))
-                && !kind.asks_before.contains(&asked.runs)
+                && immediate
                 && let Err(why) = decide()
             {
                 return (id, Acted::Refused(why), decision);
@@ -355,9 +356,19 @@ impl Orchard {
             };
             (id, end, decision)
         });
-        let (mut id, acted, decision) = ran
-            .await
-            .unwrap_or_else(|why| (old, Acted::Refused(why), Decision::Failed));
+        let result = ran.await;
+        if immediate
+            && let (Some(plan), Err(why)) = (&pending, &result)
+            && !self.is_closing()
+        {
+            // A refusal to run these files used to be recorded before the last check moved to launch.
+            self.store
+                .rule_did_not_start(SPACE, plan, now(), why, true)
+                .await?;
+            return Ok(Finished::Undecided);
+        }
+        let (mut id, acted, decision) =
+            result.unwrap_or_else(|why| (old, Acted::Refused(why), Decision::Failed));
         if let Some(plan) = pending {
             match (decision, &acted) {
                 (Decision::Saved, _) => {}
@@ -370,7 +381,9 @@ impl Orchard {
                 }
                 (Decision::Failed, _) => return Ok(Finished::Undecided),
                 (Decision::NotAsked, Acted::AccountChanged(why)) => {
-                    self.store.account_changed(SPACE, &plan, now(), why).await?;
+                    self.store
+                        .rule_did_not_start(SPACE, &plan, now(), why, false)
+                        .await?;
                     return Ok(Finished::Undecided);
                 }
                 // A refusal before the question uses a try, unless local authority ended first.

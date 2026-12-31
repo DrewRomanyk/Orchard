@@ -110,15 +110,19 @@ impl Post {
     }
 
     async fn allow_changes(&self) -> Result<()> {
+        self.allow_for(&self.task).await
+    }
+
+    async fn allow_for(&self, task: &str) -> Result<()> {
         let store = &self.desk.store;
         let before = store
             .artifact("home", &self.ids.artifact)
             .await?
             .unwrap()
             .artifact;
-        let link = before.links.iter().find(|l| l.task == self.task).unwrap();
+        let link = before.links.iter().find(|l| l.task == task).unwrap();
         let access = store
-            .link_access("home", &self.ids.artifact, &self.task, &self.kind)
+            .link_access("home", &self.ids.artifact, task, &self.kind)
             .await?
             .unwrap();
         assert_eq!(access.change, Some(false));
@@ -221,11 +225,15 @@ impl Post {
     }
 
     async fn wants(&self, worker: &Worker) -> Result<String> {
+        self.wants_input(worker, &pages(1)).await
+    }
+
+    async fn wants_input(&self, worker: &Worker, input: &Values) -> Result<String> {
         let call = outside::request();
         let wanted = WantedAction {
             artifact: &self.ids.artifact,
             action: SEND,
-            input: &pages(1),
+            input,
             kind: &self.kind,
             reading: self.reading().await?,
             digest: &self.kind.digest,
@@ -429,6 +437,7 @@ async fn a_second_task_cannot_send_what_a_person_still_has_to_decide() -> Result
             .await?,
     );
     post.task = other;
+    post.allow_changes().await?;
     assert_eq!(
         post.by_rule(None, 2).await?,
         Allowed::No(NotNow::AskedOwner)
@@ -1389,6 +1398,7 @@ async fn each_try_that_was_stopped_says_why() -> Result<()> {
     post.let_act(Who::ByItself).await?;
     let other = post.desk.ready("Write to the other baker").await?;
     link(store, "home", outside::letter("one", &other)).await?;
+    post.allow_for(&other).await?;
     let mut says = vec![];
     for task in [&post.task, &post.task, &other] {
         let look = sqlx::query_scalar("SELECT kept FROM artifacts WHERE id=?");
@@ -1685,6 +1695,7 @@ async fn a_rule_goes_on_for_a_task_that_was_never_dropped() -> Result<()> {
     let no = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
     assert_eq!(post.by_rule(None, 2).await?, no);
     post.task = always;
+    post.allow_changes().await?;
     let id = began(post.by_rule(None, 2).await?);
     post.ends(&id, ActionState::Did).await?;
     // Nobody asks for what was done.
@@ -1703,6 +1714,7 @@ async fn an_agent_also_waits_for_the_owner_in_a_task_that_came_back() -> Result<
     post.let_act(Who::Worker).await?;
     desk.drop(task).await?;
     desk.take_up(task).await?;
+    post.allow_changes().await?;
     let worker = done(desk.start(task, 0).await?).worker;
     let draft = post.wants(&worker).await?;
     let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
@@ -1743,6 +1755,7 @@ async fn what_an_agent_proposed_right_before_the_tap_waits_for_the_owner() -> Re
     post.let_act(Who::Worker).await?;
     desk.drop(task).await?;
     desk.take_up(task).await?;
+    post.allow_changes().await?;
     let worker = done(desk.start(task, 0).await?).worker;
     let draft = post.wants(&worker).await?;
     let rest = desk
@@ -1790,6 +1803,7 @@ async fn what_a_rule_could_do_at_the_tap_and_was_not_listed_still_asks() -> Resu
         post.let_act(Who::ByItself).await?;
         desk.drop(task).await?;
         desk.take_up(task).await?;
+        post.allow_changes().await?;
         if case.contains("unread") {
             sqlx::query(unread).execute(&desk.raw).await?;
         }
@@ -1917,6 +1931,7 @@ async fn what_an_agent_proposes_after_the_tap_goes_by_the_rules() -> Result<()> 
     post.let_act(Who::Worker).await?;
     desk.drop(task).await?;
     desk.take_up(task).await?;
+    post.allow_changes().await?;
     let worker = done(desk.start(task, 0).await?).worker;
     desk.lets_rules_act_as_listed(task).await?;
     let here = (desk.store).rules_here("home", &post.ids.artifact, &post.kind, 2);
@@ -1953,7 +1968,8 @@ impl Post {
             .set_rule(tap(), &self.desk.project, prints, 1);
         done(set.await?);
         self.desk.drop(&self.task).await?;
-        self.desk.take_up(&self.task).await
+        self.desk.take_up(&self.task).await?;
+        self.allow_changes().await
     }
 }
 
@@ -2024,8 +2040,10 @@ async fn a_later_tap_for_one_artifact_holds_nothing_newer() -> Result<()> {
     post.set_rule_at(here, Some(&worker_may), "The agent may")
         .await?;
     post.ids.artifact = third.artifact.clone();
+    post.allow_changes().await?;
     let draft = post.wants(&worker).await?;
     post.ids.artifact = other.artifact;
+    post.allow_changes().await?;
     assert_eq!(post.by_rule(None, 4).await?, rests, "nobody saw this one");
     post.desk.lets_rules_act_as_listed(&task).await?;
     began(post.by_rule(None, 5).await?);
@@ -2055,6 +2073,7 @@ async fn a_question_follows_what_its_rule_wants_now() -> Result<()> {
     post.set_rule(Some(&one_more), "One page more").await?;
     desk.drop(task).await?;
     desk.take_up(task).await?;
+    post.allow_changes().await?;
     let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
     let asked = Allowed::No(NotNow::AskedOwner);
     assert_eq!(post.by_rule(None, 2).await?, rests);
@@ -2184,6 +2203,11 @@ async fn what_was_taken_up_before_the_update_goes_on() -> Result<()> {
         .await?;
     let store = Store::open(&desk.file).await?;
     assert_eq!(store.resting_rules("home", RestsAt::Task(task)).await?, []);
+    assert_eq!(
+        post.by_rule(None, 2).await?,
+        Allowed::No(NotNow::Rule(No::NotTheirs))
+    );
+    post.allow_changes().await?;
     began(post.by_rule(None, 2).await?);
     Ok(())
 }
@@ -2628,6 +2652,7 @@ async fn what_the_owner_allows_everywhere_counts_until_somebody_narrower_says_mo
     let mut post = Post::open().await?;
     done(post.set(Some(&allows("by_itself")), 0).await?);
     post.everywhere(Who::ByItself);
+    post.allow_changes().await?;
     let id = began(post.by_rule(None, 6).await?);
     let sent = post.desk.store.action("home", &id).await?.unwrap();
     assert_eq!(
@@ -3426,5 +3451,25 @@ async fn acceptance_ends_a_grant_and_reopening_cannot_return_it() -> Result<()> 
     let (id, version) = post.desk.completes(&post.task).await?;
     done(store.open_initiative(tap(), &id, version).await?);
     assert!(access().await?.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_agent_cannot_turn_a_change_into_a_merge_with_its_own_words() -> Result<()> {
+    let post = Post::open().await?;
+    let worker = done(post.desk.start(&post.task, 0).await?).worker;
+    let mut choice = if_signed(Who::Worker);
+    choice.input = BTreeMap::from([("text".into(), Limit::Open)]);
+    post.set_rule(Some(&choice), "Send the message").await?;
+    for message in ["/merge", "Thank you"] {
+        let input = Values::from([("text".into(), Value::Text(message.into()))]);
+        let draft = post.wants_input(&worker, &input).await?;
+        let answer = post.by_rule(Some(of(&draft, &worker)), 2).await?;
+        if message == "/merge" {
+            assert_eq!(answer, Allowed::No(NotNow::Rule(No::NotTheirs)));
+        } else {
+            began(answer);
+        }
+    }
     Ok(())
 }

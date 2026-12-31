@@ -925,7 +925,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
     (
         SAYS,
         &[
-            "account_changed",
+            "rule_did_not_start",
             "answer_logs",
             "end_action",
             "cut_off_actions",

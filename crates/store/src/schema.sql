@@ -3818,3 +3818,25 @@ CREATE TRIGGER IF NOT EXISTS access_completed AFTER UPDATE OF confirmed ON initi
     DELETE FROM earlier_publications WHERE space=new.space AND link IN
         (SELECT id FROM artifact_links WHERE space=new.space AND task IN (SELECT task FROM members WHERE space=new.space AND initiative=new.id));
 END;
+
+-- Removing a narrow rule can expose an older one. It was not what ran before the update.
+CREATE TRIGGER IF NOT EXISTS earlier_rule_ended AFTER UPDATE OF ended_at ON action_rules
+WHEN old.ended_at IS NULL AND new.ended_at IS NOT NULL BEGIN
+    DELETE FROM earlier_publications WHERE space=new.space AND link IN
+        (SELECT l.id FROM artifact_links l JOIN tasks t ON t.space=l.space AND t.id=l.task
+            JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
+            WHERE l.space=new.space AND t.project=new.project AND a.kind=new.kind
+            AND (new.task IS NULL OR l.task=new.task) AND (new.artifact IS NULL OR l.artifact=new.artifact));
+END;
+
+CREATE TRIGGER IF NOT EXISTS earlier_override_changed AFTER INSERT ON kind_overrides BEGIN
+    DELETE FROM earlier_publications WHERE space=new.space AND link IN
+        (SELECT l.id FROM artifact_links l JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
+            WHERE l.space=new.space AND a.kind=new.kind);
+END;
+
+CREATE TRIGGER IF NOT EXISTS earlier_request_closed AFTER UPDATE OF stood ON sendings
+WHEN old.stood='open' AND new.stood IS NOT 'open' BEGIN
+    DELETE FROM earlier_publications WHERE space=new.space AND link IN
+        (SELECT id FROM artifact_links WHERE space=new.space AND task=new.task AND artifact=new.artifact);
+END;
