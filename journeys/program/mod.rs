@@ -341,7 +341,10 @@ impl Place {
         })
     }
 
-    fn in_database<T>(&self, work: impl AsyncFnOnce(&mut sqlx::SqliteConnection) -> T) -> T {
+    pub(crate) fn in_database<T>(
+        &self,
+        work: impl AsyncFnOnce(&mut sqlx::SqliteConnection) -> T,
+    ) -> T {
         use sqlx::{ConnectOptions, Connection};
         let database = self.data().join("private/orchard.db");
         let runtime = tokio::runtime::Runtime::new().unwrap();

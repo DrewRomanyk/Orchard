@@ -2374,7 +2374,7 @@ async fn each_change_of_a_task_is_opened_once_for_itself() -> Result<()> {
         let no =
             "INSERT INTO create_wishes(space,id,task,line,phase,generation,by,input,why,how,state,
                 turn,at,ended_by,ended_at)
-            SELECT 'home',?1||'-no',?2,?1,?3,1,'lead','{}','','','declined',1,1,'drew',1";
+            SELECT 'home',?1||'-no',?2,?1,?3,1,'lead','{}','','','declined',1,1,'owner',1";
         let no = sqlx::query(no).bind(line).bind(&task);
         no.bind(&handed.worker.phase).execute(&desk.raw).await?;
     }

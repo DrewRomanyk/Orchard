@@ -407,7 +407,7 @@ impl Store {
         let why = is_another.then_some(APPROVED);
         if !same
             || shown.accepted != newest_yes(&mut tx, space, task).await?
-            || !back_to_earlier(&mut tx, space, task, (shown.left_out, why)).await?
+            || !back_to_earlier(&mut tx, space, task, None, (shown.left_out, why)).await?
             || known.as_deref() != saw
             || without && !needs
             || !optional::fits(&mut tx, space, task, shown.optional).await?

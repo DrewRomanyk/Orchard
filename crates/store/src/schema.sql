@@ -226,9 +226,9 @@ CREATE TABLE IF NOT EXISTS phases (
         CHECK (shares_agent = 0 OR (shares_agent = 1 AND part_of IS NOT NULL AND review = 0)),
     designs INTEGER NOT NULL DEFAULT 0
         CHECK (designs = 0 OR (designs = 1 AND read_only = 1 AND part_of IS NOT NULL)),
-    line TEXT,
     -- Set for whoever reads the logs of this one, which is no step of a task. See `log_readers`.
     rollout TEXT,
+    line TEXT,
     PRIMARY KEY (space, id),
     UNIQUE (space, task, position),
     FOREIGN KEY (space, project) REFERENCES projects (space, id),

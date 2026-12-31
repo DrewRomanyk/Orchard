@@ -1083,9 +1083,55 @@ fn going_back_before_log_readers_restores_the_previous_views_and_data() {
     orchard.stop();
 }
 
+fn before_lines(place: &Place) {
+    place.in_database(async |db| {
+        let old = concat!(
+            "PRAGMA foreign_keys=OFF; PRAGMA legacy_alter_table=ON;",
+            include_str!("one-change-each.sql"),
+            "ALTER TABLE phases DROP COLUMN line;
+             ALTER TABLE sendings DROP COLUMN line;
+             ALTER TABLE create_wishes DROP COLUMN line;
+             DROP TABLE lines;"
+        );
+        sqlx::raw_sql(old).execute(db).await.unwrap();
+    });
+}
+
+#[test]
+fn going_back_before_lines_restores_the_one_change_of_a_task() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Quiet hours");
+    let original = orchard.task(&task);
+    orchard.stop();
+    let previous = make_older(&place);
+    before_lines(&place);
+    let schema = || {
+        place.rows("SELECT sql FROM sqlite_schema WHERE name IN
+        ('phases','sendings','create_wishes','lines','phase_facts','task_results','sent_once','one_wish')
+        ORDER BY name")
+    };
+    let old = schema();
+    assert_eq!(old.len(), 7);
+    let orchard = Orchard::start(&place);
+    assert_eq!(copies(&place), [format!("data-{previous}")].into());
+    assert_eq!(schema().len(), 8);
+    assert_eq!(place.rows("SELECT task FROM lines"), [task.clone()]);
+    assert_eq!(orchard.task(&task)["phases"], original["phases"]);
+    orchard.stop();
+    went_back(&place, &[], &format!("{previous}\n"));
+    assert_eq!(schema(), old);
+    assert_eq!(number(&place), previous);
+    let orchard = start_older(&place);
+    assert_eq!(orchard.task(&task)["phases"], original["phases"]);
+    orchard.stop();
+}
+
 mod before_holds;
 
 fn before_holds(place: &Place) {
+    before_lines(place);
     for change in before_holds::BEFORE_HOLDS {
         place.rows(change);
     }

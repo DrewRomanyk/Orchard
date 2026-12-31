@@ -594,13 +594,13 @@ mod tests {
         (
             "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
                 files,author,title,text,credit,at,sent_by,commit_id,state,line,allowed_by)
-            VALUES ('s','w','t','r','github','','',0,'','','','','','','','',1,'Drew','','half','t-1',1)",
+            VALUES ('s','w','t','r','github','','',0,'','','','','','','','',1,'owner','','half','t-1',1)",
             "SELECT count(*) FROM sendings WHERE rule_ended=0 AND allowed_by IS NOT NULL",
         ),
         (
             "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
                 files,author,title,text,credit,at,sent_by,commit_id,state,line,by_design)
-            VALUES ('s','d','u','r','github','','',0,'','','','','','','','',1,'Drew','','half','u-1',1)",
+            VALUES ('s','d','u','r','github','','',0,'','','','','','','','',1,'owner','','half','u-1',1)",
             "SELECT count(*) FROM sendings WHERE rule_ended=0 AND by_design IS NOT NULL",
         ),
         (

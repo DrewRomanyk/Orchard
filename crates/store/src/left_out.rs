@@ -243,17 +243,35 @@ pub(crate) async fn back_to_earlier(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
+    result: Option<&str>,
     (shown, why): (Option<&str>, Option<&str>),
 ) -> Result<bool> {
-    let now = match crate::lines::first(tx, space, task).await? {
-        Some(line) => left_out(tx, space, &line).await?,
+    let line = match result {
+        Some(result) => lines::of_result(tx, space, result).await?,
+        None => lines::first(tx, space, task).await?,
+    };
+    let now = match &line {
+        Some(line) => left_out(tx, space, line).await?,
         None => None,
     };
     if now.as_ref().map(|now| &*now.id) != shown {
         return Ok(false);
     }
     if let Some(why) = shown.map(|_| WENT_ON).or(why) {
-        ends_waits(tx, space, task, None, why).await?;
+        if let (Some(_), Some(line)) = (result, line) {
+            let phases: Vec<String> =
+                sqlx::query_scalar("SELECT id FROM phases WHERE space=? AND task=? AND line=?")
+                    .bind(space)
+                    .bind(task)
+                    .bind(line)
+                    .fetch_all(&mut *tx)
+                    .await?;
+            for phase in phases {
+                ends_waits(tx, space, task, Some(&phase), why).await?;
+            }
+        } else {
+            ends_waits(tx, space, task, None, why).await?;
+        }
     }
     Ok(true)
 }

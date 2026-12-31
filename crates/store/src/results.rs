@@ -549,6 +549,7 @@ impl Store {
                 &mut tx,
                 space,
                 found.task(),
+                Some(result),
                 (undoes.left_out, Some(OPENED)),
             )
             .await?

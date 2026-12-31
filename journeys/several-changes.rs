@@ -122,7 +122,7 @@ async fn goes_on_without(missing: &[&str], no_changes: bool) -> Result<()> {
     let raw =
         "INSERT INTO create_wishes(space,id,task,phase,generation,by,input,why,how,state,turn,at,
             ended_by,ended_at,line)
-        SELECT 'home',?1,p.task,p.id,1,'agent','{}','','gh',?2,1,1,iif(?2='open',NULL,'drew'),
+        SELECT 'home',?1,p.task,p.id,1,'agent','{}','','gh',?2,1,1,iif(?2='open',NULL,'owner'),
             iif(?2='open',NULL,1),p.line
         FROM phases p WHERE p.task=?3 AND p.position=1";
     for (id, state, task) in [("c1", "declined", &begun), ("c2", "sent", &sent)] {
@@ -145,7 +145,7 @@ async fn goes_on_without(missing: &[&str], no_changes: bool) -> Result<()> {
     let row = "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
             files,author,title,text,credit,at,sent_by,commit_id,state,line)
         VALUES ('home','s1',?1,?2,'github','github.com','tide/timer',0,'main','orchard/x','base','base',
-            'Kim','Alarms','','',1,'drew','sent','sending',?1||'-1')";
+            'Kim','Alarms','','',1,'owner','sent','sending',?1||'-1')";
     let row = sqlx::query(row).bind(&sent).bind(&result);
     row.execute(&desk.raw).await?;
     desk.store.sent("home", ("s1", 1), &state, there).await?;
