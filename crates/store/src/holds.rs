@@ -635,7 +635,7 @@ async fn in_orchard(
     let other = elsewhere(tx, space, artifact).await?;
     let (checked, opposed, by_owner, asked, awaited): (bool, bool, bool, bool, bool) = sqlx::query_as(
         "WITH sent AS (SELECT DISTINCT s.task, s.files FROM sendings s
-                WHERE s.space=?1 AND s.commit_id=?2 AND ?2<>''),
+                WHERE s.space=?1 AND s.commit_id=?2 AND ?2<>'' AND s.artifact=?3 AND s.state='opened'),
             states AS (SELECT c.state FROM sent s JOIN check_states c ON c.space=?1
                 AND c.task=s.task AND c.files=s.files),
             words AS (SELECT r.review AS word, r.decision,
@@ -659,6 +659,7 @@ async fn in_orchard(
     )
     .bind(space)
     .bind(version)
+    .bind(artifact)
     .fetch_one(tx)
     .await?;
     Ok(InOrchard {

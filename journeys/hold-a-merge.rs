@@ -413,11 +413,15 @@ impl Change {
         let sql =
             "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,
                 parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,
-                branch_there,request_there)
+                branch_there,request_there,artifact)
             SELECT space,'s-1',?2,id,'github','github.com','tide/timer',0,'main','orchard/x','base',
-                files,'Kim','Alarms','','',1,'drew',?3,'opened',7,'open','yes','yes'
+                files,'Kim','Alarms','','',1,'drew',?3,'opened',7,'open','yes','yes',?4
                 FROM results WHERE id=?1";
-        let done = sqlx::query(sql).bind(&result).bind(&self.task).bind(commit);
+        let done = sqlx::query(sql)
+            .bind(&result)
+            .bind(&self.task)
+            .bind(commit)
+            .bind(&self.id);
         assert_eq!(done.execute(&self.desk.raw).await?.rows_affected(), 1);
         Ok(result)
     }
@@ -2176,6 +2180,24 @@ async fn checks_and_reviews_in_orchard_count_for_exactly_the_commit_that_it_sent
     review(0, "clear").await?;
     as_the("owner").await?;
     assert!(change.plan().await?.is_some(), "the owner accepted it");
+
+    // The same commit in a second pull request has no right to this one's acceptance.
+    change.sql("UPDATE sendings SET artifact=NULL").await?;
+    change
+        .rests_as(Merging::Unchecked, "no link to this change")
+        .await?;
+    let other = change.letter("8", ADDRESS).await?;
+    for id in [&other, &change.id] {
+        sqlx::query("UPDATE sendings SET artifact=?")
+            .bind(id)
+            .execute(&change.desk.raw)
+            .await?;
+        if id == &other {
+            change
+                .rests_as(Merging::Unchecked, "another change")
+                .await?;
+        }
+    }
 
     // Another commit on top is not what they saw, whoever pushed it.
     change.reads(&good("two")).await?;
