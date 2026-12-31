@@ -146,6 +146,16 @@ impl Desk {
     }
 
     pub async fn new_task(&self, title: &str, began: Option<Began<'_>>) -> Result<Tapped<String>> {
+        self.new_task_in(tap(), &self.project, title, began).await
+    }
+
+    pub async fn new_task_in(
+        &self,
+        by: Tap<'_>,
+        project: &str,
+        title: &str,
+        began: Option<Began<'_>>,
+    ) -> Result<Tapped<String>> {
         let phase = |name| NewPhase {
             name,
             purpose: "",
@@ -158,7 +168,7 @@ impl Desk {
             skills: &[],
         };
         let task = NewTask {
-            project: &self.project,
+            project,
             title,
             outcome: "",
             design: "",
@@ -169,7 +179,7 @@ impl Desk {
             optional: &[],
             advice: &[],
         };
-        self.store.create_task(tap(), task, began).await
+        self.store.create_task(by, task, began).await
     }
 
     pub async fn approve(&self, task: &str) -> Result<()> {
@@ -700,6 +710,10 @@ pub fn as_shown(rest: RestView) -> LetAct {
 }
 
 pub async fn new_project(store: &Store) -> Result<String> {
+    new_project_in(store, tap()).await
+}
+
+pub async fn new_project_in(store: &Store, by: Tap<'_>) -> Result<String> {
     let project = NewProject {
         name: "Orchard",
         repo: "/repo",
@@ -708,7 +722,7 @@ pub async fn new_project(store: &Store) -> Result<String> {
         checks: &[],
         how_to_try: None,
     };
-    Ok(done(store.create_project(tap(), project).await?))
+    Ok(done(store.create_project(by, project).await?))
 }
 
 pub fn repository<'a>(task: &'a str, result: &'a str, reached: bool) -> Report<'a> {
