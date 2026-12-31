@@ -856,7 +856,7 @@ fn the_owner_goes_on_without_the_phases_that_only_read() {
     // It was for this design. Another one asks again.
     let leave = json!({ "rest": back["rest"] });
     let left = orchard.tap(&at("leave-out"), &leave);
-    let edit = json!({ "text": "## Scope\n\nStay silent.\n", "after": 1 });
+    let edit = json!({ "text": DESIGN.replace("New cases live beside the code.", "Stay silent."), "after": 1 });
     let edited = orchard.tap(&at("design"), &edit);
     assert_eq!(edited["leftOut"], left["leftOut"]);
     let mut unseen = approval(&edited);

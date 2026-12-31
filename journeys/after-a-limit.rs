@@ -1481,7 +1481,7 @@ fn an_answer_lends_its_way_to_no_newer_approval() {
     let (path, body) = answer_and_go_on(&orchard, &asks);
     orchard.tap(&path, &body);
     hold.until_there();
-    let new = json!({ "text": "Another design.", "after": 1 });
+    let new = json!({ "text": format!("{DESIGN}\nAnother design."), "after": 1 });
     let task = orchard.tap(&format!("/api/tasks/{id}/design"), &new);
     let mut body = approval(&task);
     body["requestId"] = new_id().into();
