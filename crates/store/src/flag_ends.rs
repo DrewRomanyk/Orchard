@@ -261,14 +261,19 @@ pub(crate) async fn was_read(
 }
 
 /// Its source does not have the flag any more. If it comes back, its days begin again.
-pub(crate) async fn was_gone(tx: &mut SqliteConnection, (space, flag): (&str, &str)) -> Result<()> {
+pub(crate) async fn was_gone(
+    tx: &mut SqliteConnection,
+    (space, flag): (&str, &str),
+    look: i64,
+) -> Result<()> {
     sqlx::query(
-        "UPDATE flag_ends SET since=NULL, readings='[]'
-        WHERE space=?1 AND over IS NULL AND begun IS NULL AND since IS NOT NULL
+        "UPDATE flag_ends SET since=NULL, readings='[]', gone_look=?3
+        WHERE space=?1 AND over IS NULL
         AND rollout IN (SELECT id FROM rollouts WHERE space=?1 AND artifact=?2)",
     )
     .bind(space)
     .bind(flag)
+    .bind(look)
     .execute(tx)
     .await?;
     Ok(())
@@ -373,7 +378,14 @@ fn flag_of(row: &SqliteRow, looked: &EndLooked<'_>) -> Result<Flag> {
         return Ok(Flag::Unknown);
     };
     if row.try_get("gone")? {
-        return Ok(Flag::Gone);
+        // An unknown answer keeps the last known state of the artifact, but advances kept.
+        let kept: i64 = row.try_get("kept")?;
+        let gone: Option<i64> = row.try_get("gone_look")?;
+        return Ok(if gone == Some(kept) && kept > row.try_get("after_look")? {
+            Flag::Gone
+        } else {
+            Flag::Unknown
+        });
     }
     if !row.try_get::<bool, _>("readable")? {
         return Ok(Flag::Unknown);
@@ -1255,6 +1267,17 @@ impl Store {
                 Ok(started) => deletes = Some(started),
                 Err(refusal) => return Ok(refusal.into()),
             },
+        }
+        if !matches!(wants, EndTap::Keep(_)) {
+            sqlx::query(
+                "UPDATE flag_ends SET after_look=(SELECT looks FROM artifacts
+                WHERE space=?1 AND id=?3) WHERE space=?1 AND rollout=?2",
+            )
+            .bind(space)
+            .bind(rollout)
+            .bind(&state.flag)
+            .execute(&mut *tx)
+            .await?;
         }
         let project = project_of(&mut tx, space, task).await?;
         let about = deletes.as_ref().map_or(rollout, |one| &*one.action);

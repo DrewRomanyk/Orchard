@@ -2585,3 +2585,43 @@ async fn a_deployed_commit_cannot_override_the_owners_no() -> Result<()> {
     assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
     Ok(())
 }
+
+#[tokio::test]
+async fn an_unknown_answer_is_not_a_fresh_report_that_the_flag_is_gone() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    shop.is_ready("menu").await?;
+    shop.flags.get_mut("menu").unwrap().is_there = false;
+    shop.look_at_flag("menu").await?;
+    shop.flags.get_mut("menu").unwrap().answers = false;
+    shop.ticks().await?;
+    assert_eq!(shop.over("menu").await?, None);
+    assert!(!shop.is_done().await?);
+    shop.flags.get_mut("menu").unwrap().answers = true;
+    shop.ticks().await?;
+    assert_eq!(shop.over("menu").await?, Some(FlagOver::Gone));
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_absence_seen_after_the_yes_counts_even_on_upgrade() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    shop.flags.get_mut("menu").unwrap().is_there = false;
+    done(shop.tapped("menu", "take out").await?);
+    assert!(
+        !shop.view("menu").await?.is_gone,
+        "that look was before the yes"
+    );
+    shop.look_at_flag("menu").await?;
+    assert!(shop.view("menu").await?.is_gone);
+    sqlx::raw_sql(
+        "ALTER TABLE flag_ends DROP COLUMN gone_look;
+        ALTER TABLE flag_ends DROP COLUMN after_look;",
+    )
+    .execute(&shop.desk.raw)
+    .await?;
+    shop.desk.restart().await?;
+    assert!(!shop.view("menu").await?.is_gone, "old data has no proof");
+    shop.look_at_flag("menu").await?;
+    assert!(shop.view("menu").await?.is_gone);
+    Ok(())
+}
