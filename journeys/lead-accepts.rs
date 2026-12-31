@@ -1,5 +1,5 @@
 // Guards rights, tap, data: the Lead accepts only what the owner lets it, also in data of an older version
-// Runs with: rights
+// Runs with: rights, data
 // In Orchard: yes
 //! The owner lets the project's Lead accept results. It gets one tool: yes, or leave it to the owner.
 //! Each way around the owner that decision 012 names is tried here in the store.
@@ -15,7 +15,7 @@ use orchard_core::{
     needs_person::Action,
     phase::Status,
     question::Kind,
-    review::Word,
+    review::{Misfit, Scope, Word},
     touched::Touched,
 };
 use orchard_store::{
@@ -25,7 +25,7 @@ use orchard_store::{
     Settings, Shown, StartsByItself, StartsShown, Store, Tapped, ToOffer, Undoes, Verdict, Wording,
     Worker,
 };
-use sqlx::{ConnectOptions, Result, sqlite::SqliteConnectOptions};
+use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
 const DESIGN: &str = "# Louder\n\n## Money\n\n## Release\n";
 const PAID: &str = "# Louder\n\n## Money\n\nIt costs more.\n";
@@ -242,7 +242,22 @@ impl Trial {
     }
 
     /// The worker ends with a result. Each task has one commit, with its own ID as the name.
+    /// If it is a review, it says that the change stayed inside the design.
     async fn end(&self, worker: &Worker, task: &str, gaps: &[&str], word: Word) -> Result<String> {
+        self.end_with(worker, task, gaps, word, Some(&[])).await
+    }
+
+    /// The same for a review that names these parts as outside, or says nothing about it.
+    async fn end_with(
+        &self,
+        worker: &Worker,
+        task: &str,
+        gaps: &[&str],
+        word: Word,
+        outside: Option<&[&str]>,
+    ) -> Result<String> {
+        let owned = |all: &[&str]| all.iter().map(|one| (*one).to_owned()).collect::<Vec<_>>();
+        let outside = outside.map(owned);
         let gaps: Vec<_> = gaps.iter().map(|gap| (*gap).to_owned()).collect();
         let review: bool = sqlx::query_scalar("SELECT review FROM phases WHERE id=?")
             .bind(&worker.phase)
@@ -252,7 +267,10 @@ impl Trial {
         store.lease(worker, order().policy).await?;
         let after = store.latest_save("home", &worker.phase).await?;
         let saving = saving(after.map_or(0, |(number, _)| number), task);
-        let finished = store.finish(worker, saving, "Done", &gaps, review.then_some(word));
+        let (word, outside) = (review.then_some(word), outside.filter(|_| review));
+        let outside = outside.as_deref();
+        let finished =
+            store.finish_review(worker, saving, "Done", &gaps, word, outside, &[], None, &[]);
         let Finished::Proposed(result) = finished.await? else {
             panic!("no result")
         };
@@ -798,6 +816,250 @@ async fn a_doubt_gives_the_result_to_the_owner() -> Result<()> {
     trial.lead_on(Some("codex"), None).await?;
     trial.built().await?;
     assert_eq!(offers().await?, [], "it does not come back");
+    Ok(())
+}
+
+const OUTSIDE: &str =
+    "A review of this commit says that a part of the change is outside what you approved.";
+const UNKNOWN: &str =
+    "A review of this commit did not say whether the change stayed inside what you approved.";
+
+impl Trial {
+    /// A task whose first result the owner accepted, and the run that reviews it.
+    async fn in_review(&self) -> Result<(String, Worker)> {
+        let (task, built) = self.built().await?;
+        assert!(self.offer(&built, &nothing()).await?);
+        let accept = Verdict::Accept {
+            despite_checks: false,
+        };
+        done(self.decide(&built, &task, accept).await?);
+        let reviewer = self.start(&task, 1).await?;
+        Ok((task, reviewer))
+    }
+
+    async fn scope(&self, task: &str, outside: Option<&[&str]>) -> Result<String> {
+        let reviewer = self.again(task, 1).await?;
+        self.end_with(&reviewer, task, &[], Word::Clear, outside)
+            .await
+    }
+
+    /// The review of this commit in one more step of the task, beside the one that it has. No workflow
+    /// runs two side by side yet, so its rows come without a run.
+    async fn also_reviewed(&self, task: &str, step: &str, outside: Option<&str>) -> Result<()> {
+        let options = SqliteConnectOptions::new().filename(&self.desk.file);
+        let mut own = options.foreign_keys(false).connect().await?;
+        let review = self.phase(task, 1).await?.0;
+        sqlx::raw_sql(&format!(
+            "CREATE TEMP TABLE one AS SELECT * FROM phases WHERE id='{review}';
+            UPDATE one SET id='{step}', name='{step}',
+                position=(SELECT max(position)+1 FROM phases WHERE task='{task}');
+            INSERT INTO phases SELECT * FROM one;"
+        ))
+        .execute(&mut own)
+        .await?;
+        let added = sqlx::query(
+            "INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,review,
+                outside) SELECT space,'of '||?1,?1,1,1,files,publication,'','[]','clear',?2 FROM results
+            WHERE phase=(SELECT id FROM phases WHERE task=?3 AND read_only=0)",
+        )
+        .bind(step)
+        .bind(outside)
+        .bind(task)
+        .execute(&mut own)
+        .await?;
+        assert_eq!(added.rows_affected(), 1);
+        own.close().await
+    }
+}
+
+/// A clear word says that nothing has to be repaired, and not that the owner wanted all of it.
+#[tokio::test]
+async fn what_a_review_calls_outside_or_leaves_open_goes_to_the_owner() -> Result<()> {
+    let trial = Trial::open().await?;
+    let store = &trial.desk.store;
+    let offered = async |result: &str| -> Result<Option<String>> {
+        let given = trial.offer(result, &nothing()).await?;
+        let because = trial.view(result).await?.because;
+        assert_eq!(given, because.is_empty());
+        Ok((!given).then_some(because))
+    };
+    let parts = ["A dark mode", "Another sound"];
+
+    let (task, reviewer) = trial.in_review().await?;
+    let outside = trial
+        .end_with(&reviewer, &task, &[], Word::Clear, Some(&parts))
+        .await?;
+    assert_eq!(offered(&outside).await?.as_deref(), Some(OUTSIDE));
+    assert_eq!(trial.start_lead().await?, LeadStarted::NothingWaits);
+    let seen = store.task("home", &task).await?.unwrap();
+    let (result, review) = (
+        seen.summary.phases[1].result.as_ref().unwrap(),
+        &seen.change_reviews[0],
+    );
+    assert_eq!(
+        (result.scope, &review.scope),
+        (Some(Scope::Outside), &Scope::Outside)
+    );
+    assert_eq!(
+        (&*result.outside[0].parts, &*review.outside),
+        (&parts.map(String::from)[..], &parts.map(String::from)[..])
+    );
+
+    // Another review of the same commit cannot overrule it, and the owner still sees the parts.
+    done(trial.decide(&outside, &task, Verdict::SendBack).await?);
+    let inside = trial.scope(&task, Some(&[])).await?;
+    assert_eq!(offered(&inside).await?.as_deref(), Some(OUTSIDE));
+    let seen = store.task("home", &task).await?.unwrap();
+    let result = seen.summary.phases[1].result.as_ref().unwrap();
+    assert_eq!((&*result.id, result.scope), (&*inside, Some(Scope::Inside)));
+    let claims: Vec<_> = result.outside.iter().map(|one| &*one.result).collect();
+    assert_eq!(claims, [&*outside]);
+
+    // No word is no yes. It is no lasting no either, so the next one can say it.
+    let (task, reviewer) = trial.in_review().await?;
+    let unknown = trial
+        .end_with(&reviewer, &task, &[], Word::Clear, None)
+        .await?;
+    assert_eq!(offered(&unknown).await?.as_deref(), Some(UNKNOWN));
+    let seen = store.task("home", &task).await?.unwrap();
+    let result = seen.summary.phases[1].result.as_ref().unwrap();
+    assert_eq!(
+        (result.scope, &*result.outside),
+        (Some(Scope::Unknown), &[][..])
+    );
+    let result = seen.summary.phases[0].result.as_ref().unwrap();
+    assert_eq!(result.scope, None, "nobody asked whoever built it");
+    done(trial.decide(&unknown, &task, Verdict::SendBack).await?);
+    let inside = trial.scope(&task, Some(&[])).await?;
+    assert_eq!(offered(&inside).await?, None);
+    Ok(())
+}
+
+/// However many reviews a commit has, one that says outside or nothing is enough. The step that stores the
+/// yes of the Lead looks too, because each of them can come after the Lead was given the result.
+#[tokio::test]
+async fn one_review_among_several_is_enough_to_ask_the_owner() -> Result<()> {
+    for (others, why) in [
+        (&[Some("[]")][..], None),
+        (&[Some("[]"), None], Some(UNKNOWN.to_owned())),
+        (
+            &[Some(r#"["A dark mode"]"#), Some("[]")],
+            Some(OUTSIDE.into()),
+        ),
+        (
+            &[None, Some(r#"["A dark mode"]"#)],
+            Some(format!("{OUTSIDE} {UNKNOWN}")),
+        ),
+    ] {
+        let trial = Trial::open().await?;
+        let (task, reviewer) = trial.in_review().await?;
+        let review = trial.end(&reviewer, &task, &[], Word::Clear).await?;
+        let lead = trial.lead_with(&review).await?;
+        for (n, outside) in others.iter().enumerate() {
+            trial
+                .also_reviewed(&task, &format!("Review {n}"), *outside)
+                .await?;
+        }
+        match why {
+            None => assert_eq!(trial.yes(&lead, &review).await?, LeadAnswer::Done),
+            Some(why) => trial.refused(&lead, &review, owner_has(&why)).await?,
+        }
+    }
+    Ok(())
+}
+
+/// A replacement in another step cannot speak for the reviewer who left the question open.
+#[tokio::test]
+async fn a_missing_scope_waits_for_the_same_review_step() -> Result<()> {
+    for replaced in [false, true] {
+        let trial = Trial::open().await?;
+        let (task, reviewer) = trial.in_review().await?;
+        let review = trial.end(&reviewer, &task, &[], Word::Clear).await?;
+        let lead = trial.lead_with(&review).await?;
+        trial.also_reviewed(&task, "Second", None).await?;
+        let change = if replaced {
+            "UPDATE results SET superseded=1 WHERE phase='Second'"
+        } else {
+            "UPDATE results SET decision='sent_back', decided_by='owner', decided_at=at,
+                note='Look again' WHERE phase='Second'"
+        };
+        let changed = sqlx::query(change).execute(&trial.desk.raw).await?;
+        assert_eq!(changed.rows_affected(), 1);
+        trial.also_reviewed(&task, "Third", Some("[]")).await?;
+        trial.refused(&lead, &review, owner_has(UNKNOWN)).await?;
+    }
+    Ok(())
+}
+
+/// The Lead had such a review when Orchard was updated. Nobody knows what it would have said.
+#[tokio::test]
+async fn a_review_from_before_it_was_asked_about_the_scope_is_unknown() -> Result<()> {
+    let trial = Trial::open().await?;
+    let (task, reviewer) = trial.in_review().await?;
+    let review = trial.end(&reviewer, &task, &[], Word::Clear).await?;
+    let lead = trial.lead_with(&review).await?;
+    let db = &trial.desk.raw;
+    let taken: bool = sqlx::query_scalar("SELECT taken FROM lead_queue WHERE result=?")
+        .bind(&review)
+        .fetch_one(db)
+        .await?;
+    assert!(taken);
+    let (other, pending) = trial.in_review().await?;
+    let waiting = trial.end(&pending, &other, &[], Word::Clear).await?;
+    assert!(trial.offer(&waiting, &nothing()).await?);
+    let (_, unreviewed) = trial.built().await?;
+    assert!(trial.offer(&unreviewed, &nothing()).await?);
+    let before = format!(
+        "ALTER TABLE results DROP COLUMN outside; PRAGMA user_version = {};",
+        orchard_store::VERSION - 1
+    );
+    sqlx::raw_sql(&before).execute(&trial.desk.raw).await?;
+    Store::open(&trial.desk.file).await?.close().await;
+    let offer = trial.view(&review).await?;
+    assert_eq!(offer.because, UNKNOWN);
+    assert!(!offer.with_lead);
+    assert_eq!(trial.view(&waiting).await?.because, UNKNOWN);
+    assert!(trial.view(&unreviewed).await?.with_lead);
+    sqlx::query(
+        "CREATE TRIGGER only_once BEFORE UPDATE OF owner_because ON result_offers
+        WHEN old.owner_because IS NOT NULL BEGIN SELECT RAISE(ABORT, 'already handed over'); END",
+    )
+    .execute(db)
+    .await?;
+    Store::open(&trial.desk.file).await?.close().await;
+    assert_eq!(trial.view(&review).await?, offer);
+    trial.refused(&lead, &review, owner_has(UNKNOWN)).await?;
+    let accept = Verdict::Accept {
+        despite_checks: false,
+    };
+    done(trial.decide(&review, &task, accept).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_the_review_of_a_change_says_something_about_the_scope() -> Result<()> {
+    let trial = Trial::open().await?;
+    let task = trial.task(DESIGN).await?;
+    let says = async |worker: &Worker, word: Option<Word>| {
+        let store = &trial.desk.store;
+        let inside: &[String] = &[];
+        let saving = saving(0, &task);
+        let ends = store.finish_review(worker, saving, "", &[], word, Some(inside), &[], None, &[]);
+        ends.await
+    };
+    let refused = Finished::Misfit(Misfit::NoScope);
+    let worker = trial.start(&task, 0).await?;
+    assert_eq!(says(&worker, None).await?, refused);
+    let built = trial.end(&worker, &task, &[], Word::Clear).await?;
+    trial.check(CheckState::Pass).await?;
+    assert!(trial.offer(&built, &nothing()).await?);
+    let accept = Verdict::Accept {
+        despite_checks: false,
+    };
+    done(trial.decide(&built, &task, accept).await?);
+    let reviewer = trial.start(&task, 1).await?;
+    trial.reviews(&task).await?;
+    assert_eq!(says(&reviewer, Some(Word::Clear)).await?, refused);
     Ok(())
 }
 
@@ -1360,6 +1622,15 @@ async fn only_the_owner_accepts_the_review_of_a_pull_request() -> Result<()> {
     assert!(!trial.offer(&result, &nothing()).await?);
     assert_eq!(trial.view(&result).await?.because, why);
     assert!(!matches!(trial.start_lead().await?, LeadStarted::New(_)));
+
+    // Nobody asks its reviewer about an approved design, so that is no second reason.
+    let (task, reviewer) = trial.in_review().await?;
+    let review = trial
+        .end_with(&reviewer, &task, &[], Word::Clear, None)
+        .await?;
+    trial.reviews(&task).await?;
+    assert!(!trial.offer(&review, &nothing()).await?);
+    assert_eq!(trial.view(&review).await?.because, why);
 
     // Also the step that stores a yes looks for itself, however the Lead came to the result.
     let (task, result) = trial.built().await?;

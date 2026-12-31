@@ -1600,8 +1600,10 @@ CREATE TABLE IF NOT EXISTS result_checks (
 -- `superseded` means that this phase or an earlier one was reopened after it, or that the owner
 -- told the phase something before deciding it. The next worker proposes again. `review` is the word
 -- with which a review ends, see `orchard_core::review`. `findings` is what the review of a pull request
--- found, as `Finding` in results.rs. `how_to_try` is how its worker would show it in a browser, as the
--- table of that name has it. Only the owner makes that the project's.
+-- found, as `Finding` in results.rs. `outside` is what the review of a change says is outside the approved
+-- design: a list of its parts, empty if there is none, and NULL if it did not say. `how_to_try` is how
+-- its worker would show it in a browser, as the table of that name has it. Only the owner makes that the
+-- project's.
 CREATE TABLE IF NOT EXISTS results (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -1622,6 +1624,7 @@ CREATE TABLE IF NOT EXISTS results (
     review TEXT CHECK (review IN ('clear', 'findings')),
     findings TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(findings)),
     how_to_try TEXT CHECK (json_valid(how_to_try)),
+    outside TEXT CHECK (json_type(outside) = 'array'),
     PRIMARY KEY (space, id),
     -- Finishing ends the run, so a worker has at most one result.
     UNIQUE (space, phase, generation),
