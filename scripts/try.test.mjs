@@ -552,6 +552,18 @@ test("no try is stopped by a look that is over, only by one that finds the same 
   assert(!asked.some(one => one.includes("/cancel")), asked.join("\n"));
 });
 
+test("a second look that finds room cancels nobody, even when a shared answer calls for it", async () => {
+  const asked = [], stopped = [];
+  const its = { get(path, { maxAge }) {
+    asked.push(maxAge);
+    if (path === LIST) return { workflow_runs: [group(1), tried(2, 1)] };
+    return { jobs: [job("Rust", maxAge ? "queued" : "in_progress")] };
+  } };
+  await watch(its, 2, true, root, id => stopped.push(id));
+  assert.deepEqual(asked, [30_000, 60_000, 0, 0]);
+  assert.deepEqual(stopped, []);
+});
+
 test("a refused order is not sent again before a new look, because somebody else can have the place by then", async () => {
   const { code, said, asked } = await tries({ breaks: { dispatches: 1 }, then: [{}, {}, {}, { 100: DONE }], log: logOf(END) }, "journeys/a.rs");
   assert.equal(code, 0, said);
@@ -568,9 +580,19 @@ test("an order whose answer was lost goes to the same place again, where GitHub 
   const beside = await tries({ lost: 1, runs: singles(MOST - 1).map(run => ({ ...run, id: run.id + 900 })), then: [{}, {}, {}, { 115: DONE }, { 116: DONE }], log: logOf(END) }, "journeys/a.rs");
   assert.equal(beside.code, 0, beside.said);
   assert.deepEqual(placesIn(beside.asked), ["16", "16"]);
+  const [first, second] = beside.asked.flatMap((one, at) => one.includes("dispatches") ? [at] : []);
+  assert.equal(beside.asked.slice(first, second).filter(one => one.includes(LIST)).length, 1,
+    "the lost order itself does not fill the last place");
   const mute = await tries({ isMute: true, log: logOf(END) }, "journeys/a.rs");
   assert.deepEqual([mute.code, placesIn(mute.asked)], [3, ["1"]], mute.said);
   assert.match(mute.said, /GitHub took the order and does not say which run it is/);
+});
+
+test("a lost order keeps its place even when the next order was cancelled before it began", async () => {
+  const next = [{}, { status: "completed", conclusion: "cancelled", jobs: [] }, DONE];
+  const lost = await tries({ lost: 1, runs: [tried(900, 1)], then: [{ 900: DONE }], next, log: logOf(END) }, "journeys/a.rs");
+  assert.equal(lost.code, 0, lost.said);
+  assert.deepEqual(placesIn(lost.asked), ["2", "2", "2"]);
 });
 
 test("a pause in the middle of a look begins it again, before anybody takes a place or stops a try", async () => {

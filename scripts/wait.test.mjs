@@ -84,6 +84,12 @@ test("nobody waits for good for a check that nobody runs", async () => {
   assert.equal(other.code, 3);
 });
 
+test("a running check starts the wait for its result over", async () => {
+  const runsOf = [...Array(8).fill(runs()), runs("in_progress"), runs()];
+  const answer = await waits({ "/pulls/7": [pull(SHA)], ...at(SHA, runsOf, [[]]) }, "pull", "7");
+  assert.deepEqual([answer.code, answer.paused.length], [3, 19]);
+});
+
 test("a check that is about to begin is waited for, whatever an older one left at the commit", async () => {
   const draft = linux("pending", "Not checked, because it is a draft.", 0), passed = linux("success", "Passed"), open = { ...runs("in_progress").workflow_runs[0], path: ".github/workflows/check.yml" };
   for (const [name, its, statuses] of [
@@ -118,7 +124,7 @@ test("a run has ended once GitHub says so, and one that was stopped is no pass",
 test("a run of a check or a try can be green although nothing passed, so its mark is no pass", async () => {
   const of = (path, ...statuses) => waits({ "/actions/runs/9": [{ status: "completed", conclusion: "success", name: "Checks", path: `.github/workflows/${path}.yml`, head_sha: SHA, html_url: "https://x/9" }], [`${SHA}/statuses`]: [statuses] }, "run", "9");
   // The last one is of a run whose number begins with the same digits.
-  for (const [code, path, ...statuses] of [[0, "github", linux("success", "Passed", 8), linux("success", "Passed", 9)], [0, "check", linux("success", "Passed", "9/attempts/2")], [1, "github", linux("failure", "Red", 9), linux("success", "Passed", 8)], [3, "github", linux("pending", "Not checked, because it is a draft.", 0)], [3, "github", linux("success", "Passed", 91)], [3, "github"], [3, "try", linux("success", "Passed", 9)]]) {
+  for (const [code, path, ...statuses] of [[0, "github", linux("success", "Passed", 8), linux("success", "Passed", 9)], [0, "check", linux("success", "Passed", "9/attempts/2")], [1, "github", linux("failure", "Red", 9), linux("success", "Passed", 8)], [3, "github", linux("pending", "Not checked, because it is a draft.", 0)], [3, "github", linux("success", "Passed", 91)], [3, "github"], [3, "check"], [3, "try", linux("success", "Passed", 9)]]) {
     const its = await of(path, ...statuses);
     assert.equal(its.code, code, `${path} ${JSON.stringify(statuses)}: ${its.said}`);
     if (code === 3) assert.match(its.said, /^NO RESULT|^The try ended\. Only its log says how/);
@@ -149,6 +155,7 @@ test("without an answer there is no result, and nothing is asked for a wrong ord
   assert.equal(lost.code, 3);
   assert.match(lost.said, /^NO RESULT, because GitHub did not answer: gh: Not Found/);
   const closed = await waits({ isClosed: true, "/actions/runs/9": [{ status: "completed", conclusion: "success" }] }, "run", "9");
+  assert.match(closed.said, /^NO RESULT, because the answer could not be kept: .*\.cache/);
   assert.equal(closed.code, 3, `one that can keep nothing has no result, and no check failed: ${closed.said}`);
   for (const args of [[], ["pull"], ["pull", "x"], ["run", "1/../2"], ["other", "1"], ["run", "1", "2"]]) {
     const { code, asked } = await waits({}, ...args);

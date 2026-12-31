@@ -342,17 +342,16 @@ async function stop(id) {
     }
   }
 }
-async function start(commit, what) {
+async function start(commit, what, order) {
   const from = Date.now();
   leaves = await door();
-  // The place of an order whose answer was lost, so its try can play there. GitHub lets only one play in a place, so the next order goes to no other.
-  let perhaps;
   try {
     for (let told; ;) {
       await hub().questions();
       // If GitHub refuses the order, others can have the place by the next time, so it looks again as well.
       const { place, why, by, isFull, id } = await hub().answered(async (its) => {
         const seen = look(its, false), { runs, checks, ofMain } = seen;
+        const perhaps = order.lostAt;
         const free = freePlace(perhaps ? runs.filter(run => placeOf(run) !== perhaps) : runs, checks, ofMain);
         await Promise.all(toStop(its, seen).map(stop));
         if (!free.place) return free;
@@ -361,7 +360,7 @@ async function start(commit, what) {
         try {
           said = its.send("--method", "POST", `${A}/workflows/try.yml/dispatches`, "-f", `ref=${TRUNK}`, "-F", "return_run_details=true", "-f", `inputs[commit]=${commit}`, "-f", `inputs[what]=${JSON.stringify(what)}`, "-f", `inputs[place]=${place}`);
         } catch (error) {
-          if (!/HTTP 4\d\d/.test(error.stderr ?? "")) perhaps = place;
+          if (!/HTTP 4\d\d/.test(error.stderr ?? "")) order.lostAt = place;
           throw error;
         }
         if (!said?.workflow_run_id) throw Object.assign(new Error("GitHub took the order and does not say which run it is."), { isOver: true });
@@ -494,10 +493,12 @@ async function main() {
     process.exit(3);
   });
 
+  // A lost order can still run even if its replacement was cancelled. GitHub lets only one run in that place.
+  const order = {};
   let run;
   for (let left = 3; !run; left--) {
     if (left === 0) return end(3, "NO RESULT: three times something else needed the computer.");
-    const id = await start(commit, what);
+    const id = await start(commit, what, order);
     console.log(`Tries ${commit.slice(0, 7)}: https://github.com/${(await get(`${A}/runs/${id}`)).repository.full_name}/actions/runs/${id}`);
     run = await wait(id);
     if (!run) console.log("It lost its place, most likely to a check, and waits for one again.");
