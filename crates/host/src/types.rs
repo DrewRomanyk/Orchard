@@ -1483,6 +1483,8 @@ sent! {
         /// The lines across the conversation right below this message, oldest first.
         marks: Vec<LeadMark>,
         ;
+        /// The request that sent these words, on the owner's page. Absent for older messages.
+        receipt: String,
         /// Only for the owner's. It starts nothing by itself. If the Lead is not at work, what
         /// `waits` needs a tap.
         state: TalkState,
@@ -1972,6 +1974,8 @@ sent! {
         at: String,
         ;
         note: String,
+        /// The request that sent the owner's note back with this result.
+        receipt: String,
         /// Present if the Lead accepted it by the owner's setting. This is its own reason.
         lead_said: String,
         /// Every required check as it was at that moment, by name. One can run again later. Absent
@@ -1995,6 +1999,8 @@ sent! {
         text: String,
         at: String,
         ;
+        /// The request that sent these words, on the owner's page. Absent for older messages.
+        receipt: String,
         /// How a check ended that a phase still has to hear of. Only the owner's page gets it, which
         /// names no commit. `text` is for agents and does.
         check: CheckNews,
@@ -2278,6 +2284,8 @@ sent! {
         at: String,
         text: String,
         ;
+        /// The request that sent these words, on the owner's page. Absent for older messages.
+        receipt: String,
         /// Only for the owner's. `with_lead` means that the agent at work got it.
         state: TalkState,
         /// Only for the owner's.

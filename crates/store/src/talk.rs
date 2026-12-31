@@ -132,6 +132,7 @@ pub enum TalkState {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TalkView {
+    pub receipt: Option<String>,
     pub seq: i64,
     /// The owner's name, or the account that the Lead ran on.
     pub by: String,
@@ -265,7 +266,7 @@ impl Talk {
                 WHEN w.state='active' THEN 'got'
                 WHEN w.stopped=0 THEN 'may_work'
                 WHEN m.generation IS NOT NULL THEN 'unsure'
-                {first} ELSE 'waits' END, m.given
+                {first} ELSE 'waits' END, m.given, m.receipt
             FROM {table} m LEFT JOIN workers w ON w.space=m.space AND w.phase=m.phase
                 AND w.generation=m.generation{more}"
         )
@@ -304,6 +305,7 @@ pub(crate) type Row = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
 );
 
 pub(crate) fn view(row: Row) -> TalkView {
@@ -323,9 +325,11 @@ pub(crate) fn view(row: Row) -> TalkView {
         more,
         fate,
         given,
+        receipt,
     ) = row;
     let more: More = more.map_or_else(More::default, |more| read(&more));
     TalkView {
+        receipt,
         seq,
         by,
         says,
@@ -868,14 +872,15 @@ pub(crate) async fn say(
 ) -> Result<std::result::Result<(i64, Option<String>), Refusal>> {
     let space = tap.space;
     let message: i64 = sqlx::query_scalar(
-        "INSERT INTO lead_messages(space,project,speaker,written_by,says,phase)
-        VALUES (?,?,'owner',?,?,?) RETURNING seq",
+        "INSERT INTO lead_messages(space,project,speaker,written_by,says,phase,receipt)
+        VALUES (?,?,'owner',?,?,?,?) RETURNING seq",
     )
     .bind(space)
     .bind(project)
     .bind(tap.owner)
     .bind(word.says.trim())
     .bind(phase)
+    .bind(tap.request)
     .fetch_one(&mut *tx)
     .await?;
     if let Some(up_to) = word.thread

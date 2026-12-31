@@ -758,6 +758,7 @@ impl Orchard {
         phase.status = Status::Done;
         if let Some(own) = &mut phase.result {
             own.decision = Some(Decided {
+                receipt: None,
                 accepted: true,
                 by: String::new(),
                 at: String::new(),

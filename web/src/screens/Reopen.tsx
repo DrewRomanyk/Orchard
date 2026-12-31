@@ -23,7 +23,7 @@ export const reopenKey = (phase: Phase) => `reopen ${phase.id}`;
 export function Reopen({ phase, task, resultId, ticks }: { phase: Phase; task: Task; resultId: string; ticks?: Ticks | undefined }) {
   const key = reopenKey(phase);
   const [words, set] = useWords(key, resultId);
-  const { goes, over } = useGoesOut(key, phase);
+  const { goes, over } = useGoesOut(key);
   const change = useChange(`phase ${phase.id}`);
   const { designs } = phase;
   const later = task.phaseDetails.slice(task.phaseDetails.findIndex((p) => p.id === phase.id) + 1).filter((p) => p.designs === designs);
@@ -74,9 +74,8 @@ export function Reopen({ phase, task, resultId, ticks }: { phase: Phase; task: T
       </Field>
       <Act change={change} shown={shown} off={!words.text.trim() && !ticks?.says && (designs ? "Tick a finding, or write what should change." : "Write the note first.")} onAct={(was) => {
         const note = [ticks?.says, words.text.trim()].filter(Boolean).join("\n\n");
-        goes(note);
         void change.send<Task, ReopenBody>(paths.phase(phase.id) + "/reopen", { resultId: was.resultId, publication: was.design?.number ?? 0, undoes: was.undoes.map((r) => r.id), closes: was.closes.map(({ id, version }) => ({ id, version })), saves: was.saves.map(({ phaseId, number }) => ({ phaseId, number })), ...opening(was.opens), ...(was.leftOut && { leftOut: was.leftOut.id }), ...(was.read !== undefined && { design: { revision: was.read, ...(was.review !== undefined && { review: was.review }) } }), note }, {
-          say: `${designs ? "The design is sent back" : `${phase.name} is open again`}. Nothing has started.`, shows: paths.read.task(task.id), sent: ticks ? [key, ticks.draft] : key, done: over, refused: over, focus: "title",
+          onSend: goes(note), say: `${designs ? "The design is sent back" : `${phase.name} is open again`}. Nothing has started.`, shows: paths.read.task(task.id), sent: ticks ? [key, ticks.draft] : key, done: over, refused: over, focus: "title",
         });
       }}>{designs ? "Send it back" : <>Reopen <Inert text={phase.name} /></>}</Act>
     </>

@@ -1047,7 +1047,15 @@ async fn tell_note(
         author: tap.owner,
         key,
     };
-    note.send(tx, tap.space, phase).await
+    let seq = note.save(tx, tap.space).await?;
+    sqlx::query("INSERT INTO deliveries(space,phase,seq,state,receipt) VALUES (?,?,?,'pending',?)")
+        .bind(tap.space)
+        .bind(phase)
+        .bind(seq)
+        .bind(tap.request)
+        .execute(tx)
+        .await?;
+    Ok(())
 }
 
 /// True if someone told this phase something that no worker was handed.

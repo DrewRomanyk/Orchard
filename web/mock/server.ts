@@ -335,9 +335,9 @@ export class Mock {
   }
 
   /** The owner's message without the tap that starts the Lead, as after a restart. */
-  leftForLead(projectId: string, text: string, thread?: T.WithThread, about?: T.About, initiative?: T.WishedIn, draft?: T.WithDraft): void {
+  leftForLead(projectId: string, text: string, thread?: T.WithThread, about?: T.About, initiative?: T.WishedIn, draft?: T.WithDraft, receipt?: string): void {
     const talk = this.#talk(projectId);
-    talk.push({ n: (talk.at(-1)?.n ?? 0) + 1, from: "owner", by: this.world.owner, at: iso(), text, state: "waits", fate: fates.waits(), ...(thread && { thread }), ...(about && { about }), ...(initiative && { initiative }), ...(draft && { draft }) });
+    talk.push({ n: (talk.at(-1)?.n ?? 0) + 1, from: "owner", by: this.world.owner, at: iso(), text, state: "waits", fate: fates.waits(), ...(receipt && { receipt }), ...(thread && { thread }), ...(about && { about }), ...(initiative && { initiative }), ...(draft && { draft }) });
     this.changed([], [projectId]);
   }
 
@@ -472,7 +472,7 @@ export class Mock {
     const initiative = aim ? this.#newInitiative(project.id, { requestId: "", ...aim }).id : body.initiative;
     const last = this.#talk(project.id).at(-1);
     this.#writeToLead(project.id, {
-      requestId: "", accountId: account.id, generation: 0, working: false, newest: last?.n ?? 0, ...(last?.marks?.length && { mark: last.marks.at(-1)!.n }),
+      requestId: body.requestId, accountId: account.id, generation: 0, working: false, newest: last?.n ?? 0, ...(last?.marks?.length && { mark: last.marks.at(-1)!.n }),
       ...(body.text !== undefined && { text: body.text }), ...(body.thread && { thread: body.thread }), ...(body.draft !== undefined && { draft: body.draft }), ...(initiative !== undefined && { initiative }),
       ...(body.signedIn !== undefined && { signedIn: body.signedIn }), ...(body.pause !== undefined && { pause: body.pause }),
     });
@@ -518,7 +518,7 @@ export class Mock {
       // All that can be refused came before.
       const made = body.newInitiative && this.#newInitiative(projectId, { requestId: "", ...body.newInitiative });
       const initiative = made ?? this.#openIn(projectId, body.initiative);
-      this.leftForLead(projectId, text, thread && { threadId: thread.id, begins: this.threads.shown(thread.id).begins, newest: body.thread!.newest }, body.about, initiative && { initiativeId: initiative.id, name: initiative.name }, this.#give(projectId, body.draft));
+      this.leftForLead(projectId, text, thread && { threadId: thread.id, begins: this.threads.shown(thread.id).begins, newest: body.thread!.newest }, body.about, initiative && { initiativeId: initiative.id, name: initiative.name }, this.#give(projectId, body.draft), body.requestId);
       if (thread) this.changed([], [], [thread.id]);
     }
     lead.had = 0;
@@ -737,9 +737,9 @@ export class Mock {
     return run?.generation ?? 1;
   }
 
-  #deliver(task: T.Task, phaseId: string, kind: T.Message["kind"], text: string): void {
+  #deliver(task: T.Task, phaseId: string, kind: T.Message["kind"], text: string, receipt?: string): void {
     const phase = found(task.phaseDetails.find((p) => p.id === phaseId));
-    phase.waiting.push({ id: randomUUID(), kind, text, at: iso(), ...(kind === "note" && { fate: fates.waits() }) });
+    phase.waiting.push({ id: randomUUID(), kind, text, at: iso(), ...(receipt && { receipt }), ...(kind === "note" && { fate: fates.waits() }) });
     if (phase.status !== "working") phase.status = "continue";
     if (phase.status === "continue" && (task.stage === "done" || task.stage === "on_its_way")) task.stage = "open";
     task.updatedAt = iso();
@@ -3223,7 +3223,7 @@ export class Mock {
       this.#maySteer(b, phase.run);
       if (phase.status === "result") withdraw(phase);
       if (b.interrupt) this.#interrupts(phase.id);
-      this.#deliver(task, phase.id, "note", b.text);
+      this.#deliver(task, phase.id, "note", b.text, b.requestId);
       // After it was written, or it would not be among what the agent was told of.
       if (b.steer) fates.isTold(phase.run!);
       return;
@@ -3269,7 +3269,7 @@ export class Mock {
       for (const p of later) this.#wrote.delete(p.id);
       for (const p of [phase, ...undone]) delete p.delivery;
       for (const p of [phase, ...later]) withdraw(p);
-      this.#deliver(task, phase.id, "note", b.note);
+      this.#deliver(task, phase.id, "note", b.note, b.requestId);
       return this.#unblock(task);
     }
     if (what === "result") {
@@ -3284,10 +3284,10 @@ export class Mock {
       const checksThen = now.map(({ name, state, attempt }) => ({ name, state, attempt })).sort((a, b) => (a.name < b.name ? -1 : 1));
       if (b.decision === "send_back") {
         if (b.continues) this.#continuesAs(phase, task, b.continues);
-        result.decision = { kind: "sent_back", by: this.world.owner, at: iso(), note: b.note ?? "", checks: checksThen };
+        result.decision = { kind: "sent_back", receipt: b.requestId, by: this.world.owner, at: iso(), note: b.note ?? "", checks: checksThen };
         withdraw(phase);
         if (b.continues) this.#letGoOn(phase, task, b.continues);
-        return this.#deliver(task, phase.id, "note", b.note ?? "");
+        return this.#deliver(task, phase.id, "note", b.note ?? "", b.requestId);
       }
       if (!passed && !b.despiteChecks) throw new Refused("blocked", "A check failed or has no result for this commit. Confirm that you accept it anyway.");
       // Everything is looked at before anything is accepted. What fails later takes nothing back.

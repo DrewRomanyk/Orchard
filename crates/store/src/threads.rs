@@ -552,13 +552,14 @@ async fn may_start(
 /// Writes down what the owner says, and gives the number of that.
 async fn keep(tx: &mut SqliteConnection, tap: Tap<'_>, phase: &str, says: &str) -> Result<i64> {
     sqlx::query_scalar(
-        "INSERT INTO thread_messages(space,phase,speaker,written_by,says)
-        VALUES (?,?,'owner',?,?) RETURNING seq",
+        "INSERT INTO thread_messages(space,phase,speaker,written_by,says,receipt)
+        VALUES (?,?,'owner',?,?,?) RETURNING seq",
     )
     .bind(tap.space)
     .bind(phase)
     .bind(tap.owner)
     .bind(says)
+    .bind(tap.request)
     .fetch_one(tx)
     .await
 }

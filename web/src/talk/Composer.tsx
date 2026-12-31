@@ -39,8 +39,8 @@ export interface Answers extends Partner {
 }
 
 type Body = WriteToLead & WriteInThread;
-/** What was sent. It has its ID if it made something that can have another name by now, so that also after a reload the very same goes out. */
-export type Told = Omit<Body, "requestId"> & { requestId?: string; prompt?: string };
+/** A receipt identifies what arrived. Only a stored requestId also lets another session repeat the tap. */
+export type Told = Omit<Body, "requestId"> & { requestId?: string; receipt?: string; prompt?: string };
 
 /** What the owner writes, and what became of it. */
 export interface Written {
@@ -222,7 +222,7 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   }, [host, at, key, arrived, told, troubles, next]);
   // After a reload the page only has what it wrote down. Whoever lets go of it wrote that down too.
   useEffect(() => {
-    const { requestId, prompt: _, ...sent } = told ?? {};
+    const { requestId, receipt: _receipt, prompt: _, ...sent } = told ?? {};
     if (requestId !== undefined && !host.isUnsure(at) && !host.isBusy(at)) host.recall(at, sent, requestId);
   }, [host, at]);
   // Without its ID another session cannot repeat the very same tap, so it promises nothing. What did not arrive is the owner's to change again.
@@ -263,10 +263,9 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   );
 }
 
-/** Whether this message is the one of that tap. One without words is known by the draft that went with it. Another window can have sent the same draft with other words. */
-export const isWhatWasSent = (one: Line, { text, draft, newInitiative, thread }: { thread?: { threadId: string; newest: number }; text?: string; draft?: number; newInitiative?: NewAim }): boolean =>
-  (!thread || ("thread" in one && one.thread?.threadId === thread.threadId && one.thread.newest === thread.newest)) &&
-  (draft === undefined ? one.text === text : "draft" in one && one.draft?.number === draft && (!text || one.text === text)) && (!newInitiative || ("initiative" in one && one.initiative?.name === newInitiative.name));
+/** A matching line from another session says nothing about this tap. */
+export const isWhatWasSent = (one: Line, { requestId, receipt }: { requestId?: string; receipt?: string }): boolean =>
+  one.receipt !== undefined && one.receipt === (requestId ?? receipt);
 /** The initiative that the owner wants it in, also if the same tap made that. */
 export const madeFor = (one: Line | undefined): string | undefined => (one && "initiative" in one ? one.initiative?.initiativeId : undefined);
 
@@ -399,13 +398,11 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
         ...(was.initiative && { initiative: was.initiative.id }),
         ...(was.begins && { newInitiative: was.begins, requestId: host.newId() }),
       };
-      const { requestId, prompt: _prompt, ...told } = tapped;
+      const { requestId, receipt: _receipt, prompt: _prompt, ...told } = tapped;
       if (requestId !== undefined) host.recall(at, told, requestId);
-      const { newInitiative: _, ...words } = told;
       const over = () => written.tell(undefined);
-      if (text || draft) written.tell(tapped);
       void change.send<unknown, Body>(to.talk, told, {
-        at,
+        at, onSend: (receipt) => { if (text || draft) written.tell(requestId ? tapped : { ...tapped, receipt }); },
         say: told.interrupt ? `${begins ? "The initiative is there. " : ""}Interrupted. ${GOES_ON_SOON}` : begins ? `The initiative is there. The Lead ${starts ? "has started with your words" : "gets your words when it has finished what it does now"}` : starts ? `The ${to.is} has started and gets your message` : told.steer ? `Sent. The ${to.is} reads it at its next step` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { sentAway(host, written.key, toldOf(written.key)); done?.(told.about); },
         // Without an ID the page lets go of it after signing in, see `anew`. One with an ID would stay unknown, though a first one that nobody looked at did not happen.
         refused: (why) => {
@@ -413,7 +410,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
           giveBack(host, written.key, tapped);
           over();
         }, again: written.told !== undefined,
-        copies: starts && reads !== undefined, ...(next && { next: (said) => next(Array.isArray(said) ? (said as Line[]).findLast((one) => one.from === "owner" && isWhatWasSent(one, words)) : undefined) }),
+        copies: starts && reads !== undefined, ...(next && { next: (said) => next(Array.isArray(said) ? (said as Line[]).findLast((one) => one.from === "owner" && isWhatWasSent(one, tapped)) : undefined) }),
       });
     }}>{half?.children ?? says ?? SEND}</Act>
   );

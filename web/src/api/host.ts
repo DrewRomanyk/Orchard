@@ -342,7 +342,7 @@ export class Host {
     return one.mark === undefined && other.mark === undefined ? undefined : one.mark === other.mark;
   }
 
-  #keptAt = (key: string): Kept | undefined => (isWish(key) ? this.#words : key.startsWith(ANSWER) ? this.#answers : undefined);
+  #keptAt = (key: string): Kept | undefined => (isWish(key) ? this.#words : key.startsWith(ANSWER) || resultWords(key) ? this.#answers : undefined);
 
   /** Another window changed what the browser keeps, so what this one says about that may be wrong now. */
   keptChanged = (): void => this.#tell();
@@ -357,7 +357,10 @@ export class Host {
 
   /** Drops a text that was sent, unless the owner has written more since. */
   dropDraft(key: string, sent: unknown): void {
-    if (this.#drafts.get(key)?.value === sent) this.setDraft(key, undefined);
+    if (this.#drafts.get(key)?.value !== sent) return;
+    // The tap used only the current passage. Earlier results still have words of their own.
+    if (resultWords(key) && sent && typeof sent === "object" && "old" in sent && sent.old) this.setDraft(key, { ...sent, text: "" });
+    else this.setDraft(key, undefined);
   }
 
   /** Whether the owner finds anything again that they were writing. */
@@ -627,6 +630,7 @@ export class Host {
     shows?: Read<T>,
     at: string = path,
     copies = false,
+    onSend?: (requestId: string) => void,
   ): Promise<Outcome<T>> {
     if (!this.#status.online || this.#busy.has(at)) return { kind: "ignored" };
     const life = this.#life;
@@ -636,6 +640,7 @@ export class Host {
     this.#busy.add(at);
     this.#going.set(at, body);
     this.#tries.set(at, requestId);
+    onSend?.(requestId);
     const isMine = () => life === this.#life && this.#tries.get(at) === requestId;
     this.#tell(false);
     const patience = new AbortController();
@@ -1193,6 +1198,8 @@ export class Host {
   }
 }
 
+
+const resultWords = (key: string) => /^(back|reopen|tested|note|say) /.test(key);
 
 /** Why the page itself let go of a stream. */
 const DOUBT = new DOMException("Lost", "AbortError");

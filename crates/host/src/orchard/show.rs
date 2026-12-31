@@ -537,6 +537,7 @@ fn mark(mark: store::Mark) -> LeadMark {
 
 pub fn talk(message: store::TalkView) -> LeadMessage {
     LeadMessage {
+        receipt: message.receipt,
         n: message.seq,
         from: match message.state {
             Some(_) => With::Owner,
@@ -1283,6 +1284,7 @@ fn result(result: &store::ResultView) -> PhaseResult {
         gaps: result.gaps.clone(),
         at: result.at.clone(),
         decision: result.decision.as_ref().map(|decision| Decided {
+            receipt: decision.receipt.clone(),
             kind: if decision.accepted {
                 ResultVerdict::Accepted
             } else {
@@ -1472,6 +1474,7 @@ pub fn message(message: &store::MessageView, designs: bool) -> Message {
         _ => (MessageKind::Note, text.clone()),
     };
     Message {
+        receipt: None,
         id: message_id(message.id),
         kind,
         text,
@@ -1497,6 +1500,7 @@ fn for_owner(message: &store::MessageView, designs: bool) -> Message {
         check,
         fate: message.fate.clone().map(fate),
         first: message.first.map(message_id),
+        receipt: message.receipt.clone(),
         // The news of a yes says that itself.
         outdated: (message.outdated && message.kind != DESIGN).then_some(true),
         has_it: message.has_it.then_some(true),
@@ -3725,6 +3729,7 @@ mod tests {
             at: String::new(),
             fate: None,
             first: None,
+            receipt: None,
             has_it: false,
         };
         let agent = message(&ended, false);
@@ -3754,6 +3759,7 @@ mod tests {
             at: String::new(),
             fate: None,
             first: None,
+            receipt: None,
             has_it: false,
         };
         let note = |outdated| message(&old(outdated), false).text;

@@ -143,7 +143,10 @@ finish
     back["note"] = note.into();
     back["requestId"] = json!("note-on-result");
     let sent = orchard.tap(&path, &back);
-    assert_eq!(phase(&sent, BUILD)["waiting"][0]["receipt"], "note-on-result");
+    assert_eq!(
+        phase(&sent, BUILD)["waiting"][0]["receipt"],
+        "note-on-result"
+    );
     assert_eq!(said(&sent, "waiting"), std::slice::from_ref(&noted));
     assert!(said(&sent, "takenUp").is_empty());
 

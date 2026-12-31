@@ -217,6 +217,7 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
         gaps: vec![s("Windows")],
         at: s(AT),
         decision: decision.map(|kind| Decided {
+            receipt: (kind == ResultVerdict::SentBack).then(|| s("left-note")),
             kind,
             by: s("Drew"),
             at: s(AT),
@@ -307,6 +308,7 @@ pub fn full_phase() -> Phase {
             chart: Some(chart()),
         }],
         waiting: all(MessageKind::ALL, |kind| Message {
+            receipt: (kind == MessageKind::Note).then(|| s("left-note")),
             id: s("m-1"),
             kind,
             text: s("Keep it."),
@@ -331,6 +333,7 @@ pub fn full_phase() -> Phase {
             model: Some(s("claude-opus-5-6")),
         }),
         taken_up: vec![Message {
+            receipt: None,
             id: s("m-0"),
             kind: MessageKind::Note,
             text: s("Keep the old name too."),
@@ -691,6 +694,7 @@ fn fate_at(state: TalkState) -> FateState {
 /// One of the owner in this state, or one of the Lead.
 pub fn lead_message(state: Option<TalkState>) -> LeadMessage {
     LeadMessage {
+        receipt: state.map(|_| s("sent-message")),
         n: 2,
         from: if state.is_some() {
             With::Owner
@@ -1437,6 +1441,7 @@ pub fn lead(status: LeadStatus) -> Lead {
         had: 9,
         is_ending: false,
         waiting: vec![Message {
+            receipt: None,
             id: s("m-3"),
             kind: MessageKind::Question,
             text: s("Where do tests live?"),
@@ -1785,6 +1790,7 @@ pub fn thread_message(state: Option<TalkState>) -> ThreadMessage {
         None => (Speaker::Agent, "codex"),
     };
     ThreadMessage {
+        receipt: state.map(|_| s("sent-message")),
         n: 2,
         from,
         by: s(by),

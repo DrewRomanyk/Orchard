@@ -563,6 +563,12 @@ test("a passage inside another word survives taking the draft out", async ({ pag
   await page.getByRole("button", { name: "Do not send the draft" }).click();
   await expect(chip(page)).toHaveCount(0);
   await expect(wish(page)).toHaveValue("Do not restart the service\n\nstart the service");
+  await page.goto(`${orchard.url}#/projects/prj-pack/new?draft=1`);
+  await expect(chip(page)).toBeVisible();
+  await wish(page).fill("start the service");
+  await page.getByRole("button", { name: "Do not send the draft" }).click();
+  await expect(chip(page)).toHaveCount(0);
+  await expect(wish(page)).toHaveValue("Do not restart the service\n\nstart the service");
   expect(sentTo(orchard, PACK)).toEqual([]);
 });
 
