@@ -140,10 +140,6 @@ impl Orchard {
     async fn start_approved(&self) {
         // What it accepts can bring the next step its turn.
         self.accept_by_checks().await;
-        let waiting: Vec<_> = lock(&self.lead_model_waits).keys().cloned().collect();
-        for project in waiting {
-            self.wake_lead(&project).await;
-        }
         let found = match self.store.to_start(SPACE).await {
             Ok(found) => found,
             Err(error) => return eprintln!("What may start by itself is not known: {error}"),
@@ -187,7 +183,11 @@ impl Orchard {
                 }
             })
         });
-        let all = starts.chain(goes_on).chain(limited);
+        let waiting: Vec<_> = lock(&self.lead_model_waits).keys().cloned().collect();
+        let leads = waiting
+            .into_iter()
+            .map(|project| self.spawn(|orchard| async move { orchard.wake_lead(&project).await }));
+        let all = starts.chain(goes_on).chain(limited).chain(leads);
         for one in all.collect::<Vec<_>>() {
             let _ = one.await;
         }

@@ -151,6 +151,9 @@ impl Decision {
             Self::Refuse(Model::Missing) => format!(
                 "{account} does not list the model {step}. You can still try it with a tap on Start."
             ),
+            Self::Refuse(Model::Alias) if at != Moment::Approve => {
+                format!("{step} is a short name on {account}. Choose its full name.")
+            }
             Self::Refuse(_) => format!(
                 "Choose the full name of {step} on {account} before approving a later start."
             ),
