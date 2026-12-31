@@ -2276,6 +2276,23 @@ async fn the_final_permission_of_a_tap_needs_the_other_card_too() -> Result<()> 
     );
     change.card_reads(&card, good("one")).await?;
     assert!(change.plan().await?.is_some());
+    let operation = outside::request();
+    let id = done(change.taps_as(MERGE, &operation).await?);
+    change.cannot_read(&card).await?;
+    assert!(
+        !store
+            .send_tapped("home", &id, &operation, &change.kind, 9)
+            .await?
+    );
+    let kept: String =
+        sqlx::query_scalar("SELECT says FROM artifact_actions WHERE id=? AND merge_send='stopped'")
+            .bind(id)
+            .fetch_one(&change.desk.raw)
+            .await?;
+    assert_eq!(
+        kept,
+        "Orchard could not tell whether somebody holds this merge."
+    );
     Ok(())
 }
 

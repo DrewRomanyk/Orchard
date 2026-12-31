@@ -1038,7 +1038,7 @@ impl Store {
             let says = values(&input)?;
             let what = (&*action, &says);
             // Only a merge waits for a hold, and not the comment that says why it has to.
-            if merge_gate(
+            if let Some(why) = merge_gate(
                 tx,
                 (space, &artifact),
                 (&name, kind),
@@ -1046,8 +1046,13 @@ impl Store {
                 MergeBy::Running,
             )
             .await?
-            .is_some()
             {
+                crate::holds::stop_waiting(
+                    tx,
+                    space,
+                    crate::holds::Stop::One(id, gate_reason(why)),
+                )
+                .await?;
                 return Ok(false);
             }
             if !kind_allowed(tx, space, &artifact, &kind.digest).await?
@@ -1121,6 +1126,14 @@ impl Store {
     }
 }
 
+fn gate_reason(reason: Refusal) -> &'static str {
+    match reason {
+        Refusal::Held => "Somebody holds this merge.",
+        Refusal::HoldUnknown => "Orchard could not tell whether somebody holds this merge.",
+        _ => "The work changed before this merge could be sent.",
+    }
+}
+
 async fn last_permission(
     tx: &mut SqliteConnection,
     space: &str,
@@ -1155,11 +1168,7 @@ async fn last_permission(
         MergeBy::Running
     };
     if let Some(reason) = merge_gate(tx, here, of_kind, what, by).await? {
-        return Ok(Err(match reason {
-            Refusal::Held => "Somebody holds this merge.",
-            Refusal::HoldUnknown => "Orchard could not tell whether somebody holds this merge.",
-            _ => "The work changed before this merge could be sent.",
-        }));
+        return Ok(Err(gate_reason(reason)));
     }
     if !kind_allowed(tx, space, &artifact, &kind.digest).await?
         || overrides::counts(tx, space, &name).await?.unwrap_or(0) != kind.over
