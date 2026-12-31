@@ -211,6 +211,37 @@ pub(crate) struct Named {
     pub over: bool,
 }
 
+fn first_open(begun: &[Named], tries: i64) -> impl Iterator<Item = &Named> {
+    let open = begun.iter().filter(|phase| !phase.over);
+    let mut seen = BTreeSet::new();
+    open.filter(move |phase| seen.insert(&phase.line))
+        .filter(move |phase| phase.used < tries)
+}
+
+#[test]
+fn only_the_first_unfinished_step_of_each_change_can_retry() {
+    let step = |place, line: &str, over, used| Named {
+        place,
+        line: Some(line.to_owned()),
+        over,
+        used,
+        follows: 0,
+        id: place.to_string(),
+        name: String::new(),
+        is_change: true,
+    };
+    let begun = [
+        step(1, "data", true, 0),
+        step(2, "data", false, 0),
+        step(3, "data", false, 0),
+        step(4, "page", false, 0),
+        step(5, "watch", false, 1),
+        step(6, "watch", false, 0),
+    ];
+    let due: Vec<_> = first_open(&begun, 1).map(|step| step.place).collect();
+    assert_eq!(due, [2, 4]);
+}
+
 impl Beforehand {
     pub fn shown(&self) -> StartsShown {
         StartsShown {
@@ -227,10 +258,7 @@ impl Beforehand {
 
     /// The first open phase of each change, if a try can still be for it.
     pub fn may_be_tried(&self) -> impl Iterator<Item = &Named> {
-        let open = self.begun.iter().filter(|phase| !phase.over);
-        let mut seen = BTreeSet::new();
-        open.filter(move |phase| seen.insert(&phase.line))
-            .filter(|phase| phase.used < self.tries)
+        first_open(&self.begun, self.tries)
     }
 
     /// The first change with a try left, in the same order as the scheduler.

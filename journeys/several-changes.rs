@@ -1422,6 +1422,69 @@ async fn the_agent_of_the_next_change_hears_nothing_that_was_for_the_last_one() 
     Ok(())
 }
 
+#[tokio::test]
+async fn a_wait_names_the_open_pull_request_even_when_the_first_one_merged() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Alarms").await?;
+    approved(&desk, &task, &[("data", "nothing"), ("page", "nothing")]).await?;
+    let next = desk.ready("Install").await?;
+    done(desk.set(&next, None, &[on(&task)]).await?.unwrap());
+    for (name, state, number) in [("data", "merged", 7), ("page", "open", 8)] {
+        let result = builds(&desk, &task, name).await?;
+        let row =
+            "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,
+            parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,
+            branch_there,request_there,line)
+            SELECT r.space,?1,p.task,r.id,'github','github.com','tide/timer',0,'main',?1,'base',
+                r.files,'Kim','Alarms','','',1,'owner',?1,'opened',?2,?3,'yes','yes',p.line
+            FROM results r JOIN phases p ON r.space=p.space AND r.phase=p.id WHERE r.id=?4";
+        sqlx::query(row)
+            .bind(name)
+            .bind(number)
+            .bind(state)
+            .bind(result)
+            .execute(&desk.raw)
+            .await?;
+    }
+    let says = desk.plan(&next).await?.says.unwrap();
+    assert!(says.contains("Orchard asks GitHub once a minute"), "{says}");
+    sqlx::query("UPDATE sendings SET stood='merged' WHERE number=8")
+        .execute(&desk.raw)
+        .await?;
+    let says = desk.plan(&next).await?.says.unwrap();
+    assert!(says.contains("GitHub says that"), "{says}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_next_step_waits_only_for_its_own_change() -> Result<()> {
+    let (desk, task) = starts_with_one_retry().await?;
+    let due = desk.store.to_start("home").await?.remove(0);
+    let order = Order {
+        plan: desk.plan(&task).await?.version,
+        ..order()
+    };
+    let worker = desk
+        .store
+        .start_approved("home", &due.phase, "base", order, Some("Pat"))
+        .await?
+        .unwrap();
+    let before = desk.plan(&task).await?.starts.unwrap().says;
+    assert!(
+        before.starts_with("Verify starts by itself with Codex once Implement is accepted."),
+        "{before}"
+    );
+    accepts(&desk, &task, &worker).await?;
+    let after = desk.plan(&task).await?.starts.unwrap().says;
+    assert!(
+        after.starts_with("Verify starts by itself with Codex."),
+        "{after}"
+    );
+    let steps = desk.phases(&task).await?;
+    assert_eq!(desk.store.to_start("home").await?[0].phase, steps[1].0);
+    Ok(())
+}
+
 async fn starts_with_one_retry() -> Result<(Desk, String)> {
     let desk = Desk::open().await?;
     let task = desk.task("Alarms").await?;
