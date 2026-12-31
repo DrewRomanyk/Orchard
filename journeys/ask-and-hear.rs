@@ -374,6 +374,18 @@ impl World {
             .await
     }
 
+    async fn can_send() -> Result<Self> {
+        let world = Self::by_itself().await?;
+        done(
+            world
+                .desk
+                .store
+                .agree_to_kind(tap(), "pulls", &world.kind.digest, &BTreeMap::new())
+                .await?,
+        );
+        Ok(world)
+    }
+
     async fn permit_merge(&self, id: &str) -> Result<()> {
         let store = &self.desk.store;
         let action = store.action("home", id).await?.unwrap();
@@ -832,7 +844,7 @@ async fn a_run_from_before_counts_for_nothing_and_a_newer_one_decides() -> Resul
 #[tokio::test]
 async fn a_crash_never_makes_a_second_ask_for_one_try() -> Result<()> {
     // Before final permission nothing left. The next attempt is still the first.
-    let world = World::by_itself().await?;
+    let world = World::can_send().await?;
     let Allowed::Now { id, .. } = world.begins(MERGE).await? else {
         panic!("it is ready");
     };
@@ -851,7 +863,7 @@ async fn a_crash_never_makes_a_second_ask_for_one_try() -> Result<()> {
     assert_eq!(tried.count(), 1);
 
     // After final permission, before its program answered. The owner decides.
-    let world = World::by_itself().await?;
+    let world = World::can_send().await?;
     let Allowed::Now { id, .. } = world.begins(MERGE).await? else {
         panic!("it is ready");
     };
@@ -1132,7 +1144,7 @@ async fn nothing_is_tried_again_where_nothing_may_happen() -> Result<()> {
 #[tokio::test]
 async fn nobody_says_how_it_went_while_it_is_on_its_way() -> Result<()> {
     for happened in [true, false] {
-        let world = World::by_itself().await?;
+        let world = World::can_send().await?;
         let Allowed::Now { id, .. } = world.begins(MERGE).await? else {
             panic!("it is ready");
         };
@@ -1142,7 +1154,7 @@ async fn nobody_says_how_it_went_while_it_is_on_its_way() -> Result<()> {
         world.ends(&id, ActionState::Asked).await?;
         assert_eq!(world.is(&id).await?, State::Asked);
 
-        let world = World::by_itself().await?;
+        let world = World::can_send().await?;
         let Allowed::Now { id, .. } = world.begins(MERGE).await? else {
             panic!("it is ready");
         };
