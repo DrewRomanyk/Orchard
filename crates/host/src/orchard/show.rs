@@ -682,6 +682,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         after_acceptance: None,
         after_ending: None,
         merging: None,
+        merge_history: None,
         said_no: None,
         rules_rest: None,
         drafts: None,

@@ -780,6 +780,7 @@ function Leave({ link, artifact, task, cancel }: { link: ArtifactLink; artifact:
   return (
     <div className="grid gap-2.5 text-sm">
       <p>Take <Inert text={artifact.title} /> off this task? Nothing changes outside. The task stops tracking updates from it.</p>
+      {artifact.mergeOffer?.taskId === task.id && artifact.mergeOffer.waiting && <p>Taking it off this task ends the merge confirmation. A request already sent can still go through. Its outcome stays on the task.</p>}
       {link.unlinkEndsYes && <p>This changes the rules you approved. They need your approval again.</p>}
       <div className="flex flex-wrap items-end gap-2">
         <Act change={change} shown={shown} look="stop" onAct={(read) => void change.send<Artifact, Unlink>(`${paths.link(link.id)}/unlink`, read, {

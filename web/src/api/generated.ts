@@ -3416,6 +3416,7 @@ export type MergeOffer = {
   taskId: string,
   number: number,
   waiting?: string,
+  notice?: string,
   withdraw?: number,
 };
 
@@ -6000,6 +6001,8 @@ export type Task = {
   afterEnding?: AfterAcceptance,
   /** What is merging a confirmed pull request, or what the rule waits for. */
   merging?: string,
+  /** Outcomes kept after the owner took a confirmed change off this task. */
+  mergeHistory?: Array<string>,
   /** What the owner went on without. */
   leftOut?: LeftOut,
   /** What the owner can go on without now. */

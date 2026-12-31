@@ -2,7 +2,7 @@
 //! The owner's confirmation of a single published change. A reading identifies the files,
 //! proof and rules. Only the Host can also compare the work with the repository.
 
-use orchard_core::{phase::Status, review::Scope};
+use orchard_core::{merging::confirmed::Checks, phase::Status, review::Scope};
 use serde::{Deserialize, Serialize};
 use sqlx::{Result, Row, SqliteConnection};
 
@@ -48,7 +48,10 @@ pub struct MergeBasis {
     previous: i64,
     pub files: String,
     pub scope: Scope,
-    pub checked: bool,
+    pub checks: Checks,
+    pub draft: Option<bool>,
+    pub queued: Option<bool>,
+    pub no_checks: bool,
     pub reviewed: bool,
     pub accepted: bool,
     pub evidence: String,
@@ -144,9 +147,14 @@ impl ReviewAt<'_> {
             "SELECT p.id AS phase,r.files,r.publication,r.decision IS 'accepted' AS accepted,
                 coalesce((SELECT max(y.number) FROM merge_yes y
                     WHERE y.space=a.space AND y.artifact=a.id), 0) AS previous,
+                l.id AS link, a.fields->>'draft' AS draft,
+                ((a.fields->>'in_queue') OR (a.fields->>'auto_merge')) AS queued,
+                a.fields->>'checks' IS 'none' AS no_checks,
                 a.drafted_again,a.theirs,a.place,s.tries,s.host,s.parent,s.branch,s.by_design,
                 (SELECT list FROM checks_of WHERE space=p.space AND task=p.task) AS checks
             FROM sendings s JOIN artifacts a ON a.space=s.space AND a.id=s.artifact
+            JOIN artifact_links l ON l.space=s.space AND l.task=s.task AND l.artifact=s.artifact
+                AND l.confirmed AND l.ended IS NULL
             JOIN phases p ON p.space=s.space AND p.task=s.task AND NOT p.designs
             JOIN results r ON r.space=p.space AND r.phase=p.id AND r.files=s.files AND NOT r.superseded
             WHERE s.space=?1 AND s.task=?2 AND s.id=?3 AND a.id=?4 AND r.id=?5
@@ -175,10 +183,31 @@ impl ReviewAt<'_> {
         let checks = crate::checks::required_checks(tx, space, phase, &files).await?;
         let list: &str = row.try_get("checks")?;
         let required: Vec<crate::ProjectCheck> = crate::values::from_json(list)?;
-        let checked = required.len() == checks.len()
-            && checks
-                .iter()
-                .all(|(_, state, _)| *state == CheckState::Pass);
+        let project = if required.is_empty() && checks.is_empty() {
+            Checks::None
+        } else if checks
+            .iter()
+            .any(|(_, state, _)| *state == CheckState::Fail)
+        {
+            Checks::Failed
+        } else if required.len() != checks.len()
+            || checks.iter().any(|(_, state, _)| {
+                matches!(
+                    state,
+                    CheckState::Unknown | CheckState::Cancelled | CheckState::Skipped
+                )
+            })
+        {
+            Checks::Unknown
+        } else if checks
+            .iter()
+            .all(|(_, state, _)| *state == CheckState::Pass)
+        {
+            Checks::Passed
+        } else {
+            Checks::Waiting
+        };
+        let no_checks = project == Checks::None && row.try_get::<bool, _>("no_checks")?;
         let attempts: Vec<_> = checks
             .iter()
             .map(|(name, state, attempt)| (name, state.name(), attempt))
@@ -196,9 +225,11 @@ impl ReviewAt<'_> {
         let rules = drafted::current_terms(tx, space, self.artifact, self.places).await?;
         let terms = drafted::mark(&json(&(
             rules,
+            row.try_get::<&str, _>("link")?,
             &t.account,
             &t.method,
             t.queue,
+            no_checks,
             &self.kind.digest,
             self.kind.over,
             row.try_get::<&str, _>("host")?,
@@ -210,7 +241,10 @@ impl ReviewAt<'_> {
             design,
             files,
             scope,
-            checked,
+            checks: project,
+            draft: row.try_get("draft")?,
+            queued: row.try_get("queued")?,
+            no_checks,
             reviewed,
             previous: row.try_get("previous")?,
             accepted: row.try_get("accepted")?,
@@ -227,8 +261,16 @@ impl Store {
 }
 
 impl MergeBasis {
+    pub fn can_confirm(&self) -> bool {
+        self.checks.can_confirm()
+            && self.reviewed
+            && self.scope == Scope::Inside
+            && self.draft.is_some()
+            && self.queued == Some(false)
+    }
+
     /// This also names the previous decision, so a page from before withdrawal cannot renew it.
-    pub fn shown(&self, at: &ReviewAt<'_>) -> String {
+    pub fn shown_with(&self, at: &ReviewAt<'_>, effects: &str) -> String {
         let t = at.target;
         drafted::mark(&json(&(
             (
@@ -238,10 +280,12 @@ impl MergeBasis {
                 at.result,
                 self.design,
                 self.accepted,
+                self.draft,
+                self.queued,
                 self.previous,
             ),
             (&t.repository, t.number, &t.head, &t.base, &t.difference),
-            (&self.evidence, &self.terms),
+            (&self.evidence, &self.terms, effects),
         )))
     }
 }
@@ -249,11 +293,12 @@ impl MergeBasis {
 impl Store {
     /// Acceptance and confirmation take effect together. Neither one can be left behind
     /// by a stale question, a competing tap or a failure to store the other.
-    pub async fn confirm_merge(
+    pub async fn confirm_merge<F: Future<Output = Option<String>>>(
         &self,
         tap: Tap<'_>,
         at: ReviewAt<'_>,
         shown: &str,
+        effects: F,
     ) -> Result<Tapped<i64>> {
         let space = tap.space;
         let what = json(&(
@@ -271,8 +316,17 @@ impl Store {
         let Some(now) = at.read(&mut tx, space).await? else {
             return Ok(Refusal::Outdated.into());
         };
-        if now.shown(&at) != shown || !now.checked || !now.reviewed || now.scope != Scope::Inside {
+        if !now.can_confirm() || now.accepted && now.shown_with(&at, "[]") != shown {
             return Ok(Refusal::Outdated.into());
+        }
+        // Use the same before-image as an ordinary acceptance. A rule that
+        // this tap would free can change even if the files have not moved.
+        if !now.accepted
+            && !effects
+                .await
+                .is_some_and(|seen| now.shown_with(&at, &seen) == shown)
+        {
+            return Ok(Refusal::EffectsChanged.into());
         }
         let busy: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM merge_yes WHERE space=?1 AND (artifact=?2 OR sending=?3)
@@ -400,6 +454,8 @@ impl Store {
     pub async fn merge_subject(&self, space: &str, artifact: &str) -> Result<Option<MergeSubject>> {
         let rows=sqlx::query("SELECT s.id,s.task,t.project,s.number,r.id AS result,r.summary
             FROM sendings s JOIN tasks t ON t.space=s.space AND t.id=s.task
+            JOIN artifact_links l ON l.space=s.space AND l.task=s.task AND l.artifact=s.artifact
+                AND l.confirmed AND l.ended IS NULL
             JOIN phases p ON p.space=s.space AND p.task=s.task AND NOT p.designs
             JOIN results r ON r.space=p.space AND r.phase=p.id AND r.files=s.files AND NOT r.superseded
             WHERE s.space=?1 AND s.artifact=?2 AND s.state='opened' AND s.stood='open'
@@ -513,6 +569,9 @@ mod tests {
              INSERT INTO artifacts(space,id,kind,theirs,title,link,version,changed_at,read_at,data)
                 VALUES ('s','a','orchard/pull-request','github.com/p','','https://github.com/a/b/pull/4','head',1,1,
                     '{"account":"one"}');
+             UPDATE artifacts SET fields='{"state":"open","base":"main","draft":false,"in_queue":false,"auto_merge":false}';
+             INSERT INTO artifact_links(space,id,artifact,task,role,wants,by,who,confirmed,at)
+                VALUES ('s','l','a','one','change','[]','owner','owner',1,1);
              INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,files,
                 author,title,text,credit,at,sent_by,commit_id,state,number,stood,request_there,artifact,verified)
                 VALUES ('s','sending','one','r1','github','github.com','a/b',0,'main','branch','base','same',
@@ -557,22 +616,24 @@ mod tests {
             request,
         };
         let first = store.merge_basis("s", at(&target)).await?.unwrap();
-        assert!(first.accepted && first.checked && first.reviewed);
-        let shown = first.shown(&at(&target));
+        assert!(first.accepted && first.checks == Checks::Passed && first.reviewed);
+        let shown = first.shown_with(&at(&target), "[]");
         let mut moved = target.clone();
         moved.tip = "new".into();
-        assert_eq!(shown, first.shown(&at(&moved)));
+        assert_eq!(shown, first.shown_with(&at(&moved), "[]"));
         let moved = MergeTarget {
             difference: "other".into(),
             ..moved.clone()
         };
-        assert_ne!(shown, first.shown(&at(&moved)));
+        assert_ne!(shown, first.shown_with(&at(&moved), "[]"));
         sqlx::query("UPDATE checks SET attempt=2")
             .execute(&mut db)
             .await?;
         assert_eq!(
             store
-                .confirm_merge(tap("stale"), at(&target), &shown)
+                .confirm_merge(tap("stale"), at(&target), &shown, async {
+                    Some("[]".to_owned())
+                })
                 .await?,
             Tapped::Refused(Refusal::Outdated)
         );
@@ -580,15 +641,23 @@ mod tests {
             .merge_basis("s", at(&target))
             .await?
             .unwrap()
-            .shown(&at(&target));
+            .shown_with(&at(&target), "[]");
         let mut target = target.clone();
         target.tip = "new".into();
-        let Tapped::Done(number) = store.confirm_merge(tap("yes"), at(&target), &shown).await?
+        let Tapped::Done(number) = store
+            .confirm_merge(tap("yes"), at(&target), &shown, async {
+                Some("[]".to_owned())
+            })
+            .await?
         else {
             panic!("not saved")
         };
         assert!(matches!(
-            store.confirm_merge(tap("yes"), at(&target), &shown).await?,
+            store
+                .confirm_merge(tap("yes"), at(&target), &shown, async {
+                    Some("[]".to_owned())
+                })
+                .await?,
             Tapped::Repeat(_)
         ));
         assert!(matches!(
@@ -599,7 +668,9 @@ mod tests {
         ));
         assert_eq!(
             store
-                .confirm_merge(tap("again"), at(&target), &shown)
+                .confirm_merge(tap("again"), at(&target), &shown, async {
+                    Some("[]".to_owned())
+                })
                 .await?,
             Tapped::Refused(Refusal::Outdated)
         );
@@ -627,13 +698,9 @@ mod tests {
                 owner: "owner",
                 request,
             };
-            sqlx::raw_sql(
-                "UPDATE artifacts SET was_draft=1;
-                 INSERT INTO artifact_links(space,id,artifact,task,role,wants,by,who,confirmed,at)
-                    VALUES ('s','link','a','one','change','[]','owner','owner',1,1);",
-            )
-            .execute(&mut db)
-            .await?;
+            sqlx::query("UPDATE artifacts SET was_draft=1")
+                .execute(&mut db)
+                .await?;
             if state != "off" {
                 sqlx::query(
                     "INSERT INTO action_rules(space,project,number,kind,action,who,choice,says,digest,set_by,set_at)
@@ -658,13 +725,21 @@ mod tests {
                 .fetch_one(&mut db)
                 .await?;
             assert_eq!(before, matches!(state, "on" | "changed"));
-            let shown = store.merge_basis("s", at()).await?.unwrap().shown(&at());
+            let shown = store
+                .merge_basis("s", at())
+                .await?
+                .unwrap()
+                .shown_with(&at(), "[]");
             if state == "changed" {
                 sqlx::query("UPDATE action_rules SET ended_at=2, ended_by='owner'")
                     .execute(&mut db)
                     .await?;
                 assert_eq!(
-                    store.confirm_merge(tap("changed"), at(), &shown).await?,
+                    store
+                        .confirm_merge(tap("changed"), at(), &shown, async {
+                            Some("[]".to_owned())
+                        })
+                        .await?,
                     Tapped::Refused(Refusal::Outdated)
                 );
                 assert!(
@@ -674,7 +749,10 @@ mod tests {
                 );
                 continue;
             }
-            let Tapped::Done(number) = store.confirm_merge(tap("yes"), at(), &shown).await? else {
+            let Tapped::Done(number) = store
+                .confirm_merge(tap("yes"), at(), &shown, async { Some("[]".to_owned()) })
+                .await?
+            else {
                 panic!("{state}")
             };
             assert_eq!(
@@ -752,8 +830,14 @@ mod tests {
                 if event == "same" && step == Step::Merge {
                     assert!(needs_owner().await?);
                 }
-                let shown = store.merge_basis("s", at).await?.unwrap().shown(&at);
-                let Tapped::Done(number) = store.confirm_merge(tap("yes"), at, &shown).await?
+                let shown = store
+                    .merge_basis("s", at)
+                    .await?
+                    .unwrap()
+                    .shown_with(&at, "[]");
+                let Tapped::Done(number) = store
+                    .confirm_merge(tap("yes"), at, &shown, async { Some("[]".to_owned()) })
+                    .await?
                 else {
                     panic!("{step:?} {event}")
                 };

@@ -1149,6 +1149,8 @@ impl Orchard {
             sent.not_linked = !self.all_kinds().await?.that_know(address).is_empty();
         }
         let id = &task.summary.id;
+        let history = self.store.unlinked_merges(SPACE, id).await?;
+        task.merge_history = (!history.is_empty()).then_some(history);
         let over = matches!(task.summary.stage, TaskStage::Done | TaskStage::Dropped);
         let linked = self
             .store

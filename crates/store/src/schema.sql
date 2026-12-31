@@ -3780,6 +3780,15 @@ CREATE TRIGGER IF NOT EXISTS merge_yes_update AFTER UPDATE ON merge_yes BEGIN
     INSERT INTO changes (space, task) VALUES (new.space, new.task);
 END;
 
+-- An unanswered request can still merge. Only a known failure frees the
+-- owner to approve another attempt, and only for the matching queue entry.
+CREATE TRIGGER IF NOT EXISTS merge_yes_left_queue AFTER UPDATE OF state ON action_requests
+WHEN new.state = 'failed' AND old.state IN ('asked', 'running', 'no_answer') BEGIN
+    UPDATE merge_yes SET ended = 'left_queue'
+        WHERE space = new.space AND artifact = new.artifact AND merge_action = new.action
+            AND ended IS NULL;
+END;
+
 -- Taking a decision back and then making the same decision again must never bring a yes back.
 CREATE TRIGGER IF NOT EXISTS merge_yes_reopened AFTER UPDATE OF decision, superseded ON results
 WHEN new.superseded > old.superseded OR new.decision = 'sent_back' BEGIN

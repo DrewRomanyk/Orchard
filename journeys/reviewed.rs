@@ -70,6 +70,10 @@ pub fn has(desk: &Desk, orchard: &Orchard, task: &str, result: &Value) -> Value 
 /// The same folder-backed service as the draft tests, with a comparison and the
 /// two permissions that the pull request program asks before it writes.
 pub fn reviewed_change() -> (Desk, Orchard, String, String, Hold) {
+    reviewed_with(PASSES)
+}
+
+pub fn reviewed_with(check: &[&str]) -> (Desk, Orchard, String, String, Hold) {
     let desk = Desk::new();
     follows_its_branch(&desk.there, &desk.github);
     works(&desk, "", None);
@@ -79,6 +83,7 @@ pub fn reviewed_change() -> (Desk, Orchard, String, String, Hold) {
     let mut kind: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
     kind["name"] = name.into();
     kind["comparison"] = true.into();
+    kind["icon"] = "pull_request".into();
     kind["draft"]["ends"] = "make_ready".into();
     kind["actions"][1]["name"] = "make_ready".into();
     for i in [0, 1] {
@@ -100,11 +105,21 @@ pub fn reviewed_change() -> (Desk, Orchard, String, String, Hold) {
             .unwrap()
             .push(json!({"name":field,"title":field,"type":of}));
     }
+    kind["fields"].as_array_mut().unwrap().push(json!({
+        "name":"checks", "title":"Checks", "type":"choice",
+        "values":["none", "waiting", "passed", "failed"], "perVersion":true
+    }));
+    kind["merge"]["noChecks"] = json!([{"field":"checks","is":"none"}]);
+    kind["actions"][0]["later"] = json!({
+        "happened":[{"field":"state","is":"merged"}],
+        "failed":[{"field":"in_queue","is":false},{"field":"state","is":"open"}]
+    });
     kind["fields"][0]["values"] = json!(["open", "closed", "merged"]);
     fs::write(manifest, kind.to_string()).unwrap();
     let file = folder.join("main.mjs");
     let base = desk.place.git(&["rev-parse", "main"]);
-    let source=fs::read_to_string(&file).unwrap().replace("against: 0,",r#"base: one.base.ref, merge_methods: "squash", merge: "ready", in_queue: false, auto_merge: false, against: 0,"#)
+    let source=fs::read_to_string(&file).unwrap().replace("against: 0,",r#"base: one.base.ref, merge_methods: "squash", merge: "ready", in_queue: one.in_queue ?? false, auto_merge: false, against: 0,"#)
+        .replace("checked: true", r#"checked: (one.checks ?? "passed") === "passed", checks: one.checks ?? "passed""#)
         .replace("entries: [], data: {}",r#"entries: [], data: {account:"kim"}"#)
         .replace("  case \"act\":", &format!(r#"  case "comparison":
     say({{comparison:{{repository:"tide/timer",number:7,head:all()[0].head.sha,base:all()[0].base.ref,tip:"{0}",from:"{0}",queue:false}}}});
@@ -113,13 +128,18 @@ pub fn reviewed_change() -> (Desk, Orchard, String, String, Hold) {
     say(is("done") ? {{did:{{says:"Merged."}}}} : {{unsure:"Still looking."}});
     break;
   case "act":
-    if (!asked.comparison) throw Error("no comparison");
+    if (!asked.comparison) appendFileSync(here("by-rule"), asked.action + "\n");
     if (is("breaks")) process.exit(3);
     say({{prepareMerge:true}});
     if (!line().ready) {{say({{refused:"No."}});break;}}
     if (is("refuse")) {{say({{refused:"No."}});break;}}"#,base.trim()))
         .replace("asked.action === \"ready\"", "asked.action === \"make_ready\"")
         .replace("    say({ did: { says: asked.action",r#"    if (asked.action === "merge") {
+      if (is("queue")) {
+        writeFileSync(here("all"),JSON.stringify(all().map(one=>({...one,in_queue:true}))));
+        say({did:{says:"In line.",asked:true}});
+        break;
+      }
       writeFileSync(here("all"),JSON.stringify(all().map(one=>({...one,state:"merged"}))));
       writeFileSync(here("kind-done"),"");
       if (is("wait")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000);
@@ -146,7 +166,7 @@ pub fn reviewed_change() -> (Desk, Orchard, String, String, Hold) {
     let (at, stop) = Hold::at(&desk.place, "a merge asks to send");
     let host = Orchard::start_with(&program, &desk.place, &[("ORCHARD_HOLD_AT", &at)]);
     agree_to(&host, name);
-    let project = project(&host, &desk, PASSES);
+    let project = project(&host, &desk, check);
     let task = drafts(&host, &project, "Alarms");
     let sent = has(&desk, &host, &task, &hands_in(&host, &task));
     host.accept(&task, "Implement", true);

@@ -785,7 +785,7 @@ async fn sending_state(
 }
 
 /// Orchard sends exactly the files of a result, so what is known about those holds for that commit.
-async fn in_orchard(
+pub(crate) async fn in_orchard(
     tx: &mut SqliteConnection,
     (space, artifact): (&str, &str),
     version: &str,

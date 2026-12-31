@@ -48,6 +48,10 @@ The pull request program reads the labels and commit itself just before sending.
 
 “Accept and merge #42” lets Orchard accept this result if needed, make the draft ready if needed and send one merge when allowed. A hold pauses this confirmation. Releasing the hold gives no permission and a new reading must still allow the next step.
 
-A person can want one change merged without wanting a rule to act on this or any later work. So this tap never answers “Let my rules act”. Rules already in force keep their own permission. A question about acting on this pull request ends when it merges. Withdrawing the confirmation or changing its terms stops the steps that have yet to leave Orchard. Acceptance and readiness already given stand.
+A person can want one change merged without wanting a rule to act on this or any later work. So this tap never answers “Let my rules act”. Rules already in force keep their own permission. If accepting these files lets one of them merge, the owner sees the same warning as for acceptance alone. The tap compares those effects again before accepting. A question about acting on this pull request ends when it merges. Withdrawing the confirmation or changing its terms stops the steps that have yet to leave Orchard. Acceptance and readiness already given stand.
 
 The confirmation names the published change, result, design approval, evidence, required reviews and checks, account, terms, method, commit, target branch and full difference from the merge base. A new tip of the same branch can leave that difference unchanged. Orchard compares it again and lets the repository judge the join. A different branch, head or difference needs another decision. An uncertain answer calls for looking up the receipt, never a second send.
+
+When both the project and the repository report no checks, the owner can approve this one merge without checks. The review says so before the tap. Missing readings never count as an empty list. A rule has no such exception.
+
+Removing the link to the task cancels what has yet to leave Orchard. The task keeps the outcome of a request already sent. A known exit from the merge queue without merging needs a new confirmation. An unknown outcome still waits for the original receipt.

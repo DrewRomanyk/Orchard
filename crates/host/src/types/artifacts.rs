@@ -567,6 +567,7 @@ sent! {
         number: i64,
         ;
         waiting: String,
+        notice: String,
         withdraw: i64,
     }
 

@@ -379,6 +379,7 @@ impl Store {
         .fetch_one(&mut *tx)
         .await?;
         if confirmed {
+            crate::confirmed_actions::unlink(&mut tx, tap.space, &task, &ids.artifact).await?;
             end_changed_terms(&mut tx, tap.space, &ids.artifact).await?;
         } else if held(
             &mut tx,

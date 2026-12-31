@@ -2517,23 +2517,7 @@ fn withdrawing_a_confirmation_keeps_acceptance_and_does_not_let_a_rule_act() {
 fn a_waiting_rule_is_not_enabled_by_confirming_the_merge() {
     let (desk, host, task, at, _) = reviewed_change();
     let before = host.get(&format!("{at}/review-merge"));
-    let name = "orchard/pull-request";
-    let shown = kind(&host, name)["actions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|one| one["name"] == "merge")
-        .unwrap()["shown"]
-        .clone();
-    let project = text(&host.task(&task)["projectId"]).to_owned();
-    host.tap(
-        &format!("/api/projects/{project}/rules"),
-        &json!({
-            "kindId":name, "action":"merge", "who":"by_itself", "number":0, "shown":shown,
-            "conditions":[{"field":"state","is":"open"}],
-            "input":[{"name":"method","is":"squash"},{"name":"base","is":"main"}]
-        }),
-    );
+    automatic_merge(&host, &task, 1);
     let path = format!("{at}/confirm-merge");
     assert_eq!(
         host.refused(&path, &json!({"shown":text(&before["shown"])}))
@@ -2627,5 +2611,320 @@ fn a_failed_confirmation_does_not_repeat_and_can_be_withdrawn() {
             ["withdrawn"]
         );
         assert_eq!(desk.asked("act").len(), 1);
+    }
+}
+
+#[test]
+fn only_a_known_exit_from_the_merge_queue_allows_a_new_confirmation() {
+    let (desk, host, task, at, _) = reviewed_change();
+    desk.set("kind-queue", true);
+    let review = format!("{at}/review-merge");
+    let path = format!("{at}/confirm-merge");
+    let before = host.get(&review);
+    host.tap(&path, &json!({"shown":before["shown"]}));
+    until("entered the queue", || desk.merges() == 1);
+    let page = host.tap(&format!("{at}/look"), &json!({}));
+    assert!(page["mergeOffer"]["waiting"].is_string(), "{page}");
+    assert!(page["mergeOffer"]["withdraw"].is_null());
+    assert_eq!(
+        host.refused(
+            &format!("{at}/withdraw-merge"),
+            &json!({"taskId":task,"number":1})
+        )
+        .0,
+        409
+    );
+    assert_eq!(desk.place
+        .rows("UPDATE action_requests SET state='no_answer', why='unknown' WHERE name='merge' RETURNING name"), ["merge"]);
+    assert!(host.get(&at)["mergeOffer"]["waiting"].is_string());
+    assert_eq!(desk.merges(), 1);
+    at_github(&desk, |one| one["in_queue"] = false.into());
+    let after = host.tap(&format!("{at}/look"), &json!({}));
+    assert!(after["mergeOffer"]["waiting"].is_null(), "{after}");
+    assert!(text(&after["mergeOffer"]["notice"]).contains("left the queue"));
+    assert_eq!(desk.merges(), 1);
+    assert_eq!(
+        host.refused(&path, &json!({"shown":before["shown"]})).0,
+        409
+    );
+    let again = host.get(&review);
+    desk.set("kind-queue", false);
+    host.tap(&path, &json!({"shown":again["shown"]}));
+    until("the new confirmation merges", || desk.merges() == 2);
+    host.stop();
+    assert_eq!(desk.merges(), 2);
+}
+
+#[test]
+fn agreeing_to_a_draft_without_checks_names_both_effects_before_it_merges() {
+    let (desk, host, task, at, _) = reviewed_with(&[]);
+    host.accept(&task, "Review", true);
+    at_github(&desk, |one| one["checks"] = "none".into());
+    host.tap(&format!("{at}/look"), &json!({}));
+    let review = host.get(&format!("{at}/review-merge"));
+    let accepts = text(&review["acceptance"]);
+    assert!(
+        accepts.contains("Already accepted") && accepts.contains("ready"),
+        "{accepts}"
+    );
+    assert!(text(&review["checks"]).contains("no checks"), "{review}");
+    assert_eq!(desk.merges(), 0);
+    host.tap(
+        &format!("{at}/confirm-merge"),
+        &json!({"shown":review["shown"]}),
+    );
+    until("the confirmed change with no checks merges", || {
+        desk.merges() == 1
+    });
+    host.stop();
+    assert_eq!(desk.read("make_readys").lines().count(), 1);
+    assert_eq!(desk.merges(), 1);
+}
+
+fn automatic_merge(host: &Orchard, task: &str, approvals: i64) {
+    let name = "orchard/pull-request";
+    let shown = kind(host, name)["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|one| one["name"] == "merge")
+        .unwrap()["shown"]
+        .clone();
+    let project = text(&host.task(task)["projectId"]).to_owned();
+    host.tap(
+        &format!("/api/projects/{project}/rules"),
+        &json!({
+            "kindId":name, "action":"merge", "who":"by_itself", "number":0, "shown":shown,
+            "conditions":[{"field":"approvals","atLeast":approvals}],
+            "input":[{"name":"method","is":"squash"},{"name":"base","is":"main"}]
+        }),
+    );
+}
+
+#[test]
+fn a_confirmation_names_and_binds_the_rule_freed_by_acceptance() {
+    let (desk, host, task, at, stop) = reviewed_change();
+    host.accept(&task, "Review", true);
+    let one = phase(&host.task(&task), "Review").clone();
+    host.tap(&format!("/api/phases/{}/reopen", text(&one["id"])), &json!({
+        "resultId": one["result"]["id"], "publication": one["result"]["publication"], "undoes": [], "closes": [], "saves": [], "note": "Check again.",
+    }));
+    until("the last reviewer has stopped", || {
+        !desk.place.rows(&format!("SELECT w.phase FROM workers w JOIN runs r USING(space,phase,generation) WHERE w.phase='{}' AND w.stopped=1 AND r.aside_files IS NOT NULL", text(&one["id"]))).is_empty()
+    });
+    host.resume(&task, "Review");
+    host.until_status(&task, "Review", "result");
+    host.until(&task, "Review", checks_ended);
+    automatic_merge(&host, &task, 2);
+    at_github(&desk, |one| {
+        one["draft"] = false.into();
+        one["extra"] = json!({"reviews_awaited":1});
+    });
+    let page = host.tap(&format!("{at}/look"), &json!({}));
+    host.tap(
+        &format!("{at}/after-draft"),
+        &json!({"version":page["version"],"again":0,"byItself":page["afterDraft"]["byItself"]}),
+    );
+    let held = host.tap(&format!("{at}/hold"), &json!({}));
+    let review = format!("{at}/review-merge");
+    let path = format!("{at}/confirm-merge");
+    let before = host.get(&review);
+    host.tap(
+        &format!("{at}/hold/end"),
+        &json!({"number":held["hold"]["own"]["number"],"afterHold":held["hold"]["afterHold"]}),
+    );
+    let page = host.tap(&format!("{at}/look"), &json!({}));
+    let ordinary = host.task(&task)["afterAcceptance"]["onlyAccept"].clone();
+    assert_eq!(
+        ordinary[0]["fact"]["then"][0]["action"], "merge",
+        "{ordinary} {page}"
+    );
+    let now = host.get(&review);
+    let says = text(&now["acceptance"]);
+    assert!(
+        says.contains(text(&ordinary[0]["says"])) && says.contains("Withdrawing"),
+        "{says}"
+    );
+    assert_eq!(
+        host.refused(&path, &json!({"shown":before["shown"]})).0,
+        409
+    );
+    assert!(desk.place.rows("SELECT number FROM merge_yes").is_empty());
+    stop.on();
+    let page = host.tap(&path, &json!({"shown":now["shown"]}));
+    stop.until_there();
+    host.tap(
+        &format!("{at}/withdraw-merge"),
+        &json!({"taskId":task,"number":page["mergeOffer"]["withdraw"]}),
+    );
+    stop.go_on();
+    at_github(&desk, |one| one["extra"] = json!({"approvals":2}));
+    until("the independent rule merges the accepted result", || {
+        host.tap(&format!("{at}/look"), &json!({}));
+        desk.merges() == 1
+    });
+    host.stop();
+    assert_eq!(desk.read("by-rule").trim(), "merge");
+    assert_eq!(desk.merges(), 1);
+}
+
+#[test]
+fn unlinking_ends_the_confirmation_and_keeps_the_outcome_of_any_send() {
+    for sent in [false, true] {
+        let (desk, host, task, at, stop) = reviewed_change();
+        at_github(&desk, |one| one["draft"] = false.into());
+        let page = host.tap(&format!("{at}/look"), &json!({}));
+        let review = host.get(&format!("{at}/review-merge"));
+        if sent {
+            desk.set("kind-wait", true);
+        } else {
+            stop.on();
+        }
+        host.tap(
+            &format!("{at}/confirm-merge"),
+            &json!({"shown":review["shown"]}),
+        );
+        if sent {
+            until("the request is out", || {
+                desk.github.join("kind-done").exists()
+            });
+        } else {
+            stop.until_there();
+        }
+        take_off(&host, &page["links"][0]);
+        assert_eq!(
+            desk.place
+                .rows("SELECT coalesce(ended,'open') FROM merge_yes"),
+            ["unlinked"]
+        );
+        if sent {
+            host.stop_with("-KILL");
+            desk.set("kind-wait", false);
+            let host = Orchard::start_with(&desk.place.path("build/orchard"), &desk.place, &[]);
+            until("recovery finds the answer on the original task", || {
+                host.task(&task)["mergeHistory"][0]
+                    .as_str()
+                    .is_some_and(|s| s.contains("#7") && s.contains("merged"))
+            });
+            assert!(!desk.asked("did_it").is_empty());
+            host.stop();
+        } else {
+            stop.go_on();
+            let after = host.tap(&format!("{at}/look"), &json!({}));
+            assert!(after["mergeOffer"].is_null(), "{}", after["mergeOffer"]);
+            assert!(
+                host.task(&task)["mergeHistory"][0]
+                    .as_str()
+                    .is_some_and(|s| s.contains("stopped"))
+            );
+            host.stop();
+        }
+        assert_eq!(desk.merges(), usize::from(sent));
+    }
+}
+
+#[test]
+fn a_merge_review_says_what_the_tap_can_do() {
+    for accepted in [false, true] {
+        for rule in [false, true] {
+            let (desk, host, task, at, _) = reviewed_change();
+            if accepted {
+                host.accept(&task, "Review", true);
+            }
+            if rule {
+                automatic_merge(&host, &task, 2);
+            }
+            let review = format!("{at}/review-merge");
+            let path = format!("{at}/confirm-merge");
+            let look = format!("{at}/look");
+            let mut seen = Value::Null;
+            for held in [false, true] {
+                if held {
+                    host.tap(&format!("{at}/hold"), &json!({}));
+                }
+                for draft in [true, false] {
+                    for queued in [true, false] {
+                        at_github(&desk, |one| {
+                            one["draft"] = draft.into();
+                            one["in_queue"] = queued.into();
+                            one["extra"] = json!({"reviews_awaited":1});
+                        });
+                        let page = host.tap(&look, &json!({}));
+                        if rule
+                            && !draft
+                            && !queued
+                            && page["afterDraft"].is_object()
+                            && page["afterDraft"]["still"] == false
+                        {
+                            host.tap(&format!("{at}/after-draft"), &json!({"version":page["version"],"reading":page["reading"],"again":page["afterDraft"]["again"],"byItself":page["afterDraft"]["byItself"]}));
+                        }
+                        for (state, label, can) in [
+                            ("none", "no checks", true),
+                            ("running", "pending", false),
+                            ("fail", "failed", false),
+                            ("unknown", "incomplete", false),
+                            ("pass", "passed", true),
+                        ] {
+                            if state == "none" {
+                                desk.place.rows("INSERT OR REPLACE INTO task_checks(space,task,checks) SELECT space,id,'[]' FROM tasks");
+                            } else {
+                                desk.place.rows("DELETE FROM task_checks");
+                                desk.place
+                                    .rows(&format!("UPDATE checks SET state='{state}'"));
+                            }
+                            let now = host.get(&review);
+                            let says = text(&now["acceptance"]);
+                            assert!(text(&now["checks"]).contains(label), "{state}: {now}");
+                            assert_eq!(now["hold"].is_string(), held, "{now}");
+                            assert_eq!(now["shown"].is_string(), can && !queued, "{now}");
+                            if queued {
+                                assert!(says.contains("already underway"), "{now}");
+                            } else {
+                                assert_eq!(says.contains("Already accepted"), accepted, "{now}");
+                                assert_eq!(says.contains("makes the draft ready"), draft, "{now}");
+                                if !accepted {
+                                    let ordinary =
+                                        host.task(&task)["afterAcceptance"]["onlyAccept"].clone();
+                                    let freed = ordinary.as_array().unwrap().iter().any(|effect| {
+                                        !effect["fact"]["then"].as_array().unwrap().is_empty()
+                                    });
+                                    assert_eq!(
+                                        says.contains("does not stop that rule"),
+                                        freed,
+                                        "{ordinary} {now}"
+                                    );
+                                }
+                            }
+                            if can && !queued {
+                                seen = now["shown"].clone();
+                            } else if !seen.is_null() && state == "fail" {
+                                assert_eq!(host.refused(&path, &json!({"shown":seen})).0, 409);
+                            }
+                        }
+                    }
+                }
+            }
+            let page = host.tap(&path, &json!({"shown":seen}));
+            assert!(page["mergeOffer"]["withdraw"].is_number(), "{page}");
+            let phase = phase(&host.task(&task), "Review").clone();
+            assert_eq!(phase["status"], "done");
+            assert_eq!(
+                desk.place.rows(&format!(
+                    "SELECT decision FROM results WHERE id='{}'",
+                    text(&phase["result"]["id"])
+                )),
+                ["accepted"]
+            );
+            assert_eq!(desk.merges(), 0);
+            take_off(&host, &page["links"][0]);
+            assert_eq!(host.try_get(&review).unwrap().0, 409);
+            assert_eq!(host.refused(&path, &json!({"shown":seen})).0, 409);
+            let held = host.get(&at);
+            host.tap(&format!("{at}/hold/end"), &json!({"number":held["hold"]["own"]["number"],"afterHold":held["hold"]["afterHold"]}));
+            host.tap(&look, &json!({}));
+            host.stop();
+            assert_eq!(desk.merges(), 0);
+            assert!(desk.read("make_readys").is_empty());
+        }
     }
 }

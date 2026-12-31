@@ -1,6 +1,36 @@
 //! The owner's permission to make one reviewed change ready and merge it once.
 
-use super::Merging;
+use super::{InOrchard, MergeOf, Merging, Values};
+
+/// A checked list of zero required checks is different from a missing reading.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Checks {
+    None,
+    Waiting,
+    Passed,
+    Failed,
+    Unknown,
+}
+
+impl Checks {
+    pub fn can_confirm(self) -> bool {
+        matches!(self, Self::None | Self::Passed)
+    }
+
+    /// Only this owner's confirmation can stand in for an empty list. The
+    /// source still has to affirm that it has no checks or that they passed.
+    pub fn merging(self, kind: Option<&MergeOf>, fields: &Values, mut here: InOrchard) -> Merging {
+        if self == Self::None && kind.is_some() {
+            here.checked = true;
+        }
+        let state = Merging::of(kind, fields, here);
+        if !self.can_confirm() && state == Merging::Free {
+            Merging::Unchecked
+        } else {
+            state
+        }
+    }
+}
 
 /// The exact comparison the owner saw. A moving target matters through its
 /// branch and the difference from the merge base, never through its tip alone.

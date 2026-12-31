@@ -623,7 +623,8 @@ mod tests {
         Store::open(&file).await?.close().await;
         let mut data = there(&file).foreign_keys(false).connect().await?;
         sqlx::raw_sql(
-            "DROP TRIGGER IF EXISTS merge_yes_reopened;
+            "DROP TRIGGER IF EXISTS merge_yes_left_queue;
+            DROP TRIGGER IF EXISTS merge_yes_reopened;
             DROP TRIGGER IF EXISTS merge_yes_new_design;
             DROP TRIGGER IF EXISTS merge_yes_dropped;
             DROP TRIGGER IF EXISTS merge_yes_new_sending;

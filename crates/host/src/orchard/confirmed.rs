@@ -4,7 +4,7 @@
 
 use orchard_core::{
     artifact::Value,
-    merging::confirmed::{Progress, Step},
+    merging::confirmed::{Checks, Progress, Step},
     review::Scope,
 };
 use orchard_packs::Comparison;
@@ -22,7 +22,9 @@ use super::{
     runs::now,
     sending::blocked,
 };
-use crate::types::{Artifact, ConfirmMerge, MergeOffer, MergeReview, WithdrawMerge};
+use crate::types::{
+    AcceptanceEffect, Artifact, ConfirmMerge, MergeOffer, MergeReview, WithdrawMerge,
+};
 
 pub(super) struct Read {
     subject: store::MergeSubject,
@@ -64,6 +66,11 @@ impl Order {
     }
 }
 
+fn effects(list: &[AcceptanceEffect]) -> String {
+    serde_json::to_string(&list.iter().map(|one| &one.fact).collect::<Vec<_>>())
+        .expect("acceptance facts are serializable")
+}
+
 impl Orchard {
     pub(super) async fn merge_offer(
         &self,
@@ -73,12 +80,11 @@ impl Orchard {
         if there.kind != "orchard/pull-request" {
             return Ok(None);
         }
-        if let Some(yes) = self
-            .store
-            .confirmation(SPACE, &there.id)
-            .await?
-            .filter(|x| x.ended.is_none())
-        {
+        let latest = self.store.confirmation(SPACE, &there.id).await?;
+        let left_queue = latest
+            .as_ref()
+            .is_some_and(|yes| yes.ended.as_deref() == Some("left_queue"));
+        if let Some(yes) = latest.filter(|x| x.ended.is_none()) {
             let message = match yes.progress {
                 Progress::InQueue => "The merge was sent. Look again to see how it ended.",
                 Progress::Running(Step::Merge) if yes.can_withdraw => {
@@ -101,6 +107,7 @@ impl Orchard {
                 number: yes.target.number,
                 task_id: yes.task,
                 waiting: Some(message.into()),
+                notice: None,
                 withdraw: yes.can_withdraw.then_some(yes.number),
             }));
         }
@@ -118,6 +125,7 @@ impl Orchard {
                 number: s.number,
                 withdraw: None,
                 waiting: None,
+                notice: left_queue.then(|| "This change left the queue without merging. Review it again to confirm another attempt.".into()),
             }))
     }
 
@@ -205,12 +213,51 @@ impl Orchard {
             })
             .await?;
         let hold = self.on_hold(known, &there).await?;
-        let clear = basis.reviewed && basis.scope == Scope::Inside;
-        let shown = (clear && basis.checked).then(|| basis.shown(&read.at()));
-        let acceptance = match basis.accepted {
-            true => "Already accepted. This gives permission for this merge alone.",
-            false => {
-                "This accepts the result, makes the draft ready if needed and permits this merge alone."
+        let merges = if basis.accepted {
+            vec![]
+        } else {
+            self.linked_merges(&read.subject.task, &read.subject.result)
+                .await?
+        };
+        let shown = basis
+            .can_confirm()
+            .then(|| basis.shown_with(&read.at(), &effects(&merges)));
+        let mut acceptance = match (basis.queued, basis.accepted, basis.draft) {
+            (Some(true), _, _) => "A merge is already underway. Wait for its outcome.",
+            (None, _, _) | (_, _, None) => {
+                "Look again to check whether it is a draft or already merging."
+            }
+            (_, true, Some(true)) => {
+                "Already accepted. This makes the draft ready for review and permits this merge."
+            }
+            (_, true, Some(false)) => "Already accepted. This permits this merge.",
+            (_, false, Some(true)) => {
+                "This accepts the result, makes the draft ready for review and permits this merge."
+            }
+            (_, false, Some(false)) => "This accepts the result and permits this merge.",
+        }
+        .to_owned();
+        for merge in merges.iter().filter(|one| !one.fact.then.is_empty()) {
+            acceptance.push(' ');
+            acceptance.push_str(&merge.says);
+            acceptance.push_str(" Withdrawing this confirmation does not stop that rule.");
+        }
+        if basis.accepted
+            && let Some(merge) = self.merging(known, &there, None).await?
+            && merge.rule.is_some()
+        {
+            acceptance.push_str(" An existing rule can also merge this change. Withdrawing this confirmation does not stop that rule.");
+        }
+        let checks = match basis.checks {
+            Checks::None if basis.no_checks => {
+                "There are no checks in the project or on GitHub. Confirming permits this merge without checks."
+            }
+            Checks::None => "The project has no checks. Orchard waits for GitHub checks to pass.",
+            Checks::Passed => "The project checks passed.",
+            Checks::Waiting => "Project checks are still pending.",
+            Checks::Failed => "A project check failed. Fix it and run the checks again.",
+            Checks::Unknown => {
+                "The project check results are incomplete. Check again before confirming."
             }
         };
         let reviews = match (basis.reviewed, basis.scope) {
@@ -251,7 +298,7 @@ impl Orchard {
             _ => "unknown".into(),
         };
         let conditions = format!(
-            "Repository checks: {}. Review: {}. Merge: {}. Orchard waits for repository checks, reviews and holds. A new commit, target branch, difference or change of terms needs another confirmation. Withdrawing leaves acceptance and readiness in place. Your rules stay as they are.",
+            "Repository checks: {}. Review: {}. Merge: {}. Orchard waits for required checks, reviews and holds to clear. A new commit, target branch, difference or change of terms needs another confirmation. Withdrawing leaves acceptance and readiness in place.",
             fact("checks"),
             fact("review"),
             fact("merge")
@@ -271,13 +318,8 @@ impl Orchard {
             changes,
             gaps: result.gaps,
             evidence,
-            acceptance: acceptance.into(),
-            checks: if basis.checked {
-                "The project checks passed."
-            } else {
-                "Run the project checks and fix any failures."
-            }
-            .into(),
+            acceptance,
+            checks: checks.into(),
             reviews: reviews.into(),
             conditions,
             hold,
@@ -304,7 +346,12 @@ impl Orchard {
         let owner_turn = self.owner_turn.lock().await;
         did(self
             .store
-            .confirm_merge(tap(owner, &yes.request_id), read.at(), &yes.shown)
+            .confirm_merge(tap(owner, &yes.request_id), read.at(), &yes.shown, async {
+                self.linked_merges(&read.subject.task, &read.subject.result)
+                    .await
+                    .ok()
+                    .map(|now| effects(&now))
+            })
             .await?)?;
         drop(owner_turn);
         drop(turn);

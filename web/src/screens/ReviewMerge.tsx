@@ -25,6 +25,7 @@ export function ReviewMerge({ artifact, offer }: { artifact: Artifact; offer: Me
   );
   return (
     <section className={cardVariants()} aria-label="Review and merge">
+      {offer.notice && <p role="status"><Inert text={offer.notice} /></p>}
       <Button aria-expanded={open} onClick={() => show(!open)}>{open ? "Close review" : `Review #${offer.number} for merge`}</Button>
       {open && <Wait of={review} what="the comparison">{(now) => <Review artifact={artifact} offer={offer} now={now} />}</Wait>}
     </section>

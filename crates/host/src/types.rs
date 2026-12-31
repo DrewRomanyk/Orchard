@@ -1032,6 +1032,8 @@ sent! {
         after_ending: Box<AfterAcceptance>,
         /// What is merging a confirmed pull request, or what the rule waits for.
         merging: String,
+        /// Outcomes kept after the owner took a confirmed change off this task.
+        merge_history: Vec<String>,
         /// What the owner went on without.
         left_out: LeftOut,
         /// What the owner can go on without now.

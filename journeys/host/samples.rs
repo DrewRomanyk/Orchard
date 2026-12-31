@@ -824,6 +824,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         after_acceptance: None,
         after_ending: None,
         merging: None,
+        merge_history: None,
         said_no: None,
         rules_rest: None,
         drafts: None,
@@ -2992,6 +2993,7 @@ pub fn full_task() -> Task {
             has_work: false,
         })),
         merging: Some(s("The merge is in progress.")),
+        merge_history: Some(vec![s("Pull request #4 merged.")]),
         said_no: Some(SaidNo {
             id: s("w0"),
             by: s("Drew"),
@@ -3632,6 +3634,7 @@ pub fn artifact() -> Artifact {
             number: 4,
             task_id: s("t1"),
             waiting: Some(s("Waiting for checks.")),
+            notice: None,
             withdraw: Some(1),
         }),
         hold: Some(MergeHold {

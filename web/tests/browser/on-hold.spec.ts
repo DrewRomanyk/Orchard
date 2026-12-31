@@ -258,7 +258,7 @@ test("the owner confirms only the comparison opened on this change and can withd
   const pull = artifacts.all.get("art-pull")!;
   const head = "1".repeat(40);
   pull.version = head;
-  pull.mergeOffer = { taskId: "t-pays", number: 42 };
+  pull.mergeOffer = { taskId: "t-pays", number: 42, notice: "This change left the queue without merging." };
   artifacts.mergeReviews.set(pull.id, {
     taskId: "t-pays", number: 42, resultId: "result", design: 3, summary: "Keep the <b> on the receipt.",
     repository: "tide/timer", account: "kim", method: "squash", head, base: "main", tip: "2".repeat(40),
@@ -270,6 +270,7 @@ test("the owner confirms only the comparison opened on this change and can withd
   await orchard.open(PULL);
   const confirm = page.getByRole("button", { name: "Accept and merge #42" });
   await expect(confirm).toHaveCount(0);
+  await expect(page.getByText("This change left the queue without merging.")).toBeVisible();
   await page.getByRole("button", { name: "Review #42 for merge" }).click();
   const review = page.getByRole("region", { name: "Review and merge" });
   await expect(review).toContainText(head);

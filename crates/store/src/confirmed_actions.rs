@@ -15,6 +15,7 @@ use crate::{
     artifact_actions::ActionWords,
     holds::{self, MergeBy, SAME, Start, Stop},
     pauses::{For, pace},
+    requests_outside::{self, Bound},
     tasks::project_of,
     values::from_json,
 };
@@ -100,6 +101,80 @@ pub(crate) async fn latest(
     }))
 }
 
+pub(crate) async fn unlink(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    artifact: &str,
+) -> Result<()> {
+    let action: Option<Option<String>> = sqlx::query_scalar(
+        "UPDATE merge_yes SET ended='unlinked'
+        WHERE space=? AND task=? AND artifact=? AND ended IS NULL
+        RETURNING coalesce(merge_action,ready_action)",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(artifact)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(Some(id)) = action {
+        holds::stop_waiting(
+            tx,
+            space,
+            Stop::One(&id, "The change was unlinked before sending."),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+impl Store {
+    /// A receipt stays with the original task even if it no longer follows this change.
+    pub async fn unlinked_merges(&self, space: &str, task: &str) -> Result<Vec<String>> {
+        let rows = sqlx::query(
+            "SELECT y.comparison->>'number' AS pr, m.merge_send AS sent, m.state AS receipt,
+                q.state AS outcome, r.merge_send AS ready_sent, r.state AS ready
+            FROM merge_yes y
+            LEFT JOIN artifact_actions m ON m.space=y.space AND m.id=y.merge_action
+            LEFT JOIN action_requests q ON q.space=y.space AND q.action=y.merge_action
+            LEFT JOIN artifact_actions r ON r.space=y.space AND r.id=y.ready_action
+            WHERE y.space=? AND y.task=? AND y.ended='unlinked' ORDER BY y.number DESC",
+        )
+        .bind(space)
+        .bind(task)
+        .fetch_all(&self.0)
+        .await?;
+        rows.iter()
+            .map(|row| {
+                let number: i64 = row.try_get("pr")?;
+                let state: Option<&str> = row.try_get("receipt")?;
+                let outcome: Option<&str> = row.try_get("outcome")?;
+                let sent: Option<&str> = row.try_get("sent")?;
+                let ready: Option<&str> = row.try_get("ready")?;
+                let ready_sent: Option<&str> = row.try_get("ready_sent")?;
+                let result = match (sent, state, outcome) {
+                    (Some("sent"), Some("did"), _) | (Some("sent"), _, Some("happened")) => {
+                        "merged."
+                    }
+                    (Some("sent"), Some("refused" | "did_not"), _)
+                    | (Some("sent"), _, Some("failed")) => "did not merge.",
+                    (Some("sent"), _, _) => "was sent for merge. The outcome is not known yet.",
+                    _ if ready_sent == Some("sent") && ready == Some("did") => {
+                        "was made ready. Unlinking stopped the merge."
+                    }
+                    _ if ready_sent == Some("sent")
+                        && matches!(ready, Some("running" | "unsure" | "asked")) =>
+                    {
+                        "may have been made ready. Unlinking stopped the merge."
+                    }
+                    _ => "was unlinked. Orchard stopped the merge before sending it.",
+                };
+                Ok(format!("Pull request #{number} {result}"))
+            })
+            .collect()
+    }
+}
+
 impl MergeTarget {
     pub fn input(&self, step: Step) -> Values {
         match step {
@@ -182,14 +257,8 @@ impl Confirmation {
         if !holds::merges(kind, "merge", &input) {
             return Ok(Next::Wait);
         }
-        let merging = holds::merging(
-            tx,
-            (space, at.artifact),
-            kind,
-            ("merge", &input),
-            (&at.target.head, &now),
-        )
-        .await?;
+        let here = holds::in_orchard(tx, (space, at.artifact), &at.target.head, None).await?;
+        let merging = basis.checks.merging(at.kind.merge.as_ref(), &now, here);
         let design = basis.design.to_string();
         let reviewed = Reviewed {
             task: at.task,
@@ -205,7 +274,7 @@ impl Confirmation {
             evidence: &basis.evidence,
             terms: &basis.terms,
         };
-        if !basis.accepted || !basis.checked || !basis.reviewed {
+        if !basis.accepted || !basis.checks.can_confirm() || !basis.reviewed {
             return Ok(Next::AskAgain(Changed::Evidence));
         }
         Ok(self.expected().next(
@@ -300,6 +369,14 @@ impl Store {
             Step::MakeReady => ("make_ready", "ready_action"),
             Step::Merge => ("merge", "merge_action"),
         };
+        let outcome = at.kind.later(action);
+        if let Some(outcome) = outcome
+            && requests_outside::held(&mut tx, space, at.artifact, outcome)
+                .await?
+                .is_some()
+        {
+            return Ok(None);
+        }
         let start = Start {
             space,
             artifact: at.artifact,
@@ -318,6 +395,11 @@ impl Store {
         let Ok(id) = start.begin(&mut tx, MergeBy::Confirmed, now).await? else {
             return Ok(None);
         };
+        if let Some(outcome) = outcome {
+            // Follow an asynchronous result, without granting a rule any retries.
+            let bound = Bound::to(&mut tx, (space, at.artifact, action), at.kind, None).await?;
+            requests_outside::begin(&mut tx, space, &id, outcome, &bound, true).await?;
+        }
         sqlx::query(&format!(
             "UPDATE merge_yes SET {column}=? WHERE space=? AND number=?"
         ))
