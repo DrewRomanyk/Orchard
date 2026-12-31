@@ -82,8 +82,12 @@ test("a project gets an emoji and another key, and the old name of its task stil
     await expect(page.locator("#main [data-task-name]").first()).toHaveText("RGW-1");
     await page.goto(`${orchard.url}#/settings`);
   }
+  const missing = page.waitForResponse(`${orchard.url}api/task-names/CHI-1`);
   await page.goto(`${orchard.url}#/tasks/CHI-1`);
+  expect((await missing).status()).toBe(404);
   await expect(page.locator("#main")).toContainText("This task does not exist");
+  // A live refresh can ask for the missing name again until the page closes.
+  await page.close();
   wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^404 .*\/api\/(task-names\/CHI-1|repository\?)/.test(what)));
 });
 
