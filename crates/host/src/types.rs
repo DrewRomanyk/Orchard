@@ -1977,7 +1977,9 @@ sent! {
         checks_first: bool,
         /// Why the owner has it although they let the checks accept such results.
         checks_left: String,
-        /// Tests or scripts changed in a step that the checks left to the owner.
+        /// Changed tests recognized by name on a step the checks left to the owner.
+        tests_touched: Vec<String>,
+        /// Other changed files the checks may use.
         checks_touched: Vec<String>,
         /// What the checks of the pull request come to, if the owner's yes counts them. Once the checks
         /// accepted it, only which of those did not run.
@@ -2048,8 +2050,7 @@ sent! {
     }
 
     struct ByChecks {
-        /// Tests, scripts and settings that the same change touches, so a check can say something else
-        /// because of it.
+        /// Changed tests, fixtures and snapshots recognized by name.
         tests: Vec<String>,
     }
 

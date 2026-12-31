@@ -1089,10 +1089,7 @@ export type Bundles = {
 };
 
 export type ByChecks = {
-  /**
-   * Tests, scripts and settings that the same change touches, so a check can say something else
-   * because of it.
-   */
+  /** Changed tests, fixtures and snapshots recognized by name. */
   tests: Array<string>,
 };
 
@@ -3847,7 +3844,9 @@ export type PhaseResult = {
   checksFirst?: boolean,
   /** Why the owner has it although they let the checks accept such results. */
   checksLeft?: string,
-  /** Tests or scripts changed in a step that the checks left to the owner. */
+  /** Changed tests recognized by name on a step the checks left to the owner. */
+  testsTouched?: Array<string>,
+  /** Other changed files the checks may use. */
   checksTouched?: Array<string>,
   /**
    * What the checks of the pull request come to, if the owner's yes counts them. Once the checks

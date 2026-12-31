@@ -10,7 +10,7 @@ use orchard_core::{
     review::Word,
     touched::{Touched, reads},
 };
-use orchard_runner::{Changes, Commit, steers};
+use orchard_runner::{Changes, Commit, Special, steers};
 use orchard_store::{Batch, Finding, Ran, Steered, Weight, Worker, Wrote};
 
 use super::{Orchard, Reply, SPACE, nothing_here, review_text::named_place, runner, show};
@@ -293,8 +293,19 @@ impl Orchard {
             .iter()
             .map(|(check, _)| check.command.clone())
             .collect();
+        let in_mode = |wanted| {
+            special
+                .iter()
+                .filter(|(_, mode)| *mode == wanted)
+                .map(|(path, _)| path.clone())
+                .collect()
+        };
         let result = |text: &str| {
-            let mut touched = Touched::of(&changed, &commands, text).with_modes(&special);
+            let mut touched = Touched::of(&changed, &commands, text).with_modes(
+                in_mode(Special::Program),
+                in_mode(Special::Link),
+                in_mode(Special::Submodule),
+            );
             touched.unread = unread.clone();
             touched
         };
@@ -337,7 +348,7 @@ impl Orchard {
         project: &str,
         base: &str,
         commit: &str,
-    ) -> Reply<(Vec<(String, String)>, Vec<String>, Vec<String>)> {
+    ) -> Reply<(Vec<(String, String)>, Vec<String>, Vec<(String, Special)>)> {
         let copy = self.copy_of(project).await?;
         let (base, commit) = (base.to_owned(), commit.to_owned());
         let changes =

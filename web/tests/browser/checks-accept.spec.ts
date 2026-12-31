@@ -292,7 +292,7 @@ test("a step that the checks accepted says so, also at the draft, and names the 
   await expect(step(page, "Build")).toHaveText(/, done$/);
   const one = await made(page, "Build");
   await expect(one).toContainText("Accepted by Orchard, because every check passed");
-  await expect(one).toContainText("This change also touches tests, or files that the checks may use: tests/late.rs.");
+  await expect(one).toContainText("Changed tests that Orchard recognizes: tests/late.rs.");
   const there = page.getByRole("region", { name: /#\d+$/ });
   await expect(there).toContainText("Opened by itself. Orchard accepted Build, because every check passed. You accept the work at the end.");
   await expect(there).not.toContainText("You have not accepted this work yet");

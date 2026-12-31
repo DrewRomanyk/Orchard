@@ -10,6 +10,9 @@ pub struct Touched {
     pub incomplete: bool,
     /// The comparison succeeded but Orchard cannot tell which files a command uses.
     pub uncertain: bool,
+    pub programs: Vec<String>,
+    pub links: Vec<String>,
+    pub submodules: Vec<String>,
     /// A coding tool follows them as if the owner had written them.
     pub steering: Vec<String>,
     /// The command of a check has the name of the file in it.
@@ -22,57 +25,143 @@ pub struct Touched {
 }
 
 const TOOLS: &[&str] = &[
+    "script",
     "scripts",
+    "tool",
     "tools",
     "bin",
     "ci",
     "hooks",
-    ".github",
-    ".cargo",
-    ".config",
-    ".husky",
-    ".gitlab",
-    ".circleci",
-    ".githooks",
-    "build",
     "tooling",
+    "xtask",
+    "support",
+    "plugins",
+    "releases",
+    "__mocks__",
+    "requirements",
 ];
 const SOURCE: &[&str] = &[
     "rs", "c", "h", "cpp", "hpp", "cs", "go", "java", "kt", "swift", "py", "rb", "php", "js",
     "jsx", "mjs", "cjs", "ts", "tsx", "vue", "svelte", "html", "css", "scss", "sql", "md", "mdx",
-    "txt", "rst", "pdf", "png", "jpg", "jpeg", "gif", "webp", "svg", "webm", "csv", "tsv", "json",
-    "jsonl", "snap",
+    "txt", "rst", "pdf", "png", "jpg", "jpeg", "gif", "webp", "svg", "webm", "snap",
+];
+const DATA: &[&str] = &[
+    "json", "jsonl", "toml", "yaml", "yml", "xml", "cfg", "ini", "lock", "props", "csv", "tsv",
 ];
 
-const SETTINGS: &[&str] = &[
-    "cmakelists.txt",
-    "package.json",
-    "package-lock.json",
-    "npm-shrinkwrap.json",
-    "deno.json",
-    "turbo.json",
-    "nx.json",
-    "build.rs",
-    "setup.py",
-    "noxfile.py",
-    "biome.json",
-    "composer.json",
-    "angular.json",
-    "tslint.json",
-];
+fn fixture(folders: &str) -> bool {
+    let mut tests = false;
+    for part in folders.split('/') {
+        if matches!(
+            part,
+            "fixtures" | "testdata" | "test-data" | "__fixtures__" | "snapshots" | "__snapshots__"
+        ) || tests && part == "cases"
+        {
+            return true;
+        }
+        tests |= test_folder(part);
+    }
+    false
+}
+
+fn test_folder(part: &str) -> bool {
+    matches!(
+        part,
+        "test" | "tests" | "__tests__" | "spec" | "specs" | "e2e"
+    )
+}
+
+/// Names include words joined as in a class name, including a word after initials.
+fn words(name: &str) -> impl Iterator<Item = &str> {
+    name.split(|c: char| !c.is_ascii_alphanumeric())
+        .flat_map(|mut part| {
+            std::iter::from_fn(move || {
+                let b = part.as_bytes();
+                if b.is_empty() {
+                    return None;
+                }
+                let at = (1..b.len())
+                    .find(|&i| {
+                        b[i].is_ascii_uppercase()
+                            && (!b[i - 1].is_ascii_uppercase()
+                                || b.get(i + 1).is_some_and(u8::is_ascii_lowercase))
+                    })
+                    .unwrap_or(b.len());
+                let (word, rest) = part.split_at(at);
+                part = rest;
+                Some(word)
+            })
+        })
+}
 
 fn controls(path: &str) -> bool {
-    let path = path.to_lowercase();
-    let (folders, name) = path.rsplit_once('/').unwrap_or(("", &path));
-    let extension = Path::new(name).extension().and_then(|one| one.to_str());
-    let mut words = name.split(|c: char| !c.is_alphanumeric());
-    !extension.is_some_and(|e| SOURCE.contains(&e))
-        || folders.split('/').any(|part| TOOLS.contains(&part))
-        || SETTINGS.contains(&name)
-        || is_setting(name)
-        || words.any(|one| ["conftest", "config"].contains(&one))
-        || name.ends_with(".lock.json")
-        || name.starts_with("jsconfig.")
+    if !path.is_ascii()
+        || path.bytes().any(|b| b == b'\\' || b.is_ascii_control())
+        || path
+            .split('/')
+            .any(|part| part.is_empty() || part.starts_with('.'))
+    {
+        return true;
+    }
+    let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let folders = folders.to_ascii_lowercase();
+    let lower = name.to_ascii_lowercase();
+    let Some(ext) = Path::new(&lower).extension().and_then(|one| one.to_str()) else {
+        return true;
+    };
+    folders.is_empty() && !matches!(ext, "md" | "txt")
+        || folders
+            .split('/')
+            .any(|part| TOOLS.contains(&part) || part.starts_with("build"))
+        || !(SOURCE.contains(&ext) || DATA.contains(&ext) && fixture(&folders))
+        || is_setting(name, &lower)
+}
+
+fn is_setting(name: &str, lower: &str) -> bool {
+    let first = lower.split('.').next().unwrap_or("");
+    first.starts_with("tsconfig")
+        || first.starts_with("jsconfig")
+        || first.starts_with("requirements")
+        || first.starts_with("constraints")
+        || lower.ends_with(".lock.json")
+        || matches!(
+            lower,
+            "cmakelists.txt"
+                | "package.json"
+                | "package-lock.json"
+                | "npm-shrinkwrap.json"
+                | "deno.json"
+                | "turbo.json"
+                | "nx.json"
+                | "noxfile.py"
+                | "biome.json"
+                | "composer.json"
+                | "angular.json"
+                | "tslint.json"
+        )
+        || words(name).any(|word| {
+            let word = word.to_ascii_lowercase();
+            word.ends_with("file")
+                || matches!(
+                    word.as_str(),
+                    "conf"
+                        | "config"
+                        | "setup"
+                        | "settings"
+                        | "workspace"
+                        | "preset"
+                        | "tasks"
+                        | "runner"
+                        | "helper"
+                        | "conftest"
+                        | "build"
+                        | "make"
+                        | "env"
+                        | "gradle"
+                        | "workflow"
+                        | "workflows"
+                )
+        })
 }
 
 /// Compare with lower-case text. A name can follow an option without a space.
@@ -96,15 +185,6 @@ fn named(path: &str, text: &str) -> bool {
                     && (!before.ends_with(word) || before.trim_end_matches(word).ends_with('-'))
             })
     })
-}
-
-fn is_setting(name: &str) -> bool {
-    let first = name.trim_start_matches('.').split('.').next().unwrap_or("");
-    name.starts_with('.') && (first.ends_with("rc") || name.contains("config"))
-        || first == "dockerfile"
-        || first.starts_with("tsconfig")
-        || first.starts_with("requirements") && name.ends_with(".txt")
-        || name.split('.').skip(1).any(|one| one == "gradle")
 }
 
 fn mentions(path: &str, text: &str) -> bool {
@@ -135,33 +215,37 @@ pub fn reads(path: &str, commands: &[Vec<String>], exists: &dyn Fn(&str) -> bool
     })
 }
 
-fn test_file(path: &str) -> bool {
-    let path = path.to_lowercase();
-    let (folders, name) = path.rsplit_once('/').unwrap_or(("", &path));
-    folders.split('/').any(|part| {
-        matches!(
-            part,
-            "test"
-                | "tests"
-                | "__tests__"
-                | "spec"
-                | "specs"
-                | "e2e"
-                | "fixtures"
-                | "snapshots"
-                | "__snapshots__"
-        )
-    }) || name.ends_with(".snap")
-        || name
-            .split(|c: char| !c.is_alphanumeric())
-            .any(|part| matches!(part, "test" | "tests" | "spec"))
+pub fn test_file(path: &str) -> bool {
+    let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let folders = folders.to_ascii_lowercase();
+    folders.split('/').any(test_folder)
+        || fixture(&folders)
+        || name.to_ascii_lowercase().ends_with(".snap")
+        || words(name).any(|part| {
+            matches!(
+                part.to_ascii_lowercase().as_str(),
+                "test" | "tests" | "spec" | "specs"
+            )
+        })
 }
 
 impl Touched {
     /// A mode on either side can make a source file a program or redirect a check.
-    pub fn with_modes(mut self, special: &[String]) -> Self {
-        self.uncertain |= !special.is_empty();
-        for path in special {
+    pub fn with_modes(
+        mut self,
+        programs: Vec<String>,
+        links: Vec<String>,
+        submodules: Vec<String>,
+    ) -> Self {
+        self.programs = programs;
+        self.links = links;
+        self.submodules = submodules;
+        for path in self
+            .programs
+            .iter()
+            .chain(&self.links)
+            .chain(&self.submodules)
+        {
             if !self.checks.contains(path) && !self.others.contains(path) {
                 self.others.push(path.clone());
             }
@@ -178,7 +262,12 @@ impl Touched {
 
     /// Of [`Self::others`], what can change which program a check runs and how.
     pub fn say_what_runs(&self) -> Vec<String> {
-        let all = self.others.iter().filter(|path| controls(path));
+        let all = self.others.iter().filter(|path| {
+            controls(path)
+                && !self.programs.contains(path)
+                && !self.links.contains(path)
+                && !self.submodules.contains(path)
+        });
         all.cloned().collect()
     }
 
@@ -194,7 +283,10 @@ impl Touched {
         let text = text.to_lowercase();
         let mut touched = Self::default();
         for (path, steers) in changed {
-            let is_check = named(path, &command) || mentions(path, &text);
+            let folders = path.rsplit_once('/').map_or("", |(folders, _)| folders);
+            let is_check = named(path, &command)
+                || mentions(path, &text)
+                || folders.split('/').any(|part| named(part, &command));
             let list = match (is_check, steers) {
                 (true, _) => &mut touched.checks,
                 (_, true) => &mut touched.steering,
@@ -245,23 +337,28 @@ fn a_change_of_a_check_a_test_or_a_script_is_named() {
         "Cargo.toml",
         "check.mj",
         "json",
+        "web/src/list.spec.ts",
+        "web/vite.config.ts",
+        "web/package.json",
+        "scripts/other.mjs",
     ] {
         assert_eq!(of(path), (1, 0), "{path}");
     }
     for path in [
-        "scripts/other.mjs",
         "crates/a/tests/a.rs",
-        "web/src/list.spec.ts",
         "src/test_list.py",
-        "web/vite.config.ts",
-        "web/package.json",
         "Makefile",
         ".github/workflows/a.yml",
         "a/__snapshots__/b.txt",
     ] {
         assert_eq!(of(path), (0, 1), "{path}");
     }
-    for path in ["src/main.rs", "docs/testing.md", "src/latest.rs", "eck.mjs"] {
+    for path in [
+        "src/main.rs",
+        "docs/testing.md",
+        "src/latest.rs",
+        "src/eck.mjs",
+    ] {
         assert_eq!(of(path), (0, 0), "{path}");
     }
     let changed = [("AGENTS.md".into(), true), ("tests/AGENTS.md".into(), true)];
@@ -292,7 +389,7 @@ fn what_can_say_what_a_check_runs_is_told_apart_from_a_test() {
         "tests/Makefile",
         "tests/jest.config.js",
         "tests/pytest.ini",
-        "tests/fixtures/a.yml",
+        "tests/fixtures/workflow.yml",
         "scripts/weights.json",
         "tools/example.py",
         "bin/tool.rs",
@@ -321,6 +418,7 @@ fn what_can_say_what_a_check_runs_is_told_apart_from_a_test() {
         "src/test_list.py",
         "a/__snapshots__/b.txt",
         "src/list.snap",
+        "tests/fixtures/a.yml",
     ] {
         assert!(!of(path), "{path}");
     }
@@ -351,11 +449,14 @@ fn direct_files_are_read_once_from_the_named_place() {
     for path in paths {
         assert!(reads(path, &away, &|one| paths.contains(&one)));
     }
-    for mode in ["linked-folder", "submodule", "run.py"] {
-        let found = Touched::default().with_modes(&[mode.into()]);
-        assert!(found.uncertain);
-        assert_eq!(found.others, [mode]);
-    }
+    let found = Touched::default().with_modes(
+        vec!["run.py".into()],
+        vec!["linked-folder".into()],
+        vec!["submodule".into()],
+    );
+    assert!(!found.uncertain);
+    assert_eq!(found.others, ["run.py", "linked-folder", "submodule"]);
+    assert!(found.say_what_runs().is_empty());
 }
 
 #[test]
@@ -531,12 +632,18 @@ fn a_change_that_needs_the_owner_and_the_limit_of_what_names_say() {
             "cmd/c/main.go",
             LIMIT,
         ),
-        ("make check", "Makefile", "python3 -m gen", "gen.py", LIMIT),
+        (
+            "make check",
+            "Makefile",
+            "python3 -m gen",
+            "src/gen.py",
+            LIMIT,
+        ),
         (
             "npm test",
             "package.json",
             "python3 -m gen",
-            "gen.py",
+            "src/gen.py",
             LIMIT,
         ),
         (
@@ -546,12 +653,18 @@ fn a_change_that_needs_the_owner_and_the_limit_of_what_names_say() {
             "cmd/c/main.go",
             LIMIT,
         ),
-        ("python3 c.py", "c.py", "import helper", "helper.py", LIMIT),
+        (
+            "python3 c.py",
+            "c.py",
+            "import ordinary",
+            "src/ordinary.py",
+            LIMIT,
+        ),
         (
             "sh c",
             "c",
             "for f in part-*; do sh $f; done",
-            "part-one.js",
+            "src/part-one.js",
             LIMIT,
         ),
         (
@@ -561,13 +674,13 @@ fn a_change_that_needs_the_owner_and_the_limit_of_what_names_say() {
             "parts/one.py",
             LIMIT,
         ),
-        ("run-parts parts", "", "", "parts/one.py", LIMIT),
-        ("sh c", "c", "sh *.py", "task.py", LIMIT),
-        ("sh c", "c", "find . -exec sh {} +", "other.py", LIMIT),
-        ("sh c", "c", "xargs sh", "other.py", LIMIT),
-        ("sh c", "c", "sh runner.sh", "other.py", LIMIT),
+        ("run-parts parts", "", "", "parts/one.py", ASK),
+        ("sh c", "c", "sh *.py", "src/task.py", LIMIT),
+        ("sh c", "c", "find . -exec sh {} +", "src/other.py", LIMIT),
+        ("sh c", "c", "xargs sh", "src/other.py", LIMIT),
+        ("sh c", "c", "sh runner.sh", "src/other.py", LIMIT),
         ("sh c", "c", "sh runner.sh", "runner.sh", ASK),
-        ("sh c", "c", "sh runner.sh", "runner.py", GO_ON),
+        ("sh c", "c", "sh ordinary.sh", "src/ordinary.py", GO_ON),
         (
             "node c.js",
             "src/c.js",
@@ -579,10 +692,33 @@ fn a_change_that_needs_the_owner_and_the_limit_of_what_names_say() {
             "node c.js",
             "src/d.js",
             "import './test.js'",
-            "test.js",
+            "src/test.js",
             LIMIT,
         ),
-        ("node c.js", "c.js", "otherfile.js", "file.js", GO_ON),
+        ("node c.js", "c.js", "otherbell.js", "src/bell.js", GO_ON),
+        ("make check", "Makefile", "python3 -m gen", "gen.py", ASK),
+        ("npm test", "package.json", "python3 -m gen", "gen.py", ASK),
+        ("python3 c.py", "c.py", "import helper", "helper.py", ASK),
+        (
+            "sh c",
+            "c",
+            "for f in part-*; do sh $f; done",
+            "part-one.js",
+            ASK,
+        ),
+        ("sh c", "c", "sh *.py", "task.py", ASK),
+        ("sh c", "c", "find . -exec sh {} +", "other.py", ASK),
+        ("sh c", "c", "xargs sh", "other.py", ASK),
+        ("sh c", "c", "sh runner.sh", "other.py", ASK),
+        ("sh c", "c", "sh runner.sh", "runner.py", ASK),
+        (
+            "node c.js",
+            "src/d.js",
+            "import './test.js'",
+            "test.js",
+            ASK,
+        ),
+        ("node c.js", "c.js", "otherfile.js", "file.js", ASK),
         ("cargo test", "", "", "docs/sample.webm", GO_ON),
         ("cargo test", "", "", "src/notes.md", GO_ON),
         ("cargo test", "", "", "src/letter.py", GO_ON),
@@ -610,5 +746,125 @@ fn a_change_that_needs_the_owner_and_the_limit_of_what_names_say() {
                 &format!("python {quote}tools/{name}{quote}")
             ));
         }
+    }
+}
+
+#[test]
+fn only_ordinary_changes_can_go_on() {
+    for path in [
+        "gulpfile.js",
+        "Gruntfile.js",
+        "karma.conf.js",
+        "wdio.conf.ts",
+        "testem.js",
+        "dprint.json",
+        "knip.json",
+        "lerna.json",
+        "rush.json",
+        "project.json",
+        "src/setupTests.js",
+        "cypress/support/index.ts",
+        "spec/spec_helper.rb",
+        ".pnpmfile.cjs",
+        ".yarn/plugins/cache.js",
+        "webpack.common.js",
+        ".storybook/main.ts",
+        "tasks.py",
+        "fabfile.py",
+        "dodo.py",
+        "toxfile.py",
+        "hatch_build.py",
+        "settings.py",
+        "requirements/dev.txt",
+        "Package.swift",
+        "magefile.go",
+        "buildSrc/src/Test.kt",
+        "CMakePresets.json",
+        "global.json",
+        "Dangerfile.swift",
+        "script/ci.py",
+        "tool/tasks.rs",
+        "xtask/src/main.rs",
+        "src/confteſt.py",
+        "src/vite.conﬁg.ts",
+        "src/é.rs",
+        "src/e\u{301}.rs",
+        "src/a\\b.rs",
+        "src/a\nb.rs",
+        "src/.other/a.ts",
+        "src/.other.ts",
+        "app/__mocks__/a.js",
+        "app/releases/a.js",
+        "plugins/a.js",
+        "src/runner.js",
+        "src/Env.ts",
+        "src/conf.js",
+        "src/testrc.json",
+        "src/config.ts",
+        "src/BuildTests.ts",
+        "src/XMLSettings.java",
+        "src/myWorkspace.py",
+        "src/preset.ts",
+        "src/Tasks.ts",
+        "src/make-steps.py",
+        "src/testHelper.js",
+        "src/Fabfile.py",
+        "main.js",
+        "eck.mjs",
+        "constraints.txt",
+        "src/data.json",
+        "src/cases/a.json",
+        "tests/fixtures/project.config.json",
+        "tests/fixtures/workflow.yml",
+        "src/fixtures/.env",
+        "tests/fixtures/package.json",
+        "src/requirements.txt",
+    ] {
+        let found = Touched::of(&[(path.into(), false)], &[], "");
+        assert_eq!(found.say_what_runs(), [path], "{path}");
+    }
+    for (arg, path) in [
+        ("cargo xtask check", "xtask/src/main.rs"),
+        ("cargo run -p checker", "checker/src/main.rs"),
+        ("cargo run -pchecker", "checker/src/other.rs"),
+        ("npm test -w checker", "app/checker/a.js"),
+        ("pnpm --filter=checker test", "packages/checker/src/test.ts"),
+        ("make -Cchecker", "checker/src/a.rs"),
+        ("gulp", "sub/gulp/else.js"),
+    ] {
+        let commands = [arg.split_whitespace().map(str::to_owned).collect()];
+        let found = Touched::of(&[(path.into(), false)], &commands, "");
+        assert_eq!(found.checks, [path], "{arg} {path}");
+    }
+    for path in [
+        "readme.md",
+        "notes.txt",
+        "src/ordinary.ts",
+        "src/confetti.go",
+        "src/maker.rs",
+        "src/profiles.rb",
+    ] {
+        assert_eq!(
+            Touched::of(&[(path.into(), false)], &[], ""),
+            Touched::default(),
+            "{path}"
+        );
+    }
+    for path in [
+        "Bell.Tests/BellTests.cs",
+        "src/BellTest.java",
+        "src/ListTests.kt",
+        "src/BellSpec.kt",
+        "src/fixtures/a.json",
+        "src/testdata/a.toml",
+        "src/test-data/a.yaml",
+        "src/__fixtures__/a.xml",
+        "tests/cases/a.ini",
+        "src/snapshots/a.csv",
+        "src/__snapshots__/a.snap",
+    ] {
+        let found = Touched::of(&[(path.into(), false)], &[], "");
+        assert_eq!(found.others, [path], "{path}");
+        assert!(found.say_what_runs().is_empty(), "{path}");
     }
 }

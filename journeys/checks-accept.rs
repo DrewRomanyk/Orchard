@@ -613,6 +613,18 @@ async fn a_doubt_gives_the_step_to_the_owner() -> Result<()> {
     let trial = Trial::open().await?;
     for (touched, why) in [
         (
+            nothing().with_modes(vec!["sample.py".into()], vec![], vec![]),
+            "This change touches a file that can be run: sample.py.",
+        ),
+        (
+            nothing().with_modes(vec![], vec!["entry".into()], vec![]),
+            "This change touches a link to another file: entry.",
+        ),
+        (
+            nothing().with_modes(vec![], vec![], vec!["other".into()]),
+            "This change touches a submodule: other.",
+        ),
+        (
             Touched {
                 steering: vec!["AGENTS.md".into()],
                 ..nothing()

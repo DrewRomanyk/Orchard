@@ -149,6 +149,9 @@ pub enum Doubt {
     UnknownChange,
     Incomplete,
     Uncertain,
+    Programs(Vec<String>),
+    Links(Vec<String>),
+    Submodules(Vec<String>),
     Steering(Vec<String>),
     CheckChanged(Vec<String>),
     Unread(Vec<String>),
@@ -212,6 +215,9 @@ impl Doubt {
             Self::OtherChecks => {
                 "A check changed or ran again after Orchard looked at the result.".into()
             }
+            Self::Programs(files) => format!("This change touches a file that can be run: {}.",files.join(", ")),
+            Self::Links(files) => format!("This change touches a link to another file: {}.", files.join(", ")),
+            Self::Submodules(files) => format!("This change touches a submodule: {}.", files.join(", ")),
             Self::Uncertain => "Orchard can't tell which files this check uses.".into(),
             Self::Incomplete => "Orchard could not read the change.".into(),
             Self::UnknownChange => {
@@ -289,6 +295,18 @@ pub fn doubts(needs: &[Need], seen: &Seen<'_>) -> Vec<Doubt> {
         (seen.touched.is_none(), Doubt::UnknownChange),
         (touched.incomplete && !touched.uncertain, Doubt::Incomplete),
         (touched.uncertain, Doubt::Uncertain),
+        (
+            !touched.programs.is_empty(),
+            Doubt::Programs(touched.programs.clone()),
+        ),
+        (
+            !touched.links.is_empty(),
+            Doubt::Links(touched.links.clone()),
+        ),
+        (
+            !touched.submodules.is_empty(),
+            Doubt::Submodules(touched.submodules.clone()),
+        ),
         (
             !touched.steering.is_empty(),
             Doubt::Steering(touched.steering.clone()),

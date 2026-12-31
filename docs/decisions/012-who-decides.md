@@ -203,11 +203,13 @@ The [rules](../../crates/core/src/accept.rs) and the [step](../../crates/store/s
 
 ### What a worker can weaken
 
-Changed settings, build files, scripts and anything of an [unknown kind](../../crates/core/src/touched.rs) need you. So do executable files, links, submodules and files in folders for scripts and tools. Orchard looks for the changed file's name or stem in the approved command. It also looks for the full file name in files the command names directly, at the commit of the result. If it cannot finish that comparison, it asks you.
+Only [ordinary files](../../crates/core/src/touched.rs) can go on without you. A file at the top of the project needs you unless it is a plain document. Settings, build files, scripts, executable files, links, submodules and unknown kinds need you too. Orchard asks about hidden names, names it cannot compare as plain text and folders for tools. Data files need you outside folders for test data.
 
-Other changes to source and tests do not need you, even if a check runs them. Orchard cannot see whether a test became weaker. That is why a review and the last step are never accepted by checks, and the last step names the tests that changed. Accepting a step gives no right to run, publish or merge.
+Orchard asks when the approved command names a changed file or a folder on its path. It also looks for the file name with its ending in files the command names directly, at the commit of the result. If it cannot finish that comparison, it asks you.
 
-Of 30 recent merges this rule let 21 through and asked about scripts, settings, agent instructions and files named by checks in nine, then let two more through when a path from the project root picked just that file.
+Ordinary code and tests can also change what a check proves. Orchard cannot see whether a test became weaker or find every test by name. That is why a review and the last step are never accepted by checks. The last step names the changed tests that Orchard recognizes, including test data and snapshots, and lists other files the checks may use separately. Acceptance gives no right to run, publish or merge.
+
+On the same 30 merges, reading every file with the same name let 21 through and following a path from the project root let 23 through. Requiring ordinary files let 19 through. The other changes touched scripts, settings, data, agent instructions or names in the checks.
 
 The independent review can also catch a name a program computes or code that behaves differently while it is tried. Whoever cannot live with it picks "You" for the Lead, and for the checks says that accepting [always needs a person](021-needs-a-person.md).
 
