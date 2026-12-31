@@ -815,7 +815,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
     ),
     (
         ByItself::No("the owner's own tap, a moment later"),
-        &["send_tapped", "start_interrupted"],
+        &["send_tapped", "start_interrupted", "may_still_delete"],
     ),
     (
         ByItself::No("checks of the project that the owner set up, inside Orchard"),
@@ -889,6 +889,8 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "renew_reader",
             "looked",
             "saw_flag",
+            "watch_flag_end",
+            "report_flags",
             "stands",
             "report",
             "cannot_read",
