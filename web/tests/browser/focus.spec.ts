@@ -712,6 +712,34 @@ for (const stays of [true, false]) test(`who ${stays ? "writes" : "left the fiel
   }
 });
 
+test("who leaves the replacement field as the project gets its first Lead stays out of it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const lead = withoutLead(mock);
+  await orchard.open("projects/prj-pack/new");
+  const wish = page.locator("#wish");
+  await expect(wish).toBeFocused();
+  await page.keyboard.type("Ring by day");
+  // Dismiss the keyboard just after the new field takes over, before the next frame.
+  await wish.evaluate((old) => {
+    const leave = (event: FocusEvent) => {
+      const field = event.target;
+      if (!(field instanceof HTMLTextAreaElement) || field.id !== old.id || field === old) return;
+      document.removeEventListener("focusin", leave);
+      queueMicrotask(() => {
+        field.blur();
+        field.dataset.left = "yes";
+      });
+    };
+    document.addEventListener("focusin", leave);
+  });
+  mock.project("prj-pack").lead = lead;
+  mock.changed([], ["prj-pack"]);
+  await expect(wish).toHaveAttribute("data-left", "yes");
+  await twoFrames(page);
+  await expect(wish).toHaveValue("Ring by day");
+  await expect(wish).not.toBeFocused();
+});
+
 /** And what each of them began. The page itself waits for one. */
 const twoFrames = (page: Page) => page.evaluate(async () => { for (let i = 0; i < 2; i++) await new Promise((done) => requestAnimationFrame(() => setTimeout(done))); });
 
