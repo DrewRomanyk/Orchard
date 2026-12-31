@@ -122,14 +122,17 @@ function Inside({ title, placeholder, groups, empty, onPick, close, decides = fa
   const blind = useRef(false);
   const came = useRef(0);
   useLayoutEffect(() => { if (here) came.current = performance.now(); }, [here]);
+  // Typing changes the rows too, but must neither cancel nor restart the guard for rows that arrived by themselves.
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useLayoutEffect(() => () => clearTimeout(timer.current), []);
   useLayoutEffect(() => {
     const before = was.current;
     was.current = { query, stands };
     const own = list.current;
-    if (!own || before.query !== query || before.stands === stands || performance.now() - opened < OPENED) return undefined;
+    if (!own || before.query !== query || before.stands === stands || performance.now() - opened < OPENED) return;
     own.dataset["moved"] = "";
-    const timer = setTimeout(() => delete own.dataset["moved"], SETTLES);
-    return () => clearTimeout(timer);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => delete own.dataset["moved"], SETTLES);
   }, [query, stands, opened]);
   const pick = (item: Found, { detail: taps, currentTarget }: { detail: number; currentTarget: HTMLElement }) => {
     // The second tap of a double tap was meant for what stood here before. A key was not.
