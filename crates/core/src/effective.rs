@@ -2086,3 +2086,13 @@ mod tests {
         }
     }
 }
+
+#[test]
+fn a_link_in_plain_words_is_not_a_command() {
+    let command = |text: &str| addresses_a_bot(&Values::from([("text".into(), Value::Text(text.into()))]));
+    assert!(!command("See https://example.org/a"));
+    assert!(!command("See [this](https://example.org/repo/merge/1)"));
+    for text in ["/ci run", "See https://example.org/a, /ci run", "Quoted: `/CI run`", "@bot test"] {
+        assert!(command(text), "{text}");
+    }
+}

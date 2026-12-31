@@ -24,7 +24,8 @@ function act({ artifact, action, input, operation, settings }) {
   // The test reads this file while it waits, and one that is written in place is empty for a moment.
   writeFileSync(`${artifact.id}.new`, JSON.stringify(ticket));
   renameSync(`${artifact.id}.new`, artifact.id);
-  const made = action === "comment" && ticket.makes;
+  const wordsOnly = read(new URL("kind.json", import.meta.url)).actions.find((one) => one.name === "comment").effect === "comment";
+  const made = !wordsOnly && action === "comment" && ticket.makes;
   return { did: { says: "It is done.", version: artifact.version, ...(made && { made: { title: "The next one", ...made } }) } };
 }
 

@@ -296,7 +296,7 @@ export class Artifacts {
       const passes = (news: T.ArtifactNews) => !news.entry || kind.everyone || kind.people.some(({ id }) => id === news.entry!.byId) || this.settled.has(`${link.id} sent ${news.id}`);
       // Once the task is over, only what failed or went away again still needs a person.
       const asks = (news: T.ArtifactNews) => (this.isOver(taskId) ? ["request.failed", "change.left"].includes(news.event) : !passes(news));
-      return { linkId: link.id, artifact: this.#summary(one), held: fresh.filter(asks), waiting: fresh.filter((news) => !asks(news)), asksAgain: false };
+      return { linkId: link.id, ...(link.access && { proposal: link.access }), artifact: this.#summary(one), held: fresh.filter(asks), waiting: fresh.filter((news) => !asks(news)), asksAgain: false };
     }));
   }
   /** News that nobody needs any more, or that the owner sent. */

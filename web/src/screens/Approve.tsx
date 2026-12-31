@@ -1,3 +1,4 @@
+import { useApprovalLinks } from "./TaskAccess.tsx";
 import { useLayoutEffect, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Approval, ByItself, CheckCommand, Task } from "../api/types.ts";
@@ -118,7 +119,9 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   // The Host says it of the newest text, which can be a brief.
   const untouched = revision === latest.number ? task.design.untouched : undefined;
   const asks = new Map(task.requests.map((r) => [r.id, r]));
+  const links = useApprovalLinks(task);
   const now = {
+    ...links.facts,
     revision, newest: latest.number, text: textAt(task, "design").newest?.text, publication: approvedOf(task), accepted: designing ? yesFor(task, DESIGNS) : undefined, plan: task.plan.version,
     sections: edit && [edit.protectedSections, edit.otherSections],
     ...startingFacts(task, project, accounts, itself.usual, itself.agent.takes, phases),
@@ -147,7 +150,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
     checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked), ...(!begins && { agent: () => undefined, takes: () => undefined }),
     closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT, optional: OPTIONAL_CHANGED, found: "what the review found", unread: (was, now) => (was && !now ? "that a review of it is complete" : "that no review of it is complete"),
-    drafts: draftsChanged,
+    ...links.names, drafts: draftsChanged,
     rollouts: "what Orchard would do with a flag", wrong: "what Orchard reads of the flags in it", readers: (was, now) => (moves ? readers.news(was, now) : undefined),
   }, before);
   const hasRead = before !== undefined && shown.facts !== undefined && !shown.changed.length;
@@ -167,6 +170,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const approve = (was: typeof now, startsItself?: ByItself) => {
     setRefused(false);
     void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
+      ...(was.access.length && { access: was.access }),
       revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, ...(was.accepted && { accepted: was.accepted.number }), plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
       stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id), ...(was.leftOut && { leftOut: was.leftOut.id }),
       // It can be about a version before, and the page says so.
@@ -208,6 +212,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
         </>
       )}
       {results.length > 0 && <p>The result of <Inert text={list(results.map((p) => p.name))} /> becomes outdated and can no longer be accepted.</p>}
+      {links.lines}
       {back.length > 0 && <p>You went on without <Inert text={list(back)} />. That was for {again ? "your last approval" : `the ${word} before this one`}, so approving brings {back.length === 1 ? "it" : "them"} back.</p>}
       <Plan task={task} />
       {wrong !== undefined && <p className="note"><b>Orchard cannot read the schedule of a flag in this {word}:</b> <Inert text={wrong} /></p>}

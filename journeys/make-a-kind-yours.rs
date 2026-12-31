@@ -468,7 +468,14 @@ fn one_that_was_read_without_a_place_can_turn_out_to_be_at_any() {
 /// A rule triggered it, and nobody read what the rules let happen at the new one.
 #[test]
 fn what_an_action_makes_waits_for_the_owner() {
-    let desk = Desk::open(Orchard::start);
+    let desk = Desk::open(|place| {
+        let path = place.data().join("kinds/ticket/kind.json");
+        let mut file: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let comment = file["actions"].as_array_mut().unwrap().iter_mut().find(|one| one["name"] == "comment").unwrap();
+        comment.as_object_mut().unwrap().remove("effect");
+        fs::write(path, file.to_string()).unwrap();
+        Orchard::start(place)
+    });
     desk.set(&tells("Tell the shop"));
     desk.agree();
     let kitchen = json!({"board": "acme/kitchen", "agreed": true});
@@ -479,7 +486,9 @@ fn what_an_action_makes_waits_for_the_owner() {
     let makes = |name: &str, place: &str| json!({"agreed": true, "makes": {"id": desk.file(name), "place": place}});
     desk.write("menu", makes("next", "acme/kitchen"));
     let menu = desk.link("menu");
-    desk.allow_comment(&menu);
+    assert!(menu["links"][0]["access"].get("comment").is_none());
+    assert!(desk.comments("menu").is_empty());
+    desk.allow(&menu, "change");
     let next = until("the next one is there", || {
         let all = desk.host.get("/api/artifacts");
         let mut all = all.as_array().unwrap().iter();
@@ -512,7 +521,7 @@ fn what_an_action_makes_waits_for_the_owner() {
     // One that the owner linked before stays confirmed.
     desk.write("again", makes("mine", "acme/kitchen"));
     let again = desk.link("again");
-    desk.allow_comment(&again);
+    desk.allow(&again, "change");
     until("it was made", || {
         let now = desk.host.get(&at(&again, ""));
         (now["actions"][0]["made"] == mine["id"]).then_some(())
@@ -523,7 +532,7 @@ fn what_an_action_makes_waits_for_the_owner() {
     // Its kind said another place than the first reading.
     desk.write("other", kitchen);
     desk.write("third", makes("other", "acme/shop"));
-    desk.allow_comment(&desk.link("third"));
+    desk.allow(&desk.link("third"), "change");
     let other = until("the other one is there", || {
         let all = desk.host.get("/api/artifacts");
         let mut all = all.as_array().unwrap().iter();
@@ -948,6 +957,7 @@ fn an_agent_cannot_go_around_what_the_owner_changed() {
     let rule = desk.rule(can(&old, "delete").unwrap(), "worker", no_more());
     assert_ne!(desk.host.refused(&desk.rules(""), &rule).0, 200);
     assert_eq!(desk.asked("act").len(), 2);
+    assert_eq!(propose("comment", words("See https://example.org/a")).unwrap()["state"], "did");
     assert_eq!(propose("run_ci", json!([])).unwrap()["state"], "asks");
     desk.allow(&ticket, "change");
     assert_eq!(propose("run_ci", json!([])).unwrap()["state"], "did");
@@ -1113,7 +1123,7 @@ fn after_a_crash_orchard_asks_about_what_it_sent_and_not_about_what_counts_now()
     let shown = desk.host.get(&at(&ticket, ""));
     let link = &shown["links"][0];
     let route = format!("/api/links/{}/access", text(&link["id"]));
-    desk.host.try_tap(&route,&json!({"number":link["number"],"shown":link["access"]["shown"],"action":"comment","allow":true}));
+    desk.host.try_tap(&route,&json!({"number":link["number"],"shown":link["access"]["shown"],"action":"change","allow":true}));
     let Desk { place, host, .. } = desk;
     host.died();
     let other = over(
@@ -1549,6 +1559,7 @@ fn a_link_names_a_place_rule_for_an_agent_and_refuses_without_it() {
 
 #[test]
 fn linking_a_ticket_gives_neither_task_the_right_to_comment() {
+    for chosen in [0usize,1] {
     let desk = Desk::open(Orchard::start);
     desk.set(&tells("Tell the shop"));
     desk.agree();
@@ -1578,22 +1589,28 @@ fn linking_a_ticket_gives_neither_task_the_right_to_comment() {
     both.sort();
     assert_eq!(waiting(), both);
     assert_eq!(desk.comments("shared"), [""; 0]);
-    let link = &shown["links"][0];
-    assert_eq!(link["taskId"], desk.task);
+    let link = &shown["links"][chosen];
+    let tasks=[&desk.task,&other];
+    assert_eq!(link["taskId"], *tasks[chosen]);
     assert_eq!(link["access"]["comment"], false);
     assert_eq!(link["access"]["change"], false);
-    assert_eq!(shown["links"][1]["access"]["comment"], false);
+    assert_eq!(shown["links"][1-chosen]["access"]["comment"], false);
     let route = format!("/api/links/{}/access", text(&link["id"]));
     let grant = json!({"number":link["number"],"shown":link["access"]["shown"],"action":"comment","allow":true});
     desk.host.tap(&route, &grant);
-    until("only the first task wrote", || {
+    until("only the chosen task wrote", || {
         (desk.comments("shared") == ["Tell the shop"]).then_some(())
     });
     let now = desk.host.get(&at(&first, ""));
-    assert_eq!(now["links"][0]["access"]["comment"], true);
-    assert_eq!(now["links"][0]["access"]["change"], false);
-    assert_eq!(now["links"][1]["access"]["comment"], false);
-    assert_eq!(waiting(), [other]);
+    assert_eq!(now["links"][chosen]["access"]["comment"], true);
+    assert_eq!(now["links"][chosen]["access"]["change"], false);
+    assert_eq!(now["links"][1-chosen]["access"]["comment"], false);
+    assert_eq!(waiting(), [tasks[1-chosen].clone()]);
+    for (index, task) in tasks.iter().enumerate() {
+        let rule=now["rules"].as_array().unwrap().iter().find(|rule|rule["taskId"]==task.as_str() && rule["who"]=="by_itself").unwrap();
+        assert_eq!(rule.get("missing").and_then(Value::as_str),(index != chosen).then_some("comment"),"{rule}");
+    }
     assert_eq!(desk.host.refused(&route, &grant).0, 409);
     assert_eq!(desk.comments("shared"), ["Tell the shop"]);
+}
 }

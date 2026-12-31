@@ -393,7 +393,7 @@ fn a_link_is_a_yes_to_the_rules_that_its_page_named_and_to_no_other() {
     let file = desk.outside.file("new-menu");
     let other_task = host.add_task(&desk.project, "Old menu");
     let would = |task: &str| would_act(host, &desk.outside, "new-menu", task);
-    let does = json!([{"action": "set_percent", "title": "Change how many people get it",
+    let does = json!([{"action": "set_percent", "permission": "change", "title": "Change how many people get it",
         "shown": shown(host)["shown"]}]);
 
     // A rule for an agent lets nothing happen by itself, and an exception is only for its task.
@@ -1441,7 +1441,7 @@ fn a_link_carries_the_rules_for_the_lead_and_the_worker_too() {
         );
         host.get(&format!("/api/artifacts/would?{of}"))
     };
-    let does = json!([{"action": "set_percent", "title": "Change how many people get it",
+    let does = json!([{"action": "set_percent", "permission": "change", "title": "Change how many people get it",
         "shown": shown(host)["shown"]}]);
     let none = json!([]);
 
@@ -1554,5 +1554,46 @@ fn unlink_during_the_last_look_and_restart_never_revives_permission() {
     until("allowed again", || {
         (desk.outside.says("new-menu")["percent"] == 50).then_some(())
     });
+    host.stop();
+}
+
+#[test]
+fn bringing_work_back_and_approving_again_only_grant_the_ticks_on_that_tap() {
+    let outside = Outside::new();
+    outside.place.script("implement", "write menu.txt Lunch\ncall take_messages {}\ncall finish_phase {\"summary\":\"Lunch\",\"gaps\":[],\"handled\":\"$ids\"}\nfinish\n");
+    let host = Orchard::start(&outside.place);
+    let task = a_task(&host, &outside);
+    agree(&host);
+    let artifact = link_with_changes(&host, &outside, "new-menu", &task);
+    let path = format!("/api/tasks/{task}");
+    host.start_phase(&task, "Implement");
+    host.until_checked(&task, "Implement");
+    let rest = host.accept(&task, "Implement", true)["rest"].clone();
+    let left = host.tap(&format!("{path}/leave-out"), &json!({"rest":rest}));
+    let back = format!("{path}/bring-back");
+    let current = || host.get(&at(&artifact, ""))["links"][0]["access"]["change"].clone();
+    let proposed = |task:&Value| {
+        let one = &task["artifacts"][0];
+        let mut choice = one["proposal"].clone();
+        assert_eq!(choice["change"],true,"{one}");
+        choice["linkId"]=one["linkId"].clone();
+        choice
+    };
+    let choice = proposed(&left);
+    assert!(current().is_null());
+    let mut body = json!({"leftOut":left["leftOut"]["id"]});
+    assert_eq!(host.refused(&back,&body).0,409);
+    body["access"]=json!([choice]);
+    let again=host.tap(&back,&body);
+    assert_eq!(current(),true);
+    let approval_path=format!("{path}/approve");
+    let mut yes=approval(&again);
+    yes["access"]=json!([choice]);
+    assert_eq!(host.refused(&approval_path,&yes).0,409);
+    let mut now=proposed(&again);
+    now["change"]=false.into();
+    yes["access"]=json!([now]);
+    host.tap(&approval_path,&yes);
+    assert_eq!(current(),false);
     host.stop();
 }

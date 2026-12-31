@@ -1,6 +1,6 @@
 import { useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { AccessResult, AllowEarlier, Artifact, ArtifactLink, EarlierPublication, SetTaskAccess } from "../api/types.ts";
+import type { AccessResult, AllowEarlier, Artifact, ArtifactLink, EarlierPublication, SetTaskAccess, Task } from "../api/types.ts";
 import { Tick } from "../components/choice.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Inert } from "../text/Text.tsx";
@@ -65,4 +65,27 @@ export function PublishedBefore({ links }: { links: EarlierPublication[] }) {
       }}>{any ? "Let them go on" : "Leave them off"}</Act>
     </section>
   );
+}
+
+/** A previous choice is a suggestion until the owner approves this exact work. */
+export function useApprovalLinks(task: Task) {
+  const [ticked, setTicked] = useState<Record<string, Partial<Record<keyof typeof words, boolean>>>>({});
+  const proposals = task.artifacts.flatMap(({ artifact, linkId, proposal }) =>
+    proposal ? [{ title: artifact.title, linkId, ...proposal }] : []);
+  const access = proposals.map(({ title: _, ...one }) => ({ ...one, ...ticked[one.shown] }));
+  const lines = proposals.map(({ title, shown, linkId }, i) => (
+    <fieldset key={linkId} className="flex flex-wrap items-center gap-x-4">
+      <legend className="font-semibold"><Inert text={title} /></legend>
+      <span className="basis-full text-sm sm:basis-auto">May do here by itself</span>
+      {(["comment", "change"] as const).map((action) => {
+        const on = access[i]![action];
+        return on === undefined ? null : (
+          <Tick key={action} checked={on} onTick={(yes) => setTicked((was) => ({ ...was, [shown]: { ...was[shown], [action]: yes } }))}>
+            {words[action]}
+          </Tick>
+        );
+      })}
+    </fieldset>
+  ));
+  return { lines, facts: { proposals, access }, names: { proposals: "the links or their permissions", access: () => undefined } };
 }

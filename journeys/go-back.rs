@@ -1913,6 +1913,8 @@ fn one_question_for_earlier_publications_grants_only_the_choices_still_on_screen
         text(&unchecked["artifactId"])
     ));
     assert_eq!(page["links"][0]["access"]["change"], false);
+    let again = host.get("/api/inbox");
+    assert!(again["items"].as_array().unwrap().iter().all(|one| one["artifactId"] != unchecked["artifactId"] || one["kind"] != "action"), "{again}");
     let versions = || place.rows("SELECT id||':'||number FROM artifact_links ORDER BY id");
     let before = versions();
     let another = json!({"links":answers,"requestId":new_id()});

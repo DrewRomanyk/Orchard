@@ -496,7 +496,15 @@ mod tests {
     use crate::Store;
 
     /// One row of each, and what says that it still counts.
-    const COUNTS: [(&str, &str); 21] = [
+    const COUNTS: [(&str, &str); 23] = [
+        (
+            "INSERT INTO link_access(space,link,action,scope,owner,at) VALUES ('s','l','change','was','owner',1)",
+            "SELECT count(*) FROM link_access",
+        ),
+        (
+            "INSERT INTO earlier_publications(space,link,through,kind_number) VALUES ('s','l',1,1)",
+            "SELECT count(*) FROM earlier_publications",
+        ),
         // Its accounts have nothing that could end, so nothing else ends it.
         (
             "INSERT INTO limit_choices(space,account,step,onto,at,by)

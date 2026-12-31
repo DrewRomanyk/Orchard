@@ -214,3 +214,31 @@ test("a step with nothing but edits set aside never says that it saved nothing, 
   await expect(step).toContainText("These edits are set aside as unfinished. Worker 2 went on with the edits of worker 1.");
   await expect(step).not.toContainText("no other worker");
 });
+
+for (const approve of [true, false]) test(`permissions are proposed until the owner ${approve ? "approves the design" : "brings work back"}`, async ({ page, orchard }) => {
+  const { task } = left(orchard);
+  orchard.mock.artifacts.fill();
+  const pull = orchard.mock.artifacts.get("art-pull");
+  const link = pull.links[0]!;
+  link.taskId = task.id;
+  link.access = { shown: "offered", comment: true, change: false };
+  if (approve) {
+    const { latest } = task.design;
+    const next = { ...latest, number: latest.number + 1, text: `${latest.text}\n\n## More\n\nAlso the old ones.\n` };
+    Object.assign(task.design, { latest: next, edit: { closes: [], protectedSections: [], otherSections: ["More"] } });
+  }
+  await orchard.open(approve ? "tasks/t-index?show=design" : "tasks/t-index");
+  const card = approve ? page.getByRole("region", { name: /^Approve r/ }) : await more(page, `${BACK}…`);
+  const choices = card.getByRole("group", { name: pull.title });
+  const comment = choices.getByRole("checkbox", { name: "Comment" });
+  await expect(comment).toBeChecked();
+  await comment.uncheck();
+  await choices.getByRole("checkbox", { name: "Change" }).check();
+  expect(orchard.sent()).toHaveLength(0);
+  if (approve) await (await startLater(page)).click();
+  else await card.getByRole("button", { name: "Bring it back" }).click();
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({
+    path: `/api/tasks/t-index/${approve ? "approve" : "bring-back"}`,
+    body: { leftOut: "left-1", access: [{ linkId: link.id, shown: "offered", comment: false, change: true }] },
+  });
+});
