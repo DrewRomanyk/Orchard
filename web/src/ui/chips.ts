@@ -20,6 +20,14 @@ export function openableAddress(address: string | undefined): string | undefined
   return address;
 }
 
+/** Only an exact built-in destination matching the repository and object can omit the inline address. */
+export function verifiedAddress({ kindId, theirs, place, link }: Pick<ArtifactSummary, "kindId" | "theirs" | "place" | "link">): string | undefined {
+  if (!place || !link || !openableAddress(link) || !link.startsWith(`https://${place}/`)) return;
+  const path = link.slice(place.length + 9);
+  if (kindId === "orchard/pull-request" && /^pull\/[1-9]\d*$/.test(path) && theirs === place.slice(place.indexOf("/") + 1) + "#" + path.slice(5)) return link;
+  if (kindId === "orchard/deployment" && /^deployments\/[a-zA-Z0-9_-]+$/.test(path) && theirs === place + "/" + path.slice(12)) return link;
+}
+
 /** Two addresses with the same answer lead to the same place. One with a name or a password in it is never taken for one without. */
 function placeOf(address: string): string | undefined {
   if (!URL.canParse(address)) return undefined;
@@ -30,10 +38,12 @@ function placeOf(address: string): string | undefined {
 
 /** What has exactly this address. One that leads further, such as to a comment, is another place. What Orchard still reads comes before what is gone. */
 export function artifactAt(address: string, all: ArtifactSummary[]): ArtifactSummary | undefined {
-  const place = placeOf(address);
+  const place = openableAddress(address) && placeOf(address);
   if (place === undefined) return undefined;
-  const there = all.filter(({ link }) => link !== undefined && placeOf(link) === place);
-  return there.find(({ state }) => state === "known") ?? there[0];
+  const there = all.filter(({ link }) => link !== undefined && openableAddress(link) && placeOf(link) === place);
+  const known = there.filter(({ state }) => state === "known");
+  const candidates = known.length ? known : there;
+  return candidates.length === 1 ? candidates[0] : undefined;
 }
 
 export type Own = { is: "task" | "thread"; id: string };
@@ -119,8 +129,10 @@ export const inOneLine = ({ thing, name, title, state }: ChipWords): string =>
 
 /** Beside which task it opens: the one that is asked for, or else one that the owner linked it to. */
 export function besideTask({ id, links }: Pick<ArtifactSummary, "id" | "links">, near?: string): string | undefined {
-  const link = links.find(({ taskId }) => taskId === near) ?? links.find(({ confirmed }) => confirmed) ?? links[0];
-  return link && artifactPanel(link.taskId, id);
+  if (near && links.some(({ taskId }) => taskId === near)) return artifactPanel(near, id);
+  const confirmed = links.filter((link) => link.confirmed);
+  const tasks = new Set((confirmed.length ? confirmed : links).map(({ taskId }) => taskId));
+  return tasks.size === 1 ? artifactPanel([...tasks][0]!, id) : undefined;
 }
 
 /** The ticket that a task follows. Only a link that the owner knows of counts. */

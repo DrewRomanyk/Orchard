@@ -1,3 +1,5 @@
+import { Commit, ExactLink } from "../ui/comparison.tsx";
+import { artifactAt, besideTask, openableAddress } from "../ui/chips.ts";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Loaded } from "../api/host.ts";
@@ -158,6 +160,14 @@ function reviewAt(path: string, link: string) {
   return `${path} ${pull ? `${pull[1]!.toLowerCase()}/pull/${pull[2]}` : link}`;
 }
 
+function PullName({ of, near }: { of: Pick<Review, "id" | "link">; near?: string }) {
+  const all = useRead(paths.read.artifacts).value;
+  const known = all && artifactAt(of.link, all);
+  const panel = known?.kindId === "orchard/pull-request" ? besideTask(known, near) : undefined;
+  const name = <>Pull request #<Inert text={of.id.name} /></>;
+  return panel ? <ExactLink panel={panel}>{name}</ExactLink> : name;
+}
+
 function Look({ project, link, looked: { value, refusal }, look, again }: { project: Project; link: string; looked: Loaded<Incoming>; look: ReturnType<typeof useLook>; again: () => void }) {
   const { online } = useStatus();
   const accounts = useAccounts().value;
@@ -185,7 +195,7 @@ function Look({ project, link, looked: { value, refusal }, look, again }: { proj
     <section aria-labelledby={FOUND} className={cardVariants()}>
       <div className="flex items-start justify-between gap-2">
         <div className="grid min-w-0 gap-0.5">
-          <h2 id={FOUND} tabIndex={-1} className="scroll-mt-16 text-lg font-semibold">{value ? <>Pull request #<Inert text={value.id.name} /></> : "Pull request"}</h2>
+          <h2 id={FOUND} tabIndex={-1} className="scroll-mt-16 text-lg font-semibold">{value ? <PullName of={value} /> : "Pull request"}</h2>
           {value && (
             <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
               <span><Author author={value.author} /></span>
@@ -199,8 +209,8 @@ function Look({ project, link, looked: { value, refusal }, look, again }: { proj
           <Button variant="ghost" size="icon" aria-label="Refresh" disabled={look === "asking" || !online} focusableWhenDisabled onClick={again}>
             <Again className={look === "asking" ? "animate-spin motion-reduce:animate-none" : ""} />
           </Button>
-          {value && value.link.startsWith(`https://${value.host}/`) && (
-            <a href={value.link} target="_blank" rel="noreferrer" aria-label={`Open #${value.id.name} on GitHub`} className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground touch:size-touch">
+          {value && openableAddress(value.link)?.startsWith(`https://${value.host}/`) && (
+            <a href={value.link} target="_blank" rel="noopener noreferrer" aria-label={`Open #${value.id.name} on GitHub`} className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground touch:size-touch">
               <Outside className="size-4" />
             </a>
           )}
@@ -321,8 +331,8 @@ function From({ whose, copy }: { whose: Whose; copy: string | undefined }) {
 const Author = ({ author }: { author?: string | undefined }) => (author === undefined ? <>deleted account</> : <Inert text={author} />);
 
 /** The Host made it from the number. Anything else would be somebody's words. */
-export const Link = ({ host, link }: { host: string; link: string }) => (link.startsWith(`https://${host}/`)
-  ? <a className="break-all text-primary" href={link} target="_blank" rel="noreferrer">{link}</a> : <Inert text={link} />);
+export const Link = ({ host, link }: { host: string; link: string }) => (openableAddress(link)?.startsWith(`https://${host}/`)
+  ? <a className="break-all text-primary" href={link} target="_blank" rel="noopener noreferrer">{link}</a> : <Inert text={link} />);
 
 function About({ of }: { of: Incoming }) {
   const { earlier } = of;
@@ -385,12 +395,14 @@ function TheirChecks({ of: { checks, whose, author }, runs, set, off }: { of: In
 }
 
 /** On the task of a review: what it is about. All of it was fixed by the tap. */
-export function Reviews({ of, projectId }: { of: Review; projectId: string }) {
+export function Reviews({ of, task }: { of: Review; task: Task }) {
+  const { projectId } = task;
+  const matches = task.phaseDetails.filter((phase) => phase.result?.commit === of.version || phase.save?.commit === of.version);
   return (
     <section className={cardVariants()} aria-labelledby="reviews">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="grid gap-0.5">
-          <h3 id="reviews" className="text-lg font-semibold">Pull request #<Inert text={of.id.name} /></h3>
+          <h3 id="reviews" className="text-lg font-semibold"><PullName of={of} near={task.id} /></h3>
           <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
             <span><Author author={of.author} /></span>
             <span>· <From whose={of.whose} copy={of.copy} /></span>
@@ -399,8 +411,8 @@ export function Reviews({ of, projectId }: { of: Review; projectId: string }) {
         </div>
         <div className="flex items-center gap-2">
           <a className="inline-flex min-h-6 items-center text-sm font-medium text-primary touch:min-h-touch" href={href(["projects", projectId, "review"], { link: of.link })}>Review latest</a>
-          {of.link.startsWith(`https://${of.host}/`) && (
-            <a href={of.link} target="_blank" rel="noreferrer" aria-label={`Open #${of.id.name} on GitHub`} className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground touch:size-touch">
+          {openableAddress(of.link)?.startsWith(`https://${of.host}/`) && (
+            <a href={of.link} target="_blank" rel="noopener noreferrer" aria-label={`Open #${of.id.name} on GitHub`} className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground touch:size-touch">
               <Outside className="size-4" />
             </a>
           )}
@@ -409,7 +421,7 @@ export function Reviews({ of, projectId }: { of: Review; projectId: string }) {
       <More title="Details">{() => (
         <Facts rows={[
           ["Pull request", <Link host={of.host} link={of.link} />],
-          ["Commit", <><code>{short(of.version)}</code>, read <When at={of.readAt} /></>],
+          ["Commit", <>{matches.length === 1 ? <Commit task={task} phase={matches[0]!} commit={of.version} /> : <code>{short(of.version)}</code>}, read <When at={of.readAt} /></>],
           ["Checks", of.checks.length ? <Inert text={list(of.checks)} /> : "None"],
         ]} />
       )}</More>

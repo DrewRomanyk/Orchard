@@ -62,7 +62,10 @@ test("an expected deployment during a rollout needs no acknowledgement", async (
   const row = page.getByRole("region", { name: "Linked to this task" }).getByRole("listitem").filter({ hasText: "production of web" });
   await expect(row).toBeVisible();
   await expect(row).not.toContainText("Needs you");
-  await row.getByRole("link", { name: /production of web/ }).click();
+  const deployment = row.getByRole("link", { name: "Deployment production of web", exact: true });
+  await expect(deployment).toHaveAttribute("href", /^#\/tasks\/([^?]+)\?panel=artifact\.\1\.[^&]+$/);
+  await expect(row.getByRole("link", { name: "Open production of web outside", exact: true })).toHaveAttribute("href", "https://github.com/ridgeline/web/deployments/production");
+  await deployment.click();
   await expect(page.getByRole("region", { name: "Does it contain this change?" })).toContainText("Yes");
   await expect(page.getByRole("button", { name: "Dismiss", exact: true })).toHaveCount(0);
   await expect(page.getByRole("tab", { selected: true })).toHaveAccessibleName(/production of web(, done)?$/);
