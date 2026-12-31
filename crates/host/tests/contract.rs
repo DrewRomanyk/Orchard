@@ -158,6 +158,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let others = all(ChangeState::ALL, |state| json(&task_change(state)));
     add("TaskChange", [vec![json(&first)], others].concat());
     let readable = NamedChanges {
+        if_starts: None,
         wrong: None,
         ..named_changes()
     };

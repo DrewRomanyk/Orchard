@@ -32,6 +32,7 @@ fn shown(view: &TaskView, named: Result<ChangesNamed, String>) -> Option<NamedCh
             return Some(NamedChanges {
                 changes: vec![],
                 out: vec![],
+                if_starts: None,
                 wrong: Some(why),
             });
         }
@@ -59,9 +60,7 @@ fn shown(view: &TaskView, named: Result<ChangesNamed, String>) -> Option<NamedCh
             name: one.name.clone(),
             title: one.title.clone(),
             says: says.into(),
-            anew: there
-                .is_none_or(|there| named.back.contains(&there.id))
-                .then_some(true),
+            anew: named.starts_anew(line.as_ref()).then_some(true),
             merged: there
                 .is_some_and(|there| named.merged.contains(&there.id))
                 .then_some(true),
@@ -83,8 +82,20 @@ fn shown(view: &TaskView, named: Result<ChangesNamed, String>) -> Option<NamedCh
             says,
         }
     });
+    let changes: Vec<_> = changes.collect();
+    let anew = changes.iter().filter(|one| one.anew == Some(true));
+    let back = anew.clone().filter(|one| one.id.is_some()).count();
+    let which = match (changes.len(), anew.count(), back) {
+        (1, _, _) | (_, 0, _) => None,
+        (_, 1, 0) => Some("the new change"),
+        (_, 1, _) => Some("the change that comes back"),
+        (_, _, 0) => Some("the new changes"),
+        (_, n, back) if back == n => Some("the changes that come back"),
+        _ => Some("the changes that are new or come back"),
+    };
     Some(NamedChanges {
-        changes: changes.collect(),
+        if_starts: which.map(|what| format!("What you let start by itself counts for {what} too.")),
+        changes,
         out: out.collect(),
         wrong: None,
     })

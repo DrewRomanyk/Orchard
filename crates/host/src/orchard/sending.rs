@@ -237,7 +237,7 @@ struct Finished<'a> {
 }
 
 impl<'a> Finished<'a> {
-    fn of(view: &'a OneChange) -> Reply<Self> {
+    fn of(view: &'a OneChange, of: Of<'_>) -> Reply<Self> {
         let plan = &view.summary.plan;
         if plan.stage == Stage::Dropped {
             return Err(blocked("This task was dropped. Take it up again first."));
@@ -265,7 +265,14 @@ impl<'a> Finished<'a> {
         let Some(((_, first, _), (_, own, last))) = ends else {
             return Err(blocked("This task has no phases."));
         };
-        if plan.stage == Stage::Done || plan.merged.contains(&last.id) {
+        let expected = match of {
+            Of::Accepted(_) => view.line.result.as_deref(),
+            Of::Accepting(result) | Of::Draft(result) => Some(result),
+        };
+        if view.line.is_out || expected != Some(last.id.as_str()) {
+            return Err(outdated("What would be sent has changed."));
+        }
+        if plan.stage == Stage::Done || view.line.is_merged || plan.merged.contains(&last.id) {
             return Err(blocked(match view.of > 1 {
                 true => "This change is merged already.",
                 false => "This task is merged already.",
@@ -901,7 +908,7 @@ impl Orchard {
             }
         }
         let to = named(&project)?;
-        let finished = Finished::of(&view)?;
+        let finished = Finished::of(&view, of)?;
         let earlier = match &view.line.sending {
             Some(one) => self.opened_before(one).await?,
             None => None,
@@ -1629,7 +1636,7 @@ impl Orchard {
         let parent = Commit::parse(&one.what.parent)?;
         let span = match one.of_design {
             true => Span::of_draft(view, &one.what)?,
-            false => Finished::of(view)?.span,
+            false => Finished::of(view, Of::Accepted(Some(&view.line.id)))?.span,
         };
         let opened = self.store.opened_so_far(SPACE, &view.line.id).await?;
         let onto = one.what.onto.map(|_| &parent);

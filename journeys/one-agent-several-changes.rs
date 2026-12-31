@@ -164,3 +164,91 @@ fn one_agent_builds_the_second_change_on_the_first_once_that_is_merged() {
     let task = orchard.task(&id);
     assert_eq!(task["changesMerged"], json!({ "merged": 2, "of": 2 }));
 }
+
+#[test]
+fn the_words_for_each_change_match_what_a_tap_does() {
+    let place = Place::new();
+    place.script("implement", BUILDS);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let independent = TWO_CHANGES.replace("stands on: data", "stands on: nothing");
+    let single = TWO_CHANGES
+        .split_once("\n\n```change\nname: page")
+        .unwrap()
+        .0;
+    for (name, design, expected) in [
+        ("One", single, None),
+        ("Independent", &independent, Some("Implement can start.")),
+        (
+            "Stack",
+            TWO_CHANGES,
+            Some("Waits until “Quiet hours in the data” is merged."),
+        ),
+        (
+            "Removed",
+            &independent,
+            Some("Not in the design any more. Nobody works on it."),
+        ),
+        ("Returned", &independent, Some("Implement is not finished.")),
+    ] {
+        let id = orchard.draft_task(&project, name, SMALL_CHANGE, design);
+        let path = format!("/api/tasks/{id}/approve");
+        let before = orchard.task(&id);
+        let mut seen = approval(&before);
+        if expected.is_some() {
+            assert_eq!(
+                before["namesChanges"]["ifStarts"],
+                "What you let start by itself counts for the new change too."
+            );
+        }
+        seen["changes"] = read_changes(&before);
+        seen["requestId"] = new_id().into();
+        let task = orchard.tap(&path, &seen);
+        let again = orchard.tap(&path, &seen);
+        assert_eq!(task["changes"], again["changes"]);
+        seen["requestId"] = new_id().into();
+        assert_eq!(orchard.refused(&path, &seen).0, 409);
+        let Some(expected) = expected else {
+            assert!(task.get("changes").is_none());
+            assert_eq!(phase(&task, "Implement")["status"], "ready");
+            continue;
+        };
+        let (begin, body) = start(&of(&task, 1), "Implement");
+        match name {
+            "Removed" => {
+                let revision =
+                    json!({ "text": single, "after": task["design"]["latest"]["number"] });
+                let shown = orchard.tap(&format!("/api/tasks/{id}/design"), &revision);
+                let mut yes = approval(&shown);
+                yes["changes"] = read_changes(&shown);
+                orchard.tap(&path, &yes);
+                orchard.refused(&begin, &body);
+            }
+            "Returned" => {
+                orchard.tap(&begin, &body);
+                until("the second has a result", || {
+                    phase(&of(&orchard.task(&id), 1), "Implement")["status"] == "result"
+                });
+                let result = of(&orchard.task(&id), 1);
+                let (where_to, mut back) = decide(&result, "Implement", "send_back");
+                back["note"] = "Try again".into();
+                orchard.tap(&where_to, &back);
+                let now = orchard.task(&id);
+                assert_eq!(phase(&of(&now, 1), "Implement")["status"], "continue");
+                assert_eq!(phase(&of(&now, 0), "Implement")["status"], "ready");
+            }
+            "Stack" => assert_eq!(orchard.refused(&begin, &body).0, 422),
+            _ => {
+                assert_eq!(task["changes"][1]["says"], expected);
+                orchard.tap(&begin, &body);
+                until("the independent change ran", || {
+                    phase(&of(&orchard.task(&id), 1), "Implement")["status"] == "result"
+                });
+                continue;
+            }
+        }
+        let now = orchard.task(&id);
+        assert_eq!(now["changes"][1]["says"], expected, "{name}");
+        assert_eq!(now["changes"][1]["stage"], "open", "{name}");
+    }
+}

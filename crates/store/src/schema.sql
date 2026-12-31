@@ -2018,7 +2018,16 @@ SELECT p.space, p.project, p.task, p.line, r.id AS result, r.files, r.rowid AS t
         AND n.out_by IS NOT NULL) AS is_out
 FROM phases p JOIN results r ON r.space = p.space AND r.phase = p.id
     AND r.decision = 'accepted' AND r.superseded = 0
-WHERE p.task IS NOT NULL AND p.designs = 0 AND (EXISTS (SELECT 1 FROM left_out_now o
+WHERE p.task IS NOT NULL AND p.designs = 0
+    AND NOT EXISTS (SELECT 1 FROM parts_off x WHERE x.space = p.space AND x.phase = p.id)
+    AND NOT EXISTS (SELECT 1 FROM left_out_now o
+        WHERE o.space = p.space AND o.line = p.line AND o.position < p.position)
+    AND NOT EXISTS (SELECT 1 FROM phases earlier
+        WHERE earlier.space = p.space AND earlier.line = p.line AND earlier.position < p.position
+        AND NOT EXISTS (SELECT 1 FROM parts_off x WHERE x.space = earlier.space AND x.phase = earlier.id)
+        AND NOT EXISTS (SELECT 1 FROM results a WHERE a.space = earlier.space AND a.phase = earlier.id
+            AND a.decision = 'accepted' AND a.superseded = 0))
+    AND (EXISTS (SELECT 1 FROM left_out_now o
         WHERE o.space = p.space AND o.result = r.id)
     OR NOT EXISTS (SELECT 1 FROM phases l
         WHERE l.space = p.space AND l.task = p.task AND l.line = p.line AND l.position > p.position

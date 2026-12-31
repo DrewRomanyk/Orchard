@@ -67,6 +67,7 @@ pub struct ChangeLine {
     pub name: Option<String>,
     pub title: Option<String>,
     pub is_merged: bool,
+    pub result: Option<String>,
 }
 
 /// The owner dropped the task and did not take it up again.
@@ -487,14 +488,6 @@ pub(crate) type PhaseRow = (
     Option<String>,
 );
 
-/// The result of the last phase of one change that was not left out, if everything before it is accepted.
-/// `phases` are its own, in order, each with its result and whether it was left out.
-fn result_of<'a>(phases: impl Iterator<Item = (Option<&'a String>, bool)>) -> Option<String> {
-    let done = phases.take_while(|(_, left_out)| !left_out);
-    let results: Option<Vec<_>> = done.map(|(accepted, _)| accepted).collect();
-    results?.pop().cloned()
-}
-
 /// Every task of a space from one moment, oldest first.
 pub(crate) struct Board {
     pub tasks: Vec<Known>,
@@ -646,35 +639,24 @@ impl Board {
             tasks[place(&task)?].waits.push((listed, why));
         }
 
-        type Line = (String, String, bool, Option<String>, Option<String>);
-        let lines: Vec<Line> = sqlx::query_as(
-            "SELECT task, id, out_by IS NOT NULL, name, title FROM lines WHERE space=? ORDER BY number",
+        let lines = sqlx::query(
+            "SELECT l.task, l.id, l.out_by IS NOT NULL AS is_out, l.name, l.title, r.result
+            FROM lines l LEFT JOIN task_results r ON r.space=l.space AND r.line=l.id
+            WHERE l.space=? ORDER BY l.number",
         )
         .bind(space)
         .fetch_all(&mut *tx)
         .await?;
-        let out: Vec<(String, Option<String>, bool)> = sqlx::query_as(
-            "SELECT p.line, (SELECT r.id FROM results r WHERE r.space=p.space AND r.phase=p.id
-                AND r.decision='accepted' AND r.superseded=0),
-            EXISTS (SELECT 1 FROM left_out_now o WHERE o.space=p.space AND o.line=p.line
-                AND o.position<p.position)
-            FROM lines l JOIN phases p ON p.space=l.space AND p.task=l.task AND p.line=l.id
-            WHERE l.space=? AND l.out_by IS NOT NULL AND NOT EXISTS (SELECT 1 FROM parts_off x
-                WHERE x.space=p.space AND x.phase=p.id) ORDER BY p.position",
-        )
-        .bind(space)
-        .fetch_all(&mut *tx)
-        .await?;
-        for (task, line, is_out, name, title) in lines {
-            let known = &mut tasks[place(&task)?];
-            if is_out {
-                let its = out.iter().filter(|(of, ..)| *of == line);
-                let result = result_of(its.map(|(_, one, left_out)| (one.as_ref(), *left_out)));
+        for row in &lines {
+            let task: &str = row.try_get("task")?;
+            let known = &mut tasks[place(task)?];
+            let line = row.try_get("id")?;
+            let result = row.try_get("result")?;
+            if row.try_get("is_out")? {
                 known.left_out.push((line, result));
             } else {
-                let its = known.phases.iter();
-                let its = its.filter(|phase| phase.line.as_deref() == Some(&line));
-                let result = result_of(its.map(|phase| (phase.accepted.as_ref(), phase.left_out)));
+                let name = row.try_get("name")?;
+                let title = row.try_get("title")?;
                 known.results.push(result);
                 known.lines.push(line);
                 known.names.push((name, title));
@@ -1097,6 +1079,7 @@ impl<'a> Look<'a> {
             name: name.clone(),
             title: title.clone(),
             is_merged: self.is_merged(&known.id, id),
+            result: known.result_of(id).map(str::to_owned),
         });
         changes.collect()
     }

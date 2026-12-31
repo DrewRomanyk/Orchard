@@ -3309,6 +3309,8 @@ export type NamedChanges = {
   changes: Array<NamedChange>,
   /** Those that are there and that this version does not have. */
   out: Array<ChangeOut>,
+  /** What else starts if the owner gives permission with this approval. */
+  ifStarts?: string,
   /** Why Orchard cannot read the list. The design cannot be approved like this. */
   wrong?: string,
 };
@@ -5845,6 +5847,8 @@ export type TaskChange = {
   id: string,
   title: string,
   state: ChangeState,
+  /** The stage of this change on its own. */
+  stage: TaskStage,
   /** What it waits for or how it stands. One sentence of Orchard's. */
   says: string,
   /** Its steps, of those in `Task.phases`. None if the design left it out. */
@@ -6930,7 +6934,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   TalkState: ["waits", "with_lead", "answered"],
   Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", startsItself: "StartsItself", startsBefore: "StartsShown", changes: "TaskChange", namesChanges: "NamedChanges", cameFrom: "CameFrom", review: "Review", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", rolloutPlans: "RolloutPlans", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked", changesMerged: "ChangesMerged", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
   TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews" },
-  TaskChange: { state: "ChangeState", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
+  TaskChange: { state: "ChangeState", stage: "TaskStage", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
   TaskStage: ["open", "on_its_way", "done", "dropped"],
   TaskSummary: { phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked", changesMerged: "ChangesMerged" },

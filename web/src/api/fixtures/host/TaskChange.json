@@ -6,6 +6,7 @@
       "p-5"
     ],
     "says": "Its result waits for you",
+    "stage": "open",
     "state": "waits",
     "title": "Quiet hours on the phone"
   },
@@ -83,6 +84,7 @@
       "says": "Orchard opens a pull request by itself."
     },
     "says": "Its result waits for you",
+    "stage": "open",
     "standsOn": "t-1-1",
     "state": "waits",
     "title": "Quiet hours on the phone",
@@ -170,6 +172,7 @@
       "says": "Orchard opens a pull request by itself."
     },
     "says": "Its result waits for you",
+    "stage": "open",
     "standsOn": "t-1-1",
     "state": "working",
     "title": "Quiet hours on the phone",
@@ -257,6 +260,7 @@
       "says": "Orchard opens a pull request by itself."
     },
     "says": "Its result waits for you",
+    "stage": "open",
     "standsOn": "t-1-1",
     "state": "yours",
     "title": "Quiet hours on the phone",
@@ -344,6 +348,7 @@
       "says": "Orchard opens a pull request by itself."
     },
     "says": "Its result waits for you",
+    "stage": "open",
     "standsOn": "t-1-1",
     "state": "accepted",
     "title": "Quiet hours on the phone",
@@ -431,6 +436,7 @@
       "says": "Orchard opens a pull request by itself."
     },
     "says": "Its result waits for you",
+    "stage": "open",
     "standsOn": "t-1-1",
     "state": "merged",
     "title": "Quiet hours on the phone",
@@ -518,6 +524,7 @@
       "says": "Orchard opens a pull request by itself."
     },
     "says": "Its result waits for you",
+    "stage": "open",
     "standsOn": "t-1-1",
     "state": "out",
     "title": "Quiet hours on the phone",

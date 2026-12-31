@@ -136,9 +136,21 @@ pub struct Named {
     pub(crate) ends: Vec<String>,
 }
 
+impl Named {
+    /// Which changes share the permission to start that comes with the approval.
+    pub fn starts_anew(&self, line: Option<&String>) -> bool {
+        line.is_none_or(|id| self.back.contains(id))
+    }
+}
+
 /// What a tap says about them. Empty without any, as it was before a design could name some.
 pub(crate) fn told(shown: ChangesShown<'_>) -> String {
-    if shown.named.is_empty() && shown.left_out.is_empty() {
+    if shown.named.is_empty()
+        && shown.left_out.is_empty()
+        && shown.out.is_empty()
+        && shown.merged.is_empty()
+        && shown.stay.is_empty()
+    {
         return String::new();
     }
     let becomes = (set(shown.out), set(shown.merged), set(shown.stay));
@@ -356,7 +368,7 @@ pub(crate) async fn approve(
                 id
             }
         };
-        if line.is_none() || now.back.contains(&id) {
+        if now.starts_anew(line.as_ref()) {
             added.push(id.clone());
         }
         let below = change.stands_on.as_deref().map(|on| &ids[on]);
@@ -451,4 +463,29 @@ async fn lay_out(
         sql.execute(&mut *tx).await?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_older_approval_repeats_only_with_the_same_changes() {
+        let empty = ChangesShown::default();
+        assert_eq!(told(empty), "");
+        let line = &["t-1".to_owned()];
+        for changed in [
+            ChangesShown { out: line, ..empty },
+            ChangesShown {
+                merged: line,
+                ..empty
+            },
+            ChangesShown {
+                stay: &[("t-1".into(), Some(7))],
+                ..empty
+            },
+        ] {
+            assert_ne!(told(changed), told(empty));
+        }
+    }
 }

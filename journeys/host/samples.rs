@@ -2844,6 +2844,7 @@ pub fn task_change(state: ChangeState) -> TaskChange {
     TaskChange {
         id: s("t-1-2"),
         title: s("Quiet hours on the phone"),
+        stage: TaskStage::Open,
         state,
         says: s("Its result waits for you"),
         phase_ids: vec![s("p-4"), s("p-5")],
@@ -2863,6 +2864,9 @@ pub fn named_changes() -> NamedChanges {
             pull_request: Some(8),
             unfinished: Some(true),
         }],
+        if_starts: Some(s(
+            "What you let start by itself counts for the new change too.",
+        )),
         wrong: Some(s("Two changes are called “phone”.")),
     }
 }

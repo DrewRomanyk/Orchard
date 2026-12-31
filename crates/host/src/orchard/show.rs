@@ -739,6 +739,11 @@ fn task_change(view: &store::TaskView, line: &store::LineView, around: &Around) 
     TaskChange {
         id: line.id.clone(),
         title: titled(line),
+        stage: match state {
+            ChangeState::Merged => TaskStage::Done,
+            ChangeState::Accepted => TaskStage::OnItsWay,
+            _ => TaskStage::Open,
+        },
         state,
         says,
         phase_ids: (view.summary.steps_of(&line.id))
@@ -768,14 +773,17 @@ fn how_it_stands(
         }
         return (ChangeState::Out, says);
     }
-    let mut steps = task.steps_of(&line.id);
-    let next = steps.find(|phase| !matches!(phase.status, Status::Done | Status::LeftOut));
-    let Some(next) = next else {
+    if line.result.is_some() {
         let says = match open {
             Some(number) => format!("Accepted. Pull request #{number} is open."),
             None => "Accepted, and not merged.".into(),
         };
         return (ChangeState::Accepted, says);
+    }
+    let mut steps = task.steps_of(&line.id);
+    let next = steps.find(|phase| !matches!(phase.status, Status::Done | Status::LeftOut));
+    let Some(next) = next else {
+        return (ChangeState::Waits, "Waits for its turn.".into());
     };
     let name = &next.name;
     match next.status {
@@ -899,19 +907,6 @@ fn ended(why: &str) -> String {
         "."
     };
     format!("{why}{end}")
-}
-
-/// Whether this is the accepted result of the whole change.
-pub(super) fn is_whole(view: &store::TaskView, result: &str) -> bool {
-    let phases = view.summary.phases.iter();
-    let mut counts = phases.filter(|phase| phase.status != orchard_core::phase::Status::LeftOut);
-    let accepted = |phase: &store::PhaseSummary| {
-        let own = phase.result.as_ref();
-        own.is_some_and(|own| own.decision.as_ref().is_some_and(|said| said.accepted))
-    };
-    counts.clone().all(accepted)
-        && (counts.next_back())
-            .is_some_and(|last| last.result.as_ref().is_some_and(|own| own.id == result))
 }
 
 pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullRequest {
@@ -2695,13 +2690,14 @@ pub fn after_yes(sent: Option<LastSent<'_>>, way: Way) -> AfterYes {
     }
 }
 
-/// The last result of a change that was not left out.
+/// The accepted result of an active change, from the same reading that decided what can go on.
 pub fn last_result<'a>(task: &'a store::TaskSummary, change: &str) -> Option<&'a str> {
-    let done = task.phases.iter().rev();
-    let done = done.filter(|phase| phase.line.as_deref() == Some(change));
-    let last = done.skip_while(|phase| phase.status == Status::LeftOut);
-    let last = last.map(|phase| phase.result.as_ref()).next().flatten();
-    last.map(|last| &*last.id)
+    task.plan
+        .changes
+        .iter()
+        .find(|one| one.id == change)?
+        .result
+        .as_deref()
 }
 
 /// Something that would ask the owner.
@@ -2923,17 +2919,12 @@ fn lines(
 
 /// All of this change is accepted, and nobody saw it merged. Otherwise there is nothing to send any more.
 pub fn may_go_on(task: &store::TaskSummary, change: &str) -> bool {
-    let last = last_result(task, change);
-    let merged = last.is_some_and(|last| task.plan.merged.iter().any(|one| one == last));
-    // While another change is still built, the task is open.
-    let several = task.change_of_several(change).is_some();
-    let over = |phase: &store::PhaseSummary| matches!(phase.status, Status::Done | Status::LeftOut);
-    let accepted = match task.plan.stage {
-        Stage::OnItsWay => true,
-        Stage::Open => several && last.is_some() && task.steps_of(change).all(over),
-        Stage::Done | Stage::Dropped => false,
-    };
-    accepted && !merged
+    !matches!(task.plan.stage, Stage::Done | Stage::Dropped)
+        && task
+            .plan
+            .changes
+            .iter()
+            .any(|one| one.id == change && one.result.is_some() && !one.is_merged)
 }
 
 /// How much of it waits for the owner, and since when. Once the task is over, nothing is left to

@@ -1054,6 +1054,8 @@ sent! {
         /// Those that are there and that this version does not have.
         out: Vec<ChangeOut>,
         ;
+        /// What else starts if the owner gives permission with this approval.
+        if_starts: String,
         /// Why Orchard cannot read the list. The design cannot be approved like this.
         wrong: String,
     }
@@ -1090,6 +1092,8 @@ sent! {
         id: Id,
         title: String,
         state: ChangeState,
+        /// The stage of this change on its own.
+        stage: TaskStage,
         /// What it waits for or how it stands. One sentence of Orchard's.
         says: String,
         /// Its steps, of those in `Task.phases`. None if the design left it out.

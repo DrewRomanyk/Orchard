@@ -44,6 +44,7 @@ function takesOut({ mock }: Orchard) {
   mock.addRevision(task, `${task.design.latest.text}\nThe page stays as it is.`, "Sam");
   const [data, page, watch] = task.changes!;
   task.namesChanges = {
+    ifStarts: "What you let start by itself counts for the new change too.",
     changes: [
       { name: "data", title: data!.title, says: "Merged already", id: data!.id, merged: true },
       { name: "watch", title: watch!.title, says: "Stays", id: watch!.id, standsOn: data!.title },
@@ -83,12 +84,14 @@ test("a yes to start counts for a change that comes back, and the owner reads th
   const [, page2, watch] = task.changes!;
   Object.assign(page2!, { state: "out", out: true });
   names.changes = [names.changes[0]!, { name: "page", title: page2!.title, says: "Comes back", id: page2!.id, anew: true }, { name: "watch", title: watch!.title, says: "Stays", id: watch!.id }];
+  names.ifStarts = "What you let start by itself counts for the change that comes back too.";
   names.out = [];
   await orchard.open("tasks/t-late?show=design");
   const approve = page.getByRole("region", { name: "Approve r2" });
   await expect(approve).toContainText("Refuse them on the page. Comes back.");
   await expect(approve).toContainText("What you let start by itself counts for the change that comes back too.");
   await expect(approve).not.toContainText("This takes");
+  names.ifStarts = "What you let start by itself counts for the new change too.";
   names.changes[1] = { name: "page", title: page2!.title, says: "New", anew: true };
   orchard.mock.changed([task.id], []);
   await expect(approve).toContainText("counts for the new change too.");

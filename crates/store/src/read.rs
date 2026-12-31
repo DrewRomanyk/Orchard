@@ -2076,15 +2076,16 @@ impl ResultView {
 /// The changes of a task, each with what became of it.
 async fn line_views(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Vec<LineView>> {
     let rows = sqlx::query(
-        "SELECT l.id, l.name, l.title, l.stands_on, l.out_by IS NOT NULL AS is_out,
-        (SELECT r.result FROM task_results r WHERE r.space=l.space AND r.line=l.id) AS result
+        "SELECT l.id, l.name, l.title, l.stands_on, l.out_by IS NOT NULL AS is_out
         FROM lines l WHERE l.space=? AND l.task=? ORDER BY l.number",
     )
     .bind(space)
     .bind(task)
     .fetch_all(&mut *tx)
     .await?;
-    let merged = Board::read(tx, space).await?.merged_lines(task);
+    let board = Board::read(tx, space).await?;
+    let merged = board.merged_lines(task);
+    let known = board.find(task);
     let mut all = Vec::new();
     for row in &rows {
         let id: String = row.try_get("id")?;
@@ -2095,9 +2096,10 @@ async fn line_views(tx: &mut SqliteConnection, space: &str, task: &str) -> Resul
             stands_on: row.try_get("stands_on")?,
             is_out,
             is_merged: merged.contains(&id),
-            result: row
-                .try_get::<Option<String>, _>("result")?
-                .filter(|_| !is_out),
+            result: known
+                .and_then(|one| one.result_of(&id))
+                .filter(|_| !is_out)
+                .map(str::to_owned),
             sending: sending(tx, space, &id).await?,
             left_out: left_out(tx, space, &id).await?,
             rest: match is_out {

@@ -608,7 +608,7 @@ impl Orchard {
                     ..becomes
                 });
             }
-            sent.before_yes = one.of_design && !show::is_whole(view, &one.what.result);
+            sent.before_yes = one.of_design && view.line.result.as_ref() != Some(&one.what.result);
         }
         facts.wish = self.wish_on_page(view, project).await?;
         facts.said_no = self.no_on_page(&view.line.id, &project.id).await?;

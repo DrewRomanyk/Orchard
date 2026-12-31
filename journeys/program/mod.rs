@@ -59,7 +59,9 @@ pub const DESIGN: &str = "## Outcome\n\nAt night nothing rings.\n\n## Acceptance
     and 7 nothing rings.\n- An alarm still does.\n\n## Approach\n\nCheck the clock before ringing unless it is an alarm.\n\n\
     ## Scope\n\nNew cases live beside the code.\n";
 
-pub const TWO_CHANGES: &str = "## Outcome\n\nAt night nothing rings.\n\n## Changes\n\n\
+pub const TWO_CHANGES: &str = "## Outcome\n\nAt night nothing rings.\n\n\
+## Approach\n\nCheck the time before ringing.\n\n## Scope\n\nChange the clock and its page.\n\n\
+## Acceptance\n\n- An alarm still rings.\n\n## Changes\n\n\
 ```change\nname: data\ntitle: Quiet hours in the data\nstands on: nothing\n```\n\n\
 ```change\nname: page\ntitle: Quiet hours on the page\nstands on: data\n```\n";
 

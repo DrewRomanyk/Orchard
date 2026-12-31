@@ -359,6 +359,7 @@
           "says": "Orchard opens a pull request by itself."
         },
         "says": "Its result waits for you",
+        "stage": "open",
         "standsOn": "t-1-1",
         "state": "yours",
         "title": "Quiet hours on the phone",
@@ -607,6 +608,7 @@
           "title": "Quiet hours on the phone"
         }
       ],
+      "ifStarts": "What you let start by itself counts for the new change too.",
       "out": [
         {
           "id": "t-1-3",

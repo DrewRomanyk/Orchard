@@ -11,6 +11,7 @@
         "title": "Quiet hours on the phone"
       }
     ],
+    "ifStarts": "What you let start by itself counts for the new change too.",
     "out": [
       {
         "id": "t-1-3",
