@@ -1126,6 +1126,20 @@ pub struct Input {
 }
 
 impl Input {
+    /// A value in an approved schedule, with the type of this input.
+    pub fn schedule_value(&self, text: &str) -> Option<Value> {
+        let value = match self.of {
+            Type::Number => Value::Number(text.parse().ok().filter(|n: &f64| n.is_finite())?),
+            Type::YesNo => Value::YesNo(match text {
+                "yes" => true,
+                "no" => false,
+                _ => return None,
+            }),
+            _ => Value::Text(text.into()),
+        };
+        self.takes(&value).then_some(value)
+    }
+
     pub fn takes(&self, value: &Value) -> bool {
         match (self.of, value) {
             (Type::Number, Value::Number(n)) => {

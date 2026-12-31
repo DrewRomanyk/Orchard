@@ -1643,6 +1643,14 @@ export type DeclineWish = {
   wish: string,
 };
 
+/** What deleting does, in the words of its kind. */
+export type DeleteFlag = {
+  title: string,
+  changes: string,
+  protects: string,
+  risk?: string,
+};
+
 /** Everything that Orchard has of an archived project goes for good. The owner's repository stays. */
 export type DeleteProject = {
   requestId: string,
@@ -1837,11 +1845,37 @@ export type EarlierReview = {
   version: string,
 };
 
+/**
+ * What the owner wants with a flag that everyone has.
+ * - `take_out`: an agent takes it out of the code.
+ * - `is_live`: the change without the flag runs everywhere where people use it.
+ * - `delete`: at its source, for good.
+ */
+export type EndDoes = "take_out" | "keep" | "is_live" | "delete";
+
 /** Nothing more of the task goes to its place without a tap. */
 export type EndDrafts = {
   requestId: string,
   /** `AllowsDrafts.number` on screen. */
   number: number,
+};
+
+/** One tap for exactly this flag as it was on screen. */
+export type EndFlag = {
+  requestId: string,
+  does: EndDoes,
+  /** `FlagEnd.keepShown` for keeping it, otherwise `FlagEnd.shown`. */
+  shown: string,
+  /** Why the flag stays, for `keep` only. */
+  why?: string,
+};
+
+export type EndPlace = {
+  artifactId: string,
+  title: string,
+  is: PlaceIs,
+  /** What its source says, or why nobody knows it. */
+  says: string,
 };
 
 export type EndRules = {
@@ -2022,6 +2056,43 @@ export type FixedInput = {
   value: string | number | boolean,
   /** What the kind calls this value. */
   valueTitle?: string,
+};
+
+/** The way of a flag from everyone having it to nobody asking for it. */
+export type FlagEnd = {
+  /** The two last points of its bar. */
+  outOfCode: StepIs,
+  deleted: StepIs,
+  /** Why it is where it is, in Orchard's words. */
+  now: string,
+  /** It waits for the owner. */
+  asks: boolean,
+  /** Something is wrong that does not pass by itself. */
+  wrong: boolean,
+  /** The owner keeps the flag. */
+  kept: boolean,
+  /** Nothing is left to do. */
+  over: boolean,
+  /** What the owner can do with it now. */
+  can: Array<EndDoes>,
+  /** Stands for everything that taking out, confirming live or deleting rests on. */
+  shown: string,
+  /** The flag and its uses, for keeping it. */
+  keepShown: string,
+  /** Where the change without the flag has to run, once it is merged. */
+  places: Array<EndPlace>,
+  /** Until when the design leaves it there. */
+  until?: string,
+  /** When it was over. */
+  at?: string,
+  /** What an agent is told that takes it out. It is there if the owner can do that now. */
+  tells?: string,
+  /** Whether somebody still reads it. It is there once the change is merged. */
+  reads?: string,
+  /** The first files of the newest base branch that have its name. Without it nobody could look. */
+  names?: Array<string>,
+  /** It is there if the owner can delete the flag now. */
+  delete?: DeleteFlag,
 };
 
 export type FolderKind = "bundle" | "pack" | "kind";
@@ -3920,6 +3991,9 @@ export type PhaseWait = {
   needsTap?: string,
 };
 
+/** Whether the change without the flag runs at a place. `taken_back` ran there once. */
+export type PlaceIs = "runs" | "not_yet" | "taken_back" | "unknown";
+
 export type PlanLogs = {
   artifactId: string,
   title: string,
@@ -4643,6 +4717,11 @@ export type Rollout = {
   nextAt?: string,
   asks?: RolloutAsks,
   notEnough?: string,
+  /**
+   * How the flag goes away again. Without it the design keeps it, or its task was done before
+   * Orchard looked after that.
+   */
+  end?: FlagEnd,
   /** Each step needs the owner's tap. A crossed limit turns it off without one. */
   kept?: KeptForPerson,
   logs?: RolloutLogs,
@@ -5795,8 +5874,13 @@ export type Task = {
   phaseDetails: Array<Phase>,
   requests: Array<HelpRequest>,
   artifacts: Array<TaskArtifact>,
-  /** The flags of the newest approval that has some. */
+  /** The flags of the newest approval that has some, and those of older ones that still have to go. */
   rollouts: Array<Rollout>,
+  /**
+   * What the work of now takes back for good, a sentence for each flag. The owner reads it before
+   * they accept or send that.
+   */
+  takesOut: Array<string>,
   plan: TaskPlan,
   /** What always needs a person here. */
   kept: Array<KeptForPerson>,
@@ -6760,6 +6844,9 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Downloads: { preparing: "Preparing" },
   Draft: { mentions: "Mentions" },
   DropTask: { stops: "SeenWorker" },
+  EndDoes: ["take_out", "keep", "is_live", "delete"],
+  EndFlag: { does: "EndDoes" },
+  EndPlace: { is: "PlaceIs" },
   Ending: ["finished", "asked", "stopped", "failed", "lost"],
   Evidence: { file: "EvidenceFile", before: "EvidenceFile", chart: "Chart" },
   EvidenceFile: { sort: "EvidenceSort" },
@@ -6777,6 +6864,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   FindingChoice: ["follow", "set_aside", "ask"],
   FindingChosen: { choice: "FindingChoice" },
   FinishPullRequest: { shown: "SendingShown", byItself: "ActsThen" },
+  FlagEnd: { outOfCode: "StepIs", deleted: "StepIs", can: "EndDoes", places: "EndPlace", delete: "DeleteFlag" },
   FolderKind: ["bundle", "pack", "kind"],
   FolderRead: { at: "ReadAt" },
   Folders: { folders: "OneFolder" },
@@ -6867,6 +6955,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", outside: "OutsideClaim", findings: "Finding", steered: "Steered" },
   PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out", "waits"],
   PhaseWait: { on: "WaitsOn" },
+  PlaceIs: ["runs", "not_yet", "taken_back", "unknown"],
   PlanLogs: { agents: "LogAgent" },
   Point: ["design_approved", "accepted", "merged", "flag_some", "flag_everyone", "done"],
   PointRead: ["reached", "not_yet", "unknown", "dropped", "no_flag"],
@@ -6901,7 +6990,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ReviewThen: { word: "ReviewWord" },
   ReviewWord: ["clear", "findings"],
   Reviewed: { word: "ReviewWord", scope: "ReviewScope" },
-  Rollout: { state: "RolloutState", steps: "RolloutStep", numbers: "RolloutNumber", moves: "RolloutMove", can: "RolloutDoes", asks: "RolloutAsks", kept: "KeptForPerson", logs: "RolloutLogs" },
+  Rollout: { state: "RolloutState", steps: "RolloutStep", numbers: "RolloutNumber", moves: "RolloutMove", can: "RolloutDoes", asks: "RolloutAsks", end: "FlagEnd", kept: "KeptForPerson", logs: "RolloutLogs" },
   RolloutDoes: ["pause", "go_on", "yes", "off", "leave"],
   RolloutLogs: { readings: "LogReading", asks: "Asks" },
   RolloutNumber: { is: "NumberIs" },

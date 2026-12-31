@@ -289,6 +289,13 @@ impl Known {
             (Some(Layer::Place), Place::At(place)) => Reach::Place(place),
             _ => Reach::Everywhere,
         };
+        let rollout_inputs = self.kind.share.as_ref().map(|share| {
+            here.actions
+                .iter()
+                .find(|one| one.name == share.set)
+                .map(|one| one.inputs.clone())
+                .unwrap_or_default()
+        });
         let acts = here.actions.into_iter();
         let acts = acts.filter(|one| one.rests.is_none()).map(|one| {
             let who = one.who.as_ref().zip(self.different.as_ref());
@@ -332,6 +339,7 @@ impl Known {
             acts: acts.collect(),
             settings: here.settings,
             share: self.kind.share.clone(),
+            rollout_inputs,
             over: self.different.as_ref().map_or(0, |one| one.view.number),
         }
     }
@@ -564,7 +572,15 @@ impl Orchard {
         let different = self.store.overrides(SPACE).await?;
         let (own, attached) = (self.options.own_kinds.clone(), self.kinds_folder());
         let copied = self.copied_kinds();
-        blocking(move || read(&own, &attached, &copied, yeses, different)).await
+        let all = blocking(move || read(&own, &attached, &copied, yeses, different)).await?;
+        let places: Vec<_> = all
+            .known
+            .iter()
+            .filter(|one| one.kind.contains)
+            .map(|one| one.kind.name.clone())
+            .collect();
+        self.store.deployment_kinds(SPACE, &places).await?;
+        Ok(all)
     }
 
     /// Whether the owner's yes is still there and its files are still those. This is a look and no lock,

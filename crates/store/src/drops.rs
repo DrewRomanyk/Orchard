@@ -138,6 +138,7 @@ impl Store {
         .bind(task)
         .execute(&mut *tx)
         .await?;
+        crate::flag_ends::changed(&mut tx, space, Some(task), None).await?;
         settle(&mut tx, space, &[task], New::default()).await?;
         let project = project_of(&mut tx, space, task).await?;
         artifact_links::ends_waits(&mut tx, space, task, None, DROPPED).await?;

@@ -809,8 +809,8 @@ export class Mock {
         const { id, problem = "", why, at } = task.wish;
         add({ id, section: "needs_you", kind: "wish", detail: problem, at, ...(why !== undefined && { why }) });
       }
-      for (const one of task.rollouts.filter(({ state }) => state === "asks")) {
-        add({ id: `${task.id}:rollout:${one.id}`, section: "needs_you", kind: "rollout", title: `The flag ${one.flag} stands still`, detail: one.now, at: one.since ?? one.at });
+      for (const one of task.rollouts.filter(({ state, end }) => state === "asks" || end?.asks)) {
+        add({ id: `${task.id}:rollout:${one.id}`, section: "needs_you", kind: "rollout", title: one.end?.asks ? `The end of the flag ${one.flag} waits for you` : `The flag ${one.flag} stands still`, detail: one.end?.asks ? one.end.now : one.now, at: one.since ?? one.at });
       }
       const after = task.stage === "on_its_way" && !merged ? this.#afterYes(task) : undefined;
       if (after) add({ at: task.updatedAt, ...after });
@@ -1631,7 +1631,7 @@ export class Mock {
         : part === "go-on" || part === "hold" ? this.#inPause(task, part === "go-on", body) : this.#approve(task, body));
     } else if (kind === "rollouts") {
       task = this.world.tasks.find(({ rollouts }) => rollouts.some((one) => one.id === id)) ?? this.task(id);
-      act = () => this.#moveRollout(task.rollouts.find((one) => one.id === id)!, body);
+      act = () => (part === "end" ? this.#endFlag(task.rollouts.find((one) => one.id === id)!, body) : this.#moveRollout(task.rollouts.find((one) => one.id === id)!, body));
     } else if (kind === "requests") {
       const [request, owner] = this.request(id);
       task = owner;
@@ -1744,6 +1744,36 @@ export class Mock {
     task.rollouts = [one];
     this.changed([task.id], [task.projectId]);
     return one;
+  }
+
+  /** Flags that everyone has, each as far on its way out as said. */
+  ends(task: T.Task, all: Record<string, Partial<T.FlagEnd>>): T.Rollout[] {
+    const flags = Object.entries(all).map(([flag, end]): T.Rollout => {
+      const { asks: _, since: __, ...one } = this.rolls(task);
+      return {
+        ...one, id: `o-${flag}`, artifactId: `art-${flag}`, flag, state: "done", share: "100%", steps: one.steps.map((step) => ({ ...step, is: "over" })), now: "All of its steps are over.", can: [], numbers: this.#unmeasured(one),
+        end: { outOfCode: "next", deleted: "next", now: "Everyone has it. The schedule leaves it there for 14 days.", asks: false, wrong: false, kept: false, over: false, can: ["keep"], shown: "e1", keepShown: "k1", places: [], names: ["src/pay.ts", "src/pay.test.ts"], ...end },
+      };
+    });
+    task.rollouts = flags;
+    this.changed([task.id], [task.projectId]);
+    return flags;
+  }
+
+  /** What comes of the next tap that deletes a flag. */
+  deleting: "did" | "refused" = "did";
+
+  #endFlag(one: T.Rollout, { does, shown, why }: T.EndFlag): void {
+    const end = one.end;
+    if (!end?.can.includes(does) || shown !== (does === "keep" ? end.keepShown : end.shown)) throw outdated("This has changed since the page showed it.");
+    if (does === "keep" && !why?.trim()) throw new Refused("invalid", "Write a note, so the next worker knows why.");
+    end.shown = `e${Number(end.shown.slice(1)) + 1}`;
+    const left = { asks: false, can: [] };
+    if (does === "keep") Object.assign(end, left, { kept: true, over: true, at: iso(), now: `${this.world.owner} keeps this flag. The reason: “${why}”` });
+    else if (does === "take_out") Object.assign(end, left, { outOfCode: "now", now: "The change that takes it out of the code is on its way." });
+    else if (does === "is_live") Object.assign(end, { asks: true, can: ["delete", "keep"], outOfCode: "over", deleted: "now", now: "No code that runs asks for the flag any more. Delete it?" });
+    else if (this.deleting === "refused") Object.assign(end, { now: "The last try did not delete it. Its program said: “Its file is read-only.” No code that runs asks for the flag any more. Delete it?" });
+    else Object.assign(end, left, { outOfCode: "over", deleted: "over", over: true, at: iso(), now: "The flag is gone, and no code asks for it any more." });
   }
 
   /** What a design asks for, and what is still missing for it. */

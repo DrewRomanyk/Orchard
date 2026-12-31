@@ -270,6 +270,35 @@
       }
     },
     {
+      "description": "Take it away for good. Only a kind with `ends` gets it, and only after a tap of the owner for exactly this one.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "question", "artifact", "operation"],
+      "properties": {
+        "format": { "const": 1 },
+        "question": { "const": "end" },
+        "artifact": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "version"],
+          "properties": {
+            "id": { "$ref": "#/$defs/text", "maxLength": 500 },
+            "version": { "description": "The one that the owner saw.", "$ref": "#/$defs/text", "maxLength": 200 }
+          }
+        },
+        "operation": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}(?![\\s\\S])"
+        },
+        "settings": {
+          "description": "Only for a kind that has some. All of them, as they count where the artifact is.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/name" },
+          "additionalProperties": { "$ref": "#/$defs/value" }
+        }
+      }
+    },
+    {
       "type": "object",
       "additionalProperties": false,
       "required": ["format", "question", "place", "commit", "input", "operation"],

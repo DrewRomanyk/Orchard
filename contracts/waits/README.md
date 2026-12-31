@@ -14,7 +14,7 @@
 | `accepted`: every phase has an accepted result, or [the owner left it out](../../docs/decisions/012-who-decides.md#going-on-without-a-phase) | Orchard |
 | `merged` | The project's repository or the owner |
 | `flag_some`, `flag_everyone` | The owner |
-| `done`: merged, and on for everyone if there is a flag | Worked out from the others |
+| `done`: merged, and on for everyone if there is a flag. If the approved design says that the flag goes, also [gone or kept](../rollout/README.md#the-end-of-a-flag) | Worked out from the others |
 
 A point is reached only if every point before it is reached too. A wait counts for its step and for every step after it.
 
