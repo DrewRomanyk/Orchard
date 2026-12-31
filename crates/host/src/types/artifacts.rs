@@ -513,6 +513,8 @@ sent! {
         /// earlier version. No hold in Orchard stops that any more.
         under_way: bool,
         ;
+        /// A rule can merge this once every hold is gone.
+        by_itself: bool,
         /// The address that reported a queue entry, which can be different from this card.
         stop_at: String,
         /// The owner set it in Orchard.
@@ -940,7 +942,7 @@ received! {
     /// Nothing merges it from then on, also no tap. It counts from an old page too.
     struct HoldMerge { request_id: RequestId, }
 
-    /// This merges nothing: what is there now waits for a tap.
+    /// After a fresh look the owner's rules count again.
     struct EndHold {
         request_id: RequestId,
         /// `OwnHold.number` on screen.

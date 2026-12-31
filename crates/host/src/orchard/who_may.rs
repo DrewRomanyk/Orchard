@@ -261,16 +261,34 @@ impl Orchard {
         &self,
         known: Option<&Arc<Known>>,
         there: &store::ArtifactView,
-    ) -> Reply<Vec<RuleHere>> {
+    ) -> Reply<(Vec<RuleHere>, bool)> {
         let Some(known) = known else {
-            return Ok(vec![]);
+            return Ok((vec![], false));
         };
         let of_kind = known.of_kind(there);
         let titled = known.fields_at(there);
         let actions = known.actions_at(there);
         let here = self.store.rules_here(SPACE, &there.id, &of_kind, now());
         let mut all: Vec<RuleHere> = Vec::new();
+        let mut auto_merge = false;
         for one in here.await? {
+            let standing = one.standing;
+            auto_merge |= known.may_run()
+                && one.rule.choice.who == Who::ByItself
+                && one.needs.is_none()
+                && one.came_back.is_none()
+                && !one.asked_owner
+                && standing.confirmed
+                && !standing.paused
+                && !standing.rests
+                && !standing.unplaced
+                && !standing.ends_draft
+                && standing.drafted == Drafted::No
+                && store::merges(
+                    (&there.kind, &of_kind),
+                    &one.rule.action,
+                    &one.rule.choice.says_already(),
+                );
             let store::RuleHere {
                 rule,
                 standing,
@@ -325,7 +343,7 @@ impl Orchard {
                 says: rule.says,
             });
         }
-        Ok(all)
+        Ok((all, auto_merge))
     }
 
     /// What the owner's rules let happen by itself for this project or task at one of these places. It only reads

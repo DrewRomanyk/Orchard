@@ -1106,8 +1106,7 @@ fn going_back_before_merge_holds_restores_the_original_actions_and_settings() {
         place.rows(
             "SELECT sql FROM sqlite_schema WHERE name IN
         ('needs_person','needs_person_once','needs_person_insert','needs_person_update',
-        'actions_for_owner','artifact_actions','artifacts','same_changes','artifact_addresses',
-        'held_versions') ORDER BY name",
+        'actions_for_owner','artifact_actions','artifacts','same_changes','artifact_addresses') ORDER BY name",
         )
     };
     let old = schema();

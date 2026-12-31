@@ -2833,6 +2833,23 @@ async fn with_a_rule() -> Result<(Office, String, String)> {
     Ok((office, task, other))
 }
 
+#[tokio::test]
+async fn a_merge_hold_leaves_the_yes_to_a_draft_in_place() -> Result<()> {
+    let (office, task, _) = with_a_rule().await?;
+    let (_, id) = office.has_a_draft(&task).await?;
+    office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+    done(office.says_yes(&id, "sent").await?);
+    let store = &office.desk.store;
+    let number = done(store.hold_merge(tap(), &id).await?);
+    assert_eq!(office.acts().await?, [&*task], "printing is no merge");
+    done(store.end_hold(tap(), &id, number).await?);
+    office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+    assert_eq!(office.acts().await?, [task]);
+    office.reads(&id, ADDRESS, "another", Some(false)).await?;
+    office.nothing_acts("a new commit").await?;
+    Ok(())
+}
+
 /// The rules of the owner rest at each draft, and after it until their yes to exactly what is there.
 #[tokio::test]
 async fn nothing_acts_at_a_draft_nor_after_it_without_a_yes_to_that_commit() -> Result<()> {

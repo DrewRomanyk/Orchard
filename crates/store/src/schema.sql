@@ -565,8 +565,8 @@ SELECT e.space, e.seq FROM events e WHERE trim(e.author, ' ' || char(9, 10, 13))
 -- whether it has the change of a task in it, with an answer for each that was asked. `was_draft` is 1 as
 -- soon as Orchard knows that it is or was a draft, and never 0 again: `draft_yeses` says when rules act
 -- there. `hold` is what the last reading said about a hold on its merge at its source, or NULL if none said
--- something since Orchard asks for it. `held_until` is there if a version can have come while it was held,
--- and the first look with a higher number than that is the last one to add its version. `drafted_again` is the highest number that its kind ever said for how often it was made a draft
+-- something since Orchard asks for it. `look_after_hold` excludes looks already in progress when a hold ended.
+-- `drafted_again` is the highest number that its kind ever said for how often it was made a draft
 -- again. `newest_sent` is the last one of `sendings` whose commit a look found here since it went out. `addresses`
 -- has each one that this had before as a pull request, in small letters, because a repository can get another
 -- name. All times are Unix milliseconds.
@@ -604,7 +604,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
     contains TEXT CHECK (json_valid(contains)),
     was_draft INTEGER NOT NULL DEFAULT 0 CHECK (was_draft IN (0, 1)),
     hold TEXT CHECK (hold IN ('none', 'no', 'yes', 'unknown')),
-    held_until INTEGER,
+    look_after_hold INTEGER,
     -- The first reading on which a merge tap can still count.
     merge_after INTEGER NOT NULL DEFAULT 0,
     drafted_again INTEGER NOT NULL DEFAULT 0,
@@ -621,41 +621,21 @@ CREATE TABLE IF NOT EXISTS artifacts (
     CHECK (gone = 0 OR why IS NOT NULL)
 ) STRICT;
 
--- Every address that this one ever had. `address` and `kind` are hashes. **A deleted one can still be in here,**
--- and in `held_versions` and `needs_person` too: `artifact` is a hash of its kind and ID then, so nobody can read
--- what that was, and it counts for others as if it was still there. If it comes back, it gets its new ID.
+-- Only the current address. A deleted card with a live owner hold keeps its
+-- address and its identity as hashes until the owner ends that hold.
 CREATE TABLE IF NOT EXISTS artifact_addresses (
     space TEXT NOT NULL,
     artifact TEXT NOT NULL,
-    kind TEXT NOT NULL,
     address TEXT NOT NULL,
-    -- With the kind in it, SQLite needs no more than this index. Each has one kind only.
-    PRIMARY KEY (space, artifact, kind, address)
+    PRIMARY KEY (space, artifact)
 ) STRICT;
 
-CREATE INDEX IF NOT EXISTS artifacts_at_address ON artifact_addresses (space, address, kind, artifact);
+CREATE INDEX IF NOT EXISTS artifacts_at_address ON artifact_addresses (space, address, artifact);
 
--- What is the same change: two of different kinds that ever had the same address, or that each had one with
--- a third. That stays so, because nobody can tell which of them went elsewhere since. **Two of one kind never
--- are,** because their kind gave them two IDs. A pair can be in it more than once. `b` is `a` itself if nothing is
--- between them. Without statistics SQLite would begin with every address of the space, and `CROSS JOIN` keeps
--- this order. A `UNION` would be read as a whole for each row outside of it.
 CREATE VIEW IF NOT EXISTS same_changes AS
-SELECT a.space, a.artifact, d.artifact AS other FROM artifact_addresses a
-CROSS JOIN artifact_addresses b ON b.space = a.space AND b.address = a.address
-    AND (b.artifact = a.artifact OR b.kind <> a.kind)
-CROSS JOIN artifact_addresses c ON c.space = b.space AND c.artifact = b.artifact
-CROSS JOIN artifact_addresses d ON d.space = c.space AND d.address = c.address
-    AND d.kind <> a.kind AND (b.artifact = a.artifact OR d.kind <> b.kind);
-
--- The hash of each version seen under a hold, so a rule can never merge it. Even a version that
--- looks like a hash is hashed when Orchard sees it.
-CREATE TABLE IF NOT EXISTS held_versions (
-    space TEXT NOT NULL,
-    artifact TEXT NOT NULL,
-    version TEXT NOT NULL,
-    PRIMARY KEY (space, artifact, version)
-) STRICT;
+SELECT a.space, a.artifact, b.artifact AS other FROM artifact_addresses a
+JOIN artifact_addresses b ON b.space = a.space AND b.address = a.address
+WHERE a.artifact <> b.artifact;
 
 -- Every entry that was ever read. `here` is 0 once its source does not have it any more.
 CREATE TABLE IF NOT EXISTS artifact_entries (

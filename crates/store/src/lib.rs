@@ -105,7 +105,7 @@ pub use drafts::{
 };
 pub use drops::{Dropping, TakingUp};
 pub use favorites::Favorite;
-pub use holds::{HeldElsewhere, HoldView, Observation, merges};
+pub use holds::{HeldElsewhere, HoldView, MergeSource, MergeView, Observation, merges};
 pub use home::{Ranks, Step};
 pub use host::{
     Begun, Call, FeedbackView, Given, Handling, MOST_FEEDBACK, Made, NextCheck, Owed, Reported,
@@ -660,7 +660,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "hold",
             "TEXT CHECK (hold IN ('none', 'no', 'yes', 'unknown'))",
         ),
-        ("artifacts", "held_until", "INTEGER"),
+        ("artifacts", "look_after_hold", "INTEGER"),
         ("artifacts", "merge_after", "INTEGER NOT NULL DEFAULT 0"),
         (
             "needs_person",

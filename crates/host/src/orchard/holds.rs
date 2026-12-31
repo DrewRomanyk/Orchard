@@ -17,27 +17,29 @@ use crate::types::*;
 
 const TAKE_AWAY: &str = "Take the hold away first if you want it merged.";
 
-/// The fields that its program could read just now.
-fn read(there: &ArtifactView) -> Values {
-    match there.gone || there.why.is_some() {
-        true => Values::new(),
-        false => there.fields.clone(),
+fn latest(known: &Known, view: &store::MergeView) -> HeldThere {
+    if view.held_at_source {
+        HeldThere::Yes
+    } else {
+        held_there(known.kind.merge.as_ref(), &view.fields)
     }
 }
 
-fn latest(known: &Known, there: &ArtifactView, now: &Values) -> HeldThere {
-    if there.held_at_source {
-        HeldThere::Yes
-    } else {
-        held_there(known.kind.merge.as_ref(), now)
-    }
+fn elsewhere(kinds: &AllKinds, merge: &store::MergeView) -> Option<Elsewhere> {
+    let view = merge.elsewhere.clone()?;
+    let by = merge
+        .sources
+        .iter()
+        .find(|one| one.id == view.id && view.held)
+        .and_then(|one| holder(kinds.named(&one.kind)?, &one.fields));
+    Some(Elsewhere { view, by })
 }
 
 /// Why nothing merges it now, also not by a tap.
 fn stops(
     (own, other): (Option<&HoldView>, Option<&Elsewhere>),
     known: &Known,
-    there: &ArtifactView,
+    view: &store::MergeView,
 ) -> Option<String> {
     if let Some(own) = own {
         let at = moment(own.at);
@@ -56,8 +58,7 @@ fn stops(
             ),
         });
     }
-    let now = read(there);
-    match latest(known, there, &now) {
+    match latest(known, view) {
         HeldThere::NoSuch | HeldThere::No => other.map(|other| match other.view.held {
             true => format!(
                 "It is on hold: {}. {TAKE_AWAY} If nobody needs that other one any more, unlink it.",
@@ -70,7 +71,7 @@ fn stops(
                 other.view.title
             ),
         }),
-        HeldThere::Yes => Some(match holder(known, &now) {
+        HeldThere::Yes => Some(match holder(known, &view.fields) {
             Some(by) => format!("It is on hold: {by}. {TAKE_AWAY}"),
             None => format!("Somebody put it on hold where it is. {TAKE_AWAY}"),
         }),
@@ -111,23 +112,12 @@ impl Orchard {
         known: &Known,
         there: &ArtifactView,
     ) -> Reply<Option<String>> {
-        let own = self.store.hold(SPACE, &there.id).await?;
-        let other = self.held_elsewhere(&there.id).await?;
-        Ok(stops((own.as_ref(), other.as_ref()), known, there))
-    }
-
-    async fn held_elsewhere(&self, artifact: &str) -> Reply<Option<Elsewhere>> {
-        let Some(view) = self.store.held_elsewhere(SPACE, artifact).await? else {
-            return Ok(None);
-        };
-        let there = self.store.artifact(SPACE, &view.id).await?;
-        let all = self.all_kinds().await?;
-        // Its last word counts also while nobody can read it, and so does who that was.
-        let by = there.filter(|_| view.held).and_then(|there| {
-            let known = all.named(&there.artifact.kind)?;
-            holder(known, &there.artifact.fields)
-        });
-        Ok(Some(Elsewhere { view, by }))
+        let view = self
+            .store
+            .merge_view(SPACE, &there.id, (&there.kind, &known.of_kind(there)))
+            .await?;
+        let other = elsewhere(&self.all_kinds().await?, &view);
+        Ok(stops((view.own.as_ref(), other.as_ref()), known, &view))
     }
 
     /// Absent if nothing here can merge it, or if it is merged. And why its merges cannot be tapped now.
@@ -135,8 +125,13 @@ impl Orchard {
         &self,
         kinds: &AllKinds,
         there: &ArtifactView,
+        auto_merge: bool,
     ) -> Reply<(Option<MergeHold>, Option<String>)> {
-        let own = self.store.hold(SPACE, &there.id).await?;
+        let known = kinds.named(&there.kind);
+        let of_kind = known.map(|known| known.of_kind(there)).unwrap_or_default();
+        let kind = (&*there.kind, &of_kind);
+        let view = self.store.merge_view(SPACE, &there.id, kind).await?;
+        let own = &view.own;
         let shown = own.as_ref().map(|own| OwnHold {
             number: own.number,
             by: own.by.clone(),
@@ -148,37 +143,32 @@ impl Orchard {
         });
         let mut queued = false;
         let mut stop_at = None;
-        for (name, link, fields) in self.store.merge_sources(SPACE, &there.id).await? {
+        for one in &view.sources {
             let merge = kinds
-                .named(&name)
+                .named(&one.kind)
                 .and_then(|known| known.kind.merge.as_ref());
-            if merge.is_some_and(|merge| merge.is_under_way(&fields)) {
+            if merge.is_some_and(|merge| merge.is_under_way(&one.fields)) {
                 queued = true;
-                stop_at = link;
+                stop_at = one.link.clone();
                 break;
             }
         }
-        let Some(known) = kinds.named(&there.kind) else {
+        let Some(known) = known else {
             let Some(own) = shown else {
                 return Ok((None, None));
             };
-            let under_way = self
-                .store
-                .merge_under_way(SPACE, &there.id, (&there.kind, &store::OfKind::default()))
-                .await?;
             let only_own = Some(MergeHold {
+                by_itself: None,
                 own: Some(own),
                 there: None,
                 unknown: false,
-                under_way: under_way || queued,
-                stop_at,
+                under_way: view.under_way || queued,
+                stop_at: stop_at.or_else(|| view.under_way.then_some(view.link).flatten()),
             });
             return Ok((only_own, None));
         };
-        let other = self.held_elsewhere(&there.id).await?;
-        let of_kind = known.of_kind(there);
-        let kind = (&*known.kind.name, &of_kind);
-        let now = read(there);
+        let other = elsewhere(kinds, &view);
+        let now = &view.fields;
         let all = known.actions_at(there);
         let here = all.iter().filter(|one| known.merges(kind, one));
         // Somebody can merge it elsewhere, or by a comment, also if the owner hides the action for it.
@@ -192,26 +182,33 @@ impl Orchard {
         let can = known.kind.merge.is_some() || !merges.is_empty();
         let is_merged = merges.into_iter().flatten().any(|later| {
             let all = &later.happened;
-            !all.is_empty() && all.iter().all(|one| one.holds(&now) == Some(true))
+            !all.is_empty() && all.iter().all(|one| one.holds(now) == Some(true))
         });
         if shown.is_none() && (!can || is_merged) {
             return Ok((None, None));
         }
-        let source = latest(known, there, &now);
-        let asked = !is_merged && self.store.merge_under_way(SPACE, &there.id, kind).await?;
+        let source = latest(known, &view);
+        let asked = !is_merged && view.under_way;
         let hold = MergeHold {
+            by_itself: auto_merge.then_some(true),
             there: match source {
-                HeldThere::Yes => Some(holder(known, &now).unwrap_or_default()),
+                HeldThere::Yes => Some(holder(known, now).unwrap_or_default()),
                 _ => other.as_ref().filter(|one| one.view.held).map(said_by),
             },
             unknown: source == HeldThere::Unknown
                 || other.as_ref().is_some_and(|one| !one.view.held),
             // An unsuccessful look gives no permission and cannot cancel a known queue entry.
             under_way: asked || queued,
-            stop_at,
+            stop_at: stop_at.or_else(|| {
+                if asked || queued {
+                    view.link.clone()
+                } else {
+                    None
+                }
+            }),
             own: shown,
         };
-        let why = stops((own.as_ref(), other.as_ref()), known, there);
+        let why = stops((own.as_ref(), other.as_ref()), known, &view);
         Ok((Some(hold), why))
     }
 

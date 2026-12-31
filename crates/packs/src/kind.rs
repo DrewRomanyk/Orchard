@@ -963,12 +963,12 @@ impl Kind {
     }
 
     /// Report every reading of a requested entry, even if a second answer makes it ambiguous
-    /// or some other line invalidates the batch. A hold on that version still counts.
+    /// or some other line invalidates the batch. A hold in a complete reading still counts.
     pub fn look_and_note(
         &self,
         ask: Ask<'_>,
         all: &[ToLook],
-        note: impl FnMut(&str, &Look),
+        mut note: impl FnMut(&str, &Look),
     ) -> Result<BTreeMap<String, Seen>, Problem> {
         let asked = all.iter().map(|one| {
             let mut asked = json!({"id": one.id});
@@ -996,7 +996,11 @@ impl Kind {
             asked
         });
         let asked: Vec<_> = asked.collect();
-        let said = self.ask(ask, &json!({"question": "look", "artifacts": asked}))?;
+        let question = json!({"question": "look", "artifacts": asked});
+        let said = self.collect_answers(ask, &question, None, |lines| {
+            // A later failure cannot take back a hold that a complete reading reported.
+            let _ = self.looked(all, lines, &mut note);
+        })?;
         said.read(|lines| self.looked(all, lines, note))
     }
 
@@ -1219,7 +1223,17 @@ impl Kind {
         &self,
         ask: Ask<'_>,
         question: &Json,
+        decide: Option<&mut dyn FnMut() -> Result<(), String>>,
+    ) -> Result<Answers, Problem> {
+        self.collect_answers(ask, question, decide, |_| {})
+    }
+
+    fn collect_answers(
+        &self,
+        ask: Ask<'_>,
+        question: &Json,
         mut decide: Option<&mut dyn FnMut() -> Result<(), String>>,
+        incomplete: impl FnOnce(Vec<Line>),
     ) -> Result<Answers, Problem> {
         let mut log = Log::default();
         let mut lines = vec![];
@@ -1274,7 +1288,10 @@ impl Kind {
         let log = (ask.hide)(&log.into_text());
         match ran {
             Ok(()) => Ok(Answers { lines, log }),
-            Err(why) => Err(Problem { why, log }),
+            Err(why) => {
+                incomplete(lines);
+                Err(Problem { why, log })
+            }
         }
     }
 

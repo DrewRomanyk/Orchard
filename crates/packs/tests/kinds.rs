@@ -376,6 +376,26 @@ fn even_a_discarded_batch_reports_every_reading_of_a_requested_entry() {
     }
 }
 
+#[test]
+fn a_broken_batch_still_reports_complete_readings_before_the_failure() {
+    let folder = example();
+    for last in ["", "console.log('broken')", "process.exitCode = 1"] {
+        let reading =
+            json!({"id":"a","reading":{"title":"A","version":"now","fields":{"percent":5}}});
+        let program = format!("console.log(JSON.stringify({reading}));\n{last}");
+        fs::write(folder.path().join("main.mjs"), program).unwrap();
+        let kind = Kind::load(folder.path()).unwrap();
+        let mut complete = vec![];
+        let result = asked(|ask| {
+            kind.look_and_note(ask, &asking(["a", "b"]), |id, look| {
+                complete.push((id.to_owned(), look.reading.version.clone()));
+            })
+        });
+        assert!(result.is_err());
+        assert_eq!(complete, [("a".to_owned(), "now".to_owned())]);
+    }
+}
+
 /// A program that dies may have done it before.
 #[test]
 fn only_a_program_that_never_started_did_surely_nothing() {

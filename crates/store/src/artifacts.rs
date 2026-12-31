@@ -388,16 +388,6 @@ impl Store {
             .fetch_one(&mut *tx)
             .await?;
         if look <= before.try_get("kept")? {
-            if let Seen::Reading(reading) = seen {
-                holds::observe(
-                    &mut tx,
-                    space,
-                    id,
-                    holds::Observation::Reading(reading, kind.merge.as_ref()),
-                )
-                .await?;
-                tx.commit().await?;
-            }
             return Ok(Kept::Late);
         }
         let before = Before {
@@ -429,15 +419,6 @@ impl Store {
         let held = long && requests_outside::needs_answer(&mut tx, (space, id), now).await?;
         let refused =
             older && (!long || held || artifact_links::is_waited_for(&mut tx, space, id).await?);
-        if refused && let Seen::Reading(reading) = seen {
-            holds::observe(
-                &mut tx,
-                space,
-                id,
-                holds::Observation::Reading(reading, kind.merge.as_ref()),
-            )
-            .await?;
-        }
         let seen = match refused {
             true => Seen::Unknown(OLDER, None),
             false => seen,

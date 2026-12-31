@@ -1735,7 +1735,7 @@ export type EndDrafts = {
   number: number,
 };
 
-/** This merges nothing: what is there now waits for a tap. */
+/** After a fresh look the owner's rules count again. */
 export type EndHold = {
   requestId: string,
   /** `OwnHold.number` on screen. */
@@ -3161,6 +3161,8 @@ export type MergeHold = {
    * earlier version. No hold in Orchard stops that any more.
    */
   underWay: boolean,
+  /** A rule can merge this once every hold is gone. */
+  byItself?: boolean,
   /** The address that reported a queue entry, which can be different from this card. */
   stopAt?: string,
   /** The owner set it in Orchard. */

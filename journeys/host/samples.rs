@@ -3417,6 +3417,7 @@ pub fn artifact() -> Artifact {
             ],
         }),
         hold: Some(MergeHold {
+            by_itself: Some(true),
             stop_at: Some(s("https://example.org/changes/7")),
             unknown: false,
             under_way: true,

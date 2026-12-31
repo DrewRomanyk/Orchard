@@ -18,9 +18,9 @@ use orchard_core::{Budget, artifact::Values, handoff::Blocked, lead::Skip, phase
 use orchard_store::{
     ActionEnd, ActionState, ActionWords, Agent, Aim, Allows, Archiving, Asks, Begin, Ending,
     Finished, Given, In, Interrupting, KindProposes, Left, MadeArtifact, NewDraft, NewProject,
-    NewSending, OfKind, NewWords, OwnWords, PauseShown, Process, Progress, Receiver, Refusal, Running,
-    Saving, SeenArchiving, SendingState, SetAside, Stood, Store, TakingUp, Tap, Tapped, There,
-    UpstreamView, WaitingWords, Word, Worker,
+    NewSending, NewWords, OfKind, OwnWords, PauseShown, Process, Progress, Receiver, Refusal,
+    Running, Saving, SeenArchiving, SendingState, SetAside, Stood, Store, TakingUp, Tap, Tapped,
+    There, UpstreamView, WaitingWords, Word, Worker,
 };
 use sqlx::Result;
 

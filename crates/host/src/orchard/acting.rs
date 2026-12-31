@@ -404,14 +404,9 @@ impl Orchard {
         let (mut id, acted, decision) = ran
             .await
             .unwrap_or_else(|why| (old, Acted::Refused(why), Decision::Failed));
-        // It can be gone before Orchard looks again, and what was held waits for a tap all the same.
-        if let Acted::Held(_, version) = &acted {
+        if let Acted::Held(_, _) = &acted {
             self.store
-                .observe_merge(
-                    SPACE,
-                    artifact,
-                    orchard_store::Observation::Held(version.as_deref()),
-                )
+                .observe_merge(SPACE, artifact, orchard_store::Observation::Held)
                 .await?;
         }
         if let Some(plan) = pending {

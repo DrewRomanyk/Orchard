@@ -1431,7 +1431,12 @@ pub(crate) async fn link(
             .fetch_optional(&mut *tx)
             .await?;
     let artifact = match known {
-        Some(id) => id,
+        Some(id) => {
+            if let Some(link) = new.link {
+                holds::linked_at(tx, space, &id, link).await?;
+            }
+            id
+        }
         None => {
             let id = new_id(&mut *tx, "a").await?;
             sqlx::query(

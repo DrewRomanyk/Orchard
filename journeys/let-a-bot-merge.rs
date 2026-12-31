@@ -447,7 +447,7 @@ const HELD: &str = "the label “Do-Not-Merge”, set by mira";
 
 /// The rule lets the bot merge as soon as it can, and nothing but the hold is in its way.
 #[test]
-fn a_label_or_the_owners_hold_stops_the_bot_until_somebody_taps() {
+fn a_label_or_the_owners_hold_stops_the_bot_until_both_are_gone() {
     let doors = Doors::demo();
     let host = &doors.host;
     doors.labels(42, &["Do-Not-Merge"]);
@@ -476,9 +476,30 @@ fn a_label_or_the_owners_hold_stops_the_bot_until_somebody_taps() {
     let (code, why) = host.refused(&format!("{at}/act"), &doors.yes(&at));
     assert!(code == 422 && why.contains("in Orchard"), "{code} {why}");
 
-    // Nobody holds it any more, and still only a tap merges what was on hold.
+    assert_eq!(doors.orders(42), Vec::<String>::new());
+    assert_eq!(now["hold"]["byItself"], true);
     let now = host.tap(&format!("{at}/hold/end"), &json!({"number": own}));
     assert_eq!(now["hold"]["own"], Value::Null, "{now}");
+    doors.look_until(&at, "a single order after the last hold", |request| {
+        request["state"] == "failed"
+    });
+    assert_eq!(doors.orders(42), ["/merge"]);
+    assert!(doors.host.stop().success());
+}
+
+#[test]
+fn without_a_rule_a_merge_after_release_waits_for_the_owner() {
+    let doors = Doors::demo();
+    let host = &doors.host;
+    doors.labels(42, &["Do-Not-Merge"]);
+    let at = doors.add(42);
+    let look = format!("{at}/look");
+    let project = host.task(&doors.task)["projectId"].clone();
+    let rule = json!({"kindId":"orchard/pull-request","action":"merge","artifactId":host.get(&at)["id"],
+        "who":"owner","conditions":[],"input":[],"number":0,"shown":doors.yes(&at)["shown"]});
+    host.tap(&format!("/api/projects/{}/rules", text(&project)), &rule);
+    assert_ne!(host.get(&at)["hold"]["byItself"], true);
+    doors.labels(42, &[]);
     host.tap(&look, &json!({}));
     sleep(Duration::from_millis(1500));
     let now = host.tap(&look, &json!({}));
@@ -536,18 +557,11 @@ fn a_label_in_the_last_moment_stops_the_comment_for_the_bot() {
     assert_eq!(done["state"], "refused", "{now}");
     assert!(text(&done["says"]).contains(HELD), "{done}");
     assert_eq!(doors.orders(42), Vec::<String>::new());
-    // Nobody holds it any more, and the next try is due. What was held waits for a tap all the same.
     doors.pause_over();
-    let now = until("a question to the owner", || {
-        let now = doors.host.tap(&format!("{at}/look"), &json!({}));
-        match now["actions"][0]["state"] == "asks" {
-            true => Ok(now),
-            false => Err(now),
-        }
+    doors.look_until(&at, "the first order after the label is gone", |request| {
+        request["state"] == "failed" && request["why"] != "flaky"
     });
-    let why = text(&now["actions"][0]["why"]);
-    assert!(why.contains("was on hold"), "{now}");
-    assert_eq!(doors.orders(42), Vec::<String>::new());
+    assert_eq!(doors.orders(42), ["/merge"]);
     assert!(doors.host.stop().success());
 }
 
@@ -571,13 +585,10 @@ fn a_hold_stops_the_retry_of_a_bot_merge() {
     doors
         .host
         .tap(&format!("{at}/hold/end"), &json!({"number":number}));
-    until("the owner is asked about the retry", || {
-        let now = doors.host.tap(&look, &json!({}));
-        (now["actions"][0]["state"] == "asks")
-            .then_some(())
-            .ok_or(now)
+    doors.look_until(&at, "the retry after the hold", |request| {
+        request["state"] == "happened"
     });
-    assert_eq!(doors.orders(41), ["/merge"]);
+    assert_eq!(doors.orders(41), ["/merge", "/merge"]);
     doors.host.stop();
 }
 
@@ -605,23 +616,14 @@ fn a_hold_in_the_first_of_two_readings_stops_the_bot() {
             .host
             .get(&format!("/api/artifacts/{}", text(&linked["id"])));
         let shown = now["hold"]["there"].is_string();
+        assert!(doors.orders(42).is_empty());
         doors.labels(42, &[]);
         hold.go_on();
         assert!(shown, "{now}");
         link.join().unwrap()
     });
-    let now = until("a decision on the merge", || {
-        let now = doors.host.get(&at);
-        if now["actions"][0]["state"].is_string() {
-            Ok(now)
-        } else {
-            Err(now)
-        }
+    doors.look_until(&at, "a new look after the label is gone", |request| {
+        request["state"] == "failed"
     });
-    assert_eq!(now["actions"][0]["state"], "asks", "{now}");
-    assert!(
-        text(&now["actions"][0]["why"]).contains("was on hold"),
-        "{now}"
-    );
-    assert!(doors.orders(42).is_empty());
+    assert_eq!(doors.orders(42), ["/merge"]);
 }

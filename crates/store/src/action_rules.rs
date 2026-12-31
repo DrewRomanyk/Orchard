@@ -18,12 +18,12 @@ use sqlx::{Error, Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store, Worker,
-    artifact_actions::{ActionBy, ActionWords, done_since},
+    artifact_actions::{ActionWords, done_since},
     artifacts::{OfKind, to_json, value_of, values, values_json},
     came_back::{ByItself, CameBack, asked_there, came_back, still_asks},
     commands::{Refusal, Tap, Tapped, Touches},
     drafted::{HAS_YES, kept_of},
-    holds::{MergeBy, merge_gate, merges, merging, says_now, was_held},
+    holds::{MergeBy, Start, merge_gate, merging, says_now},
     leads::may_act,
     needs_person::{About, NeedsPerson, held},
     overrides::{self, BY_ITSELF},
@@ -1039,7 +1039,7 @@ impl Store {
             let (says, here) = (values(&input)?, (space, &*artifact));
             let (of_kind, what) = ((&*name, kind), (&*action, &says));
             let by = if by_rule {
-                MergeBy::Rule(&version)
+                MergeBy::Rule
             } else {
                 MergeBy::Running { held: false }
             };
@@ -1233,90 +1233,47 @@ async fn save(
     (input, words): (Values, ActionWords),
 ) -> Result<Allowed> {
     let version = there.reading.version.clone();
-    let runs = (wanted.kind.acts.get(wanted.what.action)).map(|act| &act.runs);
-    let settings = values_json(&wanted.kind.settings);
     let artifact = wanted.what.artifact;
-    let what = (wanted.what.action, &input);
-    if let Some(no) = merge_gate(
-        tx,
-        (space, artifact),
-        (&there.kind, wanted.kind),
-        what,
-        MergeBy::Rule(&version),
-    )
-    .await?
-    {
-        let why = if no == Refusal::Held {
-            Merging::Held
-        } else {
-            Merging::HoldUnknown
-        };
-        return Ok(Allowed::No(NotNow::Rule(No::Merging(why))));
-    }
+    let start = Start {
+        space,
+        artifact,
+        kind: (&there.kind, wanted.kind),
+        version: &version,
+        action: wanted.what.action,
+        input: &input,
+        runs: wanted
+            .kind
+            .acts
+            .get(wanted.what.action)
+            .map(|act| act.runs.as_str()),
+        words: &words,
+        operation: wanted.operation,
+        owner: &rule.by,
+        proposal: wanted.what.draft.map(|draft| draft.id),
+        again_of: None,
+        rule: Some((wanted.what.task, &rule.says)),
+    };
+    let id = match start.begin(tx, MergeBy::Rule, now).await? {
+        Ok(id) => id,
+        Err(Refusal::Outdated) => return Ok(Allowed::No(NotNow::Outdated)),
+        Err(no) => {
+            let why = if no == Refusal::Held {
+                Merging::Held
+            } else {
+                Merging::HoldUnknown
+            };
+            return Ok(Allowed::No(NotNow::Rule(No::Merging(why))));
+        }
+    };
     sqlx::query("UPDATE artifacts SET in_a_row=in_a_row+1 WHERE space=? AND id=?")
         .bind(space)
         .bind(artifact)
         .execute(&mut *tx)
         .await?;
-    let does = what_it_is((&there.kind, wanted.kind), wanted.what.action, &input)
-        .into_iter()
-        .map(Action::name)
-        .collect::<Vec<_>>();
-    let does = json(&does);
-    let id = match wanted.what.draft {
-        Some(Draft { id: draft, .. }) => {
-            sqlx::query(
-                "UPDATE artifact_actions SET state='running', digest=?1, words=?2, operation=?3,
-                    decided_by=?4, rule=?5, decided_at=?6, input=?9, runs=?10, settings=?11, does=?12
-                    WHERE space=?7 AND id=?8",
-            )
-            .bind(&wanted.kind.digest)
-            .bind(json(&words))
-            .bind(wanted.operation)
-            .bind(&rule.by)
-            .bind(&rule.says)
-            .bind(now)
-            .bind(space)
-            .bind(draft)
-            .bind(values_json(&input))
-            .bind(runs)
-            .bind(settings)
-            .bind(does)
-            .execute(&mut *tx)
-            .await?;
-            draft.to_owned()
-        }
-        None => {
-            let id = new_id(tx, "x").await?;
-            sqlx::query(
-                "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,
-                        words,operation,state,by,task,at,decided_by,rule,decided_at,runs,settings,does)
-                    VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'running',?10,?11,?12,?13,?14,?12,?15,?16,?17)",
-            )
-            .bind(space)
-            .bind(&id)
-            .bind(artifact)
-            .bind(wanted.what.action)
-            .bind(values_json(&input))
-            .bind(&version)
-            .bind(&wanted.kind.digest)
-            .bind(json(&words))
-            .bind(wanted.operation)
-            .bind(ActionBy::Rule.name())
-            .bind(wanted.what.task)
-            .bind(now)
-            .bind(&rule.by)
-            .bind(&rule.says)
-            .bind(runs)
-            .bind(settings)
-            .bind(does)
-            .execute(&mut *tx)
-            .await?;
-            let grounds = rule.choice.grounds(&wanted.kind.fields, &there.reading);
-            keep_grounds(tx, space, &id, &grounds).await?;
-            id
-        }
-    };
+    if wanted.what.draft.is_none() {
+        let grounds = rule.choice.grounds(&wanted.kind.fields, &there.reading);
+        keep_grounds(tx, space, &id, &grounds).await?;
+    }
     if let Some(outcome) = wanted.kind.later(wanted.what.action) {
         let here = (space, artifact, wanted.what.action);
         let by_itself = match rule.choice.who {
@@ -1555,23 +1512,6 @@ async fn allowed(
                 input,
             }),
             why: NotNow::NeedsPerson(Box::new(needs)),
-        }));
-    }
-    if merges(of_kind, place.action, &input)
-        && was_held(tx, space, place.artifact, &there.reading.version).await?
-    {
-        return Ok(Err(Not {
-            instead: Some(Instead {
-                rule: rule.says,
-                kept: true,
-                why:
-                    "Its merge was on hold. Now that nobody holds it any more, this waits for you."
-                        .into(),
-                version: there.reading.version,
-                input,
-            }),
-
-            why: NotNow::AskedOwner,
         }));
     }
     if kept {
