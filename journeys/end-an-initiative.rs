@@ -1075,6 +1075,7 @@ const STILL: &[(&str, &str)] = &[
     ("create_project", "about a project"),
     ("create_empty_project", "creates a project without a task"),
     ("change_project", "about a project"),
+    ("rename_project", "only changes the name of the project"),
     ("set_upstream", "about a project"),
     ("set_who_accepts", "about a project"),
     ("take_back_who_accepts", "about a project"),
@@ -1141,6 +1142,7 @@ const STILL: &[(&str, &str)] = &[
     ("finish_lead", "about the Lead's own run"),
     ("news_for_lead", "about the Lead's own run"),
     ("talk_for_lead", "about the Lead's own run"),
+    ("prior_reply", "only a receipt and the run's deadline"),
     ("reply_to_owner", "a word to the owner"),
     ("write_to_lead", "a word to the project's Lead"),
     ("interrupt_lead", "a word to the project's Lead"),
@@ -1443,6 +1445,15 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         verdict: Verdict::SendBack,
         note: "Softer",
     };
+    let accept = Decide {
+        touched: None,
+        verdict: Verdict::Accept {
+            despite_checks: false,
+        },
+        ..back
+    };
+    let said = store.accept_for_sending(tap(), accept, "{}").await?;
+    check("accept_for_sending", said == Tapped::Refused(NO)).await?;
     let from = desk.starts_from().await?;
     let on = GoesOn {
         account: "codex",

@@ -138,6 +138,7 @@ fn text<'a>(input: &'a Values, name: &str) -> Option<&'a String> {
 
 fn actions(all: &[ActsThen]) -> Vec<Then> {
     all.iter()
+        .filter(|one| one.asks.is_none())
         .map(|one| Then {
             action: one.action.clone(),
             shown: one.shown.clone(),

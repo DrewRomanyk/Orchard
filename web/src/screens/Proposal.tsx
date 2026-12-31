@@ -10,6 +10,7 @@ import { Sign } from "../frame/Glyph.tsx";
 import { useLines } from "../frame/lines.ts";
 import { useWork } from "../frame/Sidebar.tsx";
 import { PanelLink, useLeadOpen } from "../frame/SidePanel.tsx";
+import { useBegunIn } from "./ToLead.tsx";
 import { useWritten } from "../talk/Composer.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Act, Facts, Missing, More, Quote, Summary, Title, WaitPage, When } from "../ui/parts.tsx";
@@ -269,7 +270,8 @@ function Task({ line, list, project, initiative, shows, fold, agent, left, toggl
   const undecided = list.state === "open";
   const open = waits.filter(({ reached }) => !reached);
   const after = list.tasks.filter((other) => other.waits.some(({ onNew, reached }) => onNew === key && !reached));
-  const { text, set } = useWritten(`lead ${list.projectId}`);
+  const { text, set, told, key: draftKey } = useWritten(`lead ${list.projectId}`);
+  const begun = useBegunIn(draftKey);
   // Once it is open, nothing else takes the owner to its field.
   const asking = useLeadOpen(list.projectId);
   const gone = left !== undefined || (list.state === "accepted" && taskId === undefined);
@@ -293,7 +295,7 @@ function Task({ line, list, project, initiative, shows, fold, agent, left, toggl
         )}
         {undecided && (
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {!gone && <PanelLink className={ASK} panel={`lead.${list.projectId}`} open={false} onClick={() => { set(askingAbout(text, title)); if (asking) focusOn(TO_LEAD); }}>Ask the Lead to change it</PanelLink>}
+            {!gone && !told && !begun && <PanelLink className={ASK} panel={`lead.${list.projectId}`} open={false} onClick={() => { set(askingAbout(text, title)); if (asking) focusOn(TO_LEAD); }}>Ask the Lead to change it</PanelLink>}
             {/* What went with another one comes back with that one. */}
             {because === undefined && <Button variant="outline" size="sm" className="touch:min-h-touch" focusableWhenDisabled disabled={off} onClick={toggle}>{gone ? "Take it back" : "Leave it out"}</Button>}
           </div>

@@ -403,6 +403,37 @@ impl Store {
         Ok(Tapped::Done(id))
     }
 
+    /// A rename never writes a branch or checks, even if they changed in another window.
+    pub async fn rename_project(
+        &self,
+        tap: Tap<'_>,
+        project: &str,
+        name: &str,
+        was: &str,
+    ) -> Result<Tapped<()>> {
+        let what = json(&("rename", project, name, was));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Project(project))
+            .await?
+        {
+            return Ok(earlier.into());
+        }
+        let changed = sqlx::query("UPDATE projects SET name=? WHERE space=? AND id=? AND name=?")
+            .bind(name)
+            .bind(tap.space)
+            .bind(project)
+            .bind(was)
+            .execute(&mut *tx)
+            .await?;
+        if changed.rows_affected() == 0 {
+            return Ok(Refusal::Outdated.into());
+        }
+        tap.record(&mut tx, &what, project, Some(project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
     /// The owner changes a project's settings. `was` is what the screen showed.
     ///
     /// New checks count for every task whose design is approved for the first time from now on. The

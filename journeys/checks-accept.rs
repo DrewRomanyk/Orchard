@@ -1023,11 +1023,20 @@ async fn changing_the_commands_takes_another_choice_on_the_same_approval() -> Re
             stale,
             orchard_store::Tapped::Refused(orchard_store::Refusal::Outdated)
         ));
-        done(
+        let receipt = tap();
+        let renew = |on: bool| {
             trial
                 .store()
-                .renew_checks(tap(), &task, &new, &was, after.then_some(yes))
-                .await?,
+                .renew_checks(receipt, &task, &new, &was, on.then_some(yes))
+        };
+        done(renew(after).await?);
+        assert_eq!(
+            renew(after).await?,
+            orchard_store::Tapped::Repeat(task.clone())
+        );
+        assert_eq!(
+            renew(!after).await?,
+            orchard_store::Tapped::Refused(orchard_store::Refusal::Conflict)
         );
         trial.check(CheckState::Pass).await?;
         assert_eq!(trial.checks_first(&task, BUILD).await?, after);
