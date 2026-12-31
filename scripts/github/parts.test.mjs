@@ -26,8 +26,8 @@ const said = { rust: many => `test result: ok. ${many} passed; 0 failed; 1 ignor
 function good(its = plan) {
   const { build, behind, alone } = partsOf(its), everyStep = its.steps.map(one => one.name);
   return [...build, ...behind, ...alone].map((text) => {
-    const part = readPart(text), names = everyStep.filter(name => kindOf(name) === part.kind && (part.at === 1 || isDivided(name)));
-    return { commit: SHA, since: OLD, part: text, what: "the quick check", everyStep, guarded: its.guarded, leftOut: ["Contracts"], isStopped: false, late: [], repeated: { all: ["a", "b"], missed: [] },
+    const part = readPart(text), names = its.steps.filter(step => step.kind === part.kind && (part.at === 1 || isDivided(step.name))).map(step => step.name);
+    return { commit: SHA, since: OLD, division: its.division, part: text, what: "the quick check", everyStep, guarded: its.guarded, leftOut: ["Contracts"], isStopped: false, late: [], repeated: { all: ["a", "b"], missed: [] },
       steps: names.map((name) => {
         const all = isDivided(name) ? TESTS : undefined, ran = all && share(all, part, { keyOf: one => one, secondsOf: () => 1 }).flatMap(key => Array(Number(/, (\d+) times$/.exec(name)?.[1] ?? 1)).fill(key));
         return { name, is: "pass", took: "   1.0 s", command: "x", said: all ? said.rust(ran.length) : said.other, isRepeat: name === AGAIN, ...(all && { share: { all, ran, late: [], untried: [] } }) };
@@ -339,7 +339,7 @@ test("the only actions are GitHub's own, each by its full commit, and nothing is
 });
 
 /** Runs one command of parts.mjs as a job does, with a played `gh`, and says what that was asked. */
-function asJob(command, { event, parent, mac = false, told = [], previous, its = plan, here = new URL(".", import.meta.url), programs = {} }) {
+function asJob(command, { event, parent, division, mac = false, told = [], previous, its = plan, here = new URL(".", import.meta.url), programs = {} }) {
   const folder = mkdtempSync(path(tmpdir(), "parts-")), at = name => path(folder, name), read = name => existsSync(at(name)) ? readFileSync(at(name), "utf8") : "";
   try {
     mkdirSync(at("told"));
@@ -352,7 +352,7 @@ function asJob(command, { event, parent, mac = false, told = [], previous, its =
       previous.forEach((one, number) => writeFileSync(at(`previous/${number}.json`), JSON.stringify(one)));
     }
     told.forEach((one, number) => writeFileSync(at(`told/${number}.json`), JSON.stringify(one)));
-    const { status, stdout, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL(command === "report" ? "whole.mjs" : "parts.mjs", here)), command], { encoding: "utf8", env: { PATH: `${folder}:/usr/bin:/bin`, HOME: folder, SHA, BASE: parent,
+    const { status, stdout, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL(command === "report" ? "whole.mjs" : "parts.mjs", here)), command], { encoding: "utf8", env: { PATH: `${folder}:/usr/bin:/bin`, HOME: folder, SHA, BASE: parent, DIVISION: division,
       ...(command === "report" && { BASE: OLD, MAC: String(mac), COMMIT: SHA }), RUNNER_TEMP: folder, GITHUB_REPOSITORY: "a/b", GITHUB_EVENT_PATH: at("event.json"), GITHUB_OUTPUT: at("output"), GITHUB_STEP_SUMMARY: at("summary"), GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1" } });
     return { status, said: stdout + stderr, asked: read("asked").split("\n"), output: read("output"), summary: read("summary") };
   } finally {
@@ -694,11 +694,17 @@ test("ready.sh changes no computer that stays", () => {
   }
 });
 
+function wholePlan(division) {
+  const names = [...NAMES, "Contracts", "Browser: test:browser", "Browser: test:browser, 10 times"];
+  return { ...plan, division, steps: names.map(name => ({ name, kind: name === "Contracts" && division === "pages-10" ? "small" : kindOf(name), seconds: 1 })) };
+}
+
 test("the queue accepts only a whole group with every guard reported and twenty real passes per failure", () => {
-  const all = () => good().map(one => ({ ...one, what: "the whole", failures: [], unnamed: [] }));
-  const decide = told => queueResult({ plan, told, commit: SHA, base: OLD, seconds: 60 });
+  const its = wholePlan("group");
+  const all = () => good(its).map(one => ({ ...one, what: "the whole", failures: [], unnamed: [] }));
+  const decide = told => queueResult({ plan: its, division: "group", told, commit: SHA, base: OLD, seconds: 60 });
   const red = (...failures) => {
-    const told = all(), rust = told.find(one => one.part === "rust:1/3");
+    const told = all(), rust = told.find(one => one.part === "rust:1/12");
     rust.steps.find(step => step.name === RUST).is = "FAIL";
     rust.failures.push(...failures);
     return told;
@@ -706,11 +712,11 @@ test("the queue accepts only a whole group with every guard reported and twenty 
   const one = failed("a_guard", { tries: { of: 20, passed: 20 } });
   assert.deepEqual(decide(all()).guarded, ["data", "rights", "start"]);
   const less = all();
-  stepOf(less, "rust:2/3", RUST).share.untried.push("sandbox a_run_stays_inside");
+  stepOf(less, "rust:2/12", RUST).share.untried.push("sandbox a_run_stays_inside");
   assert.deepEqual(decide(less).guarded, ["data", "rights"]);
   for (const missing of ["claude_commands a_guard", "long_answers a_long_brief", "conversations reads", "words_to_claude a_word", "words_to_codex a_word"]) {
     const skipped = all();
-    stepOf(skipped, "rust:2/3", RUST).share.untried.push(missing);
+    stepOf(skipped, "rust:2/12", RUST).share.untried.push(missing);
     assert.equal(decide(skipped).state, "error");
     assert(decide(skipped).title.includes(missing));
   }
@@ -728,26 +734,26 @@ test("the queue accepts only a whole group with every guard reported and twenty 
   assert.equal(decide(red(one, one)).state, "failure");
   assert.equal(decide(red(one).slice(1)).state, "failure");
   assert.equal(decide(all().slice(1)).state, "error");
-  for (const how of [told => delete stepOf(told, "rust:1/3", RUST).share, told => told[1].what = "the quick check", told => told[0].steps[0].is = "not run", told => told[0].unnamed.push({ name: "Format", tests: [] })]) {
+  for (const how of [told => delete stepOf(told, "rust:1/12", RUST).share, told => told[1].what = "the quick check", told => told[0].steps[0].is = "not run", told => told[0].unnamed.push({ name: "Format", tests: [] })]) {
     const bad = red(one);
     how(bad);
     assert.notEqual(decide(bad).state, "success");
   }
   const group = { merge_group: { base_sha: OLD, head_sha: SHA } };
   const earlier = { merge_group: { ...group.merge_group, base_sha: "f".repeat(40) } };
-  assert.match(asJob("join", { event: earlier, parent: OLD, told: all() }).output, /^state=success/);
-  assert.match(asJob("join", { event: group, parent: earlier.merge_group.base_sha, told: all() }).output, /^state=error/);
-  const joined = asJob("join", { event: group, told: red(one) });
+  assert.match(asJob("join", { its, division: "group", event: earlier, parent: OLD, told: all() }).output, /^state=success/);
+  assert.match(asJob("join", { its, division: "group", event: group, parent: earlier.merge_group.base_sha, told: all() }).output, /^state=error/);
+  const joined = asJob("join", { its, division: "group", event: group, told: red(one) });
   assert.equal(joined.status, 0, joined.said);
   assert.match(joined.output, /^state=success\ncommit=a{40}\npassed=\d+\nguarded=data,rights,start\n/);
   assert.deepEqual(JSON.parse(Buffer.from(/failures=(.+)/.exec(joined.output)[1], "base64").toString()), [one]);
   assert.deepEqual(joined.asked, [""], "only the required check can mark the joined commit green");
-  assert.match(asJob("join", { event: group, told: all().slice(1) }).output, /^state=error/);
-  const retry = asJob("join", { event: group, told: all(), previous: red({ ...one, is: "real" }).slice(1) });
+  assert.match(asJob("join", { its, division: "group", event: group, told: all().slice(1) }).output, /^state=error/);
+  const retry = asJob("join", { its, division: "group", event: group, told: all(), previous: red({ ...one, is: "real" }).slice(1) });
   assert.match(retry.output, /^state=failure/);
   assert.match(retry.summary, /First attempt failed: .*a_guard.*Second attempt: Passed/);
-  assert.match(asJob("join", { event: group, told: all().slice(1), previous: all() }).output, /^state=error/);
-  assert.match(asJob("join", { event: group, told: all(), previous: all().slice(1) }).output, /^state=success/);
+  assert.match(asJob("join", { its, division: "group", event: group, told: all().slice(1), previous: all() }).output, /^state=error/);
+  assert.match(asJob("join", { its, division: "group", event: group, told: all(), previous: all().slice(1) }).output, /^state=success/);
 });
 
 test("the queue gates both systems, retries only broken runs and always decides from main", () => {
@@ -888,9 +894,10 @@ test("each demo gets a different computer before the other tests fill them", () 
 });
 
 test("a whole try reads only its own reports and asks GitHub for nothing, even on failure", () => {
-  const all = good().map(one => ({ ...one, what: "the whole", failures: [], unnamed: [] }));
+  const its = wholePlan("pages-10");
+  const all = good(its).map(one => ({ ...one, what: "the whole", failures: [], unnamed: [] }));
   const report = (told, mac = false) => {
-    const { status, said, asked, output } = asJob("report", { event: {}, told, mac });
+    const { status, said, asked, output } = asJob("report", { its, division: "pages-10", event: {}, told, mac });
     assert.deepEqual([asked, output], [[""], ""]);
     assert.match(said, /^WHOLE /);
     const end = JSON.parse(said.slice(6));
@@ -901,9 +908,51 @@ test("a whole try reads only its own reports and asks GitHub for nothing, even o
   assert.equal(report(all).code, 0);
   assert.equal(report(all, true).code, 3, "the Mac is missing");
   assert.equal(report(all.slice(1)).code, 3);
-  stepOf(all, "rust:1/3", RUST).is = "FAIL";
-  all.find(one => one.part === "rust:1/3").failures.push(failed("a_guard", { is: "real" }));
+  stepOf(all, "rust:1/12", RUST).is = "FAIL";
+  all.find(one => one.part === "rust:1/12").failures.push(failed("a_guard", { is: "real" }));
   const red = report(all);
   assert.equal(red.code, 1);
   assert.match(red.lines[0], /a_guard/);
+});
+
+test("a pinned judge accepts only the complete division it selected, even while the next one is available", () => {
+  for (const [division, pages, contracts] of [["group", 9, "plugins"], ["pages-10", 10, "small"]]) {
+    const other = division === "group" ? "pages-10" : "group";
+    const its = wholePlan(division);
+    const parts = partsOf(its);
+    assert.equal(parts.behind.length + parts.alone.length, LINUX);
+    assert.equal(parts.alone.filter(name => name.startsWith("pages:")).length, pages);
+    assert.equal(parts.alone.includes("plugins"), contracts === "plugins");
+    const told = good(its).map(one => ({ ...one, what: "the whole", failures: [], unnamed: [] }));
+    const judge = (reports, selected = division, plan = its) => queueResult({ plan, told: reports, commit: SHA, base: OLD, seconds: 60, division: selected });
+    const first = told.find(one => one.part === "pages:1/" + pages);
+    assert.equal(judge(told).state, "success");
+    const incomplete = { ...its, steps: its.steps.filter(step => step.kind !== "service") };
+    const fewer = good(incomplete).map(one => ({ ...one, what: "the whole", failures: [], unnamed: [] }));
+    assert.equal(judge(fewer, division, incomplete).state, "error");
+    for (const selected of [other, "unknown", "ordinary", ""]) assert.equal(judge(told, selected).state, "error", selected);
+    for (const changed of [other, "unknown", undefined]) assert.equal(judge(told, division, { ...its, division: changed }).state, "error");
+    for (const change of [
+      rows => rows.splice(rows.findIndex(one => one.part === first.part), 1),
+      rows => rows.push(rows.find(one => one.part === first.part)),
+      rows => rows.find(one => one.part === first.part).part = "pages:1/" + (19 - pages),
+      rows => rows.find(one => one.part === "build").division = other,
+      rows => delete rows[0].division,
+      rows => rows.find(one => one.part === contracts).steps.push(stepOf(rows, contracts, "Contracts")),
+      rows => rows.find(one => one.part === "lint").steps.push(stepOf(rows, contracts, "Contracts")),
+      rows => {
+        const share = stepOf(rows, "rust:1/12", AGAIN).share;
+        share.late = [...new Set(share.ran.splice(0))];
+      },
+      rows => stepOf(rows, first.part, "Browser: test:browser, 10 times").share.ran.pop(),
+      rows => stepOf(rows, first.part, "Browser: test:browser, 10 times").share.ran.push(TESTS[0]),
+    ]) {
+      const copy = structuredClone(told);
+      change(copy);
+      assert.equal(judge(copy).state, "error", String(change));
+    }
+    const mixed = structuredClone(its);
+    mixed.steps.find(step => step.name === "Contracts").kind = contracts === "small" ? "plugins" : "small";
+    assert.equal(judge(told, division, mixed).state, "error");
+  }
 });

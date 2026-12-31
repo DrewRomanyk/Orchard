@@ -30,7 +30,8 @@ import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ALWAYS, CHANGED, costsOfRust, fitting, GUARD, keepTimes, keyOfPage, listPages, NEAREST, secondsLeft, shortestFirst, staysInOneWorker, testList, testsInReport, timesOfPages, timesOfRust, UNTIMED } from "./budget.mjs";
-import { isDivided, kindOf, readPart, secondsOfRust, secondsOfStep, share, WEIGHTS } from "./divide.mjs";
+import { layout } from "./github/divisions.mjs";
+import { isDivided, readPart, secondsOfRust, secondsOfStep, share, WEIGHTS } from "./divide.mjs";
 import { heldBy, judge as judgeFailures, keyOf, LIMITS, MOST_TRIED, ROW_TRIES, touches, TRIES, verdict } from "./chance.mjs";
 import { brief, firstWrong } from "./first-wrong.mjs";
 import { ALSO_ON_A_MAC, buildOf, hasTest, markedPrograms, needsAMac, taggedRuns, unmarked } from "./on-a-mac.mjs";
@@ -54,6 +55,8 @@ const { values: flags, positionals } = parseArgs({
     plan: { type: "string" }, part: { type: "string" }, tell: { type: "string" } },
 });
 const part = flags.part && readPart(flags.part);
+const division = flags.row && process.env.DIVISION || "ordinary";
+const { kindOf } = layout(division);
 /** One change against its base, and not all that is there. */
 const isBranch = Boolean(flags.changed || flags.quick);
 if (flags.row && (isBranch || !flags.browser || !(flags.plan || part)) || positionals.length > (isBranch ? 1 : 0) || flags.changed && flags.quick || flags.strict !== undefined && !flags.quick || flags.mac && (isBranch || flags.browser)
@@ -170,7 +173,7 @@ const repeated = ({ file, tests, times }) => ({ name: `${[file, ...tests.map(one
  * within a side. The page is built once before both, because a Host reads its files while it starts. The page tests against
  * a real Host belong to neither: the side that is free first takes them, so that none stands idle while the other has work.
  */
-const { ORCHARD_PAGES_ON: pagesOn, ORCHARD_OTHERS_ON: othersOn, ORCHARD_IN_LANE: isInLane, ORCHARD_AT_GITHUB: _, ...outside } = process.env;
+const { ORCHARD_PAGES_ON: pagesOn, ORCHARD_OTHERS_ON: othersOn, ORCHARD_IN_LANE: isInLane, ORCHARD_AT_GITHUB: _, DIVISION: selected, ...outside } = process.env;
 const isSplit = Boolean(flags.browser && pagesOn && othersOn);
 const countOf = (range) => range.split("-").reduce((from, to) => to - from + 1);
 const isOfPages = one => one.isPlaywright && !one.name.startsWith("Browser: test:host") || one.name === "Web";
@@ -1036,7 +1039,7 @@ function write(what, failures) {
 /** For github/parts.mjs, which joins it with the other parts. */
 function tell(what, failures) {
   writeFileSync(flags.tell, JSON.stringify({
-    commit: head, since: since ?? head, part: flags.part, what, everyStep, guarded, leftOut, isStopped: Boolean(stopped),
+    commit: head, since: since ?? head, division, part: flags.part, what, everyStep, guarded, leftOut, isStopped: Boolean(stopped),
     steps: [...steps, ...dropped.map(one => ({ ...one, is: one.isEmpty ? "none" : "no time" }))].map(({ name, is, took, said = "", command, share, isPlaywright, all, last }) =>
       ({ name, is, took, said, command: command.join(" "), share: share ?? (all && { all, ran: [] }), isRepeat: Boolean(last), isPlaywright })),
     late: late.map(({ step, test, file, name }) => ({ step: step.name, key: test ? keyOfPage(test) : name && `${file} ${name}` })),
@@ -1059,7 +1062,7 @@ if (flags.plan) {
     const program = allPrograms.find(({ source }) => source === what.split(" ")[0])?.target;
     return what.includes(" ") ? what.endsWith("*") ? 30 : secondsOfRust(`${program} ${what.split(" ")[1]}`) : WEIGHTS.programs[program] ?? 30;
   })) * (one.repeats ?? 1) : kindOf(one.name) !== "rust" ? secondsOfStep(one.name) : sum(one.parts.map(({ program }) => WEIGHTS.programs[program?.target] ?? 0));
-  writeFileSync(flags.plan, JSON.stringify({ commit: head, since: since ?? head, guarded, testless, steps: everyStep.map(name => ({ name, kind: kindOf(name), seconds: secondsOf(steps.find(one => one.name === name)) })) }));
+  writeFileSync(flags.plan, JSON.stringify({ commit: head, since: since ?? head, division, guarded, testless, steps: everyStep.map(name => ({ name, kind: kindOf(name), seconds: secondsOf(steps.find(one => one.name === name)) })) }));
 } else if (flags.list) {
   for (const { name, command } of steps) console.log(`would run  ${name}: ${command.join(" ")}`);
   sayKept();

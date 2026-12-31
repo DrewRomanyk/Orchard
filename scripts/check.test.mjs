@@ -1144,3 +1144,30 @@ test("a part belongs to a check with the pages or to the Mac's part, and says wh
     assert.equal(list("linux", ...args).status, 2, args.join(" "));
   }
 });
+
+test("the selected division puts Contracts in the same job in the plan and on the worker", () => {
+  const tell = root + "-division.json";
+  git("update-ref", "refs/remotes/origin/next", head());
+  try {
+    for (const [DIVISION, part] of [["group", "plugins"], ["pages-10", "small"]]) {
+      const run = (...args) => {
+        const check = runWith({ DIVISION, ORCHARD_AT_GITHUB: "1" }, [], "--row", ...args);
+        assert.equal(check.status, 0, check.said);
+        const report = JSON.parse(readFileSync(tell, "utf8"));
+        assert.equal(report.division, DIVISION);
+        return report;
+      };
+      const plan = run("--plan", tell);
+      assert.equal(plan.steps.find(step => step.name === "Contracts").kind, part);
+      assert.equal(partsOf(plan).alone.filter(name => name.startsWith("pages:")).length, part === "plugins" ? 9 : 10);
+      for (const job of ["plugins", "small"]) {
+        if (!partsOf(plan).alone.includes(job)) continue;
+        const report = run("--part", job, "--tell", tell);
+        assert.equal(report.steps.filter(step => step.name === "Contracts").length, Number(job === part));
+      }
+    }
+  } finally {
+    git("update-ref", "-d", "refs/remotes/origin/next");
+    rmSync(tell, { force: true });
+  }
+});

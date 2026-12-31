@@ -799,6 +799,7 @@ test("a whole try has two places, cannot publish and only runs Macs on request",
   assert.match(file, /^  group: whole-\$\{\{ inputs.place \}\}$/m);
   assert.match(file, /if: github.ref == 'refs\/heads\/main' && \(inputs.place == '1' \|\| inputs.place == '2'\)/);
   assert.deepEqual(JSON.parse(/options: (.*)/.exec(file)[1]), slots(WHOLES));
+  assert.match(file, /^env:\n  BASE: .*\n  DIVISION: pages-10$/m);
   assert.deepEqual([WHOLES, ALONE, BEHIND, EACH], [2, 4, 6, 10]);
   for (const part of ["alone", "behind"]) {
     assert(file.includes(`      ${part}Limit: \${{ steps.join.outputs.${part}Limit }}\n`));

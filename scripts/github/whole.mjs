@@ -71,7 +71,7 @@ async function report() {
   const { SHA: commit, BASE: base, RUNNER_TEMP: temp, MAC: mac } = process.env;
   const folder = temp + "/told/", read = name => JSON.parse(readFileSync(folder + name, "utf8"));
   const plan = read("plan.json"), told = readdirSync(folder).filter(name => name !== "plan.json" && name.endsWith(".json")).map(read);
-  const linux = queueResult({ plan, told, commit, base, seconds: (Date.now() - plan.began) / 1000 });
+  const linux = queueResult({ plan, told, commit, base, division: process.env.DIVISION, seconds: (Date.now() - plan.began) / 1000 });
   const answer = summary(linux, mac === "true" && result(reports(temp + "/mac")));
   console.log("WHOLE " + JSON.stringify({ commit, ...answer }));
   process.exitCode = answer.code;
