@@ -1472,7 +1472,8 @@ fn going_back_changes_nothing_without_a_whole_copy_that_the_owner_names() {
         "{why}"
     );
     is_as_before();
-    for typed in ["\n", "99\n", "no\n"] {
+    let missing = format!("{}\n", orchard_store::VERSION + 1);
+    for typed in ["\n", &missing, "no\n"] {
         let left = go_back(&place, &[], typed, "");
         let said = String::from_utf8(left.stdout).unwrap();
         assert!(left.status.success(), "{said}");
@@ -1533,7 +1534,10 @@ fn going_back_changes_nothing_without_a_whole_copy_that_the_owner_names() {
     let why = not_back(&place, &[&older.to_string()], "");
     assert!(why.contains("There is no copy"), "{why}");
 
-    place.rows("PRAGMA user_version = 99");
+    place.rows(&format!(
+        "PRAGMA user_version = {}",
+        orchard_store::VERSION + 1
+    ));
     let why = not_back(&place, &[&older.to_string()], "");
     let data = place.data().canonicalize().unwrap();
     let whose = format!("/orchard' go-back --data {}", data.display());
