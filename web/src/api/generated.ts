@@ -580,7 +580,7 @@ export type Artifact = {
   news: Array<ArtifactNews>,
   /** What can be done here. For this artifact it counts instead of `Kind.actions`. */
   can: Array<KindAction>,
-  /** The newest 50, the newest one first. */
+  /** The newest 50 and any older decisions waiting for the owner, newest first. */
   actions: Array<ArtifactAction>,
   /** What counts on each linked task, for each action where the owner did not keep the choice. */
   rules: Array<RuleHere>,
@@ -693,6 +693,8 @@ export type ArtifactAction = {
   made?: string,
   /** It is another try of this one, of which nobody knows whether it happened. */
   againOf?: string,
+  /** A later attempt has taken over this question or settled it. */
+  triedAgain?: boolean,
   /** If it can only ask. `asked` never says that anything happened. */
   request?: AskedOutside,
   /** A draft with words that do the same as this other action, which the owner gave the same ones. */

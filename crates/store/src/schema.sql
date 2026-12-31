@@ -742,6 +742,8 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     entry TEXT,
     made TEXT,
     again_of TEXT,
+    -- Before retries kept the first question open, an ordinary tap could settle it.
+    settled_by TEXT,
     reading INTEGER,
     done INTEGER,
     read INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1)),
@@ -767,6 +769,8 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
 
 CREATE INDEX IF NOT EXISTS actions_by_artifact ON artifact_actions (space, artifact);
 
+CREATE INDEX IF NOT EXISTS retries_of_action ON artifact_actions (space, again_of)
+    WHERE again_of IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS actions_by_call ON artifact_actions (space, proposed_by)
     WHERE proposed_by IS NOT NULL;
 CREATE INDEX IF NOT EXISTS drafts_of_kinds ON artifact_actions (moment)
@@ -1063,11 +1067,25 @@ WHEN new.state IN ('happened', 'failed', 'no_answer') AND old.state NOT IN ('sen
         WHERE space = new.space AND id = new.artifact) WHERE space = new.space AND id = new.action;
 END;
 
--- Those that are not over. An unsure one is over once it was tried again.
+-- A request that went through counts even if its answer comes later.
+CREATE VIEW IF NOT EXISTS action_attempts AS
+SELECT space, id, artifact, action, input, again_of, state, state IN ('did', 'asked') AS went_through,
+    coalesce(decided_at, at) AS attempted, rowid AS turn
+FROM artifact_actions;
+
+-- Recovery may rule out an intermediate try after its retry succeeded.
+-- Only when every later try did nothing does the earlier question return.
 CREATE VIEW IF NOT EXISTS open_actions AS
 SELECT x.space, x.id, x.artifact, x.action, x.state, x.task FROM artifact_actions x
-WHERE x.state IN ('asks', 'running') OR (x.state = 'unsure' AND NOT EXISTS (
-    SELECT 1 FROM artifact_actions y WHERE y.space = x.space AND y.again_of = x.id))
+WHERE x.state IN ('asks', 'running') OR (x.state = 'unsure' AND x.settled_by IS NULL AND NOT EXISTS (
+    WITH RECURSIVE retries(id, state, went_through) AS (
+        SELECT id, state, went_through FROM action_attempts
+            WHERE space = x.space AND again_of = x.id
+        UNION
+        SELECT y.id, y.state, y.went_through
+            FROM retries r JOIN action_attempts y ON y.space = x.space AND y.again_of = r.id
+    )
+    SELECT 1 FROM retries WHERE went_through OR state IN ('running', 'unsure')))
 OR (x.state = 'asked' AND EXISTS (SELECT 1 FROM action_requests r WHERE r.space = x.space
     AND r.action = x.id AND r.replaced = 0 AND r.state IN ('asked', 'running', 'no_answer')));
 
@@ -1269,6 +1287,7 @@ CREATE TABLE IF NOT EXISTS news_waits (
     phase TEXT NOT NULL,
     generation INTEGER NOT NULL,
     for_events TEXT NOT NULL CHECK (json_valid(for_events)),
+    through INTEGER,
     since INTEGER NOT NULL,
     until INTEGER NOT NULL,
     ended INTEGER,
@@ -1668,6 +1687,8 @@ CREATE TABLE IF NOT EXISTS result_decisions (
     checks TEXT NOT NULL CHECK (json_valid(checks)),
     reviews TEXT NOT NULL CHECK (json_valid(reviews)),
     turn INTEGER,
+    -- The owner's choice while the second half of Accept and open is still to be recorded.
+    pending_send TEXT,
     -- The owner reserved publication of this result for a separate tap.
     only_accept INTEGER NOT NULL DEFAULT 0 CHECK (only_accept IN (0, 1)),
     PRIMARY KEY (space, result),
