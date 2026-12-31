@@ -673,7 +673,7 @@ function Did({ action, of, artifact, kind, open, again }: { action: ArtifactActi
       {action.rule && <p className="text-sm text-muted-foreground">Your rule: <Inert text={action.rule} /></p>}
       {input && state !== "did" && <p className="line-clamp-2 text-sm text-muted-foreground"><Inert text={input} /></p>}
       {/* Often only the version was another one. What the owner wrote for it is not lost. */}
-      {of && again && !action.rule && impossible(of, artifact) === undefined && mayTry && <button type="button" className="link min-h-6 justify-self-start text-sm touch:min-h-touch" onClick={() => again({ action: of, input: action.input, from: "you", after: action.id })}>Try it again…</button>}
+      {of && again && !action.mergeStopped && !action.rule && impossible(of, artifact) === undefined && mayTry && <button type="button" className="link min-h-6 justify-self-start text-sm touch:min-h-touch" onClick={() => again({ action: of, input: action.input, from: "you", after: action.id })}>Try it again…</button>}
     </>
   );
 }

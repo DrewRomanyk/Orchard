@@ -1975,6 +1975,13 @@ fn a_database_fault_at_the_last_permission_spends_no_try() {
         BEGIN SELECT raise(ABORT,'could not save permission'); END",
     );
     hold.go_on();
+    until("the failure was recorded", || {
+        desk.place
+            .number("SELECT max(failures) FROM merge_failures")
+            == Some(1)
+    });
+    assert_eq!(desk.merges(), 0);
+    desk.place.rows("UPDATE merge_failures SET next_at=0");
     until("the rule acts after the fault", || {
         host.tap(&format!("{at}/look"), &json!({}));
         desk.merges() == 1
@@ -1986,4 +1993,101 @@ fn a_database_fault_at_the_last_permission_spends_no_try() {
         ["The last check failed."]
     );
     assert_eq!(desk.merges(), 1);
+}
+
+#[test]
+fn a_broken_program_rests_then_stops_before_the_merge() {
+    for before in [true, false] {
+        let (desk, host, project) = begun(|place| {
+            reads_before_sending(place);
+            let file = place.data().join("kinds/pull/main.mjs");
+            let was = fs::read_to_string(&file).unwrap();
+            let at = if before {
+                r#"say({ prepareMerge: true });"#
+            } else {
+                r#"while (is("slow"))"#
+            };
+            let script = was.replace(at, &format!(r#"if (is("breaks")) process.exit(3); {at}"#));
+            assert_ne!(script, was);
+            fs::write(file, script).unwrap();
+            Orchard::start(place)
+        });
+        desk.set("kind-breaks", true);
+        let task = drafts(&host, &project, "Alarms");
+        merges_by_itself(&host, &project);
+        let sent = has(&desk, &host, &task, &hands_in(&host, &task));
+        host.accept(&task, "Implement", true);
+        host.accept_all(&task);
+        let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+        at_github(&desk, |one| one["draft"] = false.into());
+        let look = || host.tap(&format!("{at}/look"), &json!({}));
+        let page = look();
+        host.tap(
+            &format!("{at}/after-draft"),
+            &json!({"version":page["version"],"again":0,"byItself":page["afterDraft"]["byItself"]}),
+        );
+        let count = |query| desk.place.number(query);
+        for (failures, minutes) in [(1, 5), (2, 15), (3, 0)] {
+            until("a failed start", || {
+                count("SELECT max(failures) FROM merge_failures") == Some(failures)
+            });
+            let page = look();
+            assert_eq!(desk.merges(), 0);
+            assert_eq!(
+                count("SELECT count(*) FROM artifact_actions WHERE action='merge'"),
+                Some(failures)
+            );
+            assert_eq!(count("SELECT in_a_row FROM artifacts"), Some(0));
+            assert_eq!(count("SELECT count(*) FROM action_requests"), Some(0));
+            let receipt = &page["actions"][0];
+            assert!(text(&receipt["says"]).contains("permission"), "{receipt}");
+            assert_eq!(
+                receipt["state"],
+                if before { "outdated" } else { "refused" }
+            );
+            if minutes > 0 {
+                let wait = count("SELECT next_at-x.ended_at FROM merge_failures f JOIN artifact_actions x ON x.id=f.last").unwrap();
+                assert!((wait - minutes * 60_000).abs() < 5000, "{wait}");
+                assert_eq!(count("SELECT count(*) FROM actions_for_owner"), Some(0));
+                desk.place.rows("UPDATE merge_failures SET next_at=0");
+                look();
+            } else {
+                assert_eq!(count("SELECT count(*) FROM actions_for_owner"), Some(1));
+                assert_eq!(receipt["mergeStopped"], true);
+                let inbox = host.get("/api/inbox");
+                let notices: Vec<_> = inbox["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|item| item["actionId"] == receipt["id"])
+                    .collect();
+                assert_eq!(notices.len(), 1, "{inbox}");
+                assert!(text(&notices[0]["detail"]).contains("Merge not sent"));
+                assert_eq!(page["hold"]["afterHold"], Value::Null);
+                for _ in 0..3 {
+                    look();
+                }
+                assert_eq!(
+                    count("SELECT count(*) FROM artifact_actions WHERE action='merge'"),
+                    Some(3)
+                );
+                desk.set("kind-breaks", false);
+                let now = host.get(&at);
+                let merge = now["can"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|one| one["name"] == "merge")
+                    .unwrap();
+                host.tap(
+                    &format!("{at}/act"),
+                    &json!({"action":"merge","input":[],"version":now["version"],
+                    "reading":now["reading"],"shown":merge["shown"],"retryOf":receipt["id"]}),
+                );
+                assert_eq!(desk.merges(), 1);
+                assert_eq!(count("SELECT count(*) FROM actions_for_owner"), Some(0));
+            }
+        }
+        host.stop();
+    }
 }

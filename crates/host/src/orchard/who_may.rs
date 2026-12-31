@@ -989,6 +989,12 @@ fn rests(choice: &Choice, standing: Standing) -> Option<String> {
         PAUSED
     } else if !standing.confirmed {
         "You did not confirm this link yet. Do that first."
+    } else if let Some(last) = standing.interrupted {
+        if last {
+            "The program stopped three times before it could send the merge. You can try again."
+        } else {
+            "The program stopped before it could send the merge. Orchard will try again after a pause."
+        }
     } else if standing.in_a_row >= IN_A_ROW {
         return Some(format!(
             "It happened {IN_A_ROW} times in a row. It goes on once you did something here."

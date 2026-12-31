@@ -732,6 +732,7 @@ impl Store {
                 || merges && took_it_back(&mut tx, here, &there.reading.version).await?;
             let merges_by_itself = merges
                 && !matches!(standing.merging, Merging::TakenBack | Merging::Sending)
+                && standing.interrupted.is_none()
                 && questions.always.is_none()
                 && came_back.is_none()
                 && !needs_answer
@@ -1008,6 +1009,65 @@ impl Store {
             Ok(Err(reason))
         })
         .await
+    }
+
+    /// Record a program that ended without a handoff, including one that
+    /// never reached its first question. Never replace a refusal already saved.
+    pub async fn merge_interrupted(
+        &self,
+        space: &str,
+        plan: &PreparedAction,
+        reserved: Option<&str>,
+        why: &str,
+        closing: bool,
+        now: i64,
+    ) -> Result<()> {
+        let mut tx = self.write().await?;
+        let id = if let Some(id) = reserved {
+            if crate::holds::stop_waiting(&mut tx, space, crate::holds::Stop::One(id, why)).await?
+                == 0
+            {
+                return Ok(());
+            }
+            id.to_owned()
+        } else {
+            let Some(id) = plan.record_stop(&mut tx, space, now, why).await? else {
+                return Ok(());
+            };
+            id
+        };
+        if !closing
+            && match stamp(&mut tx, space, plan.what(), &plan.rule.project).await {
+                Ok(current) => current == plan.stamp,
+                Err(Error::RowNotFound) => false,
+                Err(other) => return Err(other),
+            }
+            && pace(&mut tx, space, For::Lead(&plan.rule.project), None).await?
+                != orchard_core::Pace::Paused
+            && merge_gate(
+                &mut tx,
+                (space, &plan.artifact),
+                (&plan.rule.kind, &plan.kind),
+                (&plan.action, &plan.given),
+                MergeBy::Rule,
+            )
+            .await?
+            .is_none()
+        {
+            let failures: Option<u32> = sqlx::query_scalar(
+                "SELECT failures FROM merge_failures WHERE space=? AND artifact=? AND action=? AND version=?",
+            ).bind(space).bind(&plan.artifact).bind(&plan.action).bind(&plan.version).fetch_optional(&mut *tx).await?;
+            let again = Again::default();
+            let count = (failures.unwrap_or(0) + 1).min(again.tries);
+            let next = orchard_core::request::next_try(again, count, now);
+            sqlx::query("INSERT INTO merge_failures(space,artifact,action,version,last,failures,next_at)
+                VALUES (?,?,?,?,?,?,?) ON CONFLICT(space,artifact,action,version)
+                DO UPDATE SET last=excluded.last, failures=excluded.failures, next_at=excluded.next_at
+                WHERE merge_failures.next_at IS NOT NULL")
+                .bind(space).bind(&plan.artifact).bind(&plan.action).bind(&plan.version)
+                .bind(id).bind(count).bind(next).execute(&mut *tx).await?;
+        }
+        tx.commit().await
     }
 
     /// A tap can still act in a paused project. It must be the same outstanding operation.
@@ -1295,15 +1355,26 @@ impl PreparedAction {
             .execute(tx)
             .await?;
         } else {
-            let id = new_id(tx, "x").await?;
-            sqlx::query("INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,task,at,ended_at,says)
-                SELECT ?,?,?,?,?,?,?,?,'outdated','rule',?,?,?,? WHERE EXISTS(SELECT 1 FROM tasks WHERE space=? AND id=?)
-                AND EXISTS(SELECT 1 FROM artifacts WHERE space=? AND id=?)")
-                .bind(space).bind(id).bind(&self.artifact).bind(&self.action).bind(values_json(&self.input)).bind(&self.version)
-                .bind(&self.kind.digest).bind(json(&self.words)).bind(&self.task).bind(now).bind(now).bind(reason)
-                .bind(space).bind(&self.task).bind(space).bind(&self.artifact).execute(tx).await?;
+            self.record_stop(tx, space, now, reason).await?;
         }
         Ok(())
+    }
+
+    async fn record_stop(
+        &self,
+        tx: &mut SqliteConnection,
+        space: &str,
+        now: i64,
+        reason: &str,
+    ) -> Result<Option<String>> {
+        let id = new_id(tx, "x").await?;
+        let saved = sqlx::query("INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,task,at,ended_at,says)
+                SELECT ?,?,?,?,?,?,?,?,'outdated','rule',?,?,?,? WHERE EXISTS(SELECT 1 FROM tasks WHERE space=? AND id=?)
+                AND EXISTS(SELECT 1 FROM artifacts WHERE space=? AND id=?)")
+                .bind(space).bind(&id).bind(&self.artifact).bind(&self.action).bind(values_json(&self.input)).bind(&self.version)
+                .bind(&self.kind.digest).bind(json(&self.words)).bind(&self.task).bind(now).bind(now).bind(reason)
+                .bind(space).bind(&self.task).bind(space).bind(&self.artifact).execute(tx).await?;
+        Ok((saved.rows_affected() == 1).then_some(id))
     }
 }
 
@@ -2171,7 +2242,19 @@ async fn standing(
         Some(one) => requests_outside::at_work(tx, space, artifact, &one.later).await?,
         None => None,
     };
+    let interrupted: Option<bool> = sqlx::query_scalar(
+        "SELECT next_at IS NULL FROM merge_failures
+        WHERE space=? AND artifact=? AND action=? AND version=? AND (next_at IS NULL OR next_at>?)",
+    )
+    .bind(space)
+    .bind(artifact)
+    .bind(action)
+    .bind(&there.reading.version)
+    .bind(now)
+    .fetch_optional(&mut *tx)
+    .await?;
     Ok(Standing {
+        interrupted,
         last,
         at_work: at_work.is_some(),
         confirmed,
@@ -2280,6 +2363,15 @@ pub(crate) async fn finish_attempt(
     )
     .bind(sent)
     .bind(space)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM merge_failures WHERE space=?1 AND artifact=?2 AND (action,version)=
+        (SELECT action,version FROM artifact_actions WHERE space=?1 AND id=?3)",
+    )
+    .bind(space)
+    .bind(&artifact)
     .bind(id)
     .execute(&mut *tx)
     .await?;

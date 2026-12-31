@@ -229,3 +229,19 @@ test("the owner sees which work they took back and can still merge it", async ({
   await expect(held(page)).toContainText("You took this work back.");
   await expect(merges(page)).toHaveCount(0);
 });
+
+test("three interrupted starts leave one way to try the merge again", async ({ page, orchard }) => {
+  const pull = orchard.mock.artifacts.all.get("art-pull")!;
+  const draft = pull.actions[0]!;
+  pull.actions = [1, 2, 3].map((number) => ({
+    ...draft, id: `attempt-${number}`, state: "refused", by: "rule", action: "merge", title: "Merge", input: [],
+    says: "The program ended before permission.", ...(number === 3 && { mergeStopped: true }),
+  }));
+  await orchard.open(PULL);
+  const notice = page.getByRole("region", { name: "Merge not sent" });
+  await expect(notice).toHaveCount(1);
+  await expect(notice).toContainText("The program ended before permission.");
+  await notice.getByRole("button", { name: "Try again…" }).click();
+  await expect(page.getByRole("dialog").getByRole("heading", { name: /merge/i }).first()).toBeVisible();
+  await audit(page);
+});

@@ -1255,6 +1255,10 @@ const STILL: &[(&str, &str)] = &[
     ("send_prepared", "refused, see ask-and-hear.rs"),
     ("send_tapped", "the owner's own tap about a thing outside"),
     ("account_changed", "only says why nothing went out"),
+    (
+        "merge_interrupted",
+        "records why a merge never left and limits further starts",
+    ),
     ("end_action", "how an action from before went"),
     ("cut_off_actions", "how an action from before went"),
     ("forget_moments", "about what a kind wants to hear"),

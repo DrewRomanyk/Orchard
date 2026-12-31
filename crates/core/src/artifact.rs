@@ -823,6 +823,8 @@ pub struct Standing {
     pub last_ago: Option<i64>,
     /// Actions here since the last tap of the owner.
     pub in_a_row: i64,
+    /// The program stopped before a merge. True if only the owner can retry it.
+    pub interrupted: Option<bool>,
     /// How the last request for this action went. `None` if there was none, or if it only does things.
     pub last: Option<Last>,
     /// A run of its part is at work.
@@ -940,6 +942,8 @@ impl Choice {
             (standing.paused, No::Paused),
             (standing.unplaced, No::Unplaced),
             (standing.rests, No::Rests),
+            (standing.interrupted == Some(true), No::NoMoreTries),
+            (standing.interrupted == Some(false), No::Pause),
             (by_itself && already, No::Already),
             (too_soon, No::TooSoon),
             (standing.in_a_row >= IN_A_ROW, No::TooOften),

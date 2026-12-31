@@ -706,6 +706,8 @@ export type ArtifactAction = {
   againOf?: string,
   /** A later attempt has taken over this question or settled it. */
   triedAgain?: boolean,
+  /** Three starts ended before permission. Only a tap can retry this merge. */
+  mergeStopped?: boolean,
   /** If it can only ask. `asked` never says that anything happened. */
   request?: AskedOutside,
   /** A draft with words that do the same as this other action, which the owner gave the same ones. */
