@@ -264,6 +264,8 @@ test("what a review calls outside the design stands beside the result as its cla
   await orchard.open("tasks/t-index");
   await expect(review(page)).toContainText("The review says: clear.");
   await expect(review(page)).toContainText("It says that a part of the change is outside what you approved.");
+  const row = page.getByText("Clear, outside what you approved", { exact: false });
+  await expect(row.getByRole("link", { name: "b7c4410" })).toHaveAttribute("href", "#/tasks/t-index?panel=changes.t-index.t-index-build." + FIRST);
   await expect(review(page)).toContainText("Outside what you approved, as the reviewer says");
   await expect(review(page).getByRole("listitem").filter({ hasText: PARTS[0]! })).toBeVisible();
   await expect(review(page), "no word of a reviewer looks like one of Orchard").toContainText("<b>It is wanted.</b>");
