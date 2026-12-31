@@ -442,6 +442,7 @@ impl Trial {
             );
         }
         let set = SetWhoAccepts {
+            fingerprint: "shown",
             workflow: "engineering/change",
             snapshot: "{}",
             phases: &phases,

@@ -286,8 +286,13 @@ pub fn kept(pack: &Pack, workflow: &str, own: &Pack) -> Option<Kept> {
     snapshot.skills.retain(|skill| skill.name != FOR_WORKERS);
     snapshot.skills.extend(for_workers.cloned());
     let text = serde_json::to_string(&snapshot).expect("a workflow is JSON");
+    let fingerprint = if workflow == orchard_packs::workflow_copy::BUILD {
+        hash(&format!("{}:{text}", super::workflows::provider(pack, own)))
+    } else {
+        hash(&text)
+    };
     Some(Kept {
-        fingerprint: hash(&text),
+        fingerprint,
         workflow: snapshot.workflow,
         text,
     })

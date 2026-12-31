@@ -1813,6 +1813,8 @@ pub fn workflow_copy() -> WorkflowCopy {
         revision: 1,
         source: s("f"),
         flow: pack().workflows.remove(0),
+        step_ids: vec!["pack/f/0".into()],
+        target: None,
         removable: vec![],
         changes: vec![],
         blocked: Some(s("Restore the pack.")),
@@ -2208,7 +2210,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "SaveWorkflow",
-            json!({"requestId":"1","base":"f","restore":"p","steps":[{"name":"Implement","purpose":"Change it","proof":"Show it","lane":"Build"}]}),
+            json!({"requestId":"1","base":"f","compared":"p","restore":"p","steps":[{"id":"pack/f/0","name":"Implement","purpose":"Change it","proof":"Show it","lane":"Build"}]}),
         ),
         (
             "SetAccepts",

@@ -14,17 +14,23 @@ export interface Lane {
 }
 
 export interface Draft {
+  source: string;
+  compared: string;
   lanes: Lane[];
   next: number;
 }
 
-export function copyOf(flow: Workflow): Draft {
+export function copyOf(flow: Workflow, copy?: WorkflowCopy): Draft {
+  let i = 0;
   const lanes = phasesOfFlow(flow).map(({ word, steps }) => ({
     name: word,
     order: steps.map(({ step }) => step.name),
-    steps: steps.map(({ step }) => ({ key: `source/${step.name}`, source: step, step })),
+    steps: steps.map(({ step }) => {
+      const index = i++;
+      return { key: copy?.stepIds[index] ?? `pack/${flow.fingerprint}/${index}`, source: step, step };
+    }),
   }));
-  return { lanes, next: 1 };
+  return { source: copy?.source ?? flow.fingerprint, compared: copy?.target ?? flow.fingerprint, lanes, next: 1 };
 }
 
 export type Edit =
@@ -61,13 +67,13 @@ export function edit(draft: Draft, action: Edit, removable: string[] = []): Draf
         steps[at] = steps[to];
         steps[to] = one;
       } else {
-        if (one.source && !removable.includes(one.step.name)) return lane;
+        if (one.source && !removable.includes(one.key)) return lane;
         steps.splice(at, 1);
       }
     }
     return { ...lane, steps };
   });
-  return { lanes, next };
+  return { ...draft, lanes, next };
 }
 
 export function changesIn({ lanes }: Draft) {
@@ -90,15 +96,45 @@ export function changesIn({ lanes }: Draft) {
 
 export const BUILD = "engineering/build-a-change";
 
-export function comparedWith(draft: Draft, flow: Workflow): Draft {
-  const latest = copyOf(flow);
-  return { ...draft, lanes: draft.lanes.map((lane) => {
-    const current = latest.lanes.find(({ name }) => name === lane.name);
-    return { ...lane, order: current?.order ?? [], steps: lane.steps.map(({ key, step }) => {
-      const source = current?.steps.find((one) => one.step.name === step.name)?.step;
-      return { key, step, ...(source && { source }) };
-    }) };
-  }) };
+function role(step: WorkflowPhase) {
+  return JSON.stringify({ ...step, purpose: "", proof: "" });
+}
+
+export function comparedWith(draft: Draft, flow: Workflow, copy?: WorkflowCopy): Draft | string {
+  const latest = copyOf(flow, copy);
+  const names = new Set(flow.phases.map((step) => step.name));
+  for (const { step, source } of draft.lanes.flatMap((lane) => lane.steps)) {
+    if (!source && names.has(step.name)) {
+      return `${step.name} is a different step in the latest version. Start again to use it.`;
+    }
+  }
+  if (draft.source !== latest.source || draft.compared !== latest.compared) {
+    return "The supplied workflow changed. Start again to use the new version.";
+  }
+  const lanes: Lane[] = [];
+  for (const lane of draft.lanes) {
+    const now = latest.lanes.find(({ name }) => name === lane.name);
+    if (!now) return `${lane.name} changed. Start again to use the latest version.`;
+    const steps: DraftStep[] = [];
+    for (const one of lane.steps) {
+      if (!one.source) {
+        steps.push(one);
+        continue;
+      }
+      const source = now.steps.find(({ key }) => key === one.key)?.step;
+      if (!source || role(source) !== role(one.step)) {
+        return `${one.step.name} changed or was removed. Start again to use the latest version.`;
+      }
+      steps.push({ key: one.key, source, step: { ...source, purpose: one.step.purpose, proof: one.step.proof } });
+    }
+    for (const { key, step } of now.steps) {
+      if (!steps.some((one) => one.key === key) && !copy?.removable.includes(key)) {
+        return `${step.name} is required. Start again to use the latest version.`;
+      }
+    }
+    lanes.push({ ...now, steps });
+  }
+  return { ...draft, lanes };
 }
 
 export function copyFor(copies: WorkflowCopy[], project?: string) {
@@ -107,6 +143,9 @@ export function copyFor(copies: WorkflowCopy[], project?: string) {
 
 export function withCopies(packs: Pack[], copies: WorkflowCopy[], project?: string): Pack[] {
   const copy = copyFor(copies, project);
-  if (!copy || copy.blocked) return packs;
-  return packs.map((pack) => ({ ...pack, workflows: pack.workflows.map((flow) => flow.id === BUILD ? copy.flow : flow) }));
+  if (!copy) return packs;
+  return packs.map((pack) => ({ ...pack, workflows: pack.workflows.flatMap((flow) => {
+    if (flow.id !== BUILD) return [flow];
+    return !copy.blocked && copy.target === flow.fingerprint ? [copy.flow] : [];
+  }) }));
 }

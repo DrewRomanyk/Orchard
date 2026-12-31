@@ -72,9 +72,38 @@ test("a kept preset can be removed and an edit stays comparable after another sa
   const { comparedWith } = await import("../../src/screens/workflowDraft.ts");
   const saved = { ...flow, phases: [...flow.phases, step("Read through", "Build")] };
   const draft = copyOf(saved);
-  const removed = edit(draft, { key: "source/Read through", remove: true }, ["Read through"]);
+  const preset = draft.lanes[1]!.steps.at(-1)!.key;
+  const removed = edit(draft, { key: preset, remove: true }, [preset]);
   assert.deepEqual(changesIn(removed), [{ name: "Build", was: "Implement\nVerify\nReview\nRead through", now: "Implement\nVerify\nReview" }]);
-  const mine = edit(removed, { key: "source/Verify", field: "proof", text: "Mine" });
+  const mine = edit(removed, { key: draft.lanes[1]!.steps[1]!.key, field: "proof", text: "Mine" });
   const theirs = { ...flow, phases: flow.phases.map((s) => s.name === "Verify" ? { ...s, proof: "Theirs" } : s) };
-  assert.deepEqual(changesIn(comparedWith(mine, theirs)), [{ name: "Verify · Done when", was: "Theirs", now: "Mine" }]);
+  const latest = comparedWith(mine, theirs);
+  assert.ok(typeof latest !== "string");
+  assert.deepEqual(changesIn(latest), [{ name: "Verify · Done when", was: "Theirs", now: "Mine" }]);
+});
+
+test("a new writer with the name of my read-only step cannot become its source", async () => {
+  const { comparedWith } = await import("../../src/screens/workflowDraft.ts");
+  const draft = edit(copyOf(flow), { add: "Build" });
+  const key = draft.lanes[1]!.steps.at(-1)!.key;
+  const mine = edit(edit(draft, { key, field: "purpose", text: "Only read" }), { key, move: -1 });
+  const writer = { ...step("Read through", "Build"), readOnly: false, sharesAgent: true };
+  const latest = { ...flow, phases: [...flow.phases.slice(0, 4), writer, flow.phases[4]!] };
+  const conflict = comparedWith(mine, latest);
+  assert.equal(typeof conflict, "string");
+  assert.match(String(conflict), /Read through/);
+  assert.equal(mine.lanes[1]!.steps[2]!.step.readOnly, true);
+  const changed = { ...flow, phases: flow.phases.map((s) => s.name === "Verify" ? { ...s, readOnly: false } : s) };
+  assert.match(String(comparedWith(mine, changed)), /Verify/);
+  assert.match(String(comparedWith(mine, { ...flow, fingerprint: "another" })), /supplied/);
+});
+
+test("a replacement provider or stale pack read cannot lend its name to a copy", async () => {
+  const { withCopies } = await import("../../src/screens/workflowDraft.ts");
+  const pack = { from: "orchard" as const, name: "engineering", description: "", folder: "", version: "2", skills: [], workflows: [flow] };
+  const copy = { scope: "all", revision: 1, source: "old", target: "f1", stepIds: [], changes: [], removable: [], flow: { ...flow, fingerprint: "copy" } };
+  assert.deepEqual(withCopies([pack], [copy])[0]!.workflows, [copy.flow]);
+  for (const unavailable of [{ ...copy, blocked: "Enable its pack." }, { ...copy, target: "another" }]) {
+    assert.deepEqual(withCopies([pack], [unavailable])[0]!.workflows, []);
+  }
 });

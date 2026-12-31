@@ -1,4 +1,6 @@
 // Guards tap, data: edits survive another save and restoring creates a version
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { useRepository, newTask } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
@@ -73,4 +75,32 @@ test("edit a copy, compare two editors and restore the supplied steps", async ({
   } finally {
     await other.close();
   }
+});
+
+test("the count includes another project's task even when this copy has never been used", async ({ page, orchard }) => {
+  const second = join(orchard.dir, "second");
+  execFileSync("git", ["clone", "--quiet", orchard.repo, second]);
+  await orchard.open("projects/new");
+  for (const [name, folder] of [["Bells", orchard.repo], ["Lights", second]] as const) {
+    await page.goto(`${orchard.url}#/projects/new`);
+    await useRepository(page);
+    await page.getByLabel("Repository folder").fill(folder);
+    await page.getByLabel("Name", { exact: true }).fill(name);
+    await page.getByRole("button", { name: "Add project" }).click();
+    await expect(page).toHaveURL(/#\/projects\/(?!new)/);
+    if (name === "Bells") {
+      const project = /projects\/([^/?]+)/.exec(page.url())![1]!;
+      await newTask(page, project, { title: "Quiet hours", outcome: "At night nothing rings.", workflow: "Build a change" });
+    }
+  }
+  await page.goto(`${orchard.url}#/packs`);
+  await page.getByRole("link", { name: /^Build a change/ }).click();
+  await page.getByRole("radio", { name: "Lights" }).check();
+  await page.getByRole("button", { name: "Edit a copy" }).click();
+  await page.getByRole("button", { name: /^Implement/ }).click();
+  await page.getByRole("textbox", { name: "Instruction", exact: true }).fill("Only change the lights.");
+  await page.getByText("Compare with the original", { exact: true }).click();
+  await page.getByRole("button", { name: "Save new version" }).click();
+  await expect(page.getByText(/Project copy · Version 1/)).toBeVisible();
+  await expect(page.getByText(/All projects and versions · 1 open task uses it/)).toBeVisible();
 });

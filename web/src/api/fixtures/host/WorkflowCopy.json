@@ -50,7 +50,10 @@
     "removable": [],
     "revision": 1,
     "scope": "all",
-    "source": "f"
+    "source": "f",
+    "stepIds": [
+      "pack/f/0"
+    ]
   },
   {
     "changes": [],
@@ -102,6 +105,10 @@
     "removable": [],
     "revision": 1,
     "scope": "all",
-    "source": "f"
+    "source": "f",
+    "stepIds": [
+      "pack/f/0"
+    ],
+    "target": "p"
   }
 ]

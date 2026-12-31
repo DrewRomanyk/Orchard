@@ -4,6 +4,7 @@ use super::*;
 pub const BUILD: &str = "engineering/build-a-change";
 
 pub struct EditStep<'a> {
+    pub id: Option<&'a str>,
     pub name: &'a str,
     pub lane: &'a str,
     pub purpose: &'a str,
@@ -17,13 +18,33 @@ fn preset(name: &str) -> bool {
             .is_some_and(|n| n.parse::<u32>().is_ok_and(|i| i >= 2 && i.to_string() == n))
 }
 
-pub fn removable(step: &Step) -> bool {
-    (preset(&step.name)
-        && step.read_only
-        && !step.is_review()
-        && !step.is_design()
-        && step.skills.is_empty())
-        || (step.name == "Verify" && step.optional.is_some())
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Origins {
+    pub step_ids: Vec<String>,
+    optional_verify: Option<String>,
+}
+
+impl Origins {
+    pub fn supplied(snapshot: &Snapshot, fingerprint: &str) -> Self {
+        let steps = &snapshot.workflow.steps;
+        let step_ids: Vec<_> = (0..steps.len())
+            .map(|i| format!("pack/{fingerprint}/{i}"))
+            .collect();
+        let optional_verify = steps
+            .iter()
+            .position(|s| s.name == "Verify" && s.optional.is_some())
+            .map(|i| step_ids[i].clone());
+        Self {
+            step_ids,
+            optional_verify,
+        }
+    }
+
+    pub fn removable(&self, i: usize) -> bool {
+        let id = &self.step_ids[i];
+        id.starts_with("added/") || self.optional_verify.as_ref() == Some(id)
+    }
 }
 
 fn required(lane: &[Step], first: &str, review: &str, design: bool) -> Checked {
@@ -47,15 +68,20 @@ fn required(lane: &[Step], first: &str, review: &str, design: bool) -> Checked {
 }
 
 impl Snapshot {
-    pub fn edited(&self, edits: &[EditStep<'_>]) -> Result<Self, String> {
+    pub fn edited(&self, origins: &Origins, edits: &[EditStep<'_>]) -> Result<Self, String> {
         let w = &self.workflow;
         ensure(w.id == BUILD, || {
             "Only Build a change can be copied.".into()
         })?;
-        let find = |name: &str| w.steps.iter().find(|s| s.name == name);
-        for step in &w.steps {
+        ensure(origins.step_ids.len() == w.steps.len(), || {
+            "This copy has missing step identities.".into()
+        })?;
+        for (i, step) in w.steps.iter().enumerate() {
             ensure(
-                removable(step) || edits.iter().any(|e| e.name == step.name),
+                origins.removable(i)
+                    || edits
+                        .iter()
+                        .any(|e| e.id == Some(origins.step_ids[i].as_str())),
                 || format!("{} is required.", step.name),
             )?;
         }
@@ -63,9 +89,14 @@ impl Snapshot {
         let mut build = Vec::new();
         for edit in edits {
             let name = edit.name;
-            let mut step = match find(name) {
-                Some(step) if step.phase.as_deref() == Some(edit.lane) => step.clone(),
-                None if preset(name) && edit.lane == "Build" => Step {
+            let original = edit
+                .id
+                .and_then(|id| origins.step_ids.iter().position(|key| key == id));
+            let mut step = match original.map(|i| &w.steps[i]) {
+                Some(step) if step.name == name && step.phase.as_deref() == Some(edit.lane) => {
+                    step.clone()
+                }
+                None if edit.id.is_none() && preset(name) && edit.lane == "Build" => Step {
                     name: name.into(),
                     phase: None,
                     phase_optional: None,
@@ -103,7 +134,7 @@ impl Snapshot {
             ensure(verify.read_only && verify.own_agent == Some(true), || {
                 "Verify needs its own read-only agent.".into()
             })?;
-        } else if !find("Verify").is_some_and(removable) {
+        } else if origins.optional_verify.is_none() {
             return Err("Verify is required.".into());
         }
         let phase = |name: &str, designs, steps| PhaseFile {
@@ -142,18 +173,21 @@ mod tests {
     use super::*;
 
     fn save(original: &Snapshot) -> Result<Snapshot, String> {
+        let origins = Origins::supplied(original, "supplied");
         let steps = original
             .workflow
             .steps
             .iter()
-            .map(|step| EditStep {
+            .enumerate()
+            .map(|(i, step)| EditStep {
+                id: Some(&origins.step_ids[i]),
                 name: &step.name,
                 lane: step.phase.as_deref().unwrap(),
                 purpose: &step.purpose,
                 proof: &step.proof,
             })
             .collect::<Vec<_>>();
-        original.edited(&steps)
+        original.edited(&origins, &steps)
     }
 
     #[test]

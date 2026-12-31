@@ -107,6 +107,7 @@ impl Trial {
             phase("Review", true, &Need::ALL),
         ];
         let set = SetWhoAccepts {
+            fingerprint: "shown",
             workflow: "engineering/build-a-change",
             snapshot: "{}",
             phases: &phases,
@@ -432,6 +433,7 @@ impl Trial {
             },
         };
         let set = SetWhoAccepts {
+            fingerprint: "shown",
             workflow: "engineering/another",
             snapshot: "{}",
             phases: &[phase("Build", false), phase("Review", true)],

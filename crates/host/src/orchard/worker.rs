@@ -964,10 +964,14 @@ impl WorkerDesk for Orchard {
         list: ProposeTasks,
     ) -> Reply<ListProposed> {
         let lead = holder(worker);
-        // The list keeps the call itself, so there is nothing to begin.
         let standing = self.standing(&lead).await?;
+        let project = project_of(&standing)?;
+        // The list keeps the call itself, so there is nothing to begin.
+        if let Some(proposal) = self.store.proposed_before(&lead, call).await? {
+            return Ok(ListProposed { proposal });
+        }
         let flows = self.workflows().await?;
-        let workflows = lists::workflows(&list, project_of(&standing)?, &flows);
+        let workflows = lists::workflows(&list, project, &flows);
         let message = list.message;
         let list = lists::list(list, &workflows)?;
         let proposed = (self.store.propose(&lead, call, message, &list, &workflows)).await?;

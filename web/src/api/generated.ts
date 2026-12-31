@@ -1816,6 +1816,7 @@ export type EarlierReview = {
 };
 
 export type EditedStep = {
+  id?: string,
   name: string,
   lane: string,
   purpose: string,
@@ -4954,6 +4955,7 @@ export type SaveWorkflow = {
   requestId: string,
   base: string,
   restore?: string,
+  compared: string,
   steps?: Array<EditedStep>,
 };
 
@@ -6559,8 +6561,10 @@ export type WorkflowCopy = {
   revision: number,
   source: string,
   flow: Workflow,
+  stepIds: Array<string>,
   removable: Array<string>,
   changes: Array<WorkflowChange>,
+  target?: string,
   blocked?: string,
 };
 

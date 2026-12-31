@@ -2,7 +2,7 @@
 //! The supplied pack must still be available. Its newer text never replaces a kept copy.
 use orchard_packs::{
     Pack, Snapshot,
-    workflow_copy::{BUILD, EditStep, removable},
+    workflow_copy::{BUILD, EditStep, Origins},
 };
 use orchard_store::{NewWorkflowVersion, WorkflowVersion};
 use serde_json::{Value, json};
@@ -22,6 +22,31 @@ pub(super) struct Workflows {
     pub(super) own: Pack,
     packs: Vec<Pack>,
     copies: Vec<WorkflowVersion>,
+}
+
+// Built-in packs can move with the application. A private pack is authorized at its real folder.
+pub(super) fn provider(pack: &Pack, own: &Pack) -> String {
+    if pack.folder.parent() == own.folder.parent() {
+        "orchard".into()
+    } else {
+        hash(&crate::secret::hex(
+            pack.folder.as_os_str().as_encoded_bytes(),
+        ))
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Identity {
+    scope: String,
+    revision: i64,
+    provider: String,
+    #[serde(flatten)]
+    origins: Origins,
+}
+
+fn identity(copy: &WorkflowVersion) -> Option<Identity> {
+    let value: Value = serde_json::from_str(&copy.snapshot).ok()?;
+    serde_json::from_value(value.get("workflowCopy")?.clone()).ok()
 }
 
 fn unreadable() -> Refusal {
@@ -53,6 +78,12 @@ impl Workflows {
             .iter()
             .find_map(|p| brief::kept(p, id, &self.own))
     }
+    fn provider(&self) -> Option<String> {
+        self.packs
+            .iter()
+            .find(|p| p.workflows.iter().any(|w| w.id == BUILD))
+            .map(|p| provider(p, &self.own))
+    }
     fn selected(&self, project: &str) -> Option<&WorkflowVersion> {
         let find = |s: &str| self.copies.iter().find(|c| c.scope == s);
         find(project).or_else(|| find(""))
@@ -62,6 +93,9 @@ impl Workflows {
         if id == BUILD
             && let Some(copy) = self.selected(project)
         {
+            if identity(copy)?.provider != self.provider()? {
+                return None;
+            }
             let workflow = read(&copy.snapshot).ok()?.workflow;
             return Some(Kept {
                 workflow,
@@ -96,26 +130,40 @@ impl Workflows {
         self.copies
             .iter()
             .map(|c| {
-                let workflow = read(&c.snapshot)?.workflow;
-                let changes = supplied
-                    .as_ref()
-                    .map(|s| accepts::changes(&c.snapshot, &s.text))
+                let snapshot = read(&c.snapshot)?;
+                let workflow = &snapshot.workflow;
+                let known =
+                    identity(c).filter(|id| id.origins.step_ids.len() == workflow.steps.len());
+                let target = supplied.as_ref().filter(|_| {
+                    known
+                        .as_ref()
+                        .is_some_and(|id| Some(&id.provider) == self.provider().as_ref())
+                });
+                let changes = target
+                    .map(|s| accepts::changes(&json!(snapshot).to_string(), &s.text))
                     .unwrap_or_default();
+                let mut removable = vec![];
+                let mut step_ids = vec![];
+                if let Some(id) = known {
+                    for i in 0..workflow.steps.len() {
+                        if id.origins.removable(i) {
+                            removable.push(id.origins.step_ids[i].clone());
+                        }
+                    }
+                    step_ids = id.origins.step_ids;
+                }
                 Ok(WorkflowCopy {
                     scope: public(&c.scope).into(),
                     source: c.source.clone(),
                     revision: c.revision,
-                    removable: workflow
-                        .steps
-                        .iter()
-                        .filter(|s| removable(s))
-                        .map(|s| s.name.clone())
-                        .collect(),
-                    flow: show::flow(&workflow, hash(&c.snapshot)),
+                    step_ids,
+                    removable,
+                    target: target.map(|t| t.fingerprint.clone()),
+                    flow: show::flow(workflow, hash(&c.snapshot)),
                     changes,
-                    blocked: supplied
+                    blocked: target
                         .is_none()
-                        .then(|| "Enable the engineering pack to use this copy.".into()),
+                        .then(|| "Enable the original engineering pack to use this copy.".into()),
                 })
             })
             .collect()
@@ -141,10 +189,11 @@ impl Orchard {
         let steps = save.steps.as_ref().map(|steps| {
             steps
                 .iter()
-                .map(|e| (&e.name, &e.lane, &e.purpose, &e.proof))
+                .map(|e| (&e.id, &e.name, &e.lane, &e.purpose, &e.proof))
                 .collect::<Vec<_>>()
         });
-        let request = hash(&json!([scope, save.base, save.restore, steps]).to_string());
+        let request =
+            hash(&json!([scope, save.base, save.compared, save.restore, steps]).to_string());
         if let Some(result) = self.store.saved_workflow(tap, &request).await? {
             did(result)?;
             return self.workflows().await?.copies();
@@ -161,39 +210,70 @@ impl Orchard {
         })?;
         let dest = project.unwrap_or_default();
         let selected = flows.selected(dest);
-        let base = flows.resolve(dest, BUILD).ok_or_else(unreadable)?;
+        let provider = flows.provider().ok_or_else(unreadable)?;
+        let base = flows
+            .resolve(dest, BUILD)
+            .ok_or_else(|| outdated("Enable the original engineering pack to use this copy."))?;
+        if supplied.fingerprint != save.compared {
+            return Err(outdated(
+                "The supplied workflow changed. Compare it again before saving.",
+            ));
+        }
         if save.base != base.fingerprint {
             return Err(outdated(
                 "This workflow changed. Compare your edits with the latest version.",
             ));
         }
         let invalid = |why: String| Refusal::new(Problem::Invalid, why);
-        let (snapshot, source) = match (save.steps, save.restore) {
+        let revision = selected
+            .filter(|c| c.scope == dest)
+            .map_or(1, |c| c.revision + 1);
+        let (snapshot, source, origins) = match (save.steps, save.restore) {
             (Some(steps), None) => {
+                let original = read(&base.text)?;
+                let mut origins = match selected {
+                    Some(c) => identity(c).ok_or_else(unreadable)?.origins,
+                    None => Origins::supplied(&original, &supplied.fingerprint),
+                };
                 let edits = steps
                     .iter()
                     .map(|s| EditStep {
+                        id: s.id.as_deref(),
                         name: &s.name,
                         lane: &s.lane,
                         purpose: &s.purpose,
                         proof: &s.proof,
                     })
                     .collect::<Vec<_>>();
+                let snapshot = original.edited(&origins, &edits).map_err(invalid)?;
+                origins.step_ids = steps
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, s)| {
+                        s.id.unwrap_or_else(|| format!("added/{scope}/{revision}/{i}"))
+                    })
+                    .collect();
                 (
-                    read(&base.text)?.edited(&edits).map_err(invalid)?,
+                    snapshot,
                     selected.map_or(&supplied.fingerprint, |c| &c.source),
+                    origins,
                 )
             }
             (None, Some(fingerprint)) => {
                 if fingerprint != supplied.fingerprint {
-                    return Err(outdated("The supplied workflow changed."));
+                    return Err(outdated(
+                        "The supplied workflow changed. Compare it again before restoring.",
+                    ));
                 }
                 let original = read(&supplied.text)?;
+                let origins = Origins::supplied(&original, &supplied.fingerprint);
                 let edits = original
                     .workflow
                     .steps
                     .iter()
-                    .map(|s| EditStep {
+                    .enumerate()
+                    .map(|(i, s)| EditStep {
+                        id: Some(&origins.step_ids[i]),
                         name: &s.name,
                         lane: s.phase.as_deref().unwrap_or_default(),
                         purpose: &s.purpose,
@@ -201,8 +281,9 @@ impl Orchard {
                     })
                     .collect::<Vec<_>>();
                 (
-                    original.edited(&edits).map_err(invalid)?,
+                    original.edited(&origins, &edits).map_err(invalid)?,
                     &supplied.fingerprint,
+                    origins,
                 )
             }
             _ => {
@@ -211,11 +292,13 @@ impl Orchard {
                 ));
             }
         };
-        let revision = selected
-            .filter(|c| c.scope == dest)
-            .map_or(1, |c| c.revision + 1);
         let mut text = json!(snapshot);
-        text["workflowCopy"] = json!({"scope":scope,"revision":revision});
+        text["workflowCopy"] = json!(Identity {
+            scope: scope.into(),
+            revision,
+            provider,
+            origins
+        });
         let new = NewWorkflowVersion {
             workflow: BUILD,
             project,
@@ -245,7 +328,12 @@ mod tests {
         let supplied = flows.resolve("p", BUILD).unwrap();
         let mut original: Value = serde_json::from_str(&supplied.text).unwrap();
         for scope in ["", "p"] {
-            original["workflowCopy"] = json!({"scope":public(scope),"revision":1});
+            original["workflowCopy"] = json!(Identity {
+                scope: public(scope).into(),
+                revision: 1,
+                provider: flows.provider().unwrap(),
+                origins: Origins::supplied(&read(&supplied.text).unwrap(), &supplied.fingerprint)
+            });
             flows.copies.push(WorkflowVersion {
                 scope: scope.into(),
                 revision: 1,

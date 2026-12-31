@@ -3506,7 +3506,7 @@ finish
     taps.tap(
         "POST /api/workflow-copies/:id",
         "/api/workflow-copies/all",
-        &json!({"base":source,"restore":source}),
+        &json!({"base":source,"compared":source,"restore":source}),
     );
     let work = paid_by_use(&orchard);
     assert_eq!(older["id"], work["id"]);
@@ -5905,8 +5905,6 @@ fn the_plan_the_list_and_the_tap_use_the_same_workflow_copy() {
     }));
     let lead = lead_at_work(&place);
     let supplied = host.fingerprint(BUILD_A_CHANGE);
-    let save = format!("/api/workflow-copies/{project}");
-    let restored = host.tap(&save, &json!({"base":supplied,"restore":supplied}));
     let plan = || {
         let plan = call(&place, &lead, "read_plan", &json!({})).unwrap();
         plan["workflows"]
@@ -5917,19 +5915,45 @@ fn the_plan_the_list_and_the_tap_use_the_same_workflow_copy() {
             .unwrap()["fingerprint"]
             .clone()
     };
-    let first = plan();
-    assert_eq!(first, restored[0]["flow"]["fingerprint"]);
-    let send = |fingerprint: &Value| {
-        call(
-            &place,
-            &lead,
-            "propose_tasks",
-            &json!({"why":"One task.","tasks":[{
-                "key":"bell","title":"Bell","outcome":"It rings.","workflow":BUILD_A_CHANGE,"fingerprint":fingerprint,"waits":[],"brief":{"text":"## Outcome\n\nIt rings.","accept":true}
-            }]}),
-        )
+    let body = |fingerprint: &Value| {
+        json!({"why":"One task.","tasks":[{
+            "key":"bell","title":"Bell","outcome":"It rings.","workflow":BUILD_A_CHANGE,"fingerprint":fingerprint,"waits":[],"brief":{"text":"## Outcome\n\nIt rings.","accept":true}
+        }]})
     };
+    let send = |fingerprint: &Value| call(&place, &lead, "propose_tasks", &body(fingerprint));
+    let mut before = body(&plan());
+    assert!(
+        before["tasks"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("fingerprint")
+            .unwrap()
+            .is_null()
+    );
+    let retry = || told_as(&place, &lead, "propose_tasks", &before, "keep-this-list");
+    let reply = retry().unwrap();
+    let shared = host.tap(
+        "/api/workflow-copies/all",
+        &json!({"base":supplied,"compared":supplied,"restore":supplied}),
+    );
+    assert_eq!(retry().unwrap(), reply);
+    assert!(
+        call(&place, &lead, "propose_tasks", &before)
+            .unwrap_err()
+            .contains("read_plan")
+    );
     let path = format!("/api/projects/{project}/proposals");
+    let lists = host.get(&path);
+    assert_eq!(lists.as_array().unwrap().len(), 1);
+    assert!(text(&lists[0]["tasks"][0]["workflow"]["stale"]).contains("new list"));
+
+    let save = format!("/api/workflow-copies/{project}");
+    let restored = host.tap(
+        &save,
+        &json!({"base":shared[0]["flow"]["fingerprint"],"compared":supplied,"restore":supplied}),
+    );
+    let first = plan();
+    assert_eq!(first, restored[1]["flow"]["fingerprint"]);
     let accept = format!("{path}/accept");
     let yes = |number: &Value| json!({"proposal":number,"base":"main","flags":[],"starts":[],"startsFrom":host.starts_from(&json!({"projectId":project}))});
     let old = send(&first).unwrap();
@@ -5937,7 +5961,10 @@ fn the_plan_the_list_and_the_tap_use_the_same_workflow_copy() {
         host.get(&path)[0]["tasks"][0]["workflow"]["version"],
         "This project · Version 1"
     );
-    host.tap(&save, &json!({"base":first,"restore":supplied}));
+    host.tap(
+        &save,
+        &json!({"base":first,"compared":supplied,"restore":supplied}),
+    );
     assert!(send(&first).unwrap_err().contains("read_plan"));
     let stale = host.get(&path)[0]["tasks"][0]["workflow"]["stale"].clone();
     assert!(text(&stale).contains("new list"));

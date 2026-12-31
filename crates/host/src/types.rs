@@ -2883,9 +2883,11 @@ sent! {
         revision: i64,
         source: String,
         flow: Workflow,
+        step_ids: Vec<String>,
         removable: Vec<String>,
         changes: Vec<WorkflowChange>,
         ;
+        target: String,
         blocked: String,
     }
 
@@ -3614,6 +3616,7 @@ received! {
         request_id: RequestId,
         base: String,
         restore: Option<String>,
+        compared: String,
         steps: Option<Vec<EditedStep>>,
     }
 
@@ -4805,6 +4808,8 @@ received! {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct EditedStep {
+    #[cfg_attr(test, ts(optional))]
+    pub id: Option<String>,
     pub name: String,
     pub lane: String,
     pub purpose: String,
@@ -4816,6 +4821,7 @@ impl<'de> Deserialize<'de> for EditedStep {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         struct Fields {
+            id: Option<String>,
             name: String,
             lane: String,
             purpose: String,
@@ -4824,6 +4830,7 @@ impl<'de> Deserialize<'de> for EditedStep {
             other: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
         }
         let Fields {
+            id,
             name,
             lane,
             purpose,
@@ -4836,6 +4843,7 @@ impl<'de> Deserialize<'de> for EditedStep {
             )));
         }
         Ok(Self {
+            id,
             name,
             lane,
             purpose,

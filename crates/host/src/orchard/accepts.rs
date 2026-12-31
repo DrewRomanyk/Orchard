@@ -52,34 +52,52 @@ impl Orchard {
         set: SetAccepts,
     ) -> Reply<WhoAccepts> {
         let tap = tap(owner, &set.request_id);
+        let was = (set.was)
+            .map(|SeenSetting { number, ended }| orchard_store::SeenSetting { number, ended });
+        let turn = self.owner_turn.lock().await;
+        let choices: Vec<_> = set.phases.into_iter().map(stored).collect();
+        if let Some(previous) = self
+            .store
+            .agreed_before(
+                tap,
+                project,
+                (&set.workflow, &set.fingerprint),
+                &choices,
+                set.lead_account_id.as_deref(),
+                was,
+            )
+            .await?
+        {
+            did(previous)?;
+            drop(turn);
+            return self.show_accepts(project).await;
+        }
         let kept = self.workflows().await?.resolve(project, &set.workflow);
         let kept = kept.ok_or_else(|| nothing_here("workflow"))?;
-        if kept.fingerprint != set.fingerprint && !self.store.was_made(tap).await? {
+        if kept.fingerprint != set.fingerprint {
             return Err(outdated("The pack of this workflow has changed."));
         }
         let workflow = &kept.workflow;
         let names = workflow.steps.iter().map(|step| &step.name);
-        if !names.eq(set.phases.iter().map(|one| &one.phase)) {
+        if !names.eq(choices.iter().map(|one| &one.phase)) {
             let why = "These are not the phases of this workflow, so nothing was changed.";
             return Err(Refusal::new(Problem::Invalid, why));
         }
-        let phases: Vec<_> = (workflow.steps.iter().zip(set.phases))
+        let phases: Vec<_> = (workflow.steps.iter().zip(choices))
             .map(|(step, one)| SetPhase {
                 read_only: step.read_only,
                 is_review: step.is_review(),
                 designs: step.is_design(),
-                accepts: stored(one),
+                accepts: one,
             })
             .collect();
         let new = SetWhoAccepts {
             workflow: &workflow.id,
+            fingerprint: &set.fingerprint,
             snapshot: &kept.text,
             phases: &phases,
             lead: set.lead_account_id.as_deref(),
         };
-        let was = (set.was)
-            .map(|SeenSetting { number, ended }| orchard_store::SeenSetting { number, ended });
-        let turn = self.owner_turn.lock().await;
         let done = did(self.store.set_who_accepts(tap, project, new, was).await?)?;
         drop(turn);
         if let Did::Now(SetNow::Misfit(misfit)) = done {

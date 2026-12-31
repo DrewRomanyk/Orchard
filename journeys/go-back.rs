@@ -2009,7 +2009,7 @@ fn a_workflow_copy_never_rewrites_an_older_task() {
     let supplied = host.fingerprint(BUILD_A_CHANGE);
     let saved = host.tap(
         "/api/workflow-copies/all",
-        &json!({"base":supplied,"restore":supplied}),
+        &json!({"base":supplied,"compared":supplied,"restore":supplied}),
     );
     let make = format!("/api/projects/{project}/tasks");
     let mut body = json!({"title":"Newer","outcome":"Quiet","workflow":BUILD_A_CHANGE,"design":"## Outcome\n\nQuiet.","fingerprint":supplied});

@@ -33,6 +33,7 @@ pub struct SetPhase {
 pub struct SetWhoAccepts<'a> {
     /// Its ID, such as `engineering/build-a-change`.
     pub workflow: &'a str,
+    pub fingerprint: &'a str,
     /// The whole of it as JSON, as a task keeps it. The setting is only for tasks with exactly this
     /// one, so nobody gets a softer review by editing a file.
     pub snapshot: &'a str,
@@ -163,7 +164,41 @@ impl WhoAcceptsView {
     }
 }
 
+fn agreement(
+    project: &str,
+    workflow: (&str, &str),
+    phases: &str,
+    lead: Option<&str>,
+    was: Option<SeenSetting>,
+) -> String {
+    json(&(
+        "who accepts",
+        project,
+        (workflow, phases, lead),
+        was.map(|was| (was.number, was.ended)),
+    ))
+}
+
 impl Store {
+    /// Compare only the facts sent in the tap, before looking up the current steps.
+    pub async fn agreed_before(
+        &self,
+        tap: Tap<'_>,
+        project: &str,
+        workflow: (&str, &str),
+        choices: &[Accepts],
+        lead: Option<&str>,
+        was: Option<SeenSetting>,
+    ) -> Result<Option<Tapped<SetNow>>> {
+        let phases = json(&choices.iter().map(stored).collect::<Vec<_>>());
+        let what = agreement(project, workflow, &phases, lead, was);
+        let mut tx = self.0.begin().await?;
+        Ok(tap
+            .earlier(&mut tx, &what, Touches::Project(project))
+            .await?
+            .map(Into::into))
+    }
+
     /// The owner sets who accepts each phase of a workflow. `was` is the newest one on the screen,
     /// also if that had ended. A screen from before it ended brings nothing back. It ends with this,
     /// also for tasks with an older text of the workflow.
@@ -176,13 +211,13 @@ impl Store {
     ) -> Result<Tapped<SetNow>> {
         let phases: Vec<_> = new.phases.iter().map(|one| stored(&one.accepts)).collect();
         let phases = json(&phases);
-        // The pack may have changed since, so only what the client sent has to match.
-        let what = json(&(
-            "who accepts",
+        let what = agreement(
             project,
-            (new.workflow, &phases, new.lead),
-            was.map(|was| (was.number, was.ended)),
-        ));
+            (new.workflow, new.fingerprint),
+            &phases,
+            new.lead,
+            was,
+        );
         let mut tx = self.write().await?;
         if let Some(earlier) = tap
             .earlier(&mut tx, &what, Touches::Project(project))

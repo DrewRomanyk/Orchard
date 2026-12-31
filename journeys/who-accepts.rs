@@ -43,6 +43,7 @@ fn choices(needs: &[Need]) -> Vec<SetPhase> {
 
 fn setting<'a>(snapshot: &'a str, phases: &'a [SetPhase]) -> SetWhoAccepts<'a> {
     SetWhoAccepts {
+        fingerprint: snapshot,
         workflow: WORKFLOW,
         snapshot,
         phases,

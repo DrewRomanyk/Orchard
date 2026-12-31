@@ -702,6 +702,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         vec![
             json(&workflow_copy()),
             json(&WorkflowCopy {
+                target: Some("p".into()),
                 blocked: None,
                 ..workflow_copy()
             }),

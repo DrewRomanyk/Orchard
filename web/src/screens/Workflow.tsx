@@ -61,7 +61,7 @@ export function WorkflowPage({ id }: { id: string }) {
       {({ packs, bundles, copies }) => {
         const one = known(id, packs, bundles);
         const copy = id === BUILD ? copyFor(copies, scope) : undefined;
-        if (!one && copy) return <Unavailable copy={copy} />;
+        if (copy && (!one || copy.blocked || copy.target !== one.flow.fingerprint)) return <Unavailable copy={copy} />;
         return one ? <FlowDetail key={scope} {...one} copy={copy} scope={scope} bundles={bundles} /> : (
           <Missing title="This workflow does not exist" why="No pack has it any more. A task that began with it keeps it.">
             <p><a href={ALL}>All workflows</a></p>
@@ -75,7 +75,7 @@ export function WorkflowPage({ id }: { id: string }) {
 function Unavailable({ copy }: { copy: Copy }) {
   return <section className="grid gap-4 p-4">
     <a href={ALL}>All workflows</a><Title name={copy.flow.name}><Inert text={copy.flow.name} /></Title>
-    <p>Version {copy.revision} · <Inert text={copy.blocked ?? "Enable the pack to use this workflow."} /></p>
+    <p>Version {copy.revision} · <Inert text={copy.blocked ?? "The supplied workflow changed. Reload to compare it again."} /></p>
     {copy.flow.phases.map((step) => <div key={step.name}><h2 className={HEAD}><Inert text={step.name} /></h2><p><Inert text={step.purpose} /></p><p>Done when · <Inert text={step.proof} /></p></div>)}
   </section>;
 }
@@ -86,7 +86,8 @@ function FlowDetail({ flow: supplied, pack, bundles, words, copy, scope }: Known
   const [editing, edit] = useState(false);
   const place = usePlace();
   const restore = useChange();
-  const shown = useShown({ scope, base: flow.fingerprint, restore: supplied.fingerprint }, { scope: "the project", base: "the workflow", restore: "the supplied version" });
+  const compared = copy?.target ?? supplied.fingerprint;
+  const shown = useShown({ scope, base: flow.fingerprint, compared, restore: compared }, { scope: "the project", base: "the workflow", compared: "the supplied version", restore: "the supplied version" });
   return (
     <div className="mx-auto grid w-full max-w-[calc(var(--col-table)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-7 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
       <header className="grid grid-cols-[minmax(0,1fr)] gap-1">
@@ -109,10 +110,10 @@ function FlowDetail({ flow: supplied, pack, bundles, words, copy, scope }: Known
             </Choices>
           </fieldset>
           <p>{copy ? `${copy.scope === "all" ? "All projects" : "Project copy"} · Version ${copy.revision}` : "Supplied version"} · Current tasks stay as they are.</p>
-          {scope !== "all" && !project ? <p>Choose an available project.</p> : copy?.blocked ? <p><Inert text={copy.blocked} /></p> : editing ?
+          {scope !== "all" && !project ? <p>Choose an available project.</p> : editing ?
             <WorkflowCopy {...{ flow, project, copy }} close={() => edit(false)} /> :
             <div><Button onClick={() => edit(true)}>Edit a copy</Button></div>}
-          {copy && !copy.blocked && !editing && (scope === "all" || project) && <More title={copy.source === supplied.fingerprint ? "Compare with the supplied version" : "Compare with the new supplied version"}>{() => <div className="grid gap-3">
+          {copy && copy.target === supplied.fingerprint && !editing && (scope === "all" || project) && <More key={flow.fingerprint + compared} title={copy.source === supplied.fingerprint ? "Compare with the supplied version" : "Compare with the new supplied version"}>{() => <div className="grid gap-3">
             <Changes all={copy.changes} />
             <p>Restoring saves another version. Choose who accepts again for new tasks.</p>
             <Place id={restore.place} />
@@ -131,7 +132,7 @@ function FlowDetail({ flow: supplied, pack, bundles, words, copy, scope }: Known
 function Uses({ id }: { id: string }) {
   const { value } = useRead(paths.read.workflowUses);
   if (!value) return null;
-  return <p>{usesSay(value.find(({ workflow }) => workflow === id))}</p>;
+  return <p>{id === BUILD && "All projects and versions · "}{usesSay(value.find(({ workflow }) => workflow === id))}</p>;
 }
 
 export function usesSay(use: WorkflowUse | undefined): string {

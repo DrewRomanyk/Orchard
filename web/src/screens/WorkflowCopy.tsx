@@ -21,17 +21,18 @@ export function WorkflowCopy({ flow, project, copy, close }: { flow: Workflow; p
   const scope = project?.id ?? "all";
   const key = JSON.stringify(["workflow copy", scope, flow.id]);
   const [kept, keep] = useDraft<{ base: string; draft: Draft }>(key);
-  const draft = kept?.draft ?? copyOf(flow);
-  const stale = kept && kept.base !== flow.fingerprint;
-  const latest = stale ? comparedWith(draft, flow) : draft;
+  const draft = kept?.draft ?? copyOf(flow, copy);
+  const compared = copy?.target ?? flow.fingerprint;
+  const stale = kept && (kept.base !== flow.fingerprint || draft.compared !== compared);
+  const latest = stale ? comparedWith(draft, flow, copy) : draft;
   const [error, tell] = useState("");
   const save = useChange();
-  const steps = draft.lanes.flatMap(({ name: lane, steps }) => steps.map(({ step: { name, purpose, proof } }) => ({ lane, name, purpose, proof })));
-  const shown = useShown({ scope, base: flow.fingerprint, steps }, { scope: "the project", base: "the workflow", steps: () => undefined });
+  const steps = draft.lanes.flatMap(({ name: lane, steps }) => steps.map(({ key, source, step: { name, purpose, proof } }) => ({ ...(source && { id: key }), lane, name, purpose, proof })));
+  const shown = useShown({ scope, base: flow.fingerprint, compared, steps }, { scope: "the project", base: "the workflow", compared: "the supplied version", steps: () => undefined });
   const [selected, select] = useState<string>();
   const beside = useRoomForPanel();
   const panel = useId();
-  const changes = changesIn(latest);
+  const changes = typeof latest === "string" ? [] : changesIn(latest);
   const refusedStep = draft.lanes.flatMap((lane) => lane.steps).sort((a, b) => b.step.name.length - a.step.name.length).find(({ step }) => error.includes(step.name));
   const chosen = draft.lanes.find((lane) => lane.steps.some(({ key }) => key === selected));
   const one = chosen?.steps.find(({ key }) => key === selected);
@@ -46,7 +47,7 @@ export function WorkflowCopy({ flow, project, copy, close }: { flow: Workflow; p
     if ("remove" in action) select(undefined);
     if ("add" in action || "move" in action) reveal();
   }
-  const inspector = chosen && one && <Inspector removable={Boolean(copy?.removable.includes(one.step.name))} id={panel} lane={chosen} one={one} change={change} />;
+  const inspector = chosen && one && <Inspector removable={Boolean(copy?.removable.includes(one.key))} id={panel} lane={chosen} one={one} change={change} />;
   return (
     <section aria-label="Edit a copy" className="grid grid-cols-[minmax(0,1fr)] gap-3">
       <header>
@@ -84,8 +85,11 @@ export function WorkflowCopy({ flow, project, copy, close }: { flow: Workflow; p
         </ol>
         {beside && inspector}
       </div>
-      {stale && !changes.length && <p>Your edits match the latest version.</p>}
-      {changes.length > 0 && (
+      {typeof latest === "string" ? <div className="grid gap-2">
+        <p role="alert"><Inert text={latest} /></p>
+        <Button variant="outline" onClick={() => { shown.read(shown.round); keep(undefined); select(undefined); tell(""); }}>Discard edits and start again</Button>
+      </div> : stale && !changes.length && <p>Your edits match the latest version.</p>}
+      {typeof latest !== "string" && changes.length > 0 && (
         <More title={stale ? "Compare with the latest version" : "Compare with the original"}>{() => <div className="grid gap-3">{changes.map(({ name, was, now }) => (
           <div key={name} className="grid w-full grid-cols-[minmax(0,1fr)] gap-1">
             <h3 className="text-sm font-semibold"><Inert text={name} /></h3>

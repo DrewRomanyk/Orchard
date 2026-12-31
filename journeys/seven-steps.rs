@@ -2684,8 +2684,8 @@ fn a_copy_grants_nothing_even_when_restoring_the_same_text() {
         .flat_map(|p| p["workflows"].as_array().unwrap())
         .find(|w| w["id"] == BUILD_A_CHANGE)
         .unwrap();
-    for step in flow["phases"].as_array().unwrap() {
-        steps.push(json!({"name":step["name"],"lane":step["partOf"],"purpose":step["purpose"],"proof":step["proof"]}));
+    for (i, step) in flow["phases"].as_array().unwrap().iter().enumerate() {
+        steps.push(json!({"id":format!("pack/{}/{i}", text(&supplied)), "name":step["name"],"lane":step["partOf"],"purpose":step["purpose"],"proof":step["proof"]}));
     }
     for (at, field, bad) in [
         (1, "review", json!(false)),
@@ -2696,24 +2696,33 @@ fn a_copy_grants_nothing_even_when_restoring_the_same_text() {
     ] {
         let mut forged = steps.clone();
         forged[at][field] = bad;
-        let (_, why) = host.refused(save, &json!({"base":base,"steps":forged}));
+        let (_, why) = host.refused(
+            save,
+            &json!({"base":base,"compared":supplied,"steps":forged}),
+        );
         assert!(why.contains(text(&forged[at]["name"])), "{why}");
     }
     for at in 0..steps.len() {
         let mut fewer = steps.clone();
         let missing = fewer.remove(at);
-        let (_, why) = host.refused(save, &json!({"base":base,"steps":fewer}));
+        let (_, why) = host.refused(
+            save,
+            &json!({"base":base,"compared":supplied,"steps":fewer}),
+        );
         assert!(why.contains(text(&missing["name"])), "{why}");
     }
     let mut early = steps.clone();
     early.swap(2, 4);
     assert!(
-        host.refused(save, &json!({"base":base,"steps":early}))
-            .1
-            .contains("Review")
+        host.refused(
+            save,
+            &json!({"base":base,"compared":supplied,"steps":early})
+        )
+        .1
+        .contains("Review")
     );
     steps[2]["purpose"] = json!("Keep both doors open.");
-    let mut before = json!({"base":base,"steps":steps});
+    let mut before = json!({"base":base,"compared":supplied,"steps":steps});
     for (index, scope) in [save, save, project_save.as_str(), project_save.as_str()]
         .into_iter()
         .enumerate()
@@ -2721,7 +2730,7 @@ fn a_copy_grants_nothing_even_when_restoring_the_same_text() {
         let mut body = if index == 0 {
             before.clone()
         } else {
-            json!({"base":base,"restore":supplied})
+            json!({"base":base,"compared":supplied,"restore":supplied})
         };
         body["requestId"] = json!(new_id());
         let saved = host.tap(scope, &body);
@@ -2730,7 +2739,7 @@ fn a_copy_grants_nothing_even_when_restoring_the_same_text() {
         if index == 0 {
             assert_eq!(host.refused(&project_save, &before).0, 409);
         }
-        before = json!({"base":base,"steps":steps});
+        before = json!({"base":base,"compared":supplied,"steps":steps});
         let copy = &saved
             .as_array()
             .unwrap()
@@ -2749,5 +2758,211 @@ fn a_copy_grants_nothing_even_when_restoring_the_same_text() {
     assert_eq!(
         place.rows("SELECT snapshot FROM workflow_versions").len(),
         4
+    );
+}
+
+fn editable_pack(place: &Place) -> (PathBuf, PathBuf) {
+    let moved = place.path("moved");
+    let program = moved.join("target/debug/orchard");
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    written_program::copy_program(&own(env!("CARGO_BIN_EXE_orchard")), &program);
+    let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for part in ["packs", "extensions"] {
+        assert!(
+            Command::new("cp")
+                .arg("-R")
+                .arg(built.join(part))
+                .arg(&moved)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    (program, moved.join("packs/engineering"))
+}
+
+fn edits_of(host: &Orchard, copy: Option<&Value>) -> Vec<Value> {
+    let packs = host.get("/api/packs");
+    let flow = copy.map(|c| &c["flow"]).unwrap_or_else(|| {
+        packs
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|p| p["workflows"].as_array().unwrap())
+            .find(|w| w["id"] == BUILD_A_CHANGE)
+            .unwrap()
+    });
+    flow["phases"].as_array().unwrap().iter().enumerate().map(|(i,step)| {
+        let id=copy.map_or_else(||json!(format!("pack/{}/{i}",text(&flow["fingerprint"]))), |c|c["stepIds"][i].clone());
+        json!({"id":id,"name":step["name"],"lane":step["partOf"],"purpose":step["purpose"],"proof":step["proof"]})
+    }).collect()
+}
+
+#[test]
+fn only_the_compared_pack_can_supply_a_copy_or_restore_it() {
+    let place = Place::new();
+    let (program, builtin) = editable_pack(&place);
+    let folder = place.path("packs/engineering");
+    fs::create_dir_all(folder.parent().unwrap()).unwrap();
+    fs::rename(&builtin, &folder).unwrap();
+    // The moved program needs a manifest beside it to look here for the other packs.
+    fs::create_dir(&builtin).unwrap();
+    fs::write(builtin.join("pack.json"), "{}").unwrap();
+    let file = folder.join("workflows/build-a-change/workflow.json");
+    let original = fs::read(&file).unwrap();
+    let mut pack: Value = serde_json::from_slice(&original).unwrap();
+    pack["phases"][1]["steps"][0]["purpose"] = json!("Only from this folder.");
+    fs::write(&file, pack.to_string()).unwrap();
+    let host = Orchard::start_build(&program, &place, None);
+    let project = host.add_project(&place);
+    let save = "/api/workflow-copies/all";
+    let a = host.fingerprint(BUILD_A_CHANGE);
+    let saved = host.tap(save, &json!({"base":a,"compared":a,"restore":a}));
+    let base = &saved[0]["flow"]["fingerprint"];
+    assert_eq!(saved[0]["target"], a);
+    let mut edit = edits_of(&host, Some(&saved[0]));
+    edit.insert(
+        4,
+        json!({"name":"Read through","lane":"Build","purpose":"Read.","proof":"Report."}),
+    );
+    pack["phases"][1]["steps"].as_array_mut().unwrap().insert(2,json!({"name":"Read through","purpose":"Write.","proof":"Report.","skills":[],"readOnly":false}));
+    fs::write(&file, pack.to_string()).unwrap();
+    let b = host.fingerprint(BUILD_A_CHANGE);
+    assert_ne!(a, b);
+    for body in [
+        json!({"base":base,"compared":a,"steps":edit}),
+        json!({"base":base,"compared":a,"restore":b}),
+        json!({"base":base,"compared":b,"restore":a}),
+    ] {
+        let (code, reason) = host.refused(save, &body);
+        assert_eq!(code, 409, "{reason}");
+        assert!(reason.contains("Compare"), "{reason}");
+    }
+    let updated = host.get("/api/workflow-copies");
+    assert_eq!(updated[0]["target"], b);
+    assert_eq!(updated[0]["flow"], saved[0]["flow"]);
+    assert!(updated[0]["blocked"].is_null());
+    let fork = format!("/api/workflow-copies/{project}");
+    let copies = host.tap(&fork, &json!({"base":base,"compared":b,"restore":b}));
+    let own = &copies[1];
+    let mut collision = edits_of(&host, Some(own));
+    assert_eq!(collision[4]["name"], "Read through");
+    collision[4].as_object_mut().unwrap().remove("id");
+    let (_, reason) = host.refused(
+        &fork,
+        &json!({"base":own["flow"]["fingerprint"],"compared":b,"steps":collision}),
+    );
+    assert!(reason.contains("Read through"), "{reason}");
+    fs::remove_dir_all(&builtin).unwrap();
+    fs::rename(&folder, &builtin).unwrap();
+    fs::write(
+        builtin.join("workflows/build-a-change/workflow.json"),
+        original,
+    )
+    .unwrap();
+    let blocked = host.get("/api/workflow-copies");
+    assert!(blocked[0]["blocked"].is_string());
+    assert!(blocked[1]["blocked"].is_string());
+    assert_eq!(blocked[0]["flow"], saved[0]["flow"]);
+    let make = format!("/api/projects/{project}/tasks");
+    let task = json!({
+        "title":"New","outcome":"Quiet","workflow":BUILD_A_CHANGE,
+        "design":"## Outcome\n\nQuiet.","fingerprint":own["flow"]["fingerprint"]
+    });
+    assert_eq!(host.refused(&make, &task).0, 404);
+    assert!(place.rows("SELECT id FROM tasks").is_empty());
+    fs::rename(&builtin, &folder).unwrap();
+    let available = host.get("/api/workflow-copies");
+    assert!(available[1]["blocked"].is_null());
+    assert_eq!(available[1]["flow"], own["flow"]);
+    host.tap(&make, &task);
+}
+
+#[test]
+fn a_preset_name_is_not_a_preset_and_optional_verify_stays_optional() {
+    let place = Place::new();
+    let (program, builtin) = editable_pack(&place);
+    let file = builtin.join("workflows/build-a-change/workflow.json");
+    let mut pack: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    pack["phases"][1]["steps"][1]["optional"] = json!("Only for this check.");
+    pack["phases"][1]["steps"].as_array_mut().unwrap().insert(2,json!({"name":"Read through","purpose":"Inspect.","proof":"Report.","skills":[],"readOnly":true,"ownAgent":true,"model":"small"}));
+    fs::write(&file, pack.to_string()).unwrap();
+    let host = Orchard::start_build(&program, &place, None);
+    let project = host.add_project(&place);
+    let shared = "/api/workflow-copies/all";
+    let supplied = host.fingerprint(BUILD_A_CHANGE);
+    let mut edits = edits_of(&host, None);
+    let required = edits.remove(4);
+    assert!(
+        host.refused(
+            shared,
+            &json!({"base":supplied,"compared":supplied,"steps":edits})
+        )
+        .1
+        .contains("Read through")
+    );
+    edits.insert(4, required);
+    let mut copy = host.tap(
+        shared,
+        &json!({"base":supplied,"compared":supplied,"steps":edits}),
+    )[0]
+    .clone();
+    let fork = format!("/api/workflow-copies/{project}");
+    for (i, path) in [shared, shared, fork.as_str(), fork.as_str()]
+        .iter()
+        .enumerate()
+    {
+        let mut steps = edits_of(&host, Some(&copy));
+        if i == 0 {
+            steps.remove(3);
+        }
+        steps[2]["purpose"] = json!(format!("Build {i}."));
+        let all = host.tap(
+            path,
+            &json!({"base":copy["flow"]["fingerprint"],"compared":supplied,"steps":steps}),
+        );
+        copy = all.as_array().unwrap().last().unwrap().clone();
+        assert_eq!(copy["flow"]["phases"][3]["name"], "Read through");
+        assert_eq!(copy["flow"]["phases"][4]["name"], "Review");
+    }
+}
+
+#[test]
+fn a_repeated_agreement_uses_the_receipt_before_todays_steps() {
+    let place = Place::new();
+    let host = Orchard::start(&place);
+    let project = host.add_project(&place);
+    host.add_lead(&project);
+    let path = format!("/api/projects/{project}/accepts");
+    let mut set = accepts(&host, BUILD_A_CHANGE, &["Verify"]);
+    set["requestId"] = json!(new_id());
+    let first = host.tap(&path, &set);
+    let mut steps = edits_of(&host, None);
+    steps.push(json!({"name":"Read through","lane":"Build","purpose":"Read.","proof":"Report."}));
+    let base = &set["fingerprint"];
+    host.tap(
+        "/api/workflow-copies/all",
+        &json!({"base":base,"compared":base,"steps":steps}),
+    );
+    let again = host.tap(&path, &set);
+    assert_eq!(
+        first["settings"][0]["number"],
+        again["settings"][0]["number"]
+    );
+    assert_eq!(again["settings"][0]["since"], "changed");
+    for field in ["fingerprint", "phases"] {
+        let mut other = set.clone();
+        other[field] = if field == "phases" {
+            json!([])
+        } else {
+            json!("changed")
+        };
+        host.refused(&path, &other);
+    }
+    assert_eq!(
+        place
+            .rows("SELECT CAST(number AS TEXT) FROM who_accepts")
+            .len(),
+        1
     );
 }

@@ -400,7 +400,28 @@ impl ProposalView {
     }
 }
 
+async fn proposal_receipt(
+    tx: &mut SqliteConnection,
+    lead: &Worker,
+    call: &str,
+) -> Result<Option<i64>> {
+    sqlx::query_scalar(
+        "SELECT number FROM proposals WHERE space=? AND phase=? AND generation=? AND call=?",
+    )
+    .bind(&lead.space)
+    .bind(&lead.phase)
+    .bind(lead.generation)
+    .bind(call)
+    .fetch_optional(tx)
+    .await
+}
+
 impl Store {
+    /// A retry in this run reads only its own receipt, even when today's workflows differ.
+    pub async fn proposed_before(&self, lead: &Worker, call: &str) -> Result<Option<i64>> {
+        proposal_receipt(&mut *self.0.acquire().await?, lead, call).await
+    }
+
     /// The Lead proposes a list for its project. It takes the place of the open one for the same
     /// `message` of the owner, which can be from before this run. A run that read what the owner
     /// wrote has to name one, or a second wish could erase the first. No task exists until the owner
@@ -435,15 +456,7 @@ impl Store {
             tx.commit().await?;
             return Ok(Proposed::Fenced);
         }
-        let before: Option<i64> = sqlx::query_scalar(
-            "SELECT number FROM proposals WHERE space=? AND phase=? AND generation=? AND call=?",
-        )
-        .bind(space)
-        .bind(phase)
-        .bind(generation)
-        .bind(call)
-        .fetch_optional(&mut *tx)
-        .await?;
+        let before = proposal_receipt(&mut tx, lead, call).await?;
         if let Some(before) = before {
             return Ok(Proposed::Open(before));
         }
