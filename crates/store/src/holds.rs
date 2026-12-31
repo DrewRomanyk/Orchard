@@ -114,7 +114,12 @@ async fn own_hold(
 
 /// Cancel a merge on its way. A tap made before the hold cannot wait out the hold.
 /// After release a rule needs a complete look that began after the release.
-async fn changed_hold(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<()> {
+async fn changed_hold(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    receipt: Option<(&str, &str)>,
+) -> Result<()> {
     sqlx::query(&format!(
         "UPDATE artifacts SET merge_after=reading+1, reading=reading+1, look_after_hold=looks
         WHERE space=?1 AND id IN {SAME}"
@@ -123,12 +128,12 @@ async fn changed_hold(tx: &mut SqliteConnection, space: &str, artifact: &str) ->
     .bind(artifact)
     .execute(&mut *tx)
     .await?;
-    stop_waiting(tx, space, Stop::Hold(artifact)).await?;
+    stop_waiting(tx, space, Stop::Hold(artifact, receipt)).await?;
     Ok(())
 }
 
 pub(crate) enum Stop<'a> {
-    Hold(&'a str),
+    Hold(&'a str, Option<(&'a str, &'a str)>),
     Moved(&'a str),
     Restart(i64),
 }
@@ -140,8 +145,12 @@ pub(crate) async fn stop_waiting(
     space: &str,
     why: Stop<'_>,
 ) -> Result<usize> {
+    let receipt = match why {
+        Stop::Hold(_, receipt) => receipt,
+        _ => None,
+    };
     let (artifact, siblings, now, says) = match why {
-        Stop::Hold(id) => (
+        Stop::Hold(id, _) => (
             Some(id),
             true,
             None,
@@ -162,7 +171,8 @@ pub(crate) async fn stop_waiting(
     };
     let stopped: Vec<String> = sqlx::query_scalar(&format!(
         "UPDATE artifact_actions SET state='refused',merge_send='stopped',merge_grounds=NULL,
-            ended_at=coalesce(?4,CAST(unixepoch('subsec')*1000 AS INTEGER)),says=?5
+            ended_at=coalesce(?4,CAST(unixepoch('subsec')*1000 AS INTEGER)),
+            says=iif(artifact=?2 AND id=?6,?7,?5)
         WHERE space=?1 AND state='running' AND merge_send='waiting'
         AND (?2 IS NULL OR artifact=?2 OR (?3 AND artifact IN {SAME})) RETURNING id"
     ))
@@ -171,6 +181,8 @@ pub(crate) async fn stop_waiting(
     .bind(siblings)
     .bind(now)
     .bind(says)
+    .bind(receipt.map(|(id, _)| id))
+    .bind(receipt.map(|(_, says)| says))
     .fetch_all(&mut *tx)
     .await?;
     for id in &stopped {
@@ -208,7 +220,7 @@ pub(crate) async fn mark_if_held(
             .fetch_one(&mut *tx)
             .await?;
     match held {
-        true => changed_hold(tx, space, artifact).await,
+        true => changed_hold(tx, space, artifact, None).await,
         false => Ok(()),
     }
 }
@@ -262,7 +274,7 @@ async fn address(
     }
     let own = own_hold(tx, space, id).await?.is_some();
     if old.is_some() && (own || at_source(tx, space, id).await?) {
-        changed_hold(tx, space, id).await?;
+        changed_hold(tx, space, id, None).await?;
     }
     sqlx::query("DELETE FROM artifact_addresses WHERE space=? AND artifact=?")
         .bind(space)
@@ -277,7 +289,7 @@ async fn address(
             .execute(&mut *tx)
             .await?;
         if own {
-            changed_hold(tx, space, id).await?;
+            changed_hold(tx, space, id, None).await?;
         }
     }
     Ok(())
@@ -405,7 +417,7 @@ async fn set_source(
 /// answer of a broken batch. A hold must already count between those looks.
 pub enum Observation<'a> {
     Reading(i64, &'a Look, Option<&'a MergeOf>),
-    Held,
+    Held(Option<(&'a str, &'a str)>),
 }
 
 async fn observe(
@@ -452,7 +464,11 @@ async fn observe(
     }
     if !at_source(tx, space, artifact).await? {
         set_source(tx, space, artifact, Some("yes")).await?;
-        changed_hold(tx, space, artifact).await?;
+        let receipt = match answer {
+            Observation::Held(receipt) => receipt,
+            Observation::Reading(..) => None,
+        };
+        changed_hold(tx, space, artifact, receipt).await?;
     }
     Ok(())
 }
@@ -505,7 +521,7 @@ impl Store {
             Some(hold) => hold.number,
             None => {
                 let now = tick(&mut tx).await?;
-                changed_hold(&mut tx, tap.space, artifact).await?;
+                changed_hold(&mut tx, tap.space, artifact, None).await?;
                 keep_hold(&mut tx, tap.space, artifact, (tap.owner, now)).await?
             }
         };
@@ -542,7 +558,7 @@ impl Store {
         let Some(there) = there else {
             return Ok(Refusal::Outdated.into());
         };
-        changed_hold(&mut tx, tap.space, &there).await?;
+        changed_hold(&mut tx, tap.space, &there, None).await?;
         sqlx::query(
             "DELETE FROM artifact_addresses WHERE space=?1 AND artifact=?2 AND NOT EXISTS
             (SELECT 1 FROM artifacts WHERE space=?1 AND id=?2)",
@@ -597,7 +613,7 @@ pub(crate) async fn read_hold(
     .execute(&mut *tx)
     .await?;
     if was != (says == "yes") {
-        changed_hold(tx, space, artifact).await?;
+        changed_hold(tx, space, artifact, None).await?;
     }
     // This complete answer can itself show that the label went away. A look
     // from before an Orchard release cannot answer for what happened after it.

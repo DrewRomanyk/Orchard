@@ -427,9 +427,10 @@ impl Orchard {
         let (mut id, acted, decision) = ran
             .await
             .unwrap_or_else(|why| (old, Acted::Refused(why), Decision::Failed));
-        if let Acted::Held(_, _) = &acted {
+        if let Acted::Held(why, _) = &acted {
+            let receipt = id.as_deref().map(|id| (id, why.as_str()));
             self.store
-                .observe_merge(SPACE, artifact, orchard_store::Observation::Held)
+                .observe_merge(SPACE, artifact, orchard_store::Observation::Held(receipt))
                 .await?;
         }
         if let Some(plan) = pending {

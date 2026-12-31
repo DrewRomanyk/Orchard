@@ -1061,6 +1061,44 @@ async fn a_comment_on_its_way_goes_on_although_somebody_holds_the_merge() -> Res
 }
 
 #[tokio::test]
+async fn a_label_stops_both_reservations_but_only_one_saw_it() -> Result<()> {
+    let mut change = Change::open().await?;
+    let sibling = change.letter("9", ADDRESS).await?;
+    change.at(&sibling, ADDRESS, good("one")).await?;
+    let first = change.plan().await?.unwrap();
+    let store = &change.desk.store;
+    let id = store.send_prepared("home", &first, 9).await?.unwrap();
+    let source = std::mem::replace(&mut change.id, sibling);
+    let second = change.plan().await?.unwrap();
+    let other = store.send_prepared("home", &second, 9).await?.unwrap();
+    let why = "The label “wait”, set by mira.";
+    let saw = orchard_store::Observation::Held(Some((&id, why)));
+    store.observe_merge("home", &source, saw).await?;
+    for (op, words) in [
+        (&id, why),
+        (&other, "A hold stopped this merge before it was sent."),
+    ] {
+        let (state, says, tries): (String, String, i64) = sqlx::query_as(
+            "SELECT x.merge_send,x.says,a.in_a_row FROM artifact_actions x JOIN artifacts a
+            ON x.space=a.space AND x.artifact=a.id WHERE x.id=?",
+        )
+        .bind(op)
+        .fetch_one(&change.desk.raw)
+        .await?;
+        assert_eq!(state, "stopped");
+        assert_eq!(says, words);
+        assert_eq!(tries, 0);
+    }
+    change.at(&source, ADDRESS, good("one")).await?;
+    change.reads(&good("one")).await?;
+    assert!(change.plan().await?.is_some());
+    change.id = source;
+    change.reads(&good("one")).await?;
+    assert!(change.plan().await?.is_some());
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_hold_seen_by_the_program_counts_until_a_complete_look() -> Result<()> {
     for alias in [false, true] {
         let change = Change::open().await?;
@@ -1073,7 +1111,7 @@ async fn a_hold_seen_by_the_program_counts_until_a_complete_look() -> Result<()>
         change
             .desk
             .store
-            .observe_merge("home", &card, orchard_store::Observation::Held)
+            .observe_merge("home", &card, orchard_store::Observation::Held(None))
             .await?;
         change
             .rests_as(Merging::Held, "reported by the program")
@@ -1566,7 +1604,7 @@ async fn the_last_check_saw_a_different_commit_held() -> Result<()> {
     change
         .desk
         .store
-        .observe_merge("home", &change.id, orchard_store::Observation::Held)
+        .observe_merge("home", &change.id, orchard_store::Observation::Held(None))
         .await?;
     refused(change.taps(MERGE).await?, Refusal::Held);
     for commit in ["two", "three", "between"] {
