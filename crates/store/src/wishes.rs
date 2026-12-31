@@ -206,6 +206,16 @@ pub struct ToCreate {
 }
 
 impl ToCreate {
+    /// A hidden way of opening stops every right. Only a right that needs a request
+    /// also needs that request to describe the current way.
+    pub fn opens_with(&self, how: Option<&str>) -> bool {
+        how.is_some_and(|how| {
+            self.required_how
+                .as_deref()
+                .is_none_or(|required| required == how)
+        })
+    }
+
     pub fn needs_wish(who: Who, is_new: bool) -> bool {
         who != Who::ByItself || !is_new
     }

@@ -66,9 +66,13 @@ impl Office {
 
     /// The right that counts from now on. All of them have the same words.
     async fn allow(&self, who: Who) -> Result<()> {
+        self.allow_form(who, true).await
+    }
+
+    async fn allow_form(&self, who: Who, draft: bool) -> Result<()> {
         let right = Right {
             who,
-            draft: true,
+            draft,
             words: false,
             bound: Bound::default(),
         };
@@ -4617,5 +4621,188 @@ async fn a_draft_right_never_outlives_a_person_setting() -> Result<()> {
         assert_eq!(office.due(&another).await?, None);
         assert_eq!(store.may_ask("home", shown).await?, Err(Stops::RuleEnded));
     }
+    Ok(())
+}
+
+/// A linked pull request can be merging independently of the work that a right opens.
+async fn linked_request(office: &Office, task: &str, state: &str) -> Result<Option<String>> {
+    if state == "none" {
+        return Ok(None);
+    }
+    let store = &office.desk.store;
+    let id = office.adds(task, KIND, task, ADDRESS).await?;
+    office.reads(&id, ADDRESS, "linked", Some(false)).await?;
+    if state != "open" {
+        let mut kind = kind();
+        kind.acts.insert(
+            "merge".into(),
+            outside::as_the_kind_has_it("merge", "files"),
+        );
+        let there = store.artifact("home", &id).await?.unwrap().artifact;
+        let new = NewAction {
+            artifact: &id,
+            action: "merge",
+            runs: "merge",
+            given: &Values::new(),
+            input: &Values::new(),
+            version: &there.version,
+            reading: there.reading,
+            shown: "files",
+            kind: &kind,
+            words: &words(),
+            operation: &outside::request(),
+            proposal: None,
+            again_of: None,
+            names: &[],
+            tasks: &[task.into()],
+            retry_of: None,
+        };
+        let action = done(store.begin_action(tap(), new, 9).await?);
+        if state == "merged" {
+            office.ends(&action, ActionState::Did).await?;
+            office.reads(&id, ADDRESS, "merged", Some(false)).await?;
+        }
+    }
+    Ok(Some(id))
+}
+
+async fn in_progress(store: &Store, id: Option<&str>) -> Result<bool> {
+    let Some(id) = id else { return Ok(false) };
+    let there = store.artifact("home", id).await?.unwrap().artifact;
+    Ok(store.action_progress("home", &there, "merge").await?
+        == Some(orchard_store::ActionProgress::Running))
+}
+
+#[tokio::test]
+async fn every_combination_of_opening_and_merging_matches_the_real_selection() -> Result<()> {
+    let mut lists = std::collections::BTreeSet::new();
+    let mut rows = 0;
+    for (right, who) in [
+        ("none", Who::Owner),
+        ("worker", Who::Worker),
+        ("design", Who::Owner),
+        ("automatic", Who::ByItself),
+    ] {
+        for place in ["active", "paused", "local"] {
+            let office = Office::open(Who::Owner).await?;
+            if who != Who::Owner {
+                // The worker’s right opens a draft and the automatic right opens a ready request.
+                office.allow_form(who, who == Who::Worker).await?;
+            }
+            let desk = &office.desk;
+            let store = &desk.store;
+            let mut cases = Vec::new();
+            for linked in ["none", "open", "merging", "merged"] {
+                for only in [false, true] {
+                    let title = format!("{right} {place} {linked} {only}");
+                    let task = if right == "design" {
+                        office.drafts(&title).await?
+                    } else {
+                        desk.ready(&title).await?
+                    };
+                    let mut commit = "base";
+                    let mut result = String::new();
+                    for position in 0..PHASES.len() {
+                        let worker = done(desk.start_from(&task, position, commit).await?);
+                        store.lease(&worker.worker, order().policy).await?;
+                        if position == 0 {
+                            office.asks(&worker.worker, &task, "Open it.").await?;
+                        }
+                        commit = "changed";
+                        result = desk.propose_files(&worker, commit).await?;
+                        if position + 1 < PHASES.len() {
+                            done(desk.decide(store, tap(), &result).await?);
+                        }
+                    }
+                    let id = linked_request(&office, &task, linked).await?;
+                    cases.push((title, task, result, id, linked, only));
+                }
+            }
+            if place == "paused" {
+                done(
+                    store
+                        .pause(tap(), &desk.project, 0, Running::MayFinish)
+                        .await?,
+                );
+            } else if place == "local" {
+                let at = store.projects("home").await?.remove(0).upstream.unwrap();
+                done(
+                    store
+                        .set_upstream(tap(), &desk.project, None, Some(&at))
+                        .await?,
+                );
+            }
+            let draft = store
+                .create_rule("home", &desk.project)
+                .await?
+                .is_some_and(|rule| rule.right.draft);
+            let mut pictures = Vec::new();
+            for (title, task, result, id, linked, only) in &cases {
+                let projected = store.on_acceptance("home", task, result).await?;
+                let merges = in_progress(store, id.as_deref()).await?;
+                assert_eq!(merges, *linked == "merging", "{title}");
+                let verdict = if *only {
+                    Verdict::OnlyAccept {
+                        despite_checks: false,
+                    }
+                } else {
+                    Verdict::Accept {
+                        despite_checks: false,
+                    }
+                };
+                done(
+                    store
+                        .decide(
+                            tap(),
+                            Decide {
+                                result,
+                                commit: "changed",
+                                publication: 1,
+                                checks: &[],
+                                verdict,
+                                note: "",
+                            },
+                        )
+                        .await?,
+                );
+                pictures.push((projected.filter(|_| !only), merges));
+            }
+            if place == "paused" {
+                assert!(store.to_create("home").await?.is_empty());
+                done(store.go_on(tap(), &desk.project, 1, &[]).await?);
+            }
+            let due = store.to_create("home").await?;
+            for ((title, task, _, id, _, only), (projected, merges)) in
+                cases.into_iter().zip(pictures)
+            {
+                let after = due.iter().find(|one| one.task == task);
+                assert_eq!(merges, in_progress(store, id.as_deref()).await?, "{title}");
+                for how in [Some(HOW), None, Some("changed since the request")] {
+                    let select = |one: &ToCreate| {
+                        one.opens_with(how)
+                            .then_some((one.rule.is_design() || draft, place == "paused"))
+                    };
+                    let opens = projected.as_ref().and_then(select);
+                    assert_eq!(opens, after.and_then(select), "{title} {how:?}");
+                    let expected = !only
+                        && place != "local"
+                        && right != "none"
+                        // A new pause ends an earlier design right, but only delays a project right.
+                        && !(right == "design" && place == "paused")
+                        && how.is_some()
+                        && (right != "worker" || how == Some(HOW));
+                    assert_eq!(
+                        opens,
+                        expected
+                            .then_some((matches!(right, "design" | "worker"), place == "paused")),
+                        "{title} {how:?}"
+                    );
+                    lists.insert((opens, merges));
+                    rows += 1;
+                }
+            }
+        }
+    }
+    assert_eq!((rows, lists.len()), (288, 10));
     Ok(())
 }

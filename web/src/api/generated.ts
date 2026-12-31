@@ -130,7 +130,15 @@ export type AcceptSetting = {
 /** `lead_when_sure` is the Lead, and the owner as soon as something speaks against it. */
 export type AcceptWho = "owner" | "lead_when_sure";
 
-export type AcceptanceEffect = "nothing" | "opens" | "merges";
+/** The target and timing are part of the decision. Progress towards it changes only the sentence. */
+export type AcceptanceEffect = {
+  kind: AcceptanceKind,
+  target: string,
+  later: boolean,
+  says: string,
+};
+
+export type AcceptanceKind = "open" | "draft" | "merge" | "send";
 
 export type Account = {
   id: string,
@@ -286,13 +294,12 @@ export type AddBranch = {
   branch: string,
 };
 
-/** What the three possible taps on the final result mean now. No right is granted here. */
+/** What each possible tap on the final result means now. No right is granted here. */
 export type AfterAcceptance = {
-  /** What a plain Accept does. Progress within that action does not change the decision. */
-  effect: AcceptanceEffect,
-  accept: string,
-  onlyAccept: string,
-  send: string,
+  accept: Array<AcceptanceEffect>,
+  onlyAccept: Array<AcceptanceEffect>,
+  send: Array<AcceptanceEffect>,
+  nothing: string,
   /** This exact work is in a draft or on its way there already. */
   hasWork: boolean,
 };
@@ -6559,7 +6566,8 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent", drafts: "YesToDrafts", optional: "LineOptional" },
   AcceptSetting: { phases: "AcceptBy", since: "SinceSet", changes: "WorkflowChange" },
   AcceptWho: ["owner", "lead_when_sure"],
-  AcceptanceEffect: ["nothing", "opens", "merges"],
+  AcceptanceEffect: { kind: "AcceptanceKind" },
+  AcceptanceKind: ["open", "draft", "merge", "send"],
   Account: { kind: "AccountKind", billed: "Billed", budget: "Budget", starts: "Starts", cannot: "Cannot", kept: "KeptAnswer", limit: "UsageLimit", atLimit: "LimitChoice", keeps: "KeepsRest", byUse: "PaidByUse" },
   AccountKind: ["stand_in", "codex", "antigravity", "claude"],
   ActOnArtifact: { input: "InputValue", byItself: "ActsThen" },
@@ -6567,7 +6575,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ActionRule: { who: "WhoMay", conditions: "Condition", input: "InputLimit", again: "Again", kept: "KeptForPerson" },
   ActionState: ["asks", "declined", "outdated", "running", "asked", "did", "refused", "unsure", "did_not"],
   ActsThen: { who: "WhoMay" },
-  AfterAcceptance: { effect: "AcceptanceEffect" },
+  AfterAcceptance: { accept: "AcceptanceEffect", onlyAccept: "AcceptanceEffect", send: "AcceptanceEffect" },
   AfterDraft: { byItself: "ActsThen" },
   AfterLimit: { next: "NextAtLimit", step: "LimitStep", asks: "Asks" },
   Agent: { asks: "Asks" },

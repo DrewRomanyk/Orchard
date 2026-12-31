@@ -429,18 +429,49 @@ impl Orchard {
         }))
     }
 
-    /// Before and after acceptance, an outdated request cannot keep the owner out of the loop.
-    pub(super) async fn opens_itself(&self, one: &ToCreate, project: &ProjectView) -> bool {
+    async fn selected_rule(&self, one: &ToCreate) -> Reply<Option<CreateRule>> {
+        let rule = if one.rule.is_design() {
+            self.store.draft_rule(SPACE, &one.task).await?
+        } else {
+            self.store.create_rule(SPACE, &one.project).await?
+        };
+        Ok(rule.filter(|rule| rule.number == one.rule.number()))
+    }
+
+    /// Before and after acceptance use the same way of opening, including a hidden one.
+    pub(super) async fn opening(
+        &self,
+        one: &ToCreate,
+        project: &ProjectView,
+    ) -> Reply<Option<AcceptanceKind>> {
         if one.needs.is_some() || one.came_back.is_some() {
-            return false;
+            return Ok(None);
         }
-        match &one.required_how {
-            None => true,
-            Some(required) => self
-                .how_now(project)
-                .await
-                .is_ok_and(|(how, _)| how == *required),
+        let current = self.how_now(project).await.ok();
+        if !one.opens_with(current.as_ref().map(|(how, _)| how.as_str())) {
+            return Ok(None);
         }
+        let Some(rule) = self.selected_rule(one).await? else {
+            return Ok(None);
+        };
+        let Some((how, Some(new))) = current else {
+            return Ok(None);
+        };
+        let Some(creates) = new.creates else {
+            return Ok(None);
+        };
+        if new.known.kind.name != rule.kind || new.known.shown(&creates) != rule.digest {
+            return Ok(None);
+        }
+        let wish = self.store.wish(SPACE, &one.task).await?;
+        let wish = wish
+            .as_ref()
+            .filter(|wish| one.wish.as_ref() == Some(&wish.id) && wish.how == how);
+        Ok(Some(if as_draft(&rule.right, wish, Some(&creates)) {
+            AcceptanceKind::Draft
+        } else {
+            AcceptanceKind::Open
+        }))
     }
 
     async fn is_covered(&self, task: &str) -> Reply<bool> {
@@ -989,16 +1020,10 @@ impl Orchard {
 
     /// Everything that the owner's own form compares, compared by the right that they gave.
     async fn create_one(&self, one: &ToCreate) -> Reply<()> {
-        let of_design = one.rule.is_design();
-        let rule = match of_design {
-            true => self.store.draft_rule(SPACE, &one.task).await?,
-            false => self.store.create_rule(SPACE, &one.project).await?,
-        };
-        // Another one is for what comes after it, so it covers this only if it is selected again.
-        let Some(rule) = rule.filter(|rule| rule.number == one.rule.number()) else {
+        let Some(rule) = self.selected_rule(one).await? else {
             return Ok(());
         };
-        if of_design {
+        if one.rule.is_design() {
             if one.needs.is_some() {
                 return Ok(());
             }
@@ -1015,7 +1040,9 @@ impl Orchard {
         };
         let wish = self.store.wish(SPACE, &one.task).await?;
         let wish = wish.filter(|wish| wish.state == WishState::Asks && wish.how == how);
-        if wish.is_none() && ToCreate::needs_wish(rule.right.who, one.is_new) {
+        if !one.opens_with(Some(&how))
+            || (wish.is_none() && ToCreate::needs_wish(rule.right.who, one.is_new))
+        {
             return Ok(());
         }
         if let Some(needs) = &one.needs {
@@ -1231,6 +1258,19 @@ fn nothing_against(now: &Bound) -> Work<'_> {
     }
 }
 
+fn as_draft(right: &Right, wish: Option<&WishView>, creates: Option<&Effective>) -> bool {
+    // The sentence names the wish for a draft only together with their words.
+    let wish = wish.filter(|_| right.words);
+    let wants = wish.and_then(|wish| wish.input.get("draft")) == Some(&Value::YesNo(true));
+    match begins(creates, "draft") {
+        Some((Value::YesNo(fixed), true)) => *fixed,
+        starts => {
+            let starts = matches!(starts, Some((Value::YesNo(true), _)));
+            right.draft || wants || starts
+        }
+    }
+}
+
 /// What leaves by a right. The commit never has a word of an agent, and the rest only if the owner said
 /// yes to words that they did not read.
 fn to_send(right: &Right, wish: Option<&WishView>, ready: &Ready) -> store::NewSending {
@@ -1247,16 +1287,7 @@ fn to_send(right: &Right, wish: Option<&WishView>, ready: &Ready) -> store::NewS
     let title = theirs("title").filter(|title| **title != ready.title);
     let words = theirs("text").map(|text| format!("{text}\n\n{}", signed(&sends.credit)));
     let words = words.or_else(|| own("text"));
-    // The sentence names the wish for a draft only together with their words.
-    let wish = wish.filter(|_| right.words);
-    let wants = wish.and_then(|wish| wish.input.get("draft")) == Some(&Value::YesNo(true));
-    let draft = match begins(creates, "draft") {
-        Some((Value::YesNo(fixed), true)) => *fixed,
-        starts => {
-            let starts = matches!(starts, Some((Value::YesNo(true), _)));
-            right.draft || wants || starts
-        }
-    };
+    let draft = as_draft(right, wish, creates);
     new_sending(
         sends,
         (ready.title.clone(), title.cloned()),

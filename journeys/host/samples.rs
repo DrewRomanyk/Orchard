@@ -2894,10 +2894,10 @@ pub fn full_task() -> Task {
         }),
         rules_rest: Some(rules_rest()),
         after_acceptance: Some(AfterAcceptance {
-            effect: AcceptanceEffect::Nothing,
-            accept: s("Accepting sends nothing."),
-            only_accept: s("Accepting sends nothing."),
-            send: s("Orchard will try to send the change to GitHub."),
+            accept: vec![acceptance_effect()],
+            only_accept: vec![],
+            send: vec![],
+            nothing: s("Accepting sends nothing."),
             has_work: false,
         }),
         merging: Some(s("The merge is in progress.")),
@@ -3666,5 +3666,14 @@ pub fn phase_wait() -> PhaseWait {
         ends_at: Some(s(AT)),
         ended: Some(s("New menu is gone.")),
         needs_tap: Some(s("Codex starts nothing by itself.")),
+    }
+}
+
+pub fn acceptance_effect() -> AcceptanceEffect {
+    AcceptanceEffect {
+        kind: AcceptanceKind::Draft,
+        target: s("github.com/tide/timer/main@abcdef"),
+        later: true,
+        says: s("Orchard can open a draft when the project goes on."),
     }
 }

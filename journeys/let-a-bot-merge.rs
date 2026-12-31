@@ -607,20 +607,24 @@ fn a_linked_merge_comes_before_the_missing_project_repository() {
         }
     }
     let local = &host.task(task)["afterAcceptance"];
-    assert_eq!(local["accept"], table["linked"][3]["before"]);
-    assert_eq!(local["effect"], table["linked"][3]["effect"]);
+    assert_eq!(local["nothing"], table["linked"][3]["before"]);
+    assert_eq!(local["accept"], json!([]));
     hold.on();
     doors.add(42);
     hold.until_there();
     let shown = host.task(task);
     assert_eq!(shown["merging"], table["linked"][0]["before"]);
-    let sentence = &shown["afterAcceptance"]["accept"];
+    let effects = &shown["afterAcceptance"]["accept"];
     host.accept(task, last, true);
     hold.go_on();
-    assert_eq!(sentence, &table["linked"][0]["before"]);
+    assert_eq!(effects.as_array().unwrap().len(), 1);
+    assert_eq!(effects[0]["kind"], "merge");
     assert_eq!(
-        shown["afterAcceptance"]["effect"],
-        table["linked"][0]["effect"]
+        effects[0]["says"],
+        format!(
+            "ridgeline/doors#42 — {}",
+            text(&table["linked"][0]["before"])
+        )
     );
     assert_eq!(host.task(task)["pullRequest"], Value::Null);
     assert!(doors.host.stop().success());

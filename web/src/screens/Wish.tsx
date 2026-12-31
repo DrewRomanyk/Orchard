@@ -1,5 +1,5 @@
 import * as paths from "../api/paths.ts";
-import type { DeclineWish, LetRuleCount, PutWishAway, SaidNo, Task, Wish, WishBy, WishToSend } from "../api/types.ts";
+import type { AfterAcceptance, DeclineWish, LetRuleCount, PutWishAway, SaidNo, Task, Wish, WishBy, WishToSend } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, More, Quote, When } from "../ui/parts.tsx";
@@ -40,7 +40,7 @@ export function Asked({ task, wish: { id, by, state, why, problem, at } }: { tas
           <>
             {reason}
             {!problem && task.afterAcceptance && (
-              <p className="text-sm text-muted-foreground">{task.afterAcceptance.accept}</p>
+              <p className="text-sm text-muted-foreground"><Effects after={task.afterAcceptance} tap="accept" /></p>
             )}
             {decline}
           </>
@@ -108,4 +108,11 @@ export function Theirs({ task, wish: { id, by, gave, why, problem }, own, busy, 
       </div>
     </div>
   );
+}
+
+export function Effects({ after, tap }: { after: AfterAcceptance; tap: "accept" | "onlyAccept" | "send" }) {
+  const effects = after[tap];
+  return effects.length ? effects.map(({ kind, target, says }) => (
+    <span key={kind + target} className="block wrap-anywhere"><Inert text={says} /></span>
+  )) : after.nothing;
 }

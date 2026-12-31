@@ -13,15 +13,16 @@
     { "upstream": false, "before": "Merge the change yourself after accepting.", "effect": "nothing" }
   ],
   "opening": [
-    { "who": "by_itself", "paused": true, "right": true, "reachable": true, "tap": "accept", "opens": true, "before": "Accepting sends nothing now. Orchard opens the pull request when the project goes on." },
+    { "who": "by_itself", "hidden": true, "right": false, "reachable": true, "tap": "accept", "opens": false, "before": "Accepting sends nothing." },
+    { "who": "by_itself", "paused": true, "right": true, "reachable": true, "tap": "accept", "opens": true, "before": "Accepting sends nothing now. When the project goes on, Orchard can open a pull request for {task} in tide/timer if its conditions are met." },
     { "who": "worker", "asks": true, "outdated": true, "right": false, "reachable": true, "tap": "accept", "opens": false, "before": "Accepting sends nothing." },
     { "who": "worker", "right": false, "reachable": false, "tap": "accept", "opens": false, "before": "Accepting sends nothing." },
-    { "who": "by_itself", "right": true, "reachable": false, "tap": "accept", "opens": true, "before": "Your rule can open a pull request if GitHub answers and the change meets its conditions." },
+    { "who": "by_itself", "right": true, "reachable": false, "tap": "accept", "opens": true, "before": "Orchard can open a pull request for {task} in tide/timer if its conditions are met." },
     { "who": "worker", "right": false, "reachable": true, "tap": "send", "opens": true, "before": "Orchard will try to send the change to GitHub." },
     { "who": "by_itself", "right": true, "reachable": true, "tap": "send", "opens": true, "before": "Orchard will try to send the change to GitHub." },
-    { "who": "worker", "asks": true, "right": true, "reachable": true, "tap": "accept", "opens": true, "before": "Your rule can open a pull request if GitHub answers and the change meets its conditions." },
-    { "who": "worker", "asks": true, "right": true, "reachable": false, "tap": "accept", "opens": true, "before": "Your rule can open a pull request if GitHub answers and the change meets its conditions." },
-    { "who": "by_itself", "right": true, "reachable": true, "tap": "accept", "opens": true, "before": "Your rule can open a pull request if GitHub answers and the change meets its conditions." },
+    { "who": "worker", "asks": true, "right": true, "reachable": true, "tap": "accept", "opens": true, "before": "Orchard can open a pull request for {task} in tide/timer if its conditions are met." },
+    { "who": "worker", "asks": true, "right": true, "reachable": false, "tap": "accept", "opens": true, "before": "Orchard can open a pull request for {task} in tide/timer if its conditions are met." },
+    { "who": "by_itself", "right": true, "reachable": true, "tap": "accept", "opens": true, "before": "Orchard can open a pull request for {task} in tide/timer if its conditions are met." },
     { "who": "by_itself", "sent": true, "right": false, "reachable": true, "tap": "accept", "opens": false, "before": "Accepting sends nothing." },
     { "who": "by_itself", "right": true, "reachable": true, "tap": "onlyAccept", "opens": false, "before": "Accepting sends nothing." }
   ]

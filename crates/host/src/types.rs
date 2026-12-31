@@ -313,7 +313,7 @@ words! {
     /// `half` did not get to the end. It goes on only with Finish. Of one that was `opened`,
     /// `stands` says how it is now.
     enum SendingState { Sending, Half, Opened, }
-    enum AcceptanceEffect { Nothing, Opens, Merges, }
+    enum AcceptanceKind { Open, Draft, Merge, Send, }
     enum Stands { Open, Closed, Merged, }
     /// Who wants to open a pull request. `rule` means that nobody asked: a right of the owner lets it
     /// happen by itself, and something spoke against it.
@@ -973,13 +973,20 @@ sent! {
     /// Which task a short name is about.
     struct FoundTask { task_id: Id, }
 
-    /// What the three possible taps on the final result mean now. No right is granted here.
+    /// The target and timing are part of the decision. Progress towards it changes only the sentence.
+    struct AcceptanceEffect {
+        kind: AcceptanceKind,
+        target: String,
+        later: bool,
+        says: String,
+    }
+
+    /// What each possible tap on the final result means now. No right is granted here.
     struct AfterAcceptance {
-        /// What a plain Accept does. Progress within that action does not change the decision.
-        effect: AcceptanceEffect,
-        accept: String,
-        only_accept: String,
-        send: String,
+        accept: Vec<AcceptanceEffect>,
+        only_accept: Vec<AcceptanceEffect>,
+        send: Vec<AcceptanceEffect>,
+        nothing: String,
         /// This exact work is in a draft or on its way there already.
         has_work: bool,
     }

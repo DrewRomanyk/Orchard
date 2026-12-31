@@ -896,14 +896,20 @@ fn the_last_yes_names_a_draft_that_the_design_can_open() {
     orchard.accept(&task, "Verify", true);
     orchard.start_phase(&task, "Review");
     let shown = orchard.until_status(&task, "Review", "result");
-    let sentence = &shown["afterAcceptance"]["accept"];
+    let effects = &shown["afterAcceptance"]["accept"];
     assert!(desk.asked("create").is_empty());
     orchard.accept(&task, "Review", true);
     hold.go_on();
     let sent = desk.is_there_once(&orchard, &task);
     assert_eq!(sent["draft"], true);
+    assert_eq!(effects.as_array().unwrap().len(), 1);
+    assert_eq!(effects[0]["kind"], "draft");
+    assert_eq!(effects[0]["later"], false);
     assert_eq!(
-        sentence,
-        "The approved design allows a draft if the change meets its conditions."
+        effects[0]["says"],
+        format!(
+            "Orchard can open a draft for {} in tide/timer if its conditions are met.",
+            text(&shown["shortName"])
+        )
     );
 }

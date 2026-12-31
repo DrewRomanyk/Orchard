@@ -2335,7 +2335,7 @@ finish
 
 #[test]
 fn what_accept_says_is_checked_against_what_opens() {
-    opening_cases(|row| row["paused"] != true && row["outdated"] != true);
+    opening_cases(|row| row["paused"] != true && row["outdated"] != true && row["hidden"] != true);
 }
 
 #[test]
@@ -2346,6 +2346,11 @@ fn what_accept_says_while_the_project_is_paused() {
 #[test]
 fn what_accept_says_about_an_outdated_request() {
     opening_cases(|row| row["outdated"] == true);
+}
+
+#[test]
+fn a_hidden_way_of_opening_cannot_keep_the_owner_out_of_the_loop() {
+    opening_cases(|row| row["hidden"] == true);
 }
 
 fn opening_cases(include: impl Fn(&Value) -> bool) {
@@ -2411,12 +2416,30 @@ fn opening_cases(include: impl Fn(&Value) -> bool) {
         if row["paused"] == true {
             pause(&orchard, &project);
         }
+        if row["hidden"] == true {
+            differs(&orchard, json!({"create": {"hide": true}}), json!({}));
+        }
         if row["outdated"] == true {
             differs(&orchard, json!({"create": {"title": "Open it"}}), json!({}));
             assert_eq!(orchard.task(&task)["wish"]["state"], "old");
         }
         let shown = orchard.task(&task);
-        let sentence = &shown["afterAcceptance"][tap];
+        let preview = &shown["afterAcceptance"];
+        let effects = preview[tap].as_array().unwrap();
+        let sentence = effects
+            .first()
+            .map_or(&preview["nothing"], |one| &one["says"]);
+        let expected = text(&row["before"]).replace("{task}", text(&shown["shortName"]));
+        assert_eq!(sentence, &expected, "{row}");
+        assert_eq!(effects.len(), usize::from(opens), "{row}");
+        if opens {
+            assert_eq!(
+                effects[0]["kind"],
+                if tap == "send" { "send" } else { "open" }
+            );
+            assert_eq!(effects[0]["later"], row["paused"] == true);
+            assert!(text(&effects[0]["target"]).ends_with(text(&body["commit"])));
+        }
         orchard.tap(&path, &body);
         if row["paused"] == true {
             assert!(desk.asked("create").is_empty());
@@ -2442,12 +2465,90 @@ fn opening_cases(include: impl Fn(&Value) -> bool) {
             usize::from(before) + usize::from(opens),
             "{row}"
         );
-        assert_eq!(sentence, &row["before"], "{row}");
-        if tap == "accept" {
-            let effect = if opens { "opens" } else { "nothing" };
-            assert_eq!(shown["afterAcceptance"]["effect"], effect, "{row}");
+        if tap == "onlyAccept" {
+            assert_eq!(preview["accept"][0]["kind"], "open");
         }
         orchard.stop();
     }
     assert!(tried > 0);
+}
+
+/// The ten lists in the selection table: nothing, a ready request or a draft now
+/// or later, each with or without another pull request that is already merging.
+#[test]
+fn what_opens_beside_a_linked_merge_matches_the_accept_button() {
+    for (draft, paused) in [(false, false), (true, false), (false, true), (true, true)] {
+        accept_beside_merge(draft, paused, true);
+    }
+}
+
+#[test]
+fn a_draft_that_waits_for_the_project_goes_on_after_acceptance() {
+    accept_beside_merge(true, true, false);
+}
+
+fn accept_beside_merge(draft: bool, paused: bool, linked: bool) {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    let kind = desk.place.data().join("kinds/pull/kind.json");
+    let mut says_kind: Value = serde_json::from_str(&fs::read_to_string(&kind).unwrap()).unwrap();
+    says_kind["icon"] = "pull_request".into();
+    fs::write(&kind, says_kind.to_string()).unwrap();
+    let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, "a rule began");
+    agree(&orchard);
+    let project = project(&orchard, &desk, PASSES);
+    allow(&orchard, &project, ("by_itself", draft, false));
+    let (task, path, mut body) = last_of(&orchard, &project);
+    body.as_object_mut().unwrap().remove("sends");
+    if linked {
+        let repo = json!({ "full_name": "tide/timer" });
+        let other = json!([{ "number": 42, "title": "By hand", "body": "", "draft": false,
+            "state": "open", "merged_at": null, "user": { "login": "kim" },
+            "head": { "sha": "1".repeat(40), "repo": repo }, "base": { "ref": "main", "repo": repo } }]);
+        fs::write(desk.github.join("all"), other.to_string()).unwrap();
+        let new = json!({ "kindId": KIND, "theirs": "node-42", "taskId": task, "wants": [],
+            "role": "Opened by hand", "place": "github.com/tide/timer" });
+        let there = orchard.tap("/api/artifacts", &new);
+        let mut rule = rule_by_itself(&orchard, "merge");
+        rule["artifactId"] = there["id"].clone();
+        hold.on();
+        orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
+        hold.until_there();
+    }
+    if paused {
+        pause(&orchard, &project);
+    }
+    let shown = orchard.task(&task);
+    let preview = &shown["afterAcceptance"];
+    orchard.tap(&path, &body);
+    if linked {
+        hold.go_on();
+    }
+    if paused {
+        assert!(desk.asked("create").is_empty());
+        go_on(&orchard, &project);
+    }
+    until("the new request arrives", || {
+        orchard.task(&task)["pullRequest"]["state"] == "opened"
+    });
+    assert_eq!(desk.asked("create").len(), 1);
+    assert_eq!(orchard.task(&task)["pullRequest"]["draft"], draft);
+    if linked {
+        until("the other request merged", || desk.merges() == 1);
+        assert_eq!(preview["accept"][0]["kind"], "merge", "{preview}");
+        assert!(text(&preview["accept"][0]["says"]).contains("#42"));
+    }
+    let at = usize::from(linked);
+    assert_eq!(
+        preview["onlyAccept"],
+        json!(&preview["accept"].as_array().unwrap()[..at])
+    );
+    assert_eq!(preview["accept"].as_array().unwrap().len(), at + 1);
+    let opening = &preview["accept"][at];
+    assert_eq!(opening["kind"], if draft { "draft" } else { "open" });
+    assert_eq!(opening["later"], paused);
+    assert!(text(&opening["target"]).ends_with(text(&body["commit"])));
+    assert!(text(&opening["says"]).contains("tide/timer"));
+    orchard.stop();
 }

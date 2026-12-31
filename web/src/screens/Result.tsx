@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { ChangeReview, Check, Finding, Phase, PhaseResult, ResultDecision, SeenCheck, TakeResult, Task } from "../api/types.ts";
+import type { AfterAcceptance, ChangeReview, Check, Finding, Phase, PhaseResult, ResultDecision, SeenCheck, TakeResult, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Changed } from "../components/icons.tsx";
 import { Opens, ROW, ROWS } from "../components/row.tsx";
@@ -10,12 +10,13 @@ import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
 import { Act, Field, More, OldWords, When } from "../ui/parts.tsx";
 import { isReviewer } from "../ui/phases.ts";
 import { href } from "../ui/route.ts";
-import { both, useShown } from "../ui/shown.ts";
+import { both, same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useRead, useWords } from "../ui/use.ts";
 import { textAt } from "../ui/design.ts";
 import { isLast, isSent } from "../ui/way.ts";
 import { accountName, isFinished, list, short, steeredSays } from "../ui/words.ts";
 import { checksChanged, doubt, onlyPassed, useAccept } from "./Accept.tsx";
+import { Effects } from "./Wish.tsx";
 import { useWhoGoesOn } from "./AgentLine.tsx";
 import { continuing, factsToGoOn, goesOn, namesToGoOn, wentOn } from "./answer.ts";
 import { BeforeSending, Counted, reviewBy, ReviewOfChange, ReviewSays, SendFindings, useToSend } from "./ChangeReview.tsx";
@@ -264,6 +265,8 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   const [chose, choose] = useState<{ about: string; only: boolean }>();
   const only = chose?.about === result.id ? chose.only : last && task.saidNo !== undefined;
   const sends = last && !only && !one.refusal;
+  const choice = sends ? "send" : only ? "onlyAccept" : "accept";
+  const effects = (shown: AfterAcceptance | undefined) => shown?.[choice].map(({ kind, target, later }) => ({ kind, target, later }));
   // Where that ends, the page is at another step already.
   const change = useChange("task");
   const { run } = phase;
@@ -275,14 +278,15 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   const older = olderOf(task, project);
   const about = useShown(commands && {
     result: { id: result.id, commit: result.commit, publication: result.publication, summary: result.summary, gaps: result.gaps, findings: result.findings },
-    design: approved(task), after: final && after ? { effect: after.effect, hasWork: after.hasWork } : undefined,
+    design: approved(task), after: final ? after : undefined,
     checks: checks.map(({ name, state, attempt }) => ({ name, state, attempt })),
     claims: phase.evidence.map(({ claim, observed, commit, current, point, file, before, chart }) => ({ claim, observed, commit, current, point, chart, files: [file?.id, before?.id] })),
     steered: result.steered, branch: phase.branch, ...commands,
     ...factsToGoOn(phase, task, project, view.accounts),
   }, {
     result: (was, now) => (was.id === now.id ? "the words of the result" : `the result, from commit ${short(was.commit)} to ${short(now.commit)}`),
-    design: designChanged, after: "what accepting does", checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)), claims: "the worker’s claims", steered: steeredChanged, branch: "the branch",
+    design: designChanged, after: (was, now) => was?.hasWork === now?.hasWork && same(effects(was), effects(now)) ? undefined : "what accepting does",
+    checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)), claims: "the worker’s claims", steered: steeredChanged, branch: "the branch",
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
     commands: (was) => (was || older ? "the checks that count for this task" : undefined), present: (was) => (was || older ? "the checks of the project" : undefined),
     ...namesToGoOn(back, textAt(task, "design").word),
@@ -312,7 +316,7 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   const yes = useAccept({ id: `d-${phase.id}`, shown, checks, label, accept });
   const next = !final ? <Follows view={view} />
     : !project || sends && !isReady(one) ? null
-    : sends ? after?.send : only ? after?.onlyAccept : after?.accept;
+    : after && <Effects after={after} tap={choice} />;
   const sendsBack = review && toSend > 0 && !back ? review : undefined;
   const says = result.offer?.because || own || tested.old || sendsBack || (last && !back && !only);
 

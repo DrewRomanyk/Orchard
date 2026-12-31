@@ -903,7 +903,11 @@ impl Orchard {
     }
 
     /// What is linked to a task, and what its phases wait for.
-    pub(super) async fn with_artifacts(&self, mut task: Task) -> Reply<Task> {
+    pub(super) async fn with_artifacts(
+        &self,
+        mut task: Task,
+    ) -> Reply<(Task, Vec<AcceptanceEffect>)> {
+        let mut merges = Vec::new();
         if let Some(sent) = &mut task.pull_request
             && sent.stands == Some(Stands::Open)
             && sent.artifact_id.is_none()
@@ -919,7 +923,7 @@ impl Orchard {
             .await?;
         let waits = self.store.news_waits(SPACE, Some(id)).await?;
         if linked.is_empty() && waits.is_empty() {
-            return Ok(task);
+            return Ok((task, merges));
         }
         let all = self.all_kinds().await?;
         let there = self.store.artifacts(SPACE).await?;
@@ -935,16 +939,30 @@ impl Orchard {
             };
             if !over
                 && let Some(known) = known
-                && artifact.kind == "orchard/pull-request"
+                && known.kind.icon.as_deref() == Some("pull_request")
                 && super::show::is_open_for(id, artifact)
-                && (task.merging.is_none()
+                && let Some(says) = self.merging(known, artifact).await?
+            {
+                if task.merging.is_none()
                     || task
                         .pull_request
                         .as_ref()
                         .and_then(|sent| sent.artifact_id.as_ref())
-                        == Some(&artifact.id))
-            {
-                task.merging = self.merging(known, artifact).await?;
+                        == Some(&artifact.id)
+                {
+                    task.merging = Some(says.clone());
+                }
+                let at = artifact.link.as_deref().unwrap_or(&artifact.theirs);
+                let name = at
+                    .strip_prefix("https://github.com/")
+                    .unwrap_or(at)
+                    .replace("/pull/", "#");
+                merges.push(AcceptanceEffect {
+                    kind: AcceptanceKind::Merge,
+                    target: format!("{}@{}", artifact.id, artifact.version),
+                    later: false,
+                    says: format!("{name} — {says}"),
+                });
             }
             task.artifacts.push(TaskArtifact {
                 link_id: one.link.id.clone(),
@@ -954,8 +972,9 @@ impl Orchard {
                 asks_again: one.asks_again,
             });
         }
+        merges.sort_by(|a, b| a.target.cmp(&b.target));
         if waits.is_empty() {
-            return Ok(task);
+            return Ok((task, merges));
         }
         let ready = self.store.to_continue(SPACE).await?;
         let titles = |id: &str| {
@@ -974,7 +993,7 @@ impl Orchard {
             let came = came(&wait, &task.artifacts);
             phase.waits_for = Some(shown_wait(&wait, titles, came, starts, stuck));
         }
-        Ok(task)
+        Ok((task, merges))
     }
 }
 

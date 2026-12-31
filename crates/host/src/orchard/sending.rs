@@ -1856,7 +1856,7 @@ impl Orchard {
                 said_no: noes.contains(&task.id),
                 opens_itself: accepting.contains(&task.id)
                     || match (project, due.iter().find(|one| one.task == task.id)) {
-                        (Some(project), Some(one)) => self.opens_itself(one, project).await,
+                        (Some(project), Some(one)) => self.opening(one, project).await?.is_some(),
                         _ => false,
                     },
                 has_other: (requests.iter())

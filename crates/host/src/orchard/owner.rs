@@ -52,7 +52,8 @@ fn after_acceptance(
     task: &Task,
     result: &PhaseResult,
     project: &ProjectView,
-    covered: Option<&store::ToCreate>,
+    opening: Option<AcceptanceKind>,
+    merges: Vec<AcceptanceEffect>,
 ) -> AfterAcceptance {
     let sent = task.pull_request.as_ref();
     let open =
@@ -61,44 +62,59 @@ fn after_acceptance(
     let has_work = sent.is_some_and(|s| {
         s.before_yes && s.work == result.commit && (sending || open && !s.changed)
     });
-    let nothing = "Accepting sends nothing.";
-    use AcceptanceEffect::{Merges, Nothing, Opens};
-    let (effect, accept) = if sending {
-        (Nothing, "The draft is on its way.")
-    } else if let Some(merging) = task.merging.as_deref() {
-        (Merges, merging)
+    let nothing = if sending {
+        "The draft is on its way."
     } else if has_work && sent.is_some_and(|s| s.draft) {
-        (
-            Nothing,
-            "The draft on GitHub has this work already. Accepting sends nothing.",
-        )
+        "The draft on GitHub has this work already. Accepting sends nothing."
     } else if open {
-        (Nothing, "The pull request stays open.")
+        "The pull request stays open."
     } else if project.upstream.is_none() {
-        (Nothing, "Merge the change yourself after accepting.")
-    } else if covered.is_some() && project.pause.now.is_some() {
-        (
-            Opens,
-            "Accepting sends nothing now. Orchard opens the pull request when the project goes on.",
-        )
-    } else if covered.is_some_and(|one| one.rule.is_design()) {
-        (
-            Opens,
-            "The approved design allows a draft if the change meets its conditions.",
-        )
-    } else if covered.is_some() {
-        (
-            Opens,
-            "Your rule can open a pull request if GitHub answers and the change meets its conditions.",
-        )
+        "Merge the change yourself after accepting."
     } else {
-        (Nothing, nothing)
+        "Accepting sends nothing."
     };
+    let mut accept = merges.clone();
+    let mut send = merges.clone();
+    if let Some(to) = &project.upstream {
+        let target = format!(
+            "{}/{}/{}@{}",
+            to.host, to.repository, to.branch, result.commit
+        );
+        if let Some(kind) = opening {
+            let what = if kind == AcceptanceKind::Draft {
+                "a draft"
+            } else {
+                "a pull request"
+            };
+            let later = project.pause.now.is_some();
+            let when = if later {
+                "Accepting sends nothing now. When the project goes on, Orchard"
+            } else {
+                "Orchard"
+            };
+            let says = format!(
+                "{when} can open {what} for {} in {} if its conditions are met.",
+                task.summary.short_name, to.repository
+            );
+            accept.push(AcceptanceEffect {
+                kind,
+                target: target.clone(),
+                later,
+                says,
+            });
+        }
+        send.push(AcceptanceEffect {
+            kind: AcceptanceKind::Send,
+            target,
+            later: false,
+            says: "Orchard will try to send the change to GitHub.".into(),
+        });
+    }
     AfterAcceptance {
-        effect,
-        accept: accept.into(),
-        only_accept: nothing.into(),
-        send: "Orchard will try to send the change to GitHub.".into(),
+        accept,
+        only_accept: merges,
+        send,
+        nothing: nothing.into(),
         has_work,
     }
 }
@@ -645,7 +661,7 @@ impl Orchard {
         shown.said_no = self.no_on_page(&view.summary.id, &project.id).await?;
         shown.rules_rest = self.rules_rest(RestsAt::Task(task)).await?.pop();
         let shown = self.with_rollouts(shown).await?;
-        let mut shown = self.with_artifacts(shown).await?;
+        let (mut shown, merges) = self.with_artifacts(shown).await?;
         if let Some(last) = shown
             .phase_details
             .iter()
@@ -656,18 +672,21 @@ impl Orchard {
             && let Some(result) = last.result.as_ref()
         {
             let due = self.store.on_acceptance(SPACE, task, &result.id).await?;
-            let covered = match due.as_ref() {
-                Some(one) if self.opens_itself(one, &project).await => Some(one),
+            let opening = match due.as_ref() {
+                Some(one) => self.opening(one, &project).await?,
                 _ => None,
             };
             if let Some(wish) = &mut shown.wish
                 && wish.state == WishState::Waits
             {
-                wish.allowed = covered
+                wish.allowed = due
+                    .as_ref()
+                    .filter(|_| opening.is_some())
                     .is_some_and(|one| one.wish.as_ref() == Some(&wish.id))
                     .then_some(true);
             }
-            shown.after_acceptance = Some(after_acceptance(&shown, result, &project, covered));
+            shown.after_acceptance =
+                Some(after_acceptance(&shown, result, &project, opening, merges));
         }
         Ok(shown)
     }
