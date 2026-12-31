@@ -130,6 +130,31 @@ export type AcceptSetting = {
 /** `lead_when_sure` is the Lead, and the owner as soon as something speaks against it. */
 export type AcceptWho = "owner" | "lead_when_sure";
 
+/** The follow-up action and its conditions, without display text or current readings. */
+export type AcceptanceAction = {
+  action: string,
+  shown: string,
+  conditions: Array<Condition>,
+};
+
+/** The target and timing are part of the decision. Progress towards it changes only the sentence. */
+export type AcceptanceEffect = {
+  fact: AcceptanceFact,
+  says: string,
+  /** A condition has no field title. These are the owner's rules in full. */
+  rules?: Array<string>,
+};
+
+/** What the tap rests on. Progress words (for example which checks have passed) can change. */
+export type AcceptanceFact = {
+  kind: AcceptanceKind,
+  target: string,
+  later: boolean,
+  then: Array<AcceptanceAction>,
+};
+
+export type AcceptanceKind = "open" | "draft" | "add" | "merge" | "queued" | "auto_merge" | "uncertain" | "merged" | "send" | "send_draft";
+
 export type Account = {
   id: string,
   name: string,
@@ -291,6 +316,19 @@ export type AddBranch = {
   resultId: string,
   /** The name on the button: `branch` or `otherName` of the `Delivery` on screen. */
   branch: string,
+};
+
+/** What each possible tap on the final result means now. No right is granted here. */
+export type AfterAcceptance = {
+  accept: Array<AcceptanceEffect>,
+  onlyAccept: Array<AcceptanceEffect>,
+  send: Array<AcceptanceEffect>,
+  sendDraft: Array<AcceptanceEffect>,
+  nothing: string,
+  /** This exact work is in a draft or on its way there already. */
+  hasWork: boolean,
+  /** The earlier result made final by going on without the remaining steps. */
+  endsWith?: string,
 };
 
 export type AfterDraft = {
@@ -482,6 +520,7 @@ export type Answered = {
 
 export type Approval = {
   requestId: string,
+  effects?: Array<AcceptanceFact>,
   revision: number,
   /**
    * The newest revision on screen. Approving an older one is possible, but never by
@@ -2308,6 +2347,7 @@ export type InboxItem = {
  * `pull_request` is one that did not get to the end. It waits for Finish or for another one.
  * `to_open` is accepted work whose pull request nobody but the owner opens, or adds to. `detail` says
  * which of the two.
+ * `to_merge` is an accepted pull request ready for the owner to merge.
  * `to_settle` is accepted work that GitHub calls merged and that Orchard does not find. Only the
  * owner can say whether it is in.
  * `wish` is a pull request that somebody else wants to open for accepted work, see `Task.wish`.
@@ -2315,7 +2355,7 @@ export type InboxItem = {
  * it happened. `news` is what somebody wrote there, which goes to no agent before the owner sends
  * it. `rollout` is a flag that stands still until the owner answered, see `Task.rollouts`.
  */
-export type InboxKind = "question" | "result" | "stopped" | "continue" | "accept_brief" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request" | "action" | "news" | "wish" | "to_open" | "rollout" | "to_settle";
+export type InboxKind = "question" | "result" | "stopped" | "continue" | "accept_brief" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request" | "action" | "news" | "wish" | "to_open" | "rollout" | "to_settle" | "to_merge";
 
 /** One line of what needs the owner. */
 export type InboxLine = {
@@ -2871,6 +2911,7 @@ export type LeadStatus = "idle" | "working" | "stopped";
 export type LeaveOut = {
   requestId: string,
   rest: Rest,
+  effects?: Array<AcceptanceFact>,
 };
 
 /**
@@ -4470,6 +4511,8 @@ export type ResultDecision = {
   publication: number,
   /** Every required check and its state as shown. "outdated" if any of them differs now. */
   checks: Array<SeenCheck>,
+  /** The effects of this choice on the final result. Absent means none. */
+  effects?: Array<AcceptanceFact>,
   /** Needed to accept while a check failed, is missing or is still running. */
   despiteChecks?: boolean,
   decision: Verdict,
@@ -5770,6 +5813,10 @@ export type Task = {
    */
   startsBefore?: StartsShown,
   pullRequest?: SentPullRequest,
+  afterAcceptance?: AfterAcceptance,
+  afterEnding?: AfterAcceptance,
+  /** What is merging a confirmed pull request, or what the rule waits for. */
+  merging?: string,
   /** What the owner went on without. */
   leftOut?: LeftOut,
   /** What the owner can go on without now. */
@@ -6622,6 +6669,10 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent", drafts: "YesToDrafts", optional: "LineOptional" },
   AcceptSetting: { phases: "AcceptBy", since: "SinceSet", changes: "WorkflowChange" },
   AcceptWho: ["owner", "lead_when_sure"],
+  AcceptanceAction: { conditions: "Condition" },
+  AcceptanceEffect: { fact: "AcceptanceFact" },
+  AcceptanceFact: { kind: "AcceptanceKind", then: "AcceptanceAction" },
+  AcceptanceKind: ["open", "draft", "add", "merge", "queued", "auto_merge", "uncertain", "merged", "send", "send_draft"],
   Account: { kind: "AccountKind", billed: "Billed", budget: "Budget", starts: "Starts", cannot: "Cannot", kept: "KeptAnswer", limit: "UsageLimit", waitingAtLimit: "LimitWait", atLimit: "LimitChoice", keeps: "KeepsRest", byUse: "PaidByUse" },
   AccountKind: ["stand_in", "codex", "antigravity", "claude"],
   ActOnArtifact: { input: "InputValue", byItself: "ActsThen" },
@@ -6629,6 +6680,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ActionRule: { who: "WhoMay", conditions: "Condition", input: "InputLimit", again: "Again", kept: "KeptForPerson" },
   ActionState: ["asks", "declined", "outdated", "running", "asked", "did", "refused", "unsure", "did_not"],
   ActsThen: { who: "WhoMay" },
+  AfterAcceptance: { accept: "AcceptanceEffect", onlyAccept: "AcceptanceEffect", send: "AcceptanceEffect", sendDraft: "AcceptanceEffect" },
   AfterDraft: { byItself: "ActsThen" },
   AfterLimit: { next: "NextAtLimit", step: "LimitStep", asks: "Asks" },
   Agent: { asks: "Asks" },
@@ -6641,7 +6693,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Answer: { continues: "Continues", more: "MoreAnswer" },
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
-  Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself", optional: "ChosenOptional", rollouts: "ReadPlan", drafts: "YesToDrafts" },
+  Approval: { effects: "AcceptanceFact", closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself", optional: "ChosenOptional", rollouts: "ReadPlan", drafts: "YesToDrafts" },
   ArchiveBlocked: { halfSent: "UnfinishedRequest", flags: "WatchedFlag" },
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   ArchivedProject: { identity: "ProjectIdentity" },
@@ -6739,7 +6791,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   InPause: { waits: "SeenWorker" },
   Inbox: { items: "InboxItem", sorted: "Sorted", lines: "InboxLine", proposals: "ListWaits", paused: "WaitsThere" },
   InboxItem: { section: "Section", kind: "InboxKind", unreviewed: "Unreviewed", step: "LatestStep" },
-  InboxKind: ["question", "result", "stopped", "continue", "accept_brief", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "action", "news", "wish", "to_open", "rollout", "to_settle"],
+  InboxKind: ["question", "result", "stopped", "continue", "accept_brief", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "action", "news", "wish", "to_open", "rollout", "to_settle", "to_merge"],
   InboxLine: { of: "LineOf", priority: "Priority" },
   Incoming: { id: "VersionOf", whose: "Whose", files: "TheirFile", earlier: "EarlierReview" },
   Initiative: { warning: "CompletionWarning", rulesRest: "RulesRest", priority: "Ranked", state: "InitiativeState", running: "RunningWorker" },
@@ -6764,7 +6816,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LeadOffer: { with: "With" },
   LeadShown: { asks: "Asks" },
   LeadStatus: ["idle", "working", "stopped"],
-  LeaveOut: { rest: "Rest" },
+  LeaveOut: { rest: "Rest", effects: "AcceptanceFact" },
   LeavePullRequest: { shown: "SendingShown" },
   LeftOf: { pace: "Pace" },
   LetMove: { rollouts: "ReadPlan" },
@@ -6841,7 +6893,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   RenewChecks: { checks: "CheckCommand", was: "CheckCommand" },
   Reopen: { closes: "SeenRequest", saves: "SeenSave", opens: "SeenInitiative", design: "SeenDesign", findings: "SendFindings", continues: "Continues" },
   Repository: { checks: "CheckCommand", howToTry: "HowToTry" },
-  ResultDecision: { checks: "SeenCheck", decision: "Verdict", findings: "SendFindings", continues: "Continues", sends: "SendsThen" },
+  ResultDecision: { checks: "SeenCheck", effects: "AcceptanceFact", decision: "Verdict", findings: "SendFindings", continues: "Continues", sends: "SendsThen" },
   ResultVerdict: ["accepted", "sent_back"],
   Review: { id: "VersionOf", whose: "Whose" },
   ReviewScope: ["inside", "outside", "unknown"],
@@ -6910,7 +6962,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SuggestedWho: ["lead_when_sure", "lead"],
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
-  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", rolloutPlans: "RolloutPlans", changeReviews: "ChangeReview", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", rolloutPlans: "RolloutPlans", changeReviews: "ChangeReview", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
   TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
   TaskStage: ["open", "on_its_way", "done", "dropped"],

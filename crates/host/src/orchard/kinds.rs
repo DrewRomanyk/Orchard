@@ -413,9 +413,13 @@ impl Linked {
         standing.map(|known| known.kind.name.clone()).collect()
     }
 
+    pub fn known(&self, name: &str) -> Option<&Arc<Known>> {
+        self.kinds.as_ref()?.named(name)
+    }
+
     pub fn pull_requests(&self) -> impl Iterator<Item = &ArtifactView> {
         self.artifacts.iter().filter(|one| {
-            let known = self.kinds.as_ref().and_then(|all| all.named(&one.kind));
+            let known = self.known(&one.kind);
             known.is_some_and(|known| known.kind.icon.as_deref() == Some("pull_request"))
         })
     }

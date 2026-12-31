@@ -19,8 +19,8 @@
 //! | `call TOOL JSON` | Calls one of Orchard's tools. `"$ids"` becomes every `id` in the last answer, `"$id"` the first one, and so with any other name, such as `"$reading"`. `"$last:n"` becomes the last `n`, and `"$last:n@with_lead"` the last one that stands beside the text `with_lead`. |
 //! | `if WORD STEP`, `unless WORD STEP` | Does the step only if the last answer has this word as the name of something or as a text, or only if not |
 //! | `wish KIND STEP` | Does the step only if the oldest message of the owner that waits, as `take_messages` last had it, is of this kind: `handed` came with a thread, `question` ends with a question mark, `short` has fewer than four words, and `clear` is any other. |
-//! | `about WORDS STEP` | Does the step only if that message has one of these words, such as `late\|cancel` |
-//! | `among LIST WORDS STEP` | Does the step for the first entry of this list in the last answer that has one of these words, as if that entry were the answer |
+//! | `about WORDS STEP`, `unless-about WORDS STEP` | Does the step if that message has one of these words, such as `late\|cancel`, or if it has none |
+//! | `among LIST WORDS STEP` | Does the step for the first entry of this list in the last answer that has one of these words, as if that entry were the answer. `goal:word` looks only in its goal |
 //! | `from-here`, `again WORD` | Goes back to that place if the last answer has this word, but not for ever. A call that Orchard refused has the word `refused`. |
 //! | `write PATH TEXT`, `append PATH TEXT`, `remove PATH` | Changes a file in the folder |
 //! | `bring NAME PATH` | Copies a file that lies beside the script into the folder, such as a picture |
@@ -49,6 +49,7 @@
 //! first line, both cut if they are long. Once `reply_to_owner` answered it, no message waits until
 //! the next `take_messages`.
 //!
+//! In a design, `{answer}` is the latest decision in the brief and `{outcome}` the task's goal.
 //! A heading `== run 2` starts the steps for the second and later workers of a phase.
 //!
 //! **One call is not in the script.** Orchard's prompt tells every agent to get its brief first, and
@@ -220,8 +221,10 @@ impl Actor<'_> {
                     return self.act(text);
                 }
             }
-            "about" => {
-                if (self.wish.as_ref()).is_some_and(|wish| has_one(&wish.text, first)) {
+            "about" | "unless-about" => {
+                if (self.wish.as_ref())
+                    .is_some_and(|wish| has_one(&wish.text, first) == (word == "about"))
+                {
                     return self.act(text);
                 }
             }
@@ -391,6 +394,11 @@ impl Actor<'_> {
             wish.fill_in(&mut input);
         }
         fill_in(&mut input, &self.answer);
+        if tool == "write_design"
+            && let Some(Value::String(text)) = input.get_mut("text")
+        {
+            fill_design(text, &self.answer);
+        }
         if self.connection.is_none() {
             self.connection = Some(Connection::open(self.mcp)?);
         }
@@ -541,7 +549,7 @@ fn has_one(text: &str, words: &str) -> bool {
     (text.split(|c| !letter(c))).any(|word| words.split('|').any(|one| one == word.to_lowercase()))
 }
 
-/// The first entry of the list with this name that says one of these words anywhere.
+/// The first entry with one of these words, in the named field or anywhere in the entry.
 fn among(answer: &Value, list: &str, words: &str) -> Option<Value> {
     fn says(value: &Value, words: &str) -> bool {
         match value {
@@ -554,7 +562,13 @@ fn among(answer: &Value, list: &str, words: &str) -> Option<Value> {
     let mut lists = Vec::new();
     collect(list, answer, &mut lists);
     let mut entries = lists.iter().filter_map(Value::as_array).flatten();
-    entries.find(|one| says(one, words)).cloned()
+    match words.split_once(':') {
+        Some((field, words)) => {
+            entries.find(|one| one.get(field).is_some_and(|value| says(value, words)))
+        }
+        None => entries.find(|one| says(one, words)),
+    }
+    .cloned()
 }
 
 /// An empty list is nothing.
@@ -568,6 +582,26 @@ fn has(value: &Value, word: &str) -> bool {
         Value::String(text) => text == word,
         _ => false,
     }
+}
+
+fn fill_design(text: &mut String, brief: &Value) {
+    let decision = brief["takenUp"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .find(|one| one["kind"] == "decision")
+        .and_then(|one| one["text"].as_str())
+        .and_then(|words| words.split_once("\n\n"))
+        .map_or("", |(_, answer)| {
+            answer.strip_prefix("None of these\n\n").unwrap_or(answer)
+        });
+    let goal = brief["task"]["outcome"].as_str().unwrap_or_default();
+    *text = text
+        .split("{answer}")
+        .map(|part| part.replace("{outcome}", goal))
+        .collect::<Vec<_>>()
+        .join(decision);
 }
 
 fn fill_in(value: &mut Value, answer: &Value) {
@@ -686,6 +720,18 @@ mod tests {
     }
 
     #[test]
+    fn a_design_uses_the_last_decision_without_expanding_the_owners_words() {
+        let brief = json!({"task":{"outcome":"Show {answer}"}, "takenUp":[
+            {"kind":"decision", "text":"Who?\n\nA first visit"},
+            {"kind":"decision", "text":"When?\n\nNone of these\n\nAt {outcome}."},
+            {"kind":"note", "text":"Another thing"}
+        ]});
+        let mut text = "{outcome}: {answer}".to_owned();
+        fill_design(&mut text, &brief);
+        assert_eq!(text, "Show {answer}: At {outcome}.");
+    }
+
+    #[test]
     fn the_oldest_wish_that_waits_goes_into_a_call() {
         let waits = |text: &str| json!({ "n": 2, "state": "with_lead", "text": text });
         let answer = |text: &str| {
@@ -716,6 +762,18 @@ mod tests {
         });
         assert_eq!(given, expected);
         assert_eq!(cut("äöü", 2), "äö…");
+    }
+
+    #[test]
+    fn the_lead_picks_the_question_by_its_own_words() {
+        let answer = json!({"questions": [
+            {"id": "fee", "kind": "decision", "goal": "Choose a fee", "design": {"text": "Acceptance cases"}},
+            {"id": "case", "kind": "decision", "goal": "Choose the first acceptance case", "brief": {"text": "Address and ledger"}}
+        ]});
+        let pick = |words| among(&answer, "questions", words).map(|one| one["id"].clone());
+        assert_eq!(pick("goal:acceptance"), Some(json!("case")));
+        assert_eq!(pick("kind:decision"), Some(json!("fee")));
+        assert_eq!(pick("ask:address|ledger"), None);
     }
 
     #[test]

@@ -434,7 +434,7 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, free, ask
           </p>
         )}
       {(!merged || !own) && sent.state !== "sending" && !early && <Since task={task} sent={sent} result={result} />}
-      {sent.wish && (
+      {sent.wish && sent.state !== "opened" && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Decline task={task} wish={sent.wish} />
           <p className="text-sm text-muted-foreground">Stops it before it is open. Its branch can stay on GitHub.</p>

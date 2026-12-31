@@ -960,8 +960,67 @@ impl Orchard {
         Ok(all.collect())
     }
 
+    async fn merge_on(
+        &self,
+        id: &str,
+        all: &AllKinds,
+        artifact: &ArtifactView,
+    ) -> Reply<Option<(String, AcceptanceEffect)>> {
+        if let Some(known) = all.named(&artifact.kind)
+            && known.kind.icon.as_deref() == Some("pull_request")
+            && super::show::is_open_for(id, artifact)
+            && let Some(merge) = self.merging(known, artifact).await?
+        {
+            let at = artifact.link.as_deref().unwrap_or(&artifact.theirs);
+            let name = at
+                .strip_prefix("https://github.com/")
+                .unwrap_or(at)
+                .replace("/pull/", "#");
+            let effect = AcceptanceEffect {
+                fact: AcceptanceFact {
+                    // The linked merge is itself the effect. Its current progress and the
+                    // rule that started it are not actions that follow from this tap.
+                    kind: AcceptanceKind::Merge,
+                    target: format!("{}@{}", artifact.id, artifact.version),
+                    later: merge.later,
+                    then: vec![],
+                },
+                rules: merge.rule.and_then(|one| one.rule).map(|rule| vec![rule]),
+                says: format!("{name} — {}", merge.says),
+            };
+            return Ok(Some((merge.says, effect)));
+        }
+        Ok(None)
+    }
+
+    pub(super) async fn linked_merges(&self, id: &str) -> Reply<Vec<AcceptanceEffect>> {
+        let linked = self
+            .store
+            .news_on_page_except(SPACE, id, false, super::show::QUIET)
+            .await?;
+        if linked.is_empty() {
+            return Ok(vec![]);
+        }
+        let all = self.all_kinds().await?;
+        let there = self.store.artifacts(SPACE).await?;
+        let mut merges = vec![];
+        for one in linked {
+            if let Some(artifact) = there.iter().find(|a| a.id == one.link.artifact)
+                && let Some((_, effect)) = self.merge_on(id, &all, artifact).await?
+            {
+                merges.push(effect);
+            }
+        }
+        merges.sort_by(|a, b| a.fact.target.cmp(&b.fact.target));
+        Ok(merges)
+    }
+
     /// What is linked to a task, and what its phases wait for.
-    pub(super) async fn with_artifacts(&self, mut task: Task) -> Reply<Task> {
+    pub(super) async fn with_artifacts(
+        &self,
+        mut task: Task,
+    ) -> Reply<(Task, Vec<AcceptanceEffect>)> {
+        let mut merges = Vec::new();
         if let Some(sent) = &mut task.pull_request
             && sent.stands == Some(Stands::Open)
             && sent.artifact_id.is_none()
@@ -971,10 +1030,13 @@ impl Orchard {
         }
         let id = &task.summary.id;
         let over = matches!(task.summary.stage, TaskStage::Done | TaskStage::Dropped);
-        let linked = self.store.news_on_page(SPACE, id, over).await?;
+        let linked = self
+            .store
+            .news_on_page_except(SPACE, id, over, super::show::QUIET)
+            .await?;
         let waits = self.store.news_waits(SPACE, Some(id)).await?;
         if linked.is_empty() && waits.is_empty() {
-            return Ok(task);
+            return Ok((task, merges));
         }
         let all = self.all_kinds().await?;
         let there = self.store.artifacts(SPACE).await?;
@@ -988,6 +1050,18 @@ impl Orchard {
                 let all = all.iter();
                 all.map(|one| news(known, artifact, one)).collect()
             };
+            if !over && let Some((says, effect)) = self.merge_on(id, &all, artifact).await? {
+                if task.merging.is_none()
+                    || task
+                        .pull_request
+                        .as_ref()
+                        .and_then(|sent| sent.artifact_id.as_ref())
+                        == Some(&artifact.id)
+                {
+                    task.merging = Some(says);
+                }
+                merges.push(effect);
+            }
             task.artifacts.push(TaskArtifact {
                 link_id: one.link.id.clone(),
                 artifact: summary(&all, artifact),
@@ -996,8 +1070,9 @@ impl Orchard {
                 asks_again: one.asks_again,
             });
         }
+        merges.sort_by(|a, b| a.fact.target.cmp(&b.fact.target));
         if waits.is_empty() {
-            return Ok(task);
+            return Ok((task, merges));
         }
         let ready = self.store.to_continue(SPACE).await?;
         let titles = |id: &str| {
@@ -1016,7 +1091,7 @@ impl Orchard {
             let came = came(&wait, &task.artifacts);
             phase.waits_for = Some(shown_wait(&wait, titles, came, starts, stuck));
         }
-        Ok(task)
+        Ok((task, merges))
     }
 }
 

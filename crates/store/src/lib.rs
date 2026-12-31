@@ -73,8 +73,8 @@ pub use archives::{
     UnfinishedRequest,
 };
 pub use artifact_actions::{
-    ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,
-    SentYes, Wanted, WantedAction,
+    ActionBy, ActionEnd, ActionProgress, ActionState, ActionView, ActionWords,
+    Made as MadeArtifact, NewAction, SentYes, Wanted, WantedAction,
 };
 pub use artifact_links::{
     About, Clock, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, MadeBy, NewLink,

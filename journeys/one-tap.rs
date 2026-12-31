@@ -1110,6 +1110,7 @@ fn accept_and_send(orchard: &Orchard, task: &str) -> (String, Value) {
     let would = orchard.get(&format!("/api/tasks/{task}/pull-request?result={result}"));
     let (path, mut body) = decide(&shown, LAST, "accept");
     body["requestId"] = new_id().into();
+    body["effects"] = effects(&shown, "send");
     body["sends"] = send_all(&would);
     (path, body)
 }

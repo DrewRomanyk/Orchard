@@ -6,6 +6,7 @@ import { Act } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
 import { list } from "../ui/words.ts";
+import { Effects, endingFacts } from "./Wish.tsx";
 import { delivered } from "./Drop.tsx";
 import { approved, designChanged, LEFT_OUT, leftOut } from "./facts.ts";
 import { ToTask, useOthers } from "./Waits.tsx";
@@ -33,8 +34,8 @@ export function GoOn({ task, rest }: { task: Task; rest: NonNullable<Task["rest"
   const waiting = useWaiting(task);
   const last = task.phaseDetails.find((p) => p.result?.id === rest.resultId);
   const phases = task.phaseDetails.filter((p) => rest.phaseIds.includes(p.id)).map(({ id, name }) => ({ id, name }));
-  const shown = useShown(waiting && { design: approved(task), rest, commit: last?.result?.commit, phases, waiting }, {
-    design: designChanged, rest: "what you would go on without", commit: "the accepted commit", phases: "the names of its phases",
+  const shown = useShown(waiting && { design: approved(task), rest, effects: endingFacts(task.afterEnding), commit: last?.result?.commit, phases, waiting }, {
+    design: designChanged, effects: "what going on does", rest: "what you would go on without", commit: "the accepted commit", phases: "the names of its phases",
     waiting: (was, now) => (now.some(({ id, waits }) => waits.some(({ says }) => !was.find((other) => other.id === id)?.waits.some((one) => one.says === says))) ? "the tasks that wait for this one" : undefined),
   });
   const frees = waiting?.some(({ waits }) => waits.some(({ until }) => until === "accepted"));
@@ -52,8 +53,9 @@ export function GoOn({ task, rest }: { task: Task; rest: NonNullable<Task["rest"
             <ul className="pl-4.5">{waiting.map(({ id, title, waits }) => <li key={id}><ToTask id={id} title={title} />. <span className="text-sm"><Inert text={waits.map(({ says }) => says).join(" ")} /></span></li>)}</ul>
           </div>
         )}
+        {task.afterEnding && <Effects after={task.afterEnding} tap="accept" title="After you go on" />}
         <Act change={change} shown={shown} onAct={(was) =>
-          void change.send<Task, LeaveOut>(paths.task(task.id) + "/leave-out", { rest: was.rest }, {
+          void change.send<Task, LeaveOut>(paths.task(task.id) + "/leave-out", { rest: was.rest, effects: was.effects }, {
             say: `You went on without ${names}`, shows: paths.read.task(task.id), focus: "title",
           })}><span>{title}</span></Act>
       </>

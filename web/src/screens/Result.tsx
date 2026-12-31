@@ -1,7 +1,7 @@
 import { madeCommit, Commit } from "../ui/comparison.tsx";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { ChangeReview, Check, Finding, Phase, PhaseResult, ResultDecision, SeenCheck, TakeResult, Task } from "../api/types.ts";
+import type { AfterAcceptance, ChangeReview, Check, Finding, Phase, PhaseResult, ResultDecision, SeenCheck, TakeResult, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Changed } from "../components/icons.tsx";
 import { Opens, ROW, ROWS } from "../components/row.tsx";
@@ -11,12 +11,13 @@ import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
 import { Act, Field, More, OldWords, When } from "../ui/parts.tsx";
 import { isReviewer } from "../ui/phases.ts";
 import { href } from "../ui/route.ts";
-import { both, useShown } from "../ui/shown.ts";
+import { both, same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useRead, useWords } from "../ui/use.ts";
 import { textAt } from "../ui/design.ts";
 import { isLast, isSent } from "../ui/way.ts";
 import { accountName, isFinished, list, short, steeredSays } from "../ui/words.ts";
 import { checksChanged, doubt, onlyPassed, useAccept } from "./Accept.tsx";
+import { Effects } from "./Wish.tsx";
 import { useWhoGoesOn } from "./AgentLine.tsx";
 import { continuing, factsToGoOn, goesOn, namesToGoOn, wentOn } from "./answer.ts";
 import { BeforeSending, Counted, OutsideDesign, reviewBy, ReviewOfChange, ReviewSays, SendFindings, useToSend } from "./ChangeReview.tsx";
@@ -263,15 +264,16 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   const [tested, setTested, forgetTested] = useTested(phase, result);
   const own = tested.text.trim();
   // Only after the last one is there something to send.
-  const draft = task.pullRequest;
-  // The draft has exactly this already, or gets it now, so the yes sends nothing.
-  const there = draft?.beforeYes === true && draft.work === result.commit && (draft.state === "sending" || draft.state === "opened" && draft.stands === "open" && !draft.changed);
-  const last = !there && isLast(task, phase) && isSent(task) && project?.upstream !== undefined && task.phaseDetails.every((one) => one.id === phase.id || isFinished(one));
+  const after = task.afterAcceptance;
+  const final = isLast(task, phase) && isSent(task) && task.phaseDetails.every((one) => one.id === phase.id || isFinished(one));
+  const last = final && !after?.hasWork && project?.upstream !== undefined;
   const one = useProposal(task, project, { accepting: result.id, on: last, tested: own });
   // After a no to a pull request nothing proposes one, until the owner chooses it again.
   const [chose, choose] = useState<{ about: string; only: boolean }>();
   const only = chose?.about === result.id ? chose.only : last && task.saidNo !== undefined;
   const sends = last && !only && !one.refusal;
+  const choice = sends ? isReady(one) && one.draft ? "sendDraft" : "send" : only ? "onlyAccept" : "accept";
+  const effects = (shown: AfterAcceptance | undefined) => shown?.[choice].map(({ fact }) => fact) ?? [];
   // Where that ends, the page is at another step already.
   const change = useChange("task");
   const { run } = phase;
@@ -283,14 +285,15 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   const older = olderOf(task, project);
   const about = useShown(commands && {
     result: { id: result.id, commit: result.commit, publication: result.publication, summary: result.summary, gaps: result.gaps, findings: result.findings, outside: result.outside, scope: result.review?.scope },
-    design: approved(task),
+    design: approved(task), after: final ? after : undefined,
     checks: checks.map(({ name, state, attempt }) => ({ name, state, attempt })),
     claims: phase.evidence.map(({ claim, observed, commit, current, point, file, before, chart }) => ({ claim, observed, commit, current, point, chart, files: [file?.id, before?.id] })),
     steered: result.steered, branch: phase.branch, ...commands,
     ...factsToGoOn(phase, task, project, view.accounts),
   }, {
     result: (was, now) => (was.id === now.id ? "the words of the result" : `the result, from commit ${short(was.commit)} to ${short(now.commit)}`),
-    design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)), claims: "the worker’s claims", steered: steeredChanged, branch: "the branch",
+    design: designChanged, after: (was, now) => was?.hasWork === now?.hasWork && same(effects(was), effects(now)) ? undefined : "what accepting does",
+    checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)), claims: "the worker’s claims", steered: steeredChanged, branch: "the branch",
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
     commands: (was) => (was || older ? "the checks that count for this task" : undefined), present: (was) => (was || older ? "the checks of the project" : undefined),
     ...namesToGoOn(back, textAt(task, "design").word),
@@ -298,10 +301,11 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   const sending = useShown<Read>(isReady(one) ? factsOf(one.of) : undefined, SENDS);
   const all = both(about, sending);
   const shown = sends ? all : about;
-  type Was = Pick<NonNullable<typeof about.facts>, "result" | "checks">;
+  type Was = Pick<NonNullable<typeof about.facts>, "result" | "checks" | "after">;
   const send = (was: Was, body: Pick<ResultDecision, "decision" | "note" | "despiteChecks" | "continues" | "sends">, say: string | ((now: Task) => string), sent: string) => {
     void change.send<Task, ResultDecision>(paths.phase(phase.id) + "/result", {
-      resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks, ...body,
+      resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks,
+      ...(body.decision !== "send_back" && { effects: effects(was.after) }), ...body,
     }, { ...(body.decision === "send_back" && { onSend: goes(body.note!) }), say, shows: paths.read.task(task.id), sent, done: () => { if (body.decision !== "send_back") forgetTested(); else over(); }, refused: over, next: () => view.open() });
   };
   const accept = (was: Was & Partial<Read>, more: Pick<ResultDecision, "despiteChecks"> = {}) => {
@@ -317,7 +321,9 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   const toSend = useToSend(task, review);
   const label = !sends ? (task.review ? "Accept review" : toSend > 0 ? "Accept anyway" : "Accept") : isReady(one) && one.of.sends.onto ? `Accept and send it to #${one.of.sends.onto}` : isReady(one) && one.draft ? "Accept and open a draft" : "Accept and open the pull request";
   const yes = useAccept({ id: `d-${phase.id}`, shown, checks, label, accept });
-  const next = <Follows view={view} />;
+  const next = !final ? <Follows view={view} />
+    : !project || sends && !isReady(one) ? null
+    : after && <Effects after={after} tap={choice} />;
   const sendsBack = review && toSend > 0 && !back ? review : undefined;
   const says = result.offer?.because || own || tested.old || sendsBack || (last && !back && !only);
 
@@ -363,7 +369,7 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
       ...(isReady(one) && !one.of.sends.onto && one.always("draft") === undefined && { draft: "As a draft" }), only: "Only accept",
     };
     dock = (
-      <Decide about={review && toSend > 0 ? <Counted review={review} task={task} /> : exact} next={next} above={there && <p className="text-sm text-muted-foreground">The draft on GitHub has this work already. Accepting sends nothing.</p>}>
+      <Decide about={review && toSend > 0 ? <Counted review={review} task={task} /> : exact} next={next} showNext={final}>
         {!plain && changes}
         {last && !one.refusal ? (
           <Ways<Way> plain={plain} of={ways as Record<Way, string>} value={!sends ? "only" : isReady(one) && one.draft && ways.draft ? "draft" : "open"} onValue={(way) => {
