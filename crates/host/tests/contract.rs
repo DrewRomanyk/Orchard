@@ -142,6 +142,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     lines.extend(summaries());
     add("TaskSummary", lines.iter().map(json).collect());
     let full = Task {
+        workflow_version: Some("All projects · Version 1".into()),
         summary: summaries().remove(0),
         plan: full_plan(),
         ..full_task()
@@ -696,6 +697,16 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Workflow", vec![json(&pack().workflows[0]), json(&plain)]);
     add("SkillText", vec![json(&skill_text())]);
     add("Bundles", vec![json(&bundles())]);
+    add(
+        "WorkflowCopy",
+        vec![
+            json(&workflow_copy()),
+            json(&WorkflowCopy {
+                blocked: None,
+                ..workflow_copy()
+            }),
+        ],
+    );
     add("WorkflowUse", vec![json(&workflow_use())]);
     add("Refused", bundles().refused.iter().map(json).collect());
     let unused = Reader {
@@ -1107,6 +1118,7 @@ const PARTS: &[&str] = &[
     "Hears",
     "Steered",
     "SuggestedAccept",
+    "EditedStep",
     "WorkflowChange",
     "WorkflowPhase",
     "RunOfTask",
@@ -1191,6 +1203,7 @@ fn the_host_reads_what_the_client_sends() {
             "SetIdentity" => reads::<SetIdentity>(name, &body, required),
             "SetUpstream" => reads::<SetUpstream>(name, &body, required),
             "SetHowToTry" => reads::<SetHowToTry>(name, &body, required),
+            "SaveWorkflow" => reads::<SaveWorkflow>(name, &body, required),
             "SetAccepts" => reads::<SetAccepts>(name, &body, required),
             "TakeBackAccepts" => reads::<TakeBackAccepts>(name, &body, required),
             "TakeResult" => reads::<TakeResult>(name, &body, required),

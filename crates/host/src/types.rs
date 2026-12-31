@@ -994,6 +994,7 @@ sent! {
         /// and whenever what they approved to start by itself is saved or ends.
         pace: i64,
         ;
+        workflow_version: String,
         /// The Lead may accept these steps if started by hand, including those already underway.
         lead_by_hand: Vec<String>,
         /// The checks may accept these steps if this approval starts both the step and its successor.
@@ -2588,6 +2589,8 @@ sent! {
         /// As they were when the Lead sent the list. The tap is refused if they are others now.
         phases: Vec<WorkflowPhase>,
         ;
+        version: String,
+        stale: String,
         /// The Lead may accept these steps if started by hand, including those already underway.
         lead_by_hand: Vec<String>,
         /// The checks may accept these steps if this approval starts both the step and its successor.
@@ -2874,6 +2877,17 @@ sent! {
     }
 
     struct BundlePart { part: PartKind, name: String, description: String, }
+
+    struct WorkflowCopy {
+        scope: String,
+        revision: i64,
+        source: String,
+        flow: Workflow,
+        removable: Vec<String>,
+        changes: Vec<WorkflowChange>,
+        ;
+        blocked: String,
+    }
 
     struct Workflow {
         id: Id,
@@ -3594,6 +3608,20 @@ received! {
         how_to_try: Option<HowToTry>,
         /// `Project.howToTry` as it was on screen.
         was: Option<HowToTry>,
+    }
+
+    struct SaveWorkflow {
+        request_id: RequestId,
+        base: String,
+        restore: Option<String>,
+        steps: Option<Vec<EditedStep>>,
+    }
+
+    struct EditedStep {
+        name: String,
+        lane: String,
+        purpose: String,
+        proof: String,
     }
 
     /// Starts nothing. It is only for results that come after it, of tasks that keep exactly this

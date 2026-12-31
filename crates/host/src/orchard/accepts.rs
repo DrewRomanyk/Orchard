@@ -7,7 +7,7 @@ use orchard_core::{
     accept::{Misfit, Need, Who},
     lead::OnlyByTap as Only,
 };
-use orchard_packs::Pack;
+
 use orchard_store::{Accepts, SetNow, SetPhase, SetWhoAccepts, WhoAcceptsView};
 use serde_json::{Map, Value};
 
@@ -26,11 +26,14 @@ impl Orchard {
         self.project_view(project).await?;
         let settings = self.store.who_accepts(SPACE, project).await?;
         let only_by_tap = self.store.lead_only_by_tap(SPACE, project).await?;
-        let (own, packs) = self.all_packs().await?;
+        let flows = self.workflows().await?;
         Ok(WhoAccepts {
             lead_acts: self.store.lead_acts(SPACE, project).await?,
             settings: (settings.into_iter())
-                .map(|one| shown(one, &packs, &own))
+                .map(|one| {
+                    let kept = flows.resolve(project, &one.workflow);
+                    shown(one, kept)
+                })
                 .collect(),
             only_by_tap: only_by_tap.map(|why| match why {
                 Only::Plan => OnlyByTap::Plan,
@@ -49,9 +52,7 @@ impl Orchard {
         set: SetAccepts,
     ) -> Reply<WhoAccepts> {
         let tap = tap(owner, &set.request_id);
-        let (own, packs) = self.all_packs().await?;
-        let mut packs = packs.iter();
-        let kept = packs.find_map(|pack| brief::kept(pack, &set.workflow, &own));
+        let kept = self.workflows().await?.resolve(project, &set.workflow);
         let kept = kept.ok_or_else(|| nothing_here("workflow"))?;
         if kept.fingerprint != set.fingerprint && !self.store.was_made(tap).await? {
             return Err(outdated("The pack of this workflow has changed."));
@@ -142,9 +143,7 @@ fn stored(one: AcceptBy) -> Accepts {
     }
 }
 
-fn shown(one: WhoAcceptsView, packs: &[Pack], own: &Pack) -> AcceptSetting {
-    let mut packs = packs.iter();
-    let kept = packs.find_map(|pack| brief::kept(pack, &one.workflow, own));
+fn shown(one: WhoAcceptsView, kept: Option<brief::Kept>) -> AcceptSetting {
     let (since, changes) = match &kept {
         None => (SinceSet::Gone, vec![]),
         Some(kept) if kept.text == one.snapshot => (SinceSet::Same, vec![]),
@@ -173,7 +172,7 @@ fn shown(one: WhoAcceptsView, packs: &[Pack], own: &Pack) -> AcceptSetting {
 
 /// Every difference between two workflows as tasks keep them. It knows no field by name, so none is
 /// forgotten when a workflow gets another one.
-fn changes(was: &str, now: &str) -> Vec<WorkflowChange> {
+pub(super) fn changes(was: &str, now: &str) -> Vec<WorkflowChange> {
     let read = |text| serde_json::from_str::<Value>(text).unwrap_or(Value::Null);
     let mut all = vec![];
     compare(&mut vec![], Some(&read(was)), Some(&read(now)), &mut all);

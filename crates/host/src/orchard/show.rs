@@ -614,6 +614,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
     });
     let snapshot = brief::snapshot(view);
     Task {
+        workflow_version: super::workflows::label(&view.snapshot),
         checks_choice: view.checks_choice,
         checks_under: view.checks_choice.map(|_| view.checks_under.clone()),
         lead_by_hand: view.lead_by_hand(),
@@ -2358,20 +2359,8 @@ pub fn pack(pack: &packs::Pack, from: PackFrom, own: &packs::Pack) -> Pack {
         description: skill.description.clone(),
     });
     let workflows = pack.workflows.iter().map(|workflow| {
-        let phases: Vec<_> = workflow.steps.iter().map(workflow_step).collect();
-        Workflow {
-            id: workflow.id.clone(),
-            name: workflow.name.clone(),
-            version: workflow.version.clone(),
-            description: workflow.description.clone(),
-            fingerprint: brief::kept(pack, &workflow.id, own)
-                .expect("the pack has its own workflows")
-                .fingerprint,
-            design_template: workflow.design_template.clone(),
-            brief_template: workflow.brief_template.clone(),
-            optional: optional::of(&optional::parts(workflow), &phases, &[], &[]),
-            phases,
-        }
+        let kept = brief::kept(pack, &workflow.id, own).expect("the pack has its own workflows");
+        flow(workflow, kept.fingerprint)
     });
     Pack {
         from,
@@ -2384,6 +2373,20 @@ pub fn pack(pack: &packs::Pack, from: PackFrom, own: &packs::Pack) -> Pack {
     }
 }
 
+pub(super) fn flow(workflow: &packs::Workflow, fingerprint: String) -> Workflow {
+    let phases: Vec<_> = workflow.steps.iter().map(workflow_step).collect();
+    Workflow {
+        id: workflow.id.clone(),
+        name: workflow.name.clone(),
+        version: workflow.version.clone(),
+        description: workflow.description.clone(),
+        fingerprint,
+        design_template: workflow.design_template.clone(),
+        brief_template: workflow.brief_template.clone(),
+        optional: optional::of(&optional::parts(workflow), &phases, &[], &[]),
+        phases,
+    }
+}
 pub fn blocked(why: Blocked) -> &'static str {
     match why {
         Blocked::Denied => "This account cannot be used now.",

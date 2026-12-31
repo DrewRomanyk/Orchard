@@ -3502,6 +3502,12 @@ finish
         left: taps::table(),
         sent: vec![],
     };
+    let source = orchard.fingerprint(BUILD_A_CHANGE);
+    taps.tap(
+        "POST /api/workflow-copies/:id",
+        "/api/workflow-copies/all",
+        &json!({"base":source,"restore":source}),
+    );
     let work = paid_by_use(&orchard);
     assert_eq!(older["id"], work["id"]);
     let path = format!("/api/accounts/{}/starts", text(&work["id"]));

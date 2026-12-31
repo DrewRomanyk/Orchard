@@ -1324,6 +1324,7 @@ export class Mock {
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies T.SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
     if (kind === "left-runs") return w.leftRuns;
+    if (kind === "workflow-copies") return [];
     if (kind === "workflow-uses") return this.#workflowUses();
     if (kind === "readers") return this.#readers();
     if (kind === "drafts") return id ? found([...w.drafts, ...this.given].find((one) => one.number === Number(id))) : w.drafts;

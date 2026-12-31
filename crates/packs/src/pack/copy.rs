@@ -1,0 +1,138 @@
+//! The editor supplies only text and order. Roles and skills come from the kept source.
+use super::*;
+
+pub const BUILD: &str = "engineering/build-a-change";
+
+pub struct EditStep<'a> {
+    pub name: &'a str,
+    pub lane: &'a str,
+    pub purpose: &'a str,
+    pub proof: &'a str,
+}
+
+fn preset(name: &str) -> bool {
+    name == "Read through"
+        || name
+            .strip_prefix("Read through ")
+            .is_some_and(|n| n.parse::<u32>().is_ok_and(|i| i >= 2 && i.to_string() == n))
+}
+
+pub fn removable(step: &Step) -> bool {
+    (preset(&step.name)
+        && step.read_only
+        && !step.is_review()
+        && !step.is_design()
+        && step.skills.is_empty())
+        || (step.name == "Verify" && step.optional.is_some())
+}
+
+fn required(lane: &[Step], first: &str, review: &str, design: bool) -> Checked {
+    let need = |name: &str| format!("{name} is required in its original role.");
+    let head = lane.first().ok_or_else(|| need(first))?;
+    ensure(
+        head.name == first
+            && head.optional.is_none()
+            && !head.is_review()
+            && head.read_only == design,
+        || format!("{} cannot take the place of {first}.", head.name),
+    )?;
+    let at = lane
+        .iter()
+        .position(|s| s.name == review && s.is_review() && s.read_only && s.optional.is_none())
+        .ok_or_else(|| need(review))?;
+    ensure(
+        lane[at + 1..].iter().all(|s| s.read_only) && (!design || at + 1 == lane.len()),
+        || format!("{review} must follow the last change."),
+    )
+}
+
+impl Snapshot {
+    pub fn edited(&self, edits: &[EditStep<'_>]) -> Result<Self, String> {
+        let w = &self.workflow;
+        ensure(w.id == BUILD, || {
+            "Only Build a change can be copied.".into()
+        })?;
+        let find = |name: &str| w.steps.iter().find(|s| s.name == name);
+        for step in &w.steps {
+            ensure(
+                removable(step) || edits.iter().any(|e| e.name == step.name),
+                || format!("{} is required.", step.name),
+            )?;
+        }
+        let mut design = Vec::new();
+        let mut build = Vec::new();
+        for edit in edits {
+            let name = edit.name;
+            let mut step = match find(name) {
+                Some(step) if step.phase.as_deref() == Some(edit.lane) => step.clone(),
+                None if preset(name) && edit.lane == "Build" => Step {
+                    name: name.into(),
+                    phase: None,
+                    phase_optional: None,
+                    designs: None,
+                    optional: None,
+                    review: None,
+                    own_agent: Some(true),
+                    skills: vec![],
+                    purpose: String::new(),
+                    proof: String::new(),
+                    model: None,
+                    accept: None,
+                    earlier_results: None,
+                    read_only: true,
+                },
+                _ => return Err(format!("{name} cannot be added to {}.", edit.lane)),
+            };
+            let lane = match edit.lane {
+                "Design" if build.is_empty() && step.is_design() => &mut design,
+                "Build" if !step.is_design() => &mut build,
+                _ => return Err(format!("{name} must stay in its phase.")),
+            };
+            ensure(step.phase_optional.is_none(), || {
+                format!("{name} needs a required phase.")
+            })?;
+            step.phase = None;
+            step.designs = None;
+            step.purpose = edit.purpose.into();
+            step.proof = edit.proof.into();
+            lane.push(step);
+        }
+        required(&design, "Draft the design", "Review the design", true)?;
+        required(&build, "Implement", "Review", false)?;
+        if let Some(verify) = build.iter().find(|s| s.name == "Verify") {
+            ensure(verify.read_only && verify.own_agent == Some(true), || {
+                "Verify needs its own read-only agent.".into()
+            })?;
+        } else if !find("Verify").is_some_and(removable) {
+            return Err("Verify is required.".into());
+        }
+        let phase = |name: &str, designs, steps| PhaseFile {
+            name: name.into(),
+            designs,
+            optional: None,
+            steps,
+        };
+        let (steps, _) = in_order(vec![
+            phase("Design", Some(true), design),
+            phase("Build", None, build),
+        ])?;
+        let file = WorkflowFile {
+            name: w.name.clone(),
+            version: w.version.clone(),
+            description: w.description.clone(),
+            design: w.design.clone(),
+            phases: vec![],
+        };
+        let skills: Vec<_> = self.skills.iter().map(|s| s.name.clone()).collect();
+        let places: Vec<_> = steps.iter().map(|s| s.name.clone()).collect();
+        check_workflow(&file, &steps, &places, &skills)?;
+        check_text(&w.design_template, REQUIRED)?;
+        check_text(
+            w.brief_template.as_deref().unwrap_or_default(),
+            REQUIRED_IN_BRIEF,
+        )?;
+        let mut copy = self.clone();
+        copy.workflow.steps = steps;
+        Ok(copy)
+    }
+}

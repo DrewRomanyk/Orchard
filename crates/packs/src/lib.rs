@@ -482,3 +482,4 @@ mod tests {
         same("the schemas", &class(list), &[]);
     }
 }
+pub use pack::copy;

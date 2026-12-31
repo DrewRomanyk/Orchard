@@ -862,6 +862,8 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/packs/:pack/skills/:skill", "skill_text x x"),
     ("GET /api/bundles", ""),
     ("GET /api/left-runs", ""),
+    ("GET /api/workflow-copies", ""),
+    ("POST /api/workflow-copies/:id", "Drew save_workflow x 1"),
     ("GET /api/workflow-uses", ""),
     ("POST /api/accounts/:id/starts", "Drew set_starts x 1"),
     ("POST /api/accounts/:id/at-limit", "Drew set_at_limit x 1"),

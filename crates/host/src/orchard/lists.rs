@@ -6,7 +6,7 @@ use orchard_core::{
     point::Point as Reached,
     wait::{Step, Wait},
 };
-use orchard_packs::{Pack, Snapshot, visible};
+use orchard_packs::{Snapshot, visible};
 use orchard_store::{
     Advice, GivenDraft, Line, LineWait, List, Misfit, NotAccepted, On, Part, ProposalView,
     Suggested, TaskLine, Unfit, Workflow, WorkflowPhase,
@@ -31,10 +31,14 @@ pub fn nothing_kept(why: &str) -> Refusal {
 }
 
 /// Those that the list names, as they are now. One that Orchard does not have is left out.
-pub fn workflows(list: &ProposeTasks, own: &Pack, packs: &[Pack]) -> Workflows {
+pub fn workflows(
+    list: &ProposeTasks,
+    project: &str,
+    flows: &super::workflows::Workflows,
+) -> Workflows {
     let named = list.tasks.iter().filter_map(|line| {
         let id = &line.workflow;
-        let kept = packs.iter().find_map(|pack| brief::kept(pack, id, own))?;
+        let kept = flows.resolve(project, id)?;
         let parts = optional::parts(&kept.workflow);
         let phases = kept.workflow.steps.into_iter().map(|step| WorkflowPhase {
             review: step.is_review(),
@@ -77,6 +81,13 @@ fn line(task: ProposedTask, workflows: &Workflows) -> Reply<Line> {
         );
         return Err(nothing_kept(&why));
     };
+    let expected = super::workflows::label(&workflow.snapshot)
+        .map(|_| crate::secret::hash(&workflow.snapshot));
+    if task.fingerprint != expected {
+        return Err(nothing_kept(
+            "The workflow changed. Call read_plan and send a new list with its fingerprint.",
+        ));
+    }
     let waits = task
         .waits
         .into_iter()
@@ -321,6 +332,8 @@ fn workflow(id: &str, view: &ProposalView, packs: &[types::Pack]) -> ProposalWor
         accept: None,
     });
     ProposalWorkflow {
+        version: kept.and_then(|w| super::workflows::label(&w.snapshot)),
+        stale: None,
         lead_by_hand: view.lead_may_accept.get(id).cloned(),
         checks_together: kept
             .filter(|_| !view.lead_may_accept.contains_key(id))
