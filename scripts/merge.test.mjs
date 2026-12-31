@@ -1225,7 +1225,7 @@ function chainOf() {
   const { queue } = hub();
   return JSON.stringify({ judge: queue[0].baseCommit.oid, links: queue.map(one => ({ id: one.id, number: one.pullRequest.number, head: one.pullRequest.headRefOid, commit: one.headCommit.oid, base: one.baseCommit.oid })) });
 }
-const outputs = mac => `mac=${mac}\ndivision=group\njudge=${hub().queue[0].baseCommit.oid}\nparent=${hub().queue.at(-1).baseCommit.oid}\nchain=${chainOf()}\n`;
+const outputs = mac => `mac=${mac}\nmac_pair=yes\ndivision=group\njudge=${hub().queue[0].baseCommit.oid}\nparent=${hub().queue.at(-1).baseCommit.oid}\nchain=${chainOf()}\n`;
 const passed = (commit, failures = [], chain = chainOf()) => ({
   review: { result: "success", outputs: { mac: "no", chain } },
   linux: { result: "success", outputs: { state: "success", commit, passed: "500", guarded: "data,rights,start", failures: encoded(failures) } },

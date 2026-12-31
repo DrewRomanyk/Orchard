@@ -219,7 +219,7 @@ mise exec -- node scripts/try.mjs "scripts/merge.test.mjs nothing merges that is
 node scripts/merge.mjs mac <number> --at-github
 ```
 
-It works from any computer, returns at once and names the run. Several changes can play at the same time, and those that find no Mac wait at GitHub. One change takes 13 to 16 minutes if its four Macs are free.
+It works from any computer, returns at once and names the run. Several changes can play at the same time, and those that find no Mac wait at GitHub. Each change needs two Macs, one for the Rust tests and one for everything else.
 
 | The status `Mac` names GitHub's Macs and says | Then |
 |---|---|
