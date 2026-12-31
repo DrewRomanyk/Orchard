@@ -1169,16 +1169,16 @@ impl Orchard {
                 let all = all.iter();
                 all.map(|one| news(known, artifact, one)).collect()
             };
-            if !over && let Some((says, _)) = self.merge_on(id, &all, artifact, None).await? {
-                if task.merging.is_none()
+            if !over
+                && (task.merging.is_none()
                     || task
                         .pull_request
                         .as_ref()
                         .and_then(|sent| sent.artifact_id.as_ref())
-                        == Some(&artifact.id)
-                {
-                    task.merging = Some(says);
-                }
+                        == Some(&artifact.id))
+                && let Some((says, _)) = self.merge_on(id, &all, artifact, None).await?
+            {
+                task.merging = Some(says);
             }
             task.artifacts.push(TaskArtifact {
                 link_id: one.link.id.clone(),
