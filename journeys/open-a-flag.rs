@@ -1,4 +1,6 @@
 // Guards rights, tap, data: a flag opens only by its approved schedule, each step once
+// Runs with: any
+// In Orchard: no, A local port, and to start a sandbox for a project's checks, with Node and Python
 //! A flag in a file opens by the schedule of its design, through the whole program. A file is the flag,
 //! another one has its number, and a small kind says what runs. The test turns the clock.
 

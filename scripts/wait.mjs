@@ -56,8 +56,9 @@ const look = { pull: ofPull, run: ofRun }[kind];
 if (!look || !/^\d{1,15}$/.test(number ?? "") || more.length > 0) end(2, "Usage: node scripts/wait.mjs pull <number> | run <number in its address>");
 else {
   const run = (command, words) => execFileSync(command, words, { cwd: fileURLToPath(new URL("../", import.meta.url)), encoding: "utf8", timeout: 60_000, maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"] });
+  const folder = join(homedir(), ".cache/orchard/tries/asked");
   try {
-    const hub = patientOf(askerOf(words => run("gh", words), join(homedir(), ".cache/orchard/tries/asked"), run("git", ["config", "--default", "", "--get", "remote.origin.url"]).trim()), { every: EVERY });
+    const hub = patientOf(askerOf(words => run("gh", words), folder, run("git", ["config", "--default", "", "--get", "remote.origin.url"]).trim()), { every: EVERY });
     const looks = maxAge => hub.answered(asker => look(path => asker.get(path, { maxAge })));
     for (;;) {
       // What another script heard is enough to go on waiting, and not to say how it ended.
@@ -69,6 +70,7 @@ else {
       await hub.untilNext();
     }
   } catch (error) {
-    end(3, `NO RESULT, because GitHub did not answer: ${error.stderr?.trim() || error.message}`);
+    if (error.path?.startsWith(folder)) end(3, `NO RESULT, because the answer could not be kept: ${error.message}`);
+    else end(3, `NO RESULT, because GitHub did not answer: ${error.stderr?.trim() || error.message}`);
   }
 }

@@ -1,4 +1,6 @@
 // Guards room, rights, data: no check reaches the next one, also after a crash, and one that was stopped is no pass
+// Runs with: room
+// In Orchard: no, A local port, and to start a sandbox for a project's checks, and `ps`
 //! No check reaches the next one, whatever it leaves behind, and nobody calls it a result when
 //! Orchard cannot say how a check ended. All through the real program.
 

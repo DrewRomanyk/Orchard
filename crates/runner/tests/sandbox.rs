@@ -1,4 +1,6 @@
 // Guards room: what the sandbox stops on every system
+// Runs with: room
+// In Orchard: no, To start a sandbox. macOS allows none inside another, and ours on Linux neither.
 //! What the check sandbox really stops, on every system. What only one of them has is marked, and
 //! more attacks on the one of Linux are in `sandbox_linux.rs`.
 #![cfg_attr(on_a_mac_too, doc = "Its sandbox is another one")]

@@ -1,4 +1,6 @@
 // Guards room: no private file through a second mount
+// Runs with: room
+// In Orchard: no, To start a sandbox
 //! A second mount of the disk on Linux, such as WSL has below `/mnt/wslg/distro`. This makes of
 //! Orchard's settings what the sandbox of Claude Code makes of them, without Claude Code: a closed
 //! folder becomes an empty one, and what is open below it comes back.
