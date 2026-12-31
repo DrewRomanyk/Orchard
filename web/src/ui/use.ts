@@ -155,6 +155,7 @@ export interface Words {
   choice?: number;
   /** Words written for something that has changed since. They are never sent as they are. */
   old?: string;
+  older?: string[];
 }
 
 /**
@@ -170,7 +171,10 @@ export function useWords(key: string, about: string): [Words, (next: Partial<Wor
 /** What of the kept words counts for this wording. */
 export const wordsAbout = (about: string, kept: Words | undefined): Words => (!kept ? { about, text: "" }
   : kept.about === about ? kept
-  : { about, text: "", old: kept.text.trim() ? kept.text : (kept.old ?? "") });
+  : { about, text: "", ...earlierWords([kept.text, ...passages(kept)].filter((text) => text.trim())) });
+
+export const passages = (words: Words): string[] => words.old ? [words.old, ...words.older ?? []] : [];
+export const earlierWords = ([old = "", ...older]: string[]) => ({ old, older });
 
 /** Nothing written and nothing chosen is no draft. */
 export function withWords(words: Words, next: Partial<Words>): Words | undefined {
@@ -193,6 +197,8 @@ export interface Then<T> {
   at?: string;
   /** The Host copies a repository first, which can take minutes. */
   copies?: boolean;
+  /** Records the ID actually used, including on a retry. */
+  onSend?: (requestId: string) => void;
   /** The draft that was sent, or several of them. Each is dropped unless the owner has written more since. */
   sent?: string | readonly string[];
   done?: (value: T) => void;
@@ -231,7 +237,7 @@ export function useChange(near = FRAME, keep = false): Change {
     const from = location.hash;
     const had = document.activeElement;
     const drafts = [then.sent ?? []].flat().map((key) => [key, host.draft(key)] as const);
-    const outcome = await host.change(path, body, then.shows, at, then.copies);
+    const outcome = await host.change(path, body, then.shows, at, then.copies, then.onSend);
     const stayed = location.hash === from;
     const samePage = parse(location.hash).path.join("/") === parse(from).path.join("/");
     // Also on a page that is unseen behind a panel now, because it comes back as it is.

@@ -399,8 +399,12 @@
         ],
         "generation": 1,
         "madeBy": "p-1",
+        "outside": [
+          "A dark mode, which nobody asked for."
+        ],
         "phaseId": "p-3",
         "resultId": "r-3",
+        "scope": "outside",
         "summary": "It does what the design says, but for one moment.",
         "word": "findings"
       }
@@ -978,6 +982,7 @@
             "id": "m-1",
             "kind": "note",
             "outdated": true,
+            "receipt": "left-note",
             "text": "Keep it."
           },
           {

@@ -312,7 +312,8 @@ function InlineDraft({ draft, artifact, kind, action, textField, entryField, tel
 }
 
 /** Whether only the owner can go on with it. */
-export const isOpen = ({ state, request }: ArtifactAction): boolean => state === "unsure" || (request !== undefined && requestNeedsYou(request));
+export const isOpen = ({ state, request, triedAgain }: ArtifactAction): boolean =>
+  state === "unsure" ? !triedAgain : request !== undefined && requestNeedsYou(request);
 
 /** Only the owner can find out what became of it, or whether it is worth another try. */
 export function Unsure({ action, of, kind, ask, open }: { action: ArtifactAction; of: KindAction | undefined; kind: Kind | undefined; ask: (question: Question) => void; open: (url: string) => void }) {
@@ -327,6 +328,7 @@ export function Unsure({ action, of, kind, ask, open }: { action: ArtifactAction
   return (
     <section className={cardVariants({ tone: "needs" })} aria-labelledby={`unsure-${action.id}`}>
       <h3 id={`unsure-${action.id}`} tabIndex={-1} className="text-lg font-semibold">{failed ? <Wrong><Inert text={action.title} /> failed</Wrong> : <>Did “<Inert text={action.title} />” happen?</>}</h3>
+      {!request && <p className="text-sm font-medium">{action.againOf ? "Retry" : "First try"} · <When at={action.decidedAt ?? action.at} /></p>}
       {request ? <><p className="text-sm"><Inert text={`It ${requestSaid(request)}.`} /></p><CameOf request={request} kind={kind} version={action.version} open={open} /></> : <p className="text-sm">Ended without an answer.{action.says && <> <Quote text={action.says} /></>}</p>}
       <div className="flex flex-wrap items-start gap-2.5">
         <Act change={change} shown={shown} onAct={settle(true)}>It happened</Act>

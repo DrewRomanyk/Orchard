@@ -483,7 +483,7 @@ sent! {
         news: Vec<ArtifactNews>,
         /// What can be done here. For this artifact it counts instead of `Kind.actions`.
         can: Vec<KindAction>,
-        /// The newest 50, the newest one first.
+        /// The newest 50 and any older decisions waiting for the owner, newest first.
         actions: Vec<ArtifactAction>,
         /// What counts on each linked task, for each action where the owner did not keep the choice.
         rules: Vec<RuleHere>,
@@ -735,6 +735,8 @@ sent! {
         made: Id,
         /// It is another try of this one, of which nobody knows whether it happened.
         again_of: Id,
+        /// A later attempt has taken over this question or settled it.
+        tried_again: bool,
         /// If it can only ask. `asked` never says that anything happened.
         request: AskedOutside,
         /// A draft with words that do the same as this other action, which the owner gave the same ones.

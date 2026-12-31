@@ -12,7 +12,7 @@ use orchard_core::{
     point::{Point, Stage},
     priority::{Ranked, Sorted},
     question::{Kind, State},
-    review::Word,
+    review::{Scope, Word},
     same_agent::Agent as NextAgent,
 };
 use serde::Deserialize;
@@ -283,6 +283,10 @@ pub struct ResultView {
     pub gaps: Vec<String>,
     /// How it ended if it is a review.
     pub review: Option<Word>,
+    /// What it says about the approved design if it is the review of a change of this task.
+    pub scope: Option<Scope>,
+    /// What any review of exactly this commit under this approval says is outside of it, oldest first.
+    pub outside: Vec<Outside>,
     /// The heaviest first.
     pub findings: Vec<Finding>,
     pub at: String,
@@ -291,6 +295,17 @@ pub struct ResultView {
     /// Present if the owner lets the Lead accept such results and Orchard looked at this one.
     pub offer: Option<Offer>,
     pub decision: Option<Decision>,
+}
+
+/// The parts of a change that are outside the approved design, in the words of one review. It holds also
+/// after that review went back or another one took its place, because a no is stronger than a later yes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outside {
+    pub result: String,
+    pub phase: String,
+    /// The run of that phase which said it.
+    pub generation: i64,
+    pub parts: Vec<String>,
 }
 
 /// Who has a result that the owner lets the Lead accept.
@@ -308,6 +323,7 @@ pub struct Offer {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Decision {
+    pub receipt: Option<String>,
     pub accepted: bool,
     pub by: String,
     pub at: String,
@@ -684,6 +700,7 @@ pub enum Returned {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MessageView {
+    pub receipt: Option<String>,
     /// The delivery's ID.
     pub id: i64,
     /// One of the kinds in `orchard_core::delivery`.
@@ -824,25 +841,79 @@ pub struct Changes {
     pub artifacts: Vec<String>,
 }
 
+struct Hold {
+    account: String,
+    person: Option<String>,
+    limit: AtLimit,
+    shown: bool,
+    free: Vec<Option<String>>,
+}
+
+pub(crate) struct Limits(Vec<Hold>);
+
+impl Limits {
+    // Without a confirmed identity any hold on the account may apply. Keep the query's priority order.
+    fn on_plan<'a>(&'a self, id: &'a str, who: Option<&'a str>) -> impl Iterator<Item = &'a Hold> {
+        self.0.iter().rev().filter(move |h| {
+            h.account == id && (h.person.is_none() || who.is_none() || h.person.as_deref() == who)
+        })
+    }
+
+    pub(crate) fn for_plan<'a>(&'a self, id: &'a str, who: Option<&'a str>) -> Option<&'a AtLimit> {
+        self.on_plan(id, who).find(|h| h.shown).map(|h| &h.limit)
+    }
+
+    pub(crate) fn for_model<'a>(
+        &'a self,
+        id: &'a str,
+        who: Option<&'a str>,
+        model: Option<&str>,
+    ) -> Option<&'a AtLimit> {
+        self.on_plan(id, who)
+            .find(|h| !h.free.iter().any(|m| m.as_deref() == model))
+            .map(|h| &h.limit)
+    }
+
+    pub(crate) fn holds(&self, id: &str, who: Option<&str>, model: Option<&str>) -> bool {
+        self.for_model(id, who, model).is_some()
+    }
+}
+
 /// The accounts that are at their usage limit now. A time after the year 9999 has no name in
 /// SQLite, so it counts like none. One counts for `more` seconds after its end.
 pub(crate) async fn limits(
     from: impl sqlx::SqliteExecutor<'_>,
     space: &str,
     more: i64,
-) -> Result<HashMap<String, AtLimit>> {
-    let rows: Vec<(String, String, String, i64, bool)> = sqlx::query_as(concat!(
-        crate::limits::limit_facts!(),
-        ", held AS (SELECT * FROM hits h WHERE NOT EXISTS (
-            SELECT 1 FROM worked n WHERE n.account=h.account AND n.started_at>h.ended_at
-            -- A lighter model that works says nothing about another one that reached the limit.
-            AND NOT (h.asked_model IS NOT n.asked_model AND n.lighter)))
-        SELECT account, detail, strftime('%Y-%m-%dT%H:%M:%SZ',until_at,'unixepoch'), until_at, guessed
-        FROM held h WHERE unixepoch()-?2<until_at
-        -- A guess says nothing if a tool named the time of a limit that held at that moment. Otherwise it
-        -- would come back once that time is over.
-        AND NOT (guessed AND EXISTS (SELECT 1 FROM held k WHERE k.account=h.account AND NOT k.guessed
-            AND k.until_at>unixepoch(h.ended_at)))
+) -> Result<Limits> {
+    type Row = (
+        String,
+        Option<String>,
+        String,
+        String,
+        i64,
+        bool,
+        bool,
+        String,
+        Option<String>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(concat!(
+        crate::limits::recoveries!(),
+        ", holds AS (SELECT h.*,
+            -- A fallback keeps its own model hold even when an ordinary run clears the account display.
+            NOT recovered AND NOT (h.lighter AND json_array_length(h.hit_models)=1 AND EXISTS (SELECT 1 FROM worked w
+                WHERE w.account=h.account AND w.person IS h.person AND NOT w.lighter
+                AND w.started_at>h.ended_at AND (h.person IS NOT NULL OR h.account NOT IN plans))) AS shown
+            FROM recovery h),
+        timed AS (SELECT h.*,
+            -- A new hit cancels earlier proof even when a known reset takes precedence over its guess.
+            CASE WHEN guessed THEN (SELECT max(k.until_at) FROM holds k WHERE k.shown AND k.account=h.account
+                AND k.person IS h.person AND NOT k.guessed AND k.until_at>unixepoch(h.ended_at)) END AS named
+            FROM holds h)
+        SELECT account, person, detail, strftime('%Y-%m-%dT%H:%M:%SZ',coalesce(named,until_at),'unixepoch'),
+            coalesce(named,until_at), guessed AND named IS NULL,
+            shown AND named IS NULL, proven, CASE WHEN recovered THEN hit_models END
+        FROM timed WHERE unixepoch()-?2<min(until_at,coalesce(named,until_at))
         -- The last row counts: what a tool said before a guess, and of those the one that takes longest.
         ORDER BY guessed DESC, until_at, ended_at"
     ))
@@ -850,18 +921,31 @@ pub(crate) async fn limits(
     .bind(more)
     .fetch_all(from)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(account, said, until, until_at, guessed)| {
-            let limit = AtLimit {
-                said,
-                until,
-                until_at,
-                guessed,
-            };
-            (account, limit)
-        })
-        .collect())
+    Ok(Limits(
+        rows.into_iter()
+            .map(
+                |(account, person, said, until, until_at, guessed, shown, proven, recovered)| {
+                    let mut free: Vec<Option<String>> = from_json(&proven)?;
+                    if let Some(names) = recovered {
+                        free.extend(from_json::<Vec<Option<String>>>(&names)?);
+                    }
+                    let limit = AtLimit {
+                        said,
+                        until,
+                        until_at,
+                        guessed,
+                    };
+                    Ok(Hold {
+                        account,
+                        person,
+                        limit,
+                        shown,
+                        free,
+                    })
+                },
+            )
+            .collect::<Result<_>>()?,
+    ))
 }
 
 pub(crate) async fn upstream(
@@ -986,6 +1070,15 @@ impl Store {
     }
 
     pub async fn accounts(&self, space: &str) -> Result<Vec<AccountView>> {
+        self.accounts_for(space, |_| None).await
+    }
+
+    /// Use the plan the tool reports now, even before its first run.
+    pub async fn accounts_for(
+        &self,
+        space: &str,
+        who: impl Fn(&str) -> Option<String>,
+    ) -> Result<Vec<AccountView>> {
         type Row = (
             String,
             String,
@@ -998,7 +1091,7 @@ impl Store {
             Option<u8>,
         );
         let mut tx = self.0.begin().await?;
-        let mut limits = limits(&mut *tx, space, 0).await?;
+        let limits = limits(&mut *tx, space, 0).await?;
         let mut chosen = choices(&mut tx, space).await?;
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT id,name,kind,budget,balanced,by_use,choice,plugin,keeps FROM accounts a
@@ -1012,7 +1105,7 @@ impl Store {
         Ok(rows
             .map(
                 |(id, name, kind, budget, balanced, by_use, number, plugin, keeps)| AccountView {
-                    limit: limits.remove(&id),
+                    limit: limits.for_plan(&id, who(&id).as_deref()).cloned(),
                     at_limit: chosen.remove(&id),
                     id,
                     name,
@@ -1649,7 +1742,7 @@ async fn lead(
     .await?;
     let waiting = sqlx::query(
         "SELECT d.id, e.kind, e.artifact AS key, e.value, '' AS consequence,
-        '' AS ran_on, '' AS output, 0 AS outdated, e.author, e.at, NULL AS fate, d.given, d.first,
+        '' AS ran_on, '' AS output, 0 AS outdated, e.author, e.at, NULL AS fate, d.given, d.first, d.receipt,
         0 AS has_it FROM lead_queue q
         JOIN events e USING(space,seq) JOIN deliveries d USING(space,seq)
         WHERE q.space=? AND q.lead=? AND d.phase=q.lead ORDER BY q.seq",
@@ -1916,6 +2009,7 @@ impl ResultView {
     fn from(row: &SqliteRow) -> Result<Self> {
         let decision = match row.try_get::<Option<&str>, _>("decision")? {
             Some(decision) => Some(Decision {
+                receipt: row.try_get("receipt")?,
                 accepted: decision == "accepted",
                 by: row.try_get("decided_by")?,
                 at: row.try_get("decided_at")?,
@@ -1927,6 +2021,14 @@ impl ResultView {
             None => None,
         };
         let findings = findings::in_order(row.try_get("findings")?)?;
+        let said: Vec<(String, String, i64, Vec<String>)> = from_json(row.try_get("all_outside")?)?;
+        let said = said.into_iter();
+        let said = said.map(|(result, phase, generation, parts)| Outside {
+            result,
+            phase,
+            generation,
+            parts,
+        });
         Ok(Self {
             id: row.try_get("id")?,
             generation: row.try_get("generation")?,
@@ -1938,6 +2040,11 @@ impl ResultView {
             review: row
                 .try_get::<Option<&str>, _>("review")?
                 .and_then(Word::named),
+            scope: match row.try_get("asks_scope")? {
+                true => Some(Scope::of(findings::outside(row)?.as_deref())),
+                false => None,
+            },
+            outside: said.collect(),
             findings,
             at: row.try_get("at")?,
             steered: None,
@@ -2058,12 +2165,23 @@ async fn phase_summaries(
     }
     let rows = sqlx::query(
         "SELECT r.*, b.revision, d.setting AS rested_setting, d.checks AS rested_checks,
+        CASE WHEN r.decision='sent_back' THEN (
+            SELECT m.receipt FROM deliveries m JOIN events e USING(space,seq)
+            WHERE m.space=r.space AND m.phase=r.phase AND e.kind='note' AND e.connection IS NULL
+                AND e.key=r.id LIMIT 1) END AS receipt,
         d.reviews AS rested_reviews, iif(d.role='lead',d.reason,NULL) AS lead_said,
         o.result IS NOT NULL AS was_offered, coalesce(o.owner_because,'') AS offer_because,
         coalesce(o.lead_note,'') AS offer_note, coalesce(o.repair,'') AS offer_repair,
         o.result IS NOT NULL AND o.owner_because IS NULL
             AND r.decision IS NULL AND EXISTS (SELECT 1 FROM lead_queue q
-                WHERE q.space=r.space AND q.result=r.id) AS with_lead
+                WHERE q.space=r.space AND q.result=r.id) AS with_lead,
+        p.review=1 AND p.designs=0 AND NOT EXISTS (SELECT 1 FROM reviews v
+            WHERE v.space=p.space AND v.task=p.task) AS asks_scope,
+        (SELECT json_group_array(json_array(id,phase,generation,json(outside)))
+            FROM (SELECT x.* FROM results x JOIN phases y ON y.space=x.space AND y.id=x.phase
+                WHERE x.space=r.space AND y.task=p.task AND y.designs=0 AND p.designs=0
+                AND x.files=r.files AND x.publication=r.publication
+                AND json_array_length(x.outside)>0 ORDER BY x.rowid)) AS all_outside
         FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
         JOIN step_yeses b ON b.space=r.space AND b.phase=r.phase AND b.number=r.publication
         LEFT JOIN result_decisions d ON d.space=r.space AND d.result=r.id
@@ -2682,6 +2800,7 @@ impl MessageView {
                 None => None,
             },
             first: row.try_get("first")?,
+            receipt: row.try_get("receipt")?,
             has_it: row.try_get("has_it")?,
         })
     }

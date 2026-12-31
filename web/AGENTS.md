@@ -79,7 +79,7 @@ A stranger's page in a closed frame ([`Panel.tsx`](src/screens/Panel.tsx), [the 
 
 - Nobody can see from outside whether a tap was in the frame. So `useTap` takes only one that cannot have been elsewhere, and everything else becomes a line that the owner may look at.
 - The frame's policy is [the Host's](../crates/host/src/panel/policy.txt), and the mock and the trial read the same file. Whoever changes it runs `test:panel`: Safari has no `connection-allowlist`, so holes that Chrome closes twice are open there.
-- In Safari a panel that never ends takes the page with it. So [`stuck.ts`](src/ui/stuck.ts) remembers which one was open. Besides that and the settings, only project preference drafts and what the owner typed for a new task or initiative or began to answer is kept in the browser ([`kept.ts`](src/api/kept.ts)), until they send it, clear it or sign out.
+- In Safari a panel that never ends takes the page with it. So [`stuck.ts`](src/ui/stuck.ts) remembers which one was open. [`kept.ts`](src/api/kept.ts) keeps words for a new task or initiative across tabs. Project preference drafts, begun answers, task notes and requests for changes stay only in their tab, until the owner sends them, clears them or signs out.
 
 ## Tests against the real Host
 

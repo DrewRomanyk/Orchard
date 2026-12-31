@@ -587,7 +587,7 @@ export type Artifact = {
   news: Array<ArtifactNews>,
   /** What can be done here. For this artifact it counts instead of `Kind.actions`. */
   can: Array<KindAction>,
-  /** The newest 50, the newest one first. */
+  /** The newest 50 and any older decisions waiting for the owner, newest first. */
   actions: Array<ArtifactAction>,
   /** What counts on each linked task, for each action where the owner did not keep the choice. */
   rules: Array<RuleHere>,
@@ -698,6 +698,8 @@ export type ArtifactAction = {
   made?: string,
   /** It is another try of this one, of which nobody knows whether it happened. */
   againOf?: string,
+  /** A later attempt has taken over this question or settled it. */
+  triedAgain?: boolean,
   /** If it can only ask. `asked` never says that anything happened. */
   request?: AskedOutside,
   /** A draft with words that do the same as this other action, which the owner gave the same ones. */
@@ -1208,6 +1210,12 @@ export type ChangeReview = {
   generation: number,
   at: string,
   word: ReviewWord,
+  scope: ReviewScope,
+  /**
+   * Each part of the change that is outside the approved design, in the reviewer's words. Only a
+   * claim of theirs.
+   */
+  outside: Array<string>,
   summary: string,
   /** What it should have looked at and could not. */
   gaps: Array<string>,
@@ -1560,6 +1568,8 @@ export type Decided = {
   by: string,
   at: string,
   note?: string,
+  /** The request that sent the owner's note back with this result. */
+  receipt?: string,
   /** Present if the Lead accepted it by the owner's setting. This is its own reason. */
   leadSaid?: string,
   /**
@@ -2811,6 +2821,8 @@ export type LeadMessage = {
   text: string,
   /** The lines across the conversation right below this message, oldest first. */
   marks: Array<LeadMark>,
+  /** The request that sent these words, on the owner's page. Absent for older messages. */
+  receipt?: string,
   /**
    * Only for the owner's. It starts nothing by itself. If the Lead is not at work, what
    * `waits` needs a tap.
@@ -3217,6 +3229,8 @@ export type Message = {
   kind: MessageKind,
   text: string,
   at: string,
+  /** The request that sent these words, on the owner's page. Absent for older messages. */
+  receipt?: string,
   /**
    * How a check ended that a phase still has to hear of. Only the owner's page gets it, which
    * names no commit. `text` is for agents and does.
@@ -3547,6 +3561,16 @@ export type Original = {
   recommendation?: string,
 };
 
+/** What one reviewer says, and nothing that Orchard checked. */
+export type OutsideClaim = {
+  resultId: string,
+  phaseId: string,
+  /** The run of that phase which said it. */
+  generation: number,
+  /** At least one, in the reviewer's words. */
+  parts: Array<string>,
+};
+
 /** What a text would do. Nothing of it is kept. */
 export type OverrideLook = {
   /** Without problems the owner can say yes to it. */
@@ -3790,6 +3814,11 @@ export type PhaseResult = {
   testIt?: TestIt,
   /** Present if its phase is the independent review. */
   review?: Reviewed,
+  /**
+   * What reviews of exactly this commit say is outside the approved design, oldest first. One that
+   * went back or was replaced still counts. Absent if none says so.
+   */
+  outside?: Array<OutsideClaim>,
   /** What a review found, the heaviest first. Absent if it has no such list. */
   findings?: Array<Finding>,
   /**
@@ -4466,6 +4495,12 @@ export type ReviewPart = {
 };
 
 /**
+ * Whether a change stayed inside the design that the owner approved.
+ * - `unknown`: the reviewer did not say, or it was before they were asked. That is no yes.
+ */
+export type ReviewScope = "inside" | "outside" | "unknown";
+
+/**
  * What the owner can copy from an accepted review to its pull request. Orchard sends none of it.
  * Each part is Markdown in which no word of the reviewer does anything on GitHub.
  */
@@ -4497,6 +4532,8 @@ export type Reviewed = {
   word: ReviewWord,
   /** Its run in the phase. */
   generation: number,
+  /** Absent if nobody asked it, because it reviews a design or somebody else's pull request. */
+  scope?: ReviewScope,
 };
 
 export type RevisionLine = {
@@ -5945,6 +5982,8 @@ export type ThreadMessage = {
   by: string,
   at: string,
   text: string,
+  /** The request that sent these words, on the owner's page. Absent for older messages. */
+  receipt?: string,
   /** Only for the owner's. `with_lead` means that the agent at work got it. */
   state?: TalkState,
   /** Only for the owner's. */
@@ -6610,7 +6649,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ChangeFinding: { found: "Finding", chosen: "FindingChosen", answer: "ChangeAnswer" },
   ChangeLink: { wants: "Wanted", byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
   ChangeProject: { checks: "CheckCommand", was: "SettingsShown" },
-  ChangeReview: { word: "ReviewWord", findings: "ChangeFinding" },
+  ChangeReview: { word: "ReviewWord", scope: "ReviewScope", findings: "ChangeFinding" },
   ChangeThere: { is: "ContainsIt" },
   ChangedName: { becomes: "FileKind" },
   Changes: { files: "FileChange", more: "ChangedName" },
@@ -6750,7 +6789,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen" },
   Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", afterLimit: "AfterLimit", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait", sameAgent: "RunOfTask" },
   PhaseLine: { status: "PhaseStatus" },
-  PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", findings: "Finding", steered: "Steered" },
+  PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", outside: "OutsideClaim", findings: "Finding", steered: "Steered" },
   PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out", "waits"],
   PhaseWait: { on: "WaitsOn" },
   PlanLogs: { agents: "LogAgent" },
@@ -6782,10 +6821,11 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ResultDecision: { checks: "SeenCheck", decision: "Verdict", findings: "SendFindings", continues: "Continues", sends: "SendsThen" },
   ResultVerdict: ["accepted", "sent_back"],
   Review: { id: "VersionOf", whose: "Whose" },
+  ReviewScope: ["inside", "outside", "unknown"],
   ReviewText: { parts: "ReviewPart" },
   ReviewThen: { word: "ReviewWord" },
   ReviewWord: ["clear", "findings"],
-  Reviewed: { word: "ReviewWord" },
+  Reviewed: { word: "ReviewWord", scope: "ReviewScope" },
   Rollout: { state: "RolloutState", steps: "RolloutStep", numbers: "RolloutNumber", moves: "RolloutMove", can: "RolloutDoes", asks: "RolloutAsks", kept: "KeptForPerson", logs: "RolloutLogs" },
   RolloutDoes: ["pause", "go_on", "yes", "off", "leave"],
   RolloutLogs: { readings: "LogReading", asks: "Asks" },

@@ -303,8 +303,8 @@ impl Tool {
                 description: "Propose the phase result for acceptance. THIS ENDS YOUR RUN and saves files. \
                     Check take_messages and attach proof first. Include remaining handled IDs \
                     here. Name missing or failed proof in `gaps`. Without `review` in your brief omit \
-                    `review` and `findings`. If your brief has `findings`, answer each in `answered` \
-                    and omit `findings`. \
+                    `review`, `scope`, `outside` and `findings`. If your brief has `findings`, answer \
+                    each in `answered` and omit `findings`. \
                     Stop after success.",
                 schema: contract!("worker-tools/finish_phase.schema.json"),
             },

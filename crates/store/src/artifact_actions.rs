@@ -279,6 +279,8 @@ pub struct ActionView {
     /// The version of the artifact after it, if anybody said that.
     pub after: Option<String>,
     pub again_of: Option<String>,
+    /// A later attempt has taken over this question or settled it.
+    pub tried_again: bool,
     /// If it only asks for something.
     pub request: Option<AskedView>,
 }
@@ -701,6 +703,17 @@ impl Store {
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
+        let artifact: Option<String> = sqlx::query_scalar(
+            "SELECT artifact FROM artifact_actions WHERE space=?1 AND id=?2
+            AND (state<>'unsure' OR EXISTS (SELECT 1 FROM open_actions WHERE space=?1 AND id=?2))",
+        )
+        .bind(tap.space)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(artifact) = artifact else {
+            return Ok(Refusal::Outdated.into());
+        };
         let request = settle(&mut tx, tap.space, id, happened, now).await?;
         let to = match (happened, request) {
             (true, false) => ActionState::Did,
@@ -719,12 +732,6 @@ impl Store {
         if !request && unsure.rows_affected() != 1 {
             return Ok(Refusal::Outdated.into());
         }
-        let artifact: String =
-            sqlx::query_scalar("SELECT artifact FROM artifact_actions WHERE space=? AND id=?")
-                .bind(tap.space)
-                .bind(id)
-                .fetch_one(&mut *tx)
-                .await?;
         count_anew(&mut tx, tap.space, &artifact).await?;
         tap.record(&mut tx, &what, id, None).await?;
         tx.commit().await?;
@@ -826,14 +833,21 @@ async fn is_answered(tx: &mut SqliteConnection, space: &str, id: &str, now: i64)
     Ok(())
 }
 
-/// The newest one first.
+/// Recent history and every decision still waiting for the owner, newest first.
 pub(crate) async fn actions_of(
     tx: &mut SqliteConnection,
     space: &str,
     artifact: &str,
 ) -> Result<Vec<ActionView>> {
-    let which = concat!("x.artifact=?2 AND NOT ", asked_twice!());
-    actions(tx, space, which, artifact).await
+    let which = format!(
+        "x.artifact=?2 AND (x.id IN (
+            SELECT x.id FROM artifact_actions x WHERE x.space=?1 AND x.artifact=?2 AND NOT {duplicate}
+            ORDER BY x.at DESC, x.rowid DESC LIMIT {MOST_ACTIONS})
+        OR (x.id IN (SELECT id FROM actions_for_owner WHERE space=?1 AND artifact=?2)
+            AND NOT {duplicate}))",
+        duplicate = asked_twice!()
+    );
+    actions(tx, space, &which, artifact).await
 }
 
 async fn actions(
@@ -843,18 +857,21 @@ async fn actions(
     of: &str,
 ) -> Result<Vec<ActionView>> {
     let rows = sqlx::query(&format!(
-        "SELECT x.*, {COLUMNS}, a.title, a.kind, a.theirs, coalesce(x.task, (SELECT l.task
+        "SELECT x.*, {COLUMNS}, a.title, a.kind, a.theirs,
+            CASE WHEN x.state='unsure' THEN NOT EXISTS
+                (SELECT 1 FROM open_actions o WHERE o.space=x.space AND o.id=x.id)
+                ELSE 0 END AS tried_again,
+            coalesce(x.task, (SELECT l.task
             FROM artifact_links l WHERE l.space=x.space AND l.artifact=x.artifact
             AND (l.ended IS NULL OR r.replaced=0 AND r.state='no_answer')
             ORDER BY l.ended IS NOT NULL, l.at, l.id LIMIT 1)) AS for_task
         FROM artifact_actions x
         JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
         LEFT JOIN action_requests r ON r.space=x.space AND r.action=x.id
-        WHERE x.space=?1 AND {which} ORDER BY x.at DESC, x.rowid DESC LIMIT ?3"
+        WHERE x.space=?1 AND {which} ORDER BY x.at DESC, x.rowid DESC"
     ))
     .bind(space)
     .bind(of)
-    .bind(MOST_ACTIONS)
     .fetch_all(tx)
     .await?;
     rows.iter().map(view).collect()
@@ -990,6 +1007,7 @@ fn view(row: &SqliteRow) -> Result<ActionView> {
         made: row.try_get("made")?,
         after: row.try_get("after")?,
         again_of: row.try_get("again_of")?,
+        tried_again: row.try_get("tried_again")?,
         request: requests_outside::view(row)?,
     })
 }
