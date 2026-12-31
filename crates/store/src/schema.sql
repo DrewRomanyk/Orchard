@@ -3213,6 +3213,7 @@ END;
 -- Only what can still matter to the plan when a project is deleted. A hit has its end
 -- and reset, a recovery its start and no reset. Neither names a project or run.
 CREATE TABLE IF NOT EXISTS plan_limits (
+    signed_in TEXT,
     space TEXT NOT NULL,
     account TEXT NOT NULL,
     asked_model TEXT,

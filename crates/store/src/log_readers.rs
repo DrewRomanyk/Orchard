@@ -324,7 +324,7 @@ impl Reader {
         }
         if limits(&mut *tx, &self.space, 0)
             .await?
-            .contains_key(account)
+            .holds(account, None, self.asks.model.as_deref())
         {
             let why = "The account of the agent that reads them is at its limit.";
             return Ok(Err(why.into()));
