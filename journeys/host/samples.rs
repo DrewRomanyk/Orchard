@@ -2184,7 +2184,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "Approval",
-            json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "accepted": 1, "plan": 1, "closes": [{"id": "q", "version": 2}],
+            json!({"requestId": "1", "access": [{"linkId": "l", "shown": "was", "comment": false, "change": true}], "revision": 1, "newest": 2, "publication": 0, "accepted": 1, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "review": "r2", "withoutReview": true, "leftOut": "l",
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
             "asks": asks(), "startsFrom": "main", "tries": 3},
@@ -2325,7 +2325,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "LeaveOut",
             json!({"requestId": "1", "rest": {"publication": 1, "resultId": "r", "phaseIds": ["p"]}}),
         ),
-        ("BringBack", json!({"requestId": "1", "leftOut": "l"})),
+        (
+            "BringBack",
+            json!({"requestId": "1", "leftOut": "l", "access": [{"linkId": "a", "shown": "was", "comment": true}]}),
+        ),
         (
             "ByItself",
             json!({"accountId": "a", "phases": [{"phaseId": "p", "generation": 0}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 0, "holds": false},
@@ -3645,6 +3648,11 @@ pub fn rules() -> Rules {
 
 pub fn task_artifact() -> TaskArtifact {
     TaskArtifact {
+        proposal: Some(TaskAccess {
+            shown: s("as-shown"),
+            comment: Some(false),
+            change: Some(true),
+        }),
         link_id: s("link-1"),
         artifact: artifact_summary(ArtifactState::Known),
         held: vec![artifact_news()],

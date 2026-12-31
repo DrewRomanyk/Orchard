@@ -8,7 +8,7 @@ use orchard_core::{
         Asker, Choice, Condition, DraftKept, Drafted, Field, Grounds, Limit, No, Of, Reading,
         Standing, Test, Value, Values, Who,
     },
-    effective::Again,
+    effective::{Again, Effect},
     needs_person::{Action, Does, strictest},
     request::Unmet,
 };
@@ -102,6 +102,7 @@ pub struct RuleHere {
     pub needs: Option<NeedsPerson>,
     /// Which switch on this link keeps the rule from acting.
     pub missing: Option<&'static str>,
+    pub possible_merge: bool,
 }
 
 /// Something that nobody taps now.
@@ -178,6 +179,7 @@ pub enum NotNow {
     /// It asked the owner about this version already, or an agent did, and they have not said yes. That
     /// stays so when it needs no person any more.
     AskedOwner,
+    NeedsAccess,
     /// The kind does not take this input.
     Input(String),
     Rule(No),
@@ -188,7 +190,7 @@ impl NotNow {
     fn passes(&self) -> bool {
         match self {
             Self::Unknown | Self::Held(_) | Self::Input(_) | Self::HasSchedule => true,
-            Self::CameBack(_) | Self::NeedsPerson(_) | Self::AskedOwner => true,
+            Self::CameBack(_) | Self::NeedsPerson(_) | Self::AskedOwner | Self::NeedsAccess => true,
             // The reading that a rule is compared with next says whether a condition passes.
             Self::Rule(no) => !matches!(no, No::NotTheirs | No::Condition(_)),
             _ => false,
@@ -658,6 +660,11 @@ impl Store {
                 let of = (&**task, &*rule.says);
                 let asked = asked_owner(&mut tx, here, &there.reading.version, of).await?;
                 all.push(RuleHere {
+                    possible_merge: possible_merge(
+                        (&there.kind, kind),
+                        action,
+                        &rule.choice.says_already(),
+                    ),
                     missing: access.as_ref().and_then(|access| {
                         access.missing(&there.kind, kind, action, &rule.choice.says_already())
                     }),
@@ -1462,6 +1469,22 @@ async fn allowed(
             why: NotNow::AskedOwner,
         }));
     }
+    // A possible merge needs its own decision even on something this task created.
+    if possible_merge(of_kind, place.action, &input) {
+        if wanted.what.draft.is_some() {
+            return Ok(not_theirs);
+        }
+        return Ok(Err(Not {
+            instead: Some(Instead {
+                rule: rule.says,
+                kept: true,
+                why: "This might merge work. Only you can do it.".into(),
+                version: there.reading.version,
+                input,
+            }),
+            why: NotNow::AskedOwner,
+        }));
+    }
     if let Some(access) =
         crate::artifact_access::read(tx, space, place.artifact, place.task, wanted.kind).await?
         && !access.allows(
@@ -1472,7 +1495,7 @@ async fn allowed(
             &input,
         )
     {
-        return Ok(Err(NotNow::Rule(No::NotTheirs).into()));
+        return Ok(Err(NotNow::NeedsAccess.into()));
     }
     Ok(Ok((rule, there, input)))
 }
@@ -1516,7 +1539,20 @@ pub(crate) fn what_it_is(
         share: kind.share.as_ref(),
         said: [act.map_or(&none, |act| &act.fixed), says],
     };
-    does.all()
+    let mut all = does.all();
+    if act.is_some_and(|one| one.effect == Effect::Merge) && !all.contains(&Action::Merge) {
+        all.push(Action::Merge);
+    }
+    all
+}
+
+fn possible_merge(of_kind: (&str, &OfKind), action: &str, says: &Values) -> bool {
+    !of_kind
+        .1
+        .acts
+        .get(action)
+        .is_some_and(|one| one.effect == Effect::Merge)
+        && what_it_is(of_kind, action, says).contains(&Action::Merge)
 }
 
 async fn needs(
@@ -2046,6 +2082,9 @@ pub(crate) async fn without_asking(
         else {
             continue;
         };
+        if possible_merge((name, of_kind), action, &rule.choice.says_already()) {
+            continue;
+        }
         // Opening accepted work again ends each yes to it, and nothing else that comes back does.
         if rule.choice.who == Who::ByItself || !is_accepted(tx, space, task).await? {
             all.push(rule);

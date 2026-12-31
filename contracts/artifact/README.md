@@ -304,6 +304,7 @@ An agent that has nothing to do until something happens ends its run with [`wait
 | `protects` | One sentence about what cannot have changed since the version that was seen |
 | `risk` | What it cannot protect. The owner reads it in each question. Only for Orchard's own kind of pull request the form that opens one leaves it out [in the usual case](../../docs/decisions/014-publishing.md#decision). |
 | `didIt` | The program answers `did_it` for it |
+| `effect` | `comment` only for writing words to people. Use `merge` for a merge and `change` for anything else, including an action that can make another artifact. Missing and unknown values count as `change`. |
 | `canAsk` | `true` if somebody else can do something because of this action, such as a bot that reads a comment. Then the page says it where the owner lets an agent do it, and [what stands in for another action](#what-an-action-can-say) is guarded there too. |
 | `seenByOthers`, `canBeUndone` | They word the question, and Orchard may suggest a choice by them. They allow nothing. The second is about the state at the source, and not about messages that went out already. |
 | `suggests` | Conditions for a [rule](#who-may-trigger-it) |

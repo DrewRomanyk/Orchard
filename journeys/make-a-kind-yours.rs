@@ -471,7 +471,12 @@ fn what_an_action_makes_waits_for_the_owner() {
     let desk = Desk::open(|place| {
         let path = place.data().join("kinds/ticket/kind.json");
         let mut file: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        let comment = file["actions"].as_array_mut().unwrap().iter_mut().find(|one| one["name"] == "comment").unwrap();
+        let comment = file["actions"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|one| one["name"] == "comment")
+            .unwrap();
         comment.as_object_mut().unwrap().remove("effect");
         fs::write(path, file.to_string()).unwrap();
         Orchard::start(place)
@@ -957,7 +962,10 @@ fn an_agent_cannot_go_around_what_the_owner_changed() {
     let rule = desk.rule(can(&old, "delete").unwrap(), "worker", no_more());
     assert_ne!(desk.host.refused(&desk.rules(""), &rule).0, 200);
     assert_eq!(desk.asked("act").len(), 2);
-    assert_eq!(propose("comment", words("See https://example.org/a")).unwrap()["state"], "did");
+    assert_eq!(
+        propose("comment", words("See https://example.org/a")).unwrap()["state"],
+        "did"
+    );
     assert_eq!(propose("run_ci", json!([])).unwrap()["state"], "asks");
     desk.allow(&ticket, "change");
     assert_eq!(propose("run_ci", json!([])).unwrap()["state"], "did");
@@ -1559,60 +1567,69 @@ fn a_link_names_a_place_rule_for_an_agent_and_refuses_without_it() {
 
 #[test]
 fn linking_a_ticket_gives_neither_task_the_right_to_comment() {
-    for chosen in [0usize,1] {
-    let desk = Desk::open(Orchard::start);
-    desk.set(&tells("Tell the shop"));
-    desk.agree();
-    desk.write("shared", json!({"agreed": true}));
-    let first = desk.link("shared");
-    let other = desk.host.add_task(&desk.project, "Other menu");
-    desk.host
-        .tap("/api/artifacts", &desk.to_link_to(&other, "shared", true));
-    let shown = desk.waits(&first);
-    let waiting = || {
-        let inbox = desk.host.get("/api/inbox");
-        let mut tasks: Vec<_> = inbox["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|one| {
-                one["kind"] == "action"
-                    && one["artifactId"] == first["id"]
-                    && one.get("actionId").is_none()
-            })
-            .map(|one| text(&one["taskId"]).to_owned())
-            .collect();
-        tasks.sort();
-        tasks
-    };
-    let mut both = [desk.task.clone(), other.clone()];
-    both.sort();
-    assert_eq!(waiting(), both);
-    assert_eq!(desk.comments("shared"), [""; 0]);
-    let link = &shown["links"][chosen];
-    let tasks=[&desk.task,&other];
-    assert_eq!(link["taskId"], *tasks[chosen]);
-    assert_eq!(link["access"]["comment"], false);
-    assert_eq!(link["access"]["change"], false);
-    assert_eq!(shown["links"][1-chosen]["access"]["comment"], false);
-    let route = format!("/api/links/{}/access", text(&link["id"]));
-    let grant = json!({"number":link["number"],"shown":link["access"]["shown"],"action":"comment","allow":true});
-    desk.host.tap(&route, &grant);
-    until("only the chosen task wrote", || {
-        (desk.comments("shared") == ["Tell the shop"]).then_some(())
-    });
-    let now = desk.host.get(&at(&first, ""));
-    assert_eq!(now["links"][chosen]["access"]["comment"], true);
-    assert_eq!(now["links"][chosen]["access"]["change"], false);
-    assert_eq!(now["links"][1-chosen]["access"]["comment"], false);
-    assert_eq!(waiting(), [tasks[1-chosen].clone()]);
-    for (index, task) in tasks.iter().enumerate() {
-        let rule=now["rules"].as_array().unwrap().iter().find(|rule|rule["taskId"]==task.as_str() && rule["who"]=="by_itself").unwrap();
-        assert_eq!(rule.get("missing").and_then(Value::as_str),(index != chosen).then_some("comment"),"{rule}");
+    for chosen in [0usize, 1] {
+        let desk = Desk::open(Orchard::start);
+        desk.set(&tells("Tell the shop"));
+        desk.agree();
+        desk.write("shared", json!({"agreed": true}));
+        let first = desk.link("shared");
+        let other = desk.host.add_task(&desk.project, "Other menu");
+        desk.host
+            .tap("/api/artifacts", &desk.to_link_to(&other, "shared", true));
+        let shown = desk.waits(&first);
+        let waiting = || {
+            let inbox = desk.host.get("/api/inbox");
+            let mut tasks: Vec<_> = inbox["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|one| {
+                    one["kind"] == "action"
+                        && one["artifactId"] == first["id"]
+                        && one.get("actionId").is_none()
+                })
+                .map(|one| text(&one["taskId"]).to_owned())
+                .collect();
+            tasks.sort();
+            tasks
+        };
+        let mut both = [desk.task.clone(), other.clone()];
+        both.sort();
+        assert_eq!(waiting(), both);
+        assert_eq!(desk.comments("shared"), [""; 0]);
+        let link = &shown["links"][chosen];
+        let tasks = [&desk.task, &other];
+        assert_eq!(link["taskId"], *tasks[chosen]);
+        assert_eq!(link["access"]["comment"], false);
+        assert_eq!(link["access"]["change"], false);
+        assert_eq!(shown["links"][1 - chosen]["access"]["comment"], false);
+        let route = format!("/api/links/{}/access", text(&link["id"]));
+        let grant = json!({"number":link["number"],"shown":link["access"]["shown"],"action":"comment","allow":true});
+        desk.host.tap(&route, &grant);
+        until("only the chosen task wrote", || {
+            (desk.comments("shared") == ["Tell the shop"]).then_some(())
+        });
+        let now = desk.host.get(&at(&first, ""));
+        assert_eq!(now["links"][chosen]["access"]["comment"], true);
+        assert_eq!(now["links"][chosen]["access"]["change"], false);
+        assert_eq!(now["links"][1 - chosen]["access"]["comment"], false);
+        assert_eq!(waiting(), [tasks[1 - chosen].clone()]);
+        for (index, task) in tasks.iter().enumerate() {
+            let rule = now["rules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|rule| rule["taskId"] == task.as_str() && rule["who"] == "by_itself")
+                .unwrap();
+            assert_eq!(
+                rule.get("missing").and_then(Value::as_str),
+                (index != chosen).then_some("comment"),
+                "{rule}"
+            );
+        }
+        assert_eq!(desk.host.refused(&route, &grant).0, 409);
+        assert_eq!(desk.comments("shared"), ["Tell the shop"]);
     }
-    assert_eq!(desk.host.refused(&route, &grant).0, 409);
-    assert_eq!(desk.comments("shared"), ["Tell the shop"]);
-}
 }
 
 #[test]
@@ -1654,12 +1671,25 @@ fn both_projects_show_the_inherited_rule_that_can_act_on_the_same_ticket() {
             assert!(!rule["waitsFor"].as_array().unwrap().is_empty());
         }
 
-        let right = pending["links"].as_array().unwrap().iter().find(|one| one["taskId"] == task).unwrap();
+        let right = pending["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|one| one["taskId"] == task)
+            .unwrap();
         let route = format!("/api/links/{}/access", text(&right["id"]));
         desk.host.tap(&route, &json!({"number":right["number"], "shown":right["access"]["shown"], "action":"change","allow":true}));
         let shown_now = desk.look(&ticket);
-        assert_eq!(shown(&shown_now,&desk.project,&desk.task).unwrap()["missing"], "change");
-        assert!(shown(&shown_now,&project,&task).unwrap().get("missing").is_none());
+        assert_eq!(
+            shown(&shown_now, &desk.project, &desk.task).unwrap()["missing"],
+            "change"
+        );
+        assert!(
+            shown(&shown_now, &project, &task)
+                .unwrap()
+                .get("missing")
+                .is_none()
+        );
         let finish = can(&pending, "finish").unwrap();
         let stop = desk.rule(finish, "owner", json!({"artifactId": ticket["id"]}));
         desk.host.tap(&desk.rules(""), &stop);

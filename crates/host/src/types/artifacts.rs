@@ -686,6 +686,9 @@ sent! {
         waiting: Vec<ArtifactNews>,
         /// After ten batches in a row that went by themselves, the owner is asked again.
         asks_again: bool,
+        ;
+        /// Offered again only beside the tap that approves work.
+        proposal: TaskAccess,
     }
 
     /// An agent ended its run to wait for news. Absent once another run began.
@@ -988,6 +991,13 @@ received! {
         phase_id: Option<Id>,
         /// `ArtifactLink.byItself` as on screen, for one that is not confirmed yet.
         by_itself: Option<Vec<ActsThen>>,
+    }
+
+    struct LinkChoice {
+        link_id: Id,
+        shown: String,
+        comment: Option<bool>,
+        change: Option<bool>,
     }
 
     struct AllowEarlier {

@@ -280,6 +280,7 @@ impl Orchard {
                 fields,
                 needs: person,
                 missing,
+                possible_merge,
                 ..
             } = one;
             if rule.choice.who == Who::Owner {
@@ -312,7 +313,7 @@ impl Orchard {
                 from: from.filter(|_| rule.number == 0),
                 conditions: conditions.collect(),
                 waits_for,
-                rests: if ends_the_draft {
+                rests: if ends_the_draft || possible_merge {
                     Some(ONLY_YOU.to_owned())
                 } else {
                     rests(&rule.choice, standing)
@@ -647,10 +648,19 @@ impl Orchard {
                 continue;
             }
             let has_answer = one.asked_owner && !one.asks_anew;
-            if one.came_back.is_some() || one.needs.is_some() || one.asked_owner {
+            if one.came_back.is_some()
+                || one.needs.is_some()
+                || one.possible_merge
+                || one.asked_owner
+            {
                 wanted.push(of);
             }
-            if one.came_back.is_some() || one.needs.is_some() || has_answer {
+            if one.came_back.is_some()
+                || one.needs.is_some()
+                || one.possible_merge
+                || has_answer
+                || one.missing.is_some()
+            {
                 // Whoever waits for the next try of a request hears that it takes longer, and why is with the owner.
                 let waits = Unmet::Passes;
                 if one.next_try.is_some()
@@ -673,7 +683,7 @@ impl Orchard {
                 draft: None,
             };
             self.act_as_allowed(known, to_act, look, turn).await?;
-            if one.came_back.is_some() || one.needs.is_some() {
+            if one.came_back.is_some() || one.needs.is_some() || one.possible_merge {
                 self.changed();
             }
         }

@@ -556,6 +556,23 @@ impl Orchard {
         }))
     }
 
+    async fn approval_links(&self, links: Option<Vec<LinkChoice>>) -> Reply<store::ApprovalLinks> {
+        let choices = links
+            .unwrap_or_default()
+            .into_iter()
+            .map(|one| store::LinkChoice {
+                link: one.link_id,
+                shown: one.shown,
+                comment: one.comment,
+                change: one.change,
+            })
+            .collect();
+        Ok(store::ApprovalLinks {
+            choices,
+            kinds: self.linked().await?.for_access(),
+        })
+    }
+
     pub(super) async fn full_task(&self, task: &str) -> Reply<Task> {
         let view = self.task_view(task).await?;
         let project = self.project_view(&view.summary.project).await?;
@@ -2698,7 +2715,11 @@ impl OwnerDesk for Orchard {
             optional: &chosen,
             rollouts: &rights.given(),
         };
-        let done = did(self.store.approve(tap, task, shown).await?)?;
+        let links = self.approval_links(approval.access).await?;
+        let done = did(self
+            .store
+            .approve_with_links(tap, task, shown, &links)
+            .await?)?;
         let done = done.map(|published| published.fenced);
         self.end_cut_off(done, "approve recorded", Why::NewDesign)
             .await?;
@@ -3606,7 +3627,11 @@ impl OwnerDesk for Orchard {
     async fn bring_back(&self, owner: &str, task: &str, bring: BringBack) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &bring.request_id);
-        did(self.store.bring_back(tap, task, &bring.left_out).await?)?;
+        let links = self.approval_links(bring.access).await?;
+        did(self
+            .store
+            .bring_back_with_links(tap, task, &bring.left_out, &links)
+            .await?)?;
         self.changed();
         self.full_task(task).await
     }

@@ -988,7 +988,20 @@ impl Orchard {
                 let all = all.iter();
                 all.map(|one| news(known, artifact, one)).collect()
             };
+            let proposal = if let Some(known) = known.filter(|known| known.may_run()) {
+                self.store
+                    .proposed_access(SPACE, &artifact.id, id, &known.of_kind(artifact))
+                    .await?
+                    .map(|one| TaskAccess {
+                        shown: one.shown,
+                        comment: one.comment,
+                        change: one.change,
+                    })
+            } else {
+                None
+            };
             task.artifacts.push(TaskArtifact {
+                proposal,
                 link_id: one.link.id.clone(),
                 artifact: summary(&all, artifact),
                 held: all_of(&one.held),

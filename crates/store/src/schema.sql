@@ -3793,6 +3793,7 @@ FROM tasks t WHERE NOT EXISTS (SELECT 1 FROM plans p WHERE p.space = t.space AND
 
 -- A link is never reused. Its number fences a tap and a prepared action across a revoke and regrant.
 CREATE TABLE IF NOT EXISTS link_access (
+    active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
     space TEXT NOT NULL,
     link TEXT NOT NULL,
     action TEXT NOT NULL CHECK (action IN ('comment','change')),
@@ -3805,6 +3806,7 @@ CREATE TABLE IF NOT EXISTS link_access (
 
 -- What was published before Orchard kept the create response. This is a question, never a right.
 CREATE TABLE IF NOT EXISTS earlier_publications (
+    declined INTEGER NOT NULL DEFAULT 0 CHECK (declined IN (0,1)),
     space TEXT NOT NULL,
     link TEXT NOT NULL,
     through INTEGER NOT NULL,
@@ -3817,6 +3819,26 @@ CREATE TRIGGER IF NOT EXISTS end_link_access AFTER UPDATE OF ended ON artifact_l
 WHEN new.ended IS NOT NULL BEGIN
     DELETE FROM link_access WHERE space=new.space AND link=new.id;
     DELETE FROM earlier_publications WHERE space=new.space AND link=new.id;
+END;
+
+-- A previous selection can be offered again, but only a fresh tap can grant it.
+
+CREATE TRIGGER IF NOT EXISTS access_skipped AFTER INSERT ON left_out BEGIN
+    UPDATE artifact_links SET number=number+1 WHERE space=new.space AND ended IS NULL AND task=new.task
+        AND id IN (SELECT link FROM link_access WHERE space=new.space AND active);
+    UPDATE link_access SET active=0 WHERE space=new.space AND link IN
+        (SELECT id FROM artifact_links WHERE space=new.space AND task=new.task);
+    DELETE FROM earlier_publications WHERE space=new.space AND link IN
+        (SELECT id FROM artifact_links WHERE space=new.space AND task=new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS access_approved AFTER INSERT ON publications BEGIN
+    UPDATE artifact_links SET number=number+1 WHERE space=new.space AND ended IS NULL AND task=new.task
+        AND id IN (SELECT link FROM link_access WHERE space=new.space AND active);
+    UPDATE link_access SET active=0 WHERE space=new.space AND link IN
+        (SELECT id FROM artifact_links WHERE space=new.space AND task=new.task);
+    DELETE FROM earlier_publications WHERE space=new.space AND link IN
+        (SELECT id FROM artifact_links WHERE space=new.space AND task=new.task);
 END;
 
 CREATE TRIGGER IF NOT EXISTS access_dropped AFTER INSERT ON drops BEGIN

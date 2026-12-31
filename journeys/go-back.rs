@@ -1832,7 +1832,24 @@ fn a_question_stays_as_it_was_after_an_upgrade_and_after_going_back() {
 
 #[test]
 fn one_question_for_earlier_publications_grants_only_the_choices_still_on_screen() {
+    answer_earlier(true);
+}
+
+#[test]
+fn leaving_all_earlier_publications_off_updates_the_other_device_too() {
+    answer_earlier(false);
+}
+
+fn answer_earlier(grant_first: bool) {
     let outside = Outside::new();
+    // The example normally proposes another action for each accepted phase.
+    outside.rewrite("main.mjs", |script| {
+        let proposal = script
+            .lines()
+            .find(|line| line.contains("say({ proposals:"))
+            .unwrap();
+        script.replace(proposal, "    say({ proposals: [] });")
+    });
     let place = &outside.place;
     place.script("implement", "write menu.txt Lunch\ncall take_messages {}\ncall finish_phase {\"summary\":\"Lunch\",\"gaps\":[],\"handled\":\"$ids\"}\nfinish\n");
     let host = Orchard::start(place);
@@ -1898,12 +1915,15 @@ fn one_question_for_earlier_publications_grants_only_the_choices_still_on_screen
         links[2]
     ));
     let host = Orchard::start(place);
-    let answers: Vec<_> = earlier.iter().map(|one|json!({"linkId":one["linkId"],"shown":one["shown"],"allow":one["linkId"]!=links[1]})).collect();
+    let cursor = || place.number("SELECT max(seq) FROM changes").unwrap();
+    let was = cursor();
+    let answers: Vec<_> = earlier.iter().map(|one|json!({"linkId":one["linkId"],"shown":one["shown"],"allow":grant_first && one["linkId"]!=links[1]})).collect();
     let body = json!({"links":answers,"requestId":new_id()});
     for _ in 0..2 {
         let answer = host.tap("/api/links/earlier", &body);
         assert_eq!(answer["skipped"], json!([links[2]]));
     }
+    assert!(cursor() > was);
     let unchecked = earlier
         .iter()
         .find(|one| one["linkId"] == links[1])
@@ -1914,7 +1934,17 @@ fn one_question_for_earlier_publications_grants_only_the_choices_still_on_screen
     ));
     assert_eq!(page["links"][0]["access"]["change"], false);
     let again = host.get("/api/inbox");
-    assert!(again["items"].as_array().unwrap().iter().all(|one| one["artifactId"] != unchecked["artifactId"] || one["kind"] != "action"), "{again}");
+    assert!(
+        again["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["kind"] != "action"
+                || earlier.iter().all(|one| {
+                    one["linkId"] == links[2] || one["artifactId"] != item["artifactId"]
+                })),
+        "{again}"
+    );
     let versions = || place.rows("SELECT id||':'||number FROM artifact_links ORDER BY id");
     let before = versions();
     let another = json!({"links":answers,"requestId":new_id()});
@@ -1924,7 +1954,10 @@ fn one_question_for_earlier_publications_grants_only_the_choices_still_on_screen
     assert_eq!(versions(), before);
     assert_eq!(
         place.rows("SELECT link||':'||action FROM link_access"),
-        [format!("{}:change", links[0])]
+        grant_first
+            .then(|| format!("{}:change", links[0]))
+            .into_iter()
+            .collect::<Vec<_>>()
     );
     assert!(host.get("/api/inbox").get("earlier").is_none());
     host.stop();

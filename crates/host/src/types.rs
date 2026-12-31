@@ -3584,6 +3584,7 @@ received! {
 
     struct BringBack {
         request_id: RequestId,
+        access: Option<Vec<LinkChoice>>,
         /// `Task.leftOut.id` as on screen.
         left_out: Id,
     }
@@ -3728,6 +3729,7 @@ received! {
 
     struct Approval {
         request_id: RequestId,
+        access: Option<Vec<LinkChoice>>,
         revision: i64,
         /// The newest revision on screen. Approving an older one is possible, but never by
         /// accident.

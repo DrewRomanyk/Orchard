@@ -1502,6 +1502,10 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let said = store.approve(tap(), &undecided, approve).await?;
     check("approve", said == Tapped::Refused(NO)).await?;
+    let said = store
+        .approve_with_links(tap(), &undecided, approve, &Default::default())
+        .await?;
+    check("approve_with_links", said == Tapped::Refused(NO)).await?;
     let said = store.let_move(tap(), &undecided, (1, 1), &[]).await?;
     check("let_move", said == Tapped::Refused(NO)).await?;
     let undoes = Undoes {
@@ -1533,6 +1537,10 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("leave_out", said == Tapped::Refused(NO)).await?;
     let said = store.bring_back(tap(), &undecided, "l1").await?;
     check("bring_back", said == Tapped::Refused(NO)).await?;
+    let said = store
+        .bring_back_with_links(tap(), &undecided, "l1", &Default::default())
+        .await?;
+    check("bring_back_with_links", said == Tapped::Refused(NO)).await?;
     let said = store
         .rerun_checks(tap(), &of_undecided, "base", &[])
         .await?;

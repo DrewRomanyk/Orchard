@@ -56,6 +56,7 @@ pub struct OfKind {
 
 #[derive(Clone, Debug)]
 pub struct CanAct {
+    pub effect: orchard_core::effective::Effect,
     /// Stands for the files of the kind and everything that the owner changed about this action. A yes
     /// to it is one to exactly that.
     pub digest: String,

@@ -3418,7 +3418,7 @@ async fn a_prepared_action_loses_its_permission_even_if_the_owner_gives_it_again
     done(store.set_access(token, &revoke, &post.kind, 4).await?);
     assert_eq!(
         post.by_rule(None, 5).await?,
-        Allowed::No(NotNow::Rule(No::NotTheirs))
+        Allowed::No(NotNow::NeedsAccess)
     );
     post.allow_changes().await?;
     assert!(matches!(
@@ -3445,7 +3445,7 @@ async fn acceptance_ends_a_grant_and_reopening_cannot_return_it() -> Result<()> 
     assert!(access().await?.is_none());
     assert_eq!(
         post.by_rule(None, 2).await?,
-        Allowed::No(NotNow::Rule(No::NotTheirs))
+        Allowed::No(NotNow::NeedsAccess)
     );
     post.desk.merged(&post.task, true).await?;
     let (id, version) = post.desk.completes(&post.task).await?;
@@ -3471,5 +3471,24 @@ async fn an_agent_cannot_turn_a_change_into_a_merge_with_its_own_words() -> Resu
             began(answer);
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_possible_merge_waits_for_the_owner_even_with_change() -> Result<()> {
+    let mut post = Post::open().await?;
+    post.kind.acts.get_mut(SEND).unwrap().fixed =
+        Values::from([("text".into(), Value::Text("/merge".into()))]);
+    post.let_act(Who::ByItself).await?;
+    assert_eq!(
+        post.by_rule(None, 1).await?,
+        Allowed::No(NotNow::AskedOwner)
+    );
+    let asked = post
+        .desk
+        .store
+        .asked_by_rules("home", &post.ids.artifact)
+        .await?;
+    assert_eq!(asked.len(), 1);
     Ok(())
 }

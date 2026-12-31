@@ -88,8 +88,19 @@ impl Store {
 
     /// The owner wants these phases after all. Nothing starts by itself with that.
     pub async fn bring_back(&self, tap: Tap<'_>, task: &str, id: &str) -> Result<Tapped<()>> {
+        self.bring_back_with_links(tap, task, id, &Default::default())
+            .await
+    }
+
+    pub async fn bring_back_with_links(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        id: &str,
+        links: &crate::ApprovalLinks,
+    ) -> Result<Tapped<()>> {
         let space = tap.space;
-        let what = json(&("bring back", task, id));
+        let what = json(&("bring back", task, id)) + &links.told();
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
@@ -108,7 +119,11 @@ impl Store {
         if merged.is_some_and(|known| known.stands(Point::Merged)) {
             return Ok(Refusal::AlreadyMerged.into());
         }
+        let Some(access) = links.checked(&mut tx, space, task).await? else {
+            return Ok(Refusal::Outdated.into());
+        };
         let at = tick(&mut tx).await?;
+        crate::artifact_access::give(&mut tx, tap, access, at).await?;
         sqlx::query("UPDATE left_out SET taken_back=? WHERE space=? AND id=?")
             .bind(at)
             .bind(space)

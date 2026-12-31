@@ -482,6 +482,7 @@ export type Answered = {
 
 export type Approval = {
   requestId: string,
+  access?: Array<LinkChoice>,
   revision: number,
   /**
    * The newest revision on screen. Approving an older one is possible, but never by
@@ -1036,6 +1037,7 @@ export type Billed = "plan" | "by_use" | "nobody" | "unknown";
 
 export type BringBack = {
   requestId: string,
+  access?: Array<LinkChoice>,
   /** `Task.leftOut.id` as on screen. */
   leftOut: string,
 };
@@ -3067,6 +3069,13 @@ export type LinkArtifact = {
   lead?: Array<ActsThen>,
   /** `WouldAct.worker` as on screen. The Host refuses if a worker can trigger something else now. */
   worker?: Array<ActsThen>,
+};
+
+export type LinkChoice = {
+  linkId: string,
+  shown: string,
+  comment?: boolean,
+  change?: boolean,
 };
 
 export type ListFor = {
@@ -5801,6 +5810,8 @@ export type TaskArtifact = {
   waiting: Array<ArtifactNews>,
   /** After ten batches in a row that went by themselves, the owner is asked again. */
   asksAgain: boolean,
+  /** Offered again only beside the tap that approves work. */
+  proposal?: TaskAccess,
 };
 
 export type TaskAtOnce = {
@@ -6602,7 +6613,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Answer: { continues: "Continues", more: "MoreAnswer" },
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
-  Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself", optional: "ChosenOptional", rollouts: "ReadPlan", drafts: "YesToDrafts" },
+  Approval: { access: "LinkChoice", closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself", optional: "ChosenOptional", rollouts: "ReadPlan", drafts: "YesToDrafts" },
   ArchiveBlocked: { halfSent: "UnfinishedRequest", flags: "WatchedFlag" },
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   ArchivedProject: { identity: "ProjectIdentity" },
@@ -6623,6 +6634,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Becomes: { byItself: "ActsThen" },
   BeginWithLead: { project: "FreshProject", thread: "UpTo", newInitiative: "NewAim", asks: "Asks" },
   Billed: ["plan", "by_use", "nobody", "unknown"],
+  BringBack: { access: "LinkChoice" },
   Budget: ["not_set", "no_limit", "left", "spent"],
   BudgetChoice: ["not_set", "no_limit"],
   Bundle: { later: "BundlePart" },
@@ -6871,7 +6883,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
   Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", rolloutPlans: "RolloutPlans", changeReviews: "ChangeReview", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
-  TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews" },
+  TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews", proposal: "TaskAccess" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
   TaskStage: ["open", "on_its_way", "done", "dropped"],
   TaskSummary: { phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },

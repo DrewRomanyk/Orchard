@@ -73,7 +73,9 @@ pub use archives::{
     ArchivedProject, Archiving, Deleted, Deleting, OpenPullRequest, SeenArchiving,
     UnfinishedRequest,
 };
-pub use artifact_access::{AccessAnswer, AccessChange, LinkAccess, WaitingForAccess};
+pub use artifact_access::{
+    AccessAnswer, AccessChange, ApprovalLinks, LinkAccess, LinkChoice, WaitingForAccess,
+};
 pub use artifact_actions::{
     ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,
     SentYes, Wanted, WantedAction,

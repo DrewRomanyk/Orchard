@@ -2,7 +2,7 @@
 
 use orchard_core::{
     artifact::{Values, Who},
-    effective::addresses_a_bot,
+    effective::{Effect, addresses_a_bot},
     needs_person::Action,
 };
 use serde::Serialize;
@@ -57,6 +57,7 @@ pub struct LinkAccess {
     pub comment: Option<bool>,
     pub change: Option<bool>,
     pub published: Option<i64>,
+    declined: bool,
     scopes: [Option<String>; 2],
 }
 
@@ -68,12 +69,14 @@ fn fingerprint(value: &impl Serialize) -> String {
 
 /// Merge rules, including a command to a bot, keep their own existing checks.
 fn class(name: &str, kind: &OfKind, action: &str, says: &Values) -> Option<usize> {
-    let act = kind.acts.get(action)?;
+    let Some(act) = kind.acts.get(action) else {
+        return Some(1);
+    };
     if kind.ends_draft(&act.runs) || what_it_is((name, kind), action, says).contains(&Action::Merge)
     {
         return None;
     }
-    let words = matches!(act.runs.as_str(), "comment" | "answer")
+    let words = act.effect == Effect::Comment
         && act.later.is_none()
         && [action, &act.runs]
             .iter()
@@ -119,6 +122,17 @@ pub(crate) async fn read(
     task: &str,
     kind: &OfKind,
 ) -> Result<Option<LinkAccess>> {
+    permissions(tx, space, artifact, task, kind, false).await
+}
+
+async fn permissions(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    task: &str,
+    kind: &OfKind,
+    proposal: bool,
+) -> Result<Option<LinkAccess>> {
     let row = sqlx::query(
         "SELECT l.id,l.number,a.kind,a.version,a.place,a.reading,a.title,t.title AS task_title,a.gone,l.confirmed,
          (SELECT count(*) FROM drops d WHERE d.space=l.space AND d.task=l.task) AS drops,
@@ -127,6 +141,9 @@ pub(crate) async fn read(
          (SELECT max(number) FROM kind_overrides WHERE space=l.space AND kind=a.kind) AS latest_override,
          (SELECT number FROM kind_yes WHERE space=l.space AND kind=a.kind AND ended_at IS NULL) AS agreed,
          (SELECT max(number) FROM pauses WHERE space=l.space AND project=t.project) AS paused,
+         EXISTS(SELECT 1 FROM earlier_publications e WHERE e.space=l.space AND e.link=l.id AND e.declined) AS declined,
+         (SELECT max(number) FROM publications p WHERE p.space=l.space AND p.task=l.task) AS approval,
+         (SELECT count(*) FROM left_out o WHERE o.space=l.space AND o.task=l.task) AS skipped,
          (SELECT through FROM earlier_publications e WHERE e.space=l.space AND e.link=l.id
             AND e.kind_number=?4 AND EXISTS (SELECT 1 FROM sendings s WHERE s.space=l.space
                 AND s.task=l.task AND s.artifact=l.artifact AND s.stood='open' AND s.state='opened' AND s.onto IS NULL)) AS published,
@@ -150,19 +167,21 @@ pub(crate) async fn read(
     }
     if row.try_get::<bool, _>("gone")?
         || !row.try_get::<bool, _>("confirmed")?
-        || row.try_get::<bool, _>("finished")?
+        || (!proposal && row.try_get::<bool, _>("finished")?)
         || Touches::Task(task).refused(tx, space).await?.is_some()
     {
         return Ok(Some(closed()));
     }
     let name: &str = row.try_get("kind")?;
     let id: &str = row.try_get("id")?;
-    let granted: Vec<(String, String)> =
-        sqlx::query_as("SELECT action,scope FROM link_access WHERE space=? AND link=?")
-            .bind(space)
-            .bind(id)
-            .fetch_all(&mut *tx)
-            .await?;
+    let granted: Vec<(String, String)> = sqlx::query_as(
+        "SELECT action,scope FROM link_access WHERE space=? AND link=? AND (active OR ?)",
+    )
+    .bind(space)
+    .bind(id)
+    .bind(proposal)
+    .fetch_all(&mut *tx)
+    .await?;
     let latest: Option<i64> = row.try_get("latest_override")?;
     let scopes = [0, 1].map(|index| {
         let acts: Vec<_> = kind
@@ -193,6 +212,13 @@ pub(crate) async fn read(
         row.try_get::<Option<i64>, _>("ended")?,
         row.try_get::<Option<i64>, _>("agreed")?,
         row.try_get::<Option<i64>, _>("paused")?,
+        (
+            row.try_get::<Option<i64>, _>("approval")?,
+            row.try_get::<i64, _>("skipped")?,
+            proposal,
+            comment,
+            change,
+        ),
         &scopes,
     ));
     Ok(Some(LinkAccess {
@@ -200,6 +226,7 @@ pub(crate) async fn read(
         comment,
         change,
         published: row.try_get("published")?,
+        declined: row.try_get("declined")?,
         scopes,
     }))
 }
@@ -210,6 +237,7 @@ pub(crate) fn closed() -> LinkAccess {
         comment: None,
         change: None,
         published: None,
+        declined: false,
         scopes: [None, None],
     }
 }
@@ -359,7 +387,8 @@ async fn waiting(
     let Some(access) = read(tx, space, &artifact, &task, kind).await? else {
         return Ok(None);
     };
-    if access.shown.is_empty()
+    if access.declined
+        || access.shown.is_empty()
         || !kind_allowed(tx, space, &artifact, &kind.digest).await?
         || overrides::counts(tx, space, &name).await?.unwrap_or(0) != kind.over
     {
@@ -456,7 +485,12 @@ impl Store {
                     }
                 }
             } else {
-                sqlx::query("DELETE FROM earlier_publications WHERE space=? AND link=?")
+                sqlx::query("UPDATE earlier_publications SET declined=1 WHERE space=? AND link=?")
+                    .bind(tap.space)
+                    .bind(&answer.link)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query("UPDATE artifact_links SET number=number+1 WHERE space=? AND id=?")
                     .bind(tap.space)
                     .bind(&answer.link)
                     .execute(&mut *tx)
@@ -469,5 +503,108 @@ impl Store {
         tap.record(&mut tx, &what, &json(&skipped), None).await?;
         tx.commit().await?;
         Ok(Tapped::Done(skipped))
+    }
+}
+
+/// The choices beside an approval, including the previous selection the page offered.
+#[derive(Serialize, Debug, Clone, Default)]
+pub struct LinkChoice {
+    pub link: String,
+    pub shown: String,
+    pub comment: Option<bool>,
+    pub change: Option<bool>,
+}
+
+#[derive(Default)]
+pub struct ApprovalLinks {
+    pub choices: Vec<LinkChoice>,
+    pub kinds: BTreeMap<String, OfKind>,
+}
+
+impl ApprovalLinks {
+    pub(crate) fn told(&self) -> String {
+        if self.choices.is_empty() {
+            String::new()
+        } else {
+            json(&("links", &self.choices))
+        }
+    }
+
+    pub(crate) async fn checked(
+        &self,
+        tx: &mut SqliteConnection,
+        space: &str,
+        task: &str,
+    ) -> Result<Option<Vec<AccessForApproval>>> {
+        let links: Vec<(String,String,String)> = sqlx::query_as(
+            "SELECT l.id,l.artifact,a.kind FROM artifact_links l JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
+             WHERE l.space=? AND l.task=? AND l.confirmed AND l.ended IS NULL AND NOT a.gone")
+            .bind(space).bind(task).fetch_all(&mut *tx).await?;
+        let mut checked = vec![];
+        for (link, artifact, name) in links {
+            let Some(kind) = self.kinds.get(&artifact) else {
+                continue;
+            };
+            let Some(access) = permissions(tx, space, &artifact, task, kind, true).await? else {
+                continue;
+            };
+            if access.change.is_none() && access.comment.is_none() {
+                continue;
+            }
+            let Some(choice) = self.choices.iter().find(|one| one.link == link) else {
+                return Ok(None);
+            };
+            if access.shown != choice.shown
+                || access.comment.is_some() != choice.comment.is_some()
+                || access.change.is_some() != choice.change.is_some()
+                || !kind_allowed(tx, space, &artifact, &kind.digest).await?
+                || overrides::counts(tx, space, &name).await?.unwrap_or(0) != kind.over
+            {
+                return Ok(None);
+            }
+            checked.push(AccessForApproval {
+                choice: choice.clone(),
+                access,
+            });
+        }
+        Ok((checked.len() == self.choices.len()).then_some(checked))
+    }
+}
+
+pub(crate) struct AccessForApproval {
+    choice: LinkChoice,
+    access: LinkAccess,
+}
+
+pub(crate) async fn give(
+    tx: &mut SqliteConnection,
+    tap: Tap<'_>,
+    checked: Vec<AccessForApproval>,
+    now: i64,
+) -> Result<()> {
+    for AccessForApproval { choice, access } in checked {
+        for (index, selected) in [choice.comment, choice.change].into_iter().enumerate() {
+            if let (Some(allow), Some(scope)) = (selected, access.scopes[index].as_ref())
+                && (allow || [access.comment, access.change][index] == Some(true))
+            {
+                write(tx, tap, &choice.link, index, allow, scope, now).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+impl Store {
+    pub async fn proposed_access(
+        &self,
+        space: &str,
+        artifact: &str,
+        task: &str,
+        kind: &OfKind,
+    ) -> Result<Option<LinkAccess>> {
+        let mut tx = self.0.begin().await?;
+        Ok(permissions(&mut tx, space, artifact, task, kind, true)
+            .await?
+            .filter(|one| one.comment.is_some() || one.change.is_some()))
     }
 }

@@ -1572,28 +1572,28 @@ fn bringing_work_back_and_approving_again_only_grant_the_ticks_on_that_tap() {
     let left = host.tap(&format!("{path}/leave-out"), &json!({"rest":rest}));
     let back = format!("{path}/bring-back");
     let current = || host.get(&at(&artifact, ""))["links"][0]["access"]["change"].clone();
-    let proposed = |task:&Value| {
+    let proposed = |task: &Value| {
         let one = &task["artifacts"][0];
         let mut choice = one["proposal"].clone();
-        assert_eq!(choice["change"],true,"{one}");
-        choice["linkId"]=one["linkId"].clone();
+        assert_eq!(choice["change"], true, "{one}");
+        choice["linkId"] = one["linkId"].clone();
         choice
     };
     let choice = proposed(&left);
     assert!(current().is_null());
     let mut body = json!({"leftOut":left["leftOut"]["id"]});
-    assert_eq!(host.refused(&back,&body).0,409);
-    body["access"]=json!([choice]);
-    let again=host.tap(&back,&body);
-    assert_eq!(current(),true);
-    let approval_path=format!("{path}/approve");
-    let mut yes=approval(&again);
-    yes["access"]=json!([choice]);
-    assert_eq!(host.refused(&approval_path,&yes).0,409);
-    let mut now=proposed(&again);
-    now["change"]=false.into();
-    yes["access"]=json!([now]);
-    host.tap(&approval_path,&yes);
-    assert_eq!(current(),false);
+    assert_eq!(host.refused(&back, &body).0, 409);
+    body["access"] = json!([choice]);
+    let again = host.tap(&back, &body);
+    assert_eq!(current(), true);
+    let approval_path = format!("{path}/approve");
+    let mut yes = approval(&again);
+    yes["access"] = json!([choice]);
+    assert_eq!(host.refused(&approval_path, &yes).0, 409);
+    let mut now = proposed(&again);
+    now["change"] = false.into();
+    yes["access"] = json!([now]);
+    host.tap(&approval_path, &yes);
+    assert_eq!(current(), false);
     host.stop();
 }

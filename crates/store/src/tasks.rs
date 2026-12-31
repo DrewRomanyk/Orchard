@@ -306,6 +306,17 @@ impl Store {
         task: &str,
         shown: Approve<'_>,
     ) -> Result<Tapped<Published>> {
+        self.approve_with_links(tap, task, shown, &Default::default())
+            .await
+    }
+
+    pub async fn approve_with_links(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        shown: Approve<'_>,
+        links: &crate::ApprovalLinks,
+    ) -> Result<Tapped<Published>> {
         let space = tap.space;
         let closes: BTreeSet<_> = shown.closes.iter().map(|(id, v)| (&**id, *v)).collect();
         let stops: BTreeSet<_> = shown.stops.iter().map(|(id, g)| (&**id, *g)).collect();
@@ -320,7 +331,8 @@ impl Store {
                 shown.plan,
             ),
             (&closes, &stops, &outdates),
-        )) + &told(shown.starts)
+        )) + &links.told()
+            + &told(shown.starts)
             + &ends(shown.left_out)
             + &draft_rights::told(shown.drafts)
             + &match shown.review {
@@ -417,9 +429,16 @@ impl Store {
         if needs && !without {
             return Ok(Refusal::NotReviewed.into());
         }
+        let Some(access) = links.checked(&mut tx, space, task).await? else {
+            return Ok(Refusal::Outdated.into());
+        };
         let number = shown.publication + 1;
         let was_off = optional::off_in(&mut tx, space, task).await?;
         publish(&mut tx, tap, task, number, shown.revision, shown.optional).await?;
+        if !access.is_empty() {
+            let at = crate::board::tick(&mut tx).await?;
+            crate::artifact_access::give(&mut tx, tap, access, at).await?;
+        }
         optional::came_in(&mut tx, space, task, &was_off).await?;
         let approved = (number, shown.revision);
         let flags = match is_another {

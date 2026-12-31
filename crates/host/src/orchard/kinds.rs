@@ -282,7 +282,26 @@ impl Known {
                 by: different.view.by.clone(),
                 at: different.view.at,
             });
+            use orchard_core::effective::Effect;
+            let effect_of = |name: &str| {
+                self.kind
+                    .action(name)
+                    .and_then(|one| one.effect)
+                    .or_else(|| {
+                        self.own
+                            .then(|| bundled_effect(&self.kind.name, &self.digest, name))
+                            .flatten()
+                    })
+                    .unwrap_or_default()
+            };
+            let effect = effect_of(&one.runs);
+            let replaces_merge = effect_of(&one.name) == Effect::Merge;
             let act = CanAct {
+                effect: if replaces_merge {
+                    Effect::Merge
+                } else {
+                    effect
+                },
                 digest: self.shown(&one),
                 fixed: said_by_owner(&one),
                 later: one.later.clone().map(|later| ComesLater {
@@ -487,6 +506,83 @@ fn inside(folder: &Path) -> Vec<PathBuf> {
     all.retain(|folder| folder.join("kind.json").exists());
     all.sort();
     all
+}
+
+// These bundled contracts predate effect. Their approved files stay valid. Changing even one file
+// makes a missing declaration count as Change, also for an action that borrowed a familiar name.
+fn bundled_effect(
+    kind: &str,
+    digest: &str,
+    action: &str,
+) -> Option<orchard_core::effective::Effect> {
+    use orchard_core::effective::Effect::*;
+    match (kind, digest, action) {
+        (
+            "orchard/flag-file",
+            "685fc40f460756f47ad9004420fa854d0da898f88bec75a0c5961bb446175d89",
+            "switch" | "set_share" | "advance" | "roll_out" | "set_default" | "finish_rollout",
+        ) => Some(Change),
+        (
+            "orchard/jira-ticket",
+            "07a0047eec178052233ff4a1c6813ccad682356dfac308e58cc2dc2c4248eae2",
+            "comment",
+        ) => Some(Comment),
+        (
+            "orchard/jira-ticket",
+            "07a0047eec178052233ff4a1c6813ccad682356dfac308e58cc2dc2c4248eae2",
+            "move" | "assign",
+        ) => Some(Change),
+        (
+            "orchard/pull-request",
+            "727bc3a73b240ccc7fcf1f0f9aeebed1b507ee11e5c8ec4721a4d1deab72c062",
+            "comment" | "answer",
+        ) => Some(Comment),
+        (
+            "orchard/pull-request",
+            "727bc3a73b240ccc7fcf1f0f9aeebed1b507ee11e5c8ec4721a4d1deab72c062",
+            "ask_review" | "close" | "make_ready",
+        ) => Some(Change),
+        (
+            "orchard/pull-request",
+            "727bc3a73b240ccc7fcf1f0f9aeebed1b507ee11e5c8ec4721a4d1deab72c062",
+            "merge",
+        ) => Some(Merge),
+        (
+            "orchard/slack-thread",
+            "064ee70d65444ed0e6f126c6c8f3601fd97a44798bc383beb8a423f8d2237dca",
+            "answer",
+        ) => Some(Comment),
+        (
+            "orchard/slack-thread",
+            "064ee70d65444ed0e6f126c6c8f3601fd97a44798bc383beb8a423f8d2237dca",
+            "call" | "react",
+        ) => Some(Change),
+        _ => None,
+    }
+}
+
+#[test]
+fn each_bundled_action_declares_what_permission_it_needs() {
+    let folders = inside(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds"));
+    let kinds = packs::load_kinds(&folders);
+    assert!(kinds.refused.is_empty());
+    assert!(!kinds.ready.is_empty());
+    for kind in kinds.ready {
+        let mut files = kind.files().unwrap();
+        let known = digest(&files);
+        files[0].1.push(b' ');
+        let changed = digest(&files);
+        for action in kind.actions {
+            assert!(
+                action.effect.is_some()
+                    || bundled_effect(&kind.name, &known, &action.name).is_some(),
+                "{} {} {known}",
+                kind.name,
+                action.name
+            );
+            assert!(bundled_effect(&kind.name, &changed, &action.name).is_none());
+        }
+    }
 }
 
 /// All files of a kind as one text.

@@ -687,6 +687,7 @@ impl Visitor {
             tries,
         };
         let approval = Approval {
+            access: None,
             request_id: Self::tap(),
             revision: 1,
             newest: 1,

@@ -1320,6 +1320,19 @@ pub fn approval(task: &Value) -> Value {
             .collect::<Vec<_>>(),
         "outdates": results.map(|p| &p["result"]["id"]).collect::<Vec<_>>(),
     });
+    let links: Vec<_> = task["artifacts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|one| {
+            let mut proposal = one.get("proposal")?.clone();
+            proposal["linkId"] = one["linkId"].clone();
+            Some(proposal)
+        })
+        .collect();
+    if !links.is_empty() {
+        body["access"] = links.into();
+    }
     if task.get("leftOut").is_some() {
         body["leftOut"] = task["leftOut"]["id"].clone();
     }
