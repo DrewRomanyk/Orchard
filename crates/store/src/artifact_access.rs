@@ -2,6 +2,7 @@
 
 use orchard_core::{
     artifact::{Values, Who},
+    effective::addresses_a_bot,
     needs_person::Action,
 };
 use serde::Serialize;
@@ -72,10 +73,14 @@ fn class(name: &str, kind: &OfKind, action: &str, says: &Values) -> Option<usize
     {
         return None;
     }
-    Some(usize::from(!matches!(
-        act.runs.as_str(),
-        "comment" | "answer"
-    )))
+    let words = matches!(act.runs.as_str(), "comment" | "answer")
+        && act.later.is_none()
+        && [action, &act.runs]
+            .iter()
+            .all(|key| kind.sets.get(*key).is_none_or(Vec::is_empty))
+        && !addresses_a_bot(&act.fixed)
+        && !addresses_a_bot(says);
+    Some(usize::from(!words))
 }
 
 impl LinkAccess {
@@ -199,7 +204,7 @@ pub(crate) async fn read(
     }))
 }
 
-fn closed() -> LinkAccess {
+pub(crate) fn closed() -> LinkAccess {
     LinkAccess {
         shown: String::new(),
         comment: None,

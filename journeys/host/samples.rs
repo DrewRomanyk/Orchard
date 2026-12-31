@@ -3311,6 +3311,7 @@ fn merges() -> ActsThen {
         title: s("Merge"),
         shown: s("c04d"),
         who: None,
+        permission: None,
     }
 }
 
@@ -3320,6 +3321,7 @@ pub fn acts_then() -> ActsThen {
         title: s("Change the switch"),
         shown: s("3f9a"),
         who: None,
+        permission: None,
     }
 }
 

@@ -320,7 +320,7 @@ fn the_page_names_what_counts_where_the_link_says_and_nothing_else_happens() {
     assert_eq!(desk.host.refused("/api/artifacts", &less).0, 404);
     let soup = desk.link("soup");
     assert_eq!(soup.get("placeBefore"), None, "{soup}");
-    desk.allow_comment(&soup);
+    desk.allow(&soup, "change");
     until("the kitchen heard of it", || {
         (desk.comments("soup") == ["/kitchen"]).then_some(())
     });
@@ -348,7 +348,7 @@ fn the_page_names_what_counts_where_the_link_says_and_nothing_else_happens() {
     there["byItself"] = still["byItself"].clone();
     let shown = desk.host.tap(&place, &there);
     assert_eq!(shown.get("byItself"), None, "{shown}");
-    desk.allow_comment(&moved);
+    desk.allow(&moved, "change");
     until("the kitchen heard of this one", || {
         (desk.comments("moved") == ["/kitchen"]).then_some(())
     });
@@ -385,7 +385,7 @@ fn the_page_names_what_counts_where_the_link_says_and_nothing_else_happens() {
         .host
         .tap("/api/artifacts", &desk.to_link("secret", false));
     assert_eq!(secret.get("placeBefore"), None, "{secret}");
-    desk.allow_comment(&secret);
+    desk.allow(&secret, "change");
     until("the shop heard of it", || {
         (desk.comments("secret") == ["/shop"]).then_some(())
     });
@@ -792,7 +792,7 @@ fn by_itself_it_happens_only_where_nothing_speaks_against_it() {
     );
     let (menu, nowhere) = (desk.link("menu"), desk.link("nowhere"));
     desk.set(&over(by_bot(json!({"may": "by_itself"})), json!({})));
-    desk.allow_comment(&menu);
+    desk.allow(&menu, "change");
     // Somebody does not agree yet, and of the other one nobody knows where it is.
     let shown = desk.waits(&menu);
     assert_eq!(
@@ -870,6 +870,7 @@ fn an_agent_cannot_go_around_what_the_owner_changed() {
     let mut mine = by_bot(Value::Null);
     mine["actions"]["comment"] = json!({"who": {"may": "worker"}});
     mine["actions"]["delete"] = json!({"hide": true});
+    mine["actions"]["run_ci"] = json!({"title":"Run CI","does":"comment","with":{"text":"/ci run"}, "who":{"may":"worker"}});
     mine["actions"]["thank"] = json!({"title": "Say thanks", "does": "comment",
         "starts": {"text": "Thank you"}, "who": {"may": "worker"}});
     mine["actions"]["greet"] = json!({"title": "Greet", "does": "comment",
@@ -890,7 +891,7 @@ fn an_agent_cannot_go_around_what_the_owner_changed() {
         .collect();
     assert_eq!(
         names,
-        ["finish", "move", "comment", "greet", "ping", "thank"]
+        ["finish", "move", "comment", "greet", "ping", "run_ci", "thank"]
     );
     let propose = |action: &str, input: Value| {
         ask(
@@ -901,7 +902,9 @@ fn an_agent_cannot_go_around_what_the_owner_changed() {
     };
     let words = |words: &str| json!([{"name": "text", "value": words}]);
 
+    desk.allow_comment(&ticket);
     for (order, same_as) in [
+        ("/ci run", "Run CI"),
         ("  /FINISH now", "Finish"),
         ("I would `/finish` it.", "Finish"),
         ("Dear @acme-bot, thank you", "Ask everybody"),
@@ -919,7 +922,6 @@ fn an_agent_cannot_go_around_what_the_owner_changed() {
     assert_eq!(propose("thank", words("/finish")).unwrap()["state"], "asks");
     assert_eq!(propose("finish", json!([])).unwrap()["state"], "asks");
     assert_eq!(desk.comments("menu"), [""; 0]);
-    desk.allow_comment(&ticket);
     let polite = propose("comment", words("I would finish it.")).unwrap();
     assert_eq!(polite["state"], "did", "{polite}");
     // Its own words are its own, and nobody else's.
@@ -944,6 +946,10 @@ fn an_agent_cannot_go_around_what_the_owner_changed() {
     let rule = desk.rule(can(&old, "delete").unwrap(), "worker", no_more());
     assert_ne!(desk.host.refused(&desk.rules(""), &rule).0, 200);
     assert_eq!(desk.asked("act").len(), 2);
+    assert_eq!(propose("run_ci", json!([])).unwrap()["state"], "asks");
+    desk.allow(&ticket, "change");
+    assert_eq!(propose("run_ci", json!([])).unwrap()["state"], "did");
+    assert_eq!(desk.comments("menu")[0], "/ci run");
     desk.host.stop();
 }
 
@@ -1392,8 +1398,8 @@ fn what_is_known_not_to_work_is_refused_for_everybody() {
     );
     assert_eq!(desk.looks_at(&mine)["atOnce"], json!([]));
     desk.set(&mine);
-    desk.allow_comment(&menu);
-    desk.allow_comment(&plain);
+    desk.allow(&menu, "change");
+    desk.allow(&plain, "change");
     for ticket in [&menu, &plain] {
         let now = desk.waits(ticket);
         let sent = yes(&now, "finish", json!([]));

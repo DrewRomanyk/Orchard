@@ -53,7 +53,7 @@ export function PublishedBefore({ links }: { links: EarlierPublication[] }) {
             <Inert text={task} />
           </Tick>
           <a href={href(["tasks", taskId], { panel: artifactPanel(taskId, artifactId) })}><Inert text={title} /></a>
-          <span className="text-sm text-muted-foreground">{[comment && words.comment, change && words.change].filter(Boolean).join(", ")}</span>
+          <span className="basis-full text-sm text-muted-foreground sm:basis-auto">{[comment && words.comment, change && words.change].filter(Boolean).join(", ")}</span>
         </div>
       ))}
       <Act change={save} shown={shown} look="go" off={!choices.some((one) => one.allow) && "Choose a pull request first."} onAct={(was) => {

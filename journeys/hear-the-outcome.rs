@@ -688,6 +688,7 @@ fn a_job_is_followed_at_the_version_that_it_was_asked_for() {
         "does": "remark", "with": {"text": "/off"}, "later": {"part": JOB},
         "who": {"may": "by_itself", "when": "tested"}}}}});
     over(&bot.to_string(), 0);
+    allow_changes(&desk.host, &desk.artifact, &desk.task);
     desk.look();
     desk.until_asked(1, "asked");
     let none = json!({"format": 1, "kind": "example/switch-file", "defaults": {}});

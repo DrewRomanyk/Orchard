@@ -1018,6 +1018,14 @@ pub fn same_as(
     None
 }
 
+/// A slash command or mention can address a bot even when no later outcome was declared.
+pub fn addresses_a_bot(values: &Values) -> bool {
+    values.values().any(|one| match one {
+        Value::Text(text) => signs(text).iter().any(|word| word.starts_with(['/', '@'])),
+        _ => false,
+    })
+}
+
 /// How to recognize the orders in a text, whatever else stands in them: by each command such as `/merge`
 /// and each mention, and by the first word of each line. Without its options an order can do the same.
 /// One that begins with the version and has neither could be anything, so its sign is in every text.

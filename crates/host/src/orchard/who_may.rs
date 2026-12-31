@@ -39,7 +39,10 @@ pub(super) fn has_read(shown: Option<&[ActsThen]>, now: &[ActsThen]) -> bool {
     let shown = shown.unwrap_or_default();
     (now.iter()).all(|now| {
         let mut shown = shown.iter();
-        shown.any(|one| (&one.action, &one.shown, one.who) == (&now.action, &now.shown, now.who))
+        shown.any(|one| {
+            (&one.action, &one.shown, one.who, &one.permission)
+                == (&now.action, &now.shown, now.who, &now.permission)
+        })
     })
 }
 
@@ -353,9 +356,10 @@ impl Orchard {
             let of_kind = known.of_kind_in(place);
             let kind = (&*known.kind.name, &of_kind);
             let here = self.store.without_asking(SPACE, at, kind, whose);
-            for rule in here.await? {
+            for (rule, permission) in here.await? {
                 let title = known.action_in(place, &rule.action).map(|one| one.title);
                 all.push(ActsThen {
+                    permission: permission.map(str::to_owned),
                     title: title.unwrap_or_default(),
                     action: rule.action,
                     shown: rule.digest,
@@ -384,7 +388,7 @@ impl Orchard {
             before: None,
         };
         let id = there.as_ref().map(|one| &*one.id);
-        let at = store::RulesFor::Task(task, id);
+        let at = store::RulesFor::Link(task, id);
         let (mut by_itself, mut lead, mut worker) = (Vec::new(), Vec::new(), Vec::new());
         for place in known.places(&of).into_iter().filter(|_| !later) {
             let of_kind = known.of_kind_in(place);
@@ -392,9 +396,10 @@ impl Orchard {
             let here = self
                 .store
                 .without_asking(SPACE, at, (&known.kind.name, &of_kind), &whose);
-            for rule in here.await? {
+            for (rule, permission) in here.await? {
                 let title = known.action_in(place, &rule.action).map(|one| one.title);
                 let act = ActsThen {
+                    permission: permission.map(str::to_owned),
                     title: title.unwrap_or_default(),
                     action: rule.action,
                     shown: rule.digest,
@@ -1049,12 +1054,18 @@ mod tests {
             action: "merge".into(),
             title: "Merge".into(),
             shown: "k1".into(),
+            permission: None,
             who,
         };
         let all = [None, Some(WhoMay::Lead), Some(WhoMay::Worker)];
         for (read, now) in all.iter().flat_map(|one| all.map(|other| (*one, other))) {
             assert_eq!(has_read(Some(&[merge(read)]), &[merge(now)]), read == now);
         }
+        let waiting = ActsThen {
+            permission: Some("change".into()),
+            ..merge(None)
+        };
+        assert!(!has_read(Some(&[waiting]), &[merge(None)]));
         let every = in_order(all.map(merge).to_vec());
         assert_eq!(
             every.len(),

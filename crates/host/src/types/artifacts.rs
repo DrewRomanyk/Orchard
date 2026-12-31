@@ -81,6 +81,10 @@ pub struct ActsThen {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub who: Option<WhoMay>,
+    /// The rule can act only after the owner allows this on the task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub permission: Option<String>,
 }
 
 /// How a task wants one event. `event` is one of `Kind.events`.

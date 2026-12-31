@@ -43,6 +43,8 @@ pub enum RulePlace<'a> {
 /// Where an action would count, also before a pull request has a task or an artifact.
 #[derive(Clone, Copy, Debug)]
 pub enum RulesFor<'a> {
+    /// A new link to something that already exists, even if no other task has it yet.
+    Link(&'a str, Option<&'a str>),
     Project(&'a str),
     Task(&'a str, Option<&'a str>),
 }
@@ -688,9 +690,25 @@ impl Store {
         at: RulesFor<'_>,
         (name, of_kind): (&str, &OfKind),
         whose: &[Who],
-    ) -> Result<Vec<RuleView>> {
+    ) -> Result<Vec<(RuleView, Option<&'static str>)>> {
         let mut tx = self.0.begin().await?;
-        without_asking(&mut tx, space, at, (name, of_kind), whose).await
+        let rules = without_asking(&mut tx, space, at, (name, of_kind), whose).await?;
+        let access = match at {
+            RulesFor::Link(..) => Some(crate::artifact_access::closed()),
+            RulesFor::Task(task, Some(id)) => {
+                crate::artifact_access::read(&mut tx, space, id, task, of_kind).await?
+            }
+            RulesFor::Project(_) | RulesFor::Task(_, None) => None,
+        };
+        Ok(rules
+            .into_iter()
+            .map(|rule| {
+                let permission = access.as_ref().and_then(|one| {
+                    one.missing(name, of_kind, &rule.action, &rule.choice.says_already())
+                });
+                (rule, permission)
+            })
+            .collect())
     }
 
     /// Save an action as running, if the owner's rule allows exactly this now. For a draft that is what
@@ -2005,7 +2023,7 @@ pub(crate) async fn without_asking(
 ) -> Result<Vec<RuleView>> {
     let (project, task, artifact) = match at {
         RulesFor::Project(project) => (project.to_owned(), "", None),
-        RulesFor::Task(task, artifact) => {
+        RulesFor::Task(task, artifact) | RulesFor::Link(task, artifact) => {
             let Some(project) = project_of(tx, space, task).await? else {
                 return Ok(vec![]);
             };

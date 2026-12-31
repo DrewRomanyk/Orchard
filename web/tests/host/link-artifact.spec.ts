@@ -95,7 +95,7 @@ test("guided choice links an already-read flag on a real Host without asking out
   const add = box.getByRole("button", { name: "Add it to this task" });
   await expect(box.getByText("Changed while you were here: what a worker may do.")).toBeVisible();
   await expect(meaning).toContainText("Orchard may read it and show updates here.");
-  await expect(meaning).toContainText("By your rule, the worker may then do “Switch the flag” without asking you.");
+  await expect(meaning).toContainText("The worker needs Change for this task to do “Switch the flag”.");
   await expect(meaning).not.toContainText("Nothing more is allowed");
   await expect(add).toBeDisabled();
   await box.getByRole("button", { name: "I read what changed" }).click();
@@ -150,7 +150,7 @@ test("a place-only override action with worker rights is named truthfully on a r
 
   const meaning = box.getByLabel("What linking allows");
   await expect(meaning).toContainText("Orchard may read it and show updates here.");
-  await expect(meaning).toContainText("By your rule, the worker may then do “Turn on menu” without asking you.");
+  await expect(meaning).toContainText("The worker needs Change for this task to do “Turn on menu”.");
   await expect(meaning).not.toContainText("Nothing more is allowed");
   await expect(meaning).not.toContainText("Linking adds no new rights");
 

@@ -63,6 +63,11 @@ test("a rule rests at a draft, and acts only after the owner's yes to what is th
   const card = page.getByRole("region", { name: "It was a draft" });
   await expect(rests("It is a draft, and nothing happens at a draft by itself.")).toBeVisible();
   await expect(card).toHaveCount(0);
+  const change = page.getByRole("region", { name: "Access for this task" }).getByRole("checkbox", { name: "Change" });
+  await expect(change).not.toBeChecked();
+  await change.click();
+  await expect(change).toBeChecked();
+  expect(there().percent).toBe(10);
 
   // Somebody else ends it.
   there({ draft: false });

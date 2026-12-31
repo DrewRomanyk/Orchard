@@ -278,6 +278,8 @@ export type ActsThen = {
   shown: string,
   /** The Lead or the worker, if one of them may do it. Absent if it happens by itself. */
   who?: WhoMay,
+  /** The rule can act only after the owner allows this on the task. */
+  permission?: string,
 };
 
 /** Adds one accepted result to the owner's repository. */

@@ -255,18 +255,22 @@ export function list(items: string[]): string {
 
 /** What rules of the owner let happen without another tap, in one sentence for each who does it. Two places can have the same title for it. */
 export function actsThen(all: ActsThen[]): string {
-  const of = (who?: ActsThen["who"]) => [...new Set(all.filter((one) => one.who === who).map(({ title }) => title))];
+  const of = (who?: ActsThen["who"]) => [...new Set(all.filter((one) => !one.permission && one.who === who).map(({ title }) => title))];
   const [itself, lead, worker] = [of(), of("lead"), of("worker")];
   return [
     itself.length && `${list(itself)} can then happen by ${itself.length > 1 ? "themselves, by your rules" : "itself, by your rule"}, also right away.`,
     lead.length && `The Lead can then do this without asking you: ${list(lead)}.`,
     worker.length && `The worker can then do this without asking you: ${list(worker)}.`,
+    ...all.filter((one) => one.permission).map(({ title, permission, who }) => {
+      const by = who === "lead" ? "The Lead" : who === "worker" ? "The worker" : "Orchard";
+      return `${by} needs ${permission === "comment" ? "Comment" : "Change"} for this task to do “${title}”.`;
+    }),
   ].filter(Boolean).join(" ");
 }
 
 /** Whether something can happen by itself that the owner did not read. One less is no news to whoever said yes to it. */
 export const actsMore = (read: ActsThen[], now: ActsThen[]): boolean =>
-  now.some(({ action, shown, who }) => !read.some((one) => one.action === action && one.shown === shown && one.who === who));
+  now.some(({ action, shown, who, permission }) => !read.some((one) => one.action === action && one.shown === shown && one.who === who && one.permission === permission));
 
 /** Whether somebody else wrote to the agents of a result, which a plugin could let them do. No more than that: it says nothing about another session that changed the same files. */
 export function steeredSays({ word, products }: Steered): string {
