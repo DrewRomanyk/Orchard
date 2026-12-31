@@ -2822,11 +2822,12 @@ async fn what_the_change_above_can_do_at_each_step() -> Result<()> {
     for (lower, waits_for, right) in [
         ("open", None, open),
         ("as sent", Some(Blocker::MergeUnconfirmed), free),
+        ("by hand without a pull request", None, another),
         ("another head", None, another),
         ("reopened", Some(Blocker::ChangeBelow), another),
         ("left out", None, free),
     ] {
-        for upper in ["not begun", "working", "accepted"] {
+        for upper in ["not begun", "working", "accepted before the merge"] {
             let change = Change::open().await?;
             let result = change.sent("below").await?;
             let (desk, task) = (&change.desk, &change.task);
@@ -2838,10 +2839,15 @@ async fn what_the_change_above_can_do_at_each_step() -> Result<()> {
                 UPDATE lines SET stands_on=task||'-1' WHERE number=2",
                 )
                 .await?;
+            let by_hand = lower == "by hand without a pull request";
+            if by_hand {
+                change.sql("UPDATE sendings SET commit_id=files").await?;
+            }
             let working = if upper == "not begun" {
                 None
             } else {
-                let started = done(desk.start_from(task, 3, "below").await?);
+                let base = if by_hand { "base" } else { "below" };
+                let started = done(desk.start_from(task, 3, base).await?);
                 if upper == "working" {
                     Some(started)
                 } else {
@@ -2861,6 +2867,15 @@ async fn what_the_change_above_can_do_at_each_step() -> Result<()> {
                     .await?;
             }
             match lower {
+                "by hand without a pull request" => {
+                    change
+                        .sql(
+                            "DELETE FROM sendings WHERE number=8;
+                         UPDATE sendings SET stands_on=NULL WHERE number=7",
+                        )
+                        .await?;
+                    desk.store.report(repository(task, &result, true)).await?;
+                }
                 "another head" => {
                     change
                         .sql("UPDATE sendings SET as_sent=0 WHERE number=8")
@@ -2915,7 +2930,11 @@ async fn what_the_change_above_can_do_at_each_step() -> Result<()> {
                 );
             } else {
                 assert_eq!(page, Status::Done, "{lower}");
-                assert_eq!(change.plan().await?.is_some(), right == free, "{lower}");
+                if right == free {
+                    assert!(change.plan().await?.is_some(), "{lower}");
+                } else {
+                    change.rests_as(right, lower).await?;
+                }
                 change.tries_merge(By::Owner, right).await?;
             }
         }

@@ -539,6 +539,8 @@ pub struct OneChange {
     pub line: LineView,
     /// The one that it stands on.
     pub below: Option<LineView>,
+    /// Its accepted commit, also when the owner merged the branch without a pull request.
+    pub below_commit: Option<String>,
     /// How many changes the design has.
     pub of: usize,
     view: TaskView,
@@ -1832,11 +1834,19 @@ impl TaskView {
             [only] => only,
             all => all.iter().find(|line| is_it(line))?,
         };
+        let below = line.stands_on.as_deref().and_then(|on| self.line(on));
+        let below_commit = below.and_then(|lower| {
+            let id = lower.result.as_ref()?;
+            self.summary
+                .steps_of(&lower.id)
+                .filter_map(|step| step.result.as_ref())
+                .find(|result| &result.id == id)
+                .map(|result| result.commit.clone())
+        });
         Some(OneChange {
             line: line.clone(),
-            below: (line.stands_on.as_deref())
-                .and_then(|on| self.line(on))
-                .cloned(),
+            below: below.cloned(),
+            below_commit,
             of: self.named().count(),
             view: self.clone().only(&line.id),
         })

@@ -235,6 +235,38 @@ impl GitHub {
         git(&self.mine, args).trim().to_owned()
     }
 
+    fn by_hand(&self, branch: &str) -> String {
+        let to = format!("{branch}:refs/heads/by-hand");
+        self.place
+            .git(&["push", "--quiet", self.there.to_str().unwrap(), &to]);
+        self.git(&["fetch", "--quiet"]);
+        self.git(&[
+            "merge",
+            "--quiet",
+            "--no-ff",
+            "-m",
+            "By hand",
+            "origin/by-hand",
+        ]);
+        self.git(&["push", "--quiet", "origin", "HEAD:main"]);
+        self.git(&["rev-parse", "HEAD"])
+    }
+
+    fn more_on(&self, branch: &str) {
+        self.git(&["fetch", "--quiet"]);
+        self.git(&[
+            "checkout",
+            "--quiet",
+            "--detach",
+            &format!("origin/{branch}"),
+        ]);
+        std::fs::write(self.mine.join("another.txt"), "Somebody else's work").unwrap();
+        self.git(&["add", "another.txt"]);
+        self.git(&["commit", "--quiet", "-m", "Another change"]);
+        self.git(&["push", "--quiet", "origin", &format!("HEAD:{branch}")]);
+        self.git(&["checkout", "--quiet", "main"]);
+    }
+
     fn merges_another_head(&self, first: &Value) -> String {
         let main = self.merges(first, true);
         let file = self.folder.join("7");
@@ -346,6 +378,141 @@ fn at_github(design: &str, stop: Option<&str>) -> (GitHub, Orchard) {
     };
 
     (github, orchard)
+}
+
+/// A change can start on the accepted work or on a branch that already has it.
+/// Only the owner's later merge brings the upper work into main.
+#[test]
+fn sending_after_the_merge_keeps_the_start_and_the_work_of_both_sides() {
+    for (how, accepted_before) in [
+        ("another head", true),
+        ("squash", true),
+        ("by hand", true),
+        ("by hand", false),
+    ] {
+        let by_hand = how == "by hand";
+        let (github, orchard) = at_github(TWO_CHANGES, None);
+        let id = &github.id;
+        let branch = builds(&orchard, id, 0, false);
+        let accepted = github.place.git(&["rev-parse", &branch]);
+        github
+            .place
+            .script("implement", &BUILDS.replace("notes.md", "page.md"));
+        if accepted_before {
+            assert_eq!(
+                phase(&of(&orchard.task(id), 1), "Implement")["baseCommit"],
+                accepted
+            );
+            accepts(&orchard, id, 1);
+        }
+        let first = (!by_hand).then(|| {
+            github.opens(&orchard, 0, 7).unwrap();
+            let sent = github.is_there(&orchard, 0, 7);
+            let preview = orchard.get(&github.path(&orchard, 1));
+            assert_eq!(preview["sends"]["parent"], sent["commit"]);
+            sent
+        });
+        orchard.stop();
+
+        let main = if let Some(first) = &first {
+            github.more_on(text(&first["branch"]));
+            let main = github.merges(first, how == "squash");
+            github
+                .place
+                .sql("UPDATE sendings SET stood='merged',as_sent=0 WHERE number=7");
+            main
+        } else {
+            github.by_hand(&branch)
+        };
+        let orchard = Orchard::start(&github.place);
+        until("the merge is seen", || {
+            states(&orchard.task(id))[0] == "merged"
+        });
+        if !accepted_before {
+            until("the upper work can start on the merge", || {
+                let page = of(&orchard.task(id), 1);
+                let step = phase(&page, "Implement");
+                step["baseCommit"] == main && step["status"] == "ready"
+            });
+            accepts(&orchard, id, 1);
+        }
+        let task = orchard.task(id);
+        assert_eq!(states(&task), ["merged", "accepted"]);
+        let before = orchard.get(&github.path(&orchard, 1));
+        let parent = match &first {
+            Some(sent) => text(&sent["commit"]),
+            None if accepted_before => &accepted,
+            None => &main,
+        };
+        assert_eq!(before["sends"]["parent"], *parent);
+        orchard.stop();
+
+        github.git(&["commit", "--quiet", "--allow-empty", "-m", "More on main"]);
+        github.git(&["push", "--quiet", "origin", "HEAD:main"]);
+        let newest = github.git(&["rev-parse", "HEAD"]);
+        let orchard = Orchard::start(&github.place);
+        let shown = github.opens(&orchard, 1, 8).unwrap();
+        assert_eq!(shown["baseCommit"], newest);
+        assert_eq!(shown["sends"]["parent"], *parent);
+        let second = github.is_there(&orchard, 1, 8);
+        assert_eq!(git(&github.there, &["rev-parse", "main"]), newest);
+        assert_eq!(
+            git(
+                &github.there,
+                &["rev-parse", &format!("{}^", text(&second["commit"]))]
+            ),
+            *parent
+        );
+        orchard.stop();
+
+        github.merges(&second, false);
+        for file in ["notes.md", "page.md"] {
+            assert_eq!(
+                github
+                    .git(&["show", &format!("HEAD:{file}")])
+                    .matches("One more line.")
+                    .count(),
+                1
+            );
+        }
+        if !by_hand {
+            assert_eq!(
+                github.git(&["show", "HEAD:another.txt"]),
+                "Somebody else's work"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_start_before_the_hand_merge_still_needs_the_lower_work() {
+    let design = TWO_CHANGES.replace("stands on: data", "stands on: nothing");
+    let (github, orchard) = at_github(&design, None);
+    let id = &github.id;
+    let branch = builds(&orchard, id, 0, false);
+    github
+        .place
+        .script("implement", &BUILDS.replace("notes.md", "page.md"));
+    accepts(&orchard, id, 1);
+    let ask = github.path(&orchard, 1);
+    let mut old = send_all(&orchard.get(&ask));
+    old["requestId"] = new_id().into();
+    orchard.stop();
+    github.by_hand(&branch);
+    github
+        .place
+        .sql("UPDATE lines SET stands_on=task||'-1' WHERE number=2");
+    let orchard = Orchard::start(&github.place);
+    until("the merge is seen", || {
+        states(&orchard.task(id))[0] == "merged"
+    });
+    let (code, why) = orchard.try_get(&ask).unwrap();
+    assert_eq!(code, 422, "{why}");
+    assert!(text(&why["message"]).contains("Reopen Implement"), "{why}");
+    let path = format!("/api/tasks/{id}/pull-request");
+    assert_eq!(orchard.refused(&path, &old).0, 422);
+    assert_eq!(github.opened(), 0);
+    orchard.stop();
 }
 
 /// A squash of somebody else's head need never contain the accepted commit.

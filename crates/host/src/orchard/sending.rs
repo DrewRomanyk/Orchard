@@ -2443,11 +2443,6 @@ impl Orchard {
             return Ok(None);
         };
         let waits = waits_for_below(view).map_err(blocked)?;
-        if let Some(merge) = below.foreign_merge() {
-            self.contains_merge(project, merge, span.parent.as_str())
-                .await?;
-            return Ok(None);
-        }
         let sent = self.store.opened_so_far(SPACE, &below.id).await?;
         let its = |what: &NewSending| {
             let start = span.parent.as_str();
@@ -2455,6 +2450,8 @@ impl Orchard {
                 && (what.commit == start || what.files == start)
         };
         let title = below.title.as_deref().unwrap_or("the change below");
+        // A later merge of a different head does not change what this was built on.
+        // The right to merge it still depends on the head that was actually merged.
         if let Some(Arrived { what, .. }) = sent.iter().find(|one| its(&one.what)) {
             // Its newest one can be another pull request, and that one says how the change stands.
             let newest = below.sending.as_ref().map(|one| &one.state);
@@ -2469,6 +2466,11 @@ impl Orchard {
                 is_merged: below.merge_settled,
             };
             return Ok(Some(what.commit.clone()));
+        }
+        if let Some(merge) = below.foreign_merge() {
+            self.contains_merge(project, merge, span.parent.as_str())
+                .await?;
+            return Ok(None);
         }
         // It can have begun on the base branch too, once the other one was merged.
         let copy = self.copy_of(&project.id).await?;
@@ -2490,6 +2492,8 @@ impl Orchard {
                 {
                     commits.push(Commit::parse(commit)?);
                 }
+            } else if let Some(commit) = &view.below_commit {
+                commits.push(Commit::parse(commit)?);
             }
             let (here, has) = runner(move || {
                 let here = start == base;
