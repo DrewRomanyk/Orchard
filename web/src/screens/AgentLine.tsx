@@ -138,7 +138,11 @@ export function NotListed({ account, asks, goesOn, alone = false, brief = false 
   const offered = useRead(model !== undefined && hasLimits(account) && (account.available || account.limit !== undefined) ? paths.read.models(account.id) : undefined).value;
   if (!isGone(model, offered)) return null;
   const says = <><Inert text={account.name} /> does not list <Inert text={modelName(model!)} /> now.</>;
-  return brief ? <span>{says}</span> : <p className="note">{says} {alone ? "So nothing starts by itself with it." : "It is asked for it all the same, and can refuse it."}</p>;
+  if (brief) return <span>{says}</span>;
+  const advice = alone ? "So nothing starts by itself with it."
+    : goesOn && isSameAgent(goesOn, account.id, asks) ? "Choose a model from the list first."
+    : "It is asked for it all the same, and can refuse it.";
+  return <p className="note">{says} {advice}</p>;
 }
 
 /** What a start that nobody looks at does without its model. */
@@ -185,7 +189,7 @@ export function AgentLine({ unused = false, maySpend, steps, waitsFor, does, acc
         </div>
         {steps}
       </div>
-      {account && !unused && <NotListed account={account} asks={agent?.asks} alone={alone} />}
+      {account && !unused && <NotListed account={account} asks={takes?.asks ?? agent?.asks} goesOn={goesOn} alone={alone} />}
       {account && takes && !keepsUnknown && <IfNew account={account} asks={takes.asks} goesOn={goesOn} />}
       {account && takes && goesOn && !isSameAgent(goesOn, account.id, takes.asks) && <p className="note">With this choice a new agent takes over from the saved work.</p>}
       {keep && <Tick checked={keep.yes} onTick={keep.set}><span className="text-sm text-muted-foreground">Use for all new tasks in this project</span></Tick>}

@@ -319,7 +319,9 @@ test("where the tap sends no model the page says that the tool chooses, and name
 
 test("a model that its tool does not list any more is named beside the start, and is off among those chosen before", async ({ page, orchard }) => {
   const { mock } = orchard;
-  mock.phase("t-drafts-build")[0].run!.asks = { model: "gpt-old" };
+  const [phase] = mock.phase("t-drafts-build");
+  phase.run!.asks = { model: "gpt-old" };
+  phase.sameAgent = { phaseId: phase.id, generation: phase.run!.generation, model: "gpt-old" };
   mock.phase("t-logs-build")[0].chosenBefore = [{ accountId: "acc-codex", asks: { model: "gpt-old" } }];
   await orchard.open("tasks/t-logs");
   const earlier = (await picker(start(page))).getByRole("region", { name: "Chosen before" }).locator("[data-row]");
@@ -330,10 +332,12 @@ test("a model that its tool does not list any more is named beside the start, an
   await orchard.open("tasks/t-drafts");
   const panel = page.getByRole("region", { name: "Continue Build" });
   await says(panel, "Codex, gpt-old");
-  await expect(panel).toContainText("Codex does not list gpt-old now. It is asked for it all the same, and can refuse it.");
+  await expect(panel).toContainText("Codex does not list gpt-old now. Choose a model from the list first.");
+  await expect(panel).not.toContainText("It is asked for it all the same");
   await audit(page);
   await asksFor(panel, "GPT Small");
   await expect(panel).not.toContainText("does not list");
+  await expect(panel.getByText(NEW_ONE)).toBeVisible();
 
   Object.assign(mock.world.threads.find(({ id }) => id === "h2")!.run!, { asks: { model: "claude-opus-4" } });
   await orchard.open("threads/h2");
@@ -358,7 +362,7 @@ test("a start of the Lead, an answer, and a tap at a usage limit say too that th
 
   Object.assign(codex, { available: false, why: "Usage limit reached.", limit: { until: new Date(Date.now() + 3_600_000).toISOString(), guessed: false } });
   await orchard.open("tasks/t-drafts");
-  await expect(page.getByRole("region", { name: "Continue Build" })).toContainText("Codex does not list gpt-old now.");
+  await expect(page.getByRole("region", { name: "Continue Build" })).toContainText("Codex does not list gpt-old now. It is asked for it all the same, and can refuse it.");
 });
 
 test("what a tool chooses by itself has the same name in the picker, beside the tap and in what is sent", async ({ page, orchard }) => {
