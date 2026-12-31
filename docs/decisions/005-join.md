@@ -111,7 +111,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/kinds/:kind/override` | `after` `files` | `text` |
 | `POST /api/kinds/:kind/override/remove` | `after` `files` | |
 | `POST /api/kinds/:kind/people` | | `person` `name` `choose` |
-| `POST /api/artifacts` | `byItself` `lead` `worker` | `kindId` `theirs` `taskId` `role` `wants` `phaseId`, and `place`, which the first reading is compared with |
+| `POST /api/artifacts` | `byItself` `lead` `worker` `endsYes` | `kindId` `theirs` `taskId` `role` `wants` `phaseId`, and `place`, which the first reading is compared with |
 | `POST /api/artifacts/:id/seen` | | `newest`, which only ever goes up |
 | `POST /api/artifacts/:id/look` | | |
 | `POST /api/artifacts/:id/place` | `place` `byItself` | |
@@ -119,8 +119,8 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/artifacts/:id/act` | `version` `reading` `shown` `proposal` `againOf` `retryOf` | `action` `input`, and `byItself`, which is compared only if the action ends a draft |
 | `POST /api/actions/:id/decline` | | |
 | `POST /api/actions/:id/settle` | | `happened` |
-| `POST /api/links/:id` | `number` `byItself` | `role` `wants` `phaseId` |
-| `POST /api/links/:id/unlink` | `number` | |
+| `POST /api/links/:id` | `number` `byItself` `lead` `worker` `endsYes` | `role` `wants` `phaseId` |
+| `POST /api/links/:id/unlink` | `number` `endsYes` | |
 | `POST /api/links/:id/news` | | `news`, each by its ID, and what is left out goes on waiting. `send` |
 | `POST /api/threads` | `signedIn` `git` `commit` | `text` `accountId` `asks` `folder` |
 | `POST /api/threads/:id/messages` | `generation` `working` `newest` | `text` `asks`, `accountId`, which has to be the one of the agent at work if there is one, `interrupt`, which only ends an agent that was at work on screen and still is, `steer`, which only tells an agent that was at work on screen and still is, and `signedIn`, which is compared only if no agent was at work |
