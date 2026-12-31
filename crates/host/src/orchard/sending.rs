@@ -141,6 +141,15 @@ fn or_gh(why: &str) -> Refusal {
     blocked(format!("{why} {OR_GH}"))
 }
 
+fn needs_merge(fields: &Values) -> bool {
+    matches!(fields.get("merge"), Some(Value::Text(value)) if value == "ready")
+        && !matches!(fields.get("checks"), Some(Value::Text(value)) if value == "failed" || value == "waiting")
+        && !matches!(fields.get("changes_requested"), Some(Value::Number(n)) if *n > 0.)
+        && ["draft", "in_queue", "auto_merge", "conflicts"]
+            .iter()
+            .all(|name| fields.get(*name) != Some(&Value::YesNo(true)))
+}
+
 /// How this kind opens one there now, or why it does not.
 fn opening(known: &Known, place: &str) -> Reply<Effective> {
     known.opens_at(place).map_err(|why| or_gh(&why))
@@ -1812,7 +1821,28 @@ impl Orchard {
                 let about = (word.point, &*word.result) == (Point::Merged, result);
                 about && matches!(word.by, Speaker::Owner(_))
             });
+            let ready = requests.iter().copied().find(|one| {
+                Some(&one.id) == own
+                    && show::is_open_for(&task.id, one)
+                    && one.kind == "orchard/pull-request"
+                    && one.why.is_none()
+                    && needs_merge(&one.fields)
+            });
+            let owner_merges = if let Some(one) = ready {
+                let known = linked.known(&one.kind);
+                let rules = self.rules_at(known, one).await?;
+                !rules.iter().any(|rule| {
+                    rule.action == "merge"
+                        && rule.who == crate::types::WhoMay::ByItself
+                        && rule.kept.is_none()
+                        && rule.rests.is_none()
+                        && rule.waits_for.is_empty()
+                })
+            } else {
+                false
+            };
             let way = show::Way {
+                owner_merges,
                 has_place: project.is_some_and(|one| one.upstream.is_some()),
                 said_no: noes.contains(&task.id),
                 opens_itself: due.iter().any(|one| covers(one, &task.id))
@@ -2415,6 +2445,29 @@ impl Orchard {
             }
         }
         Ok(who.join(" and "))
+    }
+}
+
+#[test]
+fn only_ready_work_waits_for_a_manual_merge() {
+    let ready = Values::from([
+        ("merge".into(), Value::Text("ready".into())),
+        ("checks".into(), Value::Text("passed".into())),
+    ]);
+    assert!(needs_merge(&ready));
+    for (field, value) in [
+        ("merge", Value::Text("needs_update".into())),
+        ("checks", Value::Text("failed".into())),
+        ("checks", Value::Text("waiting".into())),
+        ("changes_requested", Value::Number(1.)),
+        ("draft", Value::YesNo(true)),
+        ("conflicts", Value::YesNo(true)),
+        ("auto_merge", Value::YesNo(true)),
+        ("in_queue", Value::YesNo(true)),
+    ] {
+        let mut other = ready.clone();
+        other.insert(field.into(), value);
+        assert!(!needs_merge(&other), "{field}");
     }
 }
 

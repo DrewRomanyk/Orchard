@@ -73,7 +73,7 @@ export function Asked({ view, at, phase, named, looking, look }: {
   const above = typeof at !== "string" || at === "ok";
   // What comes after the owner's yes stands here in the Host's words, so that Home and this page say the same.
   const after = at === "pull-request" || at === "reviewers" || at === "merged" ? standing?.about.filter(({ phaseId }) => phaseId === undefined) : undefined;
-  const asks = after?.find(({ section, kind }) => section === "needs_you" && (kind === "to_open" || kind === "to_settle"));
+  const asks = after?.find(({ section, kind }) => section === "needs_you" && (kind === "to_open" || kind === "to_merge" || kind === "to_settle"));
   const rests = after?.find(({ section, kind }) => section === "waiting" && kind === "waiting");
   const mayOpen = rests && at === "pull-request" && !task.pullRequest && view.project?.upstream;
   const alone = !isText(at) && hasBar(named, task);

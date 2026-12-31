@@ -226,7 +226,11 @@ const OWNER_NEWS: &str =
     "SELECT p.link, p.task, p.artifact, s.seq, s.at, s.event IN (?2,?3) AS after_task
     FROM link_news n JOIN link_phases p USING(space,link)
     JOIN artifact_news s ON s.space=n.space AND s.seq=n.seq
+    JOIN artifacts a ON a.space=n.space AND a.id=p.artifact
     WHERE n.space=?1 AND s.action IS NULL
+    AND (p.phase IS NOT NULL AND n.state='held' OR NOT EXISTS (
+        SELECT 1 FROM json_each(?4) q
+        WHERE json_extract(q.value,'$[0]')=a.kind AND json_extract(q.value,'$[1]')=s.event))
     AND s.event<>'request.no_answer' AND json_extract(s.request,'$.why') IS NOT 'last_try'
     AND (n.state='held' OR n.state='waiting' AND (p.phase IS NULL
         OR EXISTS (SELECT 1 FROM drops d WHERE d.space=p.space AND d.task=p.task
@@ -421,12 +425,23 @@ impl Store {
 
     /// All that is linked to a task, with its news.
     pub async fn news_of_task(&self, space: &str, task: &str) -> Result<Vec<TaskNews>> {
-        self.task_news(space, task, None).await
+        self.task_news(space, task, None, &[]).await
     }
 
     /// On the task page, held means the owner has a decision. The delivery state stays intact.
     pub async fn news_on_page(&self, space: &str, task: &str, over: bool) -> Result<Vec<TaskNews>> {
-        self.task_news(space, task, Some(over)).await
+        self.news_on_page_except(space, task, over, &[]).await
+    }
+
+    /// Leave informational events out of decisions without changing an agent's subscriptions.
+    pub async fn news_on_page_except(
+        &self,
+        space: &str,
+        task: &str,
+        over: bool,
+        quiet: &[(&str, &str)],
+    ) -> Result<Vec<TaskNews>> {
+        self.task_news(space, task, Some(over), quiet).await
     }
 
     async fn task_news(
@@ -434,6 +449,7 @@ impl Store {
         space: &str,
         task: &str,
         over: Option<bool>,
+        quiet: &[(&str, &str)],
     ) -> Result<Vec<TaskNews>> {
         let mut tx = self.0.begin().await?;
         let links = read_links(&mut tx, space, "l.task=?2", Some(task)).await?;
@@ -443,11 +459,12 @@ impl Store {
             && !links.is_empty()
         {
             let ids = sqlx::query_scalar::<_, i64>(&format!(
-                "SELECT seq FROM ({OWNER_NEWS}) WHERE task=?4 AND (NOT ?5 OR after_task)"
+                "SELECT seq FROM ({OWNER_NEWS}) WHERE task=?5 AND (NOT ?6 OR after_task)"
             ))
             .bind(space)
             .bind(FAILED)
             .bind(LEFT)
+            .bind(json(quiet))
             .bind(task)
             .bind(over)
             .fetch_all(&mut *tx)
@@ -594,6 +611,15 @@ impl Store {
 
     /// Counts and oldest times for the same events as the task page.
     pub async fn news_for_owner(&self, space: &str) -> Result<Vec<ForOwner>> {
+        self.news_for_owner_except(space, &[]).await
+    }
+
+    /// Count the decisions left by the same filter as on the task page.
+    pub async fn news_for_owner_except(
+        &self,
+        space: &str,
+        quiet: &[(&str, &str)],
+    ) -> Result<Vec<ForOwner>> {
         let rows = sqlx::query(&format!(
             "SELECT e.task, e.artifact, a.title, count(*) AS many, min(e.at) AS since,
                 count(*) FILTER (WHERE e.after_task) AS remaining,
@@ -604,6 +630,7 @@ impl Store {
         .bind(space)
         .bind(FAILED)
         .bind(LEFT)
+        .bind(json(quiet))
         .fetch_all(&self.0)
         .await?;
         let read = |row: &SqliteRow| {

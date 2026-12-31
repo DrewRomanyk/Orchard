@@ -913,7 +913,10 @@ impl Orchard {
         }
         let id = &task.summary.id;
         let over = matches!(task.summary.stage, TaskStage::Done | TaskStage::Dropped);
-        let linked = self.store.news_on_page(SPACE, id, over).await?;
+        let linked = self
+            .store
+            .news_on_page_except(SPACE, id, over, super::show::QUIET)
+            .await?;
         let waits = self.store.news_waits(SPACE, Some(id)).await?;
         if linked.is_empty() && waits.is_empty() {
             return Ok(task);

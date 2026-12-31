@@ -479,7 +479,7 @@ impl Orchard {
             news_waits: (waits.into_iter())
                 .map(|wait| (wait.phase.clone(), wait))
                 .collect(),
-            news: self.store.news_for_owner(SPACE).await?,
+            news: self.store.news_for_owner_except(SPACE, show::QUIET).await?,
             actions: self.store.open_actions(SPACE).await?,
             rollouts: {
                 let mut all = self.store.rollouts(SPACE).await?;

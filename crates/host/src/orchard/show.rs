@@ -2291,6 +2291,13 @@ pub fn other_name(branch: &str, result: &str) -> String {
     format!("{}-{result}", branch.replace('/', "-"))
 }
 
+// A successful check is history. A merge decision comes from current state, even after dismissal.
+pub(super) const QUIET: &[(&str, &str)] = &[
+    ("orchard/pull-request", "checks_passed"),
+    ("orchard/pull-request", "checks_passed_some_skipped"),
+    ("orchard/pull-request", "ready_to_merge"),
+];
+
 /// Everything that waits for the owner or goes on without them, in no order yet. Nothing about a
 /// task that was dropped, but for a flag that nobody watches.
 pub fn inbox(
@@ -2421,6 +2428,12 @@ pub fn inbox(
                 InboxKind::ToOpen,
                 "What you accepted last is not in its pull request yet.",
             ),
+            AfterYes::Merge(number) => new(
+                "to-merge",
+                Section::NeedsYou,
+                InboxKind::ToMerge,
+                &format!("Pull request #{number} is ready for you to merge."),
+            ),
             AfterYes::Settles { number, base } => new(
                 "to-settle",
                 Section::NeedsYou,
@@ -2449,6 +2462,8 @@ pub enum AfterYes {
     Opens,
     /// It is open without what was accepted since, and only their tap adds that.
     Adds,
+    /// The pull request has the latest work and waits for the owner to merge it.
+    Merge(i64),
     /// Somebody is at it, here or at GitHub.
     GoesOn,
     /// GitHub says that it is merged and Orchard does not find it, so only the owner can say whether
@@ -2461,6 +2476,7 @@ pub enum AfterYes {
 /// What is known about the way of accepted work to the project's branch.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Way {
+    pub owner_merges: bool,
     /// The project names a place for pull requests.
     pub has_place: bool,
     pub said_no: bool,
@@ -2515,8 +2531,11 @@ pub fn after_yes(sent: Option<LastSent<'_>>, way: Way) -> AfterYes {
     match sent.state {
         SendingState::Sending => AfterYes::GoesOn,
         SendingState::Opened {
-            stood: Stood::Open, ..
+            stood: Stood::Open,
+            number,
+            ..
         } => match sent.newest {
+            true if way.owner_merges => AfterYes::Merge(*number),
             true => AfterYes::GoesOn,
             false => AfterYes::Adds,
         },
@@ -3488,6 +3507,22 @@ mod tests {
         };
         let says = |state, let_be, newest| says_with(state, let_be, newest, there);
         assert_eq!(after_yes(None, there), AfterYes::Opens);
+        let ready = Way {
+            owner_merges: true,
+            ..there
+        };
+        assert_eq!(
+            says_with(opened(Stood::Open), false, true, ready),
+            AfterYes::Merge(7)
+        );
+        assert_eq!(
+            says_with(opened(Stood::Open), false, false, ready),
+            AfterYes::Adds
+        );
+        assert_ne!(
+            says_with(opened(Stood::Merged), false, true, ready),
+            AfterYes::Merge(7)
+        );
         assert_eq!(says(opened(Stood::Open), false, false), AfterYes::Adds);
         // What was accepted since is in none that is over, however that ended.
         for stood in [Stood::Merged, Stood::Closed] {

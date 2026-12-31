@@ -261,6 +261,7 @@ words! {
     /// `pull_request` is one that did not get to the end. It waits for Finish or for another one.
     /// `to_open` is accepted work whose pull request nobody but the owner opens, or adds to. `detail` says
     /// which of the two.
+    /// `to_merge` is an accepted pull request ready for the owner to merge.
     /// `to_settle` is accepted work that GitHub calls merged and that Orchard does not find. Only the
     /// owner can say whether it is in.
     /// `wish` is a pull request that somebody else wants to open for accepted work, see `Task.wish`.
@@ -269,7 +270,7 @@ words! {
     /// it. `rollout` is a flag that stands still until the owner answered, see `Task.rollouts`.
     enum InboxKind {
         Question, Result, Stopped, Continue, AcceptBrief, ApproveDesign, Start, Working, Waiting, LeadAnswered,
-        Done, Branch, PullRequest, Action, News, Wish, ToOpen, Rollout, ToSettle,
+        Done, Branch, PullRequest, Action, News, Wish, ToOpen, Rollout, ToSettle, ToMerge,
     }
     /// `changed`: somebody reviewed a version before it, and the owner can approve this one all the same.
     /// `never`: no review of a design for this brief is complete, see `Designing.needsReview`.
