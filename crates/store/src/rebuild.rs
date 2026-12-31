@@ -127,18 +127,22 @@ async fn anew(tx: &mut SqliteConnection, name: &str, old: &[&str]) -> Result<()>
 /// A number that was given once is never given again, also if its row is gone. SQLite remembers the last
 /// one of a table with `AUTOINCREMENT`, but the new table only knows of the rows that were copied.
 async fn keep_numbers(tx: &mut SqliteConnection, name: &str) -> Result<()> {
-    let counts = "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name='sqlite_sequence')";
-    if !sqlx::query_scalar(counts).fetch_one(&mut *tx).await? {
-        return Ok(());
-    }
-    // When AUTOINCREMENT itself is new, the copy already set the right number.
-    sqlx::query(
-        "DELETE FROM sqlite_sequence WHERE name=?1 AND EXISTS (
-        SELECT 1 FROM sqlite_sequence WHERE name=?1||'_before')",
+    // Copying an empty table creates a zero counter even if it never had one.
+    // Keep the copy's counter only when AUTOINCREMENT itself is new.
+    let counted: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table'
+            AND name=?||'_before' AND sql LIKE '%AUTOINCREMENT%')",
     )
     .bind(name)
-    .execute(&mut *tx)
+    .fetch_one(&mut *tx)
     .await?;
+    if !counted {
+        return Ok(());
+    }
+    sqlx::query("DELETE FROM sqlite_sequence WHERE name=?")
+        .bind(name)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query(
         "INSERT INTO sqlite_sequence(name,seq)
         SELECT ?1, seq FROM sqlite_sequence WHERE name=?1||'_before'",
