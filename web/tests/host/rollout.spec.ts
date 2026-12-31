@@ -2,7 +2,7 @@
 import { appendFileSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { part } from "../browser/orchard.ts";
+import { part, sidebar } from "../browser/orchard.ts";
 import { expect, type Real, test } from "./orchard.ts";
 
 // The link comes once the whole story was played, and a busy computer takes its time for that.
@@ -13,7 +13,7 @@ const DAY = 24 * 60 * 60 * 1000;
 
 /** The gyms have a flag that opens by its schedule. Whoever turns the demo's clock sees the days go by. */
 async function gyms(page: Page, start: () => Promise<Real>) {
-  const { url, dir, link } = await start();
+  const { dir, link } = await start();
   const demo = join(dir, readdirSync(dir).find((name) => name.startsWith("orchard-demo-"))!);
   const flags = () => {
     const { state, targeting } = JSON.parse(readFileSync(join(demo, "flags/flags.json"), "utf8")).flags["held-places"];
@@ -24,8 +24,7 @@ async function gyms(page: Page, start: () => Promise<Real>) {
 
   await page.goto(await link());
   await expect(page.locator("#main")).toBeVisible();
-  await page.goto(`${url}#/projects`);
-  await page.getByRole("link", { name: "ridgeline-web", exact: true }).first().click();
+  await (await sidebar(page)).getByRole("link", { name: "ridgeline-web", exact: true }).click();
   await page.getByRole("main").getByRole("link", { name: /^Keep a place for ten minutes/ }).click();
   const flag = part(page, "Rollout").getByRole("region", { name: "held-places" });
   await expect(flag).toContainText("10% have it", { timeout: 60_000 });
@@ -79,11 +78,10 @@ test("a flag that everyone in the demo has waits its days, and the owner keeps i
 });
 
 test("an expected deployment during a rollout needs no acknowledgement", async ({ page, start }) => {
-  const { url, link } = await start();
+  const { link } = await start();
   await page.goto(await link());
   await expect(page.locator("#main")).toBeVisible();
-  await page.goto(`${url}#/projects`);
-  await page.getByRole("link", { name: "ridgeline-web", exact: true }).first().click();
+  await (await sidebar(page)).getByRole("link", { name: "ridgeline-web", exact: true }).click();
   await page.getByRole("main").getByRole("link", { name: /^Keep a place for ten minutes/ }).click();
   const flag = part(page, "Rollout").getByRole("region", { name: "held-places" });
   await expect(flag).toContainText("10% have it", { timeout: 60_000 });
