@@ -469,6 +469,9 @@ async fn save(
     on_for: Option<&str>,
     proof: &str,
 ) -> Result<()> {
+    if word.point == Point::Merged {
+        crate::flag_ends::merge_changed(tx, space, task).await?;
+    }
     sqlx::query(
         "INSERT INTO words(space,task,source,name,point,reached,result,flag,at,read_at,on_for,
         proof) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,?10,?11)",

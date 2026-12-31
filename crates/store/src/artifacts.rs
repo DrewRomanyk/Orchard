@@ -419,9 +419,17 @@ impl Store {
             }
             Seen::Unknown(why, not_before) => {
                 let not_before = not_before.map(|at| at.min(now + LONGEST_REST));
-                // One that is gone stays gone until somebody can read it again.
+                // A flag can be restored. Keep the new reason even after an absence.
+                let flag = before.gone
+                    && sqlx::query_scalar::<_, bool>(
+                        "SELECT EXISTS(SELECT 1 FROM rollouts WHERE space=? AND artifact=?)",
+                    )
+                    .bind(space)
+                    .bind(id)
+                    .fetch_one(&mut *tx)
+                    .await?;
                 sqlx::query(
-                    "UPDATE artifacts SET why=iif(gone=1,why,?1),
+                    "UPDATE artifacts SET gone=gone AND NOT ?8, why=iif(gone=1 AND NOT ?8,why,?1),
                     why_since=min(coalesce(why_since,?2),?2), not_before=?3,
                     older_since=iif(?6,min(coalesce(older_since,?2),?2),older_since),
                     older_held=older_held OR ?7
@@ -434,6 +442,7 @@ impl Store {
                 .bind(id)
                 .bind(refused)
                 .bind(held)
+                .bind(flag)
                 .execute(&mut *tx)
                 .await?;
                 if (before.why_since).is_some_and(|since| since + UNREADABLE <= now) {
@@ -470,6 +479,9 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        if !matches!(seen, Seen::Reading(_)) {
+            flag_ends::lost(&mut tx, space, id).await?;
+        }
         let links = artifact_links::open_links(&mut tx, space, id).await?;
         let place = (space, id, &*before.kind, reading);
         let versions = match seen {
@@ -582,6 +594,7 @@ async fn keep_reading(
     let mut turned = vec![];
     if let Some(now) = &mut now_has {
         let known = contained::of(row)?.unwrap_or_default();
+        flag_ends::deployment(tx, space, id, row, now).await?;
         turned = Contained::turned(&known, now);
         now.extend(contained::left_out(tx, (space, id), &known, now).await?);
     }
@@ -904,12 +917,12 @@ async fn views(
     id: Option<&str>,
 ) -> Result<Vec<ArtifactView>> {
     let rows = sqlx::query(&format!(
-        "SELECT a.*, (SELECT count(*) FROM artifact_news n WHERE n.space=a.space
+        "SELECT a.*, {}, (SELECT count(*) FROM artifact_news n WHERE n.space=a.space
             AND n.artifact=a.id AND n.seq>a.seen AND n.action IS NULL) AS unseen,
             (SELECT count(*) FROM actions_for_owner o JOIN artifact_actions x ON x.space=o.space AND x.id=o.id
                 WHERE o.space=a.space AND o.artifact=a.id AND NOT {}) AS asks, {HAS_YES}
         FROM artifacts a WHERE a.space=?1 AND (?2 IS NULL OR a.id=?2)
-        ORDER BY a.changed_at DESC, a.id", crate::artifact_actions::asked_twice!()
+        ORDER BY a.changed_at DESC, a.id", flag_ends::evidence!(), crate::artifact_actions::asked_twice!()
     ))
     .bind(space)
     .bind(id)
@@ -918,7 +931,11 @@ async fn views(
     let mut links = artifact_links::by_artifact(tx, space, id).await?;
     let view = |row: &SqliteRow| {
         let id: String = row.try_get("id")?;
-        let (gone, why): (bool, Option<String>) = (row.try_get("gone")?, row.try_get("why")?);
+        let (gone, why) = match flag_ends::observation(row)? {
+            flag_ends::Observation::Present => (false, None),
+            flag_ends::Observation::Gone => (true, row.try_get("why")?),
+            flag_ends::Observation::Unknown(why) => (false, why.map(str::to_owned)),
+        };
         let contains = contained::of(row)?.map(|all| match gone || why.is_some() {
             true => all.into_iter().map(Contained::unread).collect(),
             false => all,

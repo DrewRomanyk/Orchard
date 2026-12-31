@@ -639,6 +639,7 @@ impl Store {
         if done.rows_affected() != 1 {
             return Ok(false);
         }
+        crate::flag_ends::attempted(&mut tx, space, Some(id)).await?;
         answered(&mut tx, space, id, end.state, now).await?;
         if let Some(made) = end.made {
             let artifact = keep_made(&mut tx, space, id, &made, now).await?;
@@ -668,6 +669,7 @@ impl Store {
         .bind(space)
         .execute(&mut *tx)
         .await?;
+        crate::flag_ends::attempted(&mut tx, space, None).await?;
         let unsure = sqlx::query(
             "UPDATE artifact_actions SET state='unsure', says=?, ended_at=?
             WHERE space=? AND state='running'",

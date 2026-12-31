@@ -235,7 +235,8 @@ fn says_next(one: &RolloutView, end: &EndView, next: Next) -> String {
                         "Nobody knows whether the flag was deleted, so Orchard looks first.{}",
                         tried.map_or_else(String::new, what_said)
                     ),
-                    false => "The flag was deleted, and its source still shows it.".into(),
+                    false if end.share.is_none() => "The program says it deleted the flag. Orchard is checking.".into(),
+                    false => "The program says it deleted the flag, but its source still shows it.".into(),
                 }
             }
         },
@@ -287,7 +288,13 @@ fn says_next(one: &RolloutView, end: &EndView, next: Next) -> String {
             Ask::Delete => {
                 let tried = end.tried.as_ref();
                 let before = tried.map_or_else(String::new, |tried| {
-                    format!("The last try did not delete it.{} ", what_said(tried))
+                    use orchard_core::rollout::Ended;
+                    let last = match tried.ended {
+                        Ended::Unsure | Ended::Running => "Nobody knows whether the last try deleted it. The flag is there now.",
+                        Ended::Did => "The program says it deleted the flag. The flag is there now.",
+                        Ended::Refused => "The last try did not delete it.",
+                    };
+                    format!("{last}{} ", what_said(tried))
                 });
                 format!("{before}No code that runs asks for the flag any more. Delete it?")
             }
@@ -901,6 +908,26 @@ mod tests {
         let page = shown(&flag("menu"), &says(), end(Next::Asks(Ask::Delete)));
         assert!(page.reads.unwrap().starts_with("Unknown."));
         assert!(page.delete.is_some());
+    }
+
+    #[test]
+    fn a_restored_flag_does_not_say_the_attempt_failed() {
+        use orchard_core::rollout::Ended;
+        let next = Next::Asks(Ask::Delete);
+        for ended in [Ended::Did, Ended::Unsure, Ended::Refused] {
+            let mut view = end(next);
+            view.tried = Some(TriedToDelete {
+                action: "first".into(),
+                ended,
+                says: None,
+                at: 0,
+            });
+            let says = now_says(&flag("menu"), &view, next);
+            assert_eq!(says.contains("did not delete"), ended == Ended::Refused);
+            view.share = None;
+            let checking = now_says(&flag("menu"), &view, Next::Stands(Why::Shows));
+            assert!(!checking.contains("still shows") && !checking.contains("there now"));
+        }
     }
 
     #[test]

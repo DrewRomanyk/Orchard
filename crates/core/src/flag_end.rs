@@ -2,28 +2,11 @@
 //! its source, see decision 020. Orchard deletes nothing by itself. This only says what is so now and
 //! whether the owner may be asked. Everything here gets the time and what was read as a value.
 
-use crate::{
-    point::{Point, Source, Word},
-    rollout::{Ended, is},
-};
+use crate::rollout::{Ended, is};
 
 pub const DAY: i64 = 24 * 60 * 60_000;
 /// How long a source may go on showing a flag that was deleted.
 const SHOWS: i64 = 5 * 60_000;
-
-/// A deployment cannot settle a disputed merge. Repeated reports of the same merge keep
-/// their original number, so only new repository evidence or an owner correction counts.
-pub fn disputed(words: &[Word<'_>], result: &str) -> bool {
-    words
-        .iter()
-        .filter(|word| {
-            word.point == Point::Merged
-                && word.result == result
-                && matches!(word.source, Source::Owner | Source::Repository)
-        })
-        .max_by_key(|word| (word.at, !word.reached))
-        .is_some_and(|word| !word.reached)
-}
 
 /// The flag by the last look.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -163,7 +146,7 @@ pub enum Why {
     LinkEnded,
     /// Its program runs now.
     Deleting,
-    /// Its program ended, and the source still shows the flag.
+    /// Its program ended, and its source has not confirmed absence yet.
     Shows,
 }
 
@@ -215,12 +198,18 @@ pub fn next(given: &Now<'_>) -> Next {
     if given.link_ended {
         return Stands(Why::LinkEnded);
     }
+    // Whether it happened shows only a look, and a second try has to wait for that. A clock that was set
+    // back a little changes nothing about it.
+    let is_new = |tried: &Tried| now.abs_diff(tried.at) < SHOWS.unsigned_abs();
+    let may_have = |tried: &Tried| matches!(tried.ended, Ended::Did | Ended::Unsure);
+    let checking = tried.is_some_and(|tried| may_have(&tried) && is_new(&tried));
     let share = match flag {
         // Code that still runs without the change asks for a flag that is no more.
         Flag::Gone if given.code == Code::Merged => None,
         Flag::Gone if given.code == Code::Busy => return Stands(Why::Busy),
         Flag::Gone if given.newer_design => return Stands(Why::NewerDesign),
         Flag::Gone => return Asks(Ask::TakeOutGone),
+        Flag::Unknown if checking => return Stands(Why::Shows),
         Flag::Unknown => return Stands(Why::FlagUnknown),
         Flag::There { share, .. } => share,
     };
@@ -245,11 +234,7 @@ pub fn next(given: &Now<'_>) -> Next {
     if flag == Flag::Gone {
         return Over;
     }
-    // Whether it happened shows only a look, and a second try has to wait for that. A clock that was set
-    // back a little changes nothing about it.
-    let is_new = |tried: &Tried| now.abs_diff(tried.at) < SHOWS.unsigned_abs();
-    let may_have = |tried: &Tried| matches!(tried.ended, Ended::Did | Ended::Unsure);
-    if tried.is_some_and(|tried| may_have(&tried) && is_new(&tried)) {
+    if checking {
         return Stands(Why::Shows);
     }
     let other = |wanted: Other| given.others.iter().position(|other| *other == wanted);
