@@ -211,7 +211,7 @@ const EXACT: u64 = (1 << 53) - 1;
 /// takes 285 years.
 const COUNTED: &str = "acceptUnder accepted added after approval asks attempt choice commits design draft drafts earlier ended everyHours \
     files finding generation gone had holdsUp id later leftRuns mark message more n newest news now number numbers of onlyHere onto openTasks \
-    others override pace pause plan proposal publication questions reading removed revision rule run save setting \
+    others override pace pause plan proposal publication questions reading removed revision round rule run save setting \
     stayed steering takenBy tasks tries triesUsed unseen used version wording wordings working yes";
 
 /// An agent can write any number here, so its contract has the bound.

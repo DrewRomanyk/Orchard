@@ -465,6 +465,7 @@ finish
 "#,
     );
     let orchard = Orchard::start(place);
+    orchard.allow_spending();
     let project = orchard.add_project_with(place, &json!([]));
     let id = orchard.draft_task(&project, "Quiet hours", "together/change", DESIGN);
     let task = orchard.task(&id);
