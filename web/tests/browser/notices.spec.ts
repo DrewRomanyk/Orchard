@@ -92,6 +92,9 @@ async function turnOn(page: Page, orchard: Orchard, how = "Show details", looks 
 
 test("a new question comes as a notification that leads to it, and goes once it is answered", async ({ page, orchard }) => {
   await turnOn(page, orchard);
+  await expect(choices(page)).toContainText("Hides project and task names.");
+  await expect(choices(page)).toContainText("Review: refunds go back to the card");
+  await expect(choices(page)).not.toContainText("Shows what needs you.");
   await audit(page);
   await page.setViewportSize({ width: 360, height: 740 });
   await audit(page);

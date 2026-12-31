@@ -189,7 +189,7 @@ function Appearance() {
 const NOTIFY = [
   { key: "off", label: "Off" },
   { key: "bare", label: "Private", about: "Hides project and task names.", preview: "Something needs you" },
-  { key: "all", label: "Show details", about: "Shows what needs you.", preview: "Review: refunds go back to the card" },
+  { key: "all", label: "Show details", preview: "Review: refunds go back to the card" },
 ] as const;
 
 /** Off until the owner chooses otherwise here. Then the browser asks them, and its answer counts. */
@@ -228,8 +228,8 @@ function Notifications() {
           <Choices>
             {NOTIFY.map((one) => (
               <Choice key={one.key} group={group} title={one.label} checked={value === one.key} onChoose={() => void pick(one.key)}>
-                {"about" in one && <>
-                  {one.about}
+                {"preview" in one && <>
+                  {"about" in one && one.about}
                   <span aria-hidden="true" className="mt-1.5 flex w-fit items-center gap-2 rounded-md border border-border bg-popover px-3 py-2 text-foreground">
                     <Glyph state="result" />{one.preview}
                   </span>
