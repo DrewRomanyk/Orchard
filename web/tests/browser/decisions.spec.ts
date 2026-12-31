@@ -1776,7 +1776,8 @@ test("one tap approves a design and lets its phases start, with the agent that s
   // That nobody can tell who is signed in to it stands there too, before the tap.
   const whoever = "Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.";
   await expect(approve).toContainText(/Codex chooses the model/);
-  await expect(approve.getByRole("checkbox")).toHaveCount(0);
+  // What the project keeps is no question there, only what the checks may accept.
+  await expect(approve.getByRole("checkbox")).toHaveAccessibleName("Accept a step by itself if every check passes");
   await expect(approve.getByText(whoever)).toHaveCount(1);
 
   // Another window took something back meanwhile.
@@ -1906,7 +1907,8 @@ test("a project's agent stands beside the next approval, and the design can stil
   const approve = page.getByRole("region", { name: /^Approve r/ });
   await expect(approve).toContainText(/Codex chooses the model · low/);
   await expect(approve.getByText("· low")).toHaveCount(1);
-  await expect(approve.getByRole("checkbox")).toHaveCount(0);
+  // What the project keeps is no question there, only what the checks may accept.
+  await expect(approve.getByRole("checkbox")).toHaveAccessibleName("Accept a step by itself if every check passes");
   await expect(dock(page).getByRole("button", { name: "Approve and start" })).toHaveAttribute("aria-disabled", "false");
   // Another agent for the project is another yes.
   mock.project(task.projectId).agent = { accountId: "acc-codex", asks: { effort: "high" } };
@@ -1931,7 +1933,7 @@ test("what starts by itself says when, and with whom", async ({ page, orchard })
   await audit(page);
   await page.getByRole("button", { name: "Let them start by themselves" }).click();
   const itself = page.getByRole("region", { name: "Starts by itself" });
-  await expect(itself).toContainText("Build starts by itself with Codex. Then Review does too, as soon as it can. Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.");
+  await expect(itself).toContainText("Build starts by itself with Codex. Then Review does too, as soon as it can. If every check passes on a step, Orchard accepts it by itself. Every review, the last step, and a step with a gap or another reason for doubt still wait for you. Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.");
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-logs/start-by-itself", body: { publication: 1, newest: 1, plan: 0, before: { number: 0, holds: false } } });
   // Also if the owner chose nothing. Only the stand-in has no model.
   await itself.getByText("Who and what").click();
@@ -1973,7 +1975,7 @@ test("what starts by itself can be taken back and given again, and asks for the 
   await more(page, "Let phases start by themselves…");
   // The agent of last time stands there already.
   await expect(offer).toContainText(/Codex chooses the model/);
-  await expect(offer.getByRole("checkbox", { checked: true })).toHaveCount(2);
+  await expect(offer.getByRole("checkbox", { checked: true })).toHaveCount(3);
   await page.getByRole("button", { name: "Let them start by themselves", exact: true }).click();
   await expect(itself).toBeVisible();
   mock.startApproved(task);
@@ -2354,4 +2356,42 @@ test("a repository confirmation does not cross a gap in the preview", async ({ p
   await expect(add).toBeDisabled();
   await other.check();
   await expect(add).toBeEnabled();
+});
+
+test("a third result keeps both earlier drafts for changes", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-late");
+  const note = page.getByLabel("What should change?");
+  for (const words of ["Fix the typo.", "Check the date.", "Keep the link."]) {
+    if (words !== "Fix the typo.") {
+      newResult(orchard);
+      orchard.mock.changed();
+      await dock(page).getByRole("button", { name: "I read what changed" }).click();
+    }
+    await dock(page).getByRole("button", { name: "Ask for changes" }).click();
+    await expect(note).toHaveValue("");
+    await note.fill(words);
+  }
+  await expect(note).toHaveValue("Keep the link.");
+  await expect(page.getByText("Check the date.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Fix the typo.", { exact: true })).toBeVisible();
+  await page.reload();
+  await dock(page).getByRole("button", { name: "Ask for changes" }).click();
+  await expect(note).toHaveValue("Keep the link.");
+  await expect(page.getByText("Check the date.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Fix the typo.", { exact: true })).toBeVisible();
+  const earlier = (words: string) => page.locator("div").filter({ has: page.locator(":scope > blockquote", { hasText: words }) });
+  await earlier("Check the date.").getByRole("button", { name: "Throw it away" }).click();
+  await expect(page.getByText("Check the date.", { exact: true })).toHaveCount(0);
+  await earlier("Fix the typo.").getByRole("button", { name: "Use it here" }).click();
+  await expect(note).toHaveValue("Keep the link.\nFix the typo.");
+  await expect(page.getByRole("button", { name: "Use it here" })).toHaveCount(0);
+  expect(orchard.sent()).toEqual([]);
+  await page.goto(`${orchard.url}#/settings`);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByLabel("One-time code")).toBeVisible();
+  await page.goto(`${orchard.url}#code=${orchard.mock.code}`);
+  await expect(page.locator("#main")).toBeVisible();
+  await page.goto(`${orchard.url}#/tasks/t-late`);
+  await dock(page).getByRole("button", { name: "Ask for changes" }).click();
+  await expect(note).toHaveValue("");
 });

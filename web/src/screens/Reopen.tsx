@@ -89,7 +89,7 @@ export function Undoes({ of, task, designs, asked = false }: { of: Reopening; ta
  */
 export function Reopen({ phase, task, resultId, ticks }: { phase: Phase; task: Task; resultId: string; ticks?: Ticks | undefined }) {
   const key = reopenKey(phase);
-  const { goes, over } = useGoesOut(key, phase);
+  const { goes, over } = useGoesOut(key);
   const [words, set] = useWords(key, resultId);
   const change = useChange(`phase ${phase.id}`);
   const { designs } = phase;
@@ -105,9 +105,8 @@ export function Reopen({ phase, task, resultId, ticks }: { phase: Phase; task: T
       </Field>
       <Act change={change} shown={shown} off={!words.text.trim() && !ticks?.says && (designs ? "Tick a finding, or write what should change." : "Write the note first.")} onAct={(was) => {
         const note = [ticks?.says, words.text.trim()].filter(Boolean).join("\n\n");
-        goes(note);
         void change.send<Task, ReopenBody>(paths.phase(phase.id) + "/reopen", { ...reopenedAs(was), note }, {
-          say: `${designs ? "The design is sent back" : `${phase.name} is open again`}. Nothing has started.`, shows: paths.read.task(task.id), sent: ticks ? [key, ticks.draft] : key, done: over, refused: over, focus: "title",
+          onSend: goes(note), say: `${designs ? "The design is sent back" : `${phase.name} is open again`}. Nothing has started.`, shows: paths.read.task(task.id), sent: ticks ? [key, ticks.draft] : key, done: over, refused: over, focus: "title",
         });
       }}>{designs ? "Send it back" : <>Reopen <Inert text={phase.name} /></>}</Act>
     </>

@@ -10,6 +10,7 @@ import { Sign } from "../frame/Glyph.tsx";
 import { useLines } from "../frame/lines.ts";
 import { useWork } from "../frame/Sidebar.tsx";
 import { PanelLink, useLeadOpen } from "../frame/SidePanel.tsx";
+import { useBegunIn } from "./ToLead.tsx";
 import { useWritten } from "../talk/Composer.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Act, Facts, Missing, More, Quote, Summary, Title, WaitPage, When } from "../ui/parts.tsx";
@@ -41,6 +42,7 @@ import { ownPriority } from "./quick.ts";
 import { askingAbout, type Chosen, chosenIn, leftOut } from "./suggested.ts";
 import { HowOften, MOST as MOST_TRIES } from "./Tries.tsx";
 import { WholeWay, type Doer } from "./WholeWay.tsx";
+import { CHECKS_ACCEPT, ChecksAccept, decisions } from "./ChecksAccept.tsx";
 import { eachShown, needOf } from "./WorkView.tsx";
 
 /** Where one of the Lead's lists stands. Each message of the owner has its own. */
@@ -285,7 +287,8 @@ function Task({ line, list, project, initiative, shows, fold, agent, left, toggl
   const undecided = list.state === "open";
   const open = waits.filter(({ reached }) => !reached);
   const after = list.tasks.filter((other) => other.waits.some(({ onNew, reached }) => onNew === key && !reached));
-  const { text, set } = useWritten(`lead ${list.projectId}`);
+  const { text, set, told, key: draftKey } = useWritten(`lead ${list.projectId}`);
+  const begun = useBegunIn(draftKey);
   // Once it is open, nothing else takes the owner to its field.
   const asking = useLeadOpen(list.projectId);
   const gone = left !== undefined || (list.state === "accepted" && taskId === undefined);
@@ -309,7 +312,7 @@ function Task({ line, list, project, initiative, shows, fold, agent, left, toggl
         )}
         {undecided && (
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {!gone && <PanelLink className={ASK} panel={`lead.${list.projectId}`} open={false} onClick={() => { set(askingAbout(text, title)); if (asking) focusOn(TO_LEAD); }}>Ask the Lead to change it</PanelLink>}
+            {!gone && !told && !begun && <PanelLink className={ASK} panel={`lead.${list.projectId}`} open={false} onClick={() => { set(askingAbout(text, title)); if (asking) focusOn(TO_LEAD); }}>Ask the Lead to change it</PanelLink>}
             {/* What went with another one comes back with that one. */}
             {because === undefined && <Button variant="outline" size="sm" className="touch:min-h-touch" focusableWhenDisabled disabled={off} onClick={toggle}>{gone ? "Take it back" : "Leave it out"}</Button>}
           </div>
@@ -510,6 +513,12 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
   useHandsOver(box, "title");
   const declining = useChange();
   const [tries, setTries] = useState(MOST_TRIES);
+  const [accepts, setAccepts] = useState(CHECKS_ACCEPT);
+  const steps = begins.flatMap(({ line, phases }) => {
+    const choices = decisions(line.workflow, line.workflow.phases.map(({ name }) => name), phases, checks);
+    return begins.length === 1 ? choices : choices.map((step) => ({ ...step, name: `${step.name} of “${line.title}”` }));
+  });
+  const can = steps.some((step) => step.byChecks);
   // An earlier phase that changes files can leave a failing test on purpose.
   const changers = begins.flatMap(({ line, phases }) => { const name = lastToChange(line.workflow.phases)?.name; return name !== undefined && phases.includes(name) ? [name] : []; });
   const used = [...Map.groupBy(begins, ({ agent }) => agent.accountId)];
@@ -564,7 +573,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
           return on ? [{ choices: steps.map((s) => s.input), ...(agents.length > 0 && { agents }), key: line.key, kind: on.kind, ...chosenAccount(on), ...sentAsks(steps.find((step) => !step.exception)?.takes) }] : [];
         }),
         ...(begins.some((one) => one.from === "usual") && { usual: was.agent ? { agent: was.agent } : {} }),
-        ...(begins.length > 0 && { ...was.pause, tries }), ...(builds(tasks) && yesTo(was.drafts)),
+        ...(begins.length > 0 && { ...was.pause, tries, ...(can && accepts && { checksAccept: true }) }), ...(builds(tasks) && yesTo(was.drafts)),
         ...(tasks.some(chooses) && { optional: tasks.filter(chooses).map((line) => ({ key: line.key, chosen: chosen(line) })) }),
       }, { say: `${count(was.list.tasks.length - was.leaves.length, "task")} created`, shows: paths.read.proposals(list.projectId), sent: draft, focus: "title" })}>{wants.length ? later ? WAYS.later : WAYS.now : left.length ? `Accept ${count(tasks.length, "task")}` : tasks.length === 1 ? "Accept" : `Accept ${every(tasks.length)}`}</Act>
   );
@@ -598,6 +607,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
         );
       })}
       {begins.length > 0 && <HowOften tries={tries} set={setTries} runs={begins.reduce((all, { phases }) => all + phases.length + tries, 0)} change={[...new Set(changers)]} each={begins.length > 1} />}
+      <ChecksAccept steps={steps} on={accepts} set={setAccepts} busy={change.busy} />
       {briefs.length > 0 && <p>Agents only design <Titles of={briefs} />. You approve each design before anything is built.</p>}
       <p>
         {approved.length > 0 && <>You approve the {approved.length === 1 ? "brief" : "briefs"} of <Titles of={approved} />.</>}

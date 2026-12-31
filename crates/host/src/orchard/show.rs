@@ -21,7 +21,7 @@ use orchard_core::{
     point::{Point as Reached, Reading, Stage},
     priority::{self, Turn, held_up},
     question::{Kind, State},
-    review::Word as Says,
+    review::{Scope, Word as Says},
     tries::{Next, No, capital},
     wait::{Step, accepted},
 };
@@ -537,6 +537,7 @@ fn mark(mark: store::Mark) -> LeadMark {
 
 pub fn talk(message: store::TalkView) -> LeadMessage {
     LeadMessage {
+        receipt: message.receipt,
         n: message.seq,
         from: match message.state {
             Some(_) => With::Owner,
@@ -592,6 +593,18 @@ fn models(all: &[store::Named]) -> Vec<Model> {
     models.collect()
 }
 
+pub(super) fn together<'a>(steps: impl Iterator<Item = (&'a String, bool, bool)>) -> Vec<String> {
+    use orchard_core::accept::{Step, checks_may_accept};
+    let can = steps.filter(|&(_, is_review, designs)| {
+        checks_may_accept(Step {
+            is_review,
+            designs,
+            next_follows: true,
+        })
+    });
+    can.map(|(name, _, _)| name.clone()).collect()
+}
+
 pub fn task(view: &store::TaskView, around: &Around) -> Task {
     let design = &view.summary;
     let revisions = view.revisions.iter().map(|revision| RevisionLine {
@@ -601,6 +614,21 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
     });
     let snapshot = brief::snapshot(view);
     Task {
+        checks_choice: view.checks_choice,
+        checks_under: view.checks_choice.map(|_| view.checks_under.clone()),
+        lead_by_hand: view.lead_by_hand(),
+        checks_together: snapshot
+            .as_ref()
+            .ok()
+            .filter(|_| view.lead_may_accept.is_none())
+            .map(|one| {
+                together(
+                    one.workflow
+                        .steps
+                        .iter()
+                        .map(|step| (&step.name, step.is_review(), step.is_design())),
+                )
+            }),
         summary: with_room(summary(&design.line()), &around.no_room),
         outcome: view.outcome.clone(),
         design: Design {
@@ -1111,6 +1139,7 @@ fn phase(
                 .filter(|_| full.base.as_ref() != Some(&one.commit))
                 .map(|copied| copied.test_it(&one.commit)),
             steered: (one.steered.as_ref()).map(|one| steered(one, &around.products)),
+            checks_first: line.checks_first.then_some(true),
             ..result(one)
         }),
         delivery: (line.status == Status::Done && !full.read_only)
@@ -1322,6 +1351,7 @@ fn result(result: &store::ResultView) -> PhaseResult {
         gaps: result.gaps.clone(),
         at: result.at.clone(),
         decision: result.decision.as_ref().map(|decision| Decided {
+            receipt: decision.receipt.clone(),
             kind: if decision.accepted {
                 ResultVerdict::Accepted
             } else {
@@ -1331,6 +1361,9 @@ fn result(result: &store::ResultView) -> PhaseResult {
             at: decision.at.clone(),
             note: some(&decision.note),
             lead_said: decision.lead_said.clone(),
+            by_checks: decision.by_checks.then(|| ByChecks {
+                tests: (result.looked.as_ref()).map_or(vec![], |looked| looked.tests.clone()),
+            }),
             checks: decision.rested_on.as_ref().map(|then| {
                 let checks = then.checks.iter();
                 let checks = checks.map(|(name, state, attempt)| CheckThen {
@@ -1359,6 +1392,23 @@ fn result(result: &store::ResultView) -> PhaseResult {
             note: some(&offer.note),
             repair: some(&offer.repair),
         }),
+        checks_first: None,
+        checks_left: result
+            .looked
+            .as_ref()
+            .and_then(|looked| looked.because.clone()),
+        files_incomplete: result
+            .looked
+            .as_ref()
+            .and_then(|one| one.incomplete.then_some(true)),
+        checks_touched: result
+            .looked
+            .as_ref()
+            .filter(|looked| {
+                !looked.tests.is_empty()
+                    && !result.decision.as_ref().is_some_and(|one| one.by_checks)
+            })
+            .map(|looked| looked.tests.clone()),
         test_it: None,
         steered: None,
         findings: (!result.findings.is_empty())
@@ -1366,6 +1416,16 @@ fn result(result: &store::ResultView) -> PhaseResult {
         review: result.review.map(|word| Reviewed {
             word: review_word(word),
             generation: result.generation,
+            scope: result.scope.map(review_scope),
+        }),
+        outside: (!result.outside.is_empty()).then(|| {
+            let claims = result.outside.iter().map(|one| OutsideClaim {
+                result_id: one.result.clone(),
+                phase_id: one.phase.clone(),
+                generation: one.generation,
+                parts: one.parts.clone(),
+            });
+            claims.collect()
         }),
     }
 }
@@ -1458,6 +1518,8 @@ fn change_review(one: &store::ChangeReview) -> ChangeReview {
         at: one.at.clone(),
         // The store takes no review without one.
         word: one.word.map_or(ReviewWord::Findings, review_word),
+        scope: review_scope(one.scope),
+        outside: one.outside.clone(),
         summary: one.summary.clone(),
         gaps: one.gaps.clone(),
         findings: findings.collect(),
@@ -1575,6 +1637,7 @@ pub fn message(message: &store::MessageView, designs: bool) -> Message {
         _ => (MessageKind::Note, text.clone()),
     };
     Message {
+        receipt: None,
         id: message_id(message.id),
         kind,
         text,
@@ -1600,6 +1663,7 @@ fn for_owner(message: &store::MessageView, designs: bool) -> Message {
         check,
         fate: message.fate.clone().map(fate),
         first: message.first.map(message_id),
+        receipt: message.receipt.clone(),
         // The news of a yes says that itself.
         outdated: (message.outdated && message.kind != DESIGN).then_some(true),
         has_it: message.has_it.then_some(true),
@@ -1610,6 +1674,14 @@ fn for_owner(message: &store::MessageView, designs: bool) -> Message {
             },
             designs,
         )
+    }
+}
+
+fn review_scope(scope: Scope) -> ReviewScope {
+    match scope {
+        Scope::Inside => ReviewScope::Inside,
+        Scope::Outside => ReviewScope::Outside,
+        Scope::Unknown => ReviewScope::Unknown,
     }
 }
 
@@ -2164,7 +2236,10 @@ pub fn then(
         account_id: one.account,
         approval: one.approval,
         at: moment(one.at),
-        detail,
+        detail: detail.or_else(|| {
+            one.after_files
+                .then(|| "Starts if the files need no decision from you.".into())
+        }),
     });
     let goes_on = goes_on
         .into_iter()
@@ -3379,6 +3454,22 @@ fn phase_item(
             ..base
         });
     }
+    if phase.checks_first {
+        let result = phase.result.as_ref()?;
+        return Some(InboxItem {
+            section: match task.plan.held {
+                true => Section::Waiting,
+                false => Section::Working,
+            },
+            kind: InboxKind::Waiting,
+            detail: match task.plan.held {
+                true => "Orchard looks at its checks once the project goes on.".into(),
+                false => "Orchard looks at its checks first.".into(),
+            },
+            at: result.at.clone(),
+            ..base
+        });
+    }
     let after = phase.after_limit.as_ref();
     if let Some(after) = after.filter(|_| goes_on_after_limit(task, &phase.id))
         && around.stuck(&phase.id).is_none()
@@ -3839,6 +3930,7 @@ mod tests {
             at: String::new(),
             fate: None,
             first: None,
+            receipt: None,
             has_it: false,
         };
         let agent = message(&ended, false);
@@ -3868,6 +3960,7 @@ mod tests {
             at: String::new(),
             fate: None,
             first: None,
+            receipt: None,
             has_it: false,
         };
         let note = |outdated| message(&old(outdated), false).text;

@@ -35,6 +35,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/evidence/:id                 The bytes of an `EvidenceFile`, but not those of a page. Any text comes as plain text
  * POST   /api/projects/:id/tasks NewTask → Task
  * POST   /api/projects/:id/reviews StartReview → Task  Makes the task for the pull request that was read last, approves its design and starts it
+ * POST   /api/projects/:id/name RenameProject → Project
  * POST   /api/projects/:id/settings ChangeProject → Project
  * POST   /api/projects/:id/identity SetIdentity → Project  How it looks, and the key of its tasks. The old key still finds them
  * POST   /api/projects/:id/priority SetPriority → Project  Starts nothing, like the next two

@@ -1,6 +1,7 @@
 // Guards tap, rights: a yes to a flag counts for the flag that was on screen
+import { json } from "node:stream/consumers";
 import type { Locator, Page } from "@playwright/test";
-import { audit, dock, expect, part, startLater, step, test } from "./orchard.ts";
+import { audit, dock, expect, type Orchard, part, startLater, step, test } from "./orchard.ts";
 
 const flag = (page: Page): Locator => part(page, "Rollout").getByRole("region", { name: "who-pays" });
 
@@ -224,8 +225,12 @@ test("a flag that waits for the owner stands in the inbox and leads to its quest
   mock.rolls(mock.task("t-index"), { state: "asks", now: "Somebody else moved it to 60%. Shall Orchard go on from there?", asks: { id: "moved_by_hand 60%", yes: "Go on from 60%" }, can: ["yes", "off", "leave"] });
   await orchard.open("needs-you");
   const row = page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: "Somebody else moved it to 60%." });
-  await row.getByRole("link", { name: /^Flag: / }).click();
-  await expect(page.getByRole("button", { name: "Go on from 60%" })).toBeVisible();
+  const link = row.getByRole("link", { name: /^Flag: / });
+  await expect(link).toHaveAttribute("href", "#/tasks/t-index");
+  await link.click();
+  const answer = page.getByRole("button", { name: "Go on from 60%" });
+  await expect(answer).toBeVisible();
+  await expect(answer).toBeInViewport();
   // It moved once more, so the old question is none any more.
   mock.rolls(mock.task("t-index"), { state: "asks", now: "Somebody else moved it to 70%. Shall Orchard go on from there?", asks: { id: "moved_by_hand 70%", yes: "Go on from 70%" }, can: ["yes", "off", "leave"] });
   await expect(page.getByRole("button", { name: "Go on from 70%" })).toBeVisible();
@@ -292,4 +297,91 @@ test("the owner takes a flag that nobody watches, also one of a dropped task", a
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/rollouts/o-t-index", body: { does: "leave", shown: "m1" } });
   await expect(asks).toHaveCount(0);
   await expect(flag(page)).toContainText("You move this flag yourself now.");
+});
+
+test("a completed step has a visible check even without color", async ({ page, orchard }) => {
+  const one = orchard.mock.rolls(orchard.mock.task("t-index"), { share: "50%" });
+  one.steps[0]!.is = "over";
+  one.steps[1]!.is = "now";
+  await orchard.open("tasks/t-index");
+  const steps = flag(page).getByRole("list", { name: "Steps of who-pays" }).getByRole("listitem");
+  await expect(steps.first()).toContainText("over");
+  await expect(steps.first().locator("svg")).toBeVisible();
+  await expect(steps.nth(1)).toHaveAttribute("aria-current", "step");
+  await expect(steps.last().locator("svg")).toHaveCount(0);
+});
+
+// A request can go past page.route while the service worker takes over. Give it one answer at the mock.
+function answerMove({ mock }: Orchard, status: number, answer: () => Promise<unknown>) {
+  const handle = mock.handle.bind(mock);
+  const moves: unknown[] = [];
+  mock.handle = async (req, res) => {
+    if (req.method !== "POST" || req.url !== "/api/rollouts/o-t-index") return handle(req, res);
+    moves.push(await json(req));
+    const body = await answer();
+    res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+  };
+  return moves;
+}
+
+test("taking over reports one pending answer and one refusal", async ({ page, orchard }) => {
+  orchard.mock.rolls(orchard.mock.task("t-index"));
+  await orchard.open("tasks/t-index");
+  const card = flag(page);
+  await card.getByText("Moves and what you agreed to").click();
+  const sent = Promise.withResolvers<void>();
+  const says = "The flag has just moved. Read it again.";
+  const moves = answerMove(orchard, 409, async () => {
+    await sent.promise;
+    return { error: "blocked", message: says };
+  });
+  await card.getByRole("button", { name: "Move it myself" }).click();
+  try {
+    await expect.soft(card.getByText("Sending…", { exact: true })).toHaveCount(1);
+    await expect(card.getByRole("button", { name: "Pause" })).toBeDisabled();
+  } finally {
+    sent.resolve();
+  }
+  await expect(card.getByText(says, { exact: true })).toHaveCount(1);
+  expect(moves).toMatchObject([{ does: "leave", shown: "m1" }]);
+});
+
+test("the approval explains once why turning off is not enough", async ({ page, orchard }) => {
+  const task = orchard.mock.task("t-guide");
+  orchard.mock.plans(task);
+  const plan = task.rolloutPlans!.plans[0]!;
+  const end = "Keep the old tables for a day.";
+  plan.notEnough = "The new rows still need to be copied. ".repeat(7) + end;
+  expect(plan.notEnough.indexOf(end)).toBeGreaterThan(200);
+  plan.says += ` Turning it off is not enough. The schedule says: “${plan.notEnough}”.`;
+  await orchard.open("tasks/t-guide");
+  const shown = page.getByRole("group", { name: "Rollout of who-pays" });
+  await expect(shown).toContainText(plan.says);
+  await expect(shown.getByText(end, { exact: false })).toBeVisible();
+  expect((await shown.innerText()).split(plan.notEnough)).toHaveLength(2);
+});
+
+test("turning off announces the answer for this flag", async ({ page, orchard }) => {
+  orchard.mock.rolls(orchard.mock.task("t-index"));
+  await orchard.open("tasks/t-index");
+  await flag(page).getByRole("button", { name: "Turn off for everyone" }).click();
+  await expect(page.locator("span.unseen[aria-live=polite][aria-atomic=true]")).toHaveText(/things need you/);
+  await expect(page.locator("p.unseen[role=status]")).toHaveText("It is off for everyone. Shall it begin again with 10%?");
+});
+
+test("turning off from the question announces when this flag is still on", async ({ page, orchard }) => {
+  const task = orchard.mock.task("t-index");
+  const one = orchard.mock.rolls(task, { state: "asks", now: "Nobody can read the numbers.", can: ["off", "leave"] });
+  task.rollouts.unshift({ ...one, id: "other", flag: "new-menu", state: "opens", now: "Everyone has the new menu.", can: [] });
+  await orchard.open("tasks/t-index");
+  const answer = "The source still shows 10%. It could not turn the flag off.";
+  const moves = answerMove(orchard, 200, async () => {
+    one.now = answer;
+    return task;
+  });
+  await page.getByRole("group", { name: "Flag who-pays" }).getByRole("button", { name: "Turn off for everyone" }).click();
+  await expect(page.locator("p.unseen[role=status]")).toHaveText(answer);
+  await expect(flag(page)).toContainText("10% have it");
+  await expect(flag(page)).toContainText(answer);
+  expect(moves).toMatchObject([{ does: "off" }]);
 });

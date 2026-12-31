@@ -4,7 +4,11 @@
 
 use std::{collections::BTreeSet, mem::take};
 
-use orchard_core::{delivery::RESULT, review::Word, touched::Touched};
+use orchard_core::{
+    delivery::RESULT,
+    review::Word,
+    touched::{Touched, in_script, references},
+};
 use orchard_runner::{Changes, Commit, steers};
 use orchard_store::{Batch, Finding, Ran, Steered, Weight, Worker, Wrote};
 
@@ -259,9 +263,42 @@ impl Orchard {
             let steers = steers(&path);
             (path, steers)
         });
-        let commands = checks.iter().map(|(check, _)| check.command.clone());
-        let touched = Touched::of(&changed.collect::<Vec<_>>(), &commands.collect::<Vec<_>>());
-        Ok(Touched { unread, ..touched })
+        let changed: Vec<_> = changed.collect();
+        let commands: Vec<_> = checks
+            .iter()
+            .map(|(check, _)| check.command.clone())
+            .collect();
+        let mut touched = Touched::of(&changed, &commands);
+        touched.unread = unread;
+        if changed.is_empty() || commands.is_empty() {
+            return Ok(touched);
+        }
+        let follow = async {
+            let copy = self.copy_of(project).await?;
+            let commit = commit.to_owned();
+            let first = commands
+                .iter()
+                .flatten()
+                .flat_map(|word| references(word))
+                .collect();
+            runner(move || copy.referenced_names(&Commit::parse(&commit)?, first, in_script)).await
+        };
+        // The comparison already gave us the names. Keep them if the remaining walk
+        // fails or uses up its share of the time.
+        match tokio::time::timeout(super::checks_accept::LIMIT / 2, follow).await {
+            Ok(Ok(names)) => {
+                let followed = Touched::following(&changed, &commands, &names);
+                Ok(Touched {
+                    unread: touched.unread,
+                    ..followed
+                })
+            }
+            Ok(Err(why)) if self.is_closing() => Err(why),
+            _ => Ok(Touched {
+                incomplete: true,
+                ..touched
+            }),
+        }
     }
 
     async fn to_read(

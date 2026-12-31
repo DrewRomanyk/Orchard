@@ -294,10 +294,10 @@ test("where the tap sends no model the page says that the tool chooses, and name
   await orchard.open("projects/prj-orchard/settings/work");
   await page.getByRole("button", { name: "Change the agent for new tasks" }).click();
   await expect(chosen(page)).toHaveAccessibleName("Agent for new tasks: Codex chooses the model (now GPT Large)");
-  await expect(page.getByRole("button", { name: "Save this agent" })).toHaveAccessibleDescription("Nothing is changed.");
+  await expect(page.getByRole("button", { name: "Save this agent" })).toHaveCount(0);
   await asksFor(page, "GPT Large");
   await expect(chosen(page)).toHaveAccessibleName("Agent for new tasks: Codex, GPT Large");
-  await page.getByRole("button", { name: "Save this agent" }).click();
+  await expect(page.getByRole("region", { name: "Agent for new tasks" })).toContainText("Saved");
   await expect.poll(() => orchard.sent()[0]?.body.agent).toEqual({ accountId: "acc-codex", asks: { model: "gpt-large" } });
 });
 

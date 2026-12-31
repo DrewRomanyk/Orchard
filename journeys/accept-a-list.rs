@@ -19,6 +19,7 @@ use cuts::cut_short;
 use desk::*;
 use orchard_core::{
     AccountKind, Budget, RoutePolicy,
+    accept::CHECKS_ACCEPT,
     beforehand::Ended,
     handoff::Blocked,
     phase::{Blocker, Status},
@@ -193,6 +194,7 @@ impl Screen {
         let accept = Accept {
             agents: &BTreeMap::new(),
             tries: 2,
+            checks_accept: true,
             number,
             leaves: &self.leaves,
             starts: &self.starts,
@@ -332,7 +334,9 @@ async fn one_tap_creates_exactly_the_list_and_keeps_who_decided() -> Result<()> 
     assert_eq!(first.text, "How Write a month as CSV works");
     assert_eq!(first.revisions[0].author, "codex", "the Lead wrote it");
     assert_eq!(first.summary.publication.as_ref().unwrap().by, "drew");
-    assert_eq!(first.summary.plan.starts.as_ref().unwrap().tries, 2);
+    let starts = first.summary.plan.starts.as_ref().unwrap();
+    assert_eq!(starts.tries, 2);
+    assert!(starts.says.contains(CHECKS_ACCEPT), "{}", starts.says);
     let second = store.task("home", button).await?.unwrap();
     assert!(second.summary.publication.is_none(), "it is a draft");
     let ranked =
@@ -749,6 +753,7 @@ async fn only_the_newest_list_as_it_was_shown_counts() -> Result<()> {
     let accept = Accept {
         agents: &BTreeMap::new(),
         tries: 0,
+        checks_accept: false,
         leaves: &BTreeSet::new(),
         number: newer,
         starts: &BTreeMap::new(),

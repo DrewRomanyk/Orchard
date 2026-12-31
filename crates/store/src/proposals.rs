@@ -276,6 +276,8 @@ pub struct Accept<'a> {
     pub base: &'a str,
     /// As [`ByItself::tries`], for each line that starts by itself.
     pub tries: i64,
+    /// As [`ByItself::checks_accept`], for each of them.
+    pub checks_accept: bool,
     /// As [`ByItself::starts_from`]. The base branch alone does not say where that is outside.
     pub starts_from: &'a str,
     /// See [`ProposalView::flags`].
@@ -316,6 +318,7 @@ pub struct OpenList {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProposalView {
+    pub lead_may_accept: BTreeMap<String, Vec<String>>,
     pub number: i64,
     pub project: String,
     /// The message of the owner that it is for, by its number and in their words. Only a newer list
@@ -528,6 +531,7 @@ impl Store {
             usual,
             pause,
             tries,
+            checks_accept,
             drafts,
             optional,
         } = accept;
@@ -566,7 +570,13 @@ impl Store {
             true => what,
             false => json(&(what, "leaves", leaves)),
         };
-        let what = with_tries(what, tries) + &draft_rights::told(drafts);
+        let what = with_tries(what, tries);
+        let what = if checks_accept {
+            json(&(what, "checks accept"))
+        } else {
+            what
+        };
+        let what = what + &draft_rights::told(drafts);
         let chosen: BTreeMap<_, _> = (optional.iter())
             .map(|(key, chosen)| (*key, optional::chosen(chosen)))
             .collect();
@@ -730,6 +740,7 @@ impl Store {
                 keep: false,
                 starts_from: from,
                 tries,
+                checks_accept: checks_accept.then_some(&shown.checks),
             };
             if let Err(why) = add(&mut tx, tap, task, by_itself, Had::Nobody).await? {
                 return misfit(&line.key, Unfit::Start(why));
@@ -1013,8 +1024,18 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
             threads.insert(thread.clone(), begins);
         }
     }
+    let workflows: BTreeMap<String, Workflow> = from_json(&workflows)?;
+    let mut lead_may_accept = BTreeMap::new();
+    for (id, flow) in &workflows {
+        if let Some(names) =
+            crate::who_accepts::at_proposal(tx, space, &project, &flow.snapshot).await?
+        {
+            lead_may_accept.insert(id.clone(), names);
+        }
+    }
     let space = space.to_owned();
     Ok(Some(ProposalView {
+        lead_may_accept,
         number,
         project,
         message: message.zip(says),
@@ -1026,7 +1047,7 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
         },
         at,
         list,
-        workflows: from_json(&workflows)?,
+        workflows,
         checks: from_json(&checks)?,
         base,
         flags,

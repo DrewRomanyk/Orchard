@@ -741,7 +741,51 @@ async fn deleting_a_reader_keeps_its_limit_and_reset_time() -> Result<()> {
 
 #[tokio::test]
 async fn deleting_a_successful_reader_does_not_revive_another_projects_limit() -> Result<()> {
+    let mut menu = Menu::with_logs().await?;
+    menu.logs.as_mut().unwrap().agent.asks = Asks::NOTHING;
+    let mut menu = menu.start_reading().await?;
+    another_project_hits(&mut menu).await?;
+    assert!(menu.answers(Says::Clear, "Nothing new.").await?);
+    assert!(menu.desk.store.accounts("home").await?[0].limit.is_none());
+    menu.delete_after_reading().await?;
+    assert!(menu.desk.store.accounts("home").await?[0].limit.is_none());
+    assert_eq!(menu.desk.start_approved().await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reader_on_another_model_never_releases_the_default() -> Result<()> {
     let mut menu = Menu::reads().await?;
+    another_project_hits(&mut menu).await?;
+    assert!(menu.answers(Says::Clear, "Nothing new.").await?);
+    assert!(menu.desk.store.to_start("home").await?.remove(0).limited);
+    menu.delete_after_reading().await?;
+    assert!(menu.desk.store.to_start("home").await?.remove(0).limited);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reader_waits_for_its_own_model() -> Result<()> {
+    let mut menu = Menu::reads().await?;
+    assert!(menu.answers(Says::CannotTell, "No idea.").await?);
+    menu.tick().await?;
+    // This reading preceded the other project's limit, which the fixture puts a minute ago.
+    sqlx::query("UPDATE runs SET started_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-2 minutes')")
+        .execute(&menu.desk.raw)
+        .await?;
+    another_project_hits(&mut menu).await?;
+    let task = menu.desk.ready("Retry").await?;
+    let retry = done(menu.desk.start(&task, 0).await?);
+    menu.desk.finish(&retry).await?;
+    let before = menu.agents().await?;
+    menu.later(60_000).await?;
+    assert_eq!(menu.agents().await?, before);
+    let last = menu.last_reading().await?.words;
+    assert!(last.contains("at its limit"), "{last}");
+    Ok(())
+}
+
+async fn another_project_hits(menu: &mut Menu) -> Result<()> {
     let desk = &mut menu.desk;
     let other = new_project(&desk.store).await?;
     let own = std::mem::replace(&mut desk.project, other);
@@ -763,11 +807,6 @@ async fn deleting_a_successful_reader_does_not_revive_another_projects_limit() -
     done(desk.by_itself(&waiting, &[0]).await?);
     desk.project = own;
     assert!(desk.store.to_start("home").await?.remove(0).limited);
-    assert!(menu.answers(Says::Clear, "Nothing new.").await?);
-    assert!(menu.desk.store.accounts("home").await?[0].limit.is_none());
-    menu.delete_after_reading().await?;
-    assert!(menu.desk.store.accounts("home").await?[0].limit.is_none());
-    assert_eq!(menu.desk.start_approved().await?.len(), 1);
     Ok(())
 }
 

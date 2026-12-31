@@ -1,7 +1,7 @@
 // Guards rights, tap: what the owner keeps for a person, what loosening it would start, and that nothing starts unasked
 import type { Page } from "@playwright/test";
 import { dock, takes } from "../browser/orchard.ts";
-import { expect, test, toApprove } from "./orchard.ts";
+import { acceptsEach, expect, test, toApprove } from "./orchard.ts";
 
 // What the owner keeps for a person, from the switch in the settings to the start that waits for it.
 test.describe.configure({ timeout: 180_000 });
@@ -33,6 +33,7 @@ test("a start that was approved waits where a person starts every agent, and goe
 
   // The design is approved with its start, and that start rests and says why.
   await page.goto(task);
+  await acceptsEach(page);
   await dock(page).getByRole("button", { name: "Approve and start with Stand-in" }).click();
   await expect(page.getByRole("main")).toContainText("Starting an agent always needs a person in “Bells”.", PLAYED);
   await page.getByRole("link", { name: "Change this setting" }).first().click();

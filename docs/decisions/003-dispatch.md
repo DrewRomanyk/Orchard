@@ -133,6 +133,10 @@ An older Orchard does not know any of this and would offer every step. [Going ba
 
 The rule is in [`core`](../../crates/core/src/tries.rs), with a [journey](../../journeys/tries-again.rs).
 
+### A step that passed leads to the next one
+
+The same yes can also say that the checks accept a step, so that the next one starts without a tap. Whether they may is a question of [012](012-who-decides.md#the-checks-accept-a-step), and it starts nothing itself: the next step was named in the yes, and starts as after a tap of the owner, for the same person and on the same account. Whatever ends or holds the yes ends or holds this too. A failed check goes back before anything is accepted.
+
 ### An answer lets its phase go on
 
 **Accepted on 2026-12-25.** “Answer and continue” records the owner's answer and is their right for exactly one more run of that phase, on the same account, model and effort, on every plan. For a run through a former plugin, only the answer counts and the owner chooses another account to continue.
@@ -212,7 +216,7 @@ Before, every run started fresh. The price of going on is that an agent keeps it
 - **It starts like every other start,** with the same checks, the merges that it builds on, the pause and the budgets of that moment, also that of the account at its limit. The run before has to be confirmed stopped.
 - **The task says in one line what happens next and when,** and "Ask me instead" there ends it for this run only.
 - **Deleting a project leaves the plan as it was.** Until the last affected wait ends, Orchard keeps the account, model and timing facts needed to tell a limit from a recovery. The project, its runs and the words of its tools go away.
-- **A lighter model says nothing about the first one.** So a run on it that ends well does not end the limit of the account, also not one that went on there after an interrupt. It only ends a limit that a run started with the lighter model had reached.
+- **A limit holds every model on that plan.** The tools do not say which models it covers. Before the reset, each automatic start and interrupt needs a later success on its own model. Each model that answered counts separately. A requested name counts only when none answered. The tool's own choice can go on after it succeeds or its recorded default works. A success on that choice alone does not prove the recorded name. An unknown plan waits. The owner can still choose "Try anyway" or allow the one lighter model as above.
 - [One journey](../../journeys/at-a-limit.rs) has each rule in the data, and [another one](../../journeys/after-a-limit.rs) the whole Host, also when it dies in between.
 
 **The company behind the backup gets the work.** It cannot take over the conversation of the first one. So the new agent gets the brief and what was saved, and the page says that before the choice.

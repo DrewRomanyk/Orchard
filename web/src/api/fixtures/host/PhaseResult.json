@@ -31,6 +31,68 @@
   },
   {
     "at": "2026-12-21T22:20:00Z",
+    "checksFirst": true,
+    "commit": "c1",
+    "gaps": [],
+    "id": "r-1",
+    "publication": 3,
+    "revision": 1,
+    "steered": {
+      "plugins": [
+        "t3-code",
+        "omnigent"
+      ],
+      "products": [
+        "T3 Code",
+        "Omnigent"
+      ],
+      "word": "unknown"
+    },
+    "summary": "Done.",
+    "testIt": {
+      "folder": "/tide-try-c1",
+      "remove": "git …",
+      "take": "git …"
+    }
+  },
+  {
+    "at": "2026-12-21T22:20:00Z",
+    "commit": "c1",
+    "decision": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "orchard",
+      "byChecks": {
+        "tests": [
+          "tests/ring.rs"
+        ]
+      },
+      "checks": [
+        {
+          "attempt": 1,
+          "name": "test",
+          "state": "pass"
+        }
+      ],
+      "kind": "accepted",
+      "reviews": [
+        {
+          "resultId": "r-0",
+          "word": "clear"
+        }
+      ]
+    },
+    "gaps": [],
+    "id": "r-1",
+    "publication": 3,
+    "review": {
+      "generation": 1,
+      "word": "clear"
+    },
+    "revision": 1,
+    "summary": "Done."
+  },
+  {
+    "at": "2026-12-21T22:20:00Z",
     "commit": "c1",
     "decision": {
       "at": "2026-12-21T22:20:00Z",
@@ -67,6 +129,10 @@
   },
   {
     "at": "2026-12-21T22:20:00Z",
+    "checksLeft": "The result names a gap.",
+    "checksTouched": [
+      "tests/ring.rs"
+    ],
     "commit": "c1",
     "decision": {
       "at": "2026-12-21T22:20:00Z",
@@ -80,6 +146,7 @@
       ],
       "kind": "sent_back",
       "note": "Again, please.",
+      "receipt": "left-note",
       "reviews": [
         {
           "resultId": "r-0",
@@ -88,6 +155,7 @@
       ],
       "setting": 2
     },
+    "filesIncomplete": true,
     "findings": [
       {
         "evidence": "Ran it.",
@@ -119,9 +187,20 @@
       "repair": "Test the alarm at 23:00.",
       "with": "owner"
     },
+    "outside": [
+      {
+        "generation": 1,
+        "parts": [
+          "A dark mode, which nobody asked for."
+        ],
+        "phaseId": "p-1",
+        "resultId": "r-1"
+      }
+    ],
     "publication": 3,
     "review": {
       "generation": 1,
+      "scope": "outside",
       "word": "findings"
     },
     "revision": 1,

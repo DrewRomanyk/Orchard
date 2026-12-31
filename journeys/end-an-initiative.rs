@@ -1029,6 +1029,7 @@ const STILL: &[(&str, &str)] = &[
     ("offer_result", "refused, see lead-accepts.rs"),
     ("give_unreadable", "only gives a result to the owner"),
     ("accept_as_lead", "refused, see lead-accepts.rs"),
+    ("accept_by_checks", "refused, see checks-accept.rs"),
     ("hand_up_result", "refused, see lead-accepts.rs"),
     ("take_result", "refused, see lead-accepts.rs"),
     ("send_by_rule", "refused, see the next test"),
@@ -1074,6 +1075,7 @@ const STILL: &[(&str, &str)] = &[
     ("create_project", "about a project"),
     ("create_empty_project", "creates a project without a task"),
     ("change_project", "about a project"),
+    ("rename_project", "only changes the name of the project"),
     ("set_upstream", "about a project"),
     ("set_who_accepts", "about a project"),
     ("take_back_who_accepts", "about a project"),
@@ -1436,6 +1438,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     let said = desk.decide(store, tap(), &result).await?;
     check("decide", said == Tapped::Refused(NO)).await?;
     let back = Decide {
+        touched: None,
         result: &result,
         commit: "base",
         publication: 1,
@@ -1443,6 +1446,15 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         verdict: Verdict::SendBack,
         note: "Softer",
     };
+    let accept = Decide {
+        touched: None,
+        verdict: Verdict::Accept {
+            despite_checks: false,
+        },
+        ..back
+    };
+    let said = store.accept_for_sending(tap(), accept, "{}").await?;
+    check("accept_for_sending", said == Tapped::Refused(NO)).await?;
     let from = desk.starts_from().await?;
     let on = GoesOn {
         account: "codex",
@@ -1538,7 +1550,9 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         .rerun_checks(tap(), &of_undecided, "base", &[])
         .await?;
     check("rerun_checks", said == Tapped::Refused(NO)).await?;
-    let said = store.renew_checks(tap(), &undecided, &[], &[]).await?;
+    let said = store
+        .renew_checks(tap(), &undecided, &[], &[], None)
+        .await?;
     check("renew_checks", said == Tapped::Refused(NO)).await?;
     let said = store
         .choose_task(tap(), &half, PauseShown { number: 1, pace: 0 })

@@ -859,6 +859,7 @@ impl<'a> Look<'a> {
                     parts.push(format!("If {name} fails, {} tries again.", agent.name));
                 }
                 parts.extend(starts);
+                parts.extend(one.says_checks());
                 if mixed {
                     for (step, on, _) in one.upcoming().filter(|(_, on, _)| !on.may_spend) {
                         let name = known.name_of(Step::Phase(step.position));

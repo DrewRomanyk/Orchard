@@ -271,6 +271,7 @@ impl Desk {
                 keep: false,
                 starts_from: &from,
                 tries: 0,
+                checks_accept: None,
             },
             publication: 1,
             newest: 1,
@@ -519,6 +520,7 @@ impl Desk {
         commit: &str,
     ) -> Result<Tapped<()>> {
         let decide = Decide {
+            touched: None,
             result,
             commit,
             publication: 1,

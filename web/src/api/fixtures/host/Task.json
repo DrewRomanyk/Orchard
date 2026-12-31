@@ -160,6 +160,13 @@
               ],
               "confirmed": false,
               "id": "link-1",
+              "lead": [
+                {
+                  "action": "set_percent",
+                  "shown": "3f9a",
+                  "title": "Change the switch"
+                }
+              ],
               "madeBy": {
                 "action": "Try it again",
                 "artifact": "Old menu",
@@ -173,6 +180,13 @@
                 {
                   "event": "test_failed",
                   "how": "wake"
+                }
+              ],
+              "worker": [
+                {
+                  "action": "set_percent",
+                  "shown": "3f9a",
+                  "title": "Change the switch"
                 }
               ]
             }
@@ -385,11 +399,22 @@
         ],
         "generation": 1,
         "madeBy": "p-1",
+        "outside": [
+          "A dark mode, which nobody asked for."
+        ],
         "phaseId": "p-3",
         "resultId": "r-3",
+        "scope": "outside",
         "summary": "It does what the design says, but for one moment.",
         "word": "findings"
       }
+    ],
+    "checksChoice": false,
+    "checksTogether": [
+      "Verify"
+    ],
+    "checksUnder": [
+      "Build"
     ],
     "design": {
       "edit": {
@@ -599,6 +624,9 @@
         "level": "initiative",
         "says": "Merging a pull request always needs a person in “Shop”."
       }
+    ],
+    "leadByHand": [
+      "Build"
     ],
     "leftOut": {
       "at": "2026-12-21T22:20:00Z",
@@ -965,6 +993,7 @@
             "id": "m-1",
             "kind": "note",
             "outdated": true,
+            "receipt": "left-note",
             "text": "Keep it."
           },
           {

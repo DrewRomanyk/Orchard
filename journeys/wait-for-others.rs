@@ -546,6 +546,7 @@ async fn an_approval_names_no_phase_that_had_a_worker() -> Result<()> {
                 keep: false,
                 starts_from: &from,
                 tries: 0,
+                checks_accept: None,
             },
             publication: 1,
             newest: 1,
@@ -3353,6 +3354,7 @@ async fn each_step_uses_only_its_own_approved_agent() -> Result<()> {
                 &task,
                 StartsByItself {
                     starts: ByItself {
+                        checks_accept: None,
                         agents,
                         account: "codex",
                         phases: &phases,
@@ -3504,6 +3506,7 @@ async fn losing_only_a_finished_steps_account_does_not_stop_the_rest() -> Result
         };
         let starts = StartsByItself {
             starts: ByItself {
+                checks_accept: None,
                 agents: std::slice::from_ref(&choice),
                 account: "codex",
                 phases: &phases,
@@ -3652,6 +3655,7 @@ async fn a_sign_out_waits_for_the_owner_if_the_tool_names_nobody() -> Result<()>
     };
     let starts = StartsByItself {
         starts: ByItself {
+            checks_accept: None,
             agents: &[choice],
             account: "codex",
             phases: &phases,
@@ -3723,6 +3727,7 @@ async fn a_funded_retry_comes_before_an_unfunded_review() -> Result<()> {
                 &task,
                 StartsByItself {
                     starts: ByItself {
+                        checks_accept: None,
                         agents,
                         account: "codex",
                         phases: &phases,
