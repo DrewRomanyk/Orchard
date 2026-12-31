@@ -122,18 +122,22 @@ async fn own_hold(
 /// meantime, so only a later one ends that. **What is on its way already does not go on either,** also if the hold
 /// is over before its program asks.
 async fn mark(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<()> {
+    let versions: Vec<(String, String)> = sqlx::query_as(&format!(
+        "WITH these AS MATERIALIZED {SAME},
+            live AS MATERIALIZED (SELECT a.id, a.version FROM these t
+                CROSS JOIN artifacts a ON a.space=?1 AND a.id=t.id)
+        SELECT id, '' FROM live UNION ALL SELECT id, version FROM live
+        UNION ALL SELECT t.id, o.version FROM live t
+            CROSS JOIN same_changes s ON s.space=?1 AND s.artifact=t.id
+            CROSS JOIN artifacts o ON o.space=?1 AND o.id=s.other
+            WHERE o.id IN (SELECT id FROM these)"
+    ))
+    .bind(space)
+    .bind(artifact)
+    .fetch_all(&mut *tx)
+    .await?;
+    remember(tx, space, versions).await?;
     for statement in [
-        format!(
-            "WITH these AS MATERIALIZED {SAME},
-                live AS MATERIALIZED (SELECT a.id, a.version FROM these t
-                    CROSS JOIN artifacts a ON a.space=?1 AND a.id=t.id)
-            INSERT OR IGNORE INTO held_versions(space,artifact,version)
-            SELECT ?1, id, '' FROM live UNION ALL SELECT ?1, id, version FROM live
-            UNION ALL SELECT ?1, t.id, o.version FROM live t
-                CROSS JOIN same_changes s ON s.space=?1 AND s.artifact=t.id
-                CROSS JOIN artifacts o ON o.space=?1 AND o.id=s.other
-                WHERE o.id IN (SELECT id FROM these)"
-        ),
         format!("UPDATE artifacts SET held_until=looks WHERE space=?1 AND id IN {SAME}"),
         format!(
             "UPDATE artifact_actions SET held=1
@@ -192,7 +196,8 @@ pub(crate) async fn mark_work(
 /// The addresses of all that was there before Orchard kept them.
 pub(crate) async fn addresses_so_far(tx: &mut SqliteConnection) -> Result<()> {
     let all: Vec<(String, String, String, String)> =
-        sqlx::query_as("SELECT space, id, kind, link FROM artifacts WHERE link IS NOT NULL")
+        sqlx::query_as("SELECT space, id, kind, link FROM artifacts WHERE link IS NOT NULL
+            UNION ALL SELECT a.space, a.id, a.kind, e.value FROM artifacts a, json_each(a.addresses) e")
             .fetch_all(&mut *tx)
             .await?;
     for (space, id, kind, link) in all {
@@ -354,25 +359,14 @@ pub(crate) async fn forget(tx: &mut SqliteConnection, space: &str, leaving: &str
     .bind(json(&addresses.collect::<Vec<_>>()))
     .execute(&mut *tx)
     .await?;
-    let versions: Vec<(String, String)> = sqlx::query_as(
-        "DELETE FROM held_versions WHERE space=? AND artifact IN (SELECT value FROM json_each(?))
-        RETURNING artifact, version",
-    )
-    .bind(space)
-    .bind(leaving)
-    .fetch_all(&mut *tx)
-    .await?;
-    let versions = (versions.iter())
-        .filter_map(|(id, version)| Some((marks.get(id)?, mark_of_version(version))));
-    // One can have been there twice, as it is called and as a hash.
-    sqlx::query(
-        "INSERT OR IGNORE INTO held_versions(space,artifact,version)
-        SELECT ?, value->>0, value->>1 FROM json_each(?)",
-    )
-    .bind(space)
-    .bind(json(&versions.collect::<Vec<_>>()))
-    .execute(&mut *tx)
-    .await?;
+    for (id, mark) in &marks {
+        sqlx::query("UPDATE held_versions SET artifact=? WHERE space=? AND artifact=?")
+            .bind(mark)
+            .bind(space)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
     let holds: Vec<(i64, String)> = sqlx::query_as(
         "SELECT number, artifact FROM needs_person WHERE space=? AND ended_at IS NULL
         AND artifact IN (SELECT value FROM json_each(?))",
@@ -405,21 +399,76 @@ fn mark_of_kind(kind: &str) -> String {
     mark_of_id("kind", kind)
 }
 
-/// A version that was held in a project that is deleted. It stands among the others, and nobody can read what
-/// it was. One that is a hash already stays as it is.
 fn mark_of_version(version: &str) -> String {
-    const BEGINS: &str = "deleted ";
-    match version.starts_with(BEGINS) {
-        true => version.into(),
-        false => format!("{BEGINS}{}", mark_of_id("version", version)),
+    format!("deleted {}", mark_of_id("version", version))
+}
+
+async fn remember(
+    tx: &mut SqliteConnection,
+    space: &str,
+    versions: Vec<(String, String)>,
+) -> Result<()> {
+    if versions.is_empty() {
+        return Ok(());
     }
+    let marks: Vec<_> = versions
+        .into_iter()
+        .map(|(id, version)| (id, mark_of_version(&version)))
+        .collect();
+    sqlx::query(
+        "INSERT OR IGNORE INTO held_versions(space,artifact,version)
+        SELECT ?,value->>0,value->>1 FROM json_each(?)",
+    )
+    .bind(space)
+    .bind(json(&marks))
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// A tap may still be waiting for a look, without an action row. Give the page a new reading
+/// even when the commit stayed the same. No tap or draft approval from before it can count.
+async fn revoke(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<()> {
+    for sql in [
+        format!(
+            "UPDATE artifacts SET merge_after=reading+1, reading=reading+1 WHERE space=?1 AND id IN {SAME}"
+        ),
+        format!(
+            "UPDATE draft_yeses SET ended='held' WHERE space=?1 AND artifact IN {SAME} AND ended IS NULL"
+        ),
+    ] {
+        sqlx::query(&sql)
+            .bind(space)
+            .bind(artifact)
+            .execute(&mut *tx)
+            .await?;
+    }
+    Ok(())
 }
 
 impl Store {
     /// Its program found a hold at its source that no look has seen. That is its last word until the next look,
     /// also for whatever else knows the same change.
-    pub async fn held_there(&self, space: &str, artifact: &str) -> Result<()> {
+    pub async fn held_there(
+        &self,
+        space: &str,
+        artifact: &str,
+        version: Option<&str>,
+    ) -> Result<()> {
         let mut tx = self.write().await?;
+        if let Some(version) = version {
+            let versions: Vec<(String, String)> =
+                sqlx::query_as(&format!("SELECT id, ?3 FROM {SAME}"))
+                    .bind(space)
+                    .bind(artifact)
+                    .bind(version)
+                    .fetch_all(&mut *tx)
+                    .await?;
+            remember(&mut tx, space, versions).await?;
+        }
+        if !at_source(&mut tx, space, artifact).await? {
+            revoke(&mut tx, space, artifact).await?;
+        }
         sqlx::query("UPDATE artifacts SET hold='yes' WHERE space=? AND id=?")
             .bind(space)
             .bind(artifact)
@@ -464,6 +513,7 @@ impl Store {
             Some(hold) => hold.number,
             None => {
                 let now = tick(&mut tx).await?;
+                revoke(&mut tx, tap.space, artifact).await?;
                 keep_hold(&mut tx, tap.space, artifact, (tap.owner, now)).await?
             }
         };
@@ -500,6 +550,7 @@ impl Store {
         let Some(there) = there else {
             return Ok(Refusal::Outdated.into());
         };
+        revoke(&mut tx, tap.space, &there).await?;
         mark(&mut tx, tap.space, &there).await?;
         tap.record(&mut tx, &what, &number.to_string(), None)
             .await?;
@@ -528,13 +579,13 @@ async fn mark_what_holds(tx: &mut SqliteConnection, space: &str, artifact: &str)
 }
 
 /// What the look with this number says about a hold at its source. While nobody can tell, a hold from
-/// before still counts.
+/// before still counts. Returns whether revoking taps advanced the reading.
 pub(crate) async fn read_hold(
     tx: &mut SqliteConnection,
     (space, artifact, look): (&str, &str, i64),
     kind: &OfKind,
     now: &Values,
-) -> Result<()> {
+) -> Result<bool> {
     meet(tx, space, artifact).await?;
     name_older(tx, space, artifact, kind).await?;
     let says = match held_there(kind.merge.as_ref(), now) {
@@ -560,30 +611,34 @@ pub(crate) async fn read_hold(
         .execute(&mut *tx)
         .await?;
     // Also if it was held a moment ago: this version can have come in between.
+    let changed = was != (says == "yes");
+    if changed {
+        revoke(tx, space, artifact).await?;
+    }
     if was || says == "yes" {
         mark(tx, space, artifact).await?;
     }
     if mark_what_holds(tx, space, artifact).await? || says == "yes" {
-        return Ok(());
+        return Ok(changed);
     }
     // The first look that began after the end is the last one that has something to mark. Another one of the same
     // change that did not look since hears of it, because it may never see this version itself.
-    sqlx::query(&format!(
-        "INSERT OR IGNORE INTO held_versions(space,artifact,version)
-        SELECT ?1, t.id, a.version FROM artifacts a CROSS JOIN artifacts t ON t.space=?1 AND t.id IN {SAME}
+    let versions: Vec<(String, String)> = sqlx::query_as(&format!(
+        "SELECT t.id, a.version FROM artifacts a CROSS JOIN artifacts t ON t.space=?1 AND t.id IN {SAME}
         WHERE a.space=?1 AND a.id=?2 AND a.held_until IS NOT NULL AND t.held_until IS NOT NULL"
     ))
     .bind(space)
     .bind(artifact)
-    .execute(&mut *tx)
+    .fetch_all(&mut *tx)
     .await?;
+    remember(tx, space, versions).await?;
     sqlx::query("UPDATE artifacts SET held_until=NULL WHERE space=? AND id=? AND ?")
         .bind(space)
         .bind(artifact)
         .bind(until.is_none_or(|until| until < look))
         .execute(tx)
         .await?;
-    Ok(())
+    Ok(changed)
 }
 
 /// Whether exactly this version was held at any time, wherever Orchard saw that. Then only a tap merges it.
@@ -594,14 +649,22 @@ pub(crate) async fn was_held(
     version: &str,
 ) -> Result<bool> {
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM held_versions WHERE space=? AND artifact=? AND version IN (?,?))",
+        "SELECT EXISTS (SELECT 1 FROM held_versions WHERE space=? AND artifact=? AND version=?)",
     )
     .bind(space)
     .bind(artifact)
-    .bind(version)
     .bind(mark_of_version(version))
     .fetch_one(tx)
     .await
+}
+
+/// A final check or an intermediate reading can be newer than the fields on file.
+async fn at_source(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<bool> {
+    sqlx::query_scalar("SELECT hold IS 'yes' FROM artifacts WHERE space=? AND id=?")
+        .bind(space)
+        .bind(artifact)
+        .fetch_one(tx)
+        .await
 }
 
 /// Whether this merges, and what speaks against that if nobody taps for it. `now` is empty if nobody could
@@ -631,7 +694,8 @@ async fn in_orchard(
     (space, artifact): (&str, &str),
     version: &str,
 ) -> Result<InOrchard> {
-    let own = hold_on(tx, space, artifact).await?.is_some();
+    let own =
+        hold_on(tx, space, artifact).await?.is_some() || at_source(tx, space, artifact).await?;
     let other = elsewhere(tx, space, artifact).await?;
     let (checked, opposed, by_owner, asked, awaited): (bool, bool, bool, bool, bool) = sqlx::query_as(
         "WITH sent AS (SELECT DISTINCT s.task, s.files FROM sendings s
@@ -702,7 +766,7 @@ pub(crate) async fn stops_tap(
     if !merges(kind, action, says) {
         return Ok(None);
     }
-    if hold_on(tx, space, artifact).await?.is_some() {
+    if hold_on(tx, space, artifact).await?.is_some() || at_source(tx, space, artifact).await? {
         return Ok(Some(Refusal::Held));
     }
     let now = says_now(tx, space, artifact).await?;
@@ -715,6 +779,27 @@ pub(crate) async fn stops_tap(
 }
 
 impl Store {
+    /// A queue can be known to just one of the kinds. The last reading still counts if
+    /// its source could not be reached since.
+    pub async fn merge_sources(
+        &self,
+        space: &str,
+        artifact: &str,
+    ) -> Result<Vec<(String, Option<String>, Values)>> {
+        let sources: Vec<(String, Option<String>, String)> = sqlx::query_as(&format!(
+            "SELECT kind,link,fields FROM artifacts WHERE space=?1 AND id IN {SAME} AND gone=0
+            ORDER BY link IS NULL, id<>?2, id"
+        ))
+        .bind(space)
+        .bind(artifact)
+        .fetch_all(&self.0)
+        .await?;
+        sources
+            .into_iter()
+            .map(|(kind, link, fields)| Ok((kind, link, values(&fields)?)))
+            .collect()
+    }
+
     /// The page shows only recent actions. An earlier request can still merge a change outside Orchard.
     pub async fn merge_under_way(
         &self,

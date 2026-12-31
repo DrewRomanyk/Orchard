@@ -14,6 +14,7 @@ pub const BEFORE_HOLDS: &[&str] = &[
     "DROP TABLE held_versions",
     "ALTER TABLE artifacts DROP COLUMN hold",
     "ALTER TABLE artifacts DROP COLUMN held_until",
+    "ALTER TABLE artifacts DROP COLUMN merge_after",
     "ALTER TABLE artifact_actions DROP COLUMN held",
     "DROP TRIGGER needs_person_insert",
     "DROP TRIGGER needs_person_update",

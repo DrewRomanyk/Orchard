@@ -16,6 +16,7 @@ use orchard_core::{
         self, Contained, Contains, Drafted, GAP, GONE, Logs, Measured, Of, Type, Value, Values,
         shown,
     },
+    merging::{HeldThere, held_there},
     moment::moment_of,
     request::State,
 };
@@ -299,6 +300,25 @@ impl Orchard {
         Ok(self.look_in_turn(known, all, Over::default()).await?.0)
     }
 
+    /// Either reading can be discarded, even one that saw a held commit.
+    async fn keep_holds(
+        &self,
+        known: &Known,
+        views: &[ArtifactView],
+        seen: &BTreeMap<String, Seen>,
+    ) -> Reply<()> {
+        for there in views {
+            if let Some(Seen::Reading(look)) = seen.get(&there.theirs)
+                && held_there(known.kind.merge.as_ref(), &look.reading.fields) == HeldThere::Yes
+            {
+                self.store
+                    .held_there(SPACE, &there.id, Some(&look.reading.version))
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
     /// The same for whoever has the turn of each. With a time, it also says how the number or the log of the
     /// last one was in it.
     async fn look_in_turn(
@@ -333,6 +353,7 @@ impl Orchard {
         }
         let first = parts.iter().map(|one| one.at(&one.version)).collect();
         let (mut seen, mut why) = self.see(known, first).await;
+        self.keep_holds(known, &views, &seen).await?;
         // Where it is and which version is there is known only now. Other values count at another
         // place, and a part belongs to one version.
         let (mut anew, mut again) = (BTreeSet::new(), Vec::new());
@@ -353,7 +374,9 @@ impl Orchard {
             again.push(now.at(version));
         }
         if !again.is_empty() {
+            fault::point("looks again for parts");
             let (again, why_again) = self.see(known, again).await;
+            self.keep_holds(known, &views, &again).await?;
             for (id, again) in again {
                 let first = seen.remove(&id);
                 let counts = of_two(first, again, anew.contains(&id));
@@ -809,7 +832,7 @@ impl Orchard {
             }
         }
         let rules = self.rules_at(known, there).await?;
-        let (hold, stops) = self.merge_hold(known, there).await?;
+        let (hold, stops) = self.merge_hold(all, there).await?;
         Ok(Artifact {
             summary,
             entries: (whole.entries.iter())

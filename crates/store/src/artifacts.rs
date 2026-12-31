@@ -659,11 +659,11 @@ async fn keep_reading(
     };
     keep_drafted(tx, (space, id), read).await?;
     let at = (space, id, before.look);
-    holds::read_hold(tx, at, kind, &reading.fields).await?;
+    let advanced = holds::read_hold(tx, at, kind, &reading.fields).await?;
     requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;
     settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let own = new_actions(tx, space, id, kind).await?;
-    Ok((number, news, own))
+    Ok((number + i64::from(advanced), news, own))
 }
 
 /// What Orchard did since the last reading, in that order. Each counts for one reading only.

@@ -216,6 +216,7 @@
         "number": 7,
         "on": "The card"
       },
+      "stopAt": "https://example.org/changes/7",
       "there": "the label “hold”, set by lee",
       "underWay": true,
       "unknown": false

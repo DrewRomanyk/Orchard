@@ -384,7 +384,7 @@ fn an_old_yes_after_a_draft_does_not_allow_a_new_merge_rule() {
         let look = || orchard.tap(&format!("{at}/look"), &json!({}));
         let now = look();
         assert_eq!(now["afterDraft"]["still"], true, "{now:#}");
-        let yes = |now: &Value| json!({ "version": now["version"], "again": 0, "byItself": now["afterDraft"]["byItself"] });
+        let yes = |now: &Value| json!({ "version": now["version"], "reading": now["reading"], "again": 0, "byItself": now["afterDraft"]["byItself"] });
         let old = yes(&now);
         assert_eq!(old["byItself"], json!([]));
         let path = format!("{at}/after-draft");
@@ -397,10 +397,16 @@ fn an_old_yes_after_a_draft_does_not_allow_a_new_merge_rule() {
         assert_eq!(shown["rules"][0]["kept"]["action"], "merge");
         needs_no_person(&orchard, &project, &number);
         if held {
+            let before = yes(&look());
             let own = orchard.tap(&format!("{at}/hold"), &json!({}));
             orchard.tap(
                 &format!("{at}/hold/end"),
                 &json!({"number":own["hold"]["own"]["number"]}),
+            );
+            assert_eq!(
+                orchard.refused(&path, &before).0,
+                409,
+                "a hold ended that tap"
             );
         }
         let (status, why) = orchard.refused(&path, &old);

@@ -285,7 +285,7 @@
           "body": { "data": { "node": { "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "labels": { "totalCount": 1, "nodes": [{ "name": "hold" }] }, "labeled": { "nodes": [] } } } }
         }
       ],
-      "answers": [{ "held": "It is on hold: the label “hold”, and GitHub does not say who set it. Nothing was merged." }]
+      "answers": [{ "held": { "says": "It is on hold: the label “hold”, and GitHub does not say who set it. Nothing was merged.", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" } }]
     }
   ]
 }

@@ -357,6 +357,22 @@ impl Change {
     async fn taps_as(&self, action: &str, operation: &str) -> Result<Tapped<String>> {
         let there = self.desk.store.artifact("home", &self.id).await?;
         let there = there.unwrap().artifact;
+        self.taps_from(action, operation, there.reading).await
+    }
+
+    async fn taps_from(
+        &self,
+        action: &str,
+        operation: &str,
+        reading: i64,
+    ) -> Result<Tapped<String>> {
+        let there = self
+            .desk
+            .store
+            .artifact("home", &self.id)
+            .await?
+            .unwrap()
+            .artifact;
         let new = NewAction {
             artifact: &self.id,
             action,
@@ -364,7 +380,7 @@ impl Change {
             given: &Values::new(),
             input: &Values::new(),
             version: &there.version,
-            reading: there.reading,
+            reading,
             shown: "files",
             kind: &self.kind,
             words: &words(),
@@ -1586,7 +1602,11 @@ async fn a_comment_on_its_way_goes_on_although_somebody_holds_the_merge() -> Res
 #[tokio::test]
 async fn a_hold_that_only_the_program_saw_counts_too() -> Result<()> {
     let change = Change::open().await?;
-    change.desk.store.held_there("home", &change.id).await?;
+    change
+        .desk
+        .store
+        .held_there("home", &change.id, None)
+        .await?;
     for _ in 0..2 {
         change.reads(&good("one")).await?;
         let asked = Allowed::No(NotNow::AskedOwner);
@@ -1597,7 +1617,11 @@ async fn a_hold_that_only_the_program_saw_counts_too() -> Result<()> {
 
     // The next look can show another commit already, and the one that was held comes back later.
     let change = Change::open().await?;
-    change.desk.store.held_there("home", &change.id).await?;
+    change
+        .desk
+        .store
+        .held_there("home", &change.id, None)
+        .await?;
     for commit in ["two", "three"] {
         change.reads(&good(commit)).await?;
     }
@@ -1610,7 +1634,7 @@ async fn a_hold_that_only_the_program_saw_counts_too() -> Result<()> {
     let mut change = Change::open().await?;
     let (_, card) = change.card(&change.task).await?;
     change.card_reads(&card, good("one")).await?;
-    change.desk.store.held_there("home", &card).await?;
+    change.desk.store.held_there("home", &card, None).await?;
     change.kind = silent();
     refused(change.taps(MERGE).await?, Refusal::Held);
     change.card_reads(&card, good("one")).await?;
@@ -2432,5 +2456,85 @@ async fn an_earlier_merge_can_still_go_through_outside_orchard() -> Result<()> {
         .sql("UPDATE artifact_actions SET state='did_not' WHERE state='unsure'")
         .await?;
     assert!(!under_way().await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_hold_after_the_tap_but_before_the_action_ends_the_tap() -> Result<()> {
+    for at_card in [false, true] {
+        let change = Change::open().await?;
+        let store = &change.desk.store;
+        let (_, card) = change.card(&change.task).await?;
+        change.card_reads(&card, good("one")).await?;
+        let there = if at_card { &card } else { &change.id };
+        let before = store.artifact("home", &change.id).await?.unwrap().artifact;
+        let number = done(store.hold_merge(tap(), there).await?);
+        done(store.end_hold(tap(), there, number).await?);
+        change.reads(&good("one")).await?;
+        refused(
+            change
+                .taps_from(MERGE, &outside::request(), before.reading)
+                .await?,
+            Refusal::Outdated,
+        );
+        done(change.taps(MERGE).await?);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_hold_after_an_update_knows_former_addresses() -> Result<()> {
+    let mut change = Change::open().await?;
+    let (_, card) = change.card(&change.task).await?;
+    change.at(&change.id, MOVED, good("one")).await?;
+    let old: String = sqlx::query_scalar("SELECT addresses FROM artifacts WHERE id=?")
+        .bind(&change.id)
+        .fetch_one(&change.desk.raw)
+        .await?;
+    assert!(old.contains(ADDRESS), "{old}");
+    change.sql(&before_holds::BEFORE_HOLDS.join("; ")).await?;
+    change.desk.restart().await?;
+    done(change.desk.store.hold_merge(tap(), &card).await?);
+    assert_eq!(change.held_at(&change.id).await?, Some(card));
+    refused(change.taps(MERGE).await?, Refusal::Held);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_hold_never_keeps_the_words_of_a_version_after_deletion() -> Result<()> {
+    let mut change = Change::open().await?;
+    let version = "deleted private-customer-name";
+    change.reads(&good(version)).await?;
+    let number = change.hold().await?;
+    done(change.ends(number).await?);
+    change.begins_anew().await?;
+    let clear: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM held_versions WHERE version=?)")
+            .bind(version)
+            .fetch_one(&change.desk.raw)
+            .await?;
+    assert!(!clear);
+    change.id = change.letter("7", ADDRESS).await?;
+    for commit in ["two", "three", version] {
+        change.reads(&good(commit)).await?;
+    }
+    assert_eq!(change.by_rule().await?, Allowed::No(NotNow::AskedOwner));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_last_check_saw_a_different_commit_held() -> Result<()> {
+    let change = Change::open().await?;
+    change
+        .desk
+        .store
+        .held_there("home", &change.id, Some("between"))
+        .await?;
+    refused(change.taps(MERGE).await?, Refusal::Held);
+    for commit in ["two", "three", "between"] {
+        change.reads(&good(commit)).await?;
+    }
+    assert_eq!(change.by_rule().await?, Allowed::No(NotNow::AskedOwner));
+    done(change.taps(MERGE).await?);
     Ok(())
 }

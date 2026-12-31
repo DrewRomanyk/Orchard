@@ -605,6 +605,8 @@ CREATE TABLE IF NOT EXISTS artifacts (
     was_draft INTEGER NOT NULL DEFAULT 0 CHECK (was_draft IN (0, 1)),
     hold TEXT CHECK (hold IN ('none', 'no', 'yes', 'unknown')),
     held_until INTEGER,
+    -- The first reading on which a merge tap can still count.
+    merge_after INTEGER NOT NULL DEFAULT 0,
     drafted_again INTEGER NOT NULL DEFAULT 0,
     newest_sent TEXT,
     addresses TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(addresses)),
@@ -646,8 +648,8 @@ CROSS JOIN artifact_addresses c ON c.space = b.space AND c.artifact = b.artifact
 CROSS JOIN artifact_addresses d ON d.space = c.space AND d.address = c.address
     AND d.kind <> a.kind AND (b.artifact = a.artifact OR d.kind <> b.kind);
 
--- What was there while it was on hold, there or in Orchard, so nothing merges that by itself. `version` can be
--- a hash that begins with `deleted `. An empty one says that this one was held before anybody read it, or since.
+-- The hash of each version seen under a hold, so a rule can never merge it. Even a version that
+-- looks like a hash is hashed when Orchard sees it.
 CREATE TABLE IF NOT EXISTS held_versions (
     space TEXT NOT NULL,
     artifact TEXT NOT NULL,

@@ -126,6 +126,19 @@ fn a_pull_request_from_its_link_to_the_merge() {
     place.sql("UPDATE artifacts SET fields=json_set(fields,'$.in_queue',json('true')), why='offline', why_since=1");
     let held = host.tap(&at(&artifact, "/hold"), &json!({}));
     assert_eq!(held["hold"]["underWay"], true, "the last queue entry");
+    // The card can have moved since it shared an address with the queued pull request.
+    place.sql("INSERT INTO artifacts(space,id,kind,theirs,title,link,changed_at)
+        SELECT space,'card','local/card','12','Card','https://example.com/12',changed_at FROM artifacts LIMIT 1");
+    place.sql(
+        "INSERT INTO artifact_addresses(space,artifact,kind,address)
+        SELECT space,'card','other',address FROM artifact_addresses LIMIT 1",
+    );
+    let card = host.get("/api/artifacts/card");
+    assert_eq!(
+        card["hold"]["underWay"], true,
+        "the queue at another address: {card}"
+    );
+    assert_eq!(card["hold"]["stopAt"], url);
     let cleared = while_github(answers("life", 0), &|| {
         host.tap(
             &at(&artifact, "/hold/end"),

@@ -327,7 +327,7 @@ pub enum Acted {
     Refused(String),
     AccountChanged(String),
     /// Nothing happened, because somebody holds the merge at its source. No look may have seen that.
-    Held(String),
+    Held(String, Option<String>),
     Unsure(String),
     /// Proof that it did not happen and cannot happen any more.
     DidNot(String),
@@ -1065,9 +1065,8 @@ impl Kind {
                 Some(Err(why)) => (Acted::Refused(why), result.1),
                 None => {
                     let acted = match result.0 {
-                        known @ (Acted::Refused(_) | Acted::AccountChanged(_) | Acted::Held(_)) => {
-                            known
-                        }
+                        known
+                        @ (Acted::Refused(_) | Acted::AccountChanged(_) | Acted::Held(..)) => known,
                         Acted::Unsure(why) => Acted::Refused(format!(
                             "{why} It had not asked for permission to send yet."
                         )),
@@ -1548,7 +1547,13 @@ impl Kind {
                 Ok(Acted::AccountChanged(says(&body)?))
             }
             ("held", "act") if self.merge.is_some() && self.action(action).is_some() => {
-                Ok(Acted::Held(says(&body)?))
+                if body.is_string() {
+                    return Ok(Acted::Held(says(&body)?, None));
+                }
+                let held = fields_of(&body, &["says", "version"])?;
+                let why = says(&body["says"])?;
+                let version = line_of(held.get("version"), "version", 200)?;
+                Ok(Acted::Held(why, Some(version)))
             }
             ("refused", "act") => Ok(Acted::Refused(says(&body)?)),
             ("did_not", "did_it") => Ok(Acted::DidNot(says(&body)?)),

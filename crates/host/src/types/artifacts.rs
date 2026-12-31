@@ -513,6 +513,8 @@ sent! {
         /// earlier version. No hold in Orchard stops that any more.
         under_way: bool,
         ;
+        /// The address that reported a queue entry, which can be different from this card.
+        stop_at: String,
         /// The owner set it in Orchard.
         own: OwnHold,
         /// What holds it where it is and who set that, in words of others, or which other artifact in
@@ -926,6 +928,8 @@ received! {
         request_id: RequestId,
         /// `ArtifactSummary.version` on screen. The yes is for that one alone.
         version: String,
+        /// A hold that came after this reading ends the tap, even if it has since been lifted.
+        reading: Option<i64>,
         /// `AfterDraft.again` on screen. The yes ends once it was a draft more often.
         again: i64,
         /// `AfterDraft.by_itself` as on screen. If something else can happen by itself then, the Host

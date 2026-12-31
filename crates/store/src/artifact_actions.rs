@@ -359,14 +359,14 @@ impl Store {
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
-        let found: Option<(String, i64, bool, String, i64)> = sqlx::query_as(
-            "SELECT version, reading, gone, kind, drafted_again FROM artifacts WHERE space=? AND id=?",
+        let found: Option<(String, i64, bool, String, i64, i64)> = sqlx::query_as(
+            "SELECT version, reading, gone, kind, drafted_again, merge_after FROM artifacts WHERE space=? AND id=?",
         )
         .bind(tap.space)
         .bind(new.artifact)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some((version, reading, gone, kind, again)) = found else {
+        let Some((version, reading, gone, kind, again, after)) = found else {
             return Ok(Refusal::Missing.into());
         };
         // A page from before the archive still shows the button.
@@ -383,6 +383,11 @@ impl Store {
             return Ok(no.into());
         }
         let is_yes = new.kind.ends_draft(new.runs);
+        if new.reading < after
+            && (is_yes || crate::holds::merges((&kind, new.kind), new.action, new.input))
+        {
+            return Ok(Refusal::Outdated.into());
+        }
         if is_yes
             && (is_overtaken(&mut tx, tap.space, new.artifact).await?
                 || !names_all(&mut tx, tap.space, new.artifact, new.tasks).await?)
@@ -501,6 +506,7 @@ impl Store {
             let yes = DraftYes {
                 artifact: new.artifact,
                 version: new.version,
+                reading: new.reading,
                 again,
                 names: new.names,
                 tasks: new.tasks,

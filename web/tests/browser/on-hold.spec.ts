@@ -144,3 +144,19 @@ test("holding a queued pull request still points to the place to stop it", async
   await link.click();
   await expect(page.getByRole("dialog")).toContainText(url);
 });
+
+test("a repeated tap reports the hold as it is now", async ({ page, orchard }) => {
+  await orchard.open(PULL);
+  await page.route("**/art-pull/hold", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    delete orchard.mock.artifacts.all.get("art-pull")!.held;
+    delete body.hold.own;
+    await route.fulfill({ response, json: body });
+  });
+  await menu(page).click();
+  await page.getByRole("menuitem", { name: "Hold the merge" }).click();
+  await expect(page.getByText("The hold was taken away since.")).toBeAttached();
+  await expect(held(page)).toHaveCount(0);
+  await expect(page.getByText("On hold. Nothing merges it now.")).toHaveCount(0);
+});

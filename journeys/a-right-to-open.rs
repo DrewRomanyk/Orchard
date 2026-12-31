@@ -2020,6 +2020,7 @@ impl Office {
         let yes = DraftYes {
             artifact: id,
             version: commit,
+            reading: 0,
             again,
             names: &["Print it".into()],
             tasks,

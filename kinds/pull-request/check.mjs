@@ -173,6 +173,7 @@ const FAULTS = [
   ["hold.json", "labels.mjs", " && shown.length === pr.labels.totalCount", ""],
   ["hold.json", "labels.mjs", "shown.some((_, from) => shown.some((_, to) => shown.slice(from, to + 1).join(\"\") === all))", 'shown.join("").includes(all)'],
   ["hold.json", "labels.mjs", "shown.some((_, from) => shown.some((_, to) => shown.slice(from, to + 1).join(\"\") === all))", '` ${shown.join(" ")} `.includes(` ${words(wanted).join(" ")} `)'],
+  ["hold-and-push.json", "act.mjs", "version: error.version", "version"],
   ["hold-and-push.json", "act.mjs", "if (node?.headRefOid !== version) no(", "if (false) no("],
   ["hold-and-push.json", "act.mjs", "      await stillFree();\n      no(", "      no("],
   ["hold-and-push.json", "act.mjs", "  const { on, by } = heldBy(", '  if (node?.headRefOid !== version) no("Another one.");\n  const { on, by } = heldBy('],
