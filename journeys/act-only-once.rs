@@ -3312,3 +3312,64 @@ async fn a_task_that_is_taken_up_again_does_not_hear_its_own_words() -> Result<(
     assert_eq!(heard().await?, before);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_finished_action_stays_visible_until_a_new_reading_even_after_restart() -> Result<()> {
+    let mut post = Post::open().await?;
+    let id = &post.ids.artifact;
+    let before = post
+        .desk
+        .store
+        .artifact("home", id)
+        .await?
+        .unwrap()
+        .artifact;
+    let tapped = done(post.taps(before.reading, None).await?);
+    post.ends(&tapped, ActionState::Did).await?;
+    let done = Some(orchard_store::ActionProgress::Done);
+    assert_eq!(
+        post.desk
+            .store
+            .action_progress("home", &before, SEND)
+            .await?,
+        done
+    );
+    post.desk.restart().await?;
+    let between = post
+        .desk
+        .store
+        .artifact("home", id)
+        .await?
+        .unwrap()
+        .artifact;
+    assert_eq!(
+        post.desk
+            .store
+            .action_progress("home", &between, SEND)
+            .await?,
+        done
+    );
+    post.see(&signed(1)).await?;
+    let after = post
+        .desk
+        .store
+        .artifact("home", id)
+        .await?
+        .unwrap()
+        .artifact;
+    assert_eq!(
+        post.desk
+            .store
+            .action_progress("home", &before, SEND)
+            .await?,
+        done
+    );
+    assert_eq!(
+        post.desk
+            .store
+            .action_progress("home", &after, SEND)
+            .await?,
+        None
+    );
+    Ok(())
+}

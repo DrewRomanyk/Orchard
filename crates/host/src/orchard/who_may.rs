@@ -121,7 +121,8 @@ fn merge_by_rule(one: &store::RuleHere, may: Result<Values, No>) -> Option<Strin
     let mut why: Vec<String> = Vec::new();
     for condition in waiting {
         let what = match (&*condition.of.key(), &condition.test) {
-            ("checks" | "checks_ended_well", _) if matches!(one.fields.get("checks"), Some(Value::Text(value)) if value == "none") => {
+            ("checks" | "checks_ended_well", _) if matches!(one.fields.get("checks"), Some(Value::Text(value)) if value == "none") =>
+            {
                 return None;
             }
             ("checks_ended_well", Test::Is(Value::YesNo(true))) => {
@@ -142,11 +143,19 @@ fn merge_by_rule(one: &store::RuleHere, may: Result<Values, No>) -> Option<Strin
     Some(format!("It merges by itself once {}.", why.join(" and ")))
 }
 
-fn merge_progress(automatic: Option<String>, pending: bool) -> Option<String> {
-    if pending {
-        Some("The merge is in progress.".into())
-    } else {
-        automatic
+fn merge_progress(
+    automatic: Option<String>,
+    progress: Option<store::ActionProgress>,
+) -> Option<String> {
+    match progress {
+        Some(store::ActionProgress::Done) => {
+            Some("Merged. Waiting for a new reading from GitHub.".into())
+        }
+        Some(store::ActionProgress::Unknown) => {
+            Some("It is not yet known whether the merge happened.".into())
+        }
+        Some(store::ActionProgress::Running) => Some("The merge is in progress.".into()),
+        None => automatic,
     }
 }
 
@@ -157,12 +166,22 @@ impl Orchard {
         known: &Known,
         there: &ArtifactView,
     ) -> Reply<Option<String>> {
-        if there.fields.get("in_queue") == Some(&Value::YesNo(true)) {
-            return Ok(Some("It is in the merge queue.".into()));
-        }
-        if there.fields.get("auto_merge") == Some(&Value::YesNo(true)) {
-            return Ok(Some("GitHub can merge it automatically.".into()));
-        }
+        let automatic = if there.why.is_some() {
+            // A failed refresh cannot disprove a receipt, or establish that a rule can still act.
+            None
+        } else if there.fields.get("in_queue") == Some(&Value::YesNo(true)) {
+            Some("It is in the merge queue.".into())
+        } else if there.fields.get("auto_merge") == Some(&Value::YesNo(true)) {
+            Some("GitHub can merge it automatically.".into())
+        } else {
+            self.merge_rule_for(known, there).await?
+        };
+        // Look last. A tap or a rule can have started since the rules were read.
+        let pending = self.store.action_progress(SPACE, there, "merge").await?;
+        Ok(merge_progress(automatic, pending))
+    }
+
+    async fn merge_rule_for(&self, known: &Known, there: &ArtifactView) -> Reply<Option<String>> {
         let mut automatic = None;
         if known.may_run()
             && let Some(action) = known.action_at(there, "merge")
@@ -182,12 +201,7 @@ impl Orchard {
                 }
             }
         }
-        // Look last. A tap or a rule can have started since the rules were read.
-        let pending = self
-            .store
-            .action_pending(SPACE, &there.id, "merge", &there.version)
-            .await?;
-        Ok(merge_progress(automatic, pending))
+        Ok(automatic)
     }
 
     pub(super) async fn show_rules(&self, project: &str) -> Reply<Rules> {
@@ -1221,7 +1235,10 @@ mod tests {
             for draft in [false, true] {
                 one.standing.drafted = if draft { Drafted::Still } else { Drafted::No };
                 let automatic = merge_by_rule(&one, by_itself(&one, &kind));
-                let state = merge_progress(automatic, !draft && rule == "merging");
+                let state = merge_progress(
+                    automatic,
+                    (!draft && rule == "merging").then_some(store::ActionProgress::Running),
+                );
                 let expected = (!draft).then(|| row["merging"].as_str()).flatten();
                 assert_eq!(state.as_deref(), expected, "{rule} draft={draft}");
                 let fields = Values::from([

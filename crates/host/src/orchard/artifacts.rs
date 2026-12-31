@@ -935,7 +935,8 @@ impl Orchard {
             };
             if !over
                 && let Some(known) = known
-                && super::sending::current_request(id, artifact)
+                && artifact.kind == "orchard/pull-request"
+                && super::show::is_open_for(id, artifact)
                 && (task.merging.is_none()
                     || task
                         .pull_request
