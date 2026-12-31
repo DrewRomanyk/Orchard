@@ -3682,6 +3682,74 @@ fn the_list_before_going_on_says_what_cannot_start_and_why() {
     assert_eq!(phase(&orchard.task(&task), "Verify")["run"], Value::Null);
 }
 
+#[test]
+fn resume_and_the_inbox_agree_when_the_approved_model_cannot_be_checked() {
+    let place = Place::lasting();
+    scripts(&place);
+    let says = made_up_codex(&place);
+    says(
+        r#"case $1 in debug) cat "$(dirname "$0")/models";; *) echo Logged in using ChatGPT;; esac"#,
+    );
+    let offers = |name: &str| {
+        let list =
+            json!({"models":[{"slug":name, "visibility":"list", "supported_reasoning_levels":[]}]});
+        std::fs::write(place.path("tools/models"), list.to_string()).unwrap();
+    };
+    offers("six");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
+    orchard.tap("/api/accounts/codex/budget", &budget);
+    let task = orchard.add_task(&project, "Alarms");
+    orchard.start_phase(&task, "Implement");
+    orchard.until_status(&task, "Implement", "result");
+    let pause = format!("/api/projects/{project}/pause");
+    orchard.tap(&pause, &json!({ "newest": 0 }));
+    let ask = || orchard.tap("/api/accounts/codex/ask", &json!({}));
+    ask();
+    let shown = orchard.task(&task);
+    let (path, mut body) = by_itself(&orchard, &shown, "codex", &["Verify"]);
+    body["pause"] = json!(1);
+    body["pace"] = shown["pace"].clone();
+    body["asks"] = json!({ "model": "six" });
+    orchard.tap(&path, &body);
+    orchard.accept(&task, "Implement", true);
+    std::fs::write(place.path("tools/models"), "unreadable").unwrap();
+    ask();
+    let first = orchard.get(&pause)["starts"][0].clone();
+    assert_eq!(first["name"], "Verify");
+    let why = text(&first["detail"]);
+    assert!(why.contains("Verify"), "{why}");
+    let starts = json!([{ "phaseId": first["phaseId"], "approval": first["approval"] }]);
+    orchard.tap(
+        &format!("/api/projects/{project}/go-on"),
+        &json!({ "pause": 1, "starts": starts }),
+    );
+    until("the owner reads the same reason", || {
+        orchard.task(&task)["startsItself"]["stuck"] == why
+    });
+    let inbox = orchard.get("/api/inbox");
+    let items: Vec<_> = inbox["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["taskId"] == task)
+        .collect();
+    assert_eq!(items.len(), 1, "{inbox:#}");
+    assert_eq!(items[0]["section"], "needs_you");
+    assert_eq!(items[0]["detail"], why);
+    offers("five");
+    ask();
+    until("a different model cannot take this approval", || {
+        orchard.task(&task)["startsItself"]["stuck"]
+            .as_str()
+            .is_some_and(|s| s.contains("six"))
+    });
+    let shown = orchard.task(&task);
+    assert_eq!(shown["startsItself"]["holds"], true);
+    assert_eq!(phase(&shown, "Verify")["run"], Value::Null);
+}
+
 /// The approval names the model and the effort, so nothing else ever starts in their place.
 #[test]
 fn what_was_approved_asks_for_exactly_the_model_that_was_approved() {

@@ -610,6 +610,7 @@ async fn a_start_of_the_owner_lets_its_task_go_on() -> Result<()> {
     assert_eq!(old, Tapped::Refused(Refusal::Outdated));
     assert_eq!(desk.phases(&a).await?[0].1, Status::Ready);
     let handed = done(start(named("start"), pause).await?);
+    assert!(!store.launch_terms(&handed.worker).await?.paused);
     let again = start(named("start"), pause).await?;
     assert_eq!(again, Tapped::Repeat(phase.clone()));
     let unlike = start(named("start"), PauseShown::default()).await?;

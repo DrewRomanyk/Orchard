@@ -431,8 +431,7 @@ impl Store {
             b.answers IS NOT NULL AS answer, s.keep_model IS NOT NULL AS same_model,
             CASE WHEN s.agent IS NOT NULL THEN s.person WHEN b.number IS NOT NULL THEN b.signed_in
                 ELSE r.signed_in END AS person,
-            EXISTS (SELECT 1 FROM pauses x WHERE x.space=p.space AND x.project=p.project
-                AND x.ended_at IS NULL) AS paused
+            EXISTS (SELECT 1 FROM held_tasks h WHERE h.space=p.space AND h.task=p.task) AS paused
             FROM runs r JOIN workers w USING(space,phase,generation)
             JOIN phases p ON p.space=r.space AND p.id=r.phase
             LEFT JOIN beforehand b ON b.space=r.space AND b.number=r.approved_by

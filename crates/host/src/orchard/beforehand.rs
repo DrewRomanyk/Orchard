@@ -196,6 +196,11 @@ impl Orchard {
         if !self.has_settled(&one.phase, view.phases[position].blocked)? {
             return Ok(());
         }
+        // A recent negative list can rule out a start before asking about the
+        // login again. Only the resolver can decide what the approval requires.
+        if self.is_known_to_have(&account, &one.asks).await.is_err() {
+            self.as_approved(one, &account, false).await?;
+        }
         let room = self.disk_for_start(&view.summary.project).await?;
         if one.follows > 0 {
             return self.follow_one(one, &account, room).await;
@@ -271,14 +276,7 @@ impl Orchard {
         let account = self.usable(&one.account).await?;
         let (view, position) = self.phase_in_task(&one.phase).await?;
         self.goes_on_with_its_merges(&view, position, one).await?;
-        let goes_on = match one.answers {
-            // The owner can have approved a newer design meanwhile, and that is no answer.
-            true => (self.store.to_start(SPACE).await?.iter())
-                .any(|now| (&now.phase, now.approval) == (&one.phase, one.approval)),
-            // After git, which can take long.
-            false => self.still_leaves_the_rest(&account, looked)?,
-        };
-        if !goes_on {
+        if !one.answers && !self.still_leaves_the_rest(&account, looked)? {
             return Ok(());
         }
         let publication = view.yes_for(position);
@@ -305,6 +303,11 @@ impl Orchard {
         let who = self.tools.who(&account);
         if one.again {
             fault::point("try is due");
+        }
+        // Even the very same agent can belong to a new approval. Nothing can
+        // replace the owner's yes between this comparison and the handoff.
+        if !self.store.to_start(SPACE).await?.contains(one) {
+            return Ok(());
         }
         let handed = (self.store).start_approved(SPACE, &one.phase, base, order, who.as_deref());
         let handed = match handed.await? {

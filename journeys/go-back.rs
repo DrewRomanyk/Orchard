@@ -1930,9 +1930,15 @@ fn a_single_agent_approval_upgrades_and_going_back_restores_no_right() {
     }
     place.rows("ALTER TABLE beforehand DROP COLUMN lost_phase");
     place.rows("ALTER TABLE beforehand DROP COLUMN exact_models");
+    place.rows("ALTER TABLE runs DROP COLUMN approved_by");
     let old = make_older(&place);
     let host = Orchard::start(&place);
     let upgraded = host.task(&task)["startsItself"].clone();
+    assert!(
+        place
+            .rows("SELECT phase FROM runs WHERE approved_by IS NOT NULL")
+            .is_empty()
+    );
     assert!(
         place
             .rows("SELECT number FROM beforehand WHERE exact_models<>0")

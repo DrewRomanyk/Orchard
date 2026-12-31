@@ -401,6 +401,7 @@ mod tests {
             &[],
         );
         account.available = true;
+        account.why = None;
         account.asking = None;
         account.signed_in = Some("first".into());
         account.runs_as = None;
