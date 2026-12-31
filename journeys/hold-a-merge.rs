@@ -446,6 +446,17 @@ impl Change {
         sqlx::query_scalar(sql).fetch_one(&self.desk.raw).await
     }
 
+    async fn recorded_merge(&self, id: &str) -> Result<()> {
+        let sql = "SELECT EXISTS(SELECT 1 FROM artifact_actions x, json_each(x.does) d
+            WHERE x.id=? AND d.value='merge')";
+        let recorded: bool = sqlx::query_scalar(sql)
+            .bind(id)
+            .fetch_one(&self.desk.raw)
+            .await?;
+        assert!(recorded);
+        Ok(())
+    }
+
     async fn sql(&self, sql: &str) -> Result<()> {
         sqlx::raw_sql(sql).execute(&self.desk.raw).await?;
         Ok(())
@@ -1533,6 +1544,7 @@ async fn what_a_rule_began_does_not_start_if_something_came_in_between() -> Resu
         };
         let store = &change.desk.store;
         let id = goes(store.begin_by_rule("home", wanted, 9).await?);
+        change.recorded_merge(&id).await?;
         match came {
             "a hold" => drop(change.hold().await?),
             "a label" => change.reads(&held("one")).await?,
@@ -2394,8 +2406,9 @@ async fn data_from_before_takes_a_hold() -> Result<()> {
 #[tokio::test]
 async fn an_earlier_merge_can_still_go_through_outside_orchard() -> Result<()> {
     let change = Change::open().await?;
-    done(change.taps(MERGE).await?);
+    let id = done(change.taps(MERGE).await?);
     change.hold().await?;
+    change.recorded_merge(&id).await?;
     change
         .sql("UPDATE artifact_actions SET state='unsure'")
         .await?;
@@ -2406,8 +2419,15 @@ async fn an_earlier_merge_can_still_go_through_outside_orchard() -> Result<()> {
     let store = &change.desk.store;
     let page = store.artifact("home", &change.id).await?.unwrap();
     assert!(page.actions.iter().all(|one| one.action != MERGE));
-    let under_way = || store.merge_under_way("home", &change.id, ("letter", &change.kind), "one");
+    let under_way = || store.merge_under_way("home", &change.id, ("letter", &change.kind));
     assert!(under_way().await?);
+    let (_, card) = change.card(&change.task).await?;
+    let missing = OfKind::default();
+    assert!(
+        store
+            .merge_under_way("home", &card, ("card", &missing))
+            .await?
+    );
     change
         .sql("UPDATE artifact_actions SET state='did_not' WHERE state='unsure'")
         .await?;

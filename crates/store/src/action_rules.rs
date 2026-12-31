@@ -1229,11 +1229,16 @@ async fn save(
         .bind(artifact)
         .execute(&mut *tx)
         .await?;
+    let does = what_it_is((&there.kind, wanted.kind), wanted.what.action, &input)
+        .into_iter()
+        .map(Action::name)
+        .collect::<Vec<_>>();
+    let does = json(&does);
     let id = match wanted.what.draft {
         Some(Draft { id: draft, .. }) => {
             sqlx::query(
                 "UPDATE artifact_actions SET state='running', digest=?1, words=?2, operation=?3,
-                    decided_by=?4, rule=?5, decided_at=?6, input=?9, runs=?10, settings=?11
+                    decided_by=?4, rule=?5, decided_at=?6, input=?9, runs=?10, settings=?11, does=?12
                     WHERE space=?7 AND id=?8",
             )
             .bind(&wanted.kind.digest)
@@ -1247,6 +1252,7 @@ async fn save(
             .bind(values_json(&input))
             .bind(runs)
             .bind(settings)
+            .bind(does)
             .execute(&mut *tx)
             .await?;
             draft.to_owned()
@@ -1255,8 +1261,8 @@ async fn save(
             let id = new_id(tx, "x").await?;
             sqlx::query(
                 "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,
-                        words,operation,state,by,task,at,decided_by,rule,decided_at,runs,settings)
-                    VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'running',?10,?11,?12,?13,?14,?12,?15,?16)",
+                        words,operation,state,by,task,at,decided_by,rule,decided_at,runs,settings,does)
+                    VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'running',?10,?11,?12,?13,?14,?12,?15,?16,?17)",
             )
             .bind(space)
             .bind(&id)
@@ -1274,6 +1280,7 @@ async fn save(
             .bind(&rule.says)
             .bind(runs)
             .bind(settings)
+            .bind(does)
             .execute(&mut *tx)
             .await?;
             let grounds = rule.choice.grounds(&wanted.kind.fields, &there.reading);

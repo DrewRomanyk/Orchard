@@ -721,24 +721,30 @@ impl Store {
         space: &str,
         artifact: &str,
         kind: (&str, &OfKind),
-        version: &str,
     ) -> Result<bool> {
-        type Row = (String, String, String, String, bool);
-        let actions: Vec<Row> = sqlx::query_as(
-            "SELECT x.action,coalesce(x.runs,x.action),x.input,x.version,x.state='did'
+        let sql = format!(
+            "SELECT x.action,coalesce(x.runs,x.action),x.input,x.version,iif(x.artifact=?2,NULL,a.kind),
+                x.state='did' AND x.version<>a.version,
+                EXISTS (SELECT 1 FROM json_each(x.does) d WHERE d.value='merge')
             FROM artifact_actions x
+            JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
             LEFT JOIN action_requests r ON r.space=x.space AND r.action=x.id
-            WHERE x.space=? AND x.artifact=? AND (x.state IN ('running','unsure','did')
-                OR x.state='asked' AND coalesce(r.state,'') NOT IN ('failed','happened'))",
-        )
-        .bind(space)
-        .bind(artifact)
-        .fetch_all(&self.0)
-        .await?;
-        for (action, runs, input, sent, did) in actions {
+            WHERE x.space=?1 AND x.artifact IN {SAME} AND (x.state IN ('running','unsure','did')
+                OR x.state='asked' AND coalesce(r.state,'') NOT IN ('failed','happened'))"
+        );
+        type Row = (String, String, String, String, Option<String>, bool, bool);
+        let actions: Vec<Row> = sqlx::query_as(&sql)
+            .bind(space)
+            .bind(artifact)
+            .fetch_all(&self.0)
+            .await?;
+        for (action, runs, input, sent, other, older, recorded) in actions {
             let input = values(&input)?;
-            if (!did || sent == version || orders_any_merge(&input, &sent))
-                && (merges(kind, &action, &input) || merges(kind, &runs, &input))
+            // Earlier versions recorded effects only for proposals. Never apply this type's overrides to another.
+            let bare = OfKind::default();
+            let kind = other.as_deref().map_or(kind, |name| (name, &bare));
+            if (!older || orders_any_merge(&input, &sent))
+                && (recorded || merges(kind, &action, &input) || merges(kind, &runs, &input))
             {
                 return Ok(true);
             }

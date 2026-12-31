@@ -142,11 +142,18 @@ impl Orchard {
                 .map(|(_, title)| title.clone().unwrap_or_default()),
         });
         let Some(known) = known else {
-            let only_own = shown.map(|own| MergeHold {
+            let Some(own) = shown else {
+                return Ok((None, None));
+            };
+            let under_way = self
+                .store
+                .merge_under_way(SPACE, &there.id, (&there.kind, &store::OfKind::default()))
+                .await?;
+            let only_own = Some(MergeHold {
                 own: Some(own),
                 there: None,
                 unknown: false,
-                under_way: false,
+                under_way,
             });
             return Ok((only_own, None));
         };
@@ -173,11 +180,7 @@ impl Orchard {
             return Ok((None, None));
         }
         let merge = known.kind.merge.as_ref();
-        let asked = !is_merged
-            && self
-                .store
-                .merge_under_way(SPACE, &there.id, kind, &there.version)
-                .await?;
+        let asked = !is_merged && self.store.merge_under_way(SPACE, &there.id, kind).await?;
         let hold = MergeHold {
             there: match held_there(merge, &now) {
                 HeldThere::Yes => Some(holder(known, &now).unwrap_or_default()),
@@ -185,7 +188,8 @@ impl Orchard {
             },
             unknown: held_there(merge, &now) == HeldThere::Unknown
                 || other.as_ref().is_some_and(|one| !one.view.held),
-            under_way: asked || merge.is_some_and(|merge| merge.is_under_way(&now)),
+            // An unsuccessful look gives no permission and cannot cancel a known queue entry.
+            under_way: asked || merge.is_some_and(|merge| merge.is_under_way(&there.fields)),
             own: shown,
         };
         let why = stops((own.as_ref(), other.as_ref()), known, there);

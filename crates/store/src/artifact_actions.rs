@@ -431,6 +431,11 @@ impl Store {
         {
             return Ok(Refusal::from(held).into());
         }
+        let does = what_it_is((&kind, new.kind), new.action, new.input)
+            .into_iter()
+            .map(Action::name)
+            .collect::<Vec<_>>();
+        let does = json(&does);
         let id = match new.proposal {
             Some(draft) => {
                 is_answered(&mut tx, tap.space, draft, now).await?;
@@ -438,7 +443,7 @@ impl Store {
                 let done = sqlx::query(
                     "UPDATE artifact_actions SET state='running', by=iif(input=?1,by,'owner'),
                     input=?1, digest=?2, words=?3, operation=?4, decided_by=?5, decided_at=?6,
-                    again_of=?7, runs=?13, settings=?14
+                    again_of=?7, runs=?13, settings=?14, does=?15
                     WHERE space=?8 AND id=?9 AND state='asks' AND artifact=?10 AND action=?11
                     AND version=?12",
                 )
@@ -456,6 +461,7 @@ impl Store {
                 .bind(new.version)
                 .bind(new.runs)
                 .bind(values_json(&new.kind.settings))
+                .bind(does)
                 .execute(&mut *tx)
                 .await?;
                 if done.rows_affected() != 1 {
@@ -467,8 +473,8 @@ impl Store {
                 let id = new_id(&mut tx, "x").await?;
                 sqlx::query(
                     "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,
-                        words,operation,state,by,at,decided_by,decided_at,again_of,runs,settings)
-                    VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'running','owner',?10,?11,?10,?12,?13,?14)",
+                        words,operation,state,by,at,decided_by,decided_at,again_of,runs,settings,does)
+                    VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'running','owner',?10,?11,?10,?12,?13,?14,?15)",
                 )
                 .bind(tap.space)
                 .bind(&id)
@@ -484,6 +490,7 @@ impl Store {
                 .bind(new.again_of.or(new.retry_of))
                 .bind(new.runs)
                 .bind(values_json(&new.kind.settings))
+                .bind(does)
                 .execute(&mut *tx)
                 .await?;
                 id

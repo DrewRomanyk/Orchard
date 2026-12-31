@@ -122,6 +122,18 @@ fn a_pull_request_from_its_link_to_the_merge() {
     let panel = &artifact["panel"]["address"];
     assert!(panel.is_string(), "{artifact}");
 
+    // An unreadable source cannot disprove the last queue entry.
+    place.sql("UPDATE artifacts SET fields=json_set(fields,'$.in_queue',json('true')), why='offline', why_since=1");
+    let held = host.tap(&at(&artifact, "/hold"), &json!({}));
+    assert_eq!(held["hold"]["underWay"], true, "the last queue entry");
+    let cleared = while_github(answers("life", 0), &|| {
+        host.tap(
+            &at(&artifact, "/hold/end"),
+            &json!({"number":held["hold"]["own"]["number"]}),
+        )
+    });
+    assert_eq!(cleared["hold"]["underWay"], false);
+
     place.script("implement", "hang\n");
     let run = host.start_phase(&task, "Implement");
     let run = phase(&run, "Implement");
