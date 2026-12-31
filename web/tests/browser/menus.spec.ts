@@ -275,18 +275,29 @@ test("typing while a late list settles still lets a tap choose a filtered row af
   const field = menu.getByRole("combobox");
   await field.focus();
   // Type as soon as the rows arrive, even when the test runner is busy.
-  await menu.evaluate((box) => {
+  await menu.evaluate((box, name) => {
+    let typed = false;
     const look = new MutationObserver(() => {
-      if (!box.querySelector("[data-moved]")) return;
+      if (!typed) {
+        if (!box.querySelector("[data-moved]")) return;
+        typed = true;
+        document.execCommand("insertText", false, "late saves");
+        return;
+      }
+      const rows = [...box.querySelectorAll("[role=option]")];
+      if (rows.some((one) => one.textContent!.includes("first-run guide"))) return;
       look.disconnect();
-      document.execCommand("insertText", false, "late saves");
+      const choice = rows.find((one) => one.textContent!.includes(name))!;
+      choice.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
     });
     look.observe(box, { subtree: true, attributes: true, childList: true });
-  });
+  }, LATE);
   await page.waitForTimeout(400);
   list.release();
   await expect(field).toHaveValue("late saves");
   await expect(row(menu, /first-run guide/)).toHaveCount(0);
+  await expect(menu).toContainText("The list had just moved, so nothing was sent.");
+  expect(orchard.sent()).toEqual([]);
   // Give the guard its full half second. A single tap must work now.
   await page.waitForTimeout(600);
   const { x, y, width, height } = (await row(menu, new RegExp(LATE)).boundingBox())!;
