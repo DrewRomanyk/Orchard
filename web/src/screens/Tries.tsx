@@ -4,7 +4,7 @@ import { Segmented } from "../components/segmented.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { More, Output, When } from "../ui/parts.tsx";
 import { agentFor } from "../ui/phases.ts";
-import { currentTry, isRunning, triesSay } from "../ui/words.ts";
+import { count, currentTry, isRunning, triesSay } from "../ui/words.ts";
 import { AskMeFirst, StartsItself } from "./ByItself.tsx";
 import { Stuck } from "./Limit.tsx";
 import { CheckSign, ToMade } from "./Shown.tsx";
@@ -16,11 +16,16 @@ export const MOST = 3;
 const OFTEN = { 0: "Never", 1: "Once", 2: "Twice", 3: "3 times" };
 
 /** Beside a start: how often Orchard may send the work back by itself, and how many runs that can be. */
-export function HowOften({ tries, set, ...what }: { tries: number; set: (tries: number) => void } & Omit<Parameters<typeof triesSay>[0], "tries">) {
+export function HowOften({ tries, set, reviews = [], ...what }: {
+  tries: number; set: (tries: number) => void; reviews?: { reviewers: number; runs: number }[];
+} & Omit<Parameters<typeof triesSay>[0], "tries">) {
   const [open, setOpen] = useState(false);
   const id = useId();
+  const reviewers = reviews.reduce((n, group) => n + group.reviewers, 0);
+  const runs = reviews.reduce((n, group) => n + group.runs, 0);
   return (
     <>
+      {reviewers > 0 && <p>{count(reviewers, "reviewer")}, up to {count(runs, "run")}</p>}
       <p className="text-muted-foreground">
         <Inert text={triesSay({ tries, ...what })} /> · <button type="button" aria-label="Change how often it tries again" className="link touch:min-h-touch touch:-my-3" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>Change</button>
       </p>

@@ -10,7 +10,7 @@ import { Act } from "../ui/parts.tsx";
 import { brings } from "../ui/moved.ts";
 import { href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
-import { chosenOf, everyStep, isLapsed, isOn, switchingOf, type Switched, type Switching } from "../ui/optional.ts";
+import { canChooseAgain, chosenOf, everyStep, isLapsed, isOn, missingReviewer, switchingOf, type Switched, type Switching } from "../ui/optional.ts";
 import { useChange, useDraft } from "../ui/use.ts";
 import { isSent } from "../ui/way.ts";
 import { accountName, count, isRunning, list, stillTemplate } from "../ui/words.ts";
@@ -41,6 +41,19 @@ export function useSwitched(task: Task) {
   const lapsed = kept !== undefined && isLapsed(kept, task.design);
   const set = (switched: Switched | undefined) => keep(switched && { switched, revision: newestOf(task), approval: approvedOf(task) });
   return { kept, lapsed, switched: lapsed ? undefined : kept?.switched, set };
+}
+
+/** The same switches as the design. Nothing changes until the new approval. */
+export function ChangeReviewers({ view, name }: { view: TaskView; name: string }) {
+  const { task } = view;
+  const { switched, set } = useSwitched(task);
+  const step = task.optional?.find((one) => one.reviewGroup && one.name === name && one.on);
+  if (!step || step.fixed || !canChooseAgain(task)) return null;
+  return <button type="button" className="link justify-self-start" onClick={() => {
+    set(switched ?? {});
+    view.design({ at: "design" });
+    setTimeout(() => leadTo("approve", "design"));
+  }}>Change reviewers</button>;
 }
 
 /** What a yes stops, at its tap: the list above can be out of sight, and what is stopped does not come back. */
@@ -163,7 +176,8 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   }, [own, read, round]);
   // A step that was switched on in a phase that is off again is no news.
   const nothingNew = again && same(optional, chosenOf(task.optional ?? [], {}, true, steps));
-  const notYet = closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : wrong !== undefined ? "Off until the schedule of its flag can be read." : watched.length > 0 ? `Off until ${watched.length === 1 ? "that flag is" : "those flags are"} off, or yours.` : off || moves && readers.off || nothingNew && "Nothing is switched yet.";
+  const missing = missingReviewer(task.optional, optional);
+  const notYet = missing || (closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : wrong !== undefined ? "Off until the schedule of its flag can be read." : watched.length > 0 ? `Off until ${watched.length === 1 ? "that flag is" : "those flags are"} off, or yours.` : off || moves && readers.off || nothingNew && "Nothing is switched yet.");
   const approve = (was: typeof now, startsItself?: ByItself) => {
     setRefused(false);
     void change.send<Task, Approval>(paths.task(task.id) + "/approve", {

@@ -6,7 +6,7 @@ import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
-import { everyStep } from "../ui/optional.ts";
+import { everyStep, reviewRuns } from "../ui/optional.ts";
 import { agentFor, lastOfAgent } from "../ui/phases.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { accountName, isFinished, joinCommand, list, lastToChange, whatItDoes } from "../ui/words.ts";
@@ -177,6 +177,7 @@ export function Starting({ task, accounts, held, goesOn = false, all = task.phas
   goesOn?: boolean;
 }) {
   const change = lastToChange(all);
+  const reviews = reviewRuns(task.optional, all.filter((step) => chosen.phaseIds.includes(step.id)).map((step) => step.name), chosen.tries);
   const inherits = ({ id }: { id: Id }) => chosen.phaseIds.includes(id) && !chosen.agents.some((one) => one.phaseId === id);
   const steps = task.phaseDetails.filter(inherits);
   const first = steps[0];
@@ -200,7 +201,7 @@ export function Starting({ task, accounts, held, goesOn = false, all = task.phas
           </Fragment>
         );
       })}
-      {chosen.phaseIds.length > 0 && <HowOften tries={chosen.tries} set={setTries} runs={chosen.phaseIds.length + chosen.tries} change={change && chosen.phaseIds.includes(change.id) ? [change.name] : []} />}
+      {chosen.phaseIds.length > 0 && <HowOften tries={chosen.tries} set={setTries} reviews={[reviews]} runs={reviews.total} change={change && chosen.phaseIds.includes(change.id) ? [change.name] : []} />}
       <ChecksAccept {...accepts} />
       <HeldBack {...{ task, held, chosen }} />
     </>

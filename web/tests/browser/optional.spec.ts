@@ -635,3 +635,28 @@ test("the page of a workflow says what is off, and when it is worth having", asy
   await expect(page.getByText("unless you switch on a later step that changes files")).toBeVisible();
   await audit(page);
 });
+
+test("a missing reviewer leads back to the one approval without changing it", async ({ page, orchard }) => {
+  const names = ["Code", "Tests"];
+  const steps = names.map((name) => step(name, "Review", true, { optional: true, parallel: true, review: true }));
+  const task = optional(orchard.mock, [step("Build", "Build", false), ...steps],
+    names.map((name) => ({ part: "step", name, on: true, reviewGroup: "Review", worth: "Check " + name, may: "Read only." })));
+  const at = new Date().toISOString();
+  task.design.publication = { number: 1, revision: 1, by: "Drew", at };
+  for (const phase of task.phaseDetails) {
+    phase.status = phase.name === "Build" ? "done" : "ready";
+    delete phase.blockedBy;
+  }
+  task.startsItself = { number: 1, accountId: "acc-codex", holds: true, says: "Code starts by itself.", by: "Drew", triesUsed: 0, at,
+    phaseIds: [task.phaseDetails[1]!.id], tries: 0, stuck: "Codex has reached its limit for now." };
+  orchard.mock.changed([task.id]);
+  await orchard.open("tasks/t-guide");
+  await page.getByRole("button", { name: "Change reviewers" }).click();
+  await expect(box(approve(page), "Code")).toBeChecked();
+  await box(approve(page), "Code").click();
+  await expect(box(approve(page), "Tests")).toBeDisabled();
+  expect(taps(orchard)).toHaveLength(0);
+  await (await startLater(page)).click();
+  await expect(way(page)).not.toContainText("Code");
+  expect(taps(orchard)).toMatchObject([{ optional: [{ name: "Code", on: false }, { name: "Tests", on: true }] }]);
+});

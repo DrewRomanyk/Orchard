@@ -16,7 +16,7 @@ import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Act, Facts, Missing, More, Quote, Summary, Title, WaitPage, When } from "../ui/parts.tsx";
 import { closest, compare, condense } from "../ui/lines.ts";
 import { agentFor, type StepAhead } from "../ui/phases.ts";
-import { chosenOf, isOn, type Switched } from "../ui/optional.ts";
+import { chosenOf, isOn, missingReviewer, reviewRuns, type Switched } from "../ui/optional.ts";
 import { href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHandsOver, useRead } from "../ui/use.ts";
@@ -525,6 +525,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
   const can = steps.some((step) => step.byChecks);
   // An earlier phase that changes files can leave a failing test on purpose.
   const changers = begins.flatMap(({ line, phases }) => { const name = lastToChange(line.workflow.phases)?.name; return name !== undefined && phases.includes(name) ? [name] : []; });
+  const reviews = begins.map(({ line, phases }) => reviewRuns(line.optional, phases, tries));
   const used = [...Map.groupBy(begins, ({ agent }) => agent.accountId)];
   const byAccount = begins.flatMap(({ line, phases, takes, agents }) => {
     const grouped = Map.groupBy(phases, (step) => agentFor(takes, step, agents).accountId);
@@ -558,6 +559,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
     agent: () => undefined,
     pause: (was, now) => (used.length ? pauseChanged(was, now) : undefined),
   });
+  const missing = approved.map((line) => missingReviewer(line.optional, chosen(line))).find(Boolean);
   const untouched = [...briefs, ...approved].filter((line) => line.untouched);
   // What cannot start says so at its line, and the rest can. The button waits only where nothing is left to start, or for a tool's first answer.
   const stuck = later || !accounts ? undefined : wants.flatMap(({ line, agent, agents, resolved, why }) => {
@@ -565,7 +567,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
     return held === undefined ? [] : [`“${line.title}” cannot start by itself. ${held} Or choose “Ask me first” for it.`];
   })[0];
   const accept = (
-    <Act look="go" change={change} shown={shown} about={untouched.length > 0 ? "untouched" : undefined} off={declining.busy ? "Off while the list is being declined." : !tasks.length ? "Every task is left out. Take one back, or decline the list." : unread ? `First show the whole brief of “${unread.title}”.` : stuck} onAct={(was) =>
+    <Act look="go" change={change} shown={shown} about={untouched.length > 0 ? "untouched" : undefined} off={declining.busy ? "Off while the list is being declined." : !tasks.length ? "Every task is left out. Take one back, or decline the list." : unread ? `First show the whole brief of “${unread.title}”.` : missing ?? stuck} onAct={(was) =>
       void change.send<Proposal[], AcceptProposal>(`${paths.project(list.projectId)}/proposals/accept`, {
         proposal: was.list.number, ...(was.leaves.length > 0 && { leaves: was.leaves }), ...was.from, flags: was.flags,
         starts: begins.flatMap(({ line }) => {
@@ -610,7 +612,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
           </div>
         );
       })}
-      {begins.length > 0 && <HowOften tries={tries} set={setTries} runs={begins.reduce((all, { phases }) => all + phases.length + tries, 0)} change={[...new Set(changers)]} each={begins.length > 1} />}
+      {begins.length > 0 && <HowOften tries={tries} set={setTries} reviews={reviews} runs={reviews.reduce((sum, group) => sum + group.total, 0)} change={[...new Set(changers)]} each={begins.length > 1} />}
       <ChecksAccept steps={steps} on={accepts} set={setAccepts} busy={change.busy} />
       {briefs.length > 0 && <p>Agents only design <Titles of={briefs} />. You approve each design before anything is built.</p>}
       <p>
