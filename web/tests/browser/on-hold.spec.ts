@@ -252,3 +252,38 @@ test("three interrupted starts leave one way to try the merge again", async ({ p
   await expect(page.getByRole("dialog").getByRole("heading", { name: /merge/i }).first()).toBeVisible();
   await audit(page);
 });
+
+test("the owner confirms only the comparison opened on this change and can withdraw it", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  const pull = artifacts.all.get("art-pull")!;
+  const head = "1".repeat(40);
+  pull.version = head;
+  pull.mergeOffer = { taskId: "t-pays", number: 42 };
+  artifacts.mergeReviews.set(pull.id, {
+    taskId: "t-pays", number: 42, resultId: "result", design: 3, summary: "Keep the <b> on the receipt.",
+    repository: "tide/timer", account: "kim", method: "squash", head, base: "main", tip: "2".repeat(40),
+    changes: { from: "3".repeat(40), to: head, of: head, files: [], more: [] },
+    gaps: ["Not tried offline."], evidence: [{ claim: "It keeps the receipt.", method: "Print it.", observed: "One receipt.", commit: head, current: true }],
+    acceptance: "This accepts only this work.", checks: "The project checks passed.", reviews: "The review was clear.",
+    conditions: "Your rules stay as they are.", hold: "The merge waits for the hold to end.", shown: "first comparison",
+  });
+  await orchard.open(PULL);
+  const confirm = page.getByRole("button", { name: "Accept and merge #42" });
+  await expect(confirm).toHaveCount(0);
+  await page.getByRole("button", { name: "Review #42 for merge" }).click();
+  const review = page.getByRole("region", { name: "Review and merge" });
+  await expect(review).toContainText(head);
+  await expect(review).toContainText("One receipt.");
+  await expect(review).toContainText("Not tried offline.");
+  await expect(review).toContainText("The merge waits for the hold to end.");
+  await expect(review).toContainText("Keep the <b> on the receipt.");
+  await audit(page);
+  await confirm.click();
+  await expect(confirm).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Confirmed merge" })).toContainText("Waiting for checks.");
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/artifacts/art-pull/confirm-merge", body: { shown: "first comparison" } });
+  await page.getByRole("button", { name: "Withdraw confirmation" }).click();
+  await expect(page.getByRole("region", { name: "Confirmed merge" })).toHaveCount(0);
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/artifacts/art-pull/withdraw-merge", body: { taskId: "t-pays" } });
+  expect(orchard.sent().filter(({ path }) => path.endsWith("/after-draft") || path.endsWith("/act"))).toEqual([]);
+});

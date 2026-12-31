@@ -33,6 +33,7 @@ import { addWords } from "./ToLead.tsx";
 import { ContainsIt } from "./Contains.tsx";
 import { OnHold } from "./OnHold.tsx";
 import { Address, LinkOutside, OpenLink, OpenOutside } from "./OpenLink.tsx";
+import { ReviewMerge } from "./ReviewMerge.tsx";
 import { Panel, type Asks } from "./Panel.tsx";
 import { activeBot, mergeHelps, nextIsWrong, parsePrData, prNextStep, prState, prWrong, flagSummary, saidOfFlag } from "./pullRequestView.ts";
 import { ChecksList, PrBadge, ReviewersList } from "./PullState.tsx";
@@ -331,6 +332,7 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
       {artifact.placeBefore !== undefined && artifact.place !== undefined && <Moved artifact={artifact} place={artifact.place} was={artifact.placeBefore} />}
       {here && !here.confirmed && <Confirm link={here} artifact={artifact} />}
       {hold && <OnHold artifact={artifact} hold={hold} />}
+      {artifact.mergeOffer?.taskId === task.id && <ReviewMerge artifact={artifact} offer={artifact.mergeOffer} />}
       {wasDraft && <WasDraft artifact={artifact} after={wasDraft} primary={!asksFirst} />}
       {unsure.map((one) => <Unsure key={one.id} action={one} of={of(one.action)} kind={kind} ask={ask} />)}
       {drafts.map((one, i) => <Draft key={one.id} draft={one} artifact={artifact} kind={kind} action={of(one.action)} ask={ask} tell={(says) => setCame({ key: says + Date.now(), at: "happened", says })} primary={!movedOrConfirm && unsure.length === 0 && i === 0} />)}

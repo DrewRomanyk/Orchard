@@ -1,0 +1,411 @@
+// Decides: data, rights, start
+//! One review, on the opened pull request. Only the Host combines Git's
+//! comparison with a reading from the program and the proof in the Store.
+
+use orchard_core::{
+    artifact::Value,
+    merging::confirmed::{Progress, Step},
+    review::Scope,
+};
+use orchard_packs::Comparison;
+use orchard_runner::Commit;
+use orchard_store as store;
+use std::sync::Arc;
+
+use super::{
+    Orchard, Reply, SPACE,
+    acting::{self, Asked, Last, account_of},
+    kinds::Known,
+    nothing_here,
+    owner::{did, outdated, tap},
+    runner,
+    runs::now,
+    sending::blocked,
+};
+use crate::types::{Artifact, ConfirmMerge, MergeOffer, MergeReview, WithdrawMerge};
+
+pub(super) struct Read {
+    subject: store::MergeSubject,
+    pub comparison: Comparison,
+    target: store::MergeTarget,
+    artifact: String,
+    kind: store::OfKind,
+    places: Vec<store::OfKind>,
+}
+
+impl Read {
+    fn at(&self) -> store::ReviewAt<'_> {
+        store::ReviewAt {
+            task: &self.subject.task,
+            artifact: &self.artifact,
+            sending: &self.subject.sending,
+            result: &self.subject.result,
+            target: &self.target,
+            kind: &self.kind,
+            places: &self.places,
+        }
+    }
+}
+
+pub(super) struct Order {
+    pub read: Read,
+    number: i64,
+    action: Step,
+}
+
+impl Order {
+    pub fn step<'a>(&'a self, operation: &'a str) -> store::ConfirmedStep<'a> {
+        store::ConfirmedStep {
+            number: self.number,
+            step: self.action,
+            at: self.read.at(),
+            operation,
+        }
+    }
+}
+
+impl Orchard {
+    pub(super) async fn merge_offer(
+        &self,
+        known: Option<&Arc<Known>>,
+        there: &store::ArtifactView,
+    ) -> Reply<Option<MergeOffer>> {
+        if there.kind != "orchard/pull-request" {
+            return Ok(None);
+        }
+        if let Some(yes) = self
+            .store
+            .confirmation(SPACE, &there.id)
+            .await?
+            .filter(|x| x.ended.is_none())
+        {
+            let (message, withdraw) = match yes.progress {
+                Progress::InQueue => ("The merge was sent. Look again to see how it ended.", false),
+                Progress::Running(Step::Merge) | Progress::Unsure(Step::Merge) => (
+                    "The merge may be on its way. Orchard will check before doing anything else.",
+                    false,
+                ),
+                Progress::Running(Step::MakeReady) | Progress::Unsure(Step::MakeReady) => {
+                    ("Orchard is checking whether it is ready for review.", true)
+                }
+                Progress::Ended => (
+                    "It could not go through. Withdraw this confirmation to review it again.",
+                    true,
+                ),
+                _ => (
+                    "You agreed to this merge. It waits for a fresh look, checks, reviews and the end of any hold.",
+                    true,
+                ),
+            };
+            return Ok(Some(MergeOffer {
+                number: yes.target.number,
+                task_id: yes.task,
+                waiting: Some(message.into()),
+                withdraw: withdraw.then_some(yes.number),
+            }));
+        }
+        if !known.is_some_and(|k| k.kind.checks_comparison && k.can_name_actions(there))
+            || !matches!(there.fields.get("state"),Some(Value::Text(s)) if s=="open")
+        {
+            return Ok(None);
+        }
+        Ok(self
+            .store
+            .merge_subject(SPACE, &there.id)
+            .await?
+            .map(|s| MergeOffer {
+                task_id: s.task,
+                number: s.number,
+                withdraw: None,
+                waiting: None,
+            }))
+    }
+
+    async fn read_merge(&self, known: &Arc<Known>, there: &store::ArtifactView) -> Reply<Read> {
+        if there.kind != "orchard/pull-request"
+            || !known.kind.checks_comparison
+            || !known.can_name_actions(there)
+        {
+            return Err(blocked(
+                "Look again with the approved pull request program.",
+            ));
+        }
+        let subject = self
+            .store
+            .merge_subject(SPACE, &there.id)
+            .await?
+            .ok_or_else(|| outdated("the open change"))?;
+        let account = account_of(there)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| blocked("Sign in and look again."))?;
+        let (who, id, version) = (account.clone(), there.theirs.clone(), there.version.clone());
+        let comparison = self
+            .ask_kind(known, move |kind, ask| {
+                kind.comparison(ask, &id, &version, &who)
+            })
+            .await
+            .map_err(blocked)?
+            .map_err(|_| blocked("The pull request could not be compared. Look again."))?;
+        let method = match there.fields.get("merge_methods") {
+            Some(Value::Text(methods)) => methods
+                .split(", ")
+                .find(|s| matches!(*s, "squash" | "merge" | "rebase")),
+            _ => None,
+        }
+        .ok_or_else(|| blocked("The repository has no known way to merge this change."))?;
+        let copy = self.copy_of(&subject.project).await?;
+        let (from, head) = (comparison.from.clone(), comparison.head.clone());
+        let difference =
+            runner(move || copy.own_difference(&Commit::parse(&from)?, &Commit::parse(&head)?))
+                .await?;
+        let target = store::MergeTarget {
+            head: comparison.head.clone(),
+            base: comparison.base.clone(),
+            tip: comparison.tip.clone(),
+            from: comparison.from.clone(),
+            difference,
+            repository: comparison.repository.clone(),
+            number: comparison.number,
+            account,
+            method: method.into(),
+            queue: comparison.queue,
+        };
+        Ok(Read {
+            subject,
+            comparison,
+            target,
+            kind: known.of_kind(there),
+            artifact: there.id.clone(),
+            places: known.draft_places(there),
+        })
+    }
+
+    pub(super) async fn open_merge(&self, artifact: &str) -> Reply<MergeReview> {
+        let _turn = self.artifacts.turn(artifact).await;
+        let all = self.all_kinds().await?;
+        let there = self
+            .store
+            .artifact(SPACE, artifact)
+            .await?
+            .ok_or_else(|| nothing_here("artifact"))?
+            .artifact;
+        let known = all.usable(&there.kind)?;
+        let read = self.read_merge(known, &there).await?;
+        let basis = self
+            .store
+            .merge_basis(SPACE, read.at())
+            .await?
+            .ok_or_else(|| outdated("the review"))?;
+        let t = &read.target;
+        let head = t.head.clone();
+        let copy = self.copy_of(&read.subject.project).await?;
+        let changes = self
+            .compare(copy, head.clone(), t.from.clone(), move |_| {
+                Commit::parse(&head).map(Some)
+            })
+            .await?;
+        let hold = self.on_hold(known, &there).await?;
+        let clear = basis.reviewed && basis.scope == Scope::Inside;
+        let shown = (clear && basis.checked).then(|| basis.shown(&read.at()));
+        let acceptance = match basis.accepted {
+            true => "Already accepted. This gives permission for this merge alone.",
+            false => {
+                "This accepts the result, makes the draft ready if needed and permits this merge alone."
+            }
+        };
+        let reviews = match (basis.reviewed, basis.scope) {
+            (_, Scope::Outside) => {
+                "The review found work outside the design. Review the result again."
+            }
+            (_, Scope::Unknown) => "The review has not confirmed the scope of this work.",
+            (false, _) => "A required review has not cleared this work.",
+            _ => "The required reviews cleared these files within the design.",
+        };
+        let method = if t.queue {
+            "Repository merge queue"
+        } else {
+            &t.method
+        };
+        let task = self.full_task(&read.subject.task).await?;
+        let phase =
+            task.phase_details
+                .into_iter()
+                .find(|phase| {
+                    phase.result.as_ref().is_some_and(|r| {
+                        r.id == read.subject.result && r.publication == basis.design
+                    })
+                })
+                .ok_or_else(|| outdated("the result"))?;
+        let result = phase.result.ok_or_else(|| outdated("the result"))?;
+        let evidence = phase
+            .evidence
+            .into_iter()
+            .filter(|one| {
+                one.commit == result.commit
+                    && (one.result_id.as_ref() == Some(&result.id)
+                        || (one.result_id.is_none() && one.current))
+            })
+            .collect();
+        let fact = |key| match there.fields.get(key) {
+            Some(Value::Text(value)) => value.replace('_', " "),
+            _ => "unknown".into(),
+        };
+        let conditions = format!(
+            "Repository checks: {}. Review: {}. Merge: {}. Orchard waits for repository checks, reviews and holds. A new commit, target branch, difference or change of terms needs another confirmation. Withdrawing leaves acceptance and readiness in place. Your rules stay as they are.",
+            fact("checks"),
+            fact("review"),
+            fact("merge")
+        );
+        Ok(MergeReview {
+            number: t.number,
+            task_id: read.subject.task,
+            result_id: read.subject.result,
+            design: basis.design,
+            summary: read.subject.summary,
+            repository: t.repository.clone(),
+            account: there.acts_as.clone().unwrap_or_else(|| t.account.clone()),
+            head: t.head.clone(),
+            base: t.base.clone(),
+            tip: t.tip.clone(),
+            method: method.into(),
+            changes,
+            gaps: result.gaps,
+            evidence,
+            acceptance: acceptance.into(),
+            checks: if basis.checked {
+                "The project checks passed."
+            } else {
+                "Run the project checks and fix any failures."
+            }
+            .into(),
+            reviews: reviews.into(),
+            conditions,
+            hold,
+            shown,
+        })
+    }
+
+    pub(super) async fn accept_and_merge(
+        &self,
+        owner: &str,
+        artifact: &str,
+        yes: ConfirmMerge,
+    ) -> Reply<Artifact> {
+        let turn = self.artifacts.turn(artifact).await;
+        let all = self.all_kinds().await?;
+        self.look_with(&turn, &all, artifact).await?;
+        let there = self
+            .store
+            .artifact(SPACE, artifact)
+            .await?
+            .ok_or_else(|| nothing_here("artifact"))?
+            .artifact;
+        let read = self.read_merge(all.usable(&there.kind)?, &there).await?;
+        let owner_turn = self.owner_turn.lock().await;
+        did(self
+            .store
+            .confirm_merge(tap(owner, &yes.request_id), read.at(), &yes.shown)
+            .await?)?;
+        drop(owner_turn);
+        drop(turn);
+        self.changed();
+        self.rules_soon(artifact);
+        self.show_artifact(&all, artifact).await
+    }
+
+    pub(super) async fn take_back_merge(
+        &self,
+        owner: &str,
+        artifact: &str,
+        end: WithdrawMerge,
+    ) -> Reply<Artifact> {
+        let turn = self.owner_turn.lock().await;
+        did(self
+            .store
+            .withdraw_merge(
+                tap(owner, &end.request_id),
+                &end.task_id,
+                artifact,
+                end.number,
+            )
+            .await?)?;
+        drop(turn);
+        self.changed();
+        self.show_artifact(&self.all_kinds().await?, artifact).await
+    }
+
+    pub(super) async fn continue_merge(&self, artifact: &str) -> Reply<()> {
+        let Some(yes) = self.store.confirmation(SPACE, artifact).await? else {
+            return Ok(());
+        };
+        if !matches!(yes.progress, Progress::Pending | Progress::MadeReady) {
+            return Ok(());
+        }
+        let turn = self.artifacts.turn(artifact).await;
+        let all = self.all_kinds().await?;
+        // Another turn may just have made it ready. Its receipt alone
+        // does not say whether the source has since made it a draft again.
+        self.look_with(&turn, &all, artifact).await?;
+        let there = self
+            .store
+            .artifact(SPACE, artifact)
+            .await?
+            .ok_or_else(|| nothing_here("artifact"))?
+            .artifact;
+        let known = all.usable(&there.kind)?;
+        let read = self.read_merge(known, &there).await?;
+        let (step, name) = match there.fields.get("draft") {
+            Some(Value::YesNo(true)) => (Step::MakeReady, "make_ready"),
+            Some(Value::YesNo(false)) => (Step::Merge, "merge"),
+            _ => return Ok(()),
+        };
+        let action = known
+            .action_at(&there, name)
+            .ok_or_else(|| nothing_here("action"))?;
+        if action.runs != name
+            || action.only_asks()
+            || !action.did_it
+            || !known.kind.asks_before.contains(name)
+            || known.impossible(&there, &action).is_some()
+        {
+            return Ok(());
+        }
+        acting::can_happen(&action)?;
+        let input = read.target.input(step);
+        if acting::sent(&action, &input, &there.version)? != input {
+            return Ok(());
+        }
+        let words = acting::words(&action, &input, acting::posting_name(&there));
+        let operation = acting::operation();
+        let order = Order {
+            read,
+            number: yes.number,
+            action: step,
+        };
+        let owner_turn = self.owner_turn.lock().await;
+        let Some(id) = self
+            .store
+            .begin_confirmed(SPACE, &order.step(&operation), &words, now())
+            .await?
+        else {
+            return Ok(());
+        };
+        drop(owner_turn);
+        let asked = Asked {
+            id: Some(id),
+            account: account_of(&there),
+            theirs: there.theirs,
+            version: there.version,
+            only_asks: false,
+            runs: action.runs,
+            did_it: true,
+            input,
+            settings: order.read.kind.settings.clone(),
+            merges: true,
+            operation,
+            last: Last::Confirmed(Box::new(order)),
+        };
+        self.carry_out(known, asked, artifact, turn).await;
+        Ok(())
+    }
+}

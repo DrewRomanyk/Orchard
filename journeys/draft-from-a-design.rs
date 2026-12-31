@@ -2214,3 +2214,236 @@ fn the_release_warns_while_a_push_has_no_answer() {
     host.stop();
     assert_eq!(desk.merges(), 1);
 }
+/// The same folder-backed service as the draft tests, with a comparison and the
+/// two permissions that the pull request program asks before it writes.
+fn reviewed_change() -> (Desk, Orchard, String, String, Hold) {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    let folder = desk.place.data().join("kinds/pull");
+    let name = "orchard/pull-request";
+    let manifest = folder.join("kind.json");
+    let mut kind: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    kind["name"] = name.into();
+    kind["comparison"] = true.into();
+    kind["draft"]["ends"] = "make_ready".into();
+    kind["actions"][1]["name"] = "make_ready".into();
+    for i in [0, 1] {
+        kind["actions"][i]["didIt"] = true.into();
+    }
+    kind["actions"][0]["input"] = json!([
+        {"name":"method","title":"Method","type":"choice","values":["squash","merge","rebase"]},
+        {"name":"base","title":"Target","type":"text"}
+    ]);
+    for (field, of) in [
+        ("base", "text"),
+        ("merge_methods", "text"),
+        ("merge", "text"),
+        ("in_queue", "yes_no"),
+        ("auto_merge", "yes_no"),
+    ] {
+        kind["fields"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name":field,"title":field,"type":of}));
+    }
+    kind["fields"][0]["values"] = json!(["open", "closed", "merged"]);
+    fs::write(manifest, kind.to_string()).unwrap();
+    let file = folder.join("main.mjs");
+    let base = desk.place.git(&["rev-parse", "main"]);
+    let source=fs::read_to_string(&file).unwrap().replace("against: 0,",r#"base: one.base.ref, merge_methods: "squash", merge: "ready", in_queue: false, auto_merge: false, against: 0,"#)
+        .replace("entries: [], data: {}",r#"entries: [], data: {account:"kim"}"#)
+        .replace("  case \"act\":", &format!(r#"  case "comparison":
+    say({{comparison:{{repository:"tide/timer",number:7,head:all()[0].head.sha,base:all()[0].base.ref,tip:"{0}",from:"{0}",queue:false}}}});
+    break;
+  case "did_it":
+    say(is("done") ? {{did:{{says:"Merged."}}}} : {{unsure:"Still looking."}});
+    break;
+  case "act":
+    if (!asked.comparison) throw Error("no comparison");
+    say({{prepareMerge:true}});
+    if (!line().ready) {{say({{refused:"No."}});break;}}"#,base.trim()))
+        .replace("asked.action === \"ready\"", "asked.action === \"make_ready\"")
+        .replace("    say({ did: { says: asked.action",r#"    if (asked.action === "merge") {
+      writeFileSync(here("all"),JSON.stringify(all().map(one=>({...one,state:"merged"}))));
+      writeFileSync(here("kind-done"),"");
+      if (is("wait")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000);
+    }
+    say({ did: { says: asked.action"#);
+    fs::write(file, source).unwrap();
+    // The built-in pull request program comes from beside the executable.
+    // A kind added under the data folder cannot replace it.
+    let home = desk.place.path("build");
+    let program = home.join("orchard");
+    fs::create_dir_all(home.join("kinds")).unwrap();
+    written_program::copy_program(&own(env!("CARGO_BIN_EXE_orchard")), &program);
+    let built = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for part in ["packs", "extensions"] {
+        let status = std::process::Command::new("cp")
+            .arg("-R")
+            .arg(built.join(part))
+            .arg(&home)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    fs::rename(folder, home.join("kinds/pull-request")).unwrap();
+    let (at, stop) = Hold::at(&desk.place, "a merge asks to send");
+    let host = Orchard::start_with(&program, &desk.place, &[("ORCHARD_HOLD_AT", &at)]);
+    agree_to(&host, name);
+    let project = project(&host, &desk, PASSES);
+    let task = drafts(&host, &project, "Alarms");
+    let sent = has(&desk, &host, &task, &hands_in(&host, &task));
+    host.accept(&task, "Implement", true);
+    host.start_phase(&task, "Verify");
+    host.until_status(&task, "Verify", "result");
+    host.accept(&task, "Verify", true);
+    host.start_phase(&task, "Review");
+    host.until_status(&task, "Review", "result");
+    host.until(&task, "Review", checks_ended);
+    let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+    host.tap(&format!("{at}/look"), &json!({}));
+    (desk, host, task, at, stop)
+}
+
+#[test]
+fn a_confirmation_makes_the_reviewed_change_ready_and_merges_it_once() {
+    let (desk, host, task, at, _) = reviewed_change();
+    let shown = host.get(&format!("{at}/review-merge"));
+    assert_eq!(shown["number"], 7, "{shown}");
+    assert_eq!(shown["head"], shown["changes"]["to"]);
+    let yes = json!({"shown":text(&shown["shown"])});
+    host.tap(&format!("{at}/confirm-merge"), &yes);
+    until("one merge", || desk.merges() == 1);
+    host.tap(&format!("{at}/look"), &json!({}));
+    assert_eq!(
+        host.task(&task)["pullRequest"]["artifactId"],
+        at.rsplit('/').next().unwrap()
+    );
+    host.stop();
+    assert_eq!(desk.read("make_readys").lines().count(), 1);
+    assert_eq!(desk.merges(), 1);
+    assert!(
+        desk.place
+            .rows("SELECT artifact FROM draft_yeses")
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_hold_after_confirmation_waits_for_release_and_a_fresh_look() {
+    let (desk, host, _, at, stop) = reviewed_change();
+    let shown = host.get(&format!("{at}/review-merge"));
+    stop.on();
+    host.tap(
+        &format!("{at}/confirm-merge"),
+        &json!({"shown":text(&shown["shown"])}),
+    );
+    stop.until_there();
+    let page = host.tap(&format!("{at}/hold"), &json!({}));
+    stop.go_on();
+    assert!(
+        text(&page["hold"]["afterHold"]).contains("confirmed"),
+        "{page}"
+    );
+    assert_eq!(desk.merges(), 0);
+    assert!(desk.read("make_readys").is_empty());
+    host.tap(
+        &format!("{at}/hold/end"),
+        &json!({"number":page["hold"]["own"]["number"],"afterHold":page["hold"]["afterHold"]}),
+    );
+    until("the confirmed merge after release", || desk.merges() == 1);
+    host.stop();
+    assert_eq!(desk.merges(), 1);
+    assert_eq!(desk.read("make_readys").lines().count(), 1);
+}
+
+#[test]
+fn changing_the_target_and_back_never_renews_the_confirmation() {
+    let (desk, host, _, at, _) = reviewed_change();
+    host.tap(&format!("{at}/hold"), &json!({}));
+    let shown = host.get(&format!("{at}/review-merge"));
+    host.tap(
+        &format!("{at}/confirm-merge"),
+        &json!({"shown":text(&shown["shown"])}),
+    );
+    for base in ["other", "main"] {
+        at_github(&desk, |one| one["base"]["ref"] = base.into());
+        host.tap(&format!("{at}/look"), &json!({}));
+    }
+    assert_eq!(desk.place.rows("SELECT ended FROM merge_yes"), ["terms"]);
+    let now = host.get(&at);
+    host.tap(
+        &format!("{at}/hold/end"),
+        &json!({"number":now["hold"]["own"]["number"],"afterHold":now["hold"]["afterHold"]}),
+    );
+    host.tap(&format!("{at}/look"), &json!({}));
+    host.stop();
+    assert!(desk.read("make_readys").is_empty());
+    assert_eq!(desk.merges(), 0);
+}
+
+#[test]
+fn a_restart_after_the_confirmed_merge_asks_for_the_answer_without_sending_again() {
+    let (desk, host, _, at, _) = reviewed_change();
+    let shown = host.get(&format!("{at}/review-merge"));
+    desk.set("kind-wait", true);
+    host.tap(
+        &format!("{at}/confirm-merge"),
+        &json!({"shown":text(&shown["shown"])}),
+    );
+    until("the merge reached its source", || {
+        desk.github.join("kind-done").exists()
+    });
+    host.stop_with("-KILL");
+    desk.set("kind-wait", false);
+    let host = Orchard::start_with(&desk.place.path("build/orchard"), &desk.place, &[]);
+    until("Orchard asks what happened", || {
+        !desk.asked("did_it").is_empty()
+    });
+    let page = host.tap(&format!("{at}/look"), &json!({}));
+    assert!(page["afterDraft"].is_null(), "{page}");
+    host.stop();
+    assert_eq!(desk.merges(), 1);
+    assert_eq!(desk.read("make_readys").lines().count(), 1);
+}
+
+#[test]
+fn withdrawing_a_confirmation_keeps_acceptance_and_does_not_let_a_rule_act() {
+    let (desk, host, task, at, _) = reviewed_change();
+    host.tap(&format!("{at}/hold"), &json!({}));
+    let shown = host.get(&format!("{at}/review-merge"));
+    let page = host.tap(
+        &format!("{at}/confirm-merge"),
+        &json!({"shown": text(&shown["shown"])}),
+    );
+    let number = &page["mergeOffer"]["withdraw"];
+    assert!(number.is_number(), "{page}");
+    let now = host.tap(
+        &format!("{at}/withdraw-merge"),
+        &json!({"number":number,"taskId":task}),
+    );
+    assert!(now["mergeOffer"]["withdraw"].is_null(), "{now}");
+    host.tap(
+        &format!("{at}/hold/end"),
+        &json!({"number":now["hold"]["own"]["number"],"afterHold":now["hold"]["afterHold"]}),
+    );
+    host.tap(&format!("{at}/look"), &json!({}));
+    host.stop();
+    assert_eq!(
+        desk.place.rows("SELECT ended FROM merge_yes"),
+        ["withdrawn"]
+    );
+    assert_eq!(
+        desk.place
+            .rows("SELECT decision FROM results JOIN merge_yes ON results.id=merge_yes.result"),
+        ["accepted"]
+    );
+    assert!(
+        desk.place
+            .rows("SELECT artifact FROM draft_yeses")
+            .is_empty()
+    );
+    assert!(desk.read("make_readys").is_empty());
+    assert_eq!(desk.merges(), 0);
+}

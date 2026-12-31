@@ -31,6 +31,7 @@ pub(super) enum Last {
     Rule(Arc<store::PreparedAction>),
     /// By a rule, for a program that asks nothing before it writes.
     Began(Box<store::OfKind>),
+    Confirmed(Box<super::confirmed::Order>),
     Tap(Box<store::OfKind>),
     Rollout,
     /// The owner deletes a flag for good, see [`Orchard::end_by_owner`]. This is the rollout, and what their
@@ -352,6 +353,7 @@ impl Orchard {
                             id = Some(saved?);
                             fault::point("a rule began");
                         }
+                        Last::Confirmed(_) => {}
                         Last::Tap(of_kind) => {
                             if !host
                                 .block_on(orchard.store.send_tapped(
@@ -390,6 +392,19 @@ impl Orchard {
                 }
                 if send && asked.merges {
                     fault::point("a merge asks to send");
+                    if let Last::Confirmed(order) = &asked.last {
+                        let id = id.as_deref().ok_or("Missing confirmation.")?;
+                        if orchard.is_closing() {
+                            return Err("Orchard is stopping.".into());
+                        }
+                        let checking = order.step(&asked.operation);
+                        let may = orchard.store.send_confirmed(SPACE, id, &checking);
+                        if !host.block_on(may).map_err(|_| "The last check failed.")? {
+                            return Err("The confirmation no longer allows this action.".into());
+                        }
+                        fault::point("a merge was sent");
+                        return Ok(());
+                    }
                     let (of_kind, plan) = match &asked.last {
                         Last::Rule(plan) => (plan.kind(), Some(plan.as_ref())),
                         Last::Tap(kind) => (kind.as_ref(), None),
@@ -427,7 +442,10 @@ impl Orchard {
                 },
                 &asked.of(),
                 asked.account.as_deref(),
-                None,
+                match &asked.last {
+                    Last::Confirmed(order) => Some(&order.read.comparison),
+                    _ => None,
+                },
                 &mut decide,
             ),
             };

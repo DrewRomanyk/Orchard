@@ -3801,9 +3801,16 @@ WHEN new.later IS NOT NULL OR new.stood IS NOT 'open' OR NOT new.as_sent OR new.
         WHERE space = new.space AND sending = new.id AND ended IS NULL;
 END;
 
-CREATE TRIGGER IF NOT EXISTS merge_yes_new_head AFTER UPDATE OF version, drafted_again ON artifacts
-WHEN new.version <> old.version OR new.drafted_again <> old.drafted_again BEGIN
-    UPDATE merge_yes SET ended = iif(new.version <> old.version, 'head', 'draft')
+CREATE TRIGGER IF NOT EXISTS merge_yes_new_head AFTER UPDATE OF version, drafted_again, fields, data ON artifacts
+WHEN new.version <> old.version OR new.drafted_again <> old.drafted_again
+    OR new.fields->>'state' IN ('merged', 'closed')
+    OR new.fields->>'base' IS NOT old.fields->>'base'
+    OR new.data->>'account' IS NOT old.data->>'account' BEGIN
+    UPDATE merge_yes SET ended = CASE
+            WHEN new.version <> old.version THEN 'head'
+            WHEN new.drafted_again <> old.drafted_again THEN 'draft'
+            WHEN new.fields->>'state' IN ('merged','closed') THEN new.fields->>'state'
+            ELSE 'terms' END
         WHERE space = new.space AND artifact = new.id AND ended IS NULL;
 END;
 

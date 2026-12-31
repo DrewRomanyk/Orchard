@@ -61,6 +61,7 @@ const ANSWERS: Record<string, string> = {
   "/api/artifacts/find": "Found",
   "/api/artifacts/would": "WouldAct",
   "/api/artifacts/*": "Artifact",
+  "/api/artifacts/*/review-merge": "MergeReview",
   "/api/projects/*/rules": "Rules",
   "/api/projects/*/may-create": "MayCreate",
   "/api/projects/*/may-draft": "MayDraft",

@@ -839,6 +839,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         place_before: None,
         by_itself: None,
         after_draft: None,
+        merge_offer: None,
         hold: None,
         ..artifact()
     };
@@ -950,6 +951,17 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
             [summaries, vec![json(&new_one)]].concat(),
         ),
         ("Artifact", vec![json(&artifact()), json(&bare)]),
+        (
+            "MergeReview",
+            vec![
+                json(&merge_review()),
+                json(&MergeReview {
+                    hold: None,
+                    shown: None,
+                    ..merge_review()
+                }),
+            ],
+        ),
         ("ArtifactField", vec![json(&artifact_field()), json(&field)]),
         ("ArtifactStep", vec![json(&artifact_step()), json(&step)]),
         ("ArtifactEntry", vec![json(&artifact_entry()), json(&entry)]),
@@ -1054,6 +1066,7 @@ const PARTS: &[&str] = &[
     "AllowsDrafts",
     "MayCreateNow",
     "MergeHold",
+    "MergeOffer",
     "NeededHere",
     "OverrideProblem",
     "OwnHold",
@@ -1314,6 +1327,8 @@ fn the_host_reads_what_the_client_sends() {
             "RemoveOverride" => reads::<RemoveOverride>(name, &body, required),
             "ConfirmPlace" => reads::<ConfirmPlace>(name, &body, required),
             "YesAfterDraft" => reads::<YesAfterDraft>(name, &body, required),
+            "ConfirmMerge" => reads::<ConfirmMerge>(name, &body, required),
+            "WithdrawMerge" => reads::<WithdrawMerge>(name, &body, required),
             "HoldMerge" => reads::<HoldMerge>(name, &body, required),
             "EndHold" => reads::<EndHold>(name, &body, required),
             "TakeBackKind" => reads::<TakeBackKind>(name, &body, required),

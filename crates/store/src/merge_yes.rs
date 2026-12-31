@@ -1,3 +1,4 @@
+// Decides: data, rights, start
 //! The owner's confirmation of a single published change. A reading identifies the files,
 //! proof and rules. Only the Host can also compare the work with the repository.
 

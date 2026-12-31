@@ -523,6 +523,8 @@ sent! {
         /// It is a draft, or was one and the owner did not say yes to what is there now. No rule acts
         /// until then.
         after_draft: AfterDraft,
+        /// The change can be opened for review. This carries no permission.
+        merge_offer: MergeOffer,
         /// Absent if nothing here merges it, or if it is merged already.
         hold: MergeHold,
     }
@@ -558,6 +560,39 @@ sent! {
         /// The title of the other artifact on which the owner set it, if that is not this one. It is the same
         /// change, and the hold ends there. Empty if the project of that one is deleted.
         on: String,
+    }
+
+    struct MergeOffer {
+        task_id: Id,
+        number: i64,
+        ;
+        waiting: String,
+        withdraw: i64,
+    }
+
+    /// Only from opening this change, never from its summary.
+    struct MergeReview {
+        number: i64,
+        task_id: Id,
+        result_id: Id,
+        design: i64,
+        summary: String,
+        repository: String,
+        account: String,
+        head: String,
+        base: String,
+        tip: String,
+        method: String,
+        changes: Changes,
+        evidence: Vec<Evidence>,
+        gaps: Vec<String>,
+        acceptance: String,
+        checks: String,
+        reviews: String,
+        conditions: String,
+        ;
+        hold: String,
+        shown: String,
     }
 
     struct AfterDraft {
@@ -980,6 +1015,9 @@ received! {
         /// refuses. Absent like an empty list.
         by_itself: Option<Vec<ActsThen>>,
     }
+
+    struct ConfirmMerge { request_id: RequestId, shown: String, }
+    struct WithdrawMerge { request_id: RequestId, number: i64, task_id: Id, }
 
     /// Nothing merges it from then on, also no tap. It counts from an old page too.
     struct HoldMerge { request_id: RequestId, }

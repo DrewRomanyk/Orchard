@@ -872,6 +872,9 @@ impl Orchard {
             if self.is_closing() {
                 return;
             }
+            if let Err(refusal) = self.continue_merge(id).await {
+                eprintln!("A confirmed merge could not continue: {}", refusal.message);
+            }
             if let Err(refusal) = self.act_by_rules_at(id, false).await {
                 eprintln!("A rule could not act: {}", refusal.message);
             }

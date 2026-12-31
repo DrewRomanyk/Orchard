@@ -305,6 +305,12 @@
         ]
       }
     ],
+    "mergeOffer": {
+      "number": 4,
+      "taskId": "t1",
+      "waiting": "Waiting for checks.",
+      "withdraw": 1
+    },
     "more": true,
     "news": [
       {

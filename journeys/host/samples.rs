@@ -2016,6 +2016,11 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "YesAfterDraft",
             json!({"requestId": "1", "version": "9c1d", "reading": 3, "again": 1, "byItself": [acts_then()]}),
         ),
+        ("ConfirmMerge", json!({"requestId":"1","shown":"this"})),
+        (
+            "WithdrawMerge",
+            json!({"requestId":"1","taskId":"t1","number":1}),
+        ),
         ("HoldMerge", json!({"requestId": "1"})),
         (
             "EndHold",
@@ -2781,6 +2786,31 @@ pub fn could_wait() -> CouldWait {
         step: StepKind::Phase,
         phase: Some(s("Build")),
         not: vec![circle],
+    }
+}
+
+pub fn merge_review() -> MergeReview {
+    MergeReview {
+        number: 4,
+        task_id: s("t1"),
+        result_id: s("r1"),
+        design: 1,
+        summary: s("Done"),
+        repository: s("a/b"),
+        account: s("owner"),
+        head: s("head"),
+        base: s("main"),
+        tip: s("tip"),
+        method: s("squash"),
+        changes: changes(),
+        evidence: vec![],
+        gaps: vec![],
+        acceptance: s("Accepts this result."),
+        checks: s("Passed"),
+        reviews: s("Clear"),
+        conditions: s("Waits for the checks."),
+        hold: Some(s("On hold.")),
+        shown: Some(s("this")),
     }
 }
 
@@ -3597,6 +3627,12 @@ pub fn artifact() -> Artifact {
                     ..merges()
                 },
             ],
+        }),
+        merge_offer: Some(MergeOffer {
+            number: 4,
+            task_id: s("t1"),
+            waiting: Some(s("Waiting for checks.")),
+            withdraw: Some(1),
         }),
         hold: Some(MergeHold {
             taken_back: None,

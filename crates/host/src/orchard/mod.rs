@@ -17,6 +17,7 @@ mod brief;
 mod bundles;
 mod came_back;
 mod checks;
+mod confirmed;
 mod conversations;
 mod demo;
 mod disk_room;

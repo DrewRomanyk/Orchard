@@ -675,6 +675,8 @@ export type Artifact = {
    * until then.
    */
   afterDraft?: AfterDraft,
+  /** The change can be opened for review. This carries no permission. */
+  mergeOffer?: MergeOffer,
   /** Absent if nothing here merges it, or if it is merged already. */
   hold?: MergeHold,
   id: string,
@@ -1505,6 +1507,11 @@ export type ConditionHere = {
   says: string,
   /** Absent if nobody knows it now. Then it does not hold. */
   holds?: boolean,
+};
+
+export type ConfirmMerge = {
+  requestId: string,
+  shown: string,
 };
 
 export type ConfirmPlace = {
@@ -3401,6 +3408,37 @@ export type MergeHold = {
    * Orchard knows of a hold on the same change. Empty if its kind does not say.
    */
   there?: string,
+};
+
+export type MergeOffer = {
+  taskId: string,
+  number: number,
+  waiting?: string,
+  withdraw?: number,
+};
+
+/** Only from opening this change, never from its summary. */
+export type MergeReview = {
+  number: number,
+  taskId: string,
+  resultId: string,
+  design: number,
+  summary: string,
+  repository: string,
+  account: string,
+  head: string,
+  base: string,
+  tip: string,
+  method: string,
+  changes: Changes,
+  evidence: Array<Evidence>,
+  gaps: Array<string>,
+  acceptance: string,
+  checks: string,
+  reviews: string,
+  conditions: string,
+  hold?: string,
+  shown?: string,
 };
 
 export type Message = {
@@ -6580,6 +6618,12 @@ export type WithThread = {
   newest: number,
 };
 
+export type WithdrawMerge = {
+  requestId: string,
+  number: number,
+  taskId: string,
+};
+
 export type WithoutMerge = {
   says: string,
   /**
@@ -6843,7 +6887,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   ArchivedProject: { identity: "ProjectIdentity" },
   Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "UnfinishedRequest", flags: "WatchedFlag" },
-  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", rulesRest: "RulesRest", kept: "KeptForPerson", panel: "PanelAt", byItself: "ActsThen", afterDraft: "AfterDraft", hold: "MergeHold", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
+  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", rulesRest: "RulesRest", kept: "KeptForPerson", panel: "PanelAt", byItself: "ActsThen", afterDraft: "AfterDraft", mergeOffer: "MergeOffer", hold: "MergeHold", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
   ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen", madeBy: "MadeBy" },
@@ -6986,6 +7030,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   MayDraft: { kept: "KeptForPerson" },
   Measured: { uses: "StorageUse", clearable: "Clearable" },
   MergeHold: { own: "OwnHold" },
+  MergeReview: { changes: "Changes", evidence: "Evidence" },
   Message: { kind: "MessageKind", check: "CheckNews", fate: "Fate" },
   MessageKind: ["decision", "interpretation", "note", "check", "design", "question", "artifact"],
   Models: { models: "OfferedModel" },

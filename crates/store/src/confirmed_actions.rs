@@ -1,3 +1,4 @@
+// Decides: data, rights, start
 //! A confirmation can survive a wait, but never a second send. Its receipts
 //! are ordinary artifact actions, so recovery asks the same program what it did.
 
