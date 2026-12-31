@@ -249,8 +249,12 @@ pub fn rollout(host: &Orchard, task: &str) -> Value {
 /// once Orchard has seen its move, so whoever turns the clock before that turns it for the step before.
 pub fn until_share(shop: &Shop, host: &Orchard, task: &str, share: i64) -> Value {
     until_seen(host, task, |one| {
-        let is_seen = one["moves"][0]["seen"] != false;
-        shop.flag() == (true, share) && one["state"] == "opens" && is_seen
+        // The file can change after we read the page, so the page has to name the share too.
+        // After another approval there is no move yet: only `false` says that one is under way.
+        one["state"] == "opens"
+            && one["share"] == format!("{share}%")
+            && one["moves"][0]["seen"] != false
+            && shop.flag() == (true, share)
     })
 }
 
