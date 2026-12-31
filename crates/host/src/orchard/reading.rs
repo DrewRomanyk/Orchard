@@ -4,11 +4,11 @@
 
 use std::{collections::BTreeSet, mem::take};
 
-use orchard_core::{delivery::RESULT, touched::Touched};
+use orchard_core::{delivery::RESULT, review::Word, touched::Touched};
 use orchard_runner::{Changes, Commit, steers};
-use orchard_store::{Batch, Ran, Steered, Worker, Wrote};
+use orchard_store::{Batch, Finding, Ran, Steered, Weight, Worker, Wrote};
 
-use super::{Orchard, Reply, SPACE, nothing_here, runner, show};
+use super::{Orchard, Reply, SPACE, nothing_here, review_text::named_place, runner, show};
 use crate::{
     desk::{About, ResultPiece, ResultToRead},
     worker::is_part,
@@ -216,6 +216,24 @@ fn named(about: About, name: String, text: String) -> ResultPiece {
     }
 }
 
+/// A clear review can still have found small things. Whoever says yes to it reads them first.
+fn says_of(phase: &str, word: Word, findings: &[Finding]) -> String {
+    let mut says = format!("{phase}: {}", word.name());
+    for (one, number) in findings.iter().zip(1..) {
+        let place = one.place.as_ref();
+        let place = place.map(|(file, line)| format!(", {}", named_place(file, *line)));
+        let weight = match one.weight {
+            Weight::Blocks => "blocks",
+            Weight::Matters => "matters",
+            Weight::Small => "small",
+        };
+        let place = place.unwrap_or_default();
+        let (text, evidence) = (one.text.trim(), one.evidence.trim());
+        says += &format!("\nFinding {number}, {weight}{place}: {text}\nEvidence: {evidence}");
+    }
+    says
+}
+
 /// One line for each, or these words if there is none.
 fn lines(all: impl Iterator<Item = String>, none: &str) -> String {
     let all: Vec<_> = all.collect();
@@ -376,7 +394,7 @@ impl Orchard {
                 && theirs.commit == found.commit
                 && theirs.publication == found.publication;
             let word = theirs.review.filter(|_| same)?;
-            Some(format!("{}: {}", one.name, word.name()))
+            Some(says_of(&one.name, word, &theirs.findings))
         });
         // An earlier save says nothing about this one.
         let evidence = about.evidence.iter().filter(|one| one.current);

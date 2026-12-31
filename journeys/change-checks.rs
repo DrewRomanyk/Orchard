@@ -819,7 +819,7 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
     let always = format!(r#"[["start","{phase}","base"],["codex",1,0],[[],[]]]"#);
     assert_eq!(stored, always, "as it was always stored");
     let before = "DROP TRIGGER interrupts_lead_changed; DROP TRIGGER limit_choices_end;
-        DROP TRIGGER an_answer_is_about_a_finding;
+        DROP TRIGGER an_answer_is_about_a_finding; DROP TRIGGER an_answer_is_about_a_change;
         DROP TABLE plan_limits;
         ALTER TABLE runs DROP COLUMN asked_model; ALTER TABLE runs DROP COLUMN asked_effort;
         ALTER TABLE beforehand DROP COLUMN asked_model; ALTER TABLE beforehand DROP COLUMN asked_effort;
@@ -1053,6 +1053,7 @@ async fn data_from_before_a_review_had_a_word_goes_on_without_one() -> Result<()
     let desk = Desk::open(&[]).await?;
     let old = desk.approved("Volume").await?;
     let before = "DROP VIEW one_agent; DROP TRIGGER a_review_is_about_one_design;
+        DROP TRIGGER an_answer_is_about_a_change;
         ALTER TABLE phases DROP COLUMN shares_agent;
         ALTER TABLE phases DROP COLUMN review; ALTER TABLE results DROP COLUMN review;
         PRAGMA user_version = 22;";
@@ -1095,7 +1096,7 @@ async fn data_from_before_a_review_had_a_word_goes_on_without_one() -> Result<()
             false => (Misfit::NoReview, Some(Word::Clear), None),
         };
         assert_eq!(finish(wrong).await?, Finished::Misfit(misfit));
-        // Only the review of a pull request has a list of findings.
+        // Only a review has a list of findings.
         let saving = Saving {
             after: 0,
             files: "c1",
@@ -1108,9 +1109,19 @@ async fn data_from_before_a_review_had_a_word_goes_on_without_one() -> Result<()
             text: "A word".into(),
             evidence: "Read it".into(),
         }];
-        let review =
-            (desk.one).finish_review(&worker, saving, "Read it", &[], right, &listed, None);
-        assert_eq!(review.await?, Finished::NoList);
+        if !is_review {
+            let review = (desk.one).finish_review(
+                &worker,
+                saving,
+                "Read it",
+                &[],
+                right,
+                &listed,
+                None,
+                &[],
+            );
+            assert_eq!(review.await?, Finished::NoList);
+        }
         assert_eq!(desk.phase(task, 1).await?.save, None, "nothing was saved");
         let Finished::Proposed(result) = finish(right).await? else {
             panic!("not proposed")

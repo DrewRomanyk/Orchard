@@ -4,6 +4,11 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["summary", "gaps"],
+  "not": {
+    "description": "Send either `findings` or `answered`: a review finds, and the agent that builds answers.",
+    "required": ["findings", "answered"],
+    "properties": { "findings": { "minItems": 1 }, "answered": { "minItems": 1 } }
+  },
   "properties": {
     "summary": {
       "$ref": "#/$defs/text",
@@ -14,11 +19,11 @@
       "type": "array", "items": { "$ref": "#/$defs/text" }, "maxItems": 50, "uniqueItems": true
     },
     "review": {
-      "description": "Only if your brief has `review`, and required then. `clear` if nothing has to be repaired before going on: `gaps` is empty then, and something small stands in `summary`. Otherwise `findings`, with each one in `gaps`, also what you should have looked at and could not. A command that cannot run inside a run is no gap and stands in `summary`.",
+      "description": "Only if your brief has `review`, and required then. `clear` if nothing has to be repaired before going on: `gaps` is empty then, and what you found is all `small`. Otherwise `findings`, with each one in the list `findings`, and in `gaps` what you should have looked at and could not. A command that cannot run inside a run is no gap and stands in `summary`.",
       "enum": ["clear", "findings"]
     },
     "findings": {
-      "description": "Only for the review of a pull request or of a design: what it found, at most 50, the heaviest first. If there are more, say in `gaps` what is left out. Something `small` can stand beside `clear`, anything heavier needs `findings`.",
+      "description": "Only for a review: what it found, at most 50, the heaviest first. If there are more, say in `gaps` what is left out. Something `small` can stand beside `clear`, anything heavier needs `findings`.",
       "type": "array", "maxItems": 50, "uniqueItems": true,
       "items": {
         "type": "object",
@@ -38,6 +43,21 @@
           },
           "text": { "$ref": "#/$defs/text", "description": "What is wrong and who it hurts." },
           "evidence": { "$ref": "#/$defs/text", "description": "How you know." }
+        }
+      }
+    },
+    "answered": {
+      "description": "If your brief has `findings`: what became of each one. The owner sees it beside the finding. One that you leave out stays open. It is your word and no review. Never beside `findings`.",
+      "type": "array", "maxItems": 50, "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["review", "finding", "became", "why"],
+        "properties": {
+          "review": { "$ref": "#/$defs/ref", "description": "The `id` of that review." },
+          "finding": { "description": "Its `number` there.", "type": "integer", "minimum": 1, "maximum": 50 },
+          "became": { "description": "`not_followed` if you decided against it. `answered` if the owner only asked: it stays open.", "enum": ["repaired", "not_followed", "answered"] },
+          "why": { "description": "Where it is repaired, why you did not follow it, or your answer.", "type": "string", "pattern": "\\S", "maxLength": 600 }
         }
       }
     },

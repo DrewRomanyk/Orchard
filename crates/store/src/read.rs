@@ -21,9 +21,10 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 use crate::{
     Named, PluginRun, Steered, Store, archives,
     board::{Board, Look, PlanView},
-    briefs::{self, FindingAnswer},
+    briefs,
     checks::{CheckState, ProjectCheck},
     conversations::{self, SameAgent, could_go_on},
+    findings::{self, ChangeReview, FindingAnswer},
     home::{self, Priorities, Step},
     identities::{self, Identity},
     initiatives::{asking, members},
@@ -474,6 +475,8 @@ pub struct TaskView {
     pub design: Option<String>,
     /// The newest review of each version that has one, in the order of the versions.
     pub design_reviews: Vec<DesignReview>,
+    /// The newest review of the change by each step that is one.
+    pub change_reviews: Vec<ChangeReview>,
     /// What changed since the approved revision, if the newest one is not approved.
     pub edit: Option<Edit>,
     /// The open questions that the next approval closes.
@@ -1217,6 +1220,7 @@ impl Store {
             brief,
             design,
             design_reviews,
+            change_reviews: findings::of_change(&mut tx, space, task).await?,
             edit,
             closes,
             phases,
@@ -1922,7 +1926,7 @@ impl ResultView {
             }),
             None => None,
         };
-        let findings = briefs::in_order(row.try_get("findings")?)?;
+        let findings = findings::in_order(row.try_get("findings")?)?;
         Ok(Self {
             id: row.try_get("id")?,
             generation: row.try_get("generation")?,
