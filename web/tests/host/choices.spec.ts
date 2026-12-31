@@ -20,7 +20,9 @@ test("one tap lets a task wait, and the Host says of the other one why it cannot
     await route.continue();
   });
   let menu = await choices(page, WAIT);
-  await takeRow(menu.getByRole("option", { name: OTHER }));
+  // A late list can stand still while it still refuses a tap meant for what was there before.
+  const ready = menu.locator("[data-slot=command-list]:not([data-moved])");
+  await takeRow(ready.getByRole("option", { name: OTHER }));
   console.log("List refused the tap", await page.getByText("The list had just moved, so nothing was sent.").count(), "writes", orchard.sent().filter(one => one.path.endsWith("/waits")).length);
   await expect(menu).toHaveCount(0);
   await expect(page.getByRole("main")).toContainText(`Writing the brief waits until “${OTHER}” is merged.`);
