@@ -1443,6 +1443,14 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         verdict: Verdict::SendBack,
         note: "Softer",
     };
+    let accept = Decide {
+        verdict: Verdict::Accept {
+            despite_checks: false,
+        },
+        ..back
+    };
+    let said = store.accept_for_sending(tap(), accept, "{}").await?;
+    check("accept_for_sending", said == Tapped::Refused(NO)).await?;
     let from = desk.starts_from().await?;
     let on = GoesOn {
         account: "codex",

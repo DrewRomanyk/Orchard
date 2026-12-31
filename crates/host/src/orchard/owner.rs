@@ -648,6 +648,7 @@ impl Orchard {
         owner: &str,
         phase: &str,
         decision: ResultDecision,
+        pending: Option<&str>,
     ) -> Reply<()> {
         let turn = self.owner_turn.lock().await;
         let tap = tap(owner, &decision.request_id);
@@ -674,9 +675,11 @@ impl Orchard {
         };
         let (findings, continues) = (decision.findings.as_ref(), decision.continues.as_ref());
         let (chosen, asks) = self.sent(tap, findings, continues).await?;
-        let done = match sends(findings, &chosen, continues, &asks) {
-            None => self.store.decide(tap, decide).await?,
-            Some(sends) => self.store.send_back_with(tap, decide, sends).await?,
+        let done = match (sends(findings, &chosen, continues, &asks), pending) {
+            (None, None) => self.store.decide(tap, decide).await?,
+            (None, Some(choice)) => self.store.accept_for_sending(tap, decide, choice).await?,
+            (Some(back), None) => self.store.send_back_with(tap, decide, back).await?,
+            (Some(_), Some(_)) => return Err(outdated("Only an accepted result can be sent.")),
         };
         did(done)?;
         drop(turn);
@@ -2955,7 +2958,7 @@ impl OwnerDesk for Orchard {
             ));
         }
         let done = match decision.sends.take() {
-            None => self.decide(owner, phase, decision).await,
+            None => self.decide(owner, phase, decision, None).await,
             Some(then) => (self.accept_and_send(owner, (&task, phase), decision, then)).await,
         };
         // Only now, or a right to open could send it before the owner's own words are on record.
