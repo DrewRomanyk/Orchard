@@ -2,7 +2,7 @@
 //! the owner can give for it. Everything goes the way of the owner's own tap in [`super::sending`], which
 //! says what would be sent. See decision 014.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use orchard_core::{
     artifact::{Value, Values, Who, shown as in_words},
@@ -964,7 +964,7 @@ impl Orchard {
                 return;
             }
             // The owner sends this one with the tap that accepted it.
-            if lock(&self.accepting).contains(&one.line) {
+            if owner_sends(&lock(&self.accepting), &one) {
                 continue;
             }
             fault::point("create chosen");
@@ -993,7 +993,7 @@ impl Orchard {
             let is_of_these = one.came_back.is_some() && tasks.contains(&&*one.task);
             // The owner sends this one with the tap that accepted it.
             if is_of_these
-                && !lock(&self.accepting).contains(&one.task)
+                && !owner_sends(&lock(&self.accepting), &one)
                 && let Err(refusal) = self.create_one(&one).await
             {
                 eprintln!("A right could not ask: {}", refusal.message);
@@ -1250,6 +1250,10 @@ impl Orchard {
     }
 }
 
+fn owner_sends(accepting: &HashSet<String>, one: &ToCreate) -> bool {
+    accepting.contains(&one.line)
+}
+
 /// Whether it leaves without a word of the owner.
 pub(super) fn covers(due: &ToCreate, line: &str) -> bool {
     due.line == line && due.came_back.is_none() && due.needs.is_none()
@@ -1332,6 +1336,25 @@ fn speaks_against(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_owner_sends_only_the_change_being_accepted() {
+        let accepting = HashSet::from(["first".to_owned()]);
+        let mut due = ToCreate {
+            project: "project".into(),
+            task: "task".into(),
+            line: "first".into(),
+            result: "result".into(),
+            rule: store::Gives::Project(1),
+            wish: None,
+            is_new: true,
+            came_back: None,
+            needs: None,
+        };
+        assert!(owner_sends(&accepting, &due));
+        due.line = "second".into();
+        assert!(!owner_sends(&accepting, &due));
+    }
 
     fn given(name: &str, value: &str) -> InputAsText {
         InputAsText {
