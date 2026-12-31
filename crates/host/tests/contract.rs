@@ -772,6 +772,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     let summaries = all(ArtifactState::ALL, |state| json(&artifact_summary(state)));
     let bare = Artifact {
         summary: new_one.clone(),
+        data_links: None,
         panel: None,
         began_again_at: None,
         place_before: None,

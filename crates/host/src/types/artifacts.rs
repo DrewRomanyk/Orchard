@@ -499,6 +499,8 @@ sent! {
         /// What always needs a person in one of its tasks.
         kept: Vec<KeptForPerson>,
         ;
+        /// Only these whole values of `data` may open outside. The rest stays text.
+        data_links: Vec<String>,
         /// Absent if the kind has none, or if its files changed.
         panel: PanelAt,
         /// Since when Orchard compares anew, because the files of its kind changed. What happened right
