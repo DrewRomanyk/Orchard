@@ -766,6 +766,7 @@ impl Orchard {
         phase.status = Status::Done;
         if let Some(own) = &mut phase.result {
             own.decision = Some(Decided {
+                receipt: None,
                 accepted: true,
                 by: String::new(),
                 at: String::new(),
@@ -1289,6 +1290,7 @@ impl Orchard {
             let why = "Only the result that this accepts can be sent with it.";
             return Err(Refusal::new(Problem::Invalid, why));
         }
+        let choice = serde_json::to_string(&then).expect("publication fields have JSON values");
         let send = SendPullRequest {
             request_id: decision.request_id.second(),
             sends: then.sends,
@@ -1324,7 +1326,9 @@ impl Orchard {
             // A right to open must not send it first, without the words that the owner saw.
             lock(&orchard.accepting).insert(task.clone());
             let done = async {
-                orchard.decide(&owner, &phase, decision).await?;
+                orchard
+                    .decide(&owner, &phase, decision, Some(&choice))
+                    .await?;
                 let sent = orchard.record(&owner, &task, send, new).await;
                 sent.map_err(accepted)
             };

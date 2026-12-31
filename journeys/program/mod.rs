@@ -59,10 +59,10 @@ pub const DESIGN: &str = "## Outcome\n\nAt night nothing rings.\n\n## Acceptance
     and 7 nothing rings.\n- An alarm still does.\n\n## Approach\n\nCheck the clock before ringing unless it is an alarm.\n\n\
     ## Scope\n\nNew cases live beside the code.\n";
 
-/// A review that found nothing.
+/// A review that found nothing, and nothing outside the design.
 pub const CLEAR: &str = r#"
 call take_messages {}
-call finish_phase {"summary": "Done", "gaps": [], "review": "clear", "handled": "$ids"}
+call finish_phase {"summary": "Done", "gaps": [], "review": "clear", "scope": "inside", "handled": "$ids"}
 finish
 "#;
 

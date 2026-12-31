@@ -156,9 +156,9 @@ test("an answer leaves an open menu its focus", async ({ page, orchard }) => {
 });
 
 test("an answer and a refusal leave the search its focus", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/settings");
+  await orchard.open("projects/prj-orchard/settings/work");
   const save = page.getByRole("button", { name: "Save the settings" });
-  await page.getByLabel("Name", { exact: true }).fill("Orchard two");
+  await page.getByLabel("Branch new work starts from").fill("main");
   const answers = await hold(page, "**/api/projects/prj-orchard/settings");
   await save.click();
   await search(page, "late");

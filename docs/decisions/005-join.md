@@ -32,6 +32,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 |---|---|---|
 | `POST /api/new-folder` | The folder must still be free. | `name` `folder` |
 | `POST /api/projects` | `git` | `name` `repo` `base` `checks` `howToTry` |
+| `POST /api/projects/:id/name` | `was` | `name` |
 | `POST /api/projects/:id/settings` | `was` | `name` `base` `checks` |
 | `POST /api/projects/:id/priority` | `was` | `priority` |
 | `POST /api/projects/:id/identity` | `was` | `identity` |

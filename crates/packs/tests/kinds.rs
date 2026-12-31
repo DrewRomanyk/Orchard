@@ -12,7 +12,7 @@ use std::{
 };
 
 use orchard_core::{
-    artifact::{Contains, Measured, Value as Plain, Values},
+    artifact::{Contains, Measured, Measurement, Value as Plain, Values},
     effective::{Place, resolve},
 };
 use orchard_packs::{
@@ -654,7 +654,12 @@ fn a_kind_is_asked_how_a_number_was_only_if_it_measures() {
         from: FROM + 250,
         until: FROM + 3_600_000,
     };
-    assert_eq!(there.measured, Some(expected));
+    assert_eq!(there.measured, Some(Measurement::Values(expected)));
+    let empty = json!({"emptyUntil":"2026-12-25T09:00:00Z"});
+    let (_, quiet) = look(hour, Some(empty.clone()));
+    assert!(
+        matches!(quiet, Seen::Reading(look) if look.measured == Some(Measurement::EmptyUntil(FROM + 3_600_000)))
+    );
     let (question, seen) = look(None, None);
     assert_eq!(question["artifacts"], json!([{"id": "a"}]));
     assert!(matches!(seen, Seen::Reading(look) if look.measured.is_none()));
@@ -663,6 +668,12 @@ fn a_kind_is_asked_how_a_number_was_only_if_it_measures() {
         let (_, seen) = look(measure, Some(given.clone()));
         assert!(matches!(seen, Seen::Unknown(..)), "{given}: {seen:?}");
     };
+    refused(None, empty);
+    refused(hour, json!({"emptyUntil":"2026-12-25T08:00:00Z"}));
+    refused(hour, json!({"emptyUntil":"2026-12-25T09:00:01Z"}));
+    let mut both = good.clone();
+    both["emptyUntil"] = json!("2026-12-25T09:00:00Z");
+    refused(hour, both);
     refused(None, good.clone());
     for (name, value) in [
         ("from", json!("2026-12-25T07:59:59Z")),

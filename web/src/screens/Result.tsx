@@ -19,7 +19,7 @@ import { accountName, isFinished, list, short, steeredSays } from "../ui/words.t
 import { checksChanged, doubt, onlyPassed, useAccept } from "./Accept.tsx";
 import { useWhoGoesOn } from "./AgentLine.tsx";
 import { continuing, factsToGoOn, goesOn, namesToGoOn, wentOn } from "./answer.ts";
-import { BeforeSending, Counted, reviewBy, ReviewOfChange, ReviewSays, SendFindings, useToSend } from "./ChangeReview.tsx";
+import { BeforeSending, Counted, OutsideDesign, reviewBy, ReviewOfChange, ReviewSays, SendFindings, useToSend } from "./ChangeReview.tsx";
 import { Delivery } from "./Delivery.tsx";
 import { approved, designChanged, NO_BRANCHES, olderOf, steeredChanged } from "./facts.ts";
 import { Size } from "./Files.tsx";
@@ -70,6 +70,10 @@ export function Result({ result, phase, view, bar = true }: {
           <Said plain by="What the worker says it made"><Doc text={result.summary} top={3} /></Said>
         </>
       )}
+      {/* Also from a review that went back since, or from another one of the same commit. */}
+      {(result.outside ?? []).filter((one) => one.resultId !== review?.resultId).map(({ resultId, phaseId, parts }) => (
+        <OutsideDesign key={resultId} parts={parts} by={resultId === result.id ? "the reviewer" : <>a review in <Inert text={task.phaseDetails.find((one) => one.id === phaseId)?.name ?? "another step"} /></>} />
+      ))}
       {result.steered && (
         <p className={result.steered.word === "yes" ? "" : "text-sm text-muted-foreground"}>
           <Inert text={steeredSays(result.steered)} />
@@ -251,7 +255,7 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   }, [asks, asked, result.id]);
   const key = backKey(phase);
   const [words, set] = useWords(key, result.id);
-  const { goes, over } = useGoesOut(key, phase);
+  const { goes, over } = useGoesOut(key);
   // The Lead's words are for this result only, so they are no draft. What the owner makes of them is one.
   const repair = result.offer?.repair ?? "";
   const [edited, setEdited] = useState<string>();
@@ -278,7 +282,7 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   const who = useWhoGoesOn(back ? { task, phase, project } : undefined, follows, account);
   const older = olderOf(task, project);
   const about = useShown(commands && {
-    result: { id: result.id, commit: result.commit, publication: result.publication, summary: result.summary, gaps: result.gaps, findings: result.findings },
+    result: { id: result.id, commit: result.commit, publication: result.publication, summary: result.summary, gaps: result.gaps, findings: result.findings, outside: result.outside, scope: result.review?.scope },
     design: approved(task),
     checks: checks.map(({ name, state, attempt }) => ({ name, state, attempt })),
     claims: phase.evidence.map(({ claim, observed, commit, current, point, file, before, chart }) => ({ claim, observed, commit, current, point, chart, files: [file?.id, before?.id] })),
@@ -296,10 +300,9 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   const shown = sends ? all : about;
   type Was = Pick<NonNullable<typeof about.facts>, "result" | "checks">;
   const send = (was: Was, body: Pick<ResultDecision, "decision" | "note" | "despiteChecks" | "continues" | "sends">, say: string | ((now: Task) => string), sent: string) => {
-    if (body.decision === "send_back") goes(body.note!);
     void change.send<Task, ResultDecision>(paths.phase(phase.id) + "/result", {
       resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks, ...body,
-    }, { say, shows: paths.read.task(task.id), sent, done: () => { if (body.decision !== "send_back") forgetTested(); else over(); }, refused: over, next: () => view.open() });
+    }, { ...(body.decision === "send_back" && { onSend: goes(body.note!) }), say, shows: paths.read.task(task.id), sent, done: () => { if (body.decision !== "send_back") forgetTested(); else over(); }, refused: over, next: () => view.open() });
   };
   const accept = (was: Was & Partial<Read>, more: Pick<ResultDecision, "despiteChecks"> = {}) => {
     const goes = sends && isReady(one) && was.sends ? one.body(was as Was & Read) : undefined;

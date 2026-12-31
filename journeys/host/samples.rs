@@ -217,6 +217,7 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
         gaps: vec![s("Windows")],
         at: s(AT),
         decision: decision.map(|kind| Decided {
+            receipt: (kind == ResultVerdict::SentBack).then(|| s("left-note")),
             kind,
             by: s("Drew"),
             at: s(AT),
@@ -260,6 +261,15 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
                 ResultVerdict::SentBack => ReviewWord::Findings,
             },
             generation: 1,
+            scope: (kind == ResultVerdict::SentBack).then_some(ReviewScope::Outside),
+        }),
+        outside: (decision == Some(ResultVerdict::SentBack)).then(|| {
+            vec![OutsideClaim {
+                result_id: s("r-1"),
+                phase_id: s("p-1"),
+                generation: 1,
+                parts: vec![s("A dark mode, which nobody asked for.")],
+            }]
         }),
         steered: match decision {
             None => Some(SteeredWord::Unknown),
@@ -307,6 +317,7 @@ pub fn full_phase() -> Phase {
             chart: Some(chart()),
         }],
         waiting: all(MessageKind::ALL, |kind| Message {
+            receipt: (kind == MessageKind::Note).then(|| s("left-note")),
             id: s("m-1"),
             kind,
             text: s("Keep it."),
@@ -331,6 +342,7 @@ pub fn full_phase() -> Phase {
             model: Some(s("claude-opus-5-6")),
         }),
         taken_up: vec![Message {
+            receipt: None,
             id: s("m-0"),
             kind: MessageKind::Note,
             text: s("Keep the old name too."),
@@ -691,6 +703,7 @@ fn fate_at(state: TalkState) -> FateState {
 /// One of the owner in this state, or one of the Lead.
 pub fn lead_message(state: Option<TalkState>) -> LeadMessage {
     LeadMessage {
+        receipt: state.map(|_| s("sent-message")),
         n: 2,
         from: if state.is_some() {
             With::Owner
@@ -925,6 +938,8 @@ pub fn change_review() -> ChangeReview {
         generation: 1,
         at: s(AT),
         word: ReviewWord::Findings,
+        scope: ReviewScope::Outside,
+        outside: vec![s("A dark mode, which nobody asked for.")],
         summary: s("It does what the design says, but for one moment."),
         gaps: vec![s("No phone was at hand.")],
         findings: vec![
@@ -1487,6 +1502,7 @@ pub fn lead(status: LeadStatus) -> Lead {
         had: 9,
         is_ending: false,
         waiting: vec![Message {
+            receipt: None,
             id: s("m-3"),
             kind: MessageKind::Question,
             text: s("Where do tests live?"),
@@ -1835,6 +1851,7 @@ pub fn thread_message(state: Option<TalkState>) -> ThreadMessage {
         None => (Speaker::Agent, "codex"),
     };
     ThreadMessage {
+        receipt: state.map(|_| s("sent-message")),
         n: 2,
         from,
         by: s(by),
@@ -2093,6 +2110,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "name": "n", "repo": "/r", "git": "/r/.git", "base": "main",
             "checks": [{"name": "test", "command": ["true"]}],
             "howToTry": {"command": ["serve"], "opens": "/"}}),
+        ),
+        (
+            "RenameProject",
+            json!({"requestId": "1", "name": "n", "was": "m"}),
         ),
         (
             "ChangeProject",
@@ -3425,6 +3446,7 @@ pub fn artifact() -> Artifact {
         actions: vec![artifact_action(ActionState::Did)],
         rules: vec![RuleHere {
             project_id: s("pr-1"),
+            task_id: s("t-1"),
             number: 1,
             action: s("set_percent"),
             who: WhoMay::ByItself,
@@ -3508,6 +3530,7 @@ pub fn artifact_action(state: ActionState) -> ArtifactAction {
         says: Some(s("25 % of the people get it now.")),
         made: Some(s("artifact-2")),
         again_of: Some(s("action-0")),
+        tried_again: matches!(state, ActionState::Unsure).then_some(true),
         request: Some(asked_outside(AskedState::Failed)),
         same_as: Some(s("Give it to everybody")),
     }

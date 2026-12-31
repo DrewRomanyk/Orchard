@@ -200,6 +200,10 @@ words! {
     /// - `clear`: nothing has to be repaired before going on.
     /// - `findings`: something has to be, or could not be checked. `gaps` and `findings` name each one.
     enum ReviewWord { Clear, Findings, }
+    /// Whether a change stayed inside the design that the owner approved.
+    ///
+    /// - `unknown`: the reviewer did not say, or it was before they were asked. That is no yes.
+    enum ReviewScope { Inside, Outside, Unknown, }
     /// - `yes`: somebody did.
     /// - `unknown`: Orchard cannot tell.
     enum SteeredWord { Yes, Unknown, }
@@ -1073,6 +1077,10 @@ sent! {
         generation: i64,
         at: String,
         word: ReviewWord,
+        scope: ReviewScope,
+        /// Each part of the change that is outside the approved design, in the reviewer's words. Only a
+        /// claim of theirs.
+        outside: Vec<String>,
         summary: String,
         /// What it should have looked at and could not.
         gaps: Vec<String>,
@@ -1539,6 +1547,8 @@ sent! {
         /// The lines across the conversation right below this message, oldest first.
         marks: Vec<LeadMark>,
         ;
+        /// The request that sent these words, on the owner's page. Absent for older messages.
+        receipt: String,
         /// Only for the owner's. It starts nothing by itself. If the Lead is not at work, what
         /// `waits` needs a tap.
         state: TalkState,
@@ -1958,6 +1968,9 @@ sent! {
         test_it: TestIt,
         /// Present if its phase is the independent review.
         review: Reviewed,
+        /// What reviews of exactly this commit say is outside the approved design, oldest first. One that
+        /// went back or was replaced still counts. Absent if none says so.
+        outside: Vec<OutsideClaim>,
         /// What a review found, the heaviest first. Absent if it has no such list.
         findings: Vec<Finding>,
         /// Whether somebody wrote to its agents outside of Orchard. Absent if nobody did, and if
@@ -2010,6 +2023,19 @@ sent! {
         word: ReviewWord,
         /// Its run in the phase.
         generation: i64,
+        ;
+        /// Absent if nobody asked it, because it reviews a design or somebody else's pull request.
+        scope: ReviewScope,
+    }
+
+    /// What one reviewer says, and nothing that Orchard checked.
+    struct OutsideClaim {
+        result_id: Id,
+        phase_id: Id,
+        /// The run of that phase which said it.
+        generation: i64,
+        /// At least one, in the reviewer's words.
+        parts: Vec<String>,
     }
 
     /// How the owner gets exactly this commit into a folder of its own, to test it before they
@@ -2028,6 +2054,8 @@ sent! {
         at: String,
         ;
         note: String,
+        /// The request that sent the owner's note back with this result.
+        receipt: String,
         /// Present if the Lead accepted it by the owner's setting. This is its own reason.
         lead_said: String,
         /// Every required check as it was at that moment, by name. One can run again later. Absent
@@ -2051,6 +2079,8 @@ sent! {
         text: String,
         at: String,
         ;
+        /// The request that sent these words, on the owner's page. Absent for older messages.
+        receipt: String,
         /// How a check ended that a phase still has to hear of. Only the owner's page gets it, which
         /// names no commit. `text` is for agents and does.
         check: CheckNews,
@@ -2334,6 +2364,8 @@ sent! {
         at: String,
         text: String,
         ;
+        /// The request that sent these words, on the owner's page. Absent for older messages.
+        receipt: String,
         /// Only for the owner's. `with_lead` means that the agent at work got it.
         state: TalkState,
         /// Only for the owner's.
@@ -3455,6 +3487,13 @@ received! {
         how_to_try: Option<HowToTry>,
     }
 
+    /// Changes just the name, independently of executable settings.
+    struct RenameProject {
+        request_id: RequestId,
+        name: String,
+        was: String,
+    }
+
     struct ChangeProject {
         request_id: RequestId,
         name: String,
@@ -4073,6 +4112,7 @@ received! {
 
     /// As `SendPullRequest`. Once it is accepted it stays so, whatever becomes of this. How far that
     /// came stands in `Task.pullRequest`.
+    #[derive(Serialize)]
     struct SendsThen {
         sends: Sends,
         instead: Option<SendingShown>,

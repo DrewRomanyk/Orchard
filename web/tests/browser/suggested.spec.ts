@@ -1,6 +1,6 @@
 // Guards tap, data: the tap accepts what is left of the list, and no choice is lost
 import type { Page } from "@playwright/test";
-import { audit, effortOf, expect, reads, takes, test, type Orchard } from "./orchard.ts";
+import { SEND, audit, effortOf, expect, reads, takes, test, type Orchard } from "./orchard.ts";
 
 const AT = "projects/prj-orchard/proposal";
 const [FORMAT, KEPT, BUTTON] = ["Write a month as CSV", "Name the kept edits in the export", "Export button"];
@@ -236,4 +236,18 @@ test("Home accepts no task that the owner has left out on the page of the list",
   await to("");
   await expect(row.getByRole("button", { name: "Accept all 3" })).toBeVisible();
   expect(sent(orchard)).toEqual([]);
+});
+
+test("a proposal cannot change the words of a pending send", async ({ page, orchard }) => {
+  test.skip(phone(), "The proposal and the Lead are beside each other on a wide page.");
+  await open(orchard);
+  const shortcut = (title: string) => line(page, title).getByRole("link", { name: "Ask the Lead to change it" });
+  await shortcut(BUTTON).click();
+  const field = page.getByRole("textbox", { name: "Write to the Lead" });
+  await field.fill("Put it in the menu.");
+  await page.route("**/lead/messages", (route) => route.request().method() === "POST" ? route.abort() : route.continue());
+  await page.getByRole("button", { name: SEND }).click();
+  await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+  if (await shortcut(KEPT).isVisible()) await shortcut(KEPT).click();
+  await expect(field).toHaveValue("Put it in the menu.");
 });

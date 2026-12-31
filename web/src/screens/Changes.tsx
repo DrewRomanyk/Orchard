@@ -132,7 +132,7 @@ function Says({ phase, view: { task } }: { phase: Phase; view: TaskView }): Reac
     return by ? <ExactLink panel={comparisonOf(by, save.commit)}>{label}</ExactLink> : label;
   }
   const found = result.findings?.length ?? 0;
-  if (result.review) return <>{isReviewer(task, phase) && isOlder(task, phase) ? "An earlier version" : result.review.word === "clear" ? "Clear" : found ? count(found, "open finding") : "Findings"}, <Commit task={task} phase={phase} commit={result.commit} /></>;
+  if (result.review) return <>{isReviewer(task, phase) && isOlder(task, phase) ? "An earlier version" : result.review.word === "clear" ? "Clear" : found ? count(found, "open finding") : "Findings"}{result.review.scope === "outside" && ", outside what you approved"}, <Commit task={task} phase={phase} commit={result.commit} /></>;
   const { decision } = result;
   return <>{decision ? decision.kind === "accepted" ? `Accepted by ${decision.leadSaid === undefined ? "you" : "the Lead"}` : "Sent back" : result.offer?.with === "lead" ? "With the Lead" : "Not decided yet"}, <Commit task={task} phase={phase} commit={result.commit} /></>;
 }

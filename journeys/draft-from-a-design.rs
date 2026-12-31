@@ -882,3 +882,66 @@ fn a_draft_after_a_design_retries_from_where_building_began() {
     has(&desk, &orchard, &task, &result(&orchard, &task));
     assert_eq!(desk.read("opened"), "7\n");
 }
+
+#[test]
+fn a_restart_keeps_the_owners_choice_over_a_half_sent_draft() {
+    let (desk, orchard, project, hold) = held("accept recorded");
+    pause(&orchard, &project);
+    let task = drafts(&orchard, &project, "Alarms");
+    for name in ["Implement", "Verify", "Review"] {
+        let now = orchard.until(&task, name, |phase| phase["baseCommit"].is_string());
+        let (path, mut body) = start(&now, name);
+        body["pause"] = orchard.get(&format!("/api/projects/{project}/pause"))["newest"].clone();
+        body["pace"] = now["pace"].clone();
+        orchard.tap(&path, &body);
+        orchard.until_status(&task, name, "result");
+        if name != "Review" {
+            orchard.accept(&task, name, true);
+        }
+    }
+    desk.set("kind-refuses", true);
+    go_on(&orchard, &project);
+    let half = ended(&orchard, &task, 1);
+    assert_eq!(half["state"], "half");
+    assert_eq!(desk.asked("create").len(), 1);
+    let shown = orchard.until(&task, "Review", checks_ended);
+    let result = text(&phase(&shown, "Review")["result"]["id"]).to_owned();
+    let would = orchard.get(&format!("{}?result={result}", pull_request(&task)));
+    let (path, mut body) = decide(&shown, "Review", "accept");
+    body["requestId"] = new_id().into();
+    body["despiteChecks"] = true.into();
+    body["sends"] = send_all(&would);
+    body["sends"]["title"] = "The words of the owner".into();
+    body["sends"]["draft"] = false.into();
+    assert_eq!(body["sends"]["instead"], half["shown"]);
+    hold.on();
+    std::thread::scope(|all| {
+        let tap = all.spawn(|| orchard.try_tap(&path, &body));
+        hold.until_there();
+        orchard.signal("-KILL");
+        assert_eq!(tap.join().unwrap(), None);
+    });
+    orchard.died();
+
+    desk.set("kind-refuses", false);
+    let orchard = Orchard::start(&desk.place);
+    let pending = "SELECT count(*) FROM result_decisions WHERE pending_send IS NOT NULL";
+    assert_eq!(desk.place.number(pending), Some(1));
+    let now = orchard.task(&task);
+    assert_eq!(now["pullRequest"]["state"], "half");
+    assert_eq!(now["pullRequest"]["wish"], Value::Null);
+    assert_eq!(desk.asked("create").len(), 1);
+    for _ in 0..2 {
+        orchard.tap(&path, &body);
+    }
+    let sent = desk.is_there_once(&orchard, &task);
+    assert_eq!(sent["title"], body["sends"]["title"]);
+    assert_eq!(
+        desk.asked("create")[1]["input"]["text"],
+        body["sends"]["text"]
+    );
+    assert_eq!(sent["draft"], false);
+    assert_eq!(sent["allowedBy"], Value::Null);
+    assert_eq!(desk.asked("create").len(), 2);
+    assert_eq!(desk.place.number(pending), Some(0));
+}

@@ -326,3 +326,32 @@ test("an edit that never arrived is not saved over one that somebody saved meanw
   await expect(button(page, SAVE)).toHaveAttribute("aria-disabled", "true");
   expect(revisions(orchard)).toEqual([1, 2]);
 });
+
+test("another session leaving the same note cannot settle a pending send", async ({ page, browser, orchard }) => {
+  const route = "tasks/t-pays?show=log&phase=t-pays-review";
+  const field = (on: Page) => on.getByRole("textbox", { name: "Tell the worker something" });
+  await orchard.open(route);
+  await field(page).fill(NOTE);
+  await page.route("**/notes", (route) => route.abort());
+  const first = page.waitForRequest("**/notes");
+  await button(page, SEND).click();
+  const body = (await first).postDataJSON();
+  await expect(page.getByRole("alert")).toContainText("will not happen twice");
+  await page.unroute("**/notes");
+  const other = await browser.newPage();
+  try {
+    await other.goto(`${orchard.url}#code=${orchard.mock.code}`);
+    await expect(other.locator("#main")).toBeVisible();
+    await other.goto(`${orchard.url}#/${route}`);
+    await field(other).fill(NOTE);
+    await sends(orchard, other, SEND);
+    await expect(field(other)).toHaveValue("");
+  } finally {
+    await other.close();
+  }
+  await expect(page.getByText(NOTE, { exact: true }).first()).toBeVisible();
+  await expect(field(page)).toHaveValue(NOTE);
+  expect(await sends(orchard, page, SEND)).toEqual(body);
+  await expect(field(page)).toHaveValue("");
+  expect(orchard.mock.phase("t-pays-review")[0].waiting.map(({ text }) => text)).toEqual([NOTE, NOTE]);
+});

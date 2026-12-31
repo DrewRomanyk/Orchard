@@ -219,6 +219,7 @@ desk! {
         add_project(owner: &str, new: NewProject) -> Project;
         /// The first words to the Lead of a project that has none, or that this makes.
         begin_with_lead(owner: &str, new: BeginWithLead) -> Begun;
+        rename_project(owner: &str, project: &str, change: RenameProject) -> Project;
         change_project(owner: &str, project: &str, change: ChangeProject) -> Project;
         set_upstream(owner: &str, project: &str, set: SetUpstream) -> Project;
         set_how_to_try(owner: &str, project: &str, set: SetHowToTry) -> Project;
@@ -1476,6 +1477,9 @@ taken! {
         summary: String,
         gaps: Vec<String>,
         review: Option<ReviewWord>,
+        scope: Option<ReviewScope>,
+        #[serde(default)]
+        outside: Vec<String>,
         #[serde(default)]
         findings: Vec<Finding>,
         #[serde(default)]
