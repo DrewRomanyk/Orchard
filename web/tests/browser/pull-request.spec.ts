@@ -48,11 +48,12 @@ test("the form is pre-filled with quiet destination, shows warnings only when ne
   await expect(part).toContainText("1 check had not passed at acceptance: Recovery journey (failed).");
 
   await part.getByText("Details · 4 files").click();
-  await expect(part).toContainText("list-journeys.mjs2 added, 0 removed, can be run now");
+  await expect(part).toContainText("list-journeys.mjs 2 added, 0 removed, can be run now");
   const names = part.getByRole("group").filter({ hasText: "2 more files changed" }).last();
+  await expect(names).toContainText("2 more files changed names only");
   await expect(names.getByRole("listitem")).toHaveCount(0);
   await names.getByText("2 more files changed").click();
-  await expect(names.getByRole("listitem")).toHaveText(["docs/one.md3 added, 1 removed", "tools/run[U+202E]1 added, 0 removed, can be run now"]);
+  await expect(names.getByRole("listitem")).toHaveText(["docs/one.md 3 added, 1 removed", "tools/run[U+202E] 1 added, 0 removed, can be run now"]);
   await audit(page);
 
   // What happens in Orchard asks GitHub nothing.

@@ -59,7 +59,7 @@ export function Files({ changes: { files, more }, closed = false, reviewed = fal
 }
 
 function Much({ of, binary = false }: { of: ChangedName; binary?: boolean }) {
-  return <span className="ml-2.5 text-sm font-normal">{binary ? "binary" : <><span className="text-done">{of.added} added</span>, <span className="text-destructive">{of.removed} removed</span></>}{of.becomes && <>, <b className="text-foreground">{BECOMES[of.becomes]}</b></>}</span>;
+  return <span className="ml-1.5 text-sm font-normal"> {binary ? "binary" : <><span className="text-done">{of.added} added</span>, <span className="text-destructive">{of.removed} removed</span></>}{of.becomes && <>, <b className="text-foreground">{BECOMES[of.becomes]}</b></>}</span>;
 }
 
 /** Of so many files only the names are here. There can be thousands, so they are drawn once one looks. */
@@ -69,8 +69,7 @@ function More({ all }: { all: ChangedName[] }) {
   return (
     <details className="overflow-clip rounded-md border border-border" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <Summary className="rounded-none px-3 py-1.5 hover:bg-hover hover:no-underline focus-visible:-outline-offset-2">
-        {count(all.length, "more file")} changed
-        <span className="ml-2.5 text-sm font-normal">names only{become > 0 && <>, <b className="text-foreground">{become} of them can be run from now on, or not any more, or became a link</b></>}</span>
+        {count(all.length, "more file")} changed <span className="ml-1.5 text-sm font-normal">names only{become > 0 && <>, <b className="text-foreground">{become} of them can be run from now on, or not any more, or became a link</b></>}</span>
       </Summary>
       {open && <ul className="grid list-none gap-1 px-3 pb-2.5">{all.map((file) => <li key={file.path}><OneName text={file.path} /><Much of={file} /></li>)}</ul>}
     </details>

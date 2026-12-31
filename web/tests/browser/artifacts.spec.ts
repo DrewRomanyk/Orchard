@@ -963,7 +963,7 @@ test("one change is one line, and what the owner did is not new to them", async 
   flag.news[0] = { ...flag.news[0]!, version: "v99", was: "v8", is: "v99" };
   flag.news.unshift({ id: flag.news[0].id + 1, event: "switched", says: "The flag was switched on or off", at: flag.news[0].at, reading: flag.news[0].reading, was: "on", is: "off" });
   artifacts.changed(flag);
-  await expect(lines.first()).toContainText("The flag was switched on or offNew · on → off");
+  await expect(lines.first()).toContainText("The flag was switched on or off New · on → off");
   await expect(lines.first()).not.toContainText("v99");
   await expect(lines.nth(1)).toContainText("Change who gets a variant");
   await lines.first().getByText("Its version").click();

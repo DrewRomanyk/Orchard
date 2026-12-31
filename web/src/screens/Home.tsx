@@ -210,8 +210,16 @@ const ROW = "oneline relative grid items-center gap-x-3 border-t border-border h
 /** The whole row is the link, so this is no second one. A phone has no room for it. */
 const OPENS = <span aria-hidden="true" className={cn(buttonVariants({ variant: "outline", size: "sm" }), "hidden border-border @xl:inline-flex")}>Open<ChevronRight /></span>;
 
-/** The name that the team has for a task, in its own tracker. It lies above the link that covers the row, and is one of its own. */
-const Ticket = ({ of, task }: { of: ArtifactSummary | undefined; task: string | undefined }) => of && <><ArtifactChip of={of} near={task} brief className="relative z-1" /> </>;
+/** Keep the title and its menu together when the ticket needs a line to itself. */
+function RowTitle({ task, ticket, near, children }: { task: TaskSummary | undefined; ticket: ArtifactSummary | undefined; near: string | undefined; children: ReactNode }) {
+  return (
+    <span className="touch:flex touch:flex-wrap touch:items-start touch:gap-x-1">
+      {task && <><TaskName of={task} className="touch:mt-3.5" /> </>}
+      {ticket && <><ArtifactChip of={ticket} near={near} brief className="relative z-1 touch:my-2.5 touch:mr-2.5 touch:max-w-[calc(100%-0.625rem)]!" /> </>}
+      <span className="touch:flex touch:min-w-[min(100%,9rem)] touch:flex-1 touch:items-start touch:gap-x-1 touch:[&>a]:min-h-touch touch:[&>a]:min-w-0 touch:[&>a]:flex-1 touch:[&>a]:pt-3">{children}</span>
+    </span>
+  );
+}
 
 /** All of a row opens what it is about, except for its own buttons. */
 function Row({ id, one, said, tasks, ticket, open, decides }: { id: string; one: Waiting; said: string | undefined; tasks: TaskSummary[] | undefined; ticket: ArtifactSummary | undefined; open: () => void; decides: Decides }) {
@@ -225,7 +233,7 @@ function Row({ id, one, said, tasks, ticket, open, decides }: { id: string; one:
     <tr role="row" onClickCapture={(tap) => { if (tap.detail > 1) { tap.preventDefault(); tap.stopPropagation(); } }} className={cn(ROW, "grid-cols-[minmax(0,1fr)_auto_auto] gap-y-0.5 py-2.75 first:border-t-0 @xl:px-3.5 @4xl:min-h-17 @4xl:gap-y-0 @4xl:px-4 @4xl:py-2 @4xl:first:border-t", WITHIN)}>
       <td role="cell" className="p-0"><Sign state={said === undefined ? state : "done"}><span aria-hidden="true">{said === undefined ? kind : "Decided"}</span></Sign></td>
       <td role="cell" className="col-span-full row-start-2 p-0 @xl:col-span-1 @4xl:row-start-auto">
-        <p>{task && <><TaskName of={task} /> </>}<Ticket of={ticket} task={item?.taskId} /><RowLink of={task ?? one.initiative ?? one.thread} id={id} href={to} panel={panel} onClick={open} className={COVERS}>{words}</RowLink></p>
+        <p><RowTitle task={task} ticket={ticket} near={item?.taskId}><RowLink of={task ?? one.initiative ?? one.thread} id={id} href={to} panel={panel} onClick={open} className={COVERS}>{words}</RowLink></RowTitle></p>
         <div className="text-sm text-muted-foreground">{said === undefined ? about : <p role="status" className="font-semibold text-foreground"><Inert text={said} /></p>}</div>
       </td>
       {/* The link of the row covers it, and then nobody could point at a name that is cut. So it lies above, and gives a tap on to the link. */}
@@ -396,7 +404,7 @@ function AtWorkRow({ to, task, ticket, title, now, who, since }: { to: string; t
   return (
     <tr role="row" className={cn(ROW, RUNS)}>
       <td role="cell" className="flex p-0"><Glyph state="working" /></td>
-      <td role="cell" className="p-0">{task && <><TaskName of={task} /> </>}<Ticket of={ticket} task={task?.id} /><RowLink of={task} href={to} className={COVERS}><Inert text={title} /></RowLink></td>
+      <td role="cell" className="p-0"><RowTitle task={task} ticket={ticket} near={task?.id}><RowLink of={task} href={to} className={COVERS}><Inert text={title} /></RowLink></RowTitle></td>
       <td role="cell" className="col-start-2 row-start-2 p-0 text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><p className="line-clamp-1 wrap-anywhere">{now}</p></td>
       <td role="cell" className="hidden min-w-0 truncate p-0 text-sm text-muted-foreground @4xl:block">{who}</td>
       <td role="cell" className="col-start-3 row-start-1 p-0 text-right text-sm whitespace-nowrap text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><Long since={since} /></td>

@@ -704,6 +704,39 @@ function ticket(mock: Mock, taskId: string, key: string, confirmed = true): void
   for (const id of ["art-pull", "art-flag"]) all.delete(id);
 }
 
+for (const [kind, name] of [
+  ["short", "Refuse late saves"],
+  ["long", "Refuse late saves after a worker stops and another one takes over"],
+  ["with a ticket", "Refuse late saves from a stopped worker"],
+] as const) {
+  test(`the Home menu stays beside the first line of a task title, ${kind}`, async ({ page, orchard }) => {
+    const task = orchard.mock.task("t-late");
+    task.title = name;
+    if (kind === "with a ticket") ticket(orchard.mock, task.id, "WEB-142");
+    await orchard.open();
+    const result = row(page, task.title);
+    const title = result.getByRole("link", { name: "Result: " + task.title, exact: true });
+    await expect(title).toBeVisible();
+    if (kind === "with a ticket") await expect(result.getByRole("link", { name: /Ticket WEB-142/ })).toBeVisible();
+    const menu = result.getByRole("button", { name: "More about " + task.title, exact: true });
+    if (!phone()) return expect(menu).toBeHidden();
+
+    await expect(menu).toBeVisible();
+    const button = (await menu.boundingBox())!;
+    const box = (await title.boundingBox())!;
+    expect(Math.min(button.height, button.width, box.height, box.width)).toBeGreaterThanOrEqual(44);
+    expect(box.x + box.width).toBeLessThanOrEqual(button.x);
+    const right = await title.evaluate((el) => el.closest("td")!.getBoundingClientRect().right);
+    expect(button.x + button.width).toBeCloseTo(right);
+    const lines = await title.locator(".inert").evaluate((el) => [...el.getClientRects()].map(({ top, height }) => top + height / 2));
+    expect(Math.abs(lines[0]! - button.y - button.height / 2)).toBeLessThan(3);
+    if (kind !== "short") expect(lines.length).toBeGreaterThan(1);
+    for (const [i, y] of lines.entries()) if (i) expect(y - lines[i - 1]!).toBeLessThan(25);
+    await menu.tap();
+    await expect(page.getByRole("menu")).toBeVisible();
+  });
+}
+
 test("the ticket that a task follows stands before its title, once the owner knows of it", async ({ page, orchard }) => {
   ticket(orchard.mock, "t-late", "WEB-142");
   await orchard.open();
