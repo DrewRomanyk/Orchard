@@ -302,6 +302,11 @@ test("a review links the commit and the finding to the step that made the change
   const tab = page.getByRole("tab", { name: /scripts\/list-journeys\.mjs/ });
   await expect(tab).toBeVisible();
   expect(await tab.evaluate((el) => el.scrollHeight - el.clientHeight), "the file name fits in its tab").toBeLessThanOrEqual(1);
+  if (!phone()) {
+    await dock(page).getByRole("button", { name: "See the changes of this result" }).click();
+    await expect(page).toHaveURL(/panel=changes\.t-index\.t-index-build\.b7c4410e9d2f$/);
+    await expect(page.getByRole("heading", { name: "Changes of Build" })).toBeVisible();
+  }
   await page.goBack();
   await expect(commit).toBeVisible();
   const [build] = orchard.mock.phase("t-index-build");
