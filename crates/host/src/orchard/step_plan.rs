@@ -74,17 +74,20 @@ fn matches_shown(plan: &StepPlan, shown: (&str, Option<&Asks>)) -> bool {
 
 /// The task agent is a fallback. When every step has a choice, its model starts nowhere.
 pub(super) fn task_asks(
+    keep: bool,
     asks: Option<&Asks>,
     choices: Option<&[StepChoice]>,
     agents: Option<&[StepAgent]>,
 ) -> orchard_store::Asks {
     let assigned = agents.unwrap_or_default();
-    if choices.is_some_and(|steps| {
-        !steps.is_empty()
-            && steps
-                .iter()
-                .all(|step| assigned.iter().any(|one| one.phase_id == step.phase_id))
-    }) {
+    if !keep
+        && choices.is_some_and(|steps| {
+            !steps.is_empty()
+                && steps
+                    .iter()
+                    .all(|step| assigned.iter().any(|one| one.phase_id == step.phase_id))
+        })
+    {
         orchard_store::Asks::NOTHING
     } else {
         super::asks::asked(asks)

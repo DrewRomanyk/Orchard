@@ -3929,6 +3929,7 @@ received! {
     /// The same for a design that is approved already, and only for phases without a worker so far.
     /// It takes the place of an earlier one.
     struct StartByItself {
+        keep: Option<bool>,
         choices: Option<Vec<StepChoice>>,
         agents: Option<Vec<StepAgent>>,
         request_id: RequestId,

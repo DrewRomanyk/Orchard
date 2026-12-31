@@ -5497,6 +5497,7 @@ export type Start = {
  * It takes the place of an earlier one.
  */
 export type StartByItself = {
+  keep?: boolean,
   choices?: Array<StepChoice>,
   agents?: Array<StepAgent>,
   requestId: string,
