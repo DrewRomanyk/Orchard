@@ -13,6 +13,7 @@ import { href } from "../ui/route.ts";
 import { both, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useRead, useWords } from "../ui/use.ts";
 import { textAt } from "../ui/design.ts";
+import { acceptedByChecks } from "./ChecksAccept.tsx";
 import { isLast, isSent } from "../ui/way.ts";
 import { accountName, isFinished, list, short, steeredSays } from "../ui/words.ts";
 import { checksChanged, doubt, onlyPassed, useAccept } from "./Accept.tsx";
@@ -285,10 +286,12 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
     design: approved(task),
     checks: checks.map(({ name, state, attempt }) => ({ name, state, attempt })),
     claims: phase.evidence.map(({ claim, observed, commit, current, point, file, before, chart }) => ({ claim, observed, commit, current, point, chart, files: [file?.id, before?.id] })),
+    accepted: acceptedByChecks(task), checksLeft: result.checksLeft,
     steered: result.steered, branch: phase.branch, ...commands,
     ...factsToGoOn(phase, task, project, view.accounts),
   }, {
     result: (was, now) => (was.id === now.id ? "the words of the result" : `the result, from commit ${short(was.commit)} to ${short(now.commit)}`),
+    accepted: "which steps Orchard accepted", checksLeft: "why Orchard did not accept this by itself",
     design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)), claims: "the worker’s claims", steered: steeredChanged, branch: "the branch",
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
     commands: (was) => (was || older ? "the checks that count for this task" : undefined), present: (was) => (was || older ? "the checks of the project" : undefined),

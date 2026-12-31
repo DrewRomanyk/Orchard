@@ -16,6 +16,7 @@ import { canAskAbout } from "./about.ts";
 import { PhaseWaits } from "./Artifact.tsx";
 import { TalkAbout } from "./Ask.tsx";
 import { useAsksThere } from "./AsksThere.tsx";
+import { acceptedByChecks, AcceptedSteps } from "./ChecksAccept.tsx";
 import { Begin, Waiting } from "./Begin.tsx";
 import { goesOnWithOlder, isHeld } from "./facts.ts";
 import { begins } from "./Next.tsx";
@@ -148,6 +149,7 @@ function ResultAsks({ phase, view }: { phase: Phase; view: TaskView }) {
     <div>
       <p className="font-semibold">{says !== undefined ? <Inert text={says} /> : first ? <>Orchard looks at the checks of <Inert text={phase.name} /> first</> : lead ? <>The Lead is looking at the result of <Inert text={phase.name} /></> : <>The result of <Inert text={phase.name} /> waits for your decision</>}</p>
       <p className="text-muted-foreground">{usedUp && "It is yours to decide. "}{first && "If every one passes and nothing gives a reason for doubt, Orchard accepts it. You can decide it yourself. "}Commit <code>{short(result.commit)}</code>. <Button variant="link" className="h-auto px-0" onClick={() => leadTo(`r-${phase.id}`)}>Read it below</Button></p>
+      {!first && !lead && !goesBack && <AcceptedSteps steps={acceptedByChecks(view.task)} />}
       <TalkAboutResult result={result} view={view} />
     </div>
   );

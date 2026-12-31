@@ -1,4 +1,6 @@
-import type { CheckCommand, Phase, WorkflowPhase } from "../api/types.ts";
+import type { CheckCommand, Phase, Task, WorkflowPhase } from "../api/types.ts";
+import { Inert } from "../text/Text.tsx";
+import { list } from "../ui/words.ts";
 import { Tick } from "../components/choice.tsx";
 
 /** Whether the line is ticked before the owner touches it. This is the only place that says so. */
@@ -17,9 +19,16 @@ export function ChecksAccept({ on, set, can, busy = false }: { on: boolean; set:
   return (
     <div className="grid grid-cols-[minmax(0,1fr)]">
       <Tick checked={on} disabled={busy} onTick={set}>Accept a step by itself if every check passes</Tick>
-      <p className="text-sm text-muted-foreground">{on
-        ? "The next step then starts without you. You still accept every review and the last step, and any step that names a gap, changes what a check runs or gives another reason for doubt. Where you set who accepts a step, that counts."
+      <p>{on
+        ? "You still accept every review and the last step. Orchard asks if there’s any doubt. Your project settings come first."
         : "You accept each step before the next one starts."}</p>
     </div>
   );
+}
+
+export const acceptedByChecks = (task: Task) => task.phaseDetails.flatMap(({ name, status, result }) =>
+  status === "done" && result?.decision?.kind === "accepted" && result.decision.byChecks ? [name] : []);
+
+export function AcceptedSteps({ steps }: { steps: string[] }) {
+  return steps.length > 0 && <p>Orchard accepted <Inert text={list(steps)} /> because every check passed.</p>;
 }

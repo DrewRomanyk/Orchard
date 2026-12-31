@@ -92,3 +92,18 @@ test("the page of who accepts says that a yes can let the checks do it, and how 
   await expect(page.getByRole("heading", { name: "Always needs a person" }).first()).toBeVisible();
   await expect(page.getByRole("main")).toContainText("Accept a result");
 });
+
+for (const checked of [true, false]) {
+  test(`the owner accepts the Lead’s list with the tick ${checked ? "on" : "off"}`, async ({ page, orchard }) => {
+    usual(orchard);
+    orchard.mock.proposes();
+    await orchard.open("projects/prj-orchard/proposal");
+    await expect(tick(page)).toBeChecked();
+    if (!checked) await tick(page).click();
+    await page.getByRole("button", { name: "Accept and start when ready" }).click();
+    await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+    const yes = orchard.sent().find(({ path }) => path.startsWith("/api/projects/prj-orchard/proposals"))!.body;
+    if (checked) expect(yes).toHaveProperty("checksAccept", true);
+    else expect(yes).not.toHaveProperty("checksAccept");
+  });
+}
