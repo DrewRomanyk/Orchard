@@ -389,7 +389,8 @@ impl Store {
         // Another run can have found the limit a moment ago.
         if limits(&mut *tx, space, 0)
             .await?
-            .contains_key(order.account)
+            .for_plan(order.account, signed_in)
+            .is_some()
         {
             return Ok(Err(Refusal::Handoff(Blocked::Denied)));
         }
@@ -563,7 +564,9 @@ pub(crate) async fn ready(
                 needs: held_since(&mut *tx, space, Action::Start, about, tapped).await?,
                 task: task.id.clone(),
                 phase,
-                limited: limited.contains_key(&one.account),
+                limited: limited
+                    .for_plan(&one.account, one.signed_in.as_deref())
+                    .is_some(),
                 follows,
                 again,
                 answers: one.answers,

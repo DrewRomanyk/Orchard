@@ -1813,3 +1813,49 @@ async fn deleting_a_lighter_success_keeps_only_its_model_free() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn a_deleted_projects_limit_still_belongs_to_the_same_plan() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let kind = orchard_core::AccountKind::Claude;
+    desk.store
+        .save_account("home", "claude", "Claude", kind)
+        .await?;
+    done(
+        desk.store
+            .set_budget(tap(), "claude", Budget::NoLimit, Budget::NotSet)
+            .await?,
+    );
+    let task = desk.ready("At the limit").await?;
+    let phase = desk.phases(&task).await?.remove(0).0;
+    let mut plan = orchard_store::Order {
+        account: "claude",
+        ..order()
+    };
+    plan.policy.route = kind.route();
+    let run = done(
+        desk.store
+            .start(tap(), &phase, "base", &[], &[], plan)
+            .await?,
+    );
+    desk.store.runs_for(&run.worker, "personal").await?;
+    let until = sqlx::query_scalar("SELECT unixepoch()+3600")
+        .fetch_one(&desk.raw)
+        .await?;
+    assert!(
+        desk.store
+            .end_run(&run.worker, Ending::Failed, "Limit", Some(until))
+            .await?
+    );
+    assert!(desk.store.confirm_stopped(&run.worker).await?);
+    delete_and_reopen(&mut desk).await?;
+    for (who, held) in [("personal", true), ("team", false)] {
+        let all = desk
+            .store
+            .accounts_for("home", |_| Some(who.into()))
+            .await?;
+        let claude = all.into_iter().find(|one| one.id == "claude").unwrap();
+        assert_eq!(claude.limit.is_some(), held);
+    }
+    Ok(())
+}

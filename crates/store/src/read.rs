@@ -821,24 +821,46 @@ pub struct Changes {
     pub artifacts: Vec<String>,
 }
 
+pub(crate) struct Limits(Vec<(String, Option<String>, AtLimit)>);
+
+impl Limits {
+    // Without a confirmed identity any hold on the account may apply. Keep the query's priority order.
+    pub(crate) fn for_plan(&self, id: &str, who: Option<&str>) -> Option<&AtLimit> {
+        self.0
+            .iter()
+            .rev()
+            .find(|(account, person, _)| {
+                account == id && (person.is_none() || who.is_none() || person.as_deref() == who)
+            })
+            .map(|(_, _, limit)| limit)
+    }
+
+    pub(crate) fn contains_key(&self, id: &str) -> bool {
+        self.for_plan(id, None).is_some()
+    }
+}
+
 /// The accounts that are at their usage limit now. A time after the year 9999 has no name in
 /// SQLite, so it counts like none. One counts for `more` seconds after its end.
 pub(crate) async fn limits(
     from: impl sqlx::SqliteExecutor<'_>,
     space: &str,
     more: i64,
-) -> Result<HashMap<String, AtLimit>> {
-    let rows: Vec<(String, String, String, i64, bool)> = sqlx::query_as(concat!(
+) -> Result<Limits> {
+    type Row = (String, Option<String>, String, String, i64, bool);
+    let rows: Vec<Row> = sqlx::query_as(concat!(
         crate::limits::limit_facts!(),
         ", held AS (SELECT * FROM hits h WHERE NOT EXISTS (
             SELECT 1 FROM worked n WHERE n.account=h.account AND n.started_at>h.ended_at
-            -- A lighter model that works says nothing about another one that reached the limit.
-            AND NOT (h.asked_model IS NOT n.asked_model AND n.lighter)))
-        SELECT account, detail, strftime('%Y-%m-%dT%H:%M:%SZ',until_at,'unixepoch'), until_at, guessed
+            AND n.person IS h.person AND (h.person IS NOT NULL OR h.account NOT IN plans)
+            -- Only the chosen model proves recovery on it. A normal run still clears the
+            -- account hold of a fallback, whose own model stays held in busy_model.
+            AND (h.asked_model IS n.asked_model OR NOT n.lighter AND (h.asked_model IS NULL OR h.lighter))))
+        SELECT account, person, detail, strftime('%Y-%m-%dT%H:%M:%SZ',until_at,'unixepoch'), until_at, guessed
         FROM held h WHERE unixepoch()-?2<until_at
         -- A guess says nothing if a tool named the time of a limit that held at that moment. Otherwise it
         -- would come back once that time is over.
-        AND NOT (guessed AND EXISTS (SELECT 1 FROM held k WHERE k.account=h.account AND NOT k.guessed
+        AND NOT (guessed AND EXISTS (SELECT 1 FROM held k WHERE k.account=h.account AND k.person IS h.person AND NOT k.guessed
             AND k.until_at>unixepoch(h.ended_at)))
         -- The last row counts: what a tool said before a guess, and of those the one that takes longest.
         ORDER BY guessed DESC, until_at, ended_at"
@@ -847,18 +869,19 @@ pub(crate) async fn limits(
     .bind(more)
     .fetch_all(from)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(account, said, until, until_at, guessed)| {
-            let limit = AtLimit {
-                said,
-                until,
-                until_at,
-                guessed,
-            };
-            (account, limit)
-        })
-        .collect())
+    Ok(Limits(
+        rows.into_iter()
+            .map(|(account, person, said, until, until_at, guessed)| {
+                let limit = AtLimit {
+                    said,
+                    until,
+                    until_at,
+                    guessed,
+                };
+                (account, person, limit)
+            })
+            .collect(),
+    ))
 }
 
 pub(crate) async fn upstream(
@@ -983,6 +1006,15 @@ impl Store {
     }
 
     pub async fn accounts(&self, space: &str) -> Result<Vec<AccountView>> {
+        self.accounts_for(space, |_| None).await
+    }
+
+    /// Use the plan the tool reports now, even before its first run.
+    pub async fn accounts_for(
+        &self,
+        space: &str,
+        who: impl Fn(&str) -> Option<String>,
+    ) -> Result<Vec<AccountView>> {
         type Row = (
             String,
             String,
@@ -995,7 +1027,7 @@ impl Store {
             Option<u8>,
         );
         let mut tx = self.0.begin().await?;
-        let mut limits = limits(&mut *tx, space, 0).await?;
+        let limits = limits(&mut *tx, space, 0).await?;
         let mut chosen = choices(&mut tx, space).await?;
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT id,name,kind,budget,balanced,by_use,choice,plugin,keeps FROM accounts a
@@ -1009,7 +1041,7 @@ impl Store {
         Ok(rows
             .map(
                 |(id, name, kind, budget, balanced, by_use, number, plugin, keeps)| AccountView {
-                    limit: limits.remove(&id),
+                    limit: limits.for_plan(&id, who(&id).as_deref()).cloned(),
                     at_limit: chosen.remove(&id),
                     id,
                     name,

@@ -1228,7 +1228,7 @@ async fn cancelled_with_backlog(event: &'static str) -> Result<()> {
 async fn an_older_wait_hears_new_events_even_without_a_new_reading() -> Result<()> {
     let mut desk = free().await?;
     let a = Waits::for_event(&desk, desk.ready("Letters").await?, 0, "longer").await?;
-    sqlx::raw_sql("ALTER TABLE news_waits DROP COLUMN through; PRAGMA user_version=83;")
+    sqlx::raw_sql("ALTER TABLE news_waits DROP COLUMN through; PRAGMA user_version=84;")
         .execute(&desk.raw)
         .await?;
     desk.restart().await?;
