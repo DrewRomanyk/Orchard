@@ -1621,6 +1621,13 @@ fn a_stand_in_names_the_model_that_it_plays() {
     let opus = "claude-opus-5-6";
     assert_eq!(models(&plays(Some(opus)), &lines), [(opus.into(), None)]);
     assert_eq!(models(&plays(None), &lines), []);
+    let last = orchard_runner::Conversation {
+        id: Some("previous".into()),
+        goes_on: true,
+        home: "/conversation".into(),
+    };
+    assert_eq!(plays(Some(opus)).model_of(&last), None);
+    assert_eq!(plays(None).model_of(&last).as_deref(), Some("stand-in"));
 }
 
 #[test]

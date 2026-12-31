@@ -51,7 +51,9 @@ impl Adapter for StandIn {
     }
 
     fn model_of(&self, _: &Conversation) -> Option<String> {
-        Some("stand-in".into())
+        // A demo records the model in the answer. Today's script can name a
+        // different one, so leave the earlier answer as the only evidence.
+        self.model.is_none().then(|| "stand-in".into())
     }
 
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
