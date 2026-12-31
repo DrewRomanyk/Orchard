@@ -236,8 +236,9 @@ Some things take the work of somebody in, and nobody can take that back. With `m
 
 ### One reviewed pull request
 
-The pull request kind sets `comparison` to true when it can check the target before
-both `make_ready` and `merge`. For an opened change the Host asks
+Only `orchard/pull-request` can set `comparison` to true. It must declare `draft`
+and `merge` and ask before both `make_ready` and `merge`. Omitting the field or
+setting it to false gives the Host no way to confirm a comparison. For an opened change the Host asks
 `{"question":"comparison","artifact":{"id":"…","version":"…"},"account":"…"}`.
 The program answers with `unknown` and a reason or with `comparison` giving
 `repository`, `number`, the target branch `base`, its current commit `tip`, the
