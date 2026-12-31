@@ -191,6 +191,14 @@ async fn goes_on_without(missing: &[&str], no_changes: bool) -> Result<()> {
     let designs = sqlx::query(designs).bind(&begun);
     designs.execute(&desk.raw).await?;
 
+    sqlx::query(
+        "INSERT INTO still_resting(space,task,artifact,at,result,line,asked)
+        VALUES ('home',?1,'',11,?2,?1||'-1','[\"\"]'),('home',?1,'pr',11,NULL,'','[]')",
+    )
+    .bind(&begun)
+    .bind(&first)
+    .execute(&desk.raw)
+    .await?;
     let tasks = [&begun, &sent];
     let made = whole(&desk.file).await?;
     let before = shows(&desk.store, &tasks).await?;

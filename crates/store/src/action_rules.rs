@@ -1858,7 +1858,7 @@ async fn ask_owner(
     .bind(json(&does))
     .execute(&mut *tx)
     .await?;
-    let there = (wanted.what.artifact, wanted.what.action);
+    let there = ByItself::Act(wanted.what.artifact, wanted.what.action);
     asked_there(tx, space, wanted.what.task, there).await
 }
 

@@ -915,6 +915,13 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     if had_no_lines {
         first_lines::of_each_task(&mut tx, |table| known.contains_key(table)).await?;
     }
+    let one_opening = known
+        .get("still_resting")
+        .is_some_and(|columns| !columns.contains("line"));
+    if one_opening {
+        tx.execute("ALTER TABLE still_resting RENAME TO waits_by_task")
+            .await?;
+    }
     if version < CREATING {
         // An action of a kind can have the name of the right to open something.
         tx.execute("DROP INDEX IF EXISTS one_action_rule").await?;
@@ -1006,6 +1013,16 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     identities::fill(&mut tx).await?;
     if had_no_lines {
         rebuild::lines(&mut tx).await?;
+    }
+    if one_opening {
+        tx.execute(
+            "INSERT INTO still_resting(space,task,artifact,at,initiative,stands,result,sending,
+                opened,rules,uncertain_through,seen,asked,line)
+            SELECT space,task,artifact,at,initiative,stands,result,sending,opened,rules,
+                uncertain_through,seen,asked,iif(artifact='', task||'-1', '') FROM waits_by_task",
+        )
+        .await?;
+        tx.execute("DROP TABLE waits_by_task").await?;
     }
     if older_waits {
         // Older Hosts refreshed started_at while waiting. No time proves whether the tap preceded

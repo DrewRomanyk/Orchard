@@ -130,13 +130,17 @@ impl Office {
         self.desk.store.wish("home", &line(task)).await
     }
 
-    /// Most agents ask while they work on an earlier step, and what is sent is the result of the last one.
-    async fn is_of_an_earlier_step(&self, task: &str, wish: &WishView) -> Result<()> {
-        let sql = "UPDATE create_wishes SET (phase, generation)=(SELECT r.phase, r.generation FROM results r
-            JOIN phases p ON p.id=r.phase WHERE p.task=? ORDER BY p.position LIMIT 1 OFFSET 1) WHERE id=?";
-        let moved = sqlx::query(sql).bind(task).bind(&wish.id);
-        assert_eq!(moved.execute(&self.desk.raw).await?.rows_affected(), 1);
-        Ok(())
+    /// The Lead asks while the work is still under review. Accepting the review keeps the same files.
+    async fn asked_before_review(&self) -> Result<(String, WishView)> {
+        let desk = &self.desk;
+        let task = desk.ready("A").await?;
+        desk.accept(&task, 0).await?;
+        desk.accept(&task, 1).await?;
+        desk.drop(&task).await?;
+        desk.take_up(&task).await?;
+        let wish = self.asks(&self.lead, &task, "It is done.").await?;
+        desk.accept(&task, 2).await?;
+        Ok((task, wish))
     }
 
     /// Nobody has to answer it any more.
@@ -539,7 +543,7 @@ async fn rests_after(opened_again: bool) -> Result<()> {
     );
     assert_eq!(store.resting_rules("home", at).await?, []);
     assert_eq!(office.due(&task).await?.as_ref(), Some(&rests));
-    assert!(!store.asks_before_opening("home", &task).await?);
+    assert!(!store.asks_before_opening("home", &of.line).await?);
 
     let asks = (HOW, because.says());
     assert!(store.wait_for_owner("home", &rests, None, asks, 5).await?);
@@ -551,7 +555,7 @@ async fn rests_after(opened_again: bool) -> Result<()> {
         rest.then,
         [(wish.id.clone(), Would::Open { still_asks: false })]
     );
-    assert!(store.asks_before_opening("home", &task).await?);
+    assert!(store.asks_before_opening("home", &of.line).await?);
     // Their page showed something else.
     let said = store.let_rules_act(tap(), at, &[before]).await?;
     assert_eq!(said, Tapped::Refused(Refusal::Outdated));
@@ -595,10 +599,10 @@ async fn a_page_says_that_the_right_asks_only_while_it_does() -> Result<()> {
     let of = office.due(&task).await?.expect("a question");
     let asks = (HOW, CameBack::TakenUp.says());
     assert!(store.wait_for_owner("home", &of, None, asks, 5).await?);
-    assert!(store.asks_before_opening("home", &task).await?);
+    assert!(store.asks_before_opening("home", &of.line).await?);
     for who in [Who::Lead, Who::ByItself] {
         office.allow(who).await?;
-        let asks = store.asks_before_opening("home", &task).await?;
+        let asks = store.asks_before_opening("home", &of.line).await?;
         assert!(!asks, "a new right goes by itself: {who:?}");
     }
     Ok(())
@@ -846,11 +850,7 @@ async fn what_an_agent_asked_for_waits_for_the_owner_after_their_rules_act_again
                     .execute(&desk.raw)
                     .await?;
             }
-            let task = office.accepted("A").await?;
-            desk.drop(&task).await?;
-            desk.take_up(&task).await?;
-            let wish = office.asks(&office.lead, &task, "It is done.").await?;
-            office.is_of_an_earlier_step(&task, &wish).await?;
+            let (task, wish) = office.asked_before_review().await?;
             let asks = (HOW, CameBack::TakenUp.says());
             let of = office.due(&task).await?.expect("a question");
             let waits = store.wait_for_owner("home", &of, Some(&wish.id), asks, 5);
@@ -885,11 +885,7 @@ async fn what_an_agent_asked_for_waits_for_the_owner_after_their_rules_act_again
 async fn what_an_agent_asked_for_waits_also_if_the_work_was_open_at_the_tap() -> Result<()> {
     let office = Office::open(Who::ByItself).await?;
     let (desk, store) = (&office.desk, &office.desk.store);
-    let task = office.accepted("A").await?;
-    desk.drop(&task).await?;
-    desk.take_up(&task).await?;
-    let wish = office.asks(&office.lead, &task, "It is done.").await?;
-    office.is_of_an_earlier_step(&task, &wish).await?;
+    let (task, wish) = office.asked_before_review().await?;
     let asks = (HOW, CameBack::TakenUp.says());
     let of = office.due(&task).await?.expect("a question");
     let waits = store.wait_for_owner("home", &of, Some(&wish.id), asks, 5);
@@ -1340,11 +1336,7 @@ async fn what_an_earlier_run_left_is_no_question_again() -> Result<()> {
 async fn what_the_owner_sent_is_no_question_again() -> Result<()> {
     let office = Office::open(Who::ByItself).await?;
     let (desk, store) = (&office.desk, &office.desk.store);
-    let task = office.accepted("A").await?;
-    desk.drop(&task).await?;
-    desk.take_up(&task).await?;
-    let before = office.asks(&office.lead, &task, "It is done.").await?;
-    office.is_of_an_earlier_step(&task, &before).await?;
+    let (task, before) = office.asked_before_review().await?;
     let wish = office.asks(&office.lead, &task, "Really.").await?;
     assert_ne!(wish.id, before.id);
     desk.lets_rules_act(&task).await?;
@@ -1523,6 +1515,53 @@ async fn letting_rules_act_is_no_yes_to_what_was_asked_for_another_reason() -> R
     assert_eq!(office.due(&task).await?, None);
     let wish = office.wish(&task).await?.expect("still asked");
     assert_eq!(wish.problem, "A check did not pass.");
+    Ok(())
+}
+
+#[tokio::test]
+async fn letting_rules_act_only_opens_the_changes_that_were_shown() -> Result<()> {
+    let mut office = Office::open(Who::ByItself).await?;
+    let desk = &office.desk;
+    let task = desk.ready("Two").await?;
+    desk.another_change(&task).await?;
+    for position in 0..6 {
+        desk.accept(&task, position).await?;
+    }
+    desk.drop(&task).await?;
+    desk.take_up(&task).await?;
+    let store = &desk.store;
+    let at = RestsAt::Task(&task);
+    let old = as_shown(store.resting_rules("home", at).await?.remove(0));
+    let due = store.to_create("home").await?;
+    assert_eq!(due.len(), 2);
+    let asks = (HOW, CameBack::TakenUp.says());
+    assert!(store.wait_for_owner("home", &due[0], None, asks, 5).await?);
+    let stale = store.let_rules_act(tap(), at, &[old]).await?;
+    assert_eq!(stale, Tapped::Refused(Refusal::Outdated));
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    assert_eq!(rest.then.len(), 1);
+    let shown = [as_shown(rest)];
+    let yes = tap();
+    done(store.let_rules_act(yes, at, &shown).await?);
+    office.desk.restart().await?;
+    let store = &office.desk.store;
+    assert_eq!(
+        store.let_rules_act(yes, at, &shown).await?,
+        Tapped::Repeat(task.clone())
+    );
+    let after = store.to_create("home").await?;
+    assert_eq!(after.len(), 2);
+    for one in &after {
+        assert_eq!(one.came_back.is_none(), one.line == due[0].line);
+    }
+    assert!(store.wait_for_owner("home", &due[1], None, asks, 6).await?);
+    assert_eq!(store.resting_rules("home", at).await?[0].then.len(), 1);
+    assert!(!store.asks_before_opening("home", &due[0].line).await?);
+    assert!(store.asks_before_opening("home", &due[1].line).await?);
+    office.desk.lets_rules_act(&task).await?;
+    let all = store.to_create("home").await?;
+    assert_eq!(all.len(), 2);
+    assert!(all.iter().all(|one| one.came_back.is_none()));
     Ok(())
 }
 
