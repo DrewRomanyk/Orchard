@@ -2,9 +2,8 @@
 // Runs with: none
 // In Orchard: no, A local port, and Codex. Without Codex it tries nothing and says so.
 //! What Orchard relies on in the real Codex and Codex does not promise: a long brief reaches a model
-//! whole, and an agent that is to
-//! get Orchard's tools alone cannot use another. In place of the model stands
-//! a server of this test, so nobody signs in and nothing is paid. Without Codex there is nothing to
+//! whole, and an agent restricted to Orchard's tools cannot use another. A server of this test
+//! plays the model, so nobody signs in and nothing is paid. Without Codex there is nothing to
 //! ask, and the test says so.
 
 #[path = "common/app_server.rs"]

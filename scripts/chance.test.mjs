@@ -23,8 +23,8 @@ const judged = (failures, how = free, earlier = []) => {
 
 /**
  * Written out a second time on purpose. Whoever makes this list longer loosens a gate for good: the test's failures can
- * then pass a joint check. So first read every test of that file, and be sure that none holds a rule about the closed
- * room, the closed frame, a stranger's text, gateways, rights, signing in, what a tap decides or starts, saved data or
+ * then pass a joint check. So first read every test of that file, and be sure that none holds a rule about the
+ * sandbox, the closed frame, a stranger's text, gateways, rights, signing in, what a tap decides or starts, saved data or
  * going back.
  */
 test("only these page tests may ever fail by chance, and everything else is a safety test", () => {
