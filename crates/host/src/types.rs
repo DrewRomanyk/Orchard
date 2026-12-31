@@ -313,6 +313,7 @@ words! {
     /// `half` did not get to the end. It goes on only with Finish. Of one that was `opened`,
     /// `stands` says how it is now.
     enum SendingState { Sending, Half, Opened, }
+    enum AcceptanceEffect { Nothing, Opens, Merges, }
     enum Stands { Open, Closed, Merged, }
     /// Who wants to open a pull request. `rule` means that nobody asked: a right of the owner lets it
     /// happen by itself, and something spoke against it.
@@ -974,6 +975,8 @@ sent! {
 
     /// What the three possible taps on the final result mean now. No right is granted here.
     struct AfterAcceptance {
+        /// What a plain Accept does. Progress within that action does not change the decision.
+        effect: AcceptanceEffect,
         accept: String,
         only_accept: String,
         send: String,

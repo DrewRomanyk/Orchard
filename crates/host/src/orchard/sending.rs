@@ -38,8 +38,7 @@ use super::{
     fault,
     fits::Sides,
     kinds::{self, AllKinds, Known},
-    lock,
-    may_create::{self, covers},
+    lock, may_create,
     merges::COMPARING,
     newer,
     owner::{Did, did, outdated, tap},
@@ -1855,8 +1854,11 @@ impl Orchard {
                 linked_merge,
                 has_place: project.is_some_and(|one| one.upstream.is_some()),
                 said_no: noes.contains(&task.id),
-                opens_itself: due.iter().any(|one| covers(one, &task.id))
-                    || accepting.contains(&task.id),
+                opens_itself: accepting.contains(&task.id)
+                    || match (project, due.iter().find(|one| one.task == task.id)) {
+                        (Some(project), Some(one)) => self.opens_itself(one, project).await,
+                        _ => false,
+                    },
                 has_other: (requests.iter())
                     .any(|one| Some(&one.id) != own && show::is_open_for(&task.id, one)),
                 not_merged: by_owner.next().is_some_and(|word| !word.reached),

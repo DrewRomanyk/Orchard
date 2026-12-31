@@ -2890,6 +2890,7 @@ pub fn full_task() -> Task {
         }),
         rules_rest: Some(rules_rest()),
         after_acceptance: Some(AfterAcceptance {
+            effect: AcceptanceEffect::Nothing,
             accept: s("Accepting sends nothing."),
             only_accept: s("Accepting sends nothing."),
             send: s("Orchard will try to send the change to GitHub."),

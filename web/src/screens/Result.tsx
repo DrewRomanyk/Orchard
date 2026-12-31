@@ -275,14 +275,14 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   const older = olderOf(task, project);
   const about = useShown(commands && {
     result: { id: result.id, commit: result.commit, publication: result.publication, summary: result.summary, gaps: result.gaps, findings: result.findings },
-    design: approved(task), after,
+    design: approved(task), after: final && after ? { effect: after.effect, hasWork: after.hasWork } : undefined,
     checks: checks.map(({ name, state, attempt }) => ({ name, state, attempt })),
     claims: phase.evidence.map(({ claim, observed, commit, current, point, file, before, chart }) => ({ claim, observed, commit, current, point, chart, files: [file?.id, before?.id] })),
     steered: result.steered, branch: phase.branch, ...commands,
     ...factsToGoOn(phase, task, project, view.accounts),
   }, {
     result: (was, now) => (was.id === now.id ? "the words of the result" : `the result, from commit ${short(was.commit)} to ${short(now.commit)}`),
-    design: designChanged, after: (was, now) => was?.hasWork && now?.hasWork ? undefined : "what accepting does", checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)), claims: "the worker’s claims", steered: steeredChanged, branch: "the branch",
+    design: designChanged, after: "what accepting does", checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)), claims: "the worker’s claims", steered: steeredChanged, branch: "the branch",
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
     commands: (was) => (was || older ? "the checks that count for this task" : undefined), present: (was) => (was || older ? "the checks of the project" : undefined),
     ...namesToGoOn(back, textAt(task, "design").word),

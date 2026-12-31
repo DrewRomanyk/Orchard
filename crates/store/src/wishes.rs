@@ -194,6 +194,8 @@ pub struct ToCreate {
     pub rule: Gives,
     /// What somebody asked for, if it is about the work of now.
     pub wish: Option<String>,
+    /// Only when the right depends on the request. The Host checks this against today's way of opening.
+    pub required_how: Option<String>,
     /// The owner accepted the result after they gave the right. If not, only the wish is newer, and
     /// nothing goes without that. A right for a draft is only for results that came after it.
     pub is_new: bool,
@@ -201,6 +203,12 @@ pub struct ToCreate {
     pub came_back: Option<CameBack>,
     /// The owner keeps pushing or opening for a person here. Then nothing leaves by the right.
     pub needs: Option<NeedsPerson>,
+}
+
+impl ToCreate {
+    pub fn needs_wish(who: Who, is_new: bool) -> bool {
+        who != Who::ByItself || !is_new
+    }
 }
 
 /// Why a right does not go on with what it began.
@@ -679,6 +687,9 @@ fn may(row: &SqliteRow, wish: Option<&WishView>, accepting: bool) -> Result<Opti
         result: row.try_get("result")?,
         rule: Gives::Project(row.try_get("number")?),
         wish: wish.map(|one| one.id.clone()),
+        required_how: wish
+            .filter(|_| ToCreate::needs_wish(who, is_new))
+            .map(|one| one.how.clone()),
         is_new,
         came_back: None,
         needs: None,
@@ -704,7 +715,7 @@ async fn due(
 ) -> Result<Vec<ToCreate>> {
     let mut all = Vec::new();
     // A draft comes first. Once one is there, a right for the whole project opens nothing beside it.
-    for (mut one, files) in draft_rights::due(tx, space, task).await? {
+    for (mut one, files) in draft_rights::due(tx, space, task, accepting.is_some()).await? {
         if kept_for_owner(tx, space, (&one.task, &files), None)
             .await?
             .is_none()
@@ -714,13 +725,15 @@ async fn due(
         }
     }
     // For the preview only, supply the proposed final result in place of the view of
-    // accepted work. No decision or sending is written. All rights and exclusions still apply.
+    // accepted work and look past the current pause. A pause delays dispatch without
+    // cancelling it. No decision, resumption or sending is written.
     let preview = if accepting.is_some() {
         "WITH task_results AS (
             SELECT p.space, p.project, p.task, r.id AS result, r.files, r.rowid AS turn
             FROM phases p JOIN results r ON r.space=p.space AND r.phase=p.id
             WHERE r.space=?1 AND p.task=?2 AND r.id=?3 AND p.designs=0
-            AND r.superseded=0 AND r.decision IS NULL)"
+            AND r.superseded=0 AND r.decision IS NULL),
+         pauses AS (SELECT * FROM main.pauses WHERE ended_at IS NOT NULL)"
     } else {
         ""
     };

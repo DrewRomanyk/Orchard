@@ -1908,7 +1908,7 @@ export class Mock {
       commit: commitOf(id), title: before ? phase.result.summary.split(". ")[0]!.replace(/\.$/, "") : task.title, sentAt: iso(), letBe: false, onto: before !== undefined, draft: true, beforeYes: true, allowedBy: task.drafts.says,
     };
     if (!before) this.#becomes.add(task.id);
-    task.afterAcceptance = { hasWork: true, accept: "The draft is on its way.", onlyAccept: "Accepting sends nothing.", send: "Orchard will try to send the change to GitHub." };
+    task.afterAcceptance = { effect: "nothing", hasWork: true, accept: "The draft is on its way.", onlyAccept: "Accepting sends nothing.", send: "Orchard will try to send the change to GitHub." };
     this.#later(3, () => this.sent(task));
   }
 

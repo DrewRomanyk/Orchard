@@ -2335,8 +2335,29 @@ finish
 
 #[test]
 fn what_accept_says_is_checked_against_what_opens() {
+    opening_cases(|row| row["paused"] != true && row["outdated"] != true);
+}
+
+#[test]
+fn what_accept_says_while_the_project_is_paused() {
+    opening_cases(|row| row["paused"] == true);
+}
+
+#[test]
+fn what_accept_says_about_an_outdated_request() {
+    opening_cases(|row| row["outdated"] == true);
+}
+
+fn opening_cases(include: impl Fn(&Value) -> bool) {
     let table: Value = serde_json::from_str(include_str!("../web/tests/merge-cases.json")).unwrap();
-    for row in table["opening"].as_array().unwrap() {
+    let mut tried = 0;
+    for row in table["opening"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| include(row))
+    {
+        tried += 1;
         let who = text(&row["who"]);
         let asks = row["asks"] == true;
         let before = row["sent"] == true;
@@ -2387,9 +2408,20 @@ fn what_accept_says_is_checked_against_what_opens() {
             let (status, why) = orchard.try_get(&proposal).unwrap();
             assert_ne!(status, 200, "{row}: {why}");
         }
+        if row["paused"] == true {
+            pause(&orchard, &project);
+        }
+        if row["outdated"] == true {
+            differs(&orchard, json!({"create": {"title": "Open it"}}), json!({}));
+            assert_eq!(orchard.task(&task)["wish"]["state"], "old");
+        }
         let shown = orchard.task(&task);
         let sentence = &shown["afterAcceptance"][tap];
         orchard.tap(&path, &body);
+        if row["paused"] == true {
+            assert!(desk.asked("create").is_empty());
+            go_on(&orchard, &project);
+        }
         if offline && opens {
             // GitHub was away for the proposal and the tap. Only the real dispatch can get here.
             hold.until_there();
@@ -2411,6 +2443,11 @@ fn what_accept_says_is_checked_against_what_opens() {
             "{row}"
         );
         assert_eq!(sentence, &row["before"], "{row}");
+        if tap == "accept" {
+            let effect = if opens { "opens" } else { "nothing" };
+            assert_eq!(shown["afterAcceptance"]["effect"], effect, "{row}");
+        }
         orchard.stop();
     }
+    assert!(tried > 0);
 }

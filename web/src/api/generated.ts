@@ -130,6 +130,8 @@ export type AcceptSetting = {
 /** `lead_when_sure` is the Lead, and the owner as soon as something speaks against it. */
 export type AcceptWho = "owner" | "lead_when_sure";
 
+export type AcceptanceEffect = "nothing" | "opens" | "merges";
+
 export type Account = {
   id: string,
   name: string,
@@ -286,6 +288,8 @@ export type AddBranch = {
 
 /** What the three possible taps on the final result mean now. No right is granted here. */
 export type AfterAcceptance = {
+  /** What a plain Accept does. Progress within that action does not change the decision. */
+  effect: AcceptanceEffect,
   accept: string,
   onlyAccept: string,
   send: string,
@@ -6547,6 +6551,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent", drafts: "YesToDrafts", optional: "LineOptional" },
   AcceptSetting: { phases: "AcceptBy", since: "SinceSet", changes: "WorkflowChange" },
   AcceptWho: ["owner", "lead_when_sure"],
+  AcceptanceEffect: ["nothing", "opens", "merges"],
   Account: { kind: "AccountKind", billed: "Billed", budget: "Budget", starts: "Starts", cannot: "Cannot", kept: "KeptAnswer", limit: "UsageLimit", atLimit: "LimitChoice", keeps: "KeepsRest", byUse: "PaidByUse" },
   AccountKind: ["stand_in", "codex", "antigravity", "claude"],
   ActOnArtifact: { input: "InputValue", byItself: "ActsThen" },
@@ -6554,6 +6559,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ActionRule: { who: "WhoMay", conditions: "Condition", input: "InputLimit", again: "Again", kept: "KeptForPerson" },
   ActionState: ["asks", "declined", "outdated", "running", "asked", "did", "refused", "unsure", "did_not"],
   ActsThen: { who: "WhoMay" },
+  AfterAcceptance: { effect: "AcceptanceEffect" },
   AfterDraft: { byItself: "ActsThen" },
   AfterLimit: { next: "NextAtLimit", step: "LimitStep", asks: "Asks" },
   Agent: { asks: "Asks" },

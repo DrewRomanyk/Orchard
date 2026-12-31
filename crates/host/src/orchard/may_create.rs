@@ -429,6 +429,20 @@ impl Orchard {
         }))
     }
 
+    /// Before and after acceptance, an outdated request cannot keep the owner out of the loop.
+    pub(super) async fn opens_itself(&self, one: &ToCreate, project: &ProjectView) -> bool {
+        if one.needs.is_some() || one.came_back.is_some() {
+            return false;
+        }
+        match &one.required_how {
+            None => true,
+            Some(required) => self
+                .how_now(project)
+                .await
+                .is_ok_and(|(how, _)| how == *required),
+        }
+    }
+
     async fn is_covered(&self, task: &str) -> Reply<bool> {
         let due = self.store.to_create(SPACE).await?;
         Ok(due.iter().any(|one| covers(one, task)))
@@ -1001,7 +1015,7 @@ impl Orchard {
         };
         let wish = self.store.wish(SPACE, &one.task).await?;
         let wish = wish.filter(|wish| wish.state == WishState::Asks && wish.how == how);
-        if wish.is_none() && (rule.right.who != Who::ByItself || !one.is_new) {
+        if wish.is_none() && ToCreate::needs_wish(rule.right.who, one.is_new) {
             return Ok(());
         }
         if let Some(needs) = &one.needs {

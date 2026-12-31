@@ -6,7 +6,15 @@
     { "rule": "resting", "needsYou": true, "merging": null },
     { "rule": "person", "needsYou": true, "merging": null }
   ],
+  "linked": [
+    { "upstream": false, "before": "The merge is in progress.", "effect": "merges" },
+    { "upstream": false, "before": "It merges by itself once the checks pass and a reviewer approves.", "effect": "merges" },
+    { "upstream": false, "before": "It merges by itself once a reviewer approves.", "effect": "merges" },
+    { "upstream": false, "before": "Merge the change yourself after accepting.", "effect": "nothing" }
+  ],
   "opening": [
+    { "who": "by_itself", "paused": true, "right": true, "reachable": true, "tap": "accept", "opens": true, "before": "Accepting sends nothing now. Orchard opens the pull request when the project goes on." },
+    { "who": "worker", "asks": true, "outdated": true, "right": false, "reachable": true, "tap": "accept", "opens": false, "before": "Accepting sends nothing." },
     { "who": "worker", "right": false, "reachable": false, "tap": "accept", "opens": false, "before": "Accepting sends nothing." },
     { "who": "by_itself", "right": true, "reachable": false, "tap": "accept", "opens": true, "before": "Your rule can open a pull request if GitHub answers and the change meets its conditions." },
     { "who": "worker", "right": false, "reachable": true, "tap": "send", "opens": true, "before": "Orchard will try to send the change to GitHub." },

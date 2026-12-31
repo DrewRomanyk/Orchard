@@ -51,7 +51,7 @@ use crate::{
 fn after_acceptance(
     task: &Task,
     result: &PhaseResult,
-    upstream: bool,
+    project: &ProjectView,
     covered: Option<&store::ToCreate>,
 ) -> AfterAcceptance {
     let sent = task.pull_request.as_ref();
@@ -62,24 +62,40 @@ fn after_acceptance(
         s.before_yes && s.work == result.commit && (sending || open && !s.changed)
     });
     let nothing = "Accepting sends nothing.";
-    let accept = if !upstream {
-        "Merge the change yourself after accepting."
-    } else if sending {
-        "The draft is on its way."
+    use AcceptanceEffect::{Merges, Nothing, Opens};
+    let (effect, accept) = if sending {
+        (Nothing, "The draft is on its way.")
+    } else if let Some(merging) = task.merging.as_deref() {
+        (Merges, merging)
     } else if has_work && sent.is_some_and(|s| s.draft) {
-        "The draft on GitHub has this work already. Accepting sends nothing."
-    } else if covered.is_some_and(|one| one.rule.is_design()) {
-        "The approved design allows a draft if the change meets its conditions."
-    } else if covered.is_some() {
-        "Your rule can open a pull request if GitHub answers and the change meets its conditions."
-    } else if let Some(merging) = &task.merging {
-        merging
+        (
+            Nothing,
+            "The draft on GitHub has this work already. Accepting sends nothing.",
+        )
     } else if open {
-        "The pull request stays open."
+        (Nothing, "The pull request stays open.")
+    } else if project.upstream.is_none() {
+        (Nothing, "Merge the change yourself after accepting.")
+    } else if covered.is_some() && project.pause.now.is_some() {
+        (
+            Opens,
+            "Accepting sends nothing now. Orchard opens the pull request when the project goes on.",
+        )
+    } else if covered.is_some_and(|one| one.rule.is_design()) {
+        (
+            Opens,
+            "The approved design allows a draft if the change meets its conditions.",
+        )
+    } else if covered.is_some() {
+        (
+            Opens,
+            "Your rule can open a pull request if GitHub answers and the change meets its conditions.",
+        )
     } else {
-        nothing
+        (Nothing, nothing)
     };
     AfterAcceptance {
+        effect,
         accept: accept.into(),
         only_accept: nothing.into(),
         send: "Orchard will try to send the change to GitHub.".into(),
@@ -640,9 +656,10 @@ impl Orchard {
             && let Some(result) = last.result.as_ref()
         {
             let due = self.store.on_acceptance(SPACE, task, &result.id).await?;
-            let covered = due
-                .as_ref()
-                .filter(|one| super::may_create::covers(one, task));
+            let covered = match due.as_ref() {
+                Some(one) if self.opens_itself(one, &project).await => Some(one),
+                _ => None,
+            };
             if let Some(wish) = &mut shown.wish
                 && wish.state == WishState::Waits
             {
@@ -650,12 +667,7 @@ impl Orchard {
                     .is_some_and(|one| one.wish.as_ref() == Some(&wish.id))
                     .then_some(true);
             }
-            shown.after_acceptance = Some(after_acceptance(
-                &shown,
-                result,
-                project.upstream.is_some(),
-                covered,
-            ));
+            shown.after_acceptance = Some(after_acceptance(&shown, result, &project, covered));
         }
         Ok(shown)
     }

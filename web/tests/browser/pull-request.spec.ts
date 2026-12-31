@@ -1057,6 +1057,7 @@ for (const where of ["local", "send", "open", "automatic", "offline", "waiting",
       merging: "The merge is in progress.",
     }[where];
     task.afterAcceptance = {
+      effect: task.merging ? "merges" : where === "offline" ? "opens" : "nothing",
       accept: where === "send" ? "Accepting sends nothing." : next,
       send: "Orchard will try to send the change to GitHub.",
       onlyAccept: "Accepting sends nothing.",
@@ -1095,4 +1096,30 @@ test("the pull request counts the whole change even after a read-only review", a
   orchard.mock.artifacts.changed(pr);
   await orchard.open("tasks/t-index");
   await expect(page.getByRole("region", { name: /One index #7/ })).toContainText("17 files");
+});
+
+test("a passing check on a linked pull request does not change what Accept does", async ({ page, orchard }) => {
+  const task = accepted(orchard);
+  delete orchard.mock.project(task.projectId).upstream;
+  task.stage = "open";
+  const last = task.phaseDetails.at(-1)!;
+  last.status = "result";
+  delete last.result!.decision;
+  delete last.result!.offer;
+  last.result!.gaps = [];
+  const show = (row: typeof cases.linked[number]) => {
+    task.afterAcceptance = { accept: row.before, effect: row.effect === "merges" ? "merges" : "nothing", send: "Send", onlyAccept: "Accepting sends nothing.", hasWork: false };
+    orchard.mock.changed([task.id], [task.projectId]);
+  };
+  show(cases.linked[1]!);
+  await orchard.open("tasks/t-index");
+  const accept = dock(page).getByRole("button", { name: "Accept", exact: true });
+  await expect(dock(page)).toContainText(cases.linked[1]!.before);
+  await expect(accept).toBeEnabled();
+  show(cases.linked[2]!);
+  await expect(dock(page)).toContainText(cases.linked[2]!.before);
+  await expect(accept).toBeEnabled();
+  show(cases.linked[3]!);
+  await expect(accept).toBeDisabled();
+  await expect(dock(page)).toContainText("what accepting does");
 });
