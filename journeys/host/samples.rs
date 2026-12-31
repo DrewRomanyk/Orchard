@@ -2095,6 +2095,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "howToTry": {"command": ["serve"], "opens": "/"}}),
         ),
         (
+            "RenameProject",
+            json!({"requestId": "1", "name": "n", "was": "m"}),
+        ),
+        (
             "ChangeProject",
             json!({"requestId": "1", "name": "n", "base": "next",
             "checks": [{"name": "test", "command": ["true"], "loopback": true}],
@@ -3425,6 +3429,7 @@ pub fn artifact() -> Artifact {
         actions: vec![artifact_action(ActionState::Did)],
         rules: vec![RuleHere {
             project_id: s("pr-1"),
+            task_id: s("t-1"),
             number: 1,
             action: s("set_percent"),
             who: WhoMay::ByItself,
@@ -3453,7 +3458,8 @@ pub fn artifact() -> Artifact {
             says: s("Deployment 7 has it."),
             link: Some(s("https://shop.test/deployments/7")),
         }],
-        data: s("{\"history\":[5,10]}"),
+        data: s(r#"{"history":[5,10],"file":"https://shop.test/changes"}"#),
+        data_links: Some(vec![s("https://shop.test/changes")]),
         rules_rest: vec![rules_rest()],
         panel: Some(PanelAt {
             address: s("p1"),

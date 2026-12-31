@@ -240,7 +240,10 @@ test("the workflow can only read, begins only by hand, and takes nothing that is
   assert.match(flow, /^on:\n {2}workflow_dispatch:\n/m);
   assert.equal(flow.match(/^permissions:\n(?: {2}.*\n)+/m)[0], "permissions:\n  contents: read\n");
   assert.equal(flow.match(/permissions:/g).length, 1);
-  assert.doesNotMatch(flow, /secrets\.|: write|\buses:|gh api|statuses|schedule:|pull_request|push:|\bcache\b(?!-mode: none$)/m);
+  const upload = "uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9";
+  assert(flow.includes("        " + upload + " # v7.0.2\n"));
+  assert.match(flow, /path: \$\{\{ steps.tried.outputs.folder \}\}\n +if-no-files-found: ignore\n +retention-days: 7$/m);
+  assert.doesNotMatch(flow.replace(upload, ""), /secrets\.|: write|\buses:|gh api|statuses|schedule:|pull_request|push:|\bcache\b(?!-mode: none$)/m);
   assert.match(flow, /^cache-mode: none$/m, "a run for main could else write what a later one reads");
   const steps = flow.slice(flow.indexOf("    steps:")), commands = [...steps.matchAll(/^( +)run: (?:\|\n((?:\1 {2}.*\n|\s*\n)+)|(.+))/gm)].map(found => found[2] ?? found[3]);
   assert.equal(commands.length, 3);
@@ -701,6 +704,27 @@ function played(what, env = {}) {
   const { stdout, status } = spawnSync(process.execPath, ["scripts/try.mjs", "--play"], { cwd: repo, encoding: "utf8", env: { ...own, WHAT: JSON.stringify(what), COMMIT: SHA, ...env } });
   return { stdout, status, end: endOf(stdout) };
 }
+test("only a try of played pages keeps its failed pictures and traces, across commands", () => {
+  const output = join(root, "outputs"), env = { PATH: join(root, "bin") + delimiter + process.env.PATH,
+    RUNNER_TEMP: root, GITHUB_OUTPUT: output, GITHUB_TOKEN: "private" };
+  program("pnpm", `#!/bin/sh
+case "$3" in test:browser|test:host) ;; *) exit 0 ;; esac
+for arg do case "$arg" in --output=*) dir="\${arg#--output=}/failed" ;; esac; done
+[ -z "$GITHUB_TOKEN$GITHUB_OUTPUT" ] || exit 2
+[ -n "$dir" ] || exit 1
+mkdir -p "$dir"
+touch "$dir/test-failed-1.png" "$dir/trace.zip" "$dir/other"
+exit 1`);
+  program("cargo", "#!/bin/sh\nexit 0");
+  assert.equal(played({ tests: ["web/tests/host/a.spec.ts"] }, env).end.code, 1);
+  assert(!existsSync(output));
+  const { end } = played({ tests: ["web/tests/browser/a.spec.ts", "web/tests/browser/b.spec.ts send"] }, env);
+  assert.equal(end.code, 1);
+  const folder = readFileSync(output, "utf8").trim().slice("folder=".length);
+  assert.equal(readdirSync(folder).length, 2);
+  for (const step of readdirSync(folder)) assert.deepEqual(readdirSync(join(folder, step, "failed")).sort(), ["test-failed-1.png", "trace.zip"]);
+});
+
 test("one build serves a mixed page selection and each command contributes its own results", () => {
   program("pnpm", `#!/bin/sh
 case "$3" in

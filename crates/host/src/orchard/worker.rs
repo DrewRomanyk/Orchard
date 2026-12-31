@@ -1432,6 +1432,15 @@ impl WorkerDesk for Orchard {
     ) -> Reply<Replied> {
         // The message keeps the call itself, so there is nothing to begin.
         let worker = holder(worker);
+        if let Err(missing) = self.has_read(&worker, Tool::TakeMessages) {
+            // A retry of an earlier answer need not read a later delivery.
+            return self
+                .store
+                .prior_reply(&worker, call)
+                .await?
+                .map(|message| Replied { message })
+                .ok_or(missing);
+        }
         let said = self
             .store
             .reply_to_owner(&worker, call, reply.answers, &reply.text);

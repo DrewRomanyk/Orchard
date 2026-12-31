@@ -27,6 +27,8 @@ test("a new task is a prompt: the project's first Lead, its list for that messag
   const lead = beside ? page.getByRole("complementary", { name: "The Lead" }) : page.getByRole("main");
   await expect(lead.getByText("Make the export fast again.").first()).toBeVisible();
   await expect(lead.getByText("One task waits for you.")).toBeVisible();
+  // The reply comes before finish. Start fresh asks a different question while the Lead works.
+  await expect(lead.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
   await expect(page.locator("h1")).toHaveText(beside ? "Bells" : "The Lead of Bells");
 
   await lead.getByRole("link", { name: "Read its list of new tasks and decide" }).click();
@@ -52,6 +54,7 @@ test("a new task is a prompt: the project's first Lead, its list for that messag
   await page.getByRole("button", { name: "Start fresh", exact: true }).click();
   await page.getByRole("dialog", { name: "Start fresh with a new Lead?" }).getByRole("button", { name: "Start fresh", exact: true }).click();
   await expect(lead.getByRole("group", { name: "A new Lead began" })).toBeVisible();
+  expect(orchard.sent().filter(({ path }) => path.endsWith("/lead/refresh")).map(({ body }) => body.working)).toEqual([false]);
   await page.getByRole("textbox", { name: "Write to the Lead" }).fill("Is it needed?");
   await expect(lead.getByText("Task: Cache the export")).toBeVisible();
   await page.getByRole("button", { name: SEND }).click();
