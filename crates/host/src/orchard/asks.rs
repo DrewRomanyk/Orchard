@@ -174,7 +174,7 @@ fn unfit(
 
 /// Why no model of the list has this effort. Nobody knows if the list is empty, or says nothing about
 /// the model.
-fn misfit(offered: &[OfferedModel], asks: &store::Asks) -> Option<String> {
+pub(super) fn misfit(offered: &[OfferedModel], asks: &store::Asks) -> Option<String> {
     let word = asks.effort.as_ref()?;
     let chosen =
         |model: &&OfferedModel| (asks.model.as_ref()).is_none_or(|name| is_named(model, name));
