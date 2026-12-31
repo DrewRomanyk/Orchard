@@ -583,12 +583,15 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
             {ways.map((some) => (
               <p key={some[0]!.line.key}>{ways.length > 1 ? <Titles of={some.map(({ line }) => line)} /> : left.length > 0 && tasks.length === 1 ? <Titles of={tasks} /> : share(single.length, tasks.length)} {some.length === 1 ? "starts by itself" : "start by themselves"}{project.paused && " once the project goes on,"} with <AgentWords exact account={account} of={{ next: true, ...(some[0]!.agent.asks && { asks: some[0]!.agent.asks }) }} /></p>
             ))}
-            {mine.filter(({ agents }) => agents.length).flatMap(({ line, agents, phases, takes: usual }) => phases.map((phaseId) => {
-              const takes = agentFor(usual, phaseId, agents);
-              const on = accounts?.find((a) => a.id === takes.accountId);
-              return on && <p key={JSON.stringify([line.key, phaseId])}>{tasks.length > 1 && <><Inert text={line.title} /> · </>}<Inert text={phaseId} /> · <NextAgent account={on} asks={takes.asks} goesOn={undefined} /></p>;
-            }))}
-            {mine.some(({ takes }) => takes.asks?.model !== undefined) && <MayGo name={account.name} />}
+            {mine.filter(({ agents }) => agents.length).flatMap(({ line, resolved }) => {
+              const groups = Map.groupBy(resolved, ({ takes }) => JSON.stringify([takes.accountId, takes.asks]));
+              return [...groups.values()].map((steps) => {
+                const { takes } = steps[0]!;
+                const on = accounts?.find((a) => a.id === takes.accountId);
+                return on && <p key={JSON.stringify([line.key, steps[0]!.phaseId])}>{tasks.length > 1 && <><Inert text={line.title} /> · </>}<Inert text={both(steps.map((one) => one.phaseId))} /> · <NextAgent account={on} asks={takes.asks} goesOn={undefined} /></p>;
+              });
+            })}
+            {using.some(({ takes }) => takes.asks?.model !== undefined) && <MayGo name={account.name} />}
             {using.length > 0 && <BeforeStart alone maySpend={using[0]?.plan?.maySpend} account={account} step={mine.some((one) => one.agents.length) ? both(using.map((one) => one.phaseId)) : undefined} />}
           </div>
         );

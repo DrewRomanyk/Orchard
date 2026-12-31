@@ -185,11 +185,11 @@ export function AgentLine({ unused = false, maySpend, steps, waitsFor, does, acc
         </div>
         {steps}
       </div>
-      {account && <NotListed account={account} asks={agent?.asks} alone={alone} />}
+      {account && !unused && <NotListed account={account} asks={agent?.asks} alone={alone} />}
       {account && takes && <IfNew account={account} asks={takes.asks} goesOn={goesOn} />}
       {account && takes && goesOn && !isSameAgent(goesOn, account.id, takes.asks) && <p className="note">With this choice a new agent takes over from the saved work.</p>}
       {keep && <Tick checked={keep.yes} onTick={keep.set}><span className="text-sm text-muted-foreground">Use for all new tasks in this project</span></Tick>}
-      {account && alone && !short && takes?.asks?.model !== undefined && <MayGo name={account.name} />}
+      {account && !unused && alone && !short && takes?.asks?.model !== undefined && <MayGo name={account.name} />}
       {account && !unused && <BeforeStart account={account} maySpend={maySpend} alone={alone} short={short} step={waitsFor} />}
       {/* Nobody knows yet whether it is ready, so asking can help. One that is signed out needs more than that. */}
       {account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}

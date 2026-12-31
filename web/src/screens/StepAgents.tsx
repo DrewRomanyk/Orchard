@@ -84,7 +84,7 @@ export function usePlans(plans: Plan[], accounts: Account[] | undefined) {
       const choice = exception ? agent : null;
       if (agent) {
         const pending = !plan || plan.needsFullName || local?.needsFullName;
-        const takes = { ...local, ...agent, ...(pending && { needsFullName: true as const }) };
+        const takes = { ...local, ...agent, ...(!plan && local?.listed && local.asks && { asks: local.asks }), ...(pending && { needsFullName: true as const }) };
         for (const phaseId of ids) {
           all.push({ phaseId, takes, proposed, missing: Boolean(plan?.missing), input: { ...input, phaseId }, ...(plan && { plan: { ...plan, phaseId } }), exception });
         }

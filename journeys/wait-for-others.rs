@@ -3472,6 +3472,7 @@ async fn each_step_uses_only_its_own_approved_agent() -> Result<()> {
 async fn losing_only_a_finished_steps_account_does_not_stop_the_rest() -> Result<()> {
     for (loss, finished) in [
         ("paused", false),
+        ("paused", true),
         ("removed", false),
         ("removed", true),
         ("changed", false),
@@ -3527,6 +3528,18 @@ async fn losing_only_a_finished_steps_account_does_not_stop_the_rest() -> Result
                 .start_approved("home", &phases[0].0, "base", on, Some("second"))
                 .await?
                 .unwrap();
+            if loss == "paused" {
+                store
+                    .observed_person("home", "paid-test", orchard_store::SignIn::Out)
+                    .await?;
+                desk.finish(&work).await?;
+                assert_eq!(
+                    store.to_start("home").await?.len(),
+                    1,
+                    "the step no longer needs the account"
+                );
+                continue;
+            }
             desk.finish(&work).await?;
         }
         store

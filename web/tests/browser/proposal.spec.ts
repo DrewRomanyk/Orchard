@@ -652,7 +652,9 @@ test("a short name for a reviewer waits for the full name", async ({ page, orcha
   const late = new Promise<void>((done) => (answer = done));
   await page.route("**/api/accounts/acc-claude/models", async (route) => {
     await late;
-    await route.fulfill({ json: { models: [{ name: "opus", standsFor: "claude-opus-5" }] } });
+    const models = [{ name: "opus", standsFor: "claude-opus-5" }];
+    orchard.mock.offers.set("acc-claude", models);
+    await route.fulfill({ json: { models } });
   });
   await orchard.open(AT);
   await expect(page.getByRole("button", { name: /^Agent for Review:/ })).toBeVisible();

@@ -2837,9 +2837,10 @@ export class Mock {
       const agent = agentFor(starts, p.id);
       return { phaseId: p.id, source: retry.includes(p) ? "retry" : "approved", ...agent, maySpend: !this.#maySpend(this.#account(agent.accountId)) };
     });
-    const but = !retry.length && ["not_set", "spent"].includes(budget) ? ` But first decide what ${name} may spend. Until then nothing starts.` : "";
+    const also = retry.map((p) => `A retry of ${p.name} uses ${this.#account(agentFor(starts, p.id).accountId).name}. `).join("");
+    const but = ["not_set", "spent"].includes(budget) ? retry.length ? ` ${first!.name} waits until you decide what ${name} may spend.` : ` But first decide what ${name} may spend. Until then nothing starts.` : "";
     const held = this.#held(task) ? " But the project is paused. Nothing starts before it goes on." : "";
-    return { startsItself: { ...starts, ...(starts.agents && { upcoming }), says: `${startsWhen(first!.name, name, after, holds, starts.agents ? [] : later.map((p) => p.name), (id) => this.task(id).title)}${runsAs ? ` ${runsAs}` : ""}${but}${held}` } };
+    return { startsItself: { ...starts, ...(starts.agents && { upcoming }), says: `${also}${startsWhen(first!.name, name, after, holds, starts.agents ? [] : later.map((p) => p.name), (id) => this.task(id).title)}${runsAs ? ` ${runsAs}` : ""}${but}${held}` } };
   }
 
   #unblock(task: T.Task): void {

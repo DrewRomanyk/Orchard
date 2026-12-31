@@ -1104,7 +1104,9 @@ async fn select(
 ) -> Result<Vec<(String, Beforehand)>> {
     let sql = format!(
         "SELECT b.number, b.task, b.account, a.name, a.kind, b.by, b.at, b.ended, b.because, b.signed_in, coalesce(b.lost_phase, (SELECT s.phase FROM beforehand_phases s
-            WHERE s.number=b.number AND s.unidentified=1 AND s.retired=0 LIMIT 1)) AS lost_phase,
+            JOIN phase_facts f ON f.space=s.space AND f.phase=s.phase
+            WHERE s.number=b.number AND s.unidentified=1 AND s.retired=0
+            AND NOT (f.accepted OR f.left_out) ORDER BY f.position LIMIT 1)) AS lost_phase,
         b.answers IS NOT NULL AS answers, b.without, b.asked_model, b.asked_effort, b.tries,
         (SELECT count(n) FROM went_on g WHERE g.number=b.number) AS used,
         c.id AS change, c.name AS change_name,
