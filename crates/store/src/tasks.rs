@@ -407,7 +407,7 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         let of = (task, shown.revision);
-        let changes =
+        let (changes, skipped) =
             match lines::as_shown(&mut tx, space, of, (shown.changes, shown.left_out)).await? {
                 Ok(changes) => changes,
                 Err(refusal) => return Ok(refusal.into()),
@@ -427,6 +427,11 @@ impl Store {
             return Ok(Refusal::NotReviewed.into());
         }
         let number = shown.publication + 1;
+        // The first reason sticks. Going on without a step came before this approval.
+        for line in skipped {
+            crate::left_out::end_for_line(&mut tx, space, task, &line, crate::left_out::WENT_ON)
+                .await?;
+        }
         if is_another {
             crate::artifact_links::ends_waits(
                 &mut tx,
@@ -436,22 +441,6 @@ impl Store {
                 crate::left_out::APPROVED,
             )
             .await?;
-        } else if shown.left_out.is_some() || !shown.changes.left_out.is_empty() {
-            for line in &changes.ends {
-                if crate::left_out::left_out(&mut tx, space, line)
-                    .await?
-                    .is_some()
-                {
-                    crate::left_out::end_for_line(
-                        &mut tx,
-                        space,
-                        task,
-                        line,
-                        crate::left_out::WENT_ON,
-                    )
-                    .await?;
-                }
-            }
         }
         let was_off = optional::off_in(&mut tx, space, task).await?;
         publish(&mut tx, tap, task, number, shown.revision, shown.optional).await?;

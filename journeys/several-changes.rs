@@ -1212,6 +1212,64 @@ async fn an_approval_is_for_what_becomes_of_each_change_as_it_was_shown() -> Res
     Ok(())
 }
 
+/// An approval ends both waits. Only one change had already gone on without its review.
+#[tokio::test]
+async fn each_change_keeps_why_it_stopped_waiting_after_another_approval() -> Result<()> {
+    use orchard_store::{Saving, Waiting, WaitsFor};
+
+    let desk = Desk::open().await?;
+    let task = desk.task("Alarms").await?;
+    sqlx::query("UPDATE phases SET read_only=1 WHERE position>1")
+        .execute(&desk.raw)
+        .await?;
+    let both = [("data", "nothing"), ("watch", "nothing")];
+    approved(&desk, &task, &both).await?;
+    let store = &desk.store;
+    let mut expected = BTreeMap::new();
+    for (name, _) in both {
+        let first = first_of(&desk, &task, name).await?;
+        accepts(&desk, &task, &done(desk.start(&task, first).await?)).await?;
+        let run = done(desk.start(&task, first + 1).await?).worker;
+        let mut request = outside::letter(name, &task);
+        request.about.phase = Some(&run.phase);
+        let artifact = outside::link(store, "home", request).await?.artifact;
+        outside::see(store, "home", &artifact, 1, &outside::Letter::default()).await?;
+        let on = [WaitsFor {
+            artifact,
+            reading: 1,
+            events: vec!["signed".into()],
+        }];
+        let saving = Saving {
+            after: 0,
+            files: "base",
+            note: "",
+            handled: &[],
+        };
+        assert_eq!(
+            store.wait_for(&run, saving, &on, 7, 1).await?,
+            Waiting::Began
+        );
+        store.confirm_stopped(&run).await?;
+        let why = if name == "watch" {
+            let rest = lines(&desk, &task).await?[1].rest.clone().unwrap();
+            done(store.leave_out(tap(), &task, &rest).await?);
+            "You went on without this phase meanwhile."
+        } else {
+            "You approved another brief meanwhile."
+        };
+        expected.insert(run.phase, why.to_string());
+    }
+    approved(&desk, &task, &both).await?;
+    let waits = store.news_waits("home", Some(&task)).await?;
+    let ended: BTreeMap<_, _> = waits
+        .into_iter()
+        .map(|w| (w.phase, w.why.unwrap()))
+        .collect();
+    assert_eq!(ended, expected);
+    assert!(store.to_continue("home").await?.is_empty());
+    Ok(())
+}
+
 /// The owner went on without the reviews of two changes. One is merged since, and the other one was taken
 /// out while its pull request was open.
 #[tokio::test]
