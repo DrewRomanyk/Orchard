@@ -16,6 +16,7 @@ One worker plays the tests of `tests/browser` in one page after the other, becau
 ## A tap means what was on screen
 
 - Every decision goes through `useShown` and `Act`. Give `useShown` all facts that the decision rests on, and send only what `onAct` hands you. A confirmation uses `useConfirmed`. Only the tap that takes another model or effort for the Lead on the same account goes without them ([003](../docs/decisions/003-dispatch.md)): the Host compares what was there before, no other account can pay for it, and the button shows what was taken.
+- The name, icon, color and default agent of a project use `usePreference`. These are the only automatic writes in project settings. Keep a draft per field in the tab and compare it with a fresh project read before retrying. Keys and executable settings still need a tap.
 - When the answer to a tap was lost, nobody knows whether it happened. The page says so, looks first, and never sends it again by itself.
 - What can start an agent also rests on the project's pause: `pauseFor` and `pauseChanged` in [`facts.ts`](src/screens/facts.ts). What a pause holds is never amber.
 - Only another account, or a newer message in a thread that is handed over, stops a tap that sends words to an agent. How its last run ended stands in the conversation ([017](../docs/decisions/017-threads.md#the-conversation)).
@@ -78,7 +79,7 @@ A stranger's page in a closed frame ([`Panel.tsx`](src/screens/Panel.tsx), [the 
 
 - Nobody can see from outside whether a tap was in the frame. So `useTap` takes only one that cannot have been elsewhere, and everything else becomes a line that the owner may look at.
 - The frame's policy is [the Host's](../crates/host/src/panel/policy.txt), and the mock and the trial read the same file. Whoever changes it runs `test:panel`: Safari has no `connection-allowlist`, so holes that Chrome closes twice are open there.
-- In Safari a panel that never ends takes the page with it. So [`stuck.ts`](src/ui/stuck.ts) remembers which one was open. Besides that and the settings, only what the owner typed for a new task or initiative or began to answer is kept in the browser ([`kept.ts`](src/api/kept.ts)), until they send it, clear it or sign out.
+- In Safari a panel that never ends takes the page with it. So [`stuck.ts`](src/ui/stuck.ts) remembers which one was open. Besides that and the settings, only project preference drafts and what the owner typed for a new task or initiative or began to answer is kept in the browser ([`kept.ts`](src/api/kept.ts)), until they send it, clear it or sign out.
 
 ## Tests against the real Host
 

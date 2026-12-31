@@ -389,17 +389,13 @@ impl Orchard {
         for one in here.await? {
             let store::RuleHere {
                 rule,
+                task,
                 standing,
                 fields,
                 needs: person,
                 ..
             } = one;
-            // One counts once, also if the artifact is linked to two tasks.
-            let is_there = |there: &RuleHere| {
-                let same = (&there.action, there.number) == (&rule.action, rule.number);
-                same && (rule.number == 0 || there.project_id == rule.project)
-            };
-            if rule.choice.who == Who::Owner || all.iter().any(is_there) {
+            if rule.choice.who == Who::Owner {
                 continue;
             }
             let action = actions.iter().find(|one| one.name == rule.action);
@@ -436,6 +432,7 @@ impl Orchard {
                 kept: person.as_ref().map(needs_person::kept),
                 who: who(rule.choice.who),
                 project_id: rule.project,
+                task_id: task,
                 number: rule.number,
                 action: rule.action,
                 says: rule.says,

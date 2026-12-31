@@ -1182,3 +1182,154 @@ fn a_schedule_in_the_brief_waits_for_a_design_and_its_own_yes() {
     assert!(now["rolloutPlans"].is_null());
     assert_eq!(now["rollouts"].as_array().unwrap().len(), 1);
 }
+
+#[test]
+fn a_pause_keeps_its_warning_when_a_number_is_lost_across_a_restart() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    let first = until_share(&shop, &host, &task, 10);
+    shop.passes(HOUR, 0.01);
+    until_seen(&host, &task, |one| one["numbers"][0]["is"] == "good");
+    taps(&host, &first, "pause");
+    until_seen(&host, &task, |one| {
+        one["paused"] == true && text(&one["now"]).starts_with("It is paused.")
+    });
+    let withdraw = |host: &Orchard| {
+        let kinds = host.get("/api/kinds");
+        let kind = kinds["attached"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|one| one["id"] == NUMBER)
+            .unwrap();
+        let to = format!("/api/kinds/{}/take-back", NUMBER.replace('/', "%2F"));
+        host.tap(&to, &json!({ "at": kind["yesAt"] }));
+        shop.waits(MINUTE);
+        until_seen(host, &task, |one| {
+            one["numbers"][0]["is"] == "unknown" && !text(&one["now"]).contains("unavailable")
+        });
+    };
+    let before = shop.now();
+    withdraw(&host);
+    host.stop();
+    // The allowance runs from the last line, even when a tap causes an extra look.
+    let since = shop
+        .place
+        .rows("SELECT CAST(value AS TEXT) FROM rollouts, json_each(missing_since)");
+    let since: i64 = since[0].parse().unwrap();
+    assert!((before - MINUTE..=shop.now()).contains(&since));
+    shop.waits(since + 14 * MINUTE - shop.now());
+    let after = shop.now();
+    let host = shop.host();
+    until_seen(&host, &task, |one| {
+        one["paused"] == true
+            && one["numbers"][0]["is"] == "unknown"
+            && !shop
+                .place
+                .rows(&format!(
+                    "SELECT id FROM rollouts WHERE asked_at >= {after}"
+                ))
+                .is_empty()
+    });
+    assert_eq!(waits_for_owner(&host), [""; 0]);
+    shop.waits(2 * MINUTE);
+    let warned = until_seen(&host, &task, |one| {
+        waits_for_owner(&host).len() == 1 && text(&one["now"]).contains("unavailable")
+    });
+    assert_eq!(warned["paused"], true);
+    let told = waits_for_owner(&host);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].contains("errors.jsonl") && told[0].contains("paused"),
+        "{told:?}"
+    );
+    agree(&host, NUMBER);
+    shop.passes(HOUR, 0.01);
+    until_seen(&host, &task, |one| one["numbers"][0]["is"] == "good");
+    assert!(waits_for_owner(&host).is_empty());
+    assert_eq!(shop.flag(), (true, 10));
+    taps(&host, &rollout(&host, &task), "go_on");
+    shop.passes(2 * DAY, 0.01);
+    until_share(&shop, &host, &task, 100);
+    withdraw(&host);
+    shop.waits(16 * MINUTE);
+    until_seen(&host, &task, |_| waits_for_owner(&host).len() == 1);
+    assert_eq!(waits_for_owner(&host).len(), 1);
+    agree(&host, NUMBER);
+    shop.passes(HOUR, 0.4);
+    until_state(&host, &task, "asks");
+    assert!(!shop.flag().0);
+    host.stop();
+}
+
+#[test]
+fn a_new_step_has_time_for_its_first_number_on_the_page_too() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+    let after = shop.now();
+    shop.waits(2 * MINUTE);
+    let early = seen_after(&shop, &host, &task, after + MINUTE);
+    assert!(!text(&early["now"]).contains("unavailable"), "{early}");
+    assert_eq!(waits_for_owner(&host), [""; 0]);
+    shop.passes(5 * MINUTE, 0.01);
+    until_seen(&host, &task, |one| one["numbers"][0]["is"] == "good");
+    host.stop();
+}
+
+fn seen_after(shop: &Shop, host: &Orchard, task: &str, after: i64) -> Value {
+    let query = format!("SELECT id FROM rollouts WHERE asked_at > {after}");
+    until_seen(host, task, |one| {
+        !shop.place.rows(&query).is_empty() && &rollout(host, task) == one
+    })
+}
+
+#[test]
+fn a_quiet_file_keeps_a_paused_flag_watched_until_the_lines_stop() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    let first = until_share(&shop, &host, &task, 10);
+    taps(&host, &first, "pause");
+    until_seen(&host, &task, |one| {
+        text(&one["now"]).starts_with("It is paused.")
+    });
+    let after = shop.now();
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(shop.path("errors.jsonl"))
+        .unwrap();
+    for minute in 1..=17 {
+        let time = orchard_core::moment::moment(after + minute * MINUTE);
+        writeln!(file, r#"{{"time":"{time}","value":null,"count":0}}"#).unwrap();
+    }
+    shop.waits(17 * MINUTE);
+    let quiet = seen_after(&shop, &host, &task, after + 16 * MINUTE);
+    assert_eq!(waits_for_owner(&host), [""; 0]);
+    assert!(!text(&quiet["now"]).contains("unavailable"), "{quiet}");
+    assert_eq!(quiet["paused"], true);
+    assert_eq!(shop.flag(), (true, 10));
+    shop.waits(14 * MINUTE);
+    let before = seen_after(&shop, &host, &task, after + 30 * MINUTE);
+    assert!(!text(&before["now"]).contains("unavailable"), "{before}");
+    assert_eq!(waits_for_owner(&host), [""; 0]);
+    shop.waits(2 * MINUTE);
+    let lost = seen_after(&shop, &host, &task, after + 32 * MINUTE);
+    assert!(text(&lost["now"]).contains("unavailable"), "{lost}");
+    assert_eq!(waits_for_owner(&host).len(), 1);
+    host.stop();
+}
