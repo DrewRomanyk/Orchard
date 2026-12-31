@@ -1953,8 +1953,15 @@ fn a_wish_for_a_draft_counts_only_if_the_sentence_says_so() {
         let now = allow(&orchard, &project, ("worker", false, words));
         let says = text(&now["now"]["says"]);
         assert_eq!(says.contains("unless the agent wants one"), words, "{says}");
-        let task = orchard.add_task(&project, "Alarms");
-        accept_all(&orchard, &task);
+        let (task, path, _) = last_of(&orchard, &project);
+        let page = orchard.task(&task);
+        let (_, body) = decide(&page, "Review", "accept");
+        assert_eq!(
+            body["effects"][0]["kind"],
+            if words { "draft" } else { "open" },
+            "{says}"
+        );
+        orchard.tap(&path, &body);
         let sent = desk.is_there_once(&orchard, &task);
         assert_eq!(sent["draft"], words, "{says}");
     }

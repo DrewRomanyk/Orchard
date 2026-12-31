@@ -2835,7 +2835,7 @@ async fn what_orchard_looks_at_itself_is_no_news_for_the_owner() -> Result<()> {
 #[tokio::test]
 async fn a_flag_that_nobody_can_read_counts_for_nothing_whichever_change_is_the_last_one()
 -> Result<()> {
-    let menu = Menu::open().await?;
+    let mut menu = Menu::open().await?;
     let (desk, task) = (&menu.desk, &menu.task);
     desk.another_change(task).await?;
     desk.accept_all(task).await?;
@@ -2845,15 +2845,21 @@ async fn a_flag_that_nobody_can_read_counts_for_nothing_whichever_change_is_the_
         let words = words.filter(|word| word.point == Point::FlagEveryone && word.reached);
         Ok::<_, sqlx::Error>(words.map(|word| word.fresh).collect::<Vec<_>>())
     };
-    for (sql, fresh) in [
-        ("UPDATE rollouts SET seen=100", true),
-        ("UPDATE lines SET number=9 WHERE number=1", true),
-        ("UPDATE rollouts SET seen=NULL", false),
-    ] {
-        sqlx::query(sql).execute(&desk.raw).await?;
-        desk.store.report_flags("home", &id).await?;
-        assert_eq!(everyone().await?, [fresh], "{sql}");
-    }
+    menu.outside.variant = "new";
+    menu.outside.share = Some(100.);
+    menu.outside.version += 1;
+    menu.sees_who_has().await?;
+    desk.store.report_flags("home", &id).await?;
+    assert_eq!(everyone().await?, [true]);
+    sqlx::query("UPDATE lines SET number=9 WHERE number=1")
+        .execute(&desk.raw)
+        .await?;
+    desk.store.report_flags("home", &id).await?;
+    assert_eq!(everyone().await?, [true]);
+    menu.outside.share = None;
+    menu.sees_who_has().await?;
+    desk.store.report_flags("home", &id).await?;
+    assert_eq!(everyone().await?, [false]);
     Ok(())
 }
 

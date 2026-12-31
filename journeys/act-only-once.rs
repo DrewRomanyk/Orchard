@@ -3082,34 +3082,49 @@ async fn news_that_rested_is_named_also_if_the_turn_went_away() -> Result<()> {
 /// it. So the page does not name its news, and ending the setting changes nothing about that.
 #[tokio::test]
 async fn news_of_what_the_owner_put_aside_is_not_named() -> Result<()> {
-    for (dropped, ends_before) in [(true, true), (true, false), (false, true), (false, false)] {
-        let how = format!("dropped {dropped}, the setting ends first {ends_before}");
-        let post = Post::open().await?;
-        let (desk, store) = (&post.desk, &post.desk.store);
-        let rests = NewsRests::begin(&post, true).await?;
-        let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1");
-        reads.bind(&rests.task).execute(&desk.raw).await?;
-        if dropped {
-            desk.drop(&rests.task).await?;
-        } else {
-            let task = store.task("home", &rests.task).await?.unwrap();
-            let rest = task.lines[0].rest.clone().expect("the rest only reads");
-            done(store.leave_out(tap(), &rests.task, &rest).await?);
+    for (dropped, of_phase) in [(true, true), (false, true), (false, false)] {
+        for ends_before in [true, false] {
+            let how = format!(
+                "dropped {dropped}, of phase {of_phase}, the setting ends first {ends_before}"
+            );
+            let post = Post::open().await?;
+            let (desk, store) = (&post.desk, &post.desk.store);
+            let rests = NewsRests::begin(&post, of_phase).await?;
+            let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1");
+            reads.bind(&rests.task).execute(&desk.raw).await?;
+            if dropped {
+                desk.drop(&rests.task).await?;
+            } else {
+                let task = store.task("home", &rests.task).await?.unwrap();
+                let rest = task.lines[0].rest.clone().expect("the rest only reads");
+                done(store.leave_out(tap(), &rests.task, &rest).await?);
+            }
+            if ends_before {
+                assert_eq!(rests.setting_ends(desk, true).await?, [], "{how}");
+            }
+            if dropped {
+                desk.take_up(&rests.task).await?;
+            } else {
+                let task = store.task("home", &rests.task).await?.unwrap();
+                let left_out = task.lines[0].left_out.clone().unwrap().id;
+                done(store.bring_back(tap(), &rests.task, &left_out).await?);
+            }
+            if !ends_before {
+                assert_eq!(rests.setting_ends(desk, true).await?, [], "{how}");
+            }
+            assert_eq!(store.to_continue("home").await?, [], "{how}");
+            if !dropped {
+                let all = store.news_of_task("home", &rests.task).await?;
+                let link = all
+                    .iter()
+                    .find(|one| one.link.id == rests.link.link)
+                    .unwrap();
+                assert!(
+                    link.waiting.iter().any(|one| one.event == "signed"),
+                    "{how}: {link:?}"
+                );
+            }
         }
-        if ends_before {
-            assert_eq!(rests.setting_ends(desk, true).await?, [], "{how}");
-        }
-        if dropped {
-            desk.take_up(&rests.task).await?;
-        } else {
-            let task = store.task("home", &rests.task).await?.unwrap();
-            let left_out = task.lines[0].left_out.clone().unwrap().id;
-            done(store.bring_back(tap(), &rests.task, &left_out).await?);
-        }
-        if !ends_before {
-            assert_eq!(rests.setting_ends(desk, true).await?, [], "{how}");
-        }
-        assert_eq!(store.to_continue("home").await?, [], "{how}");
     }
     Ok(())
 }
@@ -3248,27 +3263,6 @@ async fn news_of_a_later_phase_names_nobody_else() -> Result<()> {
     assert!(!one.waiting.is_empty(), "it has news");
     rests.turn_goes_away(desk).await?;
     assert_eq!(rests.setting_ends(desk, true).await?, []);
-    Ok(())
-}
-
-/// The owner goes on without the phase that rested, and brings it back after the setting ended.
-#[tokio::test]
-async fn news_of_a_phase_that_was_left_out_is_named() -> Result<()> {
-    for of_phase in [true, false] {
-        let post = Post::open().await?;
-        let (desk, store) = (&post.desk, &post.desk.store);
-        let rests = NewsRests::begin(&post, of_phase).await?;
-        let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1");
-        reads.bind(&rests.task).execute(&desk.raw).await?;
-        let task = store.task("home", &rests.task).await?.unwrap();
-        let rest = task.lines[0].rest.clone().expect("the rest only reads");
-        done(store.leave_out(tap(), &rests.task, &rest).await?);
-        assert_eq!(rests.setting_ends(desk, false).await?.len(), 1);
-        let task = store.task("home", &rests.task).await?.unwrap();
-        let left_out = task.lines[0].left_out.clone().unwrap().id;
-        done(store.bring_back(tap(), &rests.task, &left_out).await?);
-        assert_eq!(store.to_continue("home").await?, []);
-    }
     Ok(())
 }
 

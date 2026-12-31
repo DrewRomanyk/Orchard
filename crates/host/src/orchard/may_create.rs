@@ -500,7 +500,7 @@ impl Orchard {
         if new.known.kind.name != rule.kind || new.known.shown(creates) != rule.digest {
             return Ok(None);
         }
-        let wish = self.store.wish(SPACE, &one.task).await?;
+        let wish = self.store.wish(SPACE, &one.line).await?;
         let wish = wish
             .as_ref()
             .filter(|wish| one.wish.as_ref() == Some(&wish.id) && &wish.how == how);
