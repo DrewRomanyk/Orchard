@@ -2628,3 +2628,58 @@ async fn the_merge_question_needs_a_free_tap_and_no_rule_to_do_it() -> Result<()
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn previewing_acceptance_changes_no_right_and_matches_the_later_merge() -> Result<()> {
+    for findings in [false, true] {
+        let change = Change::open().await?;
+        let store = &change.desk.store;
+        let result = change.sent("one").await?;
+        change
+            .reads(&but(good("one"), "approvals", Some(Value::Number(0.))))
+            .await?;
+        change
+            .sql(
+                "UPDATE phases SET review=0;
+            UPDATE results SET decision=NULL, decided_at=NULL, decided_by=NULL",
+            )
+            .await?;
+        if findings {
+            sqlx::query("UPDATE results SET review='findings' WHERE id=?")
+                .bind(&result)
+                .execute(&change.desk.raw)
+                .await?;
+        }
+        let there = store.artifact("home", &change.id).await?.unwrap().artifact;
+        let preview = async |id: &str| {
+            store
+                .merge_after_acceptance("home", &there, &change.kind, id)
+                .await
+        };
+        let reason = if findings {
+            Merging::Opposed
+        } else {
+            Merging::Unreviewed
+        };
+        assert_eq!(preview("another result").await?, reason);
+        assert_eq!(preview(&result).await?, Merging::Free);
+        change.rests_as(reason, "before the tap").await?;
+        if findings {
+            change.sql("UPDATE phases SET review=1").await?;
+            assert_eq!(
+                preview(&result).await?,
+                Merging::Unreviewed,
+                "a required review must be clear"
+            );
+            change.sql("UPDATE phases SET review=0").await?;
+        }
+        sqlx::query(
+            "UPDATE results SET decision='accepted',decided_at='today',decided_by='Kim' WHERE id=?",
+        )
+        .bind(&result)
+        .execute(&change.desk.raw)
+        .await?;
+        goes(change.by_rule().await?);
+    }
+    Ok(())
+}

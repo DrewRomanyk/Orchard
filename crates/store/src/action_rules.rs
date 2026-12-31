@@ -948,7 +948,7 @@ impl Store {
             "SELECT DISTINCT x.artifact FROM artifact_actions x
             JOIN tasks t ON t.space=x.space AND t.id=x.task
             JOIN artifact_links l ON l.space=x.space AND l.task=x.task AND l.artifact=x.artifact
-            WHERE x.space=? AND t.project=? AND x.by='rule' AND x.state='outdated'
+            WHERE x.space=? AND t.project=? AND x.by='rule' AND (x.state='outdated' OR x.merge_send IN ('stopped','waiting'))
             AND l.ended IS NULL AND l.confirmed=1
             AND NOT EXISTS (SELECT 1 FROM artifact_actions newer WHERE newer.space=x.space
                 AND newer.artifact=x.artifact AND newer.action=x.action AND newer.rowid>x.rowid)",
