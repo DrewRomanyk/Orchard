@@ -140,6 +140,8 @@ test("a blocked shared copy still leads from Settings to an editable project cop
   await expect(page.getByText(/Enable the original pack/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Edit a copy" })).toHaveCount(0);
   await change("Keep the bells quiet.", 2);
+  // A refresh after saving may still be fetching through the proxy when the fixture closes it.
+  await page.unrouteAll({ behavior: "wait" });
 });
 
 test("before Send a brief names the copy it kept, even after another save", async ({ page, orchard }) => {
