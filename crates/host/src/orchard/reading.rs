@@ -2,7 +2,8 @@
 //! Orchard, so it comes in parts that none of them cuts. A Lead's yes to a result needs every part
 //! of it, and a phase ends only after every part of the brief.
 
-use std::{collections::BTreeSet, mem::take};
+use std::{collections::BTreeSet, mem::take, time::Duration};
+use tokio::time::{Instant, timeout_at};
 
 use orchard_core::{
     delivery::RESULT,
@@ -247,6 +248,19 @@ fn lines(all: impl Iterator<Item = String>, none: &str) -> String {
     }
 }
 
+async fn within(
+    end: Instant,
+    known: Touched,
+    read: impl Future<Output = Reply<Touched>>,
+) -> Reply<Touched> {
+    timeout_at(end, read).await.unwrap_or_else(|_| {
+        Ok(Touched {
+            incomplete: true,
+            ..known
+        })
+    })
+}
+
 impl Orchard {
     /// What a result changed, as far as Orchard judges it by the names of the files. `base` is where
     /// the work began.
@@ -256,6 +270,19 @@ impl Orchard {
         base: &str,
         commit: &str,
         checks: &[Ran],
+    ) -> Reply<Touched> {
+        let end = Instant::now() + super::checks_accept::LIMIT;
+        let look = self.compare_files(project, base, commit, checks, end - Duration::from_secs(1));
+        within(end, Touched::default(), look).await
+    }
+
+    async fn compare_files(
+        &self,
+        project: &str,
+        base: &str,
+        commit: &str,
+        checks: &[Ran],
+        before: Instant,
     ) -> Reply<Touched> {
         let (files, unread) = self.to_read(project, base, commit).await?;
         let all = files.into_iter().map(|(path, _)| path);
@@ -276,28 +303,36 @@ impl Orchard {
         let follow = async {
             let copy = self.copy_of(project).await?;
             let commit = commit.to_owned();
-            let first = commands
-                .iter()
-                .flatten()
-                .flat_map(|word| references(word))
-                .collect();
-            runner(move || copy.referenced_names(&Commit::parse(&commit)?, first, in_script)).await
-        };
-        // The comparison already gave us the names. Keep them if the remaining walk
-        // fails or uses up its share of the time.
-        match tokio::time::timeout(super::checks_accept::LIMIT / 2, follow).await {
-            Ok(Ok(names)) => {
-                let followed = Touched::following(&changed, &commands, &names);
-                Ok(Touched {
-                    unread: touched.unread,
-                    ..followed
-                })
+            let mut uncertain = false;
+            let mut first = std::collections::HashSet::new();
+            for word in commands.iter().flatten() {
+                let (names, incomplete) = in_script(word);
+                first.extend(references(word));
+                first.extend(names);
+                uncertain |= incomplete;
             }
-            Ok(Err(why)) if self.is_closing() => Err(why),
-            _ => Ok(Touched {
+            let (names, incomplete) = runner(move || {
+                copy.referenced_names(
+                    &Commit::parse(&commit)?,
+                    first.into_iter().collect(),
+                    in_script,
+                )
+            })
+            .await?;
+            Ok(Touched {
+                unread: touched.unread.clone(),
+                incomplete: incomplete || uncertain,
+                ..Touched::following(&changed, &commands, &names)
+            })
+        };
+        // Both deadlines run from the start of the comparison. Even a slow first
+        // read leaves the inner timeout a chance to return the names it found.
+        match within(before, touched.clone(), follow).await {
+            Err(_) if !self.is_closing() => Ok(Touched {
                 incomplete: true,
                 ..touched
             }),
+            other => other,
         }
     }
 
@@ -466,6 +501,24 @@ mod tests {
 
     use super::*;
     use crate::{desk::ResultPart, worker::tell};
+
+    #[tokio::test]
+    async fn a_late_comparison_keeps_the_known_names_and_warns_even_without_one() {
+        let end = Instant::now() + Duration::from_secs(1);
+        let known = Touched {
+            others: vec!["bell.test.ts".into()],
+            ..Touched::default()
+        };
+        let pending = std::future::pending();
+        let follow = within(end - Duration::from_secs(1), known.clone(), pending);
+        let found = within(end, Touched::default(), follow).await.unwrap();
+        assert!(found.incomplete);
+        assert_eq!(found.others, known.others);
+        let lost = within(Instant::now(), Touched::default(), std::future::pending())
+            .await
+            .unwrap();
+        assert!(lost.incomplete && lost.others.is_empty());
+    }
 
     /// Only what the run got and the tool then showed whole is certain.
     #[test]

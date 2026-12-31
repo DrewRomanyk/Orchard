@@ -284,7 +284,7 @@ impl Store {
         .bind(space)
         .bind(result)
         .bind(new.beforehand)
-        .bind(kept(touched.unwrap_or(&Touched::default())))
+        .bind(kept(touched.unwrap_or(&Touched::unknown())))
         .bind(json(&new.checks))
         .bind(&because)
         .execute(&mut *tx)

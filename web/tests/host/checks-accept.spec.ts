@@ -38,13 +38,13 @@ async function acceptAfterReading(page: Page) {
 
 test("the owner says yes once, and is asked only about the review", async ({ page, orchard }) => {
   orchard.script("review", CLEAR);
-  await toApprove(page, orchard, [handsIn([])]);
+  await toApprove(page, orchard, [handsIn([])], "grep -rqx right .\n");
   await expect(tick(page)).toBeChecked();
   await start(page);
   // The last result waits there, behind its step.
   await expect(step(page, "Your OK")).toHaveText(/, needs you$/, PLAYED);
   const earlier = "Orchard accepted Implement and Verify because every check passed.";
-  const files = "This change also touches files that the checks use: bell.test.ts.";
+  const files = "This change also touches tests, or files that the checks may use: bell.test.ts.";
   await expect(page.getByRole("region", { name: "What is asked of you" })).toContainText(files);
   await expect(page.getByRole("region", { name: "What is asked of you" })).toContainText(earlier);
   await expect(page.getByRole("main")).not.toContainText("There may be more.");
@@ -63,7 +63,7 @@ test("the owner says yes once, and is asked only about the review", async ({ pag
 });
 
 test("a named gap comes to the owner with the reason, and so does each step without the tick", async ({ page, orchard }) => {
-  await toApprove(page, orchard, [handsIn(["I tried it on no phone"])]);
+  await toApprove(page, orchard, [handsIn(["I tried it on no phone"])], "grep -rqx right .\n");
   await start(page);
   const main = page.getByRole("main");
   await expect(main).toContainText("Why Orchard did not accept this by itself: The result names a gap.", PLAYED);
@@ -91,7 +91,7 @@ test("taking back the yes while the check runs leaves the result and the next st
 
 test("the end keeps the check script when the owner decides before any look", async ({ page, orchard }) => {
   orchard.script("review", CLEAR);
-  const changes = handsIn([]).replace("write bell.test.ts right", "write check.sh grep -q right notes.md");
+  const changes = handsIn([]).replace("write bell.test.ts right", "write check.sh grep -rqx right .");
   await toApprove(page, orchard, [changes]);
   await tick(page).uncheck();
   await start(page);
@@ -101,10 +101,27 @@ test("the end keeps the check script when the owner decides before any look", as
     await acceptAfterReading(page);
   }
   await expect(step(page, "Your OK")).toHaveText(/, needs you$/, PLAYED);
-  const files = "This change also touches files that the checks use: check.sh.";
+  const files = "This change also touches tests, or files that the checks may use: check.sh.";
   await expect(page.getByRole("region", { name: "What is asked of you" })).toContainText(files);
   await page.goto(`${orchard.url}#/needs-you`);
   await expect(page.getByRole("main")).toContainText(files);
+});
+
+test("the final question names both a test and the file a check reads", async ({ page, orchard }) => {
+  orchard.script("review", CLEAR);
+  await toApprove(page, orchard, [handsIn([])], "grep -q right notes.md\n");
+  await start(page);
+  await expect(page.getByRole("main")).toContainText("The change touches what a check runs: notes.md.", PLAYED);
+  await expect(step(page, "Implement")).toHaveText(/, needs you$/);
+  await acceptAfterReading(page);
+  await expect(step(page, "Your OK")).toHaveText(/, needs you$/, PLAYED);
+  const files = "This change also touches tests, or files that the checks may use: notes.md and bell.test.ts.";
+  const asked = page.getByRole("region", { name: "What is asked of you" });
+  await expect(asked).toContainText(files);
+  await expect(asked).not.toContainText("There may be more.");
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(page.getByRole("main")).toContainText(files);
+  await expect(page.getByRole("main")).not.toContainText("There may be more.");
 });
 
 test("a check naming more files than Orchard can read needs a person", async ({ page, orchard }) => {
@@ -117,7 +134,7 @@ test("a check naming more files than Orchard can read needs a person", async ({ 
   await acceptAfterReading(page);
   await expect(step(page, "Your OK")).toHaveText(/, needs you$/, PLAYED);
   const asked = page.getByRole("region", { name: "What is asked of you" });
-  await expect(asked).toContainText("This change also touches files that the checks use: bell.test.ts.");
+  await expect(asked).toContainText("This change also touches tests, or files that the checks may use: bell.test.ts.");
   await expect(asked).toContainText("There may be more.");
   await page.goto(`${orchard.url}#/needs-you`);
   await expect(page.getByRole("main")).toContainText("bell.test.ts.");
@@ -147,7 +164,7 @@ test("a check can call another file through a script", async ({ page, orchard })
 
 test("changing the check itself waits for the owner and stays named at the end", async ({ page, orchard }) => {
   orchard.script("review", CLEAR);
-  const changes = handsIn([]).replace("write bell.test.ts right", "write check.sh grep -q right notes.md");
+  const changes = handsIn([]).replace("write bell.test.ts right", "write check.sh grep -rqx right .");
   await toApprove(page, orchard, [changes]);
   await start(page);
   await expect(page.getByRole("main")).toContainText("The change touches what a check runs: check.sh.", PLAYED);
@@ -157,5 +174,5 @@ test("changing the check itself waits for the owner and stays named at the end",
   const asked = page.getByRole("region", { name: "What is asked of you" });
   await expect(asked).toContainText("Orchard accepted Verify because every check passed.");
   await expect(asked).not.toContainText("Orchard accepted Implement");
-  await expect(asked).toContainText("This change also touches files that the checks use: check.sh.");
+  await expect(asked).toContainText("This change also touches tests, or files that the checks may use: check.sh.");
 });

@@ -231,7 +231,7 @@ test("a step that the checks accepted says so, also at the draft, and names the 
   await expect(step(page, "Build")).toHaveText(/, done$/);
   const one = await made(page, "Build");
   await expect(one).toContainText("Accepted by Orchard, because every check passed");
-  await expect(one).toContainText("This change also touched what a check can go by: tests/late.rs.");
+  await expect(one).toContainText("This change also touches tests, or files that the checks may use: tests/late.rs.");
   const there = page.getByRole("region", { name: /#\d+$/ });
   await expect(there).toContainText("Opened by itself. Orchard accepted Build, because every check passed. You accept the work at the end.");
   await expect(there).not.toContainText("You have not accepted this work yet");
@@ -265,6 +265,20 @@ test("the page of who accepts says that a yes can let the checks do it, and how 
   await expect(page.getByRole("main")).toContainText("Accept a result");
 });
 
+test("the tick names only the steps on lines that leave them to the checks", async ({ page, orchard }) => {
+  usual(orchard);
+  const list = orchard.mock.proposes();
+  const other = list.tasks[1]!;
+  other.workflow = { ...other.workflow, leadByHand: [] };
+  await orchard.open("projects/prj-orchard/proposal");
+  await expect(tick(page)).toBeChecked();
+  await expect(page.getByRole("main")).toContainText("The checks may accept Build of “Write a month as CSV”. You accept the other steps.");
+  await page.getByRole("button", { name: "Accept and start when ready" }).click();
+  await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+  const yes = orchard.sent().find(({ path }) => path.startsWith("/api/projects/prj-orchard/proposals"))!.body;
+  expect(yes).toHaveProperty("checksAccept", [{ key: "format", step: "Build" }]);
+});
+
 for (const checked of [true, false]) {
   test(`the owner accepts the Lead’s list with the tick ${checked ? "on" : "off"}`, async ({ page, orchard }) => {
     usual(orchard);
@@ -275,7 +289,7 @@ for (const checked of [true, false]) {
     await page.getByRole("button", { name: "Accept and start when ready" }).click();
     await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
     const yes = orchard.sent().find(({ path }) => path.startsWith("/api/projects/prj-orchard/proposals"))!.body;
-    if (checked) expect(yes).toHaveProperty("checksAccept", true);
+    if (checked) expect(yes).toHaveProperty("checksAccept", [{ key: "format", step: "Build" }, { key: "kept", step: "Build" }]);
     else expect(yes).not.toHaveProperty("checksAccept");
   });
 }

@@ -1207,6 +1207,7 @@ fn the_host_reads_what_the_client_sends() {
             "ChangeNote" => reads::<ChangeNote>(name, &body, required),
             "AcceptProposal" => reads::<AcceptProposal>(name, &body, required),
             "UsualAgent" => reads::<UsualAgent>(name, &body, required),
+            "CheckedStep" => reads::<CheckedStep>(name, &body, required),
             "LineStart" => reads::<LineStart>(name, &body, required),
             "DeclineProposal" => reads::<DeclineProposal>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),

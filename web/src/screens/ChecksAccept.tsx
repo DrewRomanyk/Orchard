@@ -66,11 +66,13 @@ export function acceptedByChecks(task: Task) {
   return { steps, incomplete, files: [...files], notices: [...notices] };
 }
 
+export const TouchedFiles = ({ files }: { files: string[] }) => <>This change also touches tests, or files that the checks may use: <Inert text={list(files)} />.</>;
+
 export function AcceptedSteps({ steps, files, notices, incomplete }: ReturnType<typeof acceptedByChecks>) {
   return <>
     {steps.length > 0 && <p>Orchard accepted <Inert text={list(steps)} />{notices.length === 0 && " because every check passed"}.</p>}
     {notices.map((says) => <p key={says}><Inert text={says} /></p>)}
-    {files.length > 0 && <p>This change also touches files that the checks use: <Inert text={list(files)} />.</p>}
+    {files.length > 0 && <p><TouchedFiles files={files} /></p>}
     {incomplete && <p>There may be more.</p>}
   </>;
 }

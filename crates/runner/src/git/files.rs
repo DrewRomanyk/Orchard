@@ -300,8 +300,8 @@ impl Project {
         &self,
         commit: &Commit,
         mut pending: Vec<String>,
-        names: impl Fn(&str) -> Option<HashSet<String>>,
-    ) -> Result<HashSet<String>> {
+        names: impl Fn(&str) -> (HashSet<String>, bool),
+    ) -> Result<(HashSet<String>, bool)> {
         let entries = self.entries(commit)?;
         let mut by_name = HashMap::<String, Vec<&Entry>>::new();
         for (path, entry) in &entries {
@@ -317,28 +317,28 @@ impl Project {
         let mut room = COUNTED;
         let mut read = HashSet::new();
         let mut all = HashSet::new();
+        let mut incomplete = false;
         while let Some(name) = pending.pop() {
             for entry in by_name.remove(&name).unwrap_or_default() {
                 if !entry.mode.starts_with("100") {
-                    return failed("A check names a link or another repository");
+                    return Ok((all, true));
                 }
                 if !read.insert(&entry.id) {
                     continue;
                 }
                 if room < entry.size || read.len() > 64 {
-                    return failed("The files named by the checks are too long to read");
+                    return Ok((all, true));
                 }
                 room -= entry.size;
                 let bytes = self.git().args(["cat-file", "blob", &entry.id]).run(b"")?;
                 let Ok(text) = String::from_utf8(bytes) else {
-                    return failed("A file named by a check is not text");
+                    return Ok((all, true));
                 };
                 if text.contains('\0') {
-                    return failed("A file named by a check is not text");
+                    return Ok((all, true));
                 }
-                let Some(references) = names(&text) else {
-                    return failed("A check does not give a literal file name");
-                };
+                let (references, uncertain) = names(&text);
+                incomplete |= uncertain;
                 for next in references {
                     if all.insert(next.clone()) {
                         pending.push(next);
@@ -346,7 +346,7 @@ impl Project {
                 }
             }
         }
-        Ok(all)
+        Ok((all, incomplete))
     }
 
     /// Named without its folders. No links, and none whose path a terminal would not show as it is.

@@ -2043,6 +2043,7 @@ async fn an_approved_start_after_news_is_a_new_beginning() -> Result<()> {
             starts_from: &from,
             tries: 0,
             checks_accept: None,
+            request_checks: false,
         };
         let shown = Approve {
             revision: 1,
@@ -2088,6 +2089,8 @@ async fn approve_one(desk: &Desk, order: Order<'_>, who: &str) -> Result<String>
     let plan = desk.plan(&task).await?;
     let shown = orchard_store::StartsByItself {
         starts: orchard_store::ByItself {
+            checks_accept: None,
+            request_checks: false,
             account: order.account,
             phases: &[(phase.clone(), 0)],
             policy: order.policy,

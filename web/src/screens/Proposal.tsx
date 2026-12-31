@@ -499,9 +499,10 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
   const [accepts, setAccepts] = useState(CHECKS_ACCEPT);
   const steps = begins.flatMap(({ line, phases }) => {
     const choices = decisions(line.workflow, line.workflow.phases.map(({ name }) => name), phases, checks);
-    return begins.length === 1 ? choices : choices.map((step) => ({ ...step, name: `${step.name} of “${line.title}”` }));
+    return choices.map((step) => ({ ...step, key: line.key, step: step.name, name: begins.length === 1 ? step.name : `${step.name} of “${line.title}”` }));
   });
-  const can = steps.some((step) => step.byChecks);
+  const checksAccept = steps.flatMap(({ key, step, byChecks }) => byChecks ? [{ key, step }] : []);
+  const can = checksAccept.length > 0;
   // An earlier phase that changes files can leave a failing test on purpose.
   const changers = begins.flatMap(({ line, phases }) => { const name = lastToChange(line.workflow.phases)?.name; return name !== undefined && phases.includes(name) ? [name] : []; });
   const requestChecks = changers.length > 0 && (can && accepts || tries > 0);
@@ -547,7 +548,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
           return on ? [{ key: line.key, kind: on.kind, ...chosenAccount(on), ...sentAsks(takes) }] : [];
         }),
         ...(begins.some((one) => one.from === "usual") && { usual: was.agent ? { agent: was.agent } : {} }),
-        ...(begins.length > 0 && { ...was.pause, tries, ...(can && accepts && { checksAccept: true }), ...(requestChecks && { requestChecks: true }) }), ...(builds(tasks) && yesTo(was.drafts)),
+        ...(begins.length > 0 && { ...was.pause, tries, ...(can && accepts && { checksAccept }), ...(requestChecks && { requestChecks: true }) }), ...(builds(tasks) && yesTo(was.drafts)),
         ...(tasks.some(chooses) && { optional: tasks.filter(chooses).map((line) => ({ key: line.key, chosen: chosen(line) })) }),
       }, { say: `${count(was.list.tasks.length - was.leaves.length, "task")} created`, shows: paths.read.proposals(list.projectId), sent: draft, focus: "title" })}>{wants.length ? later ? WAYS.later : WAYS.now : left.length ? `Accept ${count(tasks.length, "task")}` : tasks.length === 1 ? "Accept" : `Accept ${every(tasks.length)}`}</Act>
   );

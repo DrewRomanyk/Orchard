@@ -317,7 +317,7 @@ impl Store {
         .bind(space)
         .bind(result)
         .bind(setting.number)
-        .bind(kept(touched.unwrap_or(&Touched::default())))
+        .bind(kept(touched.unwrap_or(&Touched::unknown())))
         .bind(json(&new.checks))
         .bind(MINUTES)
         .execute(&mut *tx)
