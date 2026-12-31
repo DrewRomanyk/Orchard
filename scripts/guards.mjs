@@ -4,7 +4,7 @@
 //   // Guards room, leaves: a program reaches its gateway and nothing else
 //   // Guards nothing
 //
-//   room     what an agent or a check in its closed room can reach
+//   room     what an agent or a check in its sandbox can reach
 //   leaves   what gets out of a panel, to a stranger or to another service
 //   rights   who may start, accept, send, merge, read and sign in
 //   tap      what a tap of the owner decides

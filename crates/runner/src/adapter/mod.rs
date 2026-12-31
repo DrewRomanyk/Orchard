@@ -267,7 +267,6 @@ pub enum Effort {
 }
 
 impl Effort {
-    /// Only these can be asked of a plugin. The tools themselves have more.
     pub fn named(word: &str) -> Option<Self> {
         match word {
             "low" => Some(Self::Low),
@@ -542,17 +541,6 @@ impl Ending {
             false => format!("{}: {last_error}", how(exit)),
         };
         Self::unsure(Failure::Unknown, &detail)
-    }
-
-    /// For a program that is no agent. What it printed is not Orchard's word.
-    pub(crate) fn with_last_line(exit: Exit, last: &str) -> Self {
-        match last.is_empty() {
-            true => Self::unexplained(exit, ""),
-            false => Self::unsure(
-                Failure::Unknown,
-                &format!("{}. Its last line was: {last}", how(exit)),
-            ),
-        }
     }
 }
 

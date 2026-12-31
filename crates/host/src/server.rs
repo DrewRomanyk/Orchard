@@ -247,20 +247,10 @@ impl<D: OwnerDesk + WorkerDesk + ReaderDesk + DraftDesk> Host<D> {
         self.app.door.clone()
     }
 
-    /// For runs in a closed room. It answers as long as this Host runs.
-    pub fn room_tools(&self) -> RoomTools {
-        self.tools_with(worker::tools())
-    }
-
-    /// The same for a run of Orchard's own that is held to its gateway. Its tool also asks for the
-    /// tokens of its account.
+    /// A run held to its gateway also asks for the tokens of its account.
     pub fn tools_of_own_runs(&self) -> RoomTools {
-        self.tools_with(worker::routes())
-    }
-
-    fn tools_with(&self, routes: Vec<Route<D>>) -> RoomTools {
         let app = self.app.clone();
-        let router = guarded(&app, routes)
+        let router = guarded(&app, worker::routes())
             .fallback(async || no_such_address())
             .layer(from_fn_with_state(app.clone(), guard::everything))
             .with_state(app);

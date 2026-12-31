@@ -14,7 +14,7 @@ The details behind the [five steps in the README](../README.md#use-it-on-a-proje
 
 - The branch that work starts from needs at least one commit.
 - If the folder belongs to a repository somewhere else, as with `git worktree`, Orchard names that one and asks again.
-- **Try each check in the project's settings** before you rely on it. It runs in a fresh copy of the exact commit, without your files, and without a network unless you allow it this computer's own. [What that opens on a Mac](../README.md#what-the-rooms-protect-against). Everything that it needs has to be installed or [prepared](prepare-downloads.md) before. Each check builds from nothing, so nothing that one leaves behind can reach the next.
+- **Try each check in the project's settings** before you rely on it. It runs in a fresh copy of the exact commit, without your files, and without a network unless you allow it this computer's own. [What that opens on a Mac](../README.md#what-the-sandboxes-protect-against). Everything that it needs has to be installed or [prepared](prepare-downloads.md) before. Each check builds from nothing, so nothing that one leaves behind can reach the next.
 
 ## A task
 
@@ -37,20 +37,12 @@ It works the same if you reach Orchard [through SSH](start-on-linux.md#4-open-it
 
 ## A newer Orchard
 
-**If you used a plugin that starts agents, such as those for T3 Code and Omnigent, do this before the `git pull`.** It takes plugins away, because [Orchard starts agents only by itself](https://github.com/Zulbi-Labs/Orchard/issues/285), and nothing else can end what they left.
+**Upgrading from a version with runner plugins.** Before updating, use the old Orchard to stop work in tasks, Leads and threads. Check the original service for any agent that might still be working. Remove `--runner` and `--room-proxy` from the start command, including in a service. The new Orchard refuses both options.
 
-1. **Stop what still works through them,** in tasks, with a project's Lead and in threads. The plugin for T3 Code can never prove that an agent has ended, also after a run that went well. So press "Accept that for" with the name of the account on the Agents and plans page, if you did not do so before. If Orchard asks you to look for an agent, do that in T3 Code or Omnigent, and then say so on that page.
-2. **See that nothing is left.** Stop Orchard and start it without `--runner` for their folder. If the Agents and plans page says after some seconds that an agent may still be working, start Orchard with `--runner` once more and go back to step 1. If not, leave it out for good, and `--room-proxy` too, also in a service. The newer Orchard does not start with either and says so.
-3. **End Orchard's sign-in there,** or it lasts up to 30 days.
-   - T3 Code: `~/.t3/bin/t3 auth session list` shows each one with `client: Orchard`, and `~/.t3/bin/t3 auth session revoke <name>` ends it.
-   - Omnigent, in Orchard's folder: `ORCHARD_PLUGIN_DATA=<folder> mise exec -- node --disable-warning=ExperimentalWarning runners/omnigent/sign-in.mjs out`. The folder is the one from step 4.
-4. **Delete what they kept, if you like.** Orchard never does that. It is in `private/plugins/t3-code` and `private/plugins/omnigent` in [its data](../README.md#what-it-reads-sends-and-starts), and in those with a number behind the name if you moved Orchard's folder. What they wrote down about single runs is in `private/plugin-notes`. Delete that only once the Agents and plans page names no agent of a plugin any more and you are sure that you will not [go back to the older Orchard](start-on-linux.md#go-back-to-the-older-orchard), because it needs these notes to end what it started. In T3 Code the last closed projects of Orchard's runs can stay, and you can delete them there.
-
-**If you pulled already:**
-
-- The newer Orchard names each agent of a plugin that may still work on the Agents and plans page, and starts nothing in its place. Look for it in T3 Code or Omnigent, end it there, and then say so on that page. What the plugin noted about it, if that is still there, can name the conversation, and the page says where that is.
-- Step 3 for Omnigent needs its plugin once more. In Orchard's folder `git checkout 7a48e71c3^ -- runners` brings its last version back, and `git rm -rfq runners` takes it away again.
-- Your work, and what you accepted, stays. An account of a plugin starts nothing any more, so choose another one where a task, a Lead or a thread had it.
+- **If you already updated**, open Agents and plans. For every run listed there as possibly still working, check the named service and conversation. Stop the agent there, then confirm its end in Orchard. Until then Orchard keeps its place. A previous acceptance for an account cannot settle a run.
+- **Old tasks, runs and results stay readable.** The change at data version 76 ends approvals for plugin accounts. They cannot start work. Choose another account and approve it before continuing.
+- **Keep the old notes and sign-in files if you might [go back](start-on-linux.md#go-back-to-the-older-orchard).** Orchard leaves them under `private/plugin-notes` and `private/plugins` in [its data folder](../README.md#what-it-reads-sends-and-starts). Delete them only once all those runs have ended and you no longer need the older version.
+- **To revoke an old sign-in**, use `t3 auth session list` and `t3 auth session revoke <name>` for the session marked `client: Orchard` in T3 Code. For Omnigent, run `ORCHARD_PLUGIN_DATA=<folder> mise exec -- node --disable-warning=ExperimentalWarning runners/omnigent/sign-in.mjs out` from the old checkout before updating. Use its folder under `private/plugins`, including any number after the name. If you already updated, use a separate copy of the old checkout for this step.
 
 Stop Orchard, then `git pull` and [build](../README.md#build) again. A newer one brings older data up to date when it starts, after a copy, but an older one refuses newer data. [The way back](start-on-linux.md#go-back-to-the-older-orchard) is the same on a Mac and on Linux.
 

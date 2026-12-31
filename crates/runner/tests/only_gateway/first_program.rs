@@ -101,7 +101,7 @@ impl Alone {
     }
 
     fn start(&self, program: &[&str]) -> Child {
-        let inside = json!({ "made_of": [], "door": self.door.path(), "ports": [] }).to_string();
+        let inside = json!({ "door": self.door.path(), "ports": [] }).to_string();
         Command::new(helper().program)
             .arg(&inside)
             .args(program)
