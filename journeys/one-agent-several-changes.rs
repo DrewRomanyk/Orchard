@@ -874,6 +874,41 @@ fn merge_by_hand(desk: &opening::Desk, sent: &Value, index: usize) {
 }
 
 #[test]
+fn releasing_the_upper_hold_names_the_merge_after_the_lower_one() {
+    let (desk, orchard, project, id) = open_stack(2);
+    let task = orchard.task(&id);
+    let upper = &task["changes"][1]["pullRequest"]["artifactId"];
+    let at = format!("/api/artifacts/{}", text(upper));
+    let held = orchard.tap(&format!("{at}/hold"), &json!({}));
+    let number = &held["hold"]["own"]["number"];
+    assert!(held["hold"]["afterHold"].is_null());
+
+    let mut rule = opening::rule_by_itself(&orchard, "merge");
+    rule["artifactId"] = upper.clone();
+    orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
+    let card = orchard.tap(&format!("{at}/look"), &json!({}));
+    let warning = &card["hold"]["afterHold"];
+    assert_eq!(
+        warning,
+        "Without the hold it merges by itself once “Quiet hours in the data” is merged and checks and reviews are good."
+    );
+    let end = format!("{at}/hold/end");
+    assert_eq!(orchard.refused(&end, &json!({"number":number})).0, 409);
+    let released = orchard.tap(&end, &json!({"number":number,"afterHold":warning}));
+    assert!(released["hold"]["own"].is_null());
+    assert_eq!(desk.merges(), 0);
+    orchard.stop();
+    merge_by_hand(&desk, &task["changes"][0]["pullRequest"], 0);
+    let orchard = Orchard::start(&desk.place);
+    until("Orchard merges the released change", || {
+        orchard.tap(&format!("{at}/look"), &json!({}));
+        desk.merges() == 1
+    });
+    orchard.stop();
+    assert_eq!(desk.merges(), 1);
+}
+
+#[test]
 fn accepting_the_upper_review_names_the_merge_after_the_lower_one() {
     let (desk, orchard, project, id) = open_stack(2);
     let page = || of(&orchard.task(&id), 1);

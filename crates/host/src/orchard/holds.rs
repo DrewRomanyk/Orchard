@@ -177,20 +177,27 @@ impl Orchard {
             store::TakenBack::Commit => "You took this work back. Orchard will not start a merge by itself.".to_owned(),
             store::TakenBack::OlderDraft => "You took back these files. Orchard cannot tell which commit it was. Accept this result yourself before it can merge by itself.".to_owned(),
         });
-        if taken_back.is_some() || view.place != orchard_core::merging::Place::Free {
+        use orchard_core::merging::Place;
+        let below = match view.place {
+            Place::Free => String::new(),
+            Place::OnOpen => format!("“{}” is merged and ", view.below),
+            Place::Out | Place::OnAnother => {
+                auto_merge.clear();
+                String::new()
+            }
+        };
+        if taken_back.is_some() {
             auto_merge.clear();
         }
         auto_merge.sort();
         auto_merge.dedup();
         let after_hold = auto_merge.first().map(|first| {
-            if first.is_empty() {
-                "Without the hold it merges by itself once checks and reviews are good.".to_owned()
+            let more = if first.is_empty() {
+                String::new()
             } else {
-                format!(
-                    "Without the hold it merges by itself once checks and reviews are good and {}.",
-                    auto_merge.join(" or ")
-                )
-            }
+                format!(" and {}", auto_merge.join(" or "))
+            };
+            format!("Without the hold it merges by itself once {below}checks and reviews are good{more}.")
         });
         let Some(known) = known else {
             let Some(own) = shown else {

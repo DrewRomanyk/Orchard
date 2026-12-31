@@ -744,17 +744,25 @@ pub(crate) async fn after_hold(
     space: &str,
     artifact: &str,
     version: &str,
-) -> Result<bool> {
+) -> Result<Option<orchard_core::merging::Place>> {
+    use orchard_core::merging::Place;
     let (back, sending) = sending_state(tx, space, artifact, version, None).await?;
-    Ok(
-        place(tx, (space, artifact), version).await?.0 == orchard_core::merging::Place::Free
-            && back.is_none()
-            && (sending
+    if back.is_some() {
+        return Ok(None);
+    }
+    let (place, _) = place(tx, (space, artifact), version).await?;
+    let possible = match place {
+        Place::Free => {
+            sending
                 || matches!(
                     work_at(tx, space, artifact, version).await?.0,
                     Work::LinkedOnly | Work::Accepted
-                )),
-    )
+                )
+        }
+        Place::OnOpen => work_at(tx, space, artifact, version).await?.0 == Work::Accepted,
+        Place::Out | Place::OnAnother => false,
+    };
+    Ok(possible.then_some(place))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

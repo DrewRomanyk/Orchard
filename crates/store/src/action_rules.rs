@@ -9,7 +9,7 @@ use orchard_core::{
         Standing, Test, Value, Values, Who,
     },
     effective::Again,
-    merging::Merging,
+    merging::{Merging, Place as MergePlace},
     needs_person::{Action, Does, strictest},
     request::Unmet,
 };
@@ -91,6 +91,7 @@ pub struct RuleHere {
     /// What this rule can start now, and what the same reading promises after a hold.
     pub may: Result<Values, No>,
     pub merges_by_itself: bool,
+    pub merges_after_lower: bool,
     /// What is known now, so nothing if nobody could read it.
     pub fields: Values,
     /// The request that failed and is due for its next try by this rule.
@@ -829,9 +830,7 @@ impl Store {
                 || merges && took_it_back(&mut tx, here, &there.reading.version).await?;
             // A rest or an unanswered push can end without another tap. The
             // warning at release must cover what the rule can do then.
-            let merges_by_itself = merges
-                && crate::holds::after_hold(&mut tx, space, artifact, &there.reading.version)
-                    .await?
+            let after_hold = if merges
                 && standing.interrupted != Some(true)
                 && questions.always.is_none()
                 && came_back.is_none()
@@ -843,10 +842,15 @@ impl Store {
                         ..standing
                     }),
                     Ok(_) | Err(No::Condition(_) | No::Pause | No::TooSoon | No::AtWork)
-                );
+                ) {
+                crate::holds::after_hold(&mut tx, space, artifact, &there.reading.version).await?
+            } else {
+                None
+            };
             all.push(RuleHere {
                 may,
-                merges_by_itself,
+                merges_by_itself: after_hold == Some(MergePlace::Free),
+                merges_after_lower: after_hold == Some(MergePlace::OnOpen),
                 asked_owner: needs_answer,
                 asks_anew: needs_answer && !is_settled(&asked),
                 came_back,

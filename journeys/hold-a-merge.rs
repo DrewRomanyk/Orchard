@@ -2274,6 +2274,11 @@ async fn releasing_a_hold_promises_no_merge_that_the_change_cannot_make() -> Res
             free,
             "{state}"
         );
+        assert_eq!(
+            rules.iter().any(|one| one.merges_after_lower),
+            state == "open",
+            "{state}"
+        );
     }
     Ok(())
 }

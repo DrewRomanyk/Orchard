@@ -550,7 +550,7 @@ impl Orchard {
             let later = action.and_then(|one| one.later.as_ref());
             let part = later.and_then(|one| one.later.part.as_deref());
             let choice = &one.rule.choice;
-            if known.may_run() && one.merges_by_itself {
+            if known.may_run() && (one.merges_by_itself || one.merges_after_lower) {
                 let unmet = choice.conditions.iter().filter(|condition| {
                     let own_part = matches!(&condition.of,Of::Part(name) if Some(&**name)==part);
                     let ordinary = of_kind.merge.as_ref().is_some_and(|merge| {
@@ -1477,6 +1477,7 @@ mod tests {
         store::RuleHere {
             may: Ok(Values::new()),
             merges_by_itself: true,
+            merges_after_lower: false,
             task: "t".into(),
             rule: RuleView {
                 project: "p".into(),
