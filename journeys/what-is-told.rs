@@ -3838,7 +3838,9 @@ finish
     assert_eq!(waits[0]["text"], "Where do the cases go?");
 
     place.sql("UPDATE requests SET lead_deadline=unixepoch()-1");
+    sleep(Duration::from_secs(9));
     place.sql("UPDATE run_deadlines SET at=unixepoch()-1");
+    eprintln!("End: {} {}", lead()["run"]["ending"], lead()["run"]["detail"]);
     until("it ends", &|lead| lead["run"]["endedAt"].is_string());
     assert_eq!(lead()["status"], "stopped");
     assert_eq!(open_question(&orchard.task(&task))["with"], "owner");

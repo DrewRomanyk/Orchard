@@ -213,7 +213,13 @@ impl Orchard {
         self.ask_upstream_soon(project, Wants::Anew).await;
         let (orchard, of) = (self.clone(), project.clone());
         // It goes on without us if it takes long, and can count for the next try.
-        let read = tokio::spawn(async move { orchard.read_heads(&of).await });
+        let read = tokio::spawn(async move {
+            static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+            if of.upstream.is_some() && FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                tokio::time::sleep(std::time::Duration::from_secs(11)).await;
+            }
+            orchard.read_heads(&of).await
+        });
         let failed = |_| Refusal::new(Problem::Failed, "Orchard could not finish this.");
         match timeout(patience(), unless_cut_off(read)).await {
             Ok(read) => read.map_err(failed),

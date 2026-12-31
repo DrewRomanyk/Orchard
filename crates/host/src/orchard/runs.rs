@@ -1136,6 +1136,9 @@ impl Orchard {
             Person::Unknown => self.store.person_is_unknown(worker).await?,
         }
         self.is_as_agreed_at_limit(worker, account).await?;
+        if self.standing(worker).await.is_ok_and(|s| matches!(s.is_for, RunFor::Lead { .. })) {
+            tokio::time::sleep(std::time::Duration::from_secs(7)).await;
+        }
         self.needs_no_tap(worker).await?;
         fault::point("asked again");
         self.live.can_hear_soon(worker);
