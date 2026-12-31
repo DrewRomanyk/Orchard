@@ -69,7 +69,11 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   const { press, misses, stands } = useMoved(button, who);
   const [missed, miss] = useState<{ why: string; retry: boolean | undefined }>();
   if (missed && missed.retry !== retry) miss(undefined);
-  const explain = (why: string) => refuses(() => flushSync(() => miss({ why: retry ? "The second tap sent nothing." : why, retry })));
+  const explain = (why?: string) => {
+    const message = retry && why === CHANGED ? "The page had just changed here. The second tap sent nothing."
+      : retry ? "The second tap sent nothing." : why;
+    if (message) refuses(() => flushSync(() => miss({ why: message, retry })));
+  };
   const { facts, changed } = shown;
   const reason = !online ? "Off until Orchard answers again."
     : changed.length ? "Off until you have read what changed."
@@ -100,7 +104,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
       // The second tap of a double tap was aimed at whatever was here before.
       onClick={(event) => {
         if (disabled || !facts || event.detail > 1) {
-          if (retry) explain(CHANGED);
+          if (retry) explain();
           return;
         }
         // A key on the button does what the button says, whatever else is held.

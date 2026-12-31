@@ -191,7 +191,7 @@ for (const [what, meanwhile] of Object.entries({
   });
 }
 
-for (const how of ["tap", "Enter", "double tap", "double tap when the first arrived"]) test(`a quick retry by ${how} after a lost answer never goes unexplained`, async ({ page, orchard }) => {
+for (const how of ["tap", "Enter", "double tap", "double tap when the first arrived", "Space held across reconnect"]) test(`a quick retry by ${how} after a lost answer never goes unexplained`, async ({ page, orchard }) => {
   await orchard.open("threads/h2");
   const words = page.getByRole("textbox", { name: "Write back" });
   const send = button(page, SEND);
@@ -215,12 +215,16 @@ for (const how of ["tap", "Enter", "double tap", "double tap when the first arri
     if (attempts.length) await back.promise;
     await route.fallback();
   });
-  const missed = page.getByText("The second tap sent nothing.");
+  const held = how === "Space held across reconnect";
+  const missed = page.getByText(held ? "The page had just changed here. The second tap sent nothing." : "The second tap sent nothing.", { exact: true });
   try {
     await send.click();
     await expect(page.getByText(/^It is not known whether this arrived/)).toBeVisible();
     await expect(send).toHaveAttribute("aria-disabled", "true");
-    if (how === "Enter") {
+    if (held) {
+      await send.focus();
+      await page.keyboard.down("Space");
+    } else if (how === "Enter") {
       await send.focus();
       await page.keyboard.down("Enter");
       await page.keyboard.up("Enter");
@@ -233,7 +237,7 @@ for (const how of ["tap", "Enter", "double tap", "double tap when the first arri
       const box = (await send.boundingBox())!;
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 4, { clickCount: 2 });
     }
-    if (how !== "double tap") {
+    if (!held && how !== "double tap") {
       await expect(missed).toBeVisible();
       await expect(page.getByText(/^It is not known whether this arrived/)).toBeVisible();
     }
@@ -248,6 +252,7 @@ for (const how of ["tap", "Enter", "double tap", "double tap when the first arri
     return;
   }
   await expect(send).toHaveAttribute("aria-disabled", "false");
+  if (held) await page.keyboard.up("Space");
   if (how === "double tap") {
     const box = (await send.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
