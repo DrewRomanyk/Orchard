@@ -1,5 +1,6 @@
 // Guards leaves: words of others never pass for what Orchard says
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { ArtifactField, ArtifactSummary } from "../../src/api/types.ts";
 import { addresses } from "../../src/text/inert.ts";
@@ -76,14 +77,19 @@ test("what cannot be read now is not said as if it still held, and keeps its ope
   }
 });
 
+test("outside addresses keep their spelling", () => {
+  const file = new URL("../../../contracts/artifact/addresses.json", import.meta.url);
+  const cases = JSON.parse(readFileSync(file, "utf8")) as [string, boolean][];
+  for (const [address, offered] of cases) assert.equal(openableAddress(address), offered ? address : undefined, address);
+});
+
 test("only an exact http or https address without hidden signs or credentials can be opened", () => {
-  for (const good of [PULL, "http://127.0.0.1:4777/path?a=1#b", "https://example.com", "https://GitHub.Example/a/b", "https://example.com/a%20b"]) {
+  for (const good of [PULL, "http://127.0.0.1:4777/path?a=1#b", "https://example.com", "https://GitHub.Example/a/b"]) {
     assert.equal(openableAddress(good), good, good);
   }
   for (const bad of [
     undefined, "", "javascript:alert(1)", "data:text/html,hi", "file:///etc/passwd", "ftp://example.com/a",
     "/Users/you/shop/flags.json", "not a url",
-    "https://ex%61mple.com/page", "http://ex%61mple.com",
     "https://github.example@evil.example/pr/1", "https://user:pass@evil.example/pr/1",
     ` ${PULL}`, `${PULL} `, `${PULL}\n`, "https://example.com/a b", "https://good.example\\@evil.example",
     "https://example.com/\u202e284/llup", "https://example.com/\u200bpr", "https://example.com/\u200dpr",

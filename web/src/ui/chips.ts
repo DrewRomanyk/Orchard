@@ -14,7 +14,7 @@ import { artifactPanel, numberOf } from "./tabs.ts";
  */
 export function openableAddress(address: string | undefined): string | undefined {
   if (address === undefined || address === "" || /[\s\\]/.test(address) || inName(address).some((one) => one.kind === "mark")) return undefined;
-  if (/^https?:\/*[^/]*%/i.test(address) || !URL.canParse(address)) return undefined;
+  if (/^https?:\/*[^/?#]*%/i.test(address) || !URL.canParse(address)) return undefined;
   const { protocol, username, password } = new URL(address);
   if (!["http:", "https:"].includes(protocol) || username || password) return undefined;
   return address;

@@ -17,7 +17,7 @@ use orchard_core::{
 };
 use orchard_packs::{
     Act, Acted, Ask, AtMoment, Create, Find, Follow, Kind, Misfit, Moment, Seen, ToLook,
-    check_kind_of_artifact, load_kinds, read_override, value_of,
+    check_kind_of_artifact, is_kind_link, load_kinds, read_override, value_of,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -71,6 +71,14 @@ fn why(folder: &TempDir) -> String {
         .map(|one| format!("{}: {}", one.place, one.why))
         .collect();
     all.join("\n")
+}
+
+#[test]
+fn outside_addresses_keep_their_spelling() {
+    let cases = include_str!("../../../contracts/artifact/addresses.json");
+    for (address, offered) in serde_json::from_str::<Vec<(String, bool)>>(cases).unwrap() {
+        assert_eq!(is_kind_link(&address), offered, "{address}");
+    }
 }
 
 #[test]
