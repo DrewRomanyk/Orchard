@@ -57,8 +57,13 @@ fn begun(start: impl FnOnce(&Place) -> Orchard) -> (Desk, Orchard, String) {
 }
 
 fn held(point: &str) -> (Desk, Orchard, String, Hold) {
+    held_with(point, |_| {})
+}
+
+fn held_with(point: &str, prepare: impl FnOnce(&Place)) -> (Desk, Orchard, String, Hold) {
     let mut hold = None;
     let (desk, orchard, project) = begun(|place| {
+        prepare(place);
         let (orchard, held) = Orchard::start_and_hold_at(place, point);
         hold = Some(held);
         orchard
@@ -1790,9 +1795,10 @@ fn taking_back_the_work_stops_the_old_commit_until_the_next_one_is_read() {
         "accept recorded",
         "on its way",
         "the same files",
+        "released before accepting",
         "another pull request",
     ] {
-        let (desk, host, project, hold) = held("accept recorded");
+        let (desk, host, project, hold) = held_with("accept recorded", show_pull_request);
         fs::copy(
             desk.place.scripts().join("implement.txt"),
             desk.place.scripts().join("fix.txt"),
@@ -1877,7 +1883,8 @@ fn taking_back_the_work_stops_the_old_commit_until_the_next_one_is_read() {
             continue;
         }
         merges_by_itself(&host, &project);
-        if point == "the same files" {
+        let released = point == "released before accepting";
+        if point == "the same files" || released {
             let file = desk.place.scripts().join("fix.txt");
             let script = fs::read_to_string(&file).unwrap();
             fs::write(&file, script.replace("append notes.txt x", "")).unwrap();
@@ -1886,12 +1893,24 @@ fn taking_back_the_work_stops_the_old_commit_until_the_next_one_is_read() {
             host.tap(&format!("/api/phases/{}/reopen", text(&end["id"])), &json!({
                 "resultId": end["result"]["id"], "publication": 1, "undoes": [], "closes": [], "saves": [], "note": "Check again.",
             }));
+            if released {
+                let now = host.tap(&format!("{at}/look"), &json!({}));
+                let free = json!({"number":number,"afterHold":now["hold"]["afterHold"]});
+                host.tap(&format!("{at}/hold/end"), &free);
+            }
             let name = text(&end["name"]);
             host.resume(&task, name);
             host.until_status(&task, name, "result");
             host.until(&task, name, checks_ended);
             let now = host.tap(&format!("{at}/look"), &json!({}));
             assert!(now["hold"]["takenBack"].is_string());
+            if released {
+                accept_same_files(&desk, &host, &task, name, &at);
+                host.stop();
+                assert_eq!(desk.merges(), 1);
+                continue;
+            }
+            assert_eq!(effects(&host.task(&task), "accept"), json!([]));
             host.accept(&task, name, true);
             let now = host.tap(&format!("{at}/look"), &json!({}));
             assert!(now["hold"]["takenBack"].is_null(), "{}", now["hold"]);
@@ -2218,16 +2237,10 @@ fn the_release_warns_while_a_push_has_no_answer() {
 #[test]
 fn leaving_out_a_review_names_the_merge_that_acceptance_frees() {
     for (held, requested) in [(false, 0), (false, 1), (true, 0)] {
-        let desk = Desk::new();
-        follows_its_branch(&desk.there, &desk.github);
-        works(&desk, "", None);
-        let kind = desk.place.data().join("kinds/pull/kind.json");
-        let mut pull: Value = serde_json::from_slice(&fs::read(&kind).unwrap()).unwrap();
-        pull["icon"] = "pull_request".into();
-        fs::write(kind, pull.to_string()).unwrap();
-        let host = Orchard::start(&desk.place);
-        agree(&host);
-        let project = project(&host, &desk, PASSES);
+        let (desk, host, project) = begun(|place| {
+            show_pull_request(place);
+            Orchard::start(place)
+        });
         let task = drafts(&host, &project, "Alarms");
         merges_by_itself(&host, &project);
         let sent = has(&desk, &host, &task, &hands_in(&host, &task));
@@ -2278,5 +2291,77 @@ fn leaving_out_a_review_names_the_merge_that_acceptance_frees() {
         }
         host.stop();
         assert_eq!(desk.merges(), usize::from(!held));
+    }
+}
+
+fn show_pull_request(place: &Place) {
+    let kind = place.data().join("kinds/pull/kind.json");
+    let mut pull: Value = serde_json::from_slice(&fs::read(&kind).unwrap()).unwrap();
+    pull["icon"] = "pull_request".into();
+    fs::write(kind, pull.to_string()).unwrap();
+}
+
+fn accept_same_files(desk: &Desk, host: &Orchard, task: &str, name: &str, at: &str) {
+    let page = host.task(task);
+    let shown = &page["afterAcceptance"]["accept"];
+    assert_eq!(shown[0]["fact"]["kind"], "merge", "{shown}");
+    assert_eq!(shown[0]["fact"]["then"][0]["action"], "merge");
+    let (path, mut body) = decide(&page, name, "accept");
+    body["despiteChecks"] = true.into();
+    body["effects"] = json!([]);
+    assert_eq!(host.refused(&path, &body).0, 409);
+    assert_eq!(desk.merges(), 0);
+    host.accept(task, name, true);
+    until("only the announced merge goes through", || {
+        host.tap(&format!("{at}/look"), &json!({}));
+        desk.merges() == 1
+    });
+}
+
+#[test]
+fn sending_a_draft_back_still_opposes_the_same_files_until_superseded() {
+    for superseded in [false, true] {
+        let (desk, host, project) = begun(|place| {
+            show_pull_request(place);
+            Orchard::start(place)
+        });
+        let task = drafts(&host, &project, "Alarms");
+        merges_by_itself(&host, &project);
+        let sent = has(&desk, &host, &task, &hands_in(&host, &task));
+        let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+        let file = desk.place.scripts().join("implement.txt");
+        let script = fs::read_to_string(&file).unwrap();
+        fs::write(&file, script.replace("append notes.txt x", "")).unwrap();
+        again(&host, &task, "Check again.");
+        at_github(&desk, |one| one["draft"] = false.into());
+        host.accept(&task, "Implement", true);
+        host.start_phase(&task, "Verify");
+        host.until_status(&task, "Verify", "result");
+        host.accept(&task, "Verify", true);
+        host.start_phase(&task, "Review");
+        host.until_status(&task, "Review", "result");
+        host.until(&task, "Review", checks_ended);
+        if superseded {
+            // Simulate a draft with an earlier refusal in the superseded history.
+            desk.place
+                .rows("UPDATE results SET superseded=1 WHERE decision='sent_back'");
+        }
+        let page = host.tap(&format!("{at}/look"), &json!({}));
+        host.tap(
+            &format!("{at}/after-draft"),
+            &json!({"version":page["version"],"again":0,"byItself":page["afterDraft"]["byItself"]}),
+        );
+        let now = host.tap(&format!("{at}/look"), &json!({}));
+        assert!(now["hold"]["takenBack"].is_string(), "{now}");
+        if superseded {
+            accept_same_files(&desk, &host, &task, "Review", &at);
+        } else {
+            assert_eq!(effects(&host.task(&task), "accept"), json!([]));
+            host.accept(&task, "Review", true);
+            let now = host.tap(&format!("{at}/look"), &json!({}));
+            assert!(now["hold"]["takenBack"].is_null(), "{now}");
+        }
+        host.stop();
+        assert_eq!(desk.merges(), usize::from(superseded));
     }
 }
