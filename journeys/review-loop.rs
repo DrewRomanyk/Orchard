@@ -452,6 +452,10 @@ fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
     let third = text(&third["commit"]).to_owned();
     until("a review is asked for", || {
         let acts = service.acts();
+        assert!(
+            !acts.iter().any(|(action, _)| action == "merge"),
+            "merge before approval of {third}: {acts:?}"
+        );
         acts.iter().any(|(action, _)| action == "request_review")
     });
     let mut all = vec![
