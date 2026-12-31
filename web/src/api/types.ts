@@ -152,6 +152,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects/:id/proposals/decline DeclineProposal → Proposal[]
  * GET    /api/projects/:id/feedback        Feedback[], newest first
  * GET    /api/accounts                     Account[]
+ * GET    /api/step-plan?phaseId=x&source=owner&accountId=x StepPlan    Who would start this step, with which model.
  * GET    /api/accounts/:id/models          Models      What its tool offers. May ask it, which takes some seconds.
  * GET    /api/accounts/:id/left            WhatIsLeft  What is left of its limits. Asks its tool at most once a minute, which takes some seconds.
  * GET    /api/favorites                  Favorite[]  The models that the owner marked, in that order

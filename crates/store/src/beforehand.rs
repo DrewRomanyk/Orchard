@@ -105,6 +105,8 @@ pub struct StartsByItself<'a> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StartsView {
+    /// The possible retry, followed by unstarted steps, in dispatch order.
+    pub upcoming: Vec<Upcoming>,
     pub agents: Vec<(String, Agent)>,
     pub number: i64,
     pub account: String,
@@ -120,6 +122,14 @@ pub struct StartsView {
     pub used: i64,
     /// What starts when, or why nothing does any more.
     pub says: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Upcoming {
+    pub phase: String,
+    pub again: bool,
+    pub agent: Agent,
+    pub may_spend: bool,
 }
 
 /// The owner answered a question or sent a result back, and the phase goes on because of that tap.
@@ -226,6 +236,18 @@ impl Beforehand {
     pub fn may_try(&self) -> Option<&Named> {
         let open = self.begun.iter().find(|phase| !phase.over);
         open.filter(|_| self.used < self.tries)
+    }
+
+    pub fn upcoming(&self) -> impl Iterator<Item = (&Named, &ApprovedAgent, bool)> {
+        let retries = self
+            .begun
+            .iter()
+            .filter(|one| !one.over && self.used < self.tries);
+        retries.map(|step| (step, self.on(&step.id), true)).chain(
+            self.phases
+                .iter()
+                .map(|step| (step, self.on(&step.id), false)),
+        )
     }
 
     /// What its tries lead to, or nothing without one.
@@ -401,7 +423,16 @@ impl Store {
         // Where the way names somebody now, a yes that names nobody can have been for another payer.
         let agent = one.on(phase);
         let known = signed_in.is_some() || !agent.kind.says_who();
-        if agent.signed_in.as_deref() != signed_in || !known {
+        if signed_in.is_none() && (agent.signed_in.is_some() || !known) {
+            sqlx::query("UPDATE beforehand_phases SET unidentified=1 WHERE number=? AND phase=?")
+                .bind(one.number)
+                .bind(phase)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            return Ok(Err(Refusal::Handoff(Blocked::AskOwner)));
+        }
+        if agent.signed_in.as_deref() != signed_in {
             sqlx::query("UPDATE beforehand SET ended='signed_in', lost_phase=? WHERE number=?")
                 .bind(phase)
                 .bind(one.number)
@@ -570,22 +601,28 @@ pub(crate) async fn ready(
                     ),
                 }
             };
-            let next = one.phases.iter().find(|phase| can(phase));
-            let next = match (next, one.may_try()) {
-                (Some(phase), _) => Some((phase.id.clone(), phase.follows, false)),
-                (None, Some(phase)) => due(&mut *tx, space, &task.id, &phase.id)
-                    .await?
-                    .map(|(_, last, _)| (phase.id.clone(), last, true)),
-                (None, None) => None,
-            };
-            let Some((phase, follows, again)) = next else {
+            let mut next = None;
+            for (phase, agent, again) in one.upcoming() {
+                let follows = if again {
+                    let Some((_, last, _)) = due(tx, space, &task.id, &phase.id).await? else {
+                        continue;
+                    };
+                    last
+                } else if can(phase) {
+                    phase.follows
+                } else {
+                    continue;
+                };
+                next = Some((phase.id.clone(), agent, follows, again));
+                break;
+            }
+            let Some((phase, agent, follows, again)) = next else {
                 continue;
             };
             if found.iter().any(|other| other.phase == phase) {
                 continue;
             }
             let (about, tapped) = (About::Phase(&phase), one.answers.then_some(one.at));
-            let agent = one.on(&phase);
             found.push(ToStart {
                 needs: held_since(&mut *tx, space, Action::Start, about, tapped).await?,
                 task: task.id.clone(),
@@ -1066,7 +1103,8 @@ async fn select(
     which: &str,
 ) -> Result<Vec<(String, Beforehand)>> {
     let sql = format!(
-        "SELECT b.number, b.task, b.account, a.name, a.kind, b.by, b.at, b.ended, b.because, b.signed_in, b.lost_phase,
+        "SELECT b.number, b.task, b.account, a.name, a.kind, b.by, b.at, b.ended, b.because, b.signed_in, coalesce(b.lost_phase, (SELECT s.phase FROM beforehand_phases s
+            WHERE s.number=b.number AND s.unidentified=1 AND s.retired=0 LIMIT 1)) AS lost_phase,
         b.answers IS NOT NULL AS answers, b.without, b.asked_model, b.asked_effort, b.tries,
         (SELECT count(n) FROM went_on g WHERE g.number=b.number) AS used,
         c.id AS change, c.name AS change_name,
@@ -1130,7 +1168,8 @@ async fn select(
             budget: because == Some("budget"),
             starts_from: because == Some("starts_from"),
             account: end == Some("account"),
-            signed_in: end == Some("signed_in"),
+            signed_in: end == Some("signed_in")
+                || (end.is_none() && row.try_get::<Option<&str>, _>("lost_phase")?.is_some()),
             dropped: row.try_get("dropped")?,
             left_out: row.try_get("left_out")?,
             design: row.try_get("design")?,
@@ -1206,14 +1245,34 @@ pub enum SignIn {
 }
 
 impl Store {
-    /// A definite change of sign-in ends an approval while an earlier step is running too.
+    /// Only a different identity ends an approval. While signed out, even a later step
+    /// waits. A tool without identities cannot prove a return to the same account.
     pub async fn observed_person(&self, space: &str, account: &str, sign_in: SignIn) -> Result<()> {
         let mut tx = self.write().await?;
-        let loss = match &sign_in {
-            SignIn::Out => Loss::SignedOut,
-            SignIn::In(who) => Loss::Person(who.as_deref()),
-        };
-        lost_choice(&mut tx, space, account, loss).await?;
+        if let SignIn::In(Some(who)) = &sign_in {
+            lost_choice(&mut tx, space, account, Loss::Person(who)).await?;
+            sqlx::query(
+                "UPDATE beforehand_phases AS s SET unidentified=0
+                FROM beforehand b WHERE s.space=? AND s.number=b.number AND b.ended IS NULL
+                AND s.unidentified=1 AND coalesce(s.agent,b.account)=?
+                AND iif(s.agent IS NULL,b.signed_in,s.person)=?",
+            )
+            .bind(space)
+            .bind(account)
+            .bind(who)
+            .execute(&mut *tx)
+            .await?;
+        } else {
+            let out = sign_in == SignIn::Out;
+            sqlx::query("UPDATE beforehand_phases AS s SET unidentified=1
+                FROM beforehand b, phase_facts f
+                WHERE s.space=? AND s.number=b.number AND b.ended IS NULL
+                AND f.space=s.space AND f.phase=s.phase AND s.retired=0 AND s.unidentified=0
+                AND coalesce(s.agent,b.account)=? AND (? OR iif(s.agent IS NULL,b.signed_in,s.person) IS NOT NULL)
+                AND NOT (f.accepted OR f.left_out) AND (coalesce(f.generation,0)<=s.follows
+                    OR b.tries>(SELECT count(n) FROM went_on g WHERE g.number=b.number))")
+                .bind(space).bind(account).bind(out).execute(&mut *tx).await?;
+        }
         tx.commit().await
     }
 }
@@ -1229,8 +1288,7 @@ pub(crate) async fn lost_account(
 enum Loss<'a> {
     Removed,
     Budget,
-    SignedOut,
-    Person(Option<&'a str>),
+    Person(&'a str),
 }
 
 /// A completed step no longer needs the account. It cannot use the old yes again if reopened.
@@ -1243,7 +1301,7 @@ async fn lost_choice(
     let (end, why) = match loss {
         Loss::Budget => ("taken_back", Some("budget")),
         Loss::Removed => ("account", None),
-        Loss::SignedOut | Loss::Person(_) => ("signed_in", None),
+        Loss::Person(_) => ("signed_in", None),
     };
     let person = match loss {
         Loss::Person(who) => Some(who),
@@ -1262,7 +1320,7 @@ async fn lost_choice(
     .bind(space)
     .bind(account)
     .bind(person.is_none())
-    .bind(person.flatten())
+    .bind(person)
     .fetch_all(&mut *tx)
     .await?;
     for (number, phase, finished) in affected {

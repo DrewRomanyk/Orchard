@@ -284,6 +284,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/accounts", accounts),
         show!("/api/favorites", favorites),
         show!("/api/accounts/{id}/models", models, id),
+        read(
+            "/api/step-plan",
+            async |State(app): Host<D>, Query(choice): Query<StepChoice>| {
+                app.desk.step_plan(choice).await.map(Json)
+            },
+        ),
         show!("/api/accounts/{id}/left", what_is_left, id),
         show!("/api/packs", packs),
         read(

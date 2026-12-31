@@ -647,6 +647,21 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         plan: task_plan(design),
         kept: vec![],
         starts_itself: design.plan.starts.as_ref().map(|one| StartsItself {
+            upcoming: (!one.agents.is_empty()).then(|| {
+                one.upcoming
+                    .iter()
+                    .map(|step| StepPlan {
+                        phase_id: step.phase.clone(),
+                        source: if step.again { "retry" } else { "approved" }.into(),
+                        account_id: step.agent.account.clone(),
+                        asks: asks::shown(&step.agent.asks),
+                        may_spend: step.may_spend,
+                        missing: None,
+                        needs_full_name: None,
+                        blocked: around.stuck(&step.phase),
+                    })
+                    .collect()
+            }),
             agents: (!one.agents.is_empty()).then(|| {
                 one.agents
                     .iter()

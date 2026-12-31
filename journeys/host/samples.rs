@@ -1627,6 +1627,19 @@ pub fn left_run() -> LeftRun {
     }
 }
 
+pub fn step_plan() -> StepPlan {
+    StepPlan {
+        phase_id: s("p"),
+        source: s("owner"),
+        account_id: s("a"),
+        asks: Some(asks()),
+        may_spend: false,
+        missing: Some(true),
+        needs_full_name: Some(true),
+        blocked: Some(s("Choose an account.")),
+    }
+}
+
 pub fn models() -> Models {
     Models {
         models: vec![model(), only_a_name()],
@@ -2270,12 +2283,16 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         ("BringBack", json!({"requestId": "1", "leftOut": "l"})),
         (
+            "StepChoice",
+            json!({"phaseId":"p","source":"owner","accountId":"a","model":"m","effort":"high"}),
+        ),
+        (
             "StepAgent",
             json!({"phaseId":"p","accountId":"a","signedIn":"m1","asks":asks()}),
         ),
         (
             "ByItself",
-            json!({"agents":[{"phaseId":"p","accountId":"a"}],"accountId": "a", "phases": [{"phaseId": "p", "generation": 0}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 0, "holds": false},
+            json!({"choices":[{"phaseId":"p","source":"owner","accountId":"a"}],"agents":[{"phaseId":"p","accountId":"a"}],"accountId": "a", "phases": [{"phaseId": "p", "generation": 0}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 0, "holds": false},
             "asks": asks(), "keep": true, "startsFrom": "main", "tries": 0}),
         ),
         (
@@ -2286,7 +2303,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("PaidByUse", json!({"mark": "m2", "number": 3})),
         (
             "StartByItself",
-            json!({"agents":[{"phaseId":"p","accountId":"a"}],"requestId": "1", "accountId": "a", "phases": [{"phaseId": "p", "generation": 0}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": true},
+            json!({"choices":[{"phaseId":"p","source":"owner","accountId":"a"}],"agents":[{"phaseId":"p","accountId":"a"}],"requestId": "1", "accountId": "a", "phases": [{"phaseId": "p", "generation": 0}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": true},
             "publication": 1, "newest": 1, "plan": 1, "asks": asks(), "startsFrom": "main", "tries": 3}),
         ),
         ("AskFirst", json!({"requestId": "1", "number": 1})),
@@ -2441,7 +2458,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "LineStart",
-            json!({"agents":[{"phaseId":"Review","accountId":"a"}],"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}),
+            json!({"choices":[{"phaseId":"Review","source":"owner","accountId":"a"}],"agents":[{"phaseId":"Review","accountId":"a"}],"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}),
         ),
         ("DeclineProposal", json!({"requestId": "1", "proposal": 4})),
         (
@@ -2814,6 +2831,7 @@ pub fn full_task() -> Task {
     Task {
         artifacts: vec![task_artifact()],
         starts_itself: Some(StartsItself {
+            upcoming: Some(vec![step_plan()]),
             agents: Some(vec![PlannedAgent {
                 phase_id: s("p-1"),
                 account_id: s("codex"),

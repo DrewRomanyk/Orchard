@@ -563,6 +563,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "TEXT CHECK (because IN ('budget', 'starts_from'))",
         ),
         ("beforehand", "lost_phase", "TEXT"),
+        ("beforehand_phases", "unidentified", "INTEGER NOT NULL DEFAULT 0 CHECK (unidentified IN (0, 1))"),
         ("beforehand_phases", "retired", "INTEGER NOT NULL DEFAULT 0 CHECK (retired IN (0, 1))"),
         ("beforehand_phases", "agent", "TEXT"),
         ("beforehand_phases", "person", "TEXT"),

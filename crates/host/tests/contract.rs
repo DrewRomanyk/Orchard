@@ -283,6 +283,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         ],
     );
     let over = StartsItself {
+        upcoming: None,
         agents: None,
         holds: false,
         says: s("It does not start by itself any more, because its brief changed."),
@@ -601,6 +602,19 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         why: Some("Codex does not say which models it has.".into()),
     };
     add("Models", vec![json(&models()), json(&unknown)]);
+    add(
+        "StepPlan",
+        vec![
+            json(&step_plan()),
+            json(&StepPlan {
+                asks: None,
+                missing: None,
+                needs_full_name: None,
+                blocked: None,
+                ..step_plan()
+            }),
+        ],
+    );
     add("OfferedModel", vec![json(&model()), json(&only_a_name())]);
     add("Favorite", vec![json(&favorite())]);
     let unread = WhatIsLeft {
@@ -1221,6 +1235,7 @@ fn the_host_reads_what_the_client_sends() {
             "NewWait" => reads::<NewWait>(name, &body, required),
             "SayPoint" => reads::<SayPoint>(name, &body, required),
             "DropTask" => reads::<DropTask>(name, &body, required),
+            "StepChoice" => reads::<StepChoice>(name, &body, required),
             "StepAgent" => reads::<StepAgent>(name, &body, required),
             "ByItself" => reads::<ByItself>(name, &body, required),
             "AwaitedFlag" => reads::<AwaitedFlag>(name, &body, required),

@@ -1283,6 +1283,19 @@ sent! {
         account_id: Id,
     }
 
+    /// The Host resolves a proposed step before showing it and again at approval.
+    struct StepPlan {
+        phase_id: Id,
+        source: String,
+        account_id: Id,
+        may_spend: bool,
+        ;
+        asks: Asks,
+        missing: bool,
+        needs_full_name: bool,
+        blocked: String,
+    }
+
     struct PlannedAgent {
         phase_id: Id,
         account_id: Id,
@@ -1309,6 +1322,7 @@ sent! {
         /// When the next of them starts and what comes after a no, in sentences.
         says: String,
         ;
+        upcoming: Vec<StepPlan>,
         agents: Vec<PlannedAgent>,
         /// What each of them asks its tool for. Absent if the owner chose nothing.
         asks: Asks,
@@ -3736,6 +3750,15 @@ received! {
 
     struct ChosenOptional { part: OptionalPart, name: String, on: bool, }
 
+    /// The choice the Host resolved, before a short model name became a full one.
+    struct StepChoice {
+        phase_id: Id,
+        source: String,
+        account_id: Id,
+        model: Option<String>,
+        effort: Option<String>,
+    }
+
     /// The complete choice on screen for a step that differs from the task.
     struct StepAgent {
         phase_id: Id,
@@ -3747,6 +3770,7 @@ received! {
     /// The phases that start by themselves, and the account for that. One that had a worker goes on
     /// from its save.
     struct ByItself {
+        choices: Option<Vec<StepChoice>>,
         agents: Option<Vec<StepAgent>>,
         account_id: Id,
         /// Each with `Phase.run.generation` on screen, or 0.
@@ -3770,6 +3794,7 @@ received! {
     /// The same for a design that is approved already, and only for phases without a worker so far.
     /// It takes the place of an earlier one.
     struct StartByItself {
+        choices: Option<Vec<StepChoice>>,
         agents: Option<Vec<StepAgent>>,
         request_id: RequestId,
         account_id: Id,
@@ -4430,6 +4455,7 @@ received! {
 
     struct LineStart {
         /// Here phaseId is the step name.
+        choices: Option<Vec<StepChoice>>,
         agents: Option<Vec<StepAgent>>,
         key: String,
         account_id: Id,

@@ -101,7 +101,7 @@ const STATE = { open: "Needs your decision", accepted: "Accepted", declined: "De
 type Starter = Agent | null | undefined;
 
 /** A line that the owner does not want to be asked about, and why nothing of it can start by itself now. */
-interface Wanted { agents: PickedStep[]; line: ProposalLine; agent: Agent | undefined; takes: Takes | undefined; phases: string[]; why: string | undefined; from: "owner" | "Lead" | "usual" }
+interface Wanted { resolved: PickedStep[]; agents: PickedStep[]; line: ProposalLine; agent: Agent | undefined; takes: Takes | undefined; phases: string[]; why: string | undefined; from: "owner" | "Lead" | "usual" }
 type Begins = Wanted & { agent: Agent; takes: Takes };
 
 const optionalOf = ({ optional = [], workflow }: ProposalLine, switched: Switched) => chosenOf(optional, switched, false, workflow.phases);
@@ -154,10 +154,10 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
     if (!open || !line.starts || agent === null) return [];
     const account = accounts?.find((a) => a.id === agent?.accountId);
     const why = !accounts ? undefined : agent === undefined ? "Choose an agent first." : account ? whyNotItself(account) : "Its account is not here any more.";
-    const agents = plans[i]!.agents;
-    const waiting = takes[i]?.needsFullName || agents.some(({ takes }) => takes.needsFullName);
-    const blocked = agents.some(({ takes, missing }) => missing || !accounts?.some((a) => a.id === takes.accountId && !whyNotItself(a)));
-    return [{ line, agents, agent, takes: takes[i], phases: line.starts.phases, why: waiting ? WAIT_FOR_NAME : blocked ? "Choose an available agent for each step." : why, from: Object.hasOwn(chosen, line.key) ? "owner" : line.starts.accountId === undefined ? "usual" : "Lead" }];
+    const { agents, all: resolved } = plans[i]!;
+    const waiting = takes[i]?.needsFullName || resolved.some(({ takes }) => takes.needsFullName);
+    const blocked = agents.some(({ takes, missing, plan }) => plan?.blocked || missing || !accounts?.some((a) => a.id === takes.accountId && !whyNotItself(a)));
+    return [{ line, resolved, agents, agent, takes: takes[i], phases: line.starts.phases, why: waiting ? WAIT_FOR_NAME : blocked ? "Choose an available agent for each step." : why, from: Object.hasOwn(chosen, line.key) ? "owner" : line.starts.accountId === undefined ? "usual" : "Lead" }];
   });
   const wants = all.filter(({ line }) => !without.has(line.key));
   const known = accounts !== undefined && (sure || later || !wants.some((one) => one.from === "usual"));
@@ -525,7 +525,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
   const drafts = useDrafts(project.upstream && builds(list.tasks) ? paths.read.mayDraftList(project.id) : undefined);
   const shown = useShown(known && accounts && !drafts.loads ? {
     list: { number, tasks: list.tasks, checks }, leaves: left.map(({ key }) => key), from: { base, startsFrom: project.startsFrom }, flags, accounts: accounts.map((a) => ({ ...terms(a), kind: a.kind })),
-    steps: Object.fromEntries(all.map(({ line, agents }) => [line.key, agents])),
+    steps: Object.fromEntries(all.map(({ line, resolved }) => [line.key, resolved])),
     usual, takes: Object.fromEntries(all.map(({ line, takes }) => [line.key, takes])), agent: project.agent, pause: pauseFor(project), drafts: drafts.facts,
   } : undefined, {
     drafts: draftsChanged,
@@ -556,10 +556,11 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
         proposal: was.list.number, ...(was.leaves.length > 0 && { leaves: was.leaves }), ...was.from, flags: was.flags,
         starts: begins.flatMap(({ line }) => {
           const takes = was.takes[line.key], on = was.accounts.find((a) => a.id === takes?.accountId);
-          const agents = was.steps[line.key]!.map(({ phaseId, takes }) => ({
+          const steps = was.steps[line.key]!;
+          const agents = steps.filter((s) => s.exception).map(({ phaseId, takes }) => ({
             phaseId, ...chosenAccount(was.accounts.find((a) => a.id === takes.accountId)!), ...sentAsks(takes),
           }));
-          return on ? [{ ...(agents.length > 0 && { agents }), key: line.key, kind: on.kind, ...chosenAccount(on), ...sentAsks(takes) }] : [];
+          return on ? [{ choices: steps.map((s) => s.input), ...(agents.length > 0 && { agents }), key: line.key, kind: on.kind, ...chosenAccount(on), ...sentAsks(takes) }] : [];
         }),
         ...(begins.some((one) => one.from === "usual") && { usual: was.agent ? { agent: was.agent } : {} }),
         ...(begins.length > 0 && { ...was.pause, tries }), ...(builds(tasks) && yesTo(was.drafts)),
@@ -574,6 +575,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
         const account = accounts?.find((a) => a.id === id);
         if (!account) return null;
         // The same account can be asked for one model in one task and for another one in the next.
+        const using = mine.flatMap(({ resolved }) => resolved.filter((one) => one.takes.accountId === id));
         const single = mine.filter(({ agents }) => !agents.length);
         const ways = [...Map.groupBy(single, ({ takes }) => JSON.stringify(takes.asks)).values()];
         return (
@@ -587,7 +589,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
               return on && <p key={JSON.stringify([line.key, phaseId])}>{tasks.length > 1 && <><Inert text={line.title} /> · </>}<Inert text={phaseId} /> · <NextAgent account={on} asks={takes.asks} goesOn={undefined} /></p>;
             }))}
             {mine.some(({ takes }) => takes.asks?.model !== undefined) && <MayGo name={account.name} />}
-            <BeforeStart alone account={account} step={mine.some((one) => one.agents.length) ? both(mine.flatMap(({ phases, takes, agents }) => phases.filter((step) => agentFor(takes, step, agents).accountId === id))) : undefined} />
+            {using.length > 0 && <BeforeStart alone maySpend={using[0]?.plan?.maySpend} account={account} step={mine.some((one) => one.agents.length) ? both(using.map((one) => one.phaseId)) : undefined} />}
           </div>
         );
       })}

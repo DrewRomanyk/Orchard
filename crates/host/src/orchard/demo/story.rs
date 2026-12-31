@@ -669,6 +669,7 @@ impl Visitor {
     ) -> Reply<Task> {
         let project = &task.summary.project_id;
         let first = ByItself {
+            choices: None,
             agents: None,
             starts_from: self.orchard.project_view(project).await?.starts_from(),
             account_id: account.into(),

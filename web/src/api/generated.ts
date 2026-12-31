@@ -1076,6 +1076,7 @@ export type Bundles = {
  * from its save.
  */
 export type ByItself = {
+  choices?: Array<StepChoice>,
   agents?: Array<StepAgent>,
   accountId: string,
   /** Each with `Phase.run.generation` on screen, or 0. */
@@ -2956,6 +2957,7 @@ export type LineOptional = {
 
 export type LineStart = {
   /** Here phaseId is the step name. */
+  choices?: Array<StepChoice>,
   agents?: Array<StepAgent>,
   key: string,
   accountId: string,
@@ -5328,6 +5330,7 @@ export type Start = {
  * It takes the place of an earlier one.
  */
 export type StartByItself = {
+  choices?: Array<StepChoice>,
   agents?: Array<StepAgent>,
   requestId: string,
   accountId: string,
@@ -5434,6 +5437,7 @@ export type StartsItself = {
   triesUsed: number,
   /** When the next of them starts and what comes after a no, in sentences. */
   says: string,
+  upcoming?: Array<StepPlan>,
   agents?: Array<PlannedAgent>,
   /** What each of them asks its tool for. Absent if the owner chose nothing. */
   asks?: Asks,
@@ -5488,10 +5492,31 @@ export type StepAgent = {
   asks?: Asks,
 };
 
+/** The choice the Host resolved, before a short model name became a full one. */
+export type StepChoice = {
+  phaseId: string,
+  source: string,
+  accountId: string,
+  model?: string,
+  effort?: string,
+};
+
 export type StepIs = "over" | "now" | "next";
 
 /** What of a task waits. `merging` can wait only in words, because the owner merges. */
 export type StepKind = "designing" | "phase" | "merging";
+
+/** The Host resolves a proposed step before showing it and again at approval. */
+export type StepPlan = {
+  phaseId: string,
+  source: string,
+  accountId: string,
+  maySpend: boolean,
+  asks?: Asks,
+  missing?: boolean,
+  needsFullName?: boolean,
+  blocked?: string,
+};
 
 export type Stop = {
   requestId: string,
@@ -6538,7 +6563,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Bundle: { later: "BundlePart" },
   BundlePart: { part: "PartKind" },
   Bundles: { refused: "Refused", attached: "Bundle" },
-  ByItself: { agents: "StepAgent", phases: "SeenWorker", before: "StartsShown", asks: "Asks" },
+  ByItself: { choices: "StepChoice", agents: "StepAgent", phases: "SeenWorker", before: "StartsShown", asks: "Asks" },
   ChangeLink: { wants: "Wanted", byItself: "ActsThen" },
   ChangeProject: { checks: "CheckCommand", was: "SettingsShown" },
   ChangeThere: { is: "ContainsIt" },
@@ -6639,7 +6664,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LimitStep: ["reset", "lighter", "backup"],
   LineOf: ["item", "initiative", "list", "lead", "thread", "draft"],
   LineOptional: { chosen: "ChosenOptional" },
-  LineStart: { agents: "StepAgent", kind: "AccountKind", asks: "Asks" },
+  LineStart: { choices: "StepChoice", agents: "StepAgent", kind: "AccountKind", asks: "Asks" },
   LinkArtifact: { wants: "Wanted", byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
   LogKind: ["said", "ran", "edited", "orchard", "room", "problem"],
   LogLine: { kind: "LogKind", step: "AgentStep" },
@@ -6759,17 +6784,18 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Speaker: ["owner", "agent"],
   Stands: ["open", "closed", "merged"],
   Start: { asks: "Asks" },
-  StartByItself: { agents: "StepAgent", phases: "SeenWorker", before: "StartsShown", asks: "Asks" },
+  StartByItself: { choices: "StepChoice", agents: "StepAgent", phases: "SeenWorker", before: "StartsShown", asks: "Asks" },
   StartPreview: { howToTry: "HowToTry" },
   StartReview: { id: "VersionOf", asks: "Asks" },
   StartThread: { asks: "Asks" },
   Starts: ["ask", "balanced"],
-  StartsItself: { agents: "PlannedAgent", asks: "Asks" },
+  StartsItself: { upcoming: "StepPlan", agents: "PlannedAgent", asks: "Asks" },
   Steered: { word: "SteeredWord" },
   SteeredWord: ["yes", "unknown"],
   StepAgent: { asks: "Asks" },
   StepIs: ["over", "now", "next"],
   StepKind: ["designing", "phase", "merging"],
+  StepPlan: { asks: "Asks" },
   Storage: { disk: "DiskNow", measured: "Measured", cleared: "Cleared" },
   StorageOf: ["projects", "working", "record", "kept", "downloads", "copies", "before", "other"],
   StorageUse: { is: "StorageOf" },

@@ -1393,6 +1393,10 @@ impl OwnerDesk for Orchard {
         Ok(all.into_iter().map(shown).collect())
     }
 
+    async fn step_plan(&self, choice: StepChoice) -> Reply<StepPlan> {
+        self.resolve_step(&choice).await
+    }
+
     async fn models(&self, account: &str) -> Reply<Models> {
         self.account(account).await?;
         let (orchard, account) = (self.clone(), account.to_owned());
@@ -2287,7 +2291,41 @@ impl OwnerDesk for Orchard {
         // This can ask a tool, so it comes before the lock. What it says comes in its turn.
         let mut asks = BTreeMap::new();
         let mut agents = BTreeMap::new();
+        let proposed = if accept
+            .starts
+            .iter()
+            .any(|s| s.choices.is_some() || s.agents.is_some())
+            && !self.store.was_made(tap).await?
+        {
+            Some(self.proposal_of(project, accept.proposal).await?)
+        } else {
+            None
+        };
         for one in &accept.starts {
+            if let Some(view) = &proposed {
+                let line = view
+                    .list
+                    .tasks
+                    .iter()
+                    .find(|line| line.key == one.key)
+                    .ok_or_else(|| refused(store::Refusal::Outdated))?;
+                let optional = accept
+                    .optional
+                    .iter()
+                    .flatten()
+                    .find(|o| o.key == one.key)
+                    .map(|o| optional::chosen(o.chosen.clone()))
+                    .unwrap_or_default();
+                let phases = view.may_start(line, &optional).unwrap_or_default();
+                self.check_plan(
+                    tap,
+                    one.choices.as_deref(),
+                    &phases,
+                    (&one.account_id, one.asks.as_ref()),
+                    one.agents.as_deref(),
+                )
+                .await?;
+            }
             self.can_ask_steps(tap, one.agents.as_deref()).await?;
             let what = asks::asked(one.asks.as_ref());
             let can = self.can_ask_later(tap, &one.account_id, &what).await;
@@ -2543,6 +2581,15 @@ impl OwnerDesk for Orchard {
         let steps = starts.and_then(|s| s.agents.as_deref());
         self.can_ask_steps(tap, steps).await?;
         if let Some(starts) = starts {
+            let phases: Vec<_> = starts.phases.iter().map(|p| p.phase_id.clone()).collect();
+            self.check_plan(
+                tap,
+                starts.choices.as_deref(),
+                &phases,
+                (&starts.account_id, starts.asks.as_ref()),
+                steps,
+            )
+            .await?;
             self.can_ask_later(tap, &starts.account_id, &asks).await?;
         }
         let _turn = self.owner_turn.lock().await;
@@ -2577,6 +2624,15 @@ impl OwnerDesk for Orchard {
         let steps = starts.and_then(|s| s.agents.as_deref());
         self.can_ask_steps(tap, steps).await?;
         if let Some(starts) = starts {
+            let phases: Vec<_> = starts.phases.iter().map(|p| p.phase_id.clone()).collect();
+            self.check_plan(
+                tap,
+                starts.choices.as_deref(),
+                &phases,
+                (&starts.account_id, starts.asks.as_ref()),
+                steps,
+            )
+            .await?;
             self.can_ask_later(tap, &starts.account_id, &asks).await?;
         }
         self.look_who_has(tap, RolloutsOf::Task(task)).await?;
@@ -2654,6 +2710,15 @@ impl OwnerDesk for Orchard {
     async fn start_by_itself(&self, owner: &str, task: &str, new: StartByItself) -> Reply<Task> {
         let tap = tap(owner, &new.request_id);
         let (account, phases) = (&new.account_id, workers(&new.phases));
+        let ids: Vec<_> = new.phases.iter().map(|p| p.phase_id.clone()).collect();
+        self.check_plan(
+            tap,
+            new.choices.as_deref(),
+            &ids,
+            (account, new.asks.as_ref()),
+            new.agents.as_deref(),
+        )
+        .await?;
         self.can_ask_steps(tap, new.agents.as_deref()).await?;
         let asks = asks::asked(new.asks.as_ref());
         self.can_ask_later(tap, account, &asks).await?;
