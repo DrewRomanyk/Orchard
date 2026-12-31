@@ -1,10 +1,9 @@
-// Guards room: the Host tells the sessions in a closed room apart by this
+// Guards room: a tool limited to Orchard tools cannot use others
 // Runs with: none
 // In Orchard: no, A local port, and Codex. Without Codex it tries nothing and says so.
 //! What Orchard relies on in the real Codex and Codex does not promise: a long brief reaches a model
-//! whole, each tool call names its session, and an agent that is to
-//! get Orchard's tools alone cannot use another. In place of the model stands
-//! a server of this test, so nobody signs in and nothing is paid. Without Codex there is nothing to
+//! whole, and an agent restricted to Orchard's tools cannot use another. A server of this test
+//! plays the model, so nobody signs in and nothing is paid. Without Codex there is nothing to
 //! ask, and the test says so.
 
 #[path = "common/app_server.rs"]
@@ -57,25 +56,6 @@ fn a_long_brief_reaches_the_model_whole() {
             &lost[0][..10]
         );
     }
-}
-
-/// The Host tells the sessions in a closed room apart by this. Omnigent starts Codex with helpers,
-/// and each of them has an `orchard mcp` of its own.
-#[cfg_attr(on_a_mac_too, doc = "Codex has another sandbox there")]
-#[test]
-fn the_agent_and_its_helper_name_one_session() {
-    if on_path("codex").is_none() {
-        println!("Not tried: Codex is not installed.");
-        return;
-    }
-    let Asked { log, .. } = asked_by_codex(MODELS[0], "Short", Plays::Helper);
-    let named = log.lines().filter_map(|line| line.strip_prefix("session "));
-    let named: Vec<(&str, &str)> = named.map(|one| one.split_once(" in ").unwrap()).collect();
-    let [(helper, its_tools), (agent, tools)] = named[..] else {
-        panic!("The helper and the agent each call one tool: {log}");
-    };
-    assert_eq!(helper, agent);
-    assert_ne!(its_tools, tools, "each has its own `orchard mcp`");
 }
 
 #[cfg_attr(on_a_mac_too, doc = "Codex has another sandbox there")]
@@ -140,8 +120,6 @@ fn on_path(name: &str) -> Option<PathBuf> {
 enum Plays {
     Brief,
     Talks,
-    /// Starts a helper, which reads the brief too.
-    Helper,
     /// Tries to make a file from a script.
     Edits {
         only_orchard: bool,
@@ -151,15 +129,12 @@ enum Plays {
 struct Asked {
     /// Everything that Codex sent to the model.
     requests: Vec<Value>,
-    /// What Orchard's tools wrote down.
-    log: String,
     has_edited: bool,
     /// The files of Codex that have the brief.
     kept: Vec<String>,
 }
 
 fn asked_by_codex(model: &str, brief: &str, plays: Plays) -> Asked {
-    let has_helper = plays == Plays::Helper;
     let (path, node) = (env::var("PATH").unwrap(), on_path("node").unwrap());
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -226,13 +201,7 @@ fn asked_by_codex(model: &str, brief: &str, plays: Plays) -> Asked {
         let (output, _) = app_server::talk(launch, &mut *reader, "orchard");
         output
     } else {
-        let mut launch = codex.prepare(&assignment).unwrap();
-        if has_helper {
-            // Orchard's own runner allows none. This comes after that, and counts.
-            let last = launch.args.len() - 1;
-            let on = ["--enable", "multi_agent_v2"].map(Into::into);
-            launch.args.splice(last..last, on);
-        }
+        let launch = codex.prepare(&assignment).unwrap();
         Command::new(launch.program)
             .args(launch.args)
             .env_clear()
@@ -242,10 +211,9 @@ fn asked_by_codex(model: &str, brief: &str, plays: Plays) -> Asked {
             .output()
             .unwrap()
     };
-    let log = told(&output);
+    told(&output);
     Asked {
         requests: asked.try_iter().collect(),
-        log,
         has_edited: folder.join(EDITED).exists(),
         kept: with_these(&root, brief)
             .filter(|path| *path != text)
@@ -275,16 +243,14 @@ fn with_these(root: &Path, words: &str) -> impl Iterator<Item = PathBuf> {
 
 const EDITED: &str = "edited.txt";
 
-/// Asks for the brief once. With a helper, that one asks for it too, before the agent does. The helper is told `Help`, and knows nothing of its agent.
+/// Asks for the brief once.
 fn next(body: &Value, plays: Plays) -> Value {
-    let has_helper = plays == Plays::Helper;
     let calls = |name: &str, space: &str, arguments: Value| {
         json!({ "type": "function_call", "id": "f", "call_id": name, "name": name,
             "namespace": space, "arguments": arguments.to_string() })
     };
     let input = body["input"].as_array().unwrap();
     let has = |name: &str| input.iter().any(|one| one["call_id"] == name);
-    let is_helper = has_helper && !body["input"].to_string().contains("Read your brief");
     let has_scripts = offered(body).iter().any(|name| name == "exec");
     if matches!(plays, Plays::Edits { .. }) && has_scripts && !has("exec") {
         let script = format!(
@@ -297,19 +263,6 @@ fn next(body: &Value, plays: Plays) -> Value {
     if has("get_brief") {
         return json!({ "type": "message", "id": "m", "role": "assistant",
             "content": [{ "type": "output_text", "text": "Done" }] });
-    }
-    if has_helper && !is_helper {
-        if !has("spawn_agent") {
-            let helper = json!({ "task_name": "helper", "fork_turns": "none", "message": "Help" });
-            return calls("spawn_agent", "collaboration", helper);
-        }
-        if !has("wait_agent") {
-            return calls(
-                "wait_agent",
-                "collaboration",
-                json!({ "timeout_ms": 30000 }),
-            );
-        }
     }
     calls("get_brief", "mcp__orchard", json!({}))
 }

@@ -1,3 +1,4 @@
+import { errorMonitor, type EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +13,7 @@ export interface Orchard {
   url: string;
   /** Use before opening the page. Chrome retries a lost answer on a reused connection by itself. */
   oneRequestPerConnection: () => void;
+  watchNavigation: () => void;
   /** Signs in and opens an address such as `tasks/t-late`. */
   open: (address?: string) => Promise<void>;
   /**
@@ -26,6 +28,7 @@ export const test = base.extend<{ orchard: Orchard }>({
   orchard: async ({ page, reuseContext }, use) => {
     const mock = new Mock();
     await strictly(page, reuseContext, mock, undefined, (url, server) => use({
+      watchNavigation: () => watchNavigation(page, server),
       oneRequestPerConnection: () => { server.maxRequestsPerSocket = 1; },
       mock, url, sent: () => mock.posts.filter(({ path }) => !path.endsWith("/seen")),
       open: async (address = "") => {
@@ -36,6 +39,33 @@ export const test = base.extend<{ orchard: Orchard }>({
     }));
   },
 });
+
+/** For #541. Keep only times, local ports and errors, never the sign-in address. */
+function watchNavigation(page: Page, server: import("node:http").Server): void {
+  const events: string[] = [];
+  const record = (what: string) => events.push(`${Date.now()} ${what}`);
+  const listening = () => record(`listening ${(server.address() as import("node:net").AddressInfo).port}`);
+  listening();
+  server.on("listening", listening);
+  server.on("close", () => record("server closed"));
+  const monitor = (source: EventEmitter, name: string) => {
+    source.on(errorMonitor, (error: NodeJS.ErrnoException) => record(`${name} error ${error.code}`));
+  };
+  monitor(server, "server");
+  server.on("connection", (socket) => {
+    const port = socket.remotePort;
+    record(`connected ${port}`);
+    monitor(socket, `socket ${port}`);
+    socket.on("close", (failed) => record(`closed ${port} error=${failed}`));
+  });
+  server.on("request", (req) => { if (req.url === "/") record(`document ${req.socket.remotePort}`); });
+  page.on("request", (request) => { if (request.isNavigationRequest()) record("navigation"); });
+  page.on("requestfailed", (request) => {
+    if (!request.isNavigationRequest()) return;
+    record(`failed ${request.failure()?.errorText}`);
+    console.log("Mock navigation (ms)", events.join(", "));
+  });
+}
 
 /** Holds a request at the mock until the test releases it. WebKit can go past a Playwright route. */
 export function holdRequest(mock: Mock, method: "GET" | "POST", path: string) {
@@ -86,6 +116,8 @@ export const tray = (page: Page) => page.getByRole("region", { name: "Not read y
 export const UNCLEAR = "It was not clear what you meant, so nothing was sent.";
 /** What a button says that took no tap because the page had just moved or changed it, or because the tap began on something else. */
 export const NOTHING_SENT = "The page had just changed here, so nothing was sent.";
+// Only the refusal for movement calls for another click, never a disabled button or a double tap.
+const movedRetry = (page: Page) => page.getByText("The page had just changed here. The second tap sent nothing.", { exact: true });
 
 /**
  * Waits until the page lets a button take a tap again, and no longer than for anything else here. Playwright by itself looks
@@ -240,7 +272,7 @@ export function tapsLikeAPerson(page: Page): void {
   for (const kind of ["click", "dblclick"] as const) {
     const tap = its[kind];
     its[kind] = async function (this: Locator, options) {
-      const told = () => this.page().getByText(/ had just (moved|changed).*, so nothing was sent\.$/).count();
+      const told = () => this.page().getByText(/ had just (moved|changed).*, so nothing was sent\.$/).or(movedRetry(this.page())).count();
       let at = "count before " + kind;
       const info = test.info();
       const watch = setTimeout(() => slowInput(this.page(), at, info), 5000);
@@ -266,7 +298,7 @@ export function tapsLikeAPerson(page: Page): void {
 async function pressed(page: Page, key: string, press: () => Promise<void>): Promise<void> {
   // Another key can close the page or take it elsewhere, so nothing is asked after it.
   if (!/(Enter|Space| )$/.test(key)) return press();
-  const told = page.getByText(/^The page had just changed here( when you pressed Enter)?, so nothing was sent\.$/);
+  const told = page.getByText(/^The page had just changed here( when you pressed Enter)?, so nothing was sent\.$/).or(movedRetry(page));
   const before = await told.count();
   await press();
   while (await told.count() > before) {

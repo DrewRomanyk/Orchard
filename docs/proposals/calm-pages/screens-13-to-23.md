@@ -52,9 +52,9 @@ Large · Kinds, Different, `ui/words.ts` · Host changes for isolation, account 
 
 *Can Opus finish tonight? “Remove no limit” tells me nothing.*
 
-Use “Claude Code · Opus · newest” in the shared model picker, including the demo. Replace “Remove no limit” with “Turn off automatic starts”. Show remaining quota, reset, estimated usage charges and optional fallbacks in order, empty initially. Say “Quota unavailable” when unknown. Move revocation to “…” and plugin internals to Details. Surface full access and uncertain shutdown once at setup. Keep replaceable runners. A Claude plan still requires your tap or prior approval for exactly that work (17a–d). Keep command setup in Terminal (17e). Estimates were requested (17f).
+Use “Claude Code · Opus · newest” in the shared model picker, including the demo. Replace “Remove no limit” with “Turn off automatic starts”. Show remaining quota, reset, estimated usage charges and optional fallbacks in order, empty initially. Say “Quota unavailable” when unknown. Move revocation to “…”. A Claude plan still requires your tap or prior approval for exactly that work (17a–d). Keep command setup in Terminal (17e). Estimates were requested (17f).
 
-Large · Accounts, Models, Plugins, Limit · Host tracks costs in `accounts.rs` and resumes eligible work only within existing approvals.
+Large · Accounts, Models, Limit · Host tracks costs in `accounts.rs` and resumes eligible work only within existing approvals.
 
 ## 18 · Appearance
 

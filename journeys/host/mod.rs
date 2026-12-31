@@ -12,8 +12,8 @@ use std::{
 };
 
 use orchard_host::{
-    Door, Feed, Files, Host, HostKey, Limits, RoomTools, RunFile, Settings, Tool, by_use::Token,
-    desk::*, hash, own_name, types::*,
+    Door, Feed, Files, Host, HostKey, Limits, RunFile, Settings, Tool, by_use::Token, desk::*,
+    hash, own_name, types::*,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -966,7 +966,6 @@ pub struct Running {
     pub desk: Arc<Desk>,
     pub door: Arc<Door>,
     pub feed: Arc<Feed>,
-    pub room_tools: RoomTools,
     stop: Option<oneshot::Sender<()>>,
     stopped: mpsc::Receiver<bool>,
     runtime: Option<tokio::runtime::Runtime>,
@@ -1003,8 +1002,7 @@ impl Running {
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
             };
-            tell.send((host.port(), host.door(), host.feed(), host.room_tools()))
-                .unwrap();
+            tell.send((host.port(), host.door(), host.feed())).unwrap();
             let told = async {
                 if stopping.await.is_err() {
                     std::future::pending().await
@@ -1012,13 +1010,12 @@ impl Running {
             };
             let _ = done.send(host.run(told).await);
         });
-        let (port, door, feed, room_tools) = started.recv().unwrap();
+        let (port, door, feed) = started.recv().unwrap();
         Self {
             port,
             desk,
             door,
             feed,
-            room_tools,
             stop: Some(stop),
             stopped,
             runtime: Some(runtime),

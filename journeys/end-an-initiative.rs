@@ -1460,6 +1460,12 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let said = store.accept_for_sending(tap(), accept, "{}").await?;
     check("accept_for_sending", said == Tapped::Refused(NO)).await?;
+    let said = store
+        .decide_after(tap(), accept, Some("{}"), "[]", |_| {
+            std::future::ready(true)
+        })
+        .await?;
+    check("decide_after", said == Tapped::Refused(NO)).await?;
     let from = desk.starts_from().await?;
     let on = GoesOn {
         account: "codex",
@@ -1520,6 +1526,12 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let said = store.approve(tap(), &undecided, approve).await?;
     check("approve", said == Tapped::Refused(NO)).await?;
+    let said = store
+        .approve_after(tap(), &undecided, approve, "[]", |_| {
+            std::future::ready(true)
+        })
+        .await?;
+    check("approve_after", said == Tapped::Refused(NO)).await?;
     let said = store.let_move(tap(), &undecided, (1, 1), &[]).await?;
     check("let_move", said == Tapped::Refused(NO)).await?;
     let undoes = Undoes {
@@ -1549,6 +1561,10 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let said = store.leave_out(tap(), &undecided, &rest).await?;
     check("leave_out", said == Tapped::Refused(NO)).await?;
+    let said = store
+        .leave_out_after(tap(), &undecided, &rest, "[]", |_| std::future::ready(true))
+        .await?;
+    check("leave_out_after", said == Tapped::Refused(NO)).await?;
     let said = store.bring_back(tap(), &undecided, "l1").await?;
     check("bring_back", said == Tapped::Refused(NO)).await?;
     let said = store

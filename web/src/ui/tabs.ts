@@ -35,6 +35,7 @@ export function neighbour(open: string[], closed: string): string | undefined {
  */
 export function tabOf(at: string): string {
   const [kind = "", ...of] = at.split(".");
+  if (kind === "changes" && at.includes("~")) return at;
   if (kind === "phase" || kind === "flow") return kind;
   if (kind === "lead" || kind === "brief" || kind === "design") return [kind, of[0]].join(".");
   return kind === "changes" || kind === "checks" || kind === "talk" ? [kind, of[0], of[1]].join(".") : at;

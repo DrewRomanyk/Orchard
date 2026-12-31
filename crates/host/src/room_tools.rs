@@ -1,14 +1,9 @@
-//! The tools of one run in a closed room. The Host's own port is not in such a room. Each connection
-//! that the room opens to that number comes here instead, and here are the tools and no other route,
-//! for this run and for no other. Only the session that calls one of them first can use them.
+//! A tool held to its gateway reaches the worker routes for its own run on the Host's port.
 
-use std::{
-    net::TcpStream,
-    sync::{Arc, Once, OnceLock},
-};
+use std::{net::TcpStream, sync::Arc};
 
 use axum::{
-    Extension, Router,
+    Router,
     extract::Request,
     middleware::{Next, from_fn},
     response::{IntoResponse, Response},
@@ -26,45 +21,7 @@ use crate::{
     types::{Problem, Refusal},
 };
 
-/// The session that the tools of a room belong to, as long as the room is there. A product can have
-/// more than one in there, and starts `orchard mcp` for each with the same token. It can also start
-/// it more than once for the same session, for a helper of the agent or after a long pause.
-pub(crate) struct OneSession {
-    /// Its word, or nothing if its tool does not say which session calls.
-    first: OnceLock<Option<String>>,
-    tell: Box<dyn Fn(AboutSessions) + Send + Sync>,
-    told: Once,
-}
-
-/// What the owner hears about it, each at most once in a room.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AboutSessions {
-    Another,
-    CannotTell,
-}
-
-impl OneSession {
-    /// For a call only. A list of the tools never comes with a word. Without words nobody can tell
-    /// sessions apart, and an honest run counts for more than one that is mixed up. So all of
-    /// those calls are from the same one.
-    pub fn is_from(&self, session: Option<&str>) -> Result<(), Refusal> {
-        let first = self.first.get_or_init(|| {
-            if session.is_none() {
-                (self.tell)(AboutSessions::CannotTell);
-            }
-            session.map(Into::into)
-        });
-        if first.as_deref() == session {
-            return Ok(());
-        }
-        self.told.call_once(|| (self.tell)(AboutSessions::Another));
-        let why = "Orchard's tools for this run belong to another session. Nothing was done. End \
-                   your turn now.";
-        Err(Refusal::new(Problem::Forbidden, why))
-    }
-}
-
-/// From [`crate::Host::room_tools`].
+/// From [`crate::Host::tools_of_own_runs`].
 #[derive(Clone)]
 pub struct RoomTools {
     pub(crate) router: Router,
@@ -86,26 +43,6 @@ impl RoomTools {
             connections: watch::Sender::new(()),
             runtime: Handle::current(),
         }
-    }
-
-    /// For a closed room, in which a product can have more than one session. As [`Self::of`], but
-    /// only the first one that calls a tool can use them. `tell` hears what the owner should know.
-    pub fn of_one_session(
-        &self,
-        token: &str,
-        tell: impl Fn(AboutSessions) + Send + Sync + 'static,
-    ) -> Arc<dyn Fn(TcpStream) + Send + Sync> {
-        let session = Arc::new(OneSession {
-            first: OnceLock::new(),
-            tell: Box::new(tell),
-            told: Once::new(),
-        });
-        let router = self.router.clone().layer(Extension(session));
-        let all = Self {
-            router,
-            ..self.clone()
-        };
-        all.of(token)
     }
 
     /// Takes the connections of the run that has this token. It never waits, and closes those that
@@ -155,33 +92,4 @@ impl RoomTools {
 fn stranger() -> Response {
     let why = "This room is for another run.";
     Refusal::new(Problem::Forbidden, why).into_response()
-}
-
-#[cfg(test)]
-mod tests {
-    use std::{sync::Barrier, thread};
-
-    use super::*;
-
-    /// Many times, because it is about two that come within the same moment.
-    #[test]
-    fn of_two_sessions_at_once_only_one_gets_the_tools() {
-        for _ in 0..2000 {
-            let one = OneSession {
-                first: OnceLock::new(),
-                tell: Box::new(|_| ()),
-                told: Once::new(),
-            };
-            let start = Barrier::new(2);
-            let ask = |name| {
-                start.wait();
-                one.is_from(Some(name)).is_ok()
-            };
-            let both = thread::scope(|scope| {
-                let other = scope.spawn(|| ask("two"));
-                [ask("one"), other.join().unwrap()]
-            });
-            assert_ne!(both[0], both[1]);
-        }
-    }
 }

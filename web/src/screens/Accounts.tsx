@@ -135,7 +135,7 @@ function Row({ account, accounts }: { account: Account; accounts: Account[] }) {
         <h2 id={`account-${account.id}`} tabIndex={-1}><Inert text={account.name} /></h2>
         {account.billed !== "plan" && <PaidBy account={account} className="text-muted-foreground" />}
       </div>
-      <Limit account={account} />
+      <Limit account={account} work />
       {!account.available && !account.limit && <p className="note">{!account.asking && "Not available. "}<Inert text={account.why ?? ""} /></p>}
       <Kept account={account} />
       <AskAgain account={account} useful={!account.needsRestart && account.plugin === undefined && (account.kept !== undefined || (!account.available && !account.limit))} />
@@ -148,7 +148,7 @@ function Row({ account, accounts }: { account: Account; accounts: Account[] }) {
             ...(shows ? [access] : []),
             ["Budget", budgetWord[account.budget]],
             // A tool that is not ready is not asked.
-            ...((account.available || account.limit) && hasLimits(account) ? [["What is left", <AllLeft account={account} />]] as [string, ReactNode][] : []),
+            ...((account.available || account.limit) && (hasLimits(account) || account.reportsLimits) ? [["What is left", <AllLeft account={account} />]] as [string, ReactNode][] : []),
           ]} />
           {backs.length > 0 && <p>It also goes on by itself with work that reached the limit of <Inert text={list(backs.map(({ name }) => name))} />, as you chose there.</p>}
           <More title={shows ? "Automatic starts" : "Access and automatic starts"}>{() => (

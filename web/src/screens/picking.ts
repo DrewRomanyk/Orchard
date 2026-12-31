@@ -132,7 +132,7 @@ export const isModelName = (name: string): boolean => /^(?!-)[!-~]{1,200}$/.test
 /** What is left for one line, as far as the tool says it. */
 export type Share =
   | { is: "free" | "by_use" | "asking" | "unknown" }
-  | { is: "left"; left: number; of?: string }
+  | { is: "left"; left: number; fraction?: true; of?: string }
   | { is: "used_up"; until?: string; probably?: true };
 
 /** Whether a group of models that shares a limit has this one, by its name. A tool does not say more. */
@@ -155,6 +155,6 @@ export function shareOf(one: Row, left: WhatIsLeft | undefined, refused: boolean
   const other = known ? undefined : lowest(all).sort((a, b) => a.left - b.left)[0];
   const says = known ?? other;
   if (!says) return { is: left.reading ? "asking" : "unknown" };
-  if (says.left === 0 && !other) return { is: "used_up", ...(says.resets !== undefined && { until: says.resets }) };
-  return { is: "left", left: says.left, ...(other?.of !== undefined && { of: other.of }) };
+  if ((says.usedUp ?? says.left === 0) && !other) return { is: "used_up", ...(says.resets !== undefined && { until: says.resets }) };
+  return { is: "left", left: says.left, ...(says.left === 0 && says.usedUp === false && { fraction: true }), ...(other?.of !== undefined && { of: other.of }) };
 }

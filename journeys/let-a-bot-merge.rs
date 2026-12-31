@@ -400,6 +400,68 @@ fn a_missing_job_is_started_first_and_a_reviewer_who_only_commented_is_waited_fo
 }
 
 #[test]
+fn a_linked_pull_request_waits_for_the_rule_then_the_owner() {
+    let place = program::Place::new();
+    let (point, hold) = program::Hold::at(&place, "a rule began");
+    let temp = tempfile::tempdir().unwrap();
+    let mut doors = Doors::with(Orchard::demo_with(temp.path(), Some(&point)));
+    let host = &doors.host;
+    let project = format!(
+        "/api/projects/{}",
+        text(&host.get("/api/projects")[0]["id"])
+    );
+    let tasks = host.get(&format!("{project}/tasks"));
+    let task = tasks
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|one| one["title"] == "Sell day passes to guests")
+        .unwrap();
+    doors.task = text(&task["id"]).to_owned();
+    let asks = |number: u32| {
+        let inbox = host.get("/api/inbox");
+        inbox["items"].as_array().unwrap().iter().any(|item| {
+            item["taskId"] == doors.task
+                && item["kind"] == "to_merge"
+                && item["section"] == "needs_you"
+                && item["detail"] == format!("Pull request #{number} is ready for you to merge.")
+        })
+    };
+    // GitHub would let the owner merge, but their own rule still waits for a reviewer.
+    let at = doors.add(44);
+    let now = until("only one reviewer left", || {
+        let now = host.get(&at);
+        let waiting = host.task(&doors.task)["merging"]
+            == "It merges by itself once every requested reviewer approves.";
+        waiting.then_some(now.clone()).ok_or(now)
+    });
+    assert!(!asks(44));
+    let merge = now["can"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|one| one["name"] == "merge")
+        .unwrap();
+    host.tap(&format!("{project}/rules"), &json!({
+        "kindId":"orchard/pull-request","action":"merge","artifactId":now["id"],
+        "who":"owner","conditions":[],"input":[],"shown":merge["shown"],"number":rule(&now,"merge")["number"]
+    }));
+    assert!(asks(44));
+    // A second hand-linked pull request goes straight to the bot. Its receipt is already there.
+    hold.on();
+    doors.add(42);
+    hold.until_there();
+    assert_eq!(
+        host.task(&doors.task)["merging"],
+        "The merge is in progress."
+    );
+    assert!(!asks(42));
+    assert!(asks(44));
+    hold.go_on();
+    assert!(doors.host.stop().success());
+}
+
+#[test]
 fn a_pause_or_a_new_choice_before_the_bot_comment_stops_it() {
     // Both pulls are ready to merge. They differ only in what happens after the bot gets a
     // comment. Give each change of rule its own pull, and the project-wide pause its own demo.
@@ -507,4 +569,63 @@ fn losing_the_host_after_the_receipt_before_the_yes_writes_nothing() {
         let outside: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
         assert_eq!(outside["42"]["comments"], json!([]));
     }
+}
+
+#[test]
+fn a_linked_merge_comes_before_the_missing_project_repository() {
+    let table: Value = serde_json::from_str(include_str!("../web/tests/merge-cases.json")).unwrap();
+    let place = program::Place::new();
+    let (point, hold) = program::Hold::at(&place, "a rule began");
+    let temp = tempfile::tempdir().unwrap();
+    let doors = Doors::with(Orchard::demo_with(temp.path(), Some(&point)));
+    let host = &doors.host;
+    let task = &doors.task;
+    let project = &host.get("/api/projects")[0];
+    let mut was = project["upstream"].clone();
+    was.as_object_mut().unwrap().remove("readAt");
+    host.tap(
+        &format!("/api/projects/{}/upstream", text(&project["id"])),
+        &json!({"was": was}),
+    );
+    let steps = host.task(task)["phases"].clone();
+    let steps = steps.as_array().unwrap();
+    let last = text(&steps.last().unwrap()["name"]);
+    for step in steps {
+        let name = text(&step["name"]);
+        if step["status"] == "done" {
+            continue;
+        }
+        if step["status"] != "result" {
+            let shown = host.until(task, name, |phase| phase["baseCommit"].is_string());
+            let (path, mut body) = program::start(&shown, name);
+            host.choose(&mut body, "codex");
+            host.tap(&path, &body);
+            host.until_status(task, name, "result");
+        }
+        if name != last {
+            host.accept(task, name, true);
+        }
+    }
+    let local = &host.task(task)["afterAcceptance"];
+    assert_eq!(local["nothing"], table["linked"][3]["before"]);
+    assert_eq!(local["accept"], json!([]));
+    hold.on();
+    doors.add(42);
+    hold.until_there();
+    let shown = host.task(task);
+    assert_eq!(shown["merging"], table["linked"][0]["before"]);
+    let effects = &shown["afterAcceptance"]["accept"];
+    host.accept(task, last, true);
+    hold.go_on();
+    assert_eq!(effects.as_array().unwrap().len(), 1);
+    assert_eq!(effects[0]["fact"]["kind"], "merge");
+    assert_eq!(
+        effects[0]["says"],
+        format!(
+            "ridgeline/doors#42 — {}",
+            text(&table["linked"][0]["before"])
+        )
+    );
+    assert_eq!(host.task(task)["pullRequest"], Value::Null);
+    assert!(doors.host.stop().success());
 }

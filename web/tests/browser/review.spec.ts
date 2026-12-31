@@ -106,6 +106,16 @@ test("the owner can pick a tracked pull request for this repository without past
   await page.getByRole("button", { name: /Show who pays before every start/ }).click();
   await expect(page.getByRole("heading", { name: "Pull request #12" })).toBeVisible();
   await expect(start(page)).toHaveText("Review #12 with Codex");
+  const name = page.getByRole("link", { name: "Pull request #12", exact: true });
+  await expect(name).toHaveAttribute("href", /panel=artifact\.t-pays\.art-pull/);
+  const here = page.url();
+  await name.press("Enter");
+  await expect(page).toHaveURL(/panel=artifact\.t-pays\.art-pull/);
+  await expect(page.getByRole("region", { name: "Artifact overview" })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(here);
+  await expect(start(page)).toHaveText("Review #12 with Codex");
+  expect(orchard.sent().filter(({ path }) => !path.endsWith("/seen"))).toEqual([]);
   await audit(page);
 });
 
