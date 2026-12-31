@@ -129,7 +129,10 @@ impl Checker<'_> {
                 }
             }
             "not" if self.check(rule, value, at).is_err() => Ok(()),
-            "not" => fail(format!("must not fit {rule}")),
+            "not" => match rule.get("description").and_then(Value::as_str) {
+                Some(hint) => fail(format!("is invalid. {hint}")),
+                None => fail(format!("must not fit {rule}")),
+            },
             "if" => {
                 let branch = match self.check(rule, value, at) {
                     Ok(()) => "then",
@@ -487,9 +490,17 @@ mod tests {
             Some("object") => {
                 // Of `"oneOf": [{ "required": ["text"] }, { "required": ["draft"] }]` only one is ever there.
                 let ways = schema["oneOf"].as_array().into_iter().flatten();
-                let either: Vec<_> = (ways.filter(|way| fields(way).count() == 1))
+                let mut either: Vec<_> = (ways.filter(|way| fields(way).count() == 1))
                     .filter_map(|way| way["required"].as_array()?[..].first()?.as_str())
                     .collect();
+                // Of the lists that `not` keeps apart only one ever has an entry.
+                let apart = &schema["not"];
+                assert!(
+                    either.is_empty() || apart.is_null(),
+                    "only one of both is counted"
+                );
+                let lists = list(&apart["required"]).iter().filter_map(Value::as_str);
+                either.extend(lists.filter(|name| apart["properties"][name]["minItems"] == 1));
                 let size =
                     |(name, field): (&String, &Value)| name.len() + 4 + largest(root, field, sign);
                 let is_one = |name: &String| either.contains(&name.as_str());
@@ -533,6 +544,26 @@ mod tests {
                 tool.name()
             );
             assert!(largest < crate::Limits::default().body_bytes);
+        }
+    }
+
+    #[test]
+    fn what_a_review_found_and_what_became_of_it_never_come_together() {
+        let finish = contract("worker-tools/finish_phase.schema.json");
+        let found = json!([{"weight": "small", "text": "Late.", "evidence": "Read."}]);
+        let became =
+            json!([{"review": "r-1", "finding": 1, "became": "repaired", "why": "In a.rs."}]);
+        let with = |findings: &Value, answered: &Value| {
+            let call =
+                json!({"summary": "s", "gaps": [], "findings": findings, "answered": answered});
+            check(&finish, &call)
+        };
+        let why = with(&found, &became).unwrap_err();
+        assert!(why.contains("either `findings` or `answered`"), "{why}");
+        // Models often send an empty list for none.
+        let none = json!([]);
+        for (findings, answered) in [(&found, &none), (&none, &became), (&none, &none)] {
+            assert_eq!(with(findings, answered), Ok(()));
         }
     }
 

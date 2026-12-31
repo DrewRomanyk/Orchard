@@ -20,6 +20,7 @@ mod drafts;
 mod drops;
 mod events;
 mod favorites;
+mod findings;
 mod home;
 mod host;
 mod identities;
@@ -87,7 +88,7 @@ pub use artifacts::{
 pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsView, ToStart};
 pub use begin::{Begin, BegunWithLead, In};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
-pub use briefs::{AcceptBrief, Designed, FindingAnswer};
+pub use briefs::{AcceptBrief, Designed};
 pub use came_back::{CameBack, LetAct, RestView, RestsAt, Would};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
@@ -104,6 +105,10 @@ pub use drafts::{
 };
 pub use drops::{Dropping, TakingUp};
 pub use favorites::Favorite;
+pub use findings::{
+    ChangeReview, FindingAnswer, FindingBecame, FindingChoice, FindingChosen, ReviewedFinding,
+    Sends,
+};
 pub use home::{Ranks, Step};
 pub use host::{
     Begun, Call, FeedbackView, Given, Handling, MOST_FEEDBACK, Made, NextCheck, Owed, Reported,
@@ -234,7 +239,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 83; // logs before a step
+pub const VERSION: i64 = 87; // change review
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -809,7 +814,8 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     ];
     // Read each table once under the same write lock as the changes. Even data with today's
     // version can lack individual columns.
-    let tables: BTreeSet<_> = additions.iter().map(|(table, _, _)| *table).collect();
+    let mut tables: BTreeSet<_> = additions.iter().map(|(table, _, _)| *table).collect();
+    tables.insert("finding_answers");
     let columns: Vec<(String, String)> = sqlx::query_as(
         "SELECT t.value, c.name FROM json_each(?) t CROSS JOIN pragma_table_info(t.value) c",
     )
@@ -894,6 +900,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     rebuild::actions(&mut tx).await?;
     rebuild::requests(&mut tx).await?;
     rebuild::beforehand(&mut tx).await?;
+    if known
+        .get("finding_answers")
+        .is_some_and(|columns| !columns.contains("result"))
+    {
+        rebuild::finding_answers(&mut tx).await?;
+    }
     // It knew only questions about an approval. Now one can be about a brief.
     tx.execute("DROP TRIGGER IF EXISTS a_question_is_about_an_approval")
         .await?;
