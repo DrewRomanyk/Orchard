@@ -45,7 +45,7 @@ export function Changes({ view, artifacts, bar, merges, free, named, asked }: { 
   const listed = task.phaseDetails.filter((phase) => made.includes(phase) || !phase.designs && onlyAside(phase));
   return (
     <Part id={CHANGES} title={task.review ? "Review" : "Changes"} says={listed.length === 0 && "Nothing yet"}>
-      {task.review && <Reviews of={task.review} projectId={task.projectId} />}
+      {task.review && <Reviews of={task.review} task={task} />}
       {sent && <There sent={sent} view={view} artifacts={artifacts} />}
       {/* While it is what the task is at, it stands above with the next tap. Later it only says what became of it. */}
       {pullRequest && (task.stage !== "on_its_way" || delivered(task) !== undefined && task.plan.merged.includes(delivered(task)!)) && <PullRequestPart task={task} project={view.project} quiet free={free} looking={undefined} look={() => undefined} next={undefined} asked={undefined} />}

@@ -34,7 +34,7 @@ export function readComparison(address: string) {
 }
 
 export function ExactLink({ panel, children }: { panel: string; children: ReactNode }) {
-  return <PanelLink panel={panel} {...menuOf(panel)} className="min-w-0 text-primary underline-offset-2 hover:underline touch:max-w-full touch:min-h-touch touch:content-center touch:in-[summary,h3,.font-mono]:inline-block">{children}</PanelLink>;
+  return <PanelLink panel={panel} {...menuOf(panel)} className="min-w-0 text-primary underline-offset-2 hover:underline touch:max-w-full touch:min-h-touch touch:content-center touch:in-[summary,h2,h3,.font-mono]:inline-block">{children}</PanelLink>;
 }
 
 export function Commit({ phase, commit, since }: { phase: Step; commit: string; since?: string | undefined }) {
