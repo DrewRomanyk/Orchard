@@ -403,6 +403,7 @@ pub(super) fn new_phase(step: &orchard_packs::Step) -> NewPhase<'_> {
         name: &step.name,
         part_of: step.phase.as_deref(),
         shares_agent: step.shares_agent(),
+        parallel: step.parallel == Some(true),
         designs: step.is_design(),
         purpose: &step.purpose,
         proof: &step.proof,

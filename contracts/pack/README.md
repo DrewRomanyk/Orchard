@@ -28,6 +28,8 @@ example/
 
 **A phase has one agent and one conversation.** Its first step begins it, and the agent goes on with each further one. Here one agent does Implement and Repair, and another one does Verify. For another agent from some step on, begin a new phase. Each step still needs its own start and its own yes to the result. [Decision 003](../../docs/decisions/003-dispatch.md#the-same-agent-goes-on) says when Orchard begins a new agent anyway, for example because the owner chose another model.
 
+**Reviews together.** A phase after a change can say `"parallel": true`. Give it two to four steps, each with `review` and `readOnly` true and its own purpose. Leave out `optional`, `designs` and `ownAgent`. The owner chooses at least one of them at approval. All read the same commit, and `earlierResults` cannot name a review in the same group. The next phase waits for all the results.
+
 **A phase or a step can be optional.** Then `optional` says in one sentence when it is worth having:
 
 ```json

@@ -107,6 +107,7 @@ impl Work {
             read_only: designs,
             review,
             part_of: Some(if designs { "Design" } else { "Build" }),
+            parallel: false,
             shares_agent: designs && !review,
             designs,
             skills: &[],

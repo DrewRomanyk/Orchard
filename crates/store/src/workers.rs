@@ -827,6 +827,7 @@ async fn still_stand(
             "SELECT EXISTS (SELECT 1 FROM results r
             JOIN phases q ON q.space=r.space AND q.id=r.phase
             JOIN phases p ON p.space=q.space AND p.task=q.task AND p.position>q.position
+            AND (p.parallel=0 OR p.part_of IS NOT q.part_of)
             WHERE p.space=? AND p.id=? AND r.id=? AND r.decision='accepted' AND r.superseded=0)",
         )
         .bind(space)

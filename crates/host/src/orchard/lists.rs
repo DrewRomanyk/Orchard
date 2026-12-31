@@ -39,6 +39,7 @@ pub fn workflows(list: &ProposeTasks, own: &Pack, packs: &[Pack]) -> Workflows {
         let phases = kept.workflow.steps.into_iter().map(|step| WorkflowPhase {
             review: step.is_review(),
             shares_agent: step.shares_agent(),
+            parallel: step.parallel == Some(true),
             designs: step.is_design(),
             name: step.name,
             part_of: step.phase,
@@ -304,6 +305,7 @@ fn workflow(id: &str, view: &ProposalView, packs: &[types::Pack]) -> ProposalWor
         skills: phase.skills.clone(),
         part_of: phase.part_of.clone(),
         shares_agent: phase.shares_agent.then_some(true),
+        parallel: phase.parallel.then_some(true),
         designs: phase.designs.then_some(true),
         review: phase.review.then_some(true),
         optional: is_optional(phase).then_some(true),

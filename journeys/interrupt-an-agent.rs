@@ -660,6 +660,7 @@ async fn an_interrupt_ends_with_the_step_that_is_switched_off() -> Result<()> {
         read_only: false,
         review: false,
         part_of: None,
+        parallel: false,
         shares_agent: false,
         designs: false,
         skills: &[],

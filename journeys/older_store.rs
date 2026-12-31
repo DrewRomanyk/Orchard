@@ -93,6 +93,7 @@ impl Host {
             read_only: false,
             review: false,
             part_of: None,
+            parallel: false,
             shares_agent: false,
             designs: false,
             skills: &[],

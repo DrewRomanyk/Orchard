@@ -562,7 +562,6 @@ pub(crate) async fn ready(
     let mut found: Vec<ToStart> = Vec::new();
     for task in lines(tx, space, paused).await? {
         for (_, one) in all.iter().filter(|(of, _)| *of == task.id) {
-            // At most one phase of a task can have its turn.
             let can = |phase: &Named| {
                 let status = (task.phases.iter()).find(|known| known.id == phase.id);
                 let status = status.map(|known| known.status);
@@ -574,39 +573,43 @@ pub(crate) async fn ready(
                     ),
                 }
             };
-            let next = one.phases.iter().find(|phase| can(phase));
-            let next = match (next, one.may_try()) {
-                (Some(phase), _) => Some((phase.id.clone(), phase.follows, false)),
-                (None, Some(phase)) => due(&mut *tx, space, &task.id, &phase.id)
-                    .await?
-                    .map(|(_, last, _)| (phase.id.clone(), last, true)),
-                (None, None) => None,
-            };
-            let Some((phase, follows, again)) = next else {
-                continue;
-            };
-            if found.iter().any(|other| other.phase == phase) {
-                continue;
+            let mut ready: Vec<_> = one
+                .phases
+                .iter()
+                .filter(|phase| can(phase))
+                .map(|phase| (phase.id.clone(), phase.follows, false))
+                .collect();
+            if one.may_try().is_some() {
+                for phase in one.begun.iter().filter(|phase| !phase.over) {
+                    if let Some((_, last, _)) = due(&mut *tx, space, &task.id, &phase.id).await? {
+                        ready.push((phase.id.clone(), last, true));
+                    }
+                }
             }
-            let (about, tapped) = (About::Phase(&phase), one.answers.then_some(one.at));
-            let agent = one.on(&phase);
-            found.push(ToStart {
-                needs: held_since(&mut *tx, space, Action::Start, about, tapped).await?,
-                task: task.id.clone(),
-                phase,
-                limited: limited.contains_key(&agent.account),
-                follows,
-                again,
-                answers: one.answers,
-                account: agent.account.clone(),
-                asks: agent.asks.clone(),
-                approval: one.number,
-                at: one.at,
-                signed_in: agent.signed_in.clone(),
-                without: one.without.clone(),
-                paused: paused.is_some(),
-                away: false,
-            });
+            for (phase, follows, again) in ready {
+                if found.iter().any(|other| other.phase == phase) {
+                    continue;
+                }
+                let (about, tapped) = (About::Phase(&phase), one.answers.then_some(one.at));
+                let agent = one.on(&phase);
+                found.push(ToStart {
+                    needs: held_since(&mut *tx, space, Action::Start, about, tapped).await?,
+                    task: task.id.clone(),
+                    phase,
+                    limited: limited.contains_key(&agent.account),
+                    follows,
+                    again,
+                    answers: one.answers,
+                    account: agent.account.clone(),
+                    asks: agent.asks.clone(),
+                    approval: one.number,
+                    at: one.at,
+                    signed_in: agent.signed_in.clone(),
+                    without: one.without.clone(),
+                    paused: paused.is_some(),
+                    away: false,
+                });
+            }
         }
     }
     Ok(found)

@@ -214,6 +214,8 @@ CREATE TABLE IF NOT EXISTS phases (
         CHECK (designs = 0 OR (designs = 1 AND read_only = 1 AND part_of IS NOT NULL)),
     -- Set for whoever reads the logs of this one, which is no step of a task. See `log_readers`.
     rollout TEXT,
+    parallel INTEGER NOT NULL DEFAULT 0
+        CHECK (parallel = 0 OR (parallel = 1 AND review = 1 AND read_only = 1 AND designs = 0 AND part_of IS NOT NULL)),
     PRIMARY KEY (space, id),
     UNIQUE (space, task, position),
     FOREIGN KEY (space, project) REFERENCES projects (space, id),
@@ -1855,13 +1857,24 @@ JOIN phases p ON p.space = r.space AND p.id = r.phase
 WHERE o.taken_back IS NULL AND o.publication = (SELECT max(b.number) FROM publications b
     WHERE b.space = o.space AND b.task = o.task);
 
+-- A review phase stands as a whole. A word from its last step alone does not finish it.
+CREATE VIEW IF NOT EXISTS unfinished_reviews AS
+SELECT p.space, p.task, p.part_of FROM phases p
+WHERE p.parallel = 1
+    AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = p.space AND x.phase = p.id)
+    AND NOT EXISTS (SELECT 1 FROM results r WHERE r.space = p.space AND r.phase = p.id
+        AND r.decision = 'accepted' AND r.superseded = 0);
+
 -- The accepted result of each whole task: the one of its last phase that is on and was not left out.
 -- Never one of a phase that designs, because that is no work anybody could merge.
 CREATE VIEW IF NOT EXISTS task_results AS
 SELECT p.space, p.project, p.task, r.id AS result, r.files, r.rowid AS turn
 FROM phases p JOIN results r ON r.space = p.space AND r.phase = p.id
     AND r.decision = 'accepted' AND r.superseded = 0
-WHERE p.task IS NOT NULL AND p.designs = 0 AND (EXISTS (SELECT 1 FROM left_out_now o
+WHERE p.task IS NOT NULL AND p.designs = 0
+    AND (p.parallel = 0 OR NOT EXISTS (SELECT 1 FROM unfinished_reviews u
+        WHERE u.space = p.space AND u.task = p.task AND u.part_of = p.part_of))
+    AND (EXISTS (SELECT 1 FROM left_out_now o
         WHERE o.space = p.space AND o.result = r.id)
     OR NOT EXISTS (SELECT 1 FROM phases l
         WHERE l.space = p.space AND l.task = p.task AND l.position > p.position
@@ -1905,8 +1918,11 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.rollout, p.position, p.redo_
             FROM phases e WHERE e.space = p.space AND e.task = p.task AND e.position < p.position
             -- Whoever designed changed nothing, so building begins at the newest base branch.
             AND e.designs = p.designs
+            AND (p.parallel = 0 OR e.part_of IS NOT p.part_of)
             AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = e.space AND x.phase = e.id))
         AND r.decision = 'accepted' AND r.superseded = 0
+        AND (q.parallel = 0 OR NOT EXISTS (SELECT 1 FROM unfinished_reviews u
+            WHERE u.space = q.space AND u.task = q.task AND u.part_of = q.part_of))
         UNION ALL SELECT v.version FROM reviews v
         WHERE v.space = p.space AND v.task = p.task AND p.position = 1) AS base,
     (SELECT max(w.generation) FROM workers w

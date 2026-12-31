@@ -159,6 +159,8 @@ pub struct WorkflowPhase {
     pub part_of: Option<String>,
     #[serde(default)]
     pub shares_agent: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub parallel: bool,
     #[serde(default)]
     pub designs: bool,
     pub purpose: String,
@@ -622,7 +624,14 @@ impl Store {
             let parts = shown.workflows[&line.workflow].optional.iter();
             // With a brief there is nothing to choose, because nobody has designed anything yet.
             let parts = parts.filter(|_| line.accept && !line.is_brief);
+            let reviews = shown.workflows[&line.workflow]
+                .phases
+                .iter()
+                .filter(|step| step.parallel);
+            let groups =
+                reviews.filter_map(|step| Some((step.part_of.as_deref()?, step.name.as_str())));
             is_each(chosen(line), parts.map(|one| (one.part, &*one.name)))
+                && optional::keeps_reviews(chosen(line), groups)
         };
         let is_line = |key: &str| list.tasks.iter().any(|line| line.key == key);
         if !list.tasks.iter().all(is_chosen) || !optional.keys().all(|key| is_line(key)) {
@@ -1069,6 +1078,7 @@ async fn create(
         review: phase.review,
         part_of: phase.part_of.as_deref(),
         shares_agent: phase.shares_agent,
+        parallel: phase.parallel,
         designs: phase.designs,
         skills: &phase.skills,
     });

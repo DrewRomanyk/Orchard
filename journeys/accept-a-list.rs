@@ -45,6 +45,7 @@ fn workflows() -> BTreeMap<String, Workflow> {
         read_only: name == "Review",
         review: false,
         part_of: None,
+        parallel: false,
         shares_agent: false,
         designs: false,
         skills: vec!["review".into()],

@@ -256,7 +256,32 @@ pub(crate) async fn fits(
         let next = (choices.iter()).find(|next| (next.part, &next.name) == (one.part, &one.name));
         one.fixed.is_none() || next.is_some_and(|next| next.on == one.on.unwrap_or(false))
     };
-    Ok(is_each(choices, parts) && now.iter().all(stays))
+    if !is_each(choices, parts) || !now.iter().all(stays) {
+        return Ok(false);
+    }
+    let groups: Vec<(String, String)> =
+        sqlx::query_as("SELECT part_of, name FROM phases WHERE space=? AND task=? AND parallel=1")
+            .bind(space)
+            .bind(task)
+            .fetch_all(tx)
+            .await?;
+    Ok(keeps_reviews(
+        choices,
+        groups
+            .iter()
+            .map(|(group, name)| (group.as_str(), name.as_str())),
+    ))
+}
+
+pub(crate) fn keeps_reviews<'a>(
+    choices: &[Choice],
+    steps: impl Iterator<Item = (&'a str, &'a str)>,
+) -> bool {
+    let mut groups = BTreeMap::new();
+    for (group, name) in steps {
+        *groups.entry(group).or_insert(false) |= is_on(choices, name, Some(group));
+    }
+    groups.values().all(|on| *on)
 }
 
 /// Those of a task, in the order of its workflow.

@@ -2180,9 +2180,13 @@ pub fn workflow_step(step: &packs::Step) -> WorkflowPhase {
         skills: step.skills.clone(),
         part_of: step.phase.clone(),
         shares_agent: step.shares_agent().then_some(true),
+        parallel: step.parallel,
         designs: step.is_design().then_some(true),
         review: step.review,
-        optional: (step.optional.is_some() || step.phase_optional.is_some()).then_some(true),
+        optional: (step.optional.is_some()
+            || step.phase_optional.is_some()
+            || step.parallel == Some(true))
+        .then_some(true),
         accept: step.accept.as_ref().and_then(suggested),
     }
 }

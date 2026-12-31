@@ -49,6 +49,7 @@ pub struct NewPhase<'a> {
     pub part_of: Option<&'a str>,
     /// The agent of `part_of` does it, together with all others there that share it.
     pub shares_agent: bool,
+    pub parallel: bool,
     /// It makes the design, so it begins with the yes to the brief. See decision 022.
     pub designs: bool,
     pub purpose: &'a str,
@@ -586,8 +587,8 @@ pub(crate) async fn insert(
         let phase_id = new_id(tx, "p").await?;
         sqlx::query(
             "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,
-            read_only,review,skills,part_of,shares_agent,designs)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            read_only,review,skills,part_of,shares_agent,designs,parallel)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         )
         .bind(space)
         .bind(&phase_id)
@@ -603,6 +604,7 @@ pub(crate) async fn insert(
         .bind(phase.part_of)
         .bind(phase.shares_agent)
         .bind(phase.designs)
+        .bind(phase.parallel)
         .execute(&mut *tx)
         .await?;
         phases.push(phase_id);

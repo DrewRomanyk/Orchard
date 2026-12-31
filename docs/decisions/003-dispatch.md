@@ -109,6 +109,15 @@ In a Lead's list every optional part of the workflow needs a yes or no with a re
 
 An older Orchard does not know any of this and would offer every step. [Going back](../../crates/store/src/copy.rs) therefore gives it the copy from before.
 
+### Reviews of one change together
+
+A workflow may put two to four read-only reviews in a phase marked `parallel`. Each has a name, purpose and skills. The owner can leave individual reviewers out and choose their agents in the approval. At least one stays. Changing the group takes another approval, including when one reviewer cannot finish.
+
+- The same tap names every start and the most runs. With *n* reviewers and *t* shared tries there can be at most *n × (1 + t)* review runs from that approval. A retry of just one failed run spends a try too.
+- Every reviewer starts from the same accepted commit in its own conversation and folder. Each start consumes its permission in the transaction that records the worker. A limit holds that account. A stopped, missing or interrupted reviewer leaves the group incomplete.
+- No reviewer gets another member's result. No later step starts until every enabled reviewer has an accepted result.
+- The owner sends findings from the group back together. One repair spends one shared try, including one new review by each member of that group. They read the difference and their own earlier findings. No tap authorizes a different group or another plan.
+
 ### A failed check goes back
 
 **Accepted on 2026-12-26 with [the first step](../proposals/first-step.md).** The owner's yes also says how often Orchard may send work back by itself after a no: 3 times at first, and 0 is as before. All phases of the yes share that number, and the page says how many runs it can lead to.

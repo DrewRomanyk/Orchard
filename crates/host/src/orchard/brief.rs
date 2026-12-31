@@ -382,13 +382,16 @@ pub fn told_about<'a>(
     snapshot: &'a Snapshot,
 ) -> impl Iterator<Item = (&'a PhaseSummary, &'a PhaseView, &'a ResultView)> {
     let number = view.summary.phases[position].number as usize;
-    let named = &snapshot.workflow.steps[number - 1].earlier_results;
+    let step = &snapshot.workflow.steps[number - 1];
+    let named = &step.earlier_results;
     // What came before the approval of the design counts only as far as it stands in the design.
     let designs = view.phases[position].designs;
     let before = view.summary.phases.iter().zip(&view.phases).take(position);
     let before =
         before.filter(move |(line, _)| named.as_ref().is_none_or(|n| n.contains(&line.name)));
-    let before = before.filter(move |(_, full)| full.designs == designs);
+    let before = before.filter(move |(_, full)| {
+        full.designs == designs && (step.parallel != Some(true) || step.phase != full.part_of)
+    });
     before.filter_map(|(line, full)| {
         let result = line.result.as_ref();
         let accepted = |r: &&ResultView| r.decision.as_ref().is_some_and(|d| d.accepted);

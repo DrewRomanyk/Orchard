@@ -195,6 +195,7 @@ async fn a_task_is_written_into_an_open_initiative_of_its_project_or_not_at_all(
     done(desk.complete(&over).await?);
     let phase = NewPhase {
         part_of: None,
+        parallel: false,
         shares_agent: false,
         designs: false,
         name: "Implement",

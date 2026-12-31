@@ -1138,6 +1138,8 @@ sent! {
         /// What the newest approval chose. False if there is none.
         on: bool,
         ;
+        /// One of the reviews of this phase. At least one stays on.
+        review_group: String,
         /// What the design recommends. Absent if nobody said anything. It switches nothing on.
         advice: OptionalAdvice,
         /// Why the next approval cannot choose otherwise.
@@ -2773,6 +2775,8 @@ sent! {
         /// Present if the agent of that phase does it, in one conversation with the other steps there that
         /// have this. Any other step has an agent of its own.
         shares_agent: bool,
+        /// Reviews the same commit as the other steps of its phase.
+        parallel: bool,
         /// Present if it comes before the approval: it designs, or reviews a design.
         designs: bool,
         /// Present if it is the independent review, which ends with a word.

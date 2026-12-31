@@ -3457,6 +3457,8 @@ export type Optional = {
   may: string,
   /** What the newest approval chose. False if there is none. */
   on: boolean,
+  /** One of the reviews of this phase. At least one stays on. */
+  reviewGroup?: string,
   /** What the design recommends. Absent if nobody said anything. It switches nothing on. */
   advice?: OptionalAdvice,
   /** Why the next approval cannot choose otherwise. */
@@ -6339,6 +6341,8 @@ export type WorkflowPhase = {
    * have this. Any other step has an agent of its own.
    */
   sharesAgent?: boolean,
+  /** Reviews the same commit as the other steps of its phase. */
+  parallel?: boolean,
   /** Present if it comes before the approval: it designs, or reviews a design. */
   designs?: boolean,
   /** Present if it is the independent review, which ends with a word. */

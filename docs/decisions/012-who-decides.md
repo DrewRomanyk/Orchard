@@ -66,6 +66,10 @@ A phase marked with `review` ends with `clear`, which means that nothing has to 
 
 The three may use the same model. This keeps out a reviewer that the Lead talked into something, and not a mistake that all of them make.
 
+### Several reviews of one commit
+
+For [reviews together](003-dispatch.md#reviews-of-one-change-together), `independent_review` needs a clear, independent word from **each** reviewer in the approval, on that commit. A missing word leaves the question open. One finding outweighs any number of clear words. Two people who report the same gap each keep their own line. The owner can send findings back together only after the last word arrives. A repair needs every review again.
+
 ## What always goes to the owner
 
 Also with `lead`:

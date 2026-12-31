@@ -700,6 +700,7 @@ async fn new_task(desk: &Desk, design: &str) -> Result<String> {
         review: false,
         designs: false,
         part_of: None,
+        parallel: false,
         shares_agent: false,
         skills: &[],
     };

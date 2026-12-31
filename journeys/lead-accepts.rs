@@ -126,6 +126,7 @@ impl Trial {
             read_only: review,
             review,
             part_of: None,
+            parallel: false,
             shares_agent: false,
             designs: false,
             skills: &[],

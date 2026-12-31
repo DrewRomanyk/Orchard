@@ -122,6 +122,7 @@ async fn task(desk: &Desk, title: &str) -> Result<String> {
         read_only: name == LOGS.1,
         review: false,
         part_of: Some(part_of),
+        parallel: false,
         shares_agent: false,
         designs: false,
         skills: &[],
@@ -1044,5 +1045,121 @@ async fn data_from_before_goes_on_as_it_was() -> Result<()> {
     done(approves(&desk, &new, &chosen(true, false), None).await?);
     does(&desk, &new, "Build").await?;
     does(&desk, &new, "Switch it on").await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn three_reviews_start_together_and_the_last_word_counts() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let reviewers = ["Code", "Tests", "Docs"];
+    let steps = ["Build", "Code", "Tests", "Docs", "Report"].map(|name| {
+        let parallel = reviewers.contains(&name);
+        NewPhase {
+            name,
+            part_of: Some(if parallel { "Review" } else { name }),
+            parallel,
+            shares_agent: false,
+            designs: false,
+            purpose: name,
+            proof: "",
+            read_only: name != "Build",
+            review: parallel,
+            skills: &[],
+        }
+    });
+    let optional = reviewers.map(|name| Optional {
+        part: Part::Step,
+        name: name.into(),
+        worth: name.into(),
+    });
+    let new = NewTask {
+        project: &desk.project,
+        title: "Three reviews",
+        outcome: "",
+        design: "",
+        workflow: "feature",
+        snapshot: "{}",
+        phases: &steps,
+        initiative: None,
+        optional: &optional,
+        advice: &[],
+    };
+    let task = done(desk.store.create_task(tap(), new, None).await?);
+    let ids: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM phases WHERE task=? ORDER BY position")
+            .bind(&task)
+            .fetch_all(&desk.raw)
+            .await?;
+    let starts: Vec<_> = ids.iter().map(|id| (id.clone(), 0)).collect();
+    let choices = |on| {
+        reviewers.map(|name| Chosen {
+            part: Part::Step,
+            name: name.into(),
+            on,
+        })
+    };
+    assert!(matches!(
+        approves(&desk, &task, &choices(false), None).await?,
+        Tapped::Refused(_)
+    ));
+    done(approves(&desk, &task, &choices(true), Some(&starts)).await?);
+    let built = desk
+        .store
+        .start_approved("home", &ids[0], "main", order(), Some("drew"))
+        .await?
+        .unwrap();
+    desk.store.lease(&built.worker, order_policy()).await?;
+    ends(&desk, &built, "built", true).await?;
+    let next = desk.store.to_start("home").await?;
+    assert_eq!(
+        next.iter().map(|s| s.phase.clone()).collect::<Vec<_>>(),
+        ids[1..4]
+    );
+    let mut runs = Vec::new();
+    for i in 1..4 {
+        if i == 2 {
+            desk.restart().await?;
+            assert_eq!(desk.store.to_start("home").await?.len(), 2);
+            assert!(
+                desk.store
+                    .start_approved("home", &ids[1], "built", order(), Some("drew"))
+                    .await?
+                    .is_err()
+            );
+        }
+        let handed = desk
+            .store
+            .start_approved("home", &ids[i], "built", order(), Some("drew"))
+            .await?
+            .unwrap();
+        assert_eq!(handed.files, "built");
+        desk.store.lease(&handed.worker, order_policy()).await?;
+        runs.push(handed);
+    }
+    for handed in runs.into_iter().rev() {
+        assert!(desk.store.to_start("home").await?.is_empty());
+        let saving = Saving {
+            after: handed.after,
+            files: "built",
+            note: "",
+            handled: &[],
+        };
+        let finished = desk
+            .store
+            .finish(
+                &handed.worker,
+                saving,
+                "Done",
+                &[],
+                Some(orchard_core::review::Word::Clear),
+            )
+            .await?;
+        let Finished::Proposed(result) = finished else {
+            panic!("{finished:?}")
+        };
+        desk.store.confirm_stopped(&handed.worker).await?;
+        done(desk.decide(&desk.store, tap(), &result).await?);
+    }
+    assert_eq!(desk.store.to_start("home").await?[0].phase, ids[4]);
     Ok(())
 }

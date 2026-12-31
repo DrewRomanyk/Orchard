@@ -894,6 +894,7 @@ pub fn design_review() -> DesignReview {
 
 pub fn optional() -> Optional {
     Optional {
+        review_group: None,
         part: OptionalPart::Phase,
         name: s("Rollout"),
         worth: s("When members get the change behind a feature flag."),
@@ -1863,6 +1864,7 @@ pub fn pack() -> Pack {
                 read_only: false,
                 skills: vec![s("review")],
                 part_of: Some(s("Check")),
+                parallel: None,
                 shares_agent: None,
                 designs: Some(true),
                 review: Some(true),
