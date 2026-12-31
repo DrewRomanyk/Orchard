@@ -37,8 +37,6 @@ class Refused extends Error {
   }
 }
 
-/** The Host says this of every account whose agent needs a closed room. */
-
 /** `Project.startsFrom`: another one for another base branch or another branch outside. */
 const branches = ({ base, upstream: at }: Pick<T.Project, "base" | "upstream">): string => JSON.stringify([base, at && [at.host, at.repository, at.branch]]);
 

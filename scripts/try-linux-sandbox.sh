@@ -378,16 +378,6 @@ def programs_and_settings():
     return all + ["--ro-bind", place + "/hosts", "/etc/hosts"]
 
 
-def room_for_an_agent(bwrap):
-    """No agent runs in such a room now, and the tests of it do. An agent in it builds a second one for its commands."""
-    all = "--unshare-user --unshare-all --cap-drop ALL --new-session --seccomp".split()
-    handle = opened(agents_filter)
-    all += [str(handle), *programs_and_settings()]
-    all += "--proc /proc --dev /dev --perms 1777 --tmpfs /tmp".split()
-    all += ["--ro-bind", bwrap, bwrap, "--remount-ro", "/", "--chdir", "/", "--", bwrap]
-    return [bwrap, *all, *"--unshare-all --ro-bind / / --proc /proc --dev /dev -- /usr/bin/true".split()], handle
-
-
 def opened(filter):
     with open(place + "/filter", "wb") as file:
         file.write(filter)
@@ -430,11 +420,7 @@ def room(bwrap, own_list, close):
 
 
 def start(way, *program, **how):
-    return start_in(room(*way), *program, **how)
-
-
-def start_in(room, *program, **how):
-    command, handle = room
+    command, handle = room(*way)
     try:
         return run([*command, *program], pass_fds=[handle], **how)
     finally:
@@ -553,13 +539,6 @@ try:
             print("kept   ", what)
 finally:
     end_all()
-tried = start_in(room_for_an_agent(way[0]), stderr=subprocess.PIPE, text=True)
-problem = tried.communicate()[1].strip()
-if tried.returncode == 0 and own_list:
-    print("works   A closed room for an agent. Only Orchard's own tests need it.")
-else:
-    print("missing A closed room for an agent. Only Orchard's own tests need it, and those fail here.")
-    print("        Bubblewrap said:", problem.splitlines()[0] if problem else "nothing. The process list is not its own.")
 if broken:
     print("Something is broken. Do not run checks here.")
 elif unknown:

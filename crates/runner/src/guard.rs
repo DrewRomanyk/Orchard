@@ -25,14 +25,10 @@ pub(crate) const GRACE: Duration = Duration::from_secs(5);
 
 /// Before the path of the record, for a guard that lets a room see when it is gone.
 pub(crate) const HOLDS: &str = "holds";
-/// And for a room with a process list of its own, in which only what runs there counts. See
-/// [`limited`].
-pub(crate) const COUNTS_APART: &str = "counts-apart";
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Around {
     pub holds: bool,
-    pub counts_apart: bool,
 }
 
 impl Around {
@@ -41,7 +37,6 @@ impl Around {
         for word in words {
             match word.as_str() {
                 HOLDS => around.holds = true,
-                COUNTS_APART => around.counts_apart = true,
                 _ => return None,
             }
         }
@@ -124,14 +119,13 @@ pub(crate) fn agent_ended(record: &Path) -> Option<u8> {
     }
 }
 
-/// `counts_apart` as for [`limited`].
-pub(crate) fn command(launch: &Launch, counts_apart: bool) -> io::Result<Command> {
+pub(crate) fn command(launch: &Launch) -> io::Result<Command> {
     let input = match &launch.stdin {
         Some(path) if launch.talks => ear(path)?.into(),
         Some(path) => File::open(path)?.into(),
         None => Stdio::null(),
     };
-    let mut command = limited(&launch.program, &launch.args, counts_apart)?;
+    let mut command = limited(&launch.program, &launch.args)?;
     command
         .env_clear()
         .envs(launch.env.iter().map(|(k, v)| (k, v)))
