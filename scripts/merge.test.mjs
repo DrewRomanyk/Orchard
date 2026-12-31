@@ -80,6 +80,7 @@ function gitHub(path) {
     if (!now.isBusy) one.state = "MERGED";
   } else process.exit(1);
   fs.writeFileSync(path, JSON.stringify(now));
+  if (now.stopAtPending && fields.context === "Mac" && fields.state === "pending") process.kill(process.ppid, "SIGTERM");
 }
 
 const ago = minutes => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -845,6 +846,22 @@ test("one step without room on the disk excuses no other, also on a Mac", () => 
     [stepOf("Rust: a", `${full}\n${RUST("a b")}`) + TRIES + tableOf("Rust: a"), "exit 1", "error No result: the disk was full"],
     [stepOf(build, full) + stepOf("Rust: a", RUST("a b")) + tableOf(build, "Rust: a"), "exit 1", "failure Failed: a b"],
   ], { free: 0 });
+});
+
+test("a stop as the Mac status goes pending leaves no pending result, also on a Mac", () => {
+  const head = pull();
+  macSays(MACS());
+  change(now => now.stopAtPending = true);
+  const result = run("mac", "1");
+  assert.deepEqual(ofMac(head), ["error No result: somebody stopped it", "pending The Mac's part runs, or waits for its turn"]);
+  assert.equal(result.code, 1);
+});
+
+test("a Mac check that cannot start leaves no pending result, also on a Mac", () => {
+  const head = pull();
+  const missing = 'data:text/javascript,import cp from "node:child_process"; import { syncBuiltinESMExports } from "node:module"; const spawn = cp.spawn; cp.spawn = () => spawn("/no/such/lockf"); syncBuiltinESMExports();';
+  assert.equal(spawnSync(process.execPath, [...AS_A_MAC, "--import", missing, "scripts/merge.mjs", "mac", "1"], { cwd: repo, env: env() }).status, 1);
+  assert.equal(ofMac(head)[0], "error No result: the Mac's part could not start");
 });
 
 test("whoever stops the Mac's part after a test failed leaves it red, also on a Mac", async () => {

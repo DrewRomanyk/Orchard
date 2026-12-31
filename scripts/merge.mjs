@@ -610,21 +610,32 @@ async function mac(given, where, ...more) {
   if (!existsSync(folder)) git("worktree", "add", "--quiet", "--detach", folder, commit);
   const say = (state, description) => again(() => gh("api", `repos/{owner}/{repo}/statuses/${commit}`, "--silent", "-f", "context=Mac", "-f", `state=${state}`, "-f", `description=${description.slice(0, 139)}`));
   console.log(`${isCommit ? `${TRUNK} was` : `${given === TRUNK ? TRUNK : `#${given}`} is`} at ${short(commit)}. This waits for the lock for heavy jobs, then takes minutes. The log: ${log}`);
-  say("pending", "The Mac's part runs, or waits for its turn");
   writeFileSync(log, "");
-  const child = spawn("lockf", ["-k", join(cache, "heavy.lock"), "sh", "-c", `{ [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; git checkout --quiet --detach ${commit} && mise exec -- pnpm --dir web install --frozen-lockfile && mise exec -- node scripts/check.mjs --mac --verbose; } >> "$ORCHARD_MAC_LOG" 2>&1; code=$?
-    [ "$(git rev-parse HEAD)" = ${commit} ] || exit ${MOVED}; [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; exit $code`], {
-    cwd: folder, detached: true, stdio: ["ignore", "inherit", "inherit"],
-    env: { ...Object.fromEntries(HANDED_ON.filter(name => name in process.env).map(name => [name, process.env[name]])), CARGO_TARGET_DIR: join(folder, "target"), ORCHARD_MAC_LOG: log, PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), "Library/Caches/ms-playwright") },
-  });
-  // The lock, the shell and the check are one group.
-  let stopped;
-  for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(name, () => {
+  // Listen before publishing pending. A signal during the synchronous GitHub call arrives when we yield after spawn.
+  let child, stopped, code;
+  const stop = name => {
     // What the signal itself breaks is no failure.
     stopped ??= readFileSync(log, "utf8");
-    process.kill(-child.pid, name);
-  });
-  const code = await new Promise((done, failed) => child.on("error", failed).on("close", done));
+    if (!child?.pid) return;
+    try { process.kill(-child.pid, name); }
+    catch (error) { if (error.code !== "ESRCH") throw error; }
+  };
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  for (const name of signals) process.on(name, stop);
+  say("pending", "The Mac's part runs, or waits for its turn");
+  try {
+    child = spawn("lockf", ["-k", join(cache, "heavy.lock"), "sh", "-c", `{ [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; git checkout --quiet --detach ${commit} && mise exec -- pnpm --dir web install --frozen-lockfile && mise exec -- node scripts/check.mjs --mac --verbose; } >> "$ORCHARD_MAC_LOG" 2>&1; code=$?
+      [ "$(git rev-parse HEAD)" = ${commit} ] || exit ${MOVED}; [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; exit $code`], {
+      cwd: folder, detached: true, stdio: ["ignore", "inherit", "inherit"],
+      env: { ...Object.fromEntries(HANDED_ON.filter(name => name in process.env).map(name => [name, process.env[name]])), CARGO_TARGET_DIR: join(folder, "target"), ORCHARD_MAC_LOG: log, PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), "Library/Caches/ms-playwright") },
+    });
+    code = await new Promise((done, failed) => child.on("error", failed).on("close", done));
+  } catch (error) {
+    say("error", "No result: the Mac's part could not start");
+    throw error;
+  } finally {
+    for (const name of signals) process.off(name, stop);
+  }
   const ends = ({ state, says, bad = [], more }) => {
     say(state, says);
     if (state === "success") return console.log(says);
