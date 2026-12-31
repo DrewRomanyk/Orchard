@@ -355,6 +355,7 @@ test("one table keeps the same finding from two of three reviewers", async ({ pa
   await orchard.open("tasks/t-index");
   await expect(review(page)).toHaveCount(1);
   await expect(review(page)).toContainText("Docs · Clear");
+  await expect(page.getByText(/Sending uses one try.*3 reviewers start again/).first()).toBeVisible();
   await expect(finding(page, 1)).toContainText("Code");
   await expect(finding(page, 2)).toContainText("Tests");
   await expect(review(page).getByText(FOUND[0]!.text, { exact: true })).toHaveCount(2);

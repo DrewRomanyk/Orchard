@@ -370,7 +370,14 @@ export function useToSend(task: Task, review: ChangeReview | undefined): number 
 /** What the tap takes back, and who goes on after it. */
 export function BeforeSending({ review, view }: { review: ChangeReview; view: TaskView }) {
   const way = wayTo(view.task, review);
-  return way.is === "off" ? null : <Before way={way} view={view} />;
+  return way.is === "off" ? null : (
+    <>
+      <Before way={way} view={view} />
+      {review.reviewerIds && <p>{review.round === undefined
+        ? "Start the next review yourself after the repair."
+        : <>Sending uses one try. Once the repair is accepted, {count(review.reviewerIds.length, "reviewer")} {review.reviewerIds.length === 1 ? "starts" : "start"} again.</>}</p>}
+    </>
+  );
 }
 
 function Before({ way: { is, phase, result }, view }: { way: Exclude<Way, { is: "off" }>; view: TaskView }) {
