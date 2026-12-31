@@ -1181,6 +1181,7 @@ async fn three_reviews_start_together_and_the_last_word_counts() -> Result<()> {
                 "Done",
                 &[],
                 Some(word),
+                Some(&[]),
                 &findings,
                 None,
                 &[],

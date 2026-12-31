@@ -86,6 +86,7 @@ impl Trial {
             review,
             part_of: None,
             shares_agent: false,
+            parallel: false,
             designs: false,
             skills: &[],
         };
