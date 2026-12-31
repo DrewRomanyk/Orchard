@@ -3306,6 +3306,7 @@ async fn a_schedule_merges_nothing() -> Result<()> {
             turn: one.turn,
             flag: Some(flag),
             place,
+            logs: LogsHere::NotYet,
             measured: None,
             way: Some(Way {
                 share: &share,

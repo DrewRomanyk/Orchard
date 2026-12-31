@@ -734,7 +734,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "merge",
         "input": { "method": "squash", "base": "main" },
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -805,7 +805,8 @@
                 "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                 "autoMergeRequest": null,
                 "mergeQueueEntry": null,
-                "labels": { "nodes": [] },
+                "labels": { "totalCount": 0, "nodes": [] },
+                "labeled": { "nodes": [] },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },

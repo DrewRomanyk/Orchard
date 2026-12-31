@@ -193,11 +193,7 @@ fn a_pull_request_from_its_link_to_the_merge() {
     assert_eq!(*field(&artifact, "draft"), false, "{artifact}");
     let merge = merge(&artifact);
     // Before a merge Orchard looks once more, because somebody can have put it on hold since.
-    let all = [
-        answers("checks", 0),
-        answers("merge", 0),
-        answers("life", 12),
-    ];
+    let all = [answers("life", 8), answers("merge", 0), answers("life", 12)];
     let done = while_github(all.concat(), &|| host.tap(&path, &merge));
     assert_eq!(done["state"], "did", "{done}");
     assert_eq!(

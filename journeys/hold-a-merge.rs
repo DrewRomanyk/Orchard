@@ -271,8 +271,14 @@ impl Change {
         if deletes {
             let all = store.archived_projects("home").await?;
             let old = all.iter().find(|one| one.id == project).unwrap();
-            let gone =
-                store.delete_project(tap(), project, old.pause, &old.name, old.only_here, &[]);
+            let gone = store.delete_project(
+                tap(),
+                project,
+                old.pause,
+                &old.name,
+                old.only_here(&Default::default()),
+                Default::default(),
+            );
             done(gone.await?);
         }
         Ok(())
