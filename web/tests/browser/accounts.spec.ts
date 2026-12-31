@@ -263,6 +263,7 @@ test("hiding a reading leaves the warning and the waiting work in place", async 
   await expect(card.getByText("Little is left on Codex:")).toContainText("Weekly 11% left");
   await orchard.open("accounts");
   await page.getByText("1 hidden").click();
+  await audit(page);
   await page.getByRole("button", { name: "Show Weekly · Large models" }).click();
   await expect(hide).toHaveCount(2);
   await expect(page.getByText("1 hidden")).toHaveCount(0);

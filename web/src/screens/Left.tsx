@@ -89,7 +89,7 @@ function Meter({ limit, pace, now, hide }: { limit: LeftOf; pace: Pace | undefin
         {limit.left !== undefined && limit.used !== undefined && <span><Amount limit={limit} /></span>}
         {limit.left !== undefined && !limit.of && <span>Covers · Unknown</span>}
         {!limit.resets && <span>Starts again · Unknown</span>}
-        <button type="button" className="link ml-auto" aria-label={`Hide ${limit.name ?? "Unknown"} · ${limit.of ?? "Unknown"}`} onClick={hide}>Hide</button>
+        <button type="button" className="link ml-auto mr-1" aria-label={`Hide ${limit.name ?? "Unknown"} · ${limit.of ?? "Unknown"}`} onClick={hide}>Hide</button>
       </div>
       {runsOut !== undefined && <p className="text-sm">{now !== undefined && Date.parse(runsOut) <= now ? "At this speed it may have run out by now." : <>At this speed it runs out <When at={runsOut} />.</>}</p>}
     </li>
@@ -161,10 +161,10 @@ export function AllLeft({ account }: { account: Account }) {
             {visible.map(({ key, limit, pace }) => <Meter key={key} limit={limit} pace={pace} now={now} hide={() => choose({ hiddenLimits: [...hidden, key] })} />)}
           </ul>}
           {folded.length > 0 && <details>
-            <summary className="cursor-pointer text-sm">{folded.length} hidden</summary>
-            {folded.map(({ key, limit }) => <div key={key} className="flex items-baseline justify-between gap-2">
-              <span><Inert text={limit.name ?? "Unknown"} /> · <Inert text={limit.of ?? "Unknown"} /></span>
-              <button type="button" className="link" aria-label={`Show ${limit.name ?? "Unknown"} · ${limit.of ?? "Unknown"}`} onClick={() => choose({ hiddenLimits: hiddenLimits.filter((one) => one !== key) })}>Show</button>
+            <summary className="min-h-11 cursor-pointer py-3 text-sm">{folded.length} hidden</summary>
+            {folded.map(({ key, limit }) => <div key={key} className="flex min-h-11 items-center justify-between gap-2">
+              <span className="min-w-0"><Inert text={limit.name ?? "Unknown"} /> · <Inert text={limit.of ?? "Unknown"} /></span>
+              <button type="button" className="link mr-1" aria-label={`Show ${limit.name ?? "Unknown"} · ${limit.of ?? "Unknown"}`} onClick={() => choose({ hiddenLimits: hiddenLimits.filter((one) => one !== key) })}>Show</button>
             </div>)}
           </details>}
           {visible.some(({ pace }) => pace) && <p className="pt-1 text-sm text-muted-foreground">The line in a bar shows where it would end if you used the plan evenly until it starts again.</p>}
