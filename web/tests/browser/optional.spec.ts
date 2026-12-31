@@ -636,7 +636,7 @@ test("the page of a workflow says what is off, and when it is worth having", asy
   await audit(page);
 });
 
-test("switching off the remaining steps shows what the earlier result will do", async ({ page, orchard }) => {
+for (const elsewhere of [false, true]) test(elsewhere ? "a new effect after switching off the remaining steps must be read first" : "switching off the remaining steps shows what the earlier result will do", async ({ page, orchard }) => {
   const task = optional(orchard.mock);
   task.design.publication = { number: 1, revision: 1, by: "Drew", at: new Date().toISOString() };
   orchard.mock.parts.choose(task, [{ part: "phase", name: "Rollout", on: true }, { part: "step", name: "Log check", on: true }]);
@@ -650,6 +650,18 @@ test("switching off the remaining steps shows what the earlier result will do", 
   await expect(dock(page)).not.toContainText(effect.says);
   await box(approve(page), "Log check").click();
   await expect(dock(page).getByRole("list", { name: "After you approve" })).toContainText(effect.says);
+  await expect(news(page)).toHaveCount(0);
+  const changed = { ...effect, fact: { ...effect.fact, kind: "draft" as const }, says: "Can open a draft in tide/timer." };
+  if (elsewhere) {
+    task.afterEnding.accept = [changed];
+    orchard.mock.changed([task.id]);
+    await expect(news(page)).toContainText("what approving does");
+    const yes = dock(page).getByRole("button", { name: /^Approve/ }).first();
+    await expect(yes).toBeDisabled();
+    expect(taps(orchard)).toEqual([]);
+    await news(page).getByRole("button", { name: "I read what changed" }).click();
+    await expect(dock(page).getByRole("list", { name: "After you approve" })).toContainText(changed.says);
+  }
   await dock(page).getByRole("button", { name: /^Approve/ }).first().click();
-  await expect.poll(() => taps(orchard)).toMatchObject([{ effects: [effect.fact], optional: [{ on: true }, { on: false }] }]);
+  await expect.poll(() => taps(orchard)).toMatchObject([{ effects: [elsewhere ? changed.fact : effect.fact], optional: [{ on: true }, { on: false }] }]);
 });

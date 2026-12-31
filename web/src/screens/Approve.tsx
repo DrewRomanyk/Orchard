@@ -117,7 +117,8 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const named = new Set(names?.changes.flatMap(({ id, merged }) => (id === undefined || merged ? [] : [id])));
   const out = new Set(names?.out.flatMap(({ id }) => task.changes?.find((one) => one.id === id)?.phaseIds ?? []));
   const on = steps.filter((step) => isOn(optional, step) && !out.has(step.id));
-  const endings = (task.changes?.map(({ id }) => ofChange(task, id)) ?? [ofChange(task, undefined)]).flatMap((one) => {
+  const lines = task.changes?.map(({ id }) => ofChange(task, id)) ?? [ofChange(task, undefined)];
+  const endings = lines.flatMap((one) => {
     const last = on.filter(({ id }) => one.phaseDetails.some((p) => p.id === id) || task.offSteps?.some((p) => p.id === id && p.changeId === one.change?.id)).at(-1);
     return last && "result" in last && last.result && last.result.id === one.afterEnding?.endsWith && one.afterEnding ? [{ after: one.afterEnding, change: one.change }] : [];
   });
@@ -139,7 +140,8 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
     closes: (edit?.closes ?? task.requests.filter((r) => r.state === "open").map((r) => r.id)).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
     running: publication || designing ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: stepIn(task, p), accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: stepIn(task, p) }] : []; }) : [],
-    effects: endings.flatMap(({ after }) => endingFacts(after)), leftOut: leftOut(task), names,
+    // Freeze the possible endings. Which ones the owner switches to here is their choice, not news.
+    effects: lines.flatMap(({ afterEnding }) => afterEnding ? [{ result: afterEnding.endsWith, facts: endingFacts(afterEnding) }] : []), leftOut: leftOut(task), names,
     skipped: (task.changes ?? []).filter(({ id, state }) => (names ? named.has(id) : state !== "merged" && state !== "out")).flatMap(({ id }) => leftOut(ofChange(task, id)) ?? []), optional: task.optional, found: reviewOf(task, revision), unread: designing?.needsReview,
     drafts: drafts.facts,
     rollouts: plans.map(({ says, shown, before, missing }) => ({ says, shown, before, missing })), wrong, readers: readers.takes,
@@ -180,7 +182,8 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const approve = (was: typeof now, startsItself?: ByItself) => {
     setRefused(false);
     void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
-      ...(endings.length > 0 && { effects: was.effects }), revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, ...(was.accepted && { accepted: was.accepted.number }), plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
+      ...(endings.length > 0 && { effects: was.effects.flatMap(({ result, facts }) => endings.some(({ after }) => after.endsWith === result) ? facts : []) }),
+      revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, ...(was.accepted && { accepted: was.accepted.number }), plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
       stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id), ...(was.leftOut && { leftOut: was.leftOut.id }),
       ...((was.names || was.skipped.length > 0) && { changes: { named: (was.names?.changes ?? []).map(({ name, id, merged }) => ({ name, ...(id !== undefined && { id }), ...(merged && { merged }) })), out: (was.names?.out ?? []).map(({ id, pullRequest, unfinished }) => ({ id, ...(pullRequest !== undefined && { pullRequest }), ...(unfinished && { unfinished }) })), leftOut: was.skipped.map(({ id }) => id) } }),
       // It can be about a version before, and the page says so.
