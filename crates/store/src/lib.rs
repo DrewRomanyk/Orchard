@@ -239,7 +239,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 93; // unsure actions after a refused retry
+pub const VERSION: i64 = 94; // review against the approved design
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -755,6 +755,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "how_to_try",
             "TEXT CHECK (json_valid(how_to_try))",
         ),
+        // What a review from before did not say stays unknown.
+        (
+            "results",
+            "outside",
+            "TEXT CHECK (json_type(outside) = 'array')",
+        ),
         ("sendings", "stopped", "INTEGER NOT NULL DEFAULT 0"),
         ("sendings", "by_design", "INTEGER"),
         ("runs", "conversation", "INTEGER"),
@@ -836,6 +842,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         || known
             .get("after_limits")
             .is_some_and(|columns| !columns.contains("continued"));
+    let before_scope = known
+        .get("results")
+        .is_some_and(|columns| !columns.contains("outside"));
     let older_actions = known
         .get("artifact_actions")
         .is_some_and(|columns| !columns.contains("settled_by"));
@@ -1020,6 +1029,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     }
     if version < DESIGN_REVIEW {
         briefs::open_older_reviews(&mut tx).await?;
+    }
+    if before_scope {
+        lead_accepts::before_scope(&mut tx).await?;
     }
     if never_said_where_undone {
         // Of several times only the last one is known. The oldest data had no phases before the schema.

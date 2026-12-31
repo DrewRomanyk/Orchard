@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useState, type ReactNode } from "react";
 import { cn } from "cn";
 import * as paths from "../api/paths.ts";
-import type { Account, ChangeReview, Changes, FindingChoice, Phase, Reopen as ReopenBody, ResultDecision, Reviewed, Task } from "../api/types.ts";
+import type { Account, ChangeReview, Changes, FindingChoice, Phase, Reopen as ReopenBody, ResultDecision, Reviewed, ReviewScope, Task } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { Textarea } from "../components/textarea.tsx";
@@ -33,6 +33,23 @@ import type { TaskView } from "./Task.tsx";
 /** The newest review of the change by this step, also after the work went on. */
 export const reviewBy = (task: Task, phaseId: string): ChangeReview | undefined => task.changeReviews?.find((one) => one.phaseId === phaseId);
 
+const SCOPE: Record<ReviewScope, string> = {
+  inside: "It says that the change stayed inside what you approved.",
+  outside: "It says that a part of the change is outside what you approved.",
+  unknown: "It did not say whether the change stayed inside what you approved.",
+};
+
+/** The parts that a reviewer calls outside the design, with who says so. It is only their claim. */
+export function OutsideDesign({ parts, by }: { parts: string[]; by: ReactNode }) {
+  return (
+    <div className="note grid grid-cols-[minmax(0,1fr)] gap-1">
+      <p className="font-semibold">Outside what you approved, as {by} says</p>
+      <ul className="pl-4.5">{parts.map((part, i) => <li key={i}><Prose text={part} /></li>)}</ul>
+      <p className="text-sm text-muted-foreground">Orchard did not check this.</p>
+    </div>
+  );
+}
+
 /** What one worker says. It has no color, because it must not look like a check that passed. */
 export function ReviewSays({ review, commit, phase, accounts }: { review: Reviewed; commit: string; phase: Phase; accounts: Account[] | undefined }) {
   const run = [phase.run, ...phase.history].find((one) => one?.generation === review.generation);
@@ -42,6 +59,7 @@ export function ReviewSays({ review, commit, phase, accounts }: { review: Review
     <p>
       <b>{review.word === "clear" ? "The review says: clear." : "The review says: findings."}</b>{" "}
       {review.word === "clear" ? "It says that nothing has to be repaired before going on." : "Something has to be repaired or could not be checked."}{" "}
+      {review.scope && <>{SCOPE[review.scope]}{" "}</>}
       <span className="text-muted-foreground">
         {account && !account.plugin ? toolWord[account.kind] : run ? <Inert text={accountName(accounts, run.accountId)} /> : "A worker"} said this.{" "}
         {model ? <><Inert text={model} />.</> : "Nobody said which model."} It is no check of Orchard. It looked at commit <code>{short(commit)}</code>.
@@ -106,6 +124,7 @@ export function ReviewOfChange({ review, view, bar }: { review: ChangeReview; vi
       </div>
       <ReviewSays review={review} commit={review.commit} phase={phase} accounts={accounts} />
       <p className="text-sm text-muted-foreground"><When at={review.at} />. It approves nothing.{has && <> {inShort(review)}</>}</p>
+      {review.outside.length > 0 && <OutsideDesign parts={review.outside} by="the reviewer" />}
       {since && <Since task={task} review={review} phase={phase} commit={since.save.commit} />}
       {review.findings.length > 1 && (
         <ul aria-label="Findings" className="flex list-none flex-wrap gap-1.5">

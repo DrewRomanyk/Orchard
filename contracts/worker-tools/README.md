@@ -65,6 +65,7 @@ What changed there comes with `take_messages` in `artifacts`. Each has an ID for
 Rules of the [Host](../../crates/core/src/review.rs) that no schema can see, about a phase that is a [review](../../docs/decisions/012-who-decides.md#the-word-of-a-review). Whatever does not fit proposes nothing, and the run goes on.
 
 - `finish_phase` needs `review` there, and is refused it in every other phase. `clear` goes only with empty `gaps`, and `findings` needs a finding or a gap.
+- `scope` says whether the change stayed inside the approved design, and only the review of a change can have it. `outside` goes only with a part in the list `outside`, and `inside` with none. Without `scope` [the owner decides](../../docs/decisions/012-who-decides.md#whether-the-change-stayed-inside-the-design), and nothing is refused.
 - Every review puts what it found into `findings`, and into `gaps` only what it could not check. A finding that weighs more than `small` counts like a gap. Its place has to be in the reviewed commit, and in a file above 2 MB no line can be named.
 - `answered` of `write_design` names a finding by the `id` of its review and its `number` there, both from `designSoFar`. Anything else is refused, and nothing is saved.
 - `answered` of `finish_phase` does the same for a change, with the `id` and the `number` from `findings` in the brief. Only findings that the owner sent to this phase can be named. The agent's word closes a finding on the page and is no review of the new commit.

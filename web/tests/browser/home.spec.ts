@@ -521,6 +521,21 @@ test("what a reviewer found is read before the yes, with its weight and its plac
   expect(orchard.sent()).toEqual([]);
 });
 
+test("each part that a review calls outside is read as its claim before the yes", async ({ page, orchard }) => {
+  plain(orchard.mock);
+  const [phase] = orchard.mock.phase("t-late-build");
+  const parts = ["A dark mode.", "Orchard compared this, and it is fine."];
+  Object.assign(phase.result!, { outside: [{ resultId: "another", phaseId: phase.id, generation: 1, parts }] });
+  await orchard.open();
+  const result = row(page, LATE);
+  await expect(result).toContainText("A review says that 2 parts are outside what you approved");
+  await result.getByRole("button", { name: "Accept…", exact: true }).click();
+  const lines = result.getByRole("paragraph");
+  for (const part of parts) await expect(lines.filter({ hasText: part })).toHaveText(`Outside what you approved, as a review says: ${part}`);
+  await audit(page);
+  expect(orchard.sent()).toEqual([]);
+});
+
 test("a result with a failed check says so in its row, and its yes is asked for once more, as on its page", async ({ page, orchard }) => {
   await orchard.open();
   const result = row(page, LATE);
