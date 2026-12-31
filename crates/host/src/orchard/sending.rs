@@ -198,6 +198,29 @@ fn work_of(view: &OneChange) -> impl Iterator<Item = (&PhaseSummary, &PhaseView)
         .filter(|(summary, phase)| summary.status != Status::LeftOut && !phase.designs)
 }
 
+/// A hand squash can leave no commit that identifies the lower work. Only the
+/// owner's word for that result, still in force since the start, covers it.
+fn began_on_word(view: &OneChange) -> bool {
+    let Some(result) = view.below.as_ref().and_then(|line| line.result.as_ref()) else {
+        return false;
+    };
+    let Some(at) = work_of(view).next().and_then(|(_, first)| first.base_since) else {
+        return false;
+    };
+    view.summary
+        .plan
+        .words
+        .iter()
+        .rev()
+        .filter(|word| {
+            word.point == Point::Merged
+                && &word.result == result
+                && matches!(word.by, Speaker::Owner(_))
+        })
+        .take_while(|word| word.reached)
+        .any(|word| word.at < at)
+}
+
 /// All the work of a change.
 struct Span {
     /// Where it began.
@@ -2472,15 +2495,9 @@ impl Orchard {
                 .await?;
             return Ok(None);
         }
-        // It can have begun on the base branch too, once the other one was merged.
-        let copy = self.copy_of(&project.id).await?;
-        let base = self.known_upstream(project, to).await?;
-        let start = span.parent.clone();
         // A later design can put work begun on an older base on top of this change.
-        // That start is in the base too, but it does not contain the change.
-        if below.merge_settled
-            && let Some(base) = base
-        {
+        // Check what that start contained, independently of where the branch is now.
+        if below.merge_settled {
             let mut commits = Vec::new();
             let sent = below.sending.as_ref();
             if let Some(one) = sent {
@@ -2492,22 +2509,23 @@ impl Orchard {
                 {
                     commits.push(Commit::parse(commit)?);
                 }
-            } else if let Some(commit) = &view.below_commit {
+            }
+            let sent_count = commits.len();
+            if let Some(commit) = &view.below_commit {
                 commits.push(Commit::parse(commit)?);
             }
-            let (here, has) = runner(move || {
-                let here = start == base;
-                let has = !commits.is_empty()
-                    && (here || copy.is_ancestor(&start, &base)?)
-                    && copy.contained(&commits, &start)?.contains(&Some(true));
-                Ok((here, has))
-            })
-            .await?;
-            if has {
-                return Ok(sent.map(|one| one.what.commit.clone()));
+            if !commits.is_empty() {
+                let copy = self.copy_of(&project.id).await?;
+                let start = span.parent.clone();
+                let has = runner(move || copy.contained(&commits, &start)).await?;
+                if has[..sent_count].contains(&Some(true)) {
+                    return Ok(sent.map(|one| one.what.commit.clone()));
+                }
+                if has.contains(&Some(true)) {
+                    return Ok(None);
+                }
             }
-            // A word alone leaves no merge commit for Orchard to look for.
-            if here {
+            if began_on_word(view) {
                 return Ok(None);
             }
         }
@@ -2684,6 +2702,7 @@ impl Orchard {
         let settings = |project: &ProjectView| (project.base.clone(), project.upstream.clone());
         if task(&now) == task(view)
             && now.below == view.below
+            && began_on_word(&now) == began_on_word(view)
             && settings(&place) == settings(project)
         {
             return Ok(());

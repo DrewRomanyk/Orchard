@@ -636,6 +636,8 @@ pub struct PhaseView {
     /// Where the work that counts started. For a phase that did not start, where it will, if
     /// the phase before it decides that.
     pub base: Option<String>,
+    /// When the work that counts took this base, in Unix milliseconds.
+    pub base_since: Option<i64>,
     /// Why a new worker cannot start yet.
     pub blocked: Option<Blocked>,
     /// Newest first.
@@ -2538,7 +2540,8 @@ const WAITING: &str = concat!("SELECT d.phase, d.id, e.kind, e.key, e.value, e.a
     AND e.connection IS NULL AND e.kind IN ('decision','interpretation','note','design','check_changed')
     ORDER BY e.kind='check_changed', ", place!());
 
-const JOINED: &str = "SELECT j.*,
+const JOINED: &str =
+    "SELECT j.*, CAST(round(unixepoch(j.at,'subsec')*1000) AS INTEGER) AS joined_at,
     EXISTS (SELECT 1 FROM results r WHERE r.space=j.space AND r.phase=j.phase
         AND r.save>=j.save) AS settled
     FROM joined j JOIN current_saves s ON s.space=j.space AND s.phase=j.phase AND s.number=j.save
@@ -2644,11 +2647,17 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
     let mut evidence = by_phase(tx, EVIDENCE, of, EvidenceView::from).await?;
     with_files(tx, space, task, evidence.values_mut().flatten()).await?;
     let mut waiting = by_phase(tx, WAITING, of, MessageView::from).await?;
-    let mut joined = by_phase(tx, JOINED, of, JoinedView::from).await?;
+    let mut joined = by_phase(tx, JOINED, of, |row| {
+        Ok((JoinedView::from(row)?, row.try_get::<i64, _>("joined_at")?))
+    })
+    .await?;
     let mut taken_up = by_phase(tx, TAKEN_UP, of, MessageView::from).await?;
     let rows = sqlx::query(
         "SELECT f.*, p.purpose, p.proof, p.read_only, p.review, p.part_of, p.shares_agent, p.designs,
         p.skills, s.note AS save_note, s.at AS save_at,
+        (SELECT CAST(round(unixepoch(first.started_at,'subsec')*1000) AS INTEGER)
+            FROM runs first WHERE first.space=f.space AND first.phase=f.phase
+            AND first.generation>p.redo_after ORDER BY first.generation LIMIT 1) AS began_at,
         w.state='fenced' AS fenced, w.own_logins, w.stopped, w.automatic,
         (SELECT o.let_go FROM ran_on o WHERE o.space=f.space AND o.phase=f.phase
             AND o.generation=f.generation) AS had_process,
@@ -2708,6 +2717,7 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
         let waiting = waiting.remove(&id).unwrap_or_default();
         let taken_up = taken_up.remove(&id).unwrap_or_default();
         let returned = returned_note(row, waiting.iter().chain(&taken_up))?;
+        let (joined, at) = joined.remove(&id).and_then(|mut all| all.pop()).unzip();
         Ok(PhaseView {
             purpose: row.try_get("purpose")?,
             proof: row.try_get("proof")?,
@@ -2719,6 +2729,7 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             same_agent: None,
             skills: from_json(row.try_get("skills")?)?,
             base: facts.started_from,
+            base_since: at.or(row.try_get("began_at")?),
             blocked: (old.and_then(|old| {
                 may_replace(old, Disposition::EligibleForDispatch, Asker::Owner).err()
             }))
@@ -2739,7 +2750,7 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             waiting,
             taken_up,
             went_ahead: facts.went_ahead,
-            joined: joined.remove(&id).and_then(|mut all| all.pop()),
+            joined,
             id,
         })
     });

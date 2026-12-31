@@ -236,20 +236,54 @@ impl GitHub {
     }
 
     fn by_hand(&self, branch: &str) -> String {
+        self.merge_branch(branch, false)
+    }
+
+    fn merge_branch(&self, branch: &str, squash: bool) -> String {
         let to = format!("{branch}:refs/heads/by-hand");
         self.place
             .git(&["push", "--quiet", self.there.to_str().unwrap(), &to]);
         self.git(&["fetch", "--quiet"]);
-        self.git(&[
-            "merge",
-            "--quiet",
-            "--no-ff",
-            "-m",
-            "By hand",
-            "origin/by-hand",
-        ]);
+        if squash {
+            self.git(&["merge", "--quiet", "--squash", "origin/by-hand"]);
+            self.git(&["commit", "--quiet", "-m", "By hand"]);
+        } else {
+            self.git(&[
+                "merge",
+                "--quiet",
+                "--no-ff",
+                "-m",
+                "By hand",
+                "origin/by-hand",
+            ]);
+        }
         self.git(&["push", "--quiet", "origin", "HEAD:main"]);
         self.git(&["rev-parse", "HEAD"])
+    }
+
+    fn close_lower(&self) {
+        let file = self.folder.join("7");
+        let mut all: Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        all[0]["state"] = "closed".into();
+        std::fs::write(file, all.to_string()).unwrap();
+        self.place
+            .sql("UPDATE sendings SET stood='closed' WHERE number=7");
+    }
+
+    fn say_lower_merged(&self, orchard: &Orchard, reached: bool) {
+        let task = orchard.task(&self.id);
+        let words = task["plan"]["words"].as_array().unwrap();
+        let newest = words
+            .iter()
+            .filter_map(|word| word["number"].as_i64())
+            .max()
+            .unwrap_or(0);
+        let word = json!({
+            "resultId": accepted(&of(&task, 0)), "newest": newest,
+            "point": "merged", "reached": reached, "note": "",
+        });
+        orchard.tap(&format!("/api/tasks/{}/points", self.id), &word);
     }
 
     fn more_on(&self, branch: &str) {
@@ -380,17 +414,47 @@ fn at_github(design: &str, stop: Option<&str>) -> (GitHub, Orchard) {
     (github, orchard)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lower {
+    AnotherHead,
+    Squashed,
+    ByHand,
+    StillOpen,
+    Closed,
+    OwnersWord,
+}
+
 /// A change can start on the accepted work or on a branch that already has it.
 /// Only the owner's later merge brings the upper work into main.
 #[test]
 fn sending_after_the_merge_keeps_the_start_and_the_work_of_both_sides() {
+    use Lower::*;
     for (how, accepted_before) in [
-        ("another head", true),
-        ("squash", true),
-        ("by hand", true),
-        ("by hand", false),
+        (AnotherHead, true),
+        (Squashed, true),
+        (ByHand, true),
+        (ByHand, false),
     ] {
-        let by_hand = how == "by hand";
+        opening_stays_possible(how, accepted_before);
+    }
+}
+
+#[test]
+fn a_hand_merge_counts_even_when_a_pull_request_is_open_or_closed() {
+    for how in [Lower::StillOpen, Lower::Closed] {
+        opening_stays_possible(how, false);
+    }
+}
+
+#[test]
+fn a_hand_squash_counts_on_the_owners_word_at_the_start() {
+    opening_stays_possible(Lower::OwnersWord, false);
+}
+
+fn opening_stays_possible(how: Lower, accepted_before: bool) {
+    // Each tap really opens a pull request, so play both from a fresh task.
+    for moved in [false, true] {
+        let by_hand = !matches!(how, Lower::AnotherHead | Lower::Squashed);
         let (github, orchard) = at_github(TWO_CHANGES, None);
         let id = &github.id;
         let branch = builds(&orchard, id, 0, false);
@@ -405,6 +469,10 @@ fn sending_after_the_merge_keeps_the_start_and_the_work_of_both_sides() {
             );
             accepts(&orchard, id, 1);
         }
+        if matches!(how, Lower::StillOpen | Lower::Closed) {
+            github.opens(&orchard, 0, 7).unwrap();
+            github.is_there(&orchard, 0, 7);
+        }
         let first = (!by_hand).then(|| {
             github.opens(&orchard, 0, 7).unwrap();
             let sent = github.is_there(&orchard, 0, 7);
@@ -416,15 +484,21 @@ fn sending_after_the_merge_keeps_the_start_and_the_work_of_both_sides() {
 
         let main = if let Some(first) = &first {
             github.more_on(text(&first["branch"]));
-            let main = github.merges(first, how == "squash");
+            let main = github.merges(first, how == Lower::Squashed);
             github
                 .place
                 .sql("UPDATE sendings SET stood='merged',as_sent=0 WHERE number=7");
             main
         } else {
-            github.by_hand(&branch)
+            if how == Lower::Closed {
+                github.close_lower();
+            }
+            github.merge_branch(&branch, how == Lower::OwnersWord)
         };
         let orchard = Orchard::start(&github.place);
+        if how == Lower::OwnersWord {
+            github.say_lower_merged(&orchard, true);
+        }
         until("the merge is seen", || {
             states(&orchard.task(id))[0] == "merged"
         });
@@ -447,12 +521,15 @@ fn sending_after_the_merge_keeps_the_start_and_the_work_of_both_sides() {
         assert_eq!(before["sends"]["parent"], *parent);
         orchard.stop();
 
-        github.git(&["commit", "--quiet", "--allow-empty", "-m", "More on main"]);
-        github.git(&["push", "--quiet", "origin", "HEAD:main"]);
+        if moved {
+            github.git(&["commit", "--quiet", "--allow-empty", "-m", "More on main"]);
+            github.git(&["push", "--quiet", "origin", "HEAD:main"]);
+        }
         let newest = github.git(&["rev-parse", "HEAD"]);
         let orchard = Orchard::start(&github.place);
         let shown = github.opens(&orchard, 1, 8).unwrap();
         assert_eq!(shown["baseCommit"], newest);
+        assert_eq!(shown["sends"], before["sends"], "{how:?}, moved {moved}");
         assert_eq!(shown["sends"]["parent"], *parent);
         let second = github.is_there(&orchard, 1, 8);
         assert_eq!(git(&github.there, &["rev-parse", "main"]), newest);
@@ -513,6 +590,61 @@ fn a_start_before_the_hand_merge_still_needs_the_lower_work() {
     assert_eq!(orchard.refused(&path, &old).0, 422);
     assert_eq!(github.opened(), 0);
     orchard.stop();
+}
+
+#[test]
+fn a_word_after_the_start_does_not_cover_the_work_already_done() {
+    let (github, orchard) = at_github(TWO_CHANGES, None);
+    let id = &github.id;
+    let branch = builds(&orchard, id, 0, false);
+    github
+        .place
+        .script("implement", &BUILDS.replace("notes.md", "page.md"));
+    orchard.stop();
+    let main = github.merge_branch(&branch, true);
+    let orchard = Orchard::start(&github.place);
+    github.say_lower_merged(&orchard, true);
+    until("the squash is the start", || {
+        phase(&of(&orchard.task(id), 1), "Implement")["baseCommit"] == main
+    });
+    accepts(&orchard, id, 1);
+    let ask = github.path(&orchard, 1);
+    let mut old = send_all(&orchard.get(&ask));
+    old["requestId"] = new_id().into();
+    github.say_lower_merged(&orchard, true);
+    assert_eq!(orchard.get(&ask)["sends"]["parent"], main);
+    for reached in [false, true] {
+        github.say_lower_merged(&orchard, reached);
+        let (code, why) = orchard.try_get(&ask).unwrap();
+        assert_eq!(code, 422, "a later word {reached}: {why}");
+        let path = format!("/api/tasks/{id}/pull-request");
+        assert_eq!(orchard.refused(&path, &old).0, 422);
+        assert_eq!(github.opened(), 0);
+    }
+    github.git(&["commit", "--quiet", "--allow-empty", "-m", "More on main"]);
+    github.git(&["push", "--quiet", "origin", "HEAD:main"]);
+    let newest = github.git(&["rev-parse", "HEAD"]);
+    bring_in(&orchard, id, &newest);
+    let shown = github.opens(&orchard, 1, 8).unwrap();
+    assert_eq!(shown["sends"]["parent"], newest);
+    github.is_there(&orchard, 1, 8);
+    orchard.stop();
+}
+
+fn bring_in(orchard: &Orchard, id: &str, main: &str) {
+    reopens(orchard, id, 1);
+    until("the newest base is offered", || {
+        let page = of(&orchard.task(id), 1);
+        let (path, mut body) = resume(&page, "Implement");
+        body["newerBase"] = "1".repeat(40).into();
+        assert_eq!(orchard.refused(&path, &body).0, 409);
+        phase(&of(&orchard.task(id), 1), "Implement")["newerBase"] == main
+    });
+    let page = of(&orchard.task(id), 1);
+    let (path, mut body) = resume(&page, "Implement");
+    body["newerBase"] = main.into();
+    orchard.tap(&path, &body);
+    accepts(orchard, id, 1);
 }
 
 /// A squash of somebody else's head need never contain the accepted commit.
@@ -607,19 +739,7 @@ fn what_began_on_main_waits_for_what_it_stands_on_now() {
         says.ends_with("Work on “Quiet hours in the data” is open again."),
         "{says}"
     );
-    reopens(&orchard, id, 1);
-    until("the newest base is offered", || {
-        let page = of(&orchard.task(id), 1);
-        let (path, mut body) = resume(&page, "Implement");
-        body["newerBase"] = "1".repeat(40).into();
-        assert_eq!(orchard.refused(&path, &body).0, 409);
-        phase(&of(&orchard.task(id), 1), "Implement")["newerBase"] == *main
-    });
-    let page = of(&orchard.task(id), 1);
-    let (path, mut body) = resume(&page, "Implement");
-    body["newerBase"] = main.clone().into();
-    orchard.tap(&path, &body);
-    accepts(&orchard, id, 1);
+    bring_in(&orchard, id, &main);
     let ask = github.path(&orchard, 1);
     let silent = github.folder.join("silent-7");
     std::fs::write(&silent, "").unwrap();
