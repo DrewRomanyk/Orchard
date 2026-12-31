@@ -104,16 +104,18 @@ fn controls(path: &str) -> bool {
         return true;
     }
     let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
-    let folders = folders.to_ascii_lowercase();
     let lower = name.to_ascii_lowercase();
     let Some(ext) = Path::new(&lower).extension().and_then(|one| one.to_str()) else {
         return true;
     };
     folders.is_empty() && !matches!(ext, "md" | "txt")
-        || folders
-            .split('/')
-            .any(|part| TOOLS.contains(&part) || part.starts_with("build"))
-        || !(SOURCE.contains(&ext) || DATA.contains(&ext) && fixture(&folders))
+        || folders.split('/').any(|part| {
+            let lower = part.to_ascii_lowercase();
+            TOOLS.contains(&lower.as_str())
+                || lower.starts_with("build")
+                || is_setting(part, &lower)
+        })
+        || !(SOURCE.contains(&ext) || DATA.contains(&ext) && fixture(&folders.to_ascii_lowercase()))
         || is_setting(name, &lower)
 }
 
@@ -121,8 +123,8 @@ fn is_setting(name: &str, lower: &str) -> bool {
     let first = lower.split('.').next().unwrap_or("");
     first.starts_with("tsconfig")
         || first.starts_with("jsconfig")
-        || first.starts_with("requirements")
-        || first.starts_with("constraints")
+        || lower.contains("requirements")
+        || lower.contains("constraints")
         || lower.ends_with(".lock.json")
         || matches!(
             lower,
@@ -139,7 +141,7 @@ fn is_setting(name: &str, lower: &str) -> bool {
                 | "angular.json"
                 | "tslint.json"
         )
-        || words(name).any(|word| {
+        || words(name).chain(words(lower)).any(|word| {
             let word = word.to_ascii_lowercase();
             word.ends_with("file")
                 || matches!(
@@ -762,6 +764,22 @@ fn only_ordinary_changes_can_go_on() {
         "lerna.json",
         "rush.json",
         "project.json",
+        "src/conFtest.py",
+        "src/vite.conFig.ts",
+        "src/jest.setUp.js",
+        "src/config/common.js",
+        "src/settings/main.py",
+        "conf/site.py",
+        "setup/app.js",
+        "tasks/test.py",
+        "env/main.rs",
+        "src/prodSettings/a.js",
+        "src/cOnFiG/a.js",
+        "dev-requirements.txt",
+        "src/devrequirements.txt",
+        "src/constraints-dev.txt",
+        "pip-constraints.txt",
+        "src/devConstraints.txt",
         "src/setupTests.js",
         "cypress/support/index.ts",
         "spec/spec_helper.rb",
@@ -779,6 +797,7 @@ fn only_ordinary_changes_can_go_on() {
         "Package.swift",
         "magefile.go",
         "buildSrc/src/Test.kt",
+        "buildsrc/src/Test.kt",
         "CMakePresets.json",
         "global.json",
         "Dangerfile.swift",
