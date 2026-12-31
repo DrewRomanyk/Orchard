@@ -37,8 +37,6 @@ class Refused extends Error {
   }
 }
 
-/** The Host says this of every account whose agent needs a closed room. */
-
 /** `Project.startsFrom`: another one for another base branch or another branch outside. */
 const branches = ({ base, upstream: at }: Pick<T.Project, "base" | "upstream">): string => JSON.stringify([base, at && [at.host, at.repository, at.branch]]);
 
@@ -813,8 +811,8 @@ export class Mock {
         const { id, problem = "", why, at } = task.wish;
         add({ id, section: "needs_you", kind: "wish", detail: problem, at, ...(why !== undefined && { why }) });
       }
-      for (const one of task.rollouts.filter(({ state }) => state === "asks")) {
-        add({ id: `${task.id}:rollout:${one.id}`, section: "needs_you", kind: "rollout", title: `The flag ${one.flag} stands still`, detail: one.now, at: one.since ?? one.at });
+      for (const one of task.rollouts.filter(({ state, end }) => state === "asks" || end?.asks)) {
+        add({ id: `${task.id}:rollout:${one.id}`, section: "needs_you", kind: "rollout", title: one.end?.asks ? `The end of the flag ${one.flag} waits for you` : `The flag ${one.flag} stands still`, detail: one.end?.asks ? one.end.now : one.now, at: one.since ?? one.at });
       }
       const after = task.stage === "on_its_way" && !merged ? this.#afterYes(task) : undefined;
       if (after) add({ at: task.updatedAt, ...after });
@@ -1154,7 +1152,7 @@ export class Mock {
     const says = afterLimit?.next === "taps" && afterLimit.says === undefined ? `${this.#account(afterLimit.accountId).name}, your backup, waits for your tap.` : afterLimit?.says;
     if (!says && !limitIsOver) return undefined;
     const { name } = this.#account(run.accountId);
-    if (limitIsOver) return `The limit of ${name} has reset. ${says ?? "Continue when you want."}`;
+    if (limitIsOver) return `The limit of ${name} no longer applies. ${says ?? "Continue when you want."}`;
     return `${name} is at its limit. ${says}`;
   }
 
@@ -1379,7 +1377,7 @@ export class Mock {
     if (since !== null) return { of, from: since, to: of, files: found(this.world.changes.get(`${since}..${of}`)), more: [] };
     const aside = [phase.run, ...phase.history].some((run) => run?.setAside?.ref === of);
     const files = this.world.changes.get(of) ?? (of === phase.save?.commit ? (this.world.changes.get(phase.id) ?? []) : aside ? [] : undefined);
-    return { of, from: (aside ? phase.save?.commit : phase.baseCommit) ?? "nothing", to: aside ? commitOf(of) : of, files: found(files), more: [] };
+    return { of, from: since ?? (aside ? phase.save?.commit : phase.baseCommit) ?? "nothing", to: aside ? commitOf(of) : of, files: found(files), more: [] };
   }
 
   /** Makes one change and answers with the new state. A repeat only answers. */
@@ -1635,7 +1633,7 @@ export class Mock {
         : part === "go-on" || part === "hold" ? this.#inPause(task, part === "go-on", body) : this.#approve(task, body));
     } else if (kind === "rollouts") {
       task = this.world.tasks.find(({ rollouts }) => rollouts.some((one) => one.id === id)) ?? this.task(id);
-      act = () => this.#moveRollout(task.rollouts.find((one) => one.id === id)!, body);
+      act = () => (part === "end" ? this.#endFlag(task.rollouts.find((one) => one.id === id)!, body) : this.#moveRollout(task.rollouts.find((one) => one.id === id)!, body));
     } else if (kind === "requests") {
       const [request, owner] = this.request(id);
       task = owner;
@@ -1748,6 +1746,36 @@ export class Mock {
     task.rollouts = [one];
     this.changed([task.id], [task.projectId]);
     return one;
+  }
+
+  /** Flags that everyone has, each as far on its way out as said. */
+  ends(task: T.Task, all: Record<string, Partial<T.FlagEnd>>): T.Rollout[] {
+    const flags = Object.entries(all).map(([flag, end]): T.Rollout => {
+      const { asks: _, since: __, ...one } = this.rolls(task);
+      return {
+        ...one, id: `o-${flag}`, artifactId: `art-${flag}`, flag, state: "done", share: "100%", steps: one.steps.map((step) => ({ ...step, is: "over" })), now: "All of its steps are over.", can: [], numbers: this.#unmeasured(one),
+        end: { outOfCode: "next", deleted: "next", now: "Everyone has it. The schedule leaves it there for 14 days.", asks: false, wrong: false, kept: false, over: false, can: ["keep"], shown: "e1", keepShown: "k1", places: [], names: ["src/pay.ts", "src/pay.test.ts"], ...end },
+      };
+    });
+    task.rollouts = flags;
+    this.changed([task.id], [task.projectId]);
+    return flags;
+  }
+
+  /** What comes of the next tap that deletes a flag. */
+  deleting: "did" | "refused" = "did";
+
+  #endFlag(one: T.Rollout, { does, shown, why }: T.EndFlag): void {
+    const end = one.end;
+    if (!end?.can.includes(does) || shown !== (does === "keep" ? end.keepShown : end.shown)) throw outdated("This has changed since the page showed it.");
+    if (does === "keep" && !why?.trim()) throw new Refused("invalid", "Write a note, so the next worker knows why.");
+    end.shown = `e${Number(end.shown.slice(1)) + 1}`;
+    const left = { asks: false, can: [] };
+    if (does === "keep") Object.assign(end, left, { kept: true, over: true, at: iso(), now: `${this.world.owner} keeps this flag. The reason: “${why}”` });
+    else if (does === "take_out") Object.assign(end, left, { outOfCode: "now", now: "The change that takes it out of the code is on its way." });
+    else if (does === "is_live") Object.assign(end, { asks: true, can: ["delete", "keep"], outOfCode: "over", deleted: "now", now: "No code that runs asks for the flag any more. Delete it?" });
+    else if (this.deleting === "refused") Object.assign(end, { now: "The last try did not delete it. Last answer: “Its file is read-only.” No code that runs asks for the flag any more. Delete it?" });
+    else Object.assign(end, left, { outOfCode: "over", deleted: "over", over: true, at: iso(), now: "The flag is gone, and no code asks for it any more." });
   }
 
   /** What a design asks for, and what is still missing for it. */
@@ -1921,6 +1949,7 @@ export class Mock {
       commit: commitOf(id), title: before ? phase.result.summary.split(". ")[0]!.replace(/\.$/, "") : task.title, sentAt: iso(), letBe: false, onto: before !== undefined, draft: true, beforeYes: true, allowedBy: task.drafts.says,
     };
     if (!before) this.#becomes.add(task.id);
+    task.afterAcceptance = { hasWork: true, accept: [], onlyAccept: [], sendDraft: [], send: [], nothing: "The draft is on its way." };
     this.#later(3, () => this.sent(task));
   }
 
@@ -2167,7 +2196,12 @@ export class Mock {
   /** The newest decision for each task, also if it was taken back. */
   #lastLeftOut = new Map<string, string>();
 
-  #leaveOut(task: T.Task, { requestId, rest }: T.LeaveOut): void {
+  #checkEnding(task: T.Task, effects: T.AcceptanceFact[] = []): void {
+    if (JSON.stringify(effects) !== JSON.stringify(task.afterEnding?.accept.map(({ fact }) => fact) ?? [])) throw outdated("This changed. Look again.");
+  }
+
+  #leaveOut(task: T.Task, { requestId, rest, effects }: T.LeaveOut): void {
+    this.#checkEnding(task, effects);
     const now = this.#rest(task).rest;
     const same = now && now.publication === rest.publication && now.resultId === rest.resultId && now.last === rest.last && now.phaseIds.join() === rest.phaseIds.join();
     if (!same) throw outdated("What you would go on without has changed.");
@@ -2659,6 +2693,7 @@ export class Mock {
     }
     if (body.leftOut !== task.leftOut?.id) throw outdated("Which phases you went on without has changed.");
     this.#sameDrafts(task.projectId, body.drafts, task);
+    if (body.effects) this.#checkEnding(task, body.effects);
     if (!this.parts.fits(task.optional, body.optional)) throw outdated("What this task can leave out has changed.");
     this.#backAgain(task);
     this.parts.choose(task, body.optional ?? []);
@@ -3309,6 +3344,9 @@ export class Mock {
       const result = phase.result;
       if (!result || result.decision || phase.status !== "result" || result.id !== b.resultId || result.commit !== b.commit) throw outdated("This is not the newest result any more.");
       if (b.publication !== publication) throw outdated("The brief was approved again after this result was made.");
+      const choice = b.sends ? b.sends.draft ? "sendDraft" : "send" : b.decision === "only_accept" ? "onlyAccept" : "accept";
+      const effects = task.afterAcceptance?.[choice].map(({ fact }) => fact) ?? [];
+      if (b.decision !== "send_back" && JSON.stringify(b.effects ?? []) !== JSON.stringify(effects)) throw outdated("This changed. Look again.");
       const now = this.#required(phase, task, b.commit);
       if (seenAs(b.checks) !== seenAs(now)) throw outdated("The checks changed after this was shown.");
       const passed = now.every((c) => c.state === "pass");
@@ -3406,7 +3444,9 @@ export class Mock {
     const phaseDetails = task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p), checks: p.save ? this.#required(p, task, p.save.commit) : [], ...(p.result && { result: this.#toTest(task, p, p.result) }) }));
     const design = { ...task.design, ...(!task.review && untouchedOf(this.#template((flow) => flow.name === task.workflow), task.design.latest.text)) };
     const checksTogether = task.leadByHand ? {} : { checksTogether: phaseDetails.filter((p) => !p.designs && !p.review).map((p) => p.name) };
-    return { ...checksTogether, ...task, ...this.#summary(task), design, plan: { ...task.plan, merged: this.#merged(task) }, phaseDetails, artifacts: this.artifacts.of(task.id), ...this.#says(task), ...this.#rest(task), ...this.reviews.of(task, isReview) };
+    const afterAcceptance = task.afterAcceptance?.hasWork && task.pullRequest?.draft && task.pullRequest.state === "opened"
+      ? { ...task.afterAcceptance, nothing: "The draft on GitHub has this work already. Accepting sends nothing." } : task.afterAcceptance;
+    return { ...checksTogether, ...task, ...(afterAcceptance && { afterAcceptance }), ...this.#summary(task), design, plan: { ...task.plan, merged: this.#merged(task) }, phaseDetails, artifacts: this.artifacts.of(task.id), ...this.#says(task), ...this.#rest(task), ...this.reviews.of(task, isReview) };
   }
 
   #template(is: (flow: T.Workflow) => boolean): string {

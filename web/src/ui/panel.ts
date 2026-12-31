@@ -121,10 +121,8 @@ export const input = { jsonrpc: "2.0", method: "ui/notifications/tool-input", pa
 export const result = (artifact: Artifact) => ({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { content: [{ type: "text", text: artifact.title }], structuredContent: shown(artifact) } });
 
 /** Whether this address stands somewhere in the artifact, so that its panel may ask to open it. */
-export function knowsLink({ link, fields, entries, data }: Artifact, url: string): boolean {
+export function knowsLink({ link, fields, entries, dataLinks }: Artifact, url: string): boolean {
   if (!/^https?:\/\//.test(url)) return false;
   if ([link, ...fields.filter(({ type }) => type === "link").map(({ value }) => value), ...entries.map((one) => one.link)].includes(url)) return true;
-  // Only as a whole text of its own. An address that the panel put together could take something out with it.
-  const within = (value: unknown): boolean => value === url || (typeof value === "object" && value !== null && Object.values(value).some(within));
-  try { return within(JSON.parse(data || "null")); } catch { return false; }
+  return dataLinks?.includes(url) ?? false;
 }

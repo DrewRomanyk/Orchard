@@ -94,6 +94,8 @@ test("what is left is the tool's number, or that nobody knows it", () => {
   assert.deepEqual(share(left({ name: "Five hours", left: 64 }, { name: "Weekly", left: 12 })), { is: "left", left: 12 });
   assert.deepEqual(share(left({ name: "Weekly", left: 0, resets: "2026-12-29T01:42:00Z" })), { is: "used_up", until: "2026-12-29T01:42:00Z" });
   assert.deepEqual(share(left({ name: "Weekly", left: 0 })), { is: "used_up" });
+  assert.deepEqual(share(left({ key: "weekly", used: "100", total: "100", unit: "%" })), { is: "unknown" });
+  assert.deepEqual(share(left({}, { name: "Weekly", left: 0, usedUp: false })), { is: "left", left: 0, fraction: true });
   assert.deepEqual(share(left()), { is: "unknown" });
   assert.deepEqual(share({ limits: [], more: false, reading: false, why: "No." }), { is: "unknown" });
   assert.deepEqual(share({ limits: [], more: false, reading: true }), { is: "asking" });

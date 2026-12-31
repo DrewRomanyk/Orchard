@@ -1,5 +1,6 @@
 // Changes something at GitHub. Each action looks first, and has GitHub compare what GitHub can compare.
 import { graphql, Refused, send } from "./github.mjs";
+import { heldBy, LABELS } from "./labels.mjs";
 import { isMarked, look, marked, methods } from "./look.mjs";
 
 const NOW = `id number state isDraft headRefOid baseRefName isInMergeQueue isMergeQueueEnabled mergeStateStatus
@@ -21,21 +22,55 @@ const WHY_NOT = {
 };
 
 let permission;
+let stillFree = async () => {};
 let written = false;
-async function write(...request) {
+let prepareMerge;
+async function beforeWrite() {
+  if (prepareMerge) await permission(true);
+  await stillFree();
   await permission();
+}
+
+async function write(...request) {
+  await beforeWrite();
   written = true;
   return send(...request);
 }
 
 async function mutate(...request) {
-  await permission();
+  await beforeWrite();
   written = true;
   return graphql(...request);
 }
 
 function no(why) {
   throw new Refused(why);
+}
+
+/** Orchard remembers this one, because the label can be gone before it looks again. */
+class Held extends Refused {
+  constructor(why, version) {
+    super(why);
+    this.version = version;
+  }
+}
+
+/**
+ * After Orchard records the action and before it gives permission to send.
+ * GitHub has no way to merge only if a label is not there. Nor does it compare the commit for a comment that a bot
+ * waits for.
+ */
+async function notHeld(host, id, version, settings) {
+  const { node, hidden } = await graphql(host, `query($id: ID!) { node(id: $id) { ... on PullRequest { headRefOid ${LABELS} } } }`, { id });
+  // A hold first: Orchard has to hear of it for the new commit too, because it can be gone before the next look.
+  const { on, by } = heldBy(node ?? {}, hidden, settings);
+  checkHold({ on, by }, node?.headRefOid);
+  if (node?.headRefOid !== version) no("Somebody changed it since you looked. Nothing was merged.");
+}
+
+function checkHold({ on, by }, commit) {
+  if (on) throw new Held(`It is on hold: ${by}. Nothing was merged.`, commit);
+  if (on === null) no("GitHub does not show all of its labels, so nobody can tell whether it is on hold. Nothing was merged.");
 }
 
 const actions = {
@@ -64,7 +99,7 @@ const actions = {
     return { says: `GitHub waits for a review of: ${names.join(", ")}` };
   },
 
-  async merge({ host, pr, path, version, method, base, despite = "" }) {
+  async merge({ host, pr, path, version, method, base, despite = "", settings }) {
     if (pr.baseRefName !== base) no(`Its target branch is ${pr.baseRefName} now, and not ${base}.`);
     if (pr.state === "MERGED") return { says: `It was merged into ${base} already.`, version };
     if (pr.state === "CLOSED") no("It was closed.");
@@ -73,11 +108,12 @@ const actions = {
     // GitHub would let an administrator merge past the rules without a word.
     if (WHY_NOT[pr.mergeStateStatus]) no(WHY_NOT[pr.mergeStateStatus]);
     if (pr.mergeStateStatus === "UNSTABLE") {
-      const { version: seen, fields } = await look(host, pr.id, 1_000_000);
+      const { version: seen, fields } = await look(host, pr.id, 1_000_000, [], settings, checkHold);
       if (seen !== version) no("GitHub answered about the checks of another commit. Look at it again.");
       const unnamed = (fields.not_passed ?? "").split("; ").filter((name) => name && !despite.split("; ").includes(name));
       if (unnamed.length) no(`These checks did not pass, and the question did not name them: ${unnamed.join("; ")}`);
     }
+    if (!pr.isMergeQueueEnabled && !methods(pr.repository).includes(method)) no(`The repository does not allow this way to merge, only: ${methods(pr.repository).join(", ")}.`);
     if (pr.isMergeQueueEnabled) {
       const { enqueuePullRequest } = await mutate(
         host,
@@ -86,7 +122,6 @@ const actions = {
       );
       return { says: `It is not merged yet. It waits in line for ${base}, at place ${enqueuePullRequest.mergeQueueEntry.position}.`, version, asked: true };
     }
-    if (!methods(pr.repository).includes(method)) no(`The repository does not allow this way to merge, only: ${methods(pr.repository).join(", ")}.`);
     const { sha } = await write(host, "PUT", `${path}/pulls/${pr.number}/merge`, { sha: version, merge_method: method });
     return { says: `It is merged into ${base}, as commit ${sha.slice(0, 10)}.`, version };
   },
@@ -106,17 +141,24 @@ const actions = {
   },
 };
 
-export async function act(host, id, { artifact: { version }, action, input, operation, account }, mayI) {
+export async function act(host, id, { artifact: { version }, action, input, operation, account, settings, merges }, mayI) {
   permission = mayI;
+  prepareMerge = merges || action === "merge";
+  // A comment can merge too, where a bot does it.
+  if (prepareMerge) stillFree = () => notHeld(host, id, version, settings);
   try {
     const pr = account ? await checked(host, id, account) : await ask(host, id, NOW);
     if (!pr) return { accountChanged: "The signed-in account changed. Check again." };
-    if (pr.headRefOid !== version) no("Somebody changed it since you looked.");
+    if (pr.headRefOid !== version) {
+      await stillFree();
+      no("Somebody changed it since you looked.");
+    }
     const path = `/repos/${pr.repository.nameWithOwner}`;
-    const did = await actions[action]({ ...input, host, pr, path, version, operation });
+    const did = await actions[action]({ ...input, host, pr, path, version, operation, settings });
     if (!written) await permission();
     return { did };
   } catch (error) {
+    if (error instanceof Held) return { held: error.version ? { says: error.message, version: error.version } : error.message };
     return written && !(error instanceof Refused) ? { unsure: error.message } : { refused: error.message };
   }
 }

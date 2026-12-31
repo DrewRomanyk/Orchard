@@ -18,6 +18,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Have one change built, reviewed, repaired and merged while I am away | [`review-loop`](review-loop.rs), the whole story at [a made-up review service](review-service), with a killed Host. It says where Orchard still needs a tap. |
 | Know whether what I merged is live | [`merged-is-live`](merged-is-live.rs), with a small kind of its own. The deployments of GitHub have their own tests in [the kind](../kinds/deployment/README.md#tests) |
 | Let a new flag open step by step by itself, and go off when a number turns bad | [`open-a-flag`](open-a-flag.rs), with files as the flag, its number and its log, played agents that read the log, and a clock that the test turns. [`open-step-by-step`](open-step-by-step.rs) has everything that can go wrong with the time, a lost answer, a second Host or somebody's hand, without programs |
+| Have a flag that everyone has taken out of the code, and delete it once that runs everywhere | [`end-of-a-flag`](end-of-a-flag.rs), with everything that can change between the page and the tap, everybody who must not delete it, a lost answer, two flags of which one stays, and data from before |
 | Let an agent ask for a pull request, and decide which ones leave without my tap | [`ask-to-open`](ask-to-open.rs), with a stop at each point |
 | Approve a design and find its work as a draft, with every repair on it | [`draft-from-a-design`](draft-from-a-design.rs), with a stop at each point and everything that ends that yes |
 | Trust a check, whatever the one before it did | [`held-checks`](held-checks.rs) |
@@ -52,7 +53,6 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 |---|---|
 | Sign in, and keep other pages and programs out | [`sign-in`](sign-in.rs) |
 | Let a model work, ask and finish through MCP | [`worker-tools`](worker-tools.rs), with the real `orchard mcp` |
-| Keep an agent in a closed room | [`closed-room`](closed-room.rs). Linux only. |
 
 **In the store,** over two connections to one SQLite file, with restarts and cut writes. Everything around the store is a stand-in: the Host, the Lead, workers, git, checks and services.
 
@@ -76,6 +76,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Accept the Lead's list of new tasks with one tap, without what I leave out, or nothing of it | [`accept-a-list`](accept-a-list.rs) |
 | Let the Lead accept results, and stay the one who decides | [`who-accepts`](who-accepts.rs) for the setting, [`lead-accepts`](lead-accepts.rs) for each answer |
 | Say no or change a right while somebody asks for a pull request | [`a-right-to-open`](a-right-to-open.rs) |
+| Hold the merge of one change, and know that nothing merges that nobody checked and reviewed | [`hold-a-merge`](hold-a-merge.rs) |
 | End work for good, and only for what I saw | [`end-an-initiative`](end-an-initiative.rs) |
 | Take up again what I had put aside, and start its agent myself | [`taken-up-again`](taken-up-again.rs), and with programs in [`act-on-an-artifact`](act-on-an-artifact.rs) |
 | Pause a project, and let only chosen tasks go on | [`pause-a-project`](pause-a-project.rs) |

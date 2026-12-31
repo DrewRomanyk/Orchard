@@ -7,6 +7,7 @@ use crate::{
     board::{Board, New, settle, tick},
     came_back,
     commands::{Refusal, Tap, Tapped, Touches},
+    holds,
     initiatives::open_for,
     lead_accepts::{Which, not_offered, to_owner},
     rollouts::{self, RolloutEnd, RolloutsOf, watched},
@@ -138,6 +139,7 @@ impl Store {
         .bind(task)
         .execute(&mut *tx)
         .await?;
+        crate::flag_ends::changed(&mut tx, space, Some(task), None).await?;
         settle(&mut tx, space, &[task], New::default()).await?;
         let project = project_of(&mut tx, space, task).await?;
         artifact_links::ends_waits(&mut tx, space, task, None, DROPPED).await?;
@@ -162,6 +164,7 @@ pub(crate) async fn cancel(
     crate::draft_rights::end(tx, (tap.space, task), tap.owner).await?;
     // Afterwards the queue has none of them, and the task can come back.
     to_owner(tx, tap.space, Which::OfTask(task), DROPPED).await?;
+    holds::mark_work(tx, tap.space, ("t.id", task)).await?;
     sqlx::query("INSERT INTO drops(space,task,at,by,note,initiative) VALUES (?,?,?,?,?,?)")
         .bind(tap.space)
         .bind(task)

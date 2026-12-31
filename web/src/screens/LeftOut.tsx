@@ -1,10 +1,12 @@
+import { Commit } from "../ui/comparison.tsx";
 import * as paths from "../api/paths.ts";
 import type { BringBack, LeaveOut, Task, WaitLine } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
-import { list, short } from "../ui/words.ts";
+import { list } from "../ui/words.ts";
+import { Effects, endingFacts } from "./Wish.tsx";
 import { delivered } from "./Drop.tsx";
 import { approved, designChanged, LEFT_OUT, leftOut } from "./facts.ts";
 import { ToTask, useOthers } from "./Waits.tsx";
@@ -32,8 +34,8 @@ export function GoOn({ task, rest }: { task: Task; rest: NonNullable<Task["rest"
   const waiting = useWaiting(task);
   const last = task.phaseDetails.find((p) => p.result?.id === rest.resultId);
   const phases = task.phaseDetails.filter((p) => rest.phaseIds.includes(p.id)).map(({ id, name }) => ({ id, name }));
-  const shown = useShown(waiting && { design: approved(task), rest, commit: last?.result?.commit, phases, waiting }, {
-    design: designChanged, rest: "what you would go on without", commit: "the accepted commit", phases: "the names of its phases",
+  const shown = useShown(waiting && { design: approved(task), rest, effects: endingFacts(task.afterEnding), commit: last?.result?.commit, phases, waiting }, {
+    design: designChanged, effects: "what going on does", rest: "what you would go on without", commit: "the accepted commit", phases: "the names of its phases",
     waiting: (was, now) => (now.some(({ id, waits }) => waits.some(({ says }) => !was.find((other) => other.id === id)?.waits.some((one) => one.says === says))) ? "the tasks that wait for this one" : undefined),
   });
   const frees = waiting?.some(({ waits }) => waits.some(({ until }) => until === "accepted"));
@@ -41,7 +43,7 @@ export function GoOn({ task, rest }: { task: Task; rest: NonNullable<Task["rest"
   const title = <>Go on without <Inert text={names} /></>;
   return (
       <>
-        <p>No agent does <Inert text={names} />. The task then counts as accepted with the result of <Inert text={last?.name ?? "the phase before"} />{last?.result && <> at <code>{short(last.result.commit)}</code></>}. The task says that {phases.length === 1 ? "this was" : "these were"} left out, and so does the text that Orchard proposes for a pull request.</p>
+        <p>No agent does <Inert text={names} />. The task then counts as accepted with the result of <Inert text={last?.name ?? "the phase before"} />{last?.result && <> at <Commit task={task} phase={last} commit={last.result.commit} /></>}. The task says that {phases.length === 1 ? "this was" : "these were"} left out, and so does the text that Orchard proposes for a pull request.</p>
         <p>You can bring {phases.length === 1 ? "it" : "them"} back until something of the task was sent or merged.</p>
         {waiting && waiting.length > 0 && (
           <div className="note">
@@ -51,8 +53,9 @@ export function GoOn({ task, rest }: { task: Task; rest: NonNullable<Task["rest"
             <ul className="pl-4.5">{waiting.map(({ id, title, waits }) => <li key={id}><ToTask id={id} title={title} />. <span className="text-sm"><Inert text={waits.map(({ says }) => says).join(" ")} /></span></li>)}</ul>
           </div>
         )}
+        {task.afterEnding && <Effects after={task.afterEnding} tap="accept" title="After you go on" />}
         <Act change={change} shown={shown} onAct={(was) =>
-          void change.send<Task, LeaveOut>(paths.task(task.id) + "/leave-out", { rest: was.rest }, {
+          void change.send<Task, LeaveOut>(paths.task(task.id) + "/leave-out", { rest: was.rest, effects: was.effects }, {
             say: `You went on without ${names}`, shows: paths.read.task(task.id), focus: "title",
           })}><span>{title}</span></Act>
       </>

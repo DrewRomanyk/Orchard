@@ -219,9 +219,19 @@ function scheduled({ rollouts, rolloutPlans }: Task): PhaseStep[] {
   // Its schedule can get another yes, but that says nothing about how far the flag is.
   if (moved.length === 0 && rollouts.some(({ state }) => state === "left")) return [];
   const all = moved.length > 0 ? moved : (rolloutPlans?.plans ?? []).map((plan) => ({ ...plan, id: plan.flag, state: undefined }));
-  return all.flatMap(({ id, flag, steps, state }) => steps.map(({ share, is }, i): PhaseStep => ({
-    key: `${id}-${i}`, word: all.length > 1 ? `${flag}: ${share}` : share, is: is === "over" ? "past" : is === "now" ? "now" : "later", ...(is === "now" && { opens: state === "opens" }),
-  })));
+  const stands = { over: "past", now: "now", next: "later" } as const;
+  return all.flatMap((one) => {
+    const { id, flag, steps, state } = one;
+    const end = "end" in one && one.end && !one.end.kept ? one.end : undefined;
+    const named = (word: string) => (all.length > 1 ? `${flag}: ${word}` : word);
+    return [
+      ...steps.map(({ share, is }, i): PhaseStep => ({ key: `${id}-${i}`, word: named(share), is: is ? stands[is] : "later", ...(is === "now" && { opens: state === "opens" }) })),
+      ...(end ? [
+        { key: `${id}-code`, word: named("Out of the code"), is: stands[end.outOfCode] },
+        { key: `${id}-gone`, word: named("Delete the flag"), is: stands[end.deleted] },
+      ] : []),
+    ];
+  });
 }
 
 export function rolloutSteps(task: Task): PhaseStep[] {
@@ -259,7 +269,7 @@ export function asksAt(task: Task, { kind, phaseId, artifactId }: Pick<InboxItem
     const about = task.artifacts.find(({ artifact }) => artifact.id === artifactId)?.artifact;
     return about && (isPull(about) ? "pull-request" : isFlag(about) ? "rollout" : undefined);
   }
-  if (kind === "pull_request" || kind === "wish" || kind === "to_open" || kind === "to_settle") return "pull-request";
+  if (kind === "pull_request" || kind === "wish" || kind === "to_open" || kind === "to_merge" || kind === "to_settle") return "pull-request";
   const phase = task.phaseDetails.find(({ id }) => id === phaseId);
   if ((kind === "result" || kind === "branch") && phase && isLast(task, phase)) return "ok";
   return phase && `phase-${phase.id}`;

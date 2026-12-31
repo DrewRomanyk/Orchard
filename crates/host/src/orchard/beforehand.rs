@@ -496,7 +496,7 @@ impl Orchard {
 /// What keeps an account from starting this, as far as the store knows.
 pub(super) fn may_use(one: &ToStart, account: &AccountView) -> Reply<()> {
     if one.limited {
-        let why = format!("{} has reached its limit for now.", account.name);
+        let why = show::reached_limit(&account.name);
         return Err(Refusal::new(Problem::Blocked, why));
     }
     match account.budget {

@@ -18,7 +18,7 @@ import { useRead, useSay } from "../ui/use.ts";
 import { ArchiveArea, useArchiving } from "./Archived.tsx";
 import { leadPanel } from "./about.ts";
 import { addressOf } from "./Chip.tsx";
-import { OpenLink } from "./OpenLink.tsx";
+import { Address } from "./OpenLink.tsx";
 import { AT_WORK, Until, usePutAway } from "./Threads.tsx";
 
 // The one menu of a task, a thread, a project and a chip. It allows nothing: each entry is something that the page does elsewhere,
@@ -94,6 +94,11 @@ function Of(has: Has) {
   const { about } = has.at;
   const dot = about.indexOf("."), id = about.slice(dot + 1);
   switch (about.slice(0, dot)) {
+    case "changes": return <Menu {...has} name="Changes">
+      <PanelItem panel={about}>Open in the panel</PanelItem>
+      <DropdownMenuLink href={withPanel(location.hash, about)} target="_blank" rel="noopener noreferrer">Open in new tab</DropdownMenuLink>
+      <CopyLink address={new URL(withPanel(location.hash, about), location.href).href} close={() => has.setOpen(false)} />
+    </Menu>;
     case "initiative": return <OfInitiative {...has} id={id} />;
     case "task": return <OfTask {...has} id={id} />;
     case "thread": return <OfThread {...has} id={id} />;
@@ -257,18 +262,21 @@ function KnownProject({ project, ...has }: Has & { project: Project }) {
 
 function OfArtifact({ of, ...has }: Has & { of: string }) {
   const [taskId, id] = readOf(of);
-  const one: ArtifactSummary | undefined = useRead(paths.read.artifacts).value?.find((one) => one.id === id);
-  const [asked, ask] = useState<string>();
+  const all = useRead(paths.read.artifacts).value;
+  const match = all?.filter((one) => one.id === id);
+  const now = match?.length === 1 ? match[0] : undefined;
+  // A live refresh must not retarget an open menu under a pointer.
+  const [one, keep] = useState<ArtifactSummary | undefined>(now);
+  if (!one && now) keep(now);
   if (!one) return null;
-  const words = ofArtifact(one), { address } = words, { from } = has.at;
+  const words = ofArtifact(one), { address } = words;
+  const panel = taskId && one.links.some((link) => link.taskId === taskId) ? `artifact.${of}` : undefined;
+  const copy = panel ? new URL(withPanel(location.hash, panel), location.href).href : address;
   return (
-    <>
-      <Menu {...has} name={inOneLine(words)}>
-        {taskId && <PanelItem panel={`artifact.${of}`}>Open in the panel</PanelItem>}
-        {address !== undefined && <DropdownMenuItem onClick={() => ask(address)}>Open outside…</DropdownMenuItem>}
-        {address !== undefined ? <><DropdownMenuSeparator /><CopyLink address={address} close={() => has.setOpen(false)} /></> : <p className="px-2 py-1 text-xs text-muted-foreground">It has no address outside.</p>}
-      </Menu>
-      <OpenLink url={asked} close={() => ask(undefined)} instead={() => (from.isConnected ? from : null)} />
-    </>
+    <Menu {...has} name={inOneLine(words)}>
+      {panel && <PanelItem panel={panel}>Open in the panel</PanelItem>}
+      {address && <><div className="max-w-64 px-2"><Address url={address} /></div><DropdownMenuLink href={address} target="_blank" rel="noopener noreferrer">Open outside</DropdownMenuLink></>}
+      {copy ? <><DropdownMenuSeparator /><CopyLink address={copy} close={() => has.setOpen(false)} /></> : <p className="px-2 py-1 text-xs text-muted-foreground">It has no address outside.</p>}
+    </Menu>
   );
 }

@@ -30,6 +30,7 @@ Without a sign-in that it can reach, the kind opens no pull request either. In t
 | `review` | `reviewDecision`. GitHub can still count an approval of an older commit. |
 | `approvals` | Approvals of the newest commit by people who may write. Everybody with an account can approve, and apps can too, and that does not count here. An account of a machine that is no app looks like a person. |
 | `asked_without_approval` | How many people and teams were asked for a review and have not approved the newest commit since. See [below](#who-was-asked-and-has-not-approved). |
+| `on_hold`, `held_by` | Whether a label says that nobody should merge it, and who set that. See [below](#on-hold). |
 | `in_queue` | The merge queue. It has a way to merge of its own, whatever was chosen. |
 | `changedAt` | `updatedAt`. A push moves it, also one that brings an earlier commit back. An answer with an earlier one than the last is [an old answer](../../contracts/artifact/README.md#an-old-answer). |
 
@@ -42,6 +43,14 @@ Without a sign-in that it can reach, the kind opens no pull request either. In t
 - **The panel names them** below "Reviews", because a rule can wait for somebody who is not on GitHub's list any more.
 - If a list is cut off or somebody asked is not shown, the number is unknown, and nothing happens by itself.
 - **A team needs the right `read:org`.** Without it GitHub shows `null` for the team. `gh auth refresh --scopes read:org` adds it, and a token of your own needs "Members: read" of the organization. We have not seen a real team's review yet, only recorded answers.
+
+## On hold
+
+**The setting `hold_labels` has the words that count,** with commas between them. The owner can have others for a repository. A label holds if one of them stands in it as whole words side by side, whatever the case and the signs: `do not merge` finds `Do-Not-Merge`, `DoNotMerge` and `donotmerge`, and `hold` finds `status: on-hold` and no `threshold`. `onhold` is one word, so `on hold` is an entry of its own. An entry without a letter, such as `🛑`, holds as it stands. A dash alone means that no label holds.
+
+- Who set it is in the last hundred `LabeledEvent` of the timeline. If it is older, the words say that GitHub does not say it.
+- **If GitHub shows only a part of the labels, and none of those holds, it is unknown.** Orchard then merges nothing.
+- `act.mjs` reads the labels and the newest commit once more as the last thing before a merge, also before it puts one in the merge queue and before a comment that Orchard calls a merge, such as `/merge` for a bot. If the commit is another one, nothing goes out. A label that comes later than that is not seen, and in the queue GitHub goes on without Orchard. GitHub compares the commit of a merge once more, but not of a comment.
 
 ## One check by its name
 

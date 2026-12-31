@@ -17,8 +17,12 @@ use cuts::cut_short;
 use desk::*;
 use orchard_core::{
     Budget,
-    artifact::{Asker, Choice, Condition, How, IN_A_ROW, Limit, No, Of, Test, Value, Values, Who},
+    artifact::{
+        Asker, Choice, Condition, Field, How, IN_A_ROW, Limit, No, Of, Test, Type, Value, Values,
+        Who,
+    },
     effective::{Later, Place, Where},
+    merging::MergeOf,
     needs_person::{Action, Level},
 };
 use orchard_store::{
@@ -629,6 +633,28 @@ async fn what_merges_by_another_way_needs_a_person_too() -> Result<()> {
             });
         }
         post.kind.acts.insert(post.does.into(), act);
+        // It is free, checked and reviewed, so only the person is missing.
+        let good = |name: &str, test| Condition {
+            of: Of::Field(name.into()),
+            test,
+        };
+        post.kind.fields.push(Field {
+            name: "on_hold".into(),
+            of: Type::YesNo,
+            per_version: false,
+        });
+        post.kind.merge = Some(MergeOf {
+            hold: "on_hold".into(),
+            unopposed: vec![good("pages", Test::AtLeast(0.0))],
+            checked: vec![good("pages", Test::AtLeast(0.0))],
+            reviewed: vec![good("signed", Test::Is(Value::YesNo(true)))],
+            ..MergeOf::default()
+        });
+        let mut look = signed(1).look();
+        let free = ("on_hold".into(), Value::YesNo(false));
+        look.reading.fields.extend([free]);
+        let at = ("home", &*post.ids.artifact);
+        outside::see_as(&post.desk.store, at, 1, &post.kind, &look).await?;
         post.let_act(Who::ByItself).await?;
         let store = &post.desk.store;
         let kept = store.always_needs_person(tap(), NeedsAt::Space, Action::Merge);
@@ -3607,5 +3633,66 @@ async fn only_the_last_remaining_question_in_a_chain_is_open() -> Result<()> {
     let open = store.open_actions("home").await?;
     assert_eq!(open.len(), 1);
     assert_eq!(open[0].id, first);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_finished_action_stays_visible_until_a_new_reading_even_after_restart() -> Result<()> {
+    let mut post = Post::open().await?;
+    let id = &post.ids.artifact;
+    let before = post
+        .desk
+        .store
+        .artifact("home", id)
+        .await?
+        .unwrap()
+        .artifact;
+    let tapped = done(post.taps(before.reading, None).await?);
+    post.ends(&tapped, ActionState::Did).await?;
+    let done = Some(orchard_store::ActionProgress::Done);
+    assert_eq!(
+        post.desk
+            .store
+            .action_progress("home", &before, SEND)
+            .await?,
+        done
+    );
+    post.desk.restart().await?;
+    let between = post
+        .desk
+        .store
+        .artifact("home", id)
+        .await?
+        .unwrap()
+        .artifact;
+    assert_eq!(
+        post.desk
+            .store
+            .action_progress("home", &between, SEND)
+            .await?,
+        done
+    );
+    post.see(&signed(1)).await?;
+    let after = post
+        .desk
+        .store
+        .artifact("home", id)
+        .await?
+        .unwrap()
+        .artifact;
+    assert_eq!(
+        post.desk
+            .store
+            .action_progress("home", &before, SEND)
+            .await?,
+        done
+    );
+    assert_eq!(
+        post.desk
+            .store
+            .action_progress("home", &after, SEND)
+            .await?,
+        None
+    );
     Ok(())
 }

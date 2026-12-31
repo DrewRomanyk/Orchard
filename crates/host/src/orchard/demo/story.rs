@@ -589,9 +589,9 @@ impl Visitor {
         let account = self.account(&told.account);
         let asks = self.asks(told.asks.clone());
         let by_itself = to == Stand::Approved || told.tries.is_some();
-        let task = self
-            .approve(task, account, &asks, by_itself, told.tries)
-            .await?;
+        // Polling the Host reads the whole task. Keep approval, start and
+        // resume off the nested story frames on a debug worker's stack.
+        let task = Box::pin(self.approve(task, account, &asks, by_itself, told.tries)).await?;
         if to == Stand::Approved {
             return Ok(());
         }
@@ -645,7 +645,7 @@ impl Visitor {
                 self.start(&now, position, account, &asks).await?;
             }
             let done = self.wait(&task, position, is_proposed).await?;
-            self.accept(&done.phase_details[position]).await?;
+            Box::pin(self.accept(&done, position)).await?;
             if told.is_small {
                 self.leave_out_the_rest(&task).await?;
                 break;
@@ -689,6 +689,7 @@ impl Visitor {
             checks_shown: None,
         };
         let approval = Approval {
+            effects: None,
             request_id: Self::tap(),
             revision: 1,
             newest: 1,
@@ -707,7 +708,7 @@ impl Visitor {
             rollouts: None,
         };
         let id = &task.summary.id;
-        self.orchard.approve(&self.owner, id, approval).await
+        Box::pin(self.orchard.approve(&self.owner, id, approval)).await
     }
 
     /// Another task can be merged meanwhile, and then this one starts from something newer. A busy
@@ -739,7 +740,7 @@ impl Visitor {
                 keep: None,
                 design: None,
             };
-            begun = self.orchard.start(&self.owner, &phase.id, start).await;
+            begun = Box::pin(self.orchard.start(&self.owner, &phase.id, start)).await;
             match &begun {
                 Err(refusal) if is_for_now(refusal) => sleep(BETWEEN).await,
                 _ => break,
@@ -775,11 +776,12 @@ impl Visitor {
             newer_base: None,
             design: None,
         };
-        self.orchard.resume(&self.owner, &phase.id, resume).await?;
+        Box::pin(self.orchard.resume(&self.owner, &phase.id, resume)).await?;
         Ok(())
     }
 
-    async fn accept(&self, phase: &Phase) -> Reply<()> {
+    async fn accept(&self, shown: &Task, position: usize) -> Reply<()> {
+        let phase = &shown.phase_details[position];
         let Some(result) = &phase.result else {
             return Ok(());
         };
@@ -789,6 +791,10 @@ impl Visitor {
             attempt: check.attempt,
         };
         let accept = ResultDecision {
+            effects: shown
+                .after_acceptance
+                .as_ref()
+                .map(|after| after.facts(super::super::owner::Acceptance::Plain)),
             request_id: Self::tap(),
             result_id: result.id.clone(),
             commit: result.commit.clone(),
@@ -807,12 +813,16 @@ impl Visitor {
 
     async fn leave_out_the_rest(&self, task: &Task) -> Reply<()> {
         let id = &task.summary.id;
-        let rest = self.orchard.task(id).await?.rest;
+        let shown = self.orchard.task(id).await?;
+        let rest = shown.rest;
         let leave = LeaveOut {
+            effects: shown
+                .after_ending
+                .map(|after| after.facts(super::super::owner::Acceptance::Ending)),
             request_id: Self::tap(),
             rest: rest.expect("its first phase is accepted"),
         };
-        self.orchard.leave_out(&self.owner, id, leave).await?;
+        Box::pin(self.orchard.leave_out(&self.owner, id, leave)).await?;
         Ok(())
     }
 

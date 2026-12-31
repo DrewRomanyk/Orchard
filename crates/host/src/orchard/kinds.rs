@@ -234,6 +234,11 @@ impl Known {
         Some(format!("That works only if {only_if}."))
     }
 
+    /// Whether this merges, with what the owner said already.
+    pub fn merges(&self, kind: (&str, &OfKind), action: &Effective) -> bool {
+        orchard_store::merges(kind, &action.name, &action.fixed_at(None))
+    }
+
     /// Whether it is or was a draft, so that the owner's rules rest there.
     pub fn drafted(&self, there: &ArtifactView) -> Drafted {
         let nothing = Values::new();
@@ -277,18 +282,30 @@ impl Known {
             .collect()
     }
 
-    /// As it is for this artifact.
+    /// As it is for this artifact and its version now. What the owner fixed can name the version, and only
+    /// the words that are sent tell what they do.
     pub fn of_kind(&self, there: &ArtifactView) -> OfKind {
-        self.of_kind_in(self.place(there))
+        self.of_kind_at(self.place(there), Some(&there.version))
     }
 
     pub fn of_kind_in(&self, place: Place<'_>) -> OfKind {
+        self.of_kind_at(place, None)
+    }
+
+    fn of_kind_at(&self, place: Place<'_>, version: Option<&str>) -> OfKind {
         let here = self.at(place);
         let titled = here.fields;
         let reach = |action: &Effective| match (action.from.get("who"), place) {
             (Some(Layer::Place), Place::At(place)) => Reach::Place(place),
             _ => Reach::Everywhere,
         };
+        let rollout_inputs = self.kind.share.as_ref().map(|share| {
+            here.actions
+                .iter()
+                .find(|one| one.name == share.set)
+                .map(|one| one.inputs.clone())
+                .unwrap_or_default()
+        });
         let acts = here.actions.into_iter();
         let acts = acts.filter(|one| one.rests.is_none()).map(|one| {
             let who = one.who.as_ref().zip(self.different.as_ref());
@@ -300,7 +317,7 @@ impl Known {
             });
             let act = CanAct {
                 digest: self.shown(&one),
-                fixed: said_by_owner(&one),
+                fixed: one.fixed_at(version),
                 later: one.later.clone().map(|later| ComesLater {
                     later,
                     holds: one.stands_in_for.is_some() || one.tells_asked,
@@ -326,12 +343,14 @@ impl Known {
                 .collect(),
             events: events.collect(),
             draft: self.kind.draft.clone(),
+            merge: self.kind.merge.clone(),
             sets: (self.kind.actions.iter())
                 .map(|one| (one.name.clone(), one.sets.clone()))
                 .collect(),
             acts: acts.collect(),
             settings: here.settings,
             share: self.kind.share.clone(),
+            rollout_inputs,
             over: self.different.as_ref().map_or(0, |one| one.view.number),
         }
     }
@@ -413,9 +432,13 @@ impl Linked {
         standing.map(|known| known.kind.name.clone()).collect()
     }
 
+    pub fn known(&self, name: &str) -> Option<&Arc<Known>> {
+        self.kinds.as_ref()?.named(name)
+    }
+
     pub fn pull_requests(&self) -> impl Iterator<Item = &ArtifactView> {
         self.artifacts.iter().filter(|one| {
-            let known = self.kinds.as_ref().and_then(|all| all.named(&one.kind));
+            let known = self.known(&one.kind);
             known.is_some_and(|known| known.kind.icon.as_deref() == Some("pull_request"))
         })
     }
@@ -468,14 +491,6 @@ impl AllKinds {
 
 const UNSURE: &str = "Nobody knows for sure where this is, and at some places you changed this action. So it can be \
                       another one than you would want here.";
-
-/// The inputs that nobody else says, because the owner fixed them.
-pub(super) fn said_by_owner(action: &Effective) -> Values {
-    let fixed = action.fixed.iter();
-    fixed
-        .map(|(input, value)| (input.name.clone(), value.clone()))
-        .collect()
-}
 
 /// Each folder in here that says that it is an artifact type.
 fn inside(folder: &Path) -> Vec<PathBuf> {
@@ -560,7 +575,15 @@ impl Orchard {
         let different = self.store.overrides(SPACE).await?;
         let (own, attached) = (self.options.own_kinds.clone(), self.kinds_folder());
         let copied = self.copied_kinds();
-        blocking(move || read(&own, &attached, &copied, yeses, different)).await
+        let all = blocking(move || read(&own, &attached, &copied, yeses, different)).await?;
+        let places: Vec<_> = all
+            .known
+            .iter()
+            .filter(|one| one.kind.contains)
+            .map(|one| one.kind.name.clone())
+            .collect();
+        self.store.deployment_kinds(SPACE, &places).await?;
+        Ok(all)
     }
 
     /// Whether the owner's yes is still there and its files are still those. This is a look and no lock,

@@ -17,7 +17,7 @@ const PULLS = {
   42: { title: "Let the desk pause a pass", head: "9e41d7a2c05b8f3d6e17a4c9b28f50d3718ac642", ends: ["FAILURE"] },
   // GitHub demands a job here that nobody started.
   43: { title: "Read a pass without a network", head: "3c7f90d15e2ab8846f01d9c37a5be2084d61f7c9", ends: ["SUCCESS"], demands: E2E },
-  // Mira approved it. Jo only commented, which is enough for GitHub.
+  // Mira approved all four. Here Jo only commented, which is enough for GitHub.
   44: { title: "Write the name of the gym on the reader", head: "c81e5d0f7a3946b2d8f41c60e97ab35d204e8f16", ends: ["SUCCESS"], isReviewed: true },
 };
 
@@ -67,6 +67,8 @@ function goOn({ jobs }) {
     const runs = runsOf(jobs, name);
     const job = runs.at(-1);
     if (!job || job.conclusion) continue;
+    // A page test must be able to hold the merge before the second look ends the job.
+    if (name === JOB && statSync(new URL("../../keep-bot-running", import.meta.url), { throwIfNoEntry: false })) continue;
     const ends = name === JOB ? PULLS[job.pull].ends : ["SUCCESS"];
     if (job.seen) job.conclusion = ends[Math.min(runs.length, ends.length) - 1];
     job.seen = true;
@@ -76,16 +78,18 @@ function goOn({ jobs }) {
 /** Since when the rule of 44 is there, or nothing before that. */
 const chosenAt = () => statSync(chosen, { throwIfNoEntry: false })?.mtimeMs;
 
-/** Who was asked, and what they said. A comment takes Jo off GitHub's own list, so only the history still names both. */
-function reviewed(url, head, like) {
+/** Nothing merges by itself unless somebody approved it. Where two were asked, a comment takes Jo off GitHub's own list, so only the history still names both. */
+function reviewed(url, { head, isReviewed }, like) {
   const since = chosenAt() ?? Date.now();
   const review = (id, [login, databaseId], state, body, at) => ({
     fullDatabaseId: String(id), state, body, url: `${url}#pullrequestreview-${id}`, createdAt: new Date(at).toISOString(), submittedAt: new Date(at).toISOString(),
     authorCanPushToRepository: true, commit: { oid: head }, author: { __typename: "User", login, databaseId },
   });
   const [mira, jo] = [["mira", 4101], ["jo", 4102]];
+  const first = review(7441, mira, "APPROVED", "", since - 20 * 60_000);
+  if (!isReviewed) return { reviews: list([first]), opinions: list([first]) };
   const all = [
-    review(7441, mira, "APPROVED", "", since - 20 * 60_000),
+    first,
     review(7442, jo, "COMMENTED", "Looks good. I still want to try it with gloves on.", since - 10 * 60_000),
     ...(Date.now() - since >= JO_NEEDS ? [review(7443, jo, "APPROVED", "Gloves work too.", since + JO_NEEDS)] : []),
   ];
@@ -98,8 +102,15 @@ function reviewed(url, head, like) {
 const list = (nodes) => ({ totalCount: nodes.length, pageInfo: { hasNextPage: false, hasPreviousPage: false, endCursor: null }, nodes });
 const byGitHub = { databaseId: 15368, name: "GitHub Actions" };
 
+/** Only a test or somebody who shows a hold writes labels into the file. */
+const labels = (names = [], like) => ({
+  labels: list(names.map((name) => ({ name }))),
+  labeled: list(names.map((name) => ({ createdAt: like.createdAt, label: { name }, actor: { login: "mira" } }))),
+});
+
 /** `like` is another pull request, for everything that is the same here. */
-function shown(number, { comments, jobs }, like) {
+function shown(number, all, like) {
+  const { comments, jobs } = all;
   const { title, head, demands, isReviewed } = PULLS[number];
   const url = link(number);
   const newest = [E2E, JOB].flatMap((name) => runsOf(jobs, name).slice(-1));
@@ -114,10 +125,10 @@ function shown(number, { comments, jobs }, like) {
   const began = like.createdAt;
   return {
     ...like, id: idOf(number), number, title, url, body: "In this repository only the bot merges, once somebody writes `/merge`.", headRefOid: head, headRefName: `doors/${number}`, isDraft: false,
-    state: merged ? "MERGED" : "OPEN", mergeStateStatus: merges, reviewDecision: null,
+    state: merged ? "MERGED" : "OPEN", isInMergeQueue: !!all.queued, mergeStateStatus: merges, reviewDecision: null,
     headRepositoryOwner: { login: "ridgeline" }, repository: { ...like.repository, nameWithOwner: PLACE },
-    baseRef: { ...like.baseRef, branchProtectionRule: demands ? { requiredStatusChecks: [{ context: demands, app: null }] } : null }, labels: { nodes: [] },
-    reviewRequests: list([]), asked: list([]), reviews: list([]), opinions: list([]), threads: list([]), ...(isReviewed && reviewed(url, head, like)),
+    baseRef: { ...like.baseRef, branchProtectionRule: demands ? { requiredStatusChecks: [{ context: demands, app: null }] } : null }, ...labels(all.labels, like),
+    reviewRequests: list([]), asked: list([]), threads: list([]), ...reviewed(url, PULLS[number], like),
     comments: list(comments.map((one) => ({ ...one, isMinimized: false, url: `${url}#issuecomment-${one.fullDatabaseId}`, author: { __typename: "User", login: "you", databaseId: 4100 }, viewerDidAuthor: true }))),
     statusCheckRollup: { commit: { checkSuites: list([]) }, contexts: list([
       check({ name: "Tests", conclusion: tests, at: began, id: 1 }),

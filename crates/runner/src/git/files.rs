@@ -555,7 +555,7 @@ pub fn read_file(folder: &Path, path: &str, most: u64) -> std::result::Result<Ve
 
 /// Whether the name that opened it is still there. Asked after the number of its names was one: then
 /// that one is this. Else a second name of a file elsewhere could be gone by the time they are
-/// counted. A Mac has no such answer, so there only the closed room stands before it.
+/// counted. A Mac has no such answer.
 #[cfg(target_os = "linux")]
 fn is_still_named(file: &File) -> bool {
     use std::os::{fd::AsRawFd, unix::ffi::OsStrExt};

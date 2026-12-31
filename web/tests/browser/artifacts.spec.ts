@@ -358,7 +358,7 @@ test("an artifact is added with a link, and a kind that waits says so", async ({
   await audit(page);
   await field.fill("https://github.example/orchard/orchard/pull/7");
   await field.press("Enter");
-  const pull = page.getByText("Pull request, github.example/orchard/orchard/pull/7");
+  const pull = page.getByText("Pull request, https://github.example/orchard/orchard/pull/7");
   await expect(pull).toBeVisible();
   await field.fill("/home/kim/flags.json#menu");
   await expect(pull).toBeHidden();
@@ -1448,8 +1448,12 @@ test("what decides in a dialog is in sight on a phone, and never covers the end 
   await inSight(ask.getByRole("button", { name: "Let this happen" }), would.getByRole("listitem").last());
   expect(orchard.sent().slice(sent).map(({ path }) => path).filter((path) => path.includes("override"))).toEqual(["/api/kinds/orchard%2Fpull-request/override/look"]);
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Open outside" }).click();
-  await inSight(ask.getByRole("link", { name: "Open", exact: true }), ask.getByText("https://example.com/"));
+  const external = page.getByRole("link", { name: "Open outside" });
+  await expect(external).toHaveAttribute("href", orchard.mock.artifacts.get("art-pull").link!);
+  await expect(page.getByText("https://example.com/").first()).toBeVisible();
+  await external.focus();
+  await expect(external).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
 });
 
 /** What the owner chose for the merge at the place of the pull request. */
@@ -2052,10 +2056,10 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(page.getByText("Deployment (2)", { exact: true })).toBeVisible();
     await audit(page);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
-    // It opens only after a question, like every address of somebody else.
-    await said.getByRole("button", { name: "Open the change 9f31c2e outside" }).click();
-    await expect(question(page)).toContainText("github.example");
-    await page.keyboard.press("Escape");
+    const change = said.getByRole("link", { name: "Open the change 9f31c2e outside" });
+    await expect(change).toHaveAttribute("href", mine!.link!);
+    await expect(change).toHaveAttribute("rel", "noopener noreferrer");
+    await expect(said).toContainText(mine!.link!);
 
     Object.assign(mine!, { is: "cannot_tell", says: "The last look could not read it. The last answer was yes." });
     Object.assign(place, { state: "unknown", why: "GitHub does not show this place any more.", whySince: new Date().toISOString() });

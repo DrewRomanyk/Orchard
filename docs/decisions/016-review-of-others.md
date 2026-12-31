@@ -23,11 +23,11 @@ A workflow with one phase that only reads. It starts at the commit of the pull r
 
 ## The code of somebody else
 
-- **The project's checks run it** in [their closed room](../../crates/runner/README.md): no network, no sign-ins. It can read the package caches that all projects share. If the branch is in somebody else's copy, the checks are off until the owner turns them on for this review. A check that opens this computer's own network never runs here.
-- **The reviewer is told not to run it. That is only a sentence.** Its commands have no network and no sign-in, and it gets no `gh`. An agent through a plugin works with all that the owner can reach, so Orchard refuses one for a branch in somebody else's copy.
+- **The project's checks run it** in [their sandbox](../../crates/runner/README.md#checks): no network, no sign-ins. It can read the package caches that all projects share. If the branch is in somebody else's copy, the checks are off until the owner turns them on for this review. A check that opens this computer's own network never runs here.
+- **The reviewer is told not to run it. That is only a sentence.** Its commands have no network and no sign-in, and it gets no `gh`.
 - **A text can give orders.** The strongest are files that a coding tool follows by itself, such as `AGENTS.md` or `.claude`. The reviewer's folder has those [as they were](../../crates/runner/src/adapter/steers.rs) where the branch left its base. What the pull request makes of them is only in the diff. So that folder is not exactly the commit, and no save may come from it.
 - **A pull request can hide code from its reviewer,** with `.gitattributes`, a zero byte or `.gitignore`. A setting shows binary files as text, and the skill says to search all files.
-- **Settings for mise can start any command,** so the reviewer's commands get two variables with which mise trusts nothing there. An agent through a plugin is only asked to set them. A reviewer who takes them away can still start the author's code.
+- **Settings for mise can start any command,** so the reviewer's commands get two variables with which mise trusts nothing there. A reviewer who takes them away can still start the author's code.
 - **No Lead and no connected tool reads what such a review says,** if the branch is in somebody else's copy. A question of the reviewer can carry the author's words. It goes to the owner. The title of the task has only the number in it.
 - **Only the owner accepts a review,** whatever they set for other phases, because its author can steer what the reviewer says. Nobody can open it with "Try it", which would run a stranger's program beside the owner's.
 - **What remains.** A comment in the code can still talk a reviewer into something, and an instruction file can point to another file that the pull request changes. So a review stays an opinion, and decides nothing.

@@ -92,6 +92,87 @@ pub struct AccountView {
     pub keeps: Option<u8>,
 }
 
+/// What the owner is waiting for, in Unix seconds. Recovery can come before the reset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AskAfterLimit {
+    At(i64),
+    Over,
+}
+
+#[derive(Default)]
+pub struct LimitWaits {
+    pub by_account: BTreeMap<String, Vec<LimitWait>>,
+    asks: BTreeMap<String, (i64, AskAfterLimit)>,
+    starts: BTreeMap<String, (i64, String)>,
+}
+
+impl LimitWaits {
+    /// The account whose limit holds this approved start, while it still follows this worker.
+    pub fn held_start(&self, phase: &PhaseSummary) -> Option<&str> {
+        let (follows, account) = self.starts.get(&phase.id)?;
+        (*follows == phase.run.as_ref().map_or(0, |run| run.generation)).then_some(account)
+    }
+
+    /// An answer read for an earlier worker never describes its replacement.
+    pub fn ask(&self, phase: &PhaseSummary) -> Option<AskAfterLimit> {
+        let (generation, ask) = self.asks.get(&phase.id)?;
+        (*generation == phase.run.as_ref()?.generation).then_some(*ask)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reserve {
+    pub left: Option<u8>,
+    pub keeps: u8,
+    pub resets: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WaitingFor {
+    Until(i64),
+    Reserve(Reserve),
+}
+
+/// A current wait, independent of whether the tool can name its window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LimitWait {
+    pub task: String,
+    pub phase: String,
+    pub title: String,
+    pub step: String,
+    pub model: Option<String>,
+    pub why: WaitingFor,
+}
+
+/// A new hit can move a known reset later. A guess cannot make a promise, and a
+/// successful run on this model can release it before the reported reset.
+fn ask_after_limit(
+    row: &SqliteRow,
+    choice: Option<&AfterLimitView>,
+    hit: Option<&AtLimit>,
+    now: i64,
+) -> Result<Option<AskAfterLimit>> {
+    let reset: i64 = row.try_get("limited_until")?;
+    if !(1..=253_402_300_799).contains(&reset) {
+        return Ok(None);
+    }
+    let default = choice.is_none_or(|one| {
+        one.needs.is_some() && one.step == orchard_core::limit::Step::Reset
+            || matches!(
+                one.next,
+                crate::NextAfterLimit::Asks(crate::WhyAsks::Over(_))
+            )
+    });
+    let Some(hit) = hit else {
+        let ended: Option<i64> = row.try_get("ended")?;
+        return Ok(ended
+            .is_some_and(|at| at < reset)
+            .then_some(AskAfterLimit::Over));
+    };
+    let at = if hit.guessed { reset } else { hit.until_at };
+    Ok((default && at > now).then_some(AskAfterLimit::At(at)))
+}
+
 /// What a tap on such an account rests on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PaidByUse {
@@ -1100,6 +1181,17 @@ impl Store {
         space: &str,
         who: impl Fn(&str) -> Option<String>,
     ) -> Result<Vec<AccountView>> {
+        let mut tx = self.0.begin().await?;
+        let active = limits(&mut *tx, space, 0).await?;
+        Self::account_views(&mut tx, space, who, &active).await
+    }
+
+    async fn account_views(
+        tx: &mut SqliteConnection,
+        space: &str,
+        mut who: impl FnMut(&str) -> Option<String>,
+        limits: &Limits,
+    ) -> Result<Vec<AccountView>> {
         type Row = (
             String,
             String,
@@ -1111,9 +1203,7 @@ impl Store {
             Option<String>,
             Option<u8>,
         );
-        let mut tx = self.0.begin().await?;
-        let limits = limits(&mut *tx, space, 0).await?;
-        let mut chosen = choices(&mut tx, space).await?;
+        let mut chosen = choices(tx, space).await?;
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT id,name,kind,budget,balanced,by_use,choice,plugin,keeps FROM accounts a
             LEFT JOIN plugin_accounts p ON p.space=a.space AND p.account=a.id
@@ -1139,6 +1229,183 @@ impl Store {
                 },
             )
             .collect())
+    }
+
+    /// One snapshot for the task, its inbox row and the account. Only the Host knows the signed-in
+    /// person and the latest reading that still counts for the reserve.
+    pub async fn accounts_with_waits(
+        &self,
+        space: &str,
+        who: impl Fn(&str) -> Option<String>,
+        kept: impl Fn(&AccountView) -> Option<Reserve>,
+    ) -> Result<(Vec<AccountView>, LimitWaits)> {
+        let mut tx = self.0.begin().await?;
+        let active = limits(&mut *tx, space, 0).await?;
+        let mut people = BTreeMap::new();
+        let accounts = Self::account_views(
+            &mut tx,
+            space,
+            |id| {
+                let person = who(id);
+                people.insert(id.to_owned(), person.clone());
+                person
+            },
+            &active,
+        )
+        .await?;
+        let reserves: BTreeMap<_, _> = accounts
+            .iter()
+            .filter_map(|a| Some((a.id.as_str(), kept(a)?)))
+            .collect();
+        // An approval, answer or retry replaces the last run's wait, even after its reset
+        // and even if the new start needs a person instead.
+        let mut starts = BTreeMap::new();
+        let mut pending = BTreeMap::new();
+        {
+            let mut add = |phase: String,
+                           account: String,
+                           person: Option<String>,
+                           asks: Asks,
+                           counts: bool| {
+                // An approval names its own plan, even if another one is signed in now.
+                let held = active.for_model(&account, person.as_deref(), asks.model.as_deref());
+                let why = held.map(|h| WaitingFor::Until(h.until_at)).or_else(|| {
+                    let reserve = reserves.get(account.as_str())?;
+                    counts.then(|| WaitingFor::Reserve(reserve.clone()))
+                });
+                if let Some(why) = why {
+                    pending.insert(phase, (account, asks.model, why));
+                }
+            };
+            for one in crate::beforehand::ready(&mut tx, space, None, Some(&active)).await? {
+                starts.insert(one.phase.clone(), one.follows);
+                if one.needs.is_none() {
+                    add(
+                        one.phase,
+                        one.account,
+                        one.signed_in,
+                        one.asks,
+                        !one.answers,
+                    );
+                }
+            }
+            if !active.0.is_empty() || !reserves.is_empty() {
+                for one in crate::artifact_links::news_for_limits(&mut tx, space, &active).await? {
+                    if !starts.contains_key(&one.phase) {
+                        add(one.phase, one.account, None, one.asks, true);
+                    }
+                }
+            }
+        }
+        // Only a pending start or a latest run that hit a limit can wait. In particular, the
+        // account page needs neither the results nor the history of the other tasks.
+        let rows = sqlx::query(
+            "WITH candidates AS (
+                SELECT value AS phase FROM json_each(?2)
+                UNION SELECT phase FROM runs r WHERE space=?1 AND limited_until IS NOT NULL
+                    AND ending='failed' AND generation=(SELECT max(w.generation) FROM workers w
+                        WHERE w.space=r.space AND w.phase=r.phase))
+            SELECT t.id, t.title, p.id AS phase, p.name, r.account, r.asked_model, r.signed_in,
+                r.generation, r.limited_until, unixepoch(r.ended_at) AS ended
+            FROM candidates c JOIN phases p ON p.space=?1 AND p.id=c.phase
+            JOIN tasks t ON t.space=p.space AND t.id=p.task
+            JOIN plans b ON b.space=t.space AND b.task=t.id AND b.done IS NULL
+            LEFT JOIN runs r ON r.space=p.space AND r.phase=p.id AND r.ending='failed'
+                AND r.limited_until IS NOT NULL AND r.generation=(SELECT max(w.generation)
+                    FROM workers w WHERE w.space=p.space AND w.phase=p.id)
+            WHERE NOT EXISTS (SELECT 1 FROM held_tasks h WHERE h.space=t.space AND h.task=t.id)
+                AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=t.space AND d.task=t.id AND d.taken_up IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM archived_projects a WHERE a.space=t.space AND a.project=t.project)
+            ORDER BY t.rowid, p.position"
+        ).bind(space).bind(json(&pending.keys().collect::<Vec<_>>())).fetch_all(&mut *tx).await?;
+        let mut hits = vec![];
+        for row in &rows {
+            if row.try_get::<Option<&str>, _>("account")?.is_some()
+                && !starts.contains_key(row.try_get::<&str, _>("phase")?)
+            {
+                hits.push(row.try_get::<&str, _>("id")?);
+            }
+        }
+        let mut after = if hits.is_empty() {
+            BTreeMap::new()
+        } else {
+            views(&mut tx, space, None).await?
+        };
+        let now: i64 = sqlx::query_scalar("SELECT unixepoch()")
+            .fetch_one(&mut *tx)
+            .await?;
+        let turns = turns(&mut tx, space, &hits, None).await?;
+        let status: BTreeMap<_, _> = turns.into_iter().flat_map(|one| one.phases).collect();
+        let mut waits = LimitWaits::default();
+        for row in &rows {
+            let phase: String = row.try_get("phase")?;
+            let waiting = if let Some((account, model, why)) = pending.remove(&phase) {
+                if let Some(&follows) = starts.get(&phase)
+                    && matches!(why, WaitingFor::Until(_))
+                {
+                    waits
+                        .starts
+                        .insert(phase.clone(), (follows, account.clone()));
+                }
+                Some((account, model, why))
+            } else if starts.contains_key(&phase) {
+                continue;
+            } else if let Some(account) = row.try_get::<Option<String>, _>("account")? {
+                if !matches!(status.get(&phase), Some(Status::Continue | Status::Stopped)) {
+                    continue;
+                }
+                let choice = after.remove(&phase);
+                if let Some(one) = choice.as_ref()
+                    && let crate::NextAfterLimit::GoesOn(at) = one.next
+                {
+                    let why = if at > now {
+                        Some(WaitingFor::Until(at))
+                    } else {
+                        reserves
+                            .get(one.account.as_str())
+                            .filter(|_| orchard_core::limit::counts_the_rest(one.step))
+                            .cloned()
+                            .map(WaitingFor::Reserve)
+                    };
+                    why.map(|why| (one.account.clone(), one.asks.model.clone(), why))
+                } else {
+                    let model: Option<String> = row.try_get("asked_model")?;
+                    let person: Option<&str> = row.try_get("signed_in")?;
+                    let current = people.get(&account).and_then(Option::as_deref);
+                    if person.is_some() && current.is_some() && person != current {
+                        continue;
+                    }
+                    let hit = active.for_model(&account, person, model.as_deref());
+                    let Some(ask) = ask_after_limit(row, choice.as_ref(), hit, now)? else {
+                        continue;
+                    };
+                    waits
+                        .asks
+                        .insert(phase.clone(), (row.try_get("generation")?, ask));
+                    match ask {
+                        AskAfterLimit::At(at) => Some((account, model, WaitingFor::Until(at))),
+                        AskAfterLimit::Over => None,
+                    }
+                }
+            } else {
+                None
+            };
+            if let Some((account, model, why)) = waiting {
+                waits
+                    .by_account
+                    .entry(account)
+                    .or_default()
+                    .push(LimitWait {
+                        task: row.try_get("id")?,
+                        phase,
+                        title: row.try_get("title")?,
+                        step: row.try_get("name")?,
+                        model,
+                        why,
+                    });
+            }
+        }
+        Ok((accounts, waits))
     }
 
     /// Without the ones that the owner archived, see [`Store::archived_projects`].
@@ -1661,6 +1928,61 @@ async fn older_checks(
         })
     })
     .collect()
+}
+
+pub(crate) struct Turn {
+    pub task: String,
+    pub phases: BTreeMap<String, Status>,
+}
+
+/// Only the steps a pending approval or a run at its limit can still affect.
+/// A dependency may need the full board. Without one the phase facts suffice.
+pub(crate) async fn turns(
+    tx: &mut SqliteConnection,
+    space: &str,
+    tasks: &[&str],
+    project: Option<&str>,
+) -> Result<Vec<Turn>> {
+    if tasks.is_empty() {
+        return Ok(vec![]);
+    }
+    let rows = sqlx::query(&format!(
+        "SELECT f.phase, {FACTS}, EXISTS (SELECT 1 FROM waits w WHERE w.space=f.space AND w.task=f.task) AS waits
+        FROM phase_facts f LEFT JOIN changes c ON c.space=f.space AND c.task=f.task
+        WHERE f.space=?1 AND f.task IN (SELECT value FROM json_each(?2))
+            AND (?3 IS NULL OR f.project=?3)
+        ORDER BY c.at DESC, f.task DESC, f.position"
+    ))
+    .bind(space)
+    .bind(json(&tasks))
+    .bind(project)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut board = None;
+    for row in &rows {
+        if row.try_get("waits")? {
+            board = Some(Board::read(tx, space).await?);
+            break;
+        }
+    }
+    let words = board.as_ref().map(Board::words).unwrap_or_default();
+    let look = board.as_ref().map(|board| board.look(&words));
+    let mut tasks: Vec<Turn> = vec![];
+    for row in &rows {
+        let task: &str = row.try_get("task")?;
+        let state = status(PhaseFacts::rules(row, look.as_ref())?);
+        let phase = row.try_get("phase")?;
+        match tasks.last_mut() {
+            Some(one) if one.task == task => {
+                one.phases.insert(phase, state);
+            }
+            _ => tasks.push(Turn {
+                task: task.to_owned(),
+                phases: BTreeMap::from([(phase, state)]),
+            }),
+        }
+    }
+    Ok(tasks)
 }
 
 /// See [`Store::task_lines`].

@@ -1048,3 +1048,56 @@ async fn data_from_before_goes_on_as_it_was() -> Result<()> {
     does(&desk, &new, "Switch it on").await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn switching_off_the_last_steps_compares_effects_before_saving_the_choice() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = task(&desk, "Report").await?;
+    sqlx::query(
+        "UPDATE phases SET name='Check it again', part_of='Rollout' WHERE task=? AND name='Report'",
+    )
+    .bind(&task)
+    .execute(&desk.raw)
+    .await?;
+    done(approves(&desk, &task, &chosen(true, false), None).await?);
+    let result = does(&desk, &task, "Build").await?;
+    let off = chosen(false, false);
+    let before = on_and_off(&desk, &task).await?;
+    let shown = || Approve {
+        publication: 1,
+        ..first(&off)
+    };
+    let request = tap();
+    let store = &desk.store;
+    let stale = store
+        .approve_after(request, &task, shown(), "[]", |ending| {
+            assert_eq!(ending, Some((result.clone(), None)));
+            std::future::ready(false)
+        })
+        .await?;
+    assert!(matches!(
+        stale,
+        Tapped::Refused(orchard_store::Refusal::EffectsChanged)
+    ));
+    assert_eq!(on_and_off(&desk, &task).await?, before);
+    assert!(!store.was_made(request).await?);
+    done(
+        store
+            .approve_after(request, &task, shown(), "[]", |ending| {
+                std::future::ready(ending == Some((result.clone(), None)))
+            })
+            .await?,
+    );
+    assert_eq!(on_and_off(&desk, &task).await?.0, ["Build"]);
+    let replay = store
+        .approve_after(
+            request,
+            &task,
+            shown(),
+            "[]",
+            |_| -> std::future::Ready<bool> { panic!("already approved") },
+        )
+        .await?;
+    assert!(matches!(replay, Tapped::Repeat(_)));
+    Ok(())
+}

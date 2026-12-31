@@ -635,3 +635,21 @@ test("the page of a workflow says what is off, and when it is worth having", asy
   await expect(page.getByText("unless you switch on a later step that changes files")).toBeVisible();
   await audit(page);
 });
+
+test("switching off the remaining steps shows what the earlier result will do", async ({ page, orchard }) => {
+  const task = optional(orchard.mock);
+  task.design.publication = { number: 1, revision: 1, by: "Drew", at: new Date().toISOString() };
+  orchard.mock.parts.choose(task, [{ part: "phase", name: "Rollout", on: true }, { part: "step", name: "Log check", on: true }]);
+  task.phaseDetails.forEach((phase, i) => (phase.status = i < 3 ? "done" : "ready"));
+  const last = task.phaseDetails[2]!;
+  last.result = structuredClone(orchard.mock.task("t-index").phaseDetails[0]!.result!);
+  const effect = { fact: { kind: "open" as const, target: "tide/timer", later: false, then: [] }, says: "Can open a pull request in tide/timer." };
+  task.afterEnding = { endsWith: last.result.id, accept: [effect], onlyAccept: [], send: [], sendDraft: [], hasWork: false, nothing: "" };
+  await orchard.open("tasks/t-guide?show=design");
+  await left(page).getByRole("button", { name: "Change this" }).click();
+  await expect(dock(page)).not.toContainText(effect.says);
+  await box(approve(page), "Log check").click();
+  await expect(dock(page).getByRole("list", { name: "After you approve" })).toContainText(effect.says);
+  await dock(page).getByRole("button", { name: /^Approve/ }).first().click();
+  await expect.poll(() => taps(orchard)).toMatchObject([{ effects: [effect.fact], optional: [{ on: true }, { on: false }] }]);
+});

@@ -21,7 +21,7 @@ pub use claude::Claude;
 pub use codex::Codex;
 use conversation::remove_named;
 pub use conversation::{Conversation, is_an_id};
-pub use left::{LeftOf, WhatIsLeft};
+pub use left::{LeftOf, LimitReading, WhatIsLeft};
 pub use models::{Answered, Model, is_a_model};
 pub use probe::{Answer, run_to_end, told_to_stop};
 pub(crate) use probe::{answer, ask_with as asked};
@@ -267,7 +267,6 @@ pub enum Effort {
 }
 
 impl Effort {
-    /// Only these can be asked of a plugin. The tools themselves have more.
     pub fn named(word: &str) -> Option<Self> {
         match word {
             "low" => Some(Self::Low),
@@ -542,17 +541,6 @@ impl Ending {
             false => format!("{}: {last_error}", how(exit)),
         };
         Self::unsure(Failure::Unknown, &detail)
-    }
-
-    /// For a program that is no agent. What it printed is not Orchard's word.
-    pub(crate) fn with_last_line(exit: Exit, last: &str) -> Self {
-        match last.is_empty() {
-            true => Self::unexplained(exit, ""),
-            false => Self::unsure(
-                Failure::Unknown,
-                &format!("{}. Its last line was: {last}", how(exit)),
-            ),
-        }
     }
 }
 

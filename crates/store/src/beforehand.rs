@@ -20,7 +20,7 @@ use crate::{
     needs_person::{About, NeedsPerson, held_since},
     pauses::{For, PauseShown, is_paced, pace},
     projects::{Agent, kind_named, set_agent, starts_from, stored_policy},
-    read::{limits, lines},
+    read::{Limits, limits, turns},
     results::outdate_proposal,
     tasks::project_of,
     tries::{due, went_on},
@@ -338,7 +338,7 @@ impl Store {
     /// The phases that may start now without another tap. The Host starts each with
     /// [`Store::start_approved`], which looks at everything again.
     pub async fn to_start(&self, space: &str) -> Result<Vec<ToStart>> {
-        ready(&mut *self.0.begin().await?, space, None).await
+        ready(&mut *self.0.begin().await?, space, None, None).await
     }
 
     /// What starts as soon as the owner allows this account without a limit, because they approved it
@@ -531,6 +531,7 @@ pub(crate) async fn ready(
     tx: &mut SqliteConnection,
     space: &str,
     paused: Option<&str>,
+    active: Option<&Limits>,
 ) -> Result<Vec<ToStart>> {
     let mut all = given(tx, space, None).await?;
     if all.is_empty() {
@@ -542,14 +543,17 @@ pub(crate) async fn ready(
         .await?;
     let held: BTreeSet<_> = held.into_iter().collect();
     all.retain(|(task, _)| held.contains(task) == paused.is_some());
-    let limited = limits(&mut *tx, space, 0).await?;
+    let limited = match active {
+        Some(snapshot) => snapshot,
+        None => &limits(&mut *tx, space, 0).await?,
+    };
     let mut found: Vec<ToStart> = Vec::new();
-    for task in lines(tx, space, paused).await? {
-        for (_, one) in all.iter().filter(|(of, _)| *of == task.id) {
+    let tasks: Vec<_> = all.iter().map(|(task, _)| task.as_str()).collect();
+    for turn in turns(tx, space, &tasks, paused).await? {
+        for (_, one) in all.iter().filter(|(of, _)| *of == turn.task) {
             // At most one phase of a task can have its turn.
             let can = |phase: &Named| {
-                let status = (task.phases.iter()).find(|known| known.id == phase.id);
-                let status = status.map(|known| known.status);
+                let status = turn.phases.get(&phase.id).copied();
                 match phase.follows {
                     0 => status == Some(Status::Ready),
                     _ => matches!(
@@ -563,19 +567,20 @@ pub(crate) async fn ready(
             if next.is_none()
                 && paused.is_some()
                 && one.checks_accept
-                && let Some([waiting, follows]) = task
+                && let Some((waiting, _)) = turn
                     .phases
-                    .windows(2)
-                    .find(|pair| pair[0].status == Status::Result)
-                && crate::checks_accept::after_acceptance(tx, space, &task.id, one, &waiting.id)
-                    .await?
+                    .iter()
+                    .find(|(_, status)| **status == Status::Result)
+                && let Some(follows) =
+                    crate::checks_accept::after_acceptance(tx, space, &turn.task, one, waiting)
+                        .await?
             {
-                next = one.phases.iter().find(|phase| phase.id == follows.id);
+                next = one.phases.iter().find(|phase| phase.id == follows);
                 after_files = next.is_some();
             }
             let next = match (next, one.may_try()) {
                 (Some(phase), _) => Some((phase.id.clone(), phase.follows, false)),
-                (None, Some(phase)) => due(&mut *tx, space, &task.id, &phase.id)
+                (None, Some(phase)) => due(&mut *tx, space, &turn.task, &phase.id)
                     .await?
                     .map(|(_, last, _)| (phase.id.clone(), last, true)),
                 (None, None) => None,
@@ -590,7 +595,7 @@ pub(crate) async fn ready(
             found.push(ToStart {
                 after_files,
                 needs: held_since(&mut *tx, space, Action::Start, about, tapped).await?,
-                task: task.id.clone(),
+                task: turn.task.clone(),
                 phase,
                 limited: limited.holds(
                     &one.account,
@@ -651,14 +656,14 @@ pub(crate) async fn set_rested(
 
 /// What has its turn, whether a pause is in its way too or not. An archived project is paused as well.
 async fn ready_or_paused(tx: &mut SqliteConnection, space: &str) -> Result<Vec<ToStart>> {
-    let mut all = ready(tx, space, None).await?;
+    let mut all = ready(tx, space, None, None).await?;
     let paused: Vec<String> =
         sqlx::query_scalar("SELECT DISTINCT project FROM held_tasks WHERE space=?")
             .bind(space)
             .fetch_all(&mut *tx)
             .await?;
     for project in &paused {
-        all.extend(ready(tx, space, Some(project)).await?);
+        all.extend(ready(tx, space, Some(project), None).await?);
     }
     Ok(all)
 }
@@ -724,7 +729,7 @@ pub(crate) async fn held_by_budget(
         Some(Budget::Spent) => true,
         Some(Budget::NoLimit | Budget::Left) | None => false,
     };
-    let mut all = ready(tx, space, None).await?;
+    let mut all = ready(tx, space, None, None).await?;
     all.retain(|one| one.account == account && one.needs.is_none() && holds(one));
     Ok(all)
 }

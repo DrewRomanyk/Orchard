@@ -10,6 +10,7 @@ use orchard_core::{
     },
     delivery::NEWS,
     effective::Where,
+    merging::MergeOf,
     own_work::{Own, gave, whose},
 };
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
@@ -22,6 +23,8 @@ use crate::{
     came_back,
     contained::{self, STILL_WANTED},
     drafted::{HAS_YES, ReadAs, keep_drafted, kept_of},
+    flag_ends,
+    holds::{self, STILL_READ},
     overrides::BY_ITSELF,
     requests_outside::{self, AskedNews, ComesLater, parts_json},
     values::{from_json, json},
@@ -42,6 +45,8 @@ pub struct OfKind {
     pub fields: Vec<Field>,
     pub events: Vec<OfEvent>,
     pub draft: Option<DraftOf>,
+    /// What it says about a merge, if it can merge something.
+    pub merge: Option<MergeOf>,
     /// The fields that each action of the kind says it changes itself.
     pub sets: BTreeMap<String, Vec<String>>,
     /// What anybody can do, by the name that the owner and agents know. Nothing else goes by a rule.
@@ -50,6 +55,8 @@ pub struct OfKind {
     pub settings: Values,
     /// How it gives something to a share of the people, if it does.
     pub share: Option<ByShare>,
+    /// How to interpret the approved variant when upgrading an ended schedule.
+    pub rollout_inputs: Option<Vec<orchard_core::artifact::Input>>,
     /// The number of the override that is in all of this, and 0 without one.
     pub over: i64,
 }
@@ -133,6 +140,8 @@ pub struct ArtifactView {
     /// it yet.
     pub reading: i64,
     pub version: String,
+    /// A program can report a hold before another reading replaces the fields.
+    pub held_at_source: bool,
     /// What the last reading knew.
     pub fields: Values,
     /// There are older entries that nobody read.
@@ -239,6 +248,59 @@ pub struct ToLook {
     pub version: String,
     pub asked_at: Option<i64>,
     pub not_before: Option<i64>,
+    /// A change made the last reading stale before the next scheduled look.
+    pub needs_look: bool,
+    /// The first consecutive failed look. A confirmed absence is an answer.
+    pub failed_since: Option<i64>,
+}
+
+impl ToLook {
+    /// A retry date can only postpone the next automatic look. The source's
+    /// clock may be behind ours, so even its next date can be in the past.
+    pub fn due(&self, every: i64, now: i64, request: Option<i64>) -> bool {
+        if let Some(until) = self.not_before {
+            return now >= until
+                && self
+                    .asked_at
+                    .is_none_or(|at| at.saturating_add(every) <= now);
+        }
+        let Some(at) = self.asked_at else { return true };
+        at > now
+            || at.saturating_add(every) <= now
+            || request.is_some_and(|asked| at < asked && asked <= now)
+    }
+}
+
+const LOOKS: &str = concat!(
+    "WITH silent AS MATERIALIZED (
+        SELECT DISTINCT l.task,a.id FROM artifacts a
+        JOIN artifact_links l ON l.space=a.space AND l.artifact=a.id AND l.ended IS NULL
+        JOIN rollouts r ON r.space=l.space AND r.task=l.task
+        WHERE a.space=?1 AND a.why IS NOT NULL AND ", flag_ends::interrupts!("a.gone"), ")
+    SELECT id, kind, theirs, version, asked_at, not_before,
+        iif(a.gone,NULL,a.why_since) AS failed_since,
+        EXISTS(SELECT 1 FROM artifact_links l JOIN silent s ON s.task=l.task
+            WHERE l.space=a.space AND l.artifact=a.id AND l.ended IS NULL AND s.id<>a.id) AS other_silent,
+        ", flag_ends::evidence!(), ", EXISTS(SELECT 1 FROM artifact_links l
+        WHERE l.space=a.space AND l.artifact=a.id AND l.ended IS NULL AND l.deploy_after>0 AND l.deploy_after>=a.kept) AS place_due FROM artifacts a
+    WHERE space=?1"
+);
+
+// A step in progress may replace a stale answer within the same round,
+// but never while another source is silent.
+fn needs_look(row: &SqliteRow) -> Result<bool> {
+    Ok(!row.try_get::<bool, _>("other_silent")?
+        && (row.try_get("place_due")?
+            || flag_ends::observation(row)? == flag_ends::Observation::AwaitingLook))
+}
+
+pub(crate) async fn stale_look(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<bool> {
+    let row = sqlx::query(&format!("{LOOKS} AND a.id=?2"))
+        .bind(space)
+        .bind(id)
+        .fetch_one(tx)
+        .await?;
+    Ok(row.try_get::<Option<&str>, _>("unread")?.is_none() && needs_look(&row)?)
 }
 
 impl Store {
@@ -286,11 +348,12 @@ impl Store {
     /// Everything that some task still needs. Whoever looks decides how often. While something may
     /// happen by itself there, a finished task counts too, until nothing changes any more. So it does
     /// until what failed there is asked for again. What waits for its answer needs no task at all. An
-    /// archived project needs nothing.
+    /// archived project needs nothing. Whatever says whether somebody holds the same change is there as
+    /// long as that is, or a word from long ago would hold it.
     pub async fn to_look(&self, space: &str, now: i64) -> Result<Vec<ToLook>> {
         let rows = sqlx::query(&format!(
-            "SELECT id, kind, theirs, version, asked_at, not_before FROM artifacts a
-            WHERE space=?1 AND (EXISTS (SELECT 1 FROM action_requests q
+            "{LOOKS} AND a.id IN (WITH needed AS (SELECT a.id FROM artifacts a
+            WHERE a.space=?1 AND (EXISTS (SELECT 1 FROM action_requests q
                 WHERE q.space=a.space AND q.artifact=a.id AND q.replaced=0
                 AND q.state IN ('asked','running'))
             OR EXISTS (SELECT 1 FROM artifact_links l
@@ -300,17 +363,28 @@ impl Store {
                 AND (p.done IS NULL OR EXISTS (SELECT 1 FROM action_requests q
                     WHERE q.space=a.space AND q.artifact=a.id AND q.replaced=0
                     AND q.next_at IS NOT NULL)
-                OR a.changed_at>?2 AND EXISTS (SELECT 1 FROM action_rules r
+                OR EXISTS (SELECT 1 FROM waits w JOIN plans waiting ON waiting.space=w.space AND waiting.task=w.task
+                    JOIN rollouts r ON r.space=w.space AND r.task=w.other
+                    WHERE w.space=l.space AND w.other=l.task AND w.until IN ('flag_some','flag_everyone','done')
+                    AND waiting.done IS NULL AND r.ended='done'
+                    AND (a.id=r.artifact OR a.id=r.place OR a.contains IS NOT NULL OR a.kind IN (SELECT kind FROM deployment_kinds WHERE space=a.space)))
+                OR EXISTS (SELECT 1 FROM merge_failures f WHERE f.space=a.space
+                    AND f.artifact=a.id AND f.version=a.version AND f.next_at IS NOT NULL)
+                OR (a.look_after_hold IS NOT NULL OR a.changed_at>?2) AND EXISTS (SELECT 1 FROM action_rules r
                     WHERE r.space=l.space AND r.project=t.project AND r.kind=a.kind
                     AND r.who='by_itself' AND r.ended_at IS NULL AND r.binds IS NULL
                     AND (r.task IS NULL OR r.task=t.id) AND (r.artifact IS NULL OR r.artifact=a.id))
-                    OR a.changed_at>?2 AND a.kind IN ({BY_ITSELF})
+                    OR (a.look_after_hold IS NOT NULL OR a.changed_at>?2) AND a.kind IN ({BY_ITSELF})
                     OR {STILL_WANTED})
                 AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=l.space AND d.task=l.task
                     AND d.taken_up IS NULL)
                 AND NOT EXISTS (SELECT 1 FROM archived_projects j WHERE j.space=t.space
-                    AND j.project=t.project)))
-            ORDER BY coalesce(asked_at,0), id"
+                    AND j.project=t.project))))
+            SELECT o.id FROM artifacts o
+            WHERE o.space=?1 AND (o.id IN (SELECT id FROM needed) OR o.hold IS NOT 'none'
+                AND o.id IN (SELECT s.other FROM needed n JOIN same_changes s
+                    ON s.space=?1 AND s.artifact=n.id) AND {STILL_READ}))
+            ORDER BY coalesce(a.asked_at,0), a.id"
         ))
         .bind(space)
         .bind(now - STAYS)
@@ -322,6 +396,8 @@ impl Store {
                 kind: row.try_get("kind")?,
                 theirs: row.try_get("theirs")?,
                 version: row.try_get("version")?,
+                needs_look: needs_look(row)?,
+                failed_since: row.try_get("failed_since")?,
                 asked_at: row.try_get("asked_at")?,
                 not_before: row.try_get("not_before")?,
             })
@@ -380,6 +456,7 @@ impl Store {
             return Ok(Kept::Late);
         }
         let before = Before {
+            look,
             number: before.try_get("reading")?,
             version: before.try_get("version")?,
             known: values(before.try_get("known")?)?,
@@ -417,11 +494,16 @@ impl Store {
                 keep_reading(&mut tx, space, id, is, kind, now_read, now).await?
             }
             Seen::Unknown(why, not_before) => {
+                flag_ends::unread(&mut tx, space, id, false).await?;
                 let not_before = not_before.map(|at| at.min(now + LONGEST_REST));
-                // One that is gone stays gone until somebody can read it again.
+                // A flag can be restored. Keep the new reason even after an absence.
+                let flag = before.gone && (kind.share.is_some() || sqlx::query_scalar::<_, bool>(
+                        "SELECT EXISTS(SELECT 1 FROM rollouts WHERE space=?1 AND artifact=?2
+                            UNION ALL SELECT 1 FROM flag_sources WHERE space=?1 AND artifact=?2 AND is_flag)",
+                    ).bind(space).bind(id).fetch_one(&mut *tx).await?);
                 sqlx::query(
-                    "UPDATE artifacts SET why=iif(gone=1,why,?1),
-                    why_since=min(coalesce(why_since,?2),?2), not_before=?3,
+                    "UPDATE artifacts SET gone=gone AND NOT ?8, why=iif(gone=1 AND NOT ?8,why,?1),
+                    why_since=iif(?8,?2,min(coalesce(why_since,?2),?2)), not_before=?3,
                     older_since=iif(?6,min(coalesce(older_since,?2),?2),older_since),
                     older_held=older_held OR ?7
                     WHERE space=?4 AND id=?5",
@@ -433,6 +515,7 @@ impl Store {
                 .bind(id)
                 .bind(refused)
                 .bind(held)
+                .bind(flag)
                 .execute(&mut *tx)
                 .await?;
                 if (before.why_since).is_some_and(|since| since + UNREADABLE <= now) {
@@ -446,6 +529,8 @@ impl Store {
                     false => vec![News::own(GONE)],
                 };
                 let reading = before.number + i64::from(!before.gone);
+                flag_ends::unread(&mut tx, space, id, true).await?;
+                flag_ends::was_gone(&mut tx, (space, id), look).await?;
                 sqlx::query(
                     "UPDATE artifacts SET why=?1, why_since=iif(gone=1,why_since,?2), gone=1,
                     not_before=NULL, older_since=NULL, older_held=0, reading=?3, changed_at=iif(gone=1,changed_at,?2)
@@ -458,6 +543,9 @@ impl Store {
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
+                if !before.gone {
+                    holds::mark_if_held(&mut tx, space, id).await?;
+                }
                 requests_outside::unread(&mut tx, (space, id), before.began(now)?, now).await?;
                 (reading, news, vec![])
             }
@@ -468,6 +556,38 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        if let Some(inputs) = &kind.rollout_inputs
+            && matches!(seen, Seen::Reading(_))
+        {
+            crate::rollouts::first_comparison(&mut tx, space, id, look, kind, inputs).await?;
+        }
+        if let Some(share) = &kind.share {
+            let percent = match seen {
+                Seen::Reading(read) => share.now(&read.reading.fields),
+                _ => None,
+            };
+            sqlx::query(
+                "INSERT INTO flag_sources(space,artifact,is_flag,look,share)
+                VALUES(?,?,1,?,?) ON CONFLICT(space,artifact) DO UPDATE SET
+                is_flag=1,look=excluded.look,share=excluded.share",
+            )
+            .bind(space)
+            .bind(id)
+            .bind(look)
+            .bind(percent)
+            .execute(&mut *tx)
+            .await?;
+        }
+        // Even an identical answer can be the first usable one after a restart.
+        let watching: Vec<String> = sqlx::query_scalar(
+            "SELECT r.id FROM rollouts r WHERE r.space=?1 AND (r.ended IS NULL OR r.ended='done')
+            AND (r.artifact=?2 OR EXISTS (SELECT 1 FROM artifact_links l JOIN flag_ends e ON e.space=l.space
+                WHERE l.space=r.space AND l.artifact=?2 AND l.ended IS NULL AND l.task=r.task
+                    AND e.rollout=r.id AND e.begun IS NOT NULL))"
+        ).bind(space).bind(id).fetch_all(&mut *tx).await?;
+        for rollout in watching {
+            crate::rollouts::report_flags(&mut tx, space, &rollout).await?;
+        }
         let links = artifact_links::open_links(&mut tx, space, id).await?;
         let place = (space, id, &*before.kind, reading);
         let versions = match seen {
@@ -516,6 +636,8 @@ type Since<'a> = ((&'a str, &'a str), &'a [Own]);
 /// What was known before a look.
 struct Before {
     row: SqliteRow,
+    /// The look that is kept now.
+    look: i64,
     number: i64,
     version: String,
     known: Values,
@@ -582,6 +704,9 @@ async fn keep_reading(
         let known = contained::of(row)?.unwrap_or_default();
         turned = Contained::turned(&known, now);
         now.extend(contained::left_out(tx, (space, id), &known, now).await?);
+        flag_ends::deployment(tx, space, id, row, now).await?;
+    } else if row.try_get::<Option<&str>, _>("contains")?.is_some() {
+        flag_ends::unread(tx, space, id, true).await?;
     }
     if !first && !anew {
         news.extend(turned);
@@ -602,6 +727,9 @@ async fn keep_reading(
         && row.try_get::<Option<String>, _>("contains")? == contains
         && before_this == place;
     let number = number + i64::from(!same);
+    if row.try_get::<&str, _>("fields")? != fields {
+        flag_ends::was_read(tx, (space, id), &fields).await?;
+    }
     sqlx::query(
         "UPDATE artifacts SET title=?1, link=?2, acts_as=?3, reading=?4, version=?5, fields=?6,
         known=?7, more=?8, data=?9, digest=?10, read_at=?11, not_before=NULL, gone=0, why=NULL,
@@ -642,11 +770,19 @@ async fn keep_reading(
         links: (row.try_get("link")?, look.link.as_deref()),
         first,
     };
+    let links = read.links;
     keep_drafted(tx, (space, id), read).await?;
+    let at = (space, id, before.look);
+    holds::read_hold(tx, at, kind, &reading.fields, links).await?;
     requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;
     settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let own = new_actions(tx, space, id, kind).await?;
-    Ok((number, news, own))
+    let kept = sqlx::query_scalar("SELECT reading FROM artifacts WHERE space=? AND id=?")
+        .bind(space)
+        .bind(id)
+        .fetch_one(tx)
+        .await?;
+    Ok((kept, news, own))
 }
 
 /// What Orchard did since the last reading, in that order. Each counts for one reading only.
@@ -899,12 +1035,12 @@ async fn views(
     id: Option<&str>,
 ) -> Result<Vec<ArtifactView>> {
     let rows = sqlx::query(&format!(
-        "SELECT a.*, (SELECT count(*) FROM artifact_news n WHERE n.space=a.space
+        "SELECT a.*, {}, (SELECT count(*) FROM artifact_news n WHERE n.space=a.space
             AND n.artifact=a.id AND n.seq>a.seen AND n.action IS NULL) AS unseen,
             (SELECT count(*) FROM actions_for_owner o JOIN artifact_actions x ON x.space=o.space AND x.id=o.id
                 WHERE o.space=a.space AND o.artifact=a.id AND NOT {}) AS asks, {HAS_YES}
         FROM artifacts a WHERE a.space=?1 AND (?2 IS NULL OR a.id=?2)
-        ORDER BY a.changed_at DESC, a.id", crate::artifact_actions::asked_twice!()
+        ORDER BY a.changed_at DESC, a.id", flag_ends::evidence!(), crate::artifact_actions::asked_twice!()
     ))
     .bind(space)
     .bind(id)
@@ -913,7 +1049,14 @@ async fn views(
     let mut links = artifact_links::by_artifact(tx, space, id).await?;
     let view = |row: &SqliteRow| {
         let id: String = row.try_get("id")?;
-        let (gone, why): (bool, Option<String>) = (row.try_get("gone")?, row.try_get("why")?);
+        let (gone, why) = match flag_ends::observation(row)? {
+            flag_ends::Observation::Present => (false, None),
+            flag_ends::Observation::Gone => (true, row.try_get("why")?),
+            flag_ends::Observation::AwaitingLook => {
+                (false, Some("Waiting for a new reading.".into()))
+            }
+            flag_ends::Observation::Unknown(why) => (false, why.map(str::to_owned)),
+        };
         let contains = contained::of(row)?.map(|all| match gone || why.is_some() {
             true => all.into_iter().map(Contained::unread).collect(),
             false => all,
@@ -929,6 +1072,7 @@ async fn views(
             acts_as: row.try_get("acts_as")?,
             reading: row.try_get("reading")?,
             version: row.try_get("version")?,
+            held_at_source: row.try_get::<Option<&str>, _>("hold")? == Some("yes"),
             fields: values(row.try_get("fields")?)?,
             more: row.try_get("more")?,
             data: row.try_get("data")?,

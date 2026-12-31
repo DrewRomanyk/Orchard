@@ -136,6 +136,7 @@
       }
     ],
     "made": "artifact-2",
+    "mergeStopped": true,
     "protects": "The switch still says what it said when you looked.",
     "request": {
       "also": [

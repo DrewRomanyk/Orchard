@@ -87,7 +87,15 @@ const reading = (kindId: string, values: Record<string, string | number | boolea
     return { name, title, type, ...(value !== undefined && { value }), ...(valueTitle !== undefined && { valueTitle }), ...(tone && { tone }) };
   });
 
-type Kept = Omit<T.Artifact, "kindFields" | "rulesRest" | "rules" | "can" | "panel" | "asks" | "steps" | "unseen" | "afterDraft"> & {
+/** In the words of the Host. */
+const whyHeld = ({ own, there, unknown }: T.MergeHold): string | undefined =>
+  (own ? `${own.by} put this on hold in Orchard. Take the hold away first if you want it merged.`
+  : there !== undefined ? `It is on hold: ${there}. Take the hold away first if you want it merged.`
+  : unknown ? "Nobody can tell now whether somebody holds this merge, so it waits. Look at it again." : undefined);
+
+type Kept = Omit<T.Artifact, "kindFields" | "rulesRest" | "rules" | "can" | "panel" | "asks" | "steps" | "unseen" | "afterDraft" | "hold"> & {
+  /** The owner holds its merge. */
+  held?: NonNullable<T.MergeHold["own"]>;
   seen: number;
   /** It was a draft once, and `yes` is the version that the owner said yes to after that. */
   wasDraft?: boolean;
@@ -113,7 +121,7 @@ function pullRequest(): Kept {
     id: "art-pull", kindId: PULL, theirs: "orchard/orchard#482", kind: "Pull request", icon: "pull_request", title: "Show who pays before every start", link: HERE, place: "github.example/orchard/orchard", state: "known", reading: 14, readAt: at(1), version: VERSION, actsAs: "drew", seen: 3, over: 3,
     fields: reading(PULL, {
       state: "open", draft: false, checks: "waiting", checks_ended_well: false, merge: "not_allowed_yet", review: "approved", approvals: 1, older_approvals: 0, changes_requested: 0, reviews_awaited: 1, asked_without_approval: 1, open_conversations: 2, conflicts: false, behind: 0, stacked: false,
-      in_queue: false, auto_merge: false, from_fork: false, files: 6, added: 214, removed: 38, number: 482, repository: "orchard/orchard", base: "main", head: "orchard/show-who-pays", author: "drew", labels: "page", merge_methods: "squash, merge",
+      in_queue: false, auto_merge: false, on_hold: false, from_fork: false, files: 6, added: 214, removed: 38, number: 482, repository: "orchard/orchard", base: "main", head: "orchard/show-who-pays", author: "drew", labels: "page", merge_methods: "squash, merge",
     }),
     links: [{ id: "link-pull", taskId: "t-pays", role: "The pull request of this task", wants: [{ event: "checks_failed", how: "wake" }, { event: "line_comment_written", how: "wake" }, { event: "new_commits", how: "observe" }], by: "owner", confirmed: true, number: 1 }],
     contains: [], entries: [nit, review, long, entry("line-490", "Comment on a line", "mira", 190, "Could this be a constant?", { place: "web/src/screens/Limit.tsx:20", olderVersion: OLDER })], more: false,
@@ -129,6 +137,7 @@ function pullRequest(): Kept {
       changes: comment.changes, protects: comment.protects, ...(comment.risk && { risk: comment.risk }), seenByOthers: comment.seenByOthers, canBeUndone: comment.canBeUndone, actsAs: "drew",
       why: "mira asked whether a long account name still fits. The change is in the last commit.",
     }],
+    dataLinks: [HERE, ...[1, 2, 3, 4].map((n) => `${HERE}/checks?run=${n}`), `${HERE}#review-77`],
     data: JSON.stringify({
       checks: [
         { name: "Rust checks", on: "head", app: "GitHub Actions", workflow: "CI", state: "passed", required: true, says: "success", link: `${HERE}/checks?run=1`, started: at(56), finished: at(54.8) }, { name: "Lint", on: "head", app: "GitHub Actions", workflow: "CI", state: "passed", required: true, says: "success", link: `${HERE}/checks?run=2`, started: at(56), finished: at(55.7) },
@@ -336,6 +345,14 @@ export class Artifacts {
     return one.wasDraft && one.yes !== one.version ? "unapproved" : undefined;
   }
 
+  /** Only a pull request can be merged here. */
+  #hold(one: Kept): T.MergeHold | undefined {
+    const now = (name: string) => (one.state === "known" ? one.fields.find((of) => of.name === name)?.value : undefined);
+    if (one.kindId !== PULL || (now("state") === "merged" && !one.held)) return undefined;
+    const there = now("on_hold");
+    return { unknown: there === undefined, underWay: now("in_queue") === true || now("auto_merge") === true, ...(one.held && { own: one.held }), ...(there === true && { there: String(now("held_by") ?? "") }) };
+  }
+
   /** How often it became a draft again. */
   #again = (one: Kept): number => Number(one.fields.find(({ name }) => name === DRAFTS[one.kindId]?.again)?.value ?? 0);
 
@@ -371,7 +388,9 @@ export class Artifacts {
         return { title, needs: conditionSaid(fields, each).slice(`“${title}” is `.length), ...(value !== undefined && { is: within(of, value) }) };
       }) }];
     }));
-    const { seen: _, over: __, wasDraft: _w, yes: _y, ...rest } = one;
+    const { seen: _, over: __, wasDraft: _w, yes: _y, held: _h, ...rest } = one;
+    const hold = this.#hold(one);
+    const stops = hold && whyHeld(hold);
     const { asks, steps, unseen } = this.#summary(one);
     const panel = kind.hasPanel && kind.agreedAt !== undefined && this.#panelOf(kind.id) !== undefined;
     let address = [...this.#panels].find(([, of]) => of === id)?.[0];
@@ -384,7 +403,7 @@ export class Artifacts {
     });
     const byItself = this.#thenThere(one);
     const waits = drafted === "still" || (drafted === "unapproved" && rules.some(({ who }) => who !== "owner"));
-    return { ...rest, links, ...(byItself.length && { byItself }), ...(waits && { afterDraft: { still: drafted === "still", again: this.#again(one), byItself: this.#thenAfterDraft(one) } }), rulesRest: this.resting.filter(({ taskId }) => links.some((link) => link.taskId === taskId)), asks, steps, unseen, rules, can: actions, kindFields: fields, fields: rest.fields.map((field) => ({ ...field, title: fields.find((of) => of.name === field.name)?.title ?? field.title })), ...(panel && { panel: { address: address!, version: kind.shown } }) };
+    return { ...rest, links, ...(byItself.length && { byItself }), ...(waits && { afterDraft: { still: drafted === "still", again: this.#again(one), byItself: this.#thenAfterDraft(one) } }), rulesRest: this.resting.filter(({ taskId }) => links.some((link) => link.taskId === taskId)), asks, steps, unseen, rules, can: actions.map((action) => (stops !== undefined && action.name === "merge" ? { ...action, rests: stops } : action)), ...(hold && { hold }), kindFields: fields, fields: rest.fields.map((field) => ({ ...field, title: fields.find((of) => of.name === field.name)?.title ?? field.title })), ...(panel && { panel: { address: address!, version: kind.shown } }) };
   }
 
   #panelOf = (kind: string): string | undefined => this.files.get(kind) ?? (PANELS[kind] === undefined ? undefined : file(PANELS[kind]));
@@ -513,7 +532,7 @@ export class Artifacts {
   opened(taskId: string, { repository, number, address, branch, base, draft, title, commit }: T.SentPullRequest, confirmed: boolean): string {
     const id = this.#link({ requestId: randomUUID(), kindId: PULL, theirs: `${repository}#${number}`, taskId, role: "The pull request of this work", wants: [] });
     const one = this.get(id);
-    const now: Record<string, string | number | boolean> = { state: "open", draft, checks: "waiting", number: number!, repository, base, head: branch };
+    const now: Record<string, string | number | boolean> = { state: "open", draft, checks: "waiting", on_hold: false, number: number!, repository, base, head: branch };
     Object.assign(one, { title, link: address, version: commit, reading: 1, fields: reading(PULL, now), wasDraft: draft });
     one.links.at(-1)!.confirmed = confirmed;
     this.changed(one);
@@ -762,6 +781,9 @@ export class Artifacts {
       const { kind: of, actions } = this.#here(one);
       const its = this.#found(actions.find(({ name }) => name === action));
       if (version !== (one.version ?? "")) throw this.#refuse("outdated", "It has changed outside since you read this. Look at it again.");
+      const hold = action === "merge" ? this.#hold(one) : undefined;
+      const stops = hold && whyHeld(hold);
+      if (stops !== undefined) throw this.#refuse("blocked", stops);
       if (shown !== its.shown || !of.agreedAt) throw this.#refuse("outdated", "The files of its kind changed since the page showed them.");
       const no = wrong(its.input, input, one.entries);
       if (no) throw this.#refuse("invalid", no);
@@ -780,6 +802,12 @@ export class Artifacts {
     }
     if (part === "seen") one.seen = Math.max(one.seen, (body as T.SeeNews).newest);
     else if (part === "look") one.readAt = at(0);
+    else if (part === "hold" && more === "end") {
+      if ((body as T.EndHold).number !== one.held?.number) throw this.#refuse("outdated", "This has changed since the page showed it.");
+      if ((body as T.EndHold).afterHold !== this.shown(one.id).hold?.afterHold) throw this.#refuse("outdated", "What happens without the hold has changed.");
+      delete one.held;
+    }
+    else if (part === "hold") one.held = one.held?.on === undefined && one.held || { number: ++this.#number, by: this.owner, at: at(0) };
     else if (part === "after-draft") {
       const { version, again, byItself } = body as T.YesAfterDraft;
       if (version !== (one.version ?? "") || again !== this.#again(one) || this.#drafted(one) !== "unapproved") throw this.#refuse("outdated", "It has changed since the page showed it.");

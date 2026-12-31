@@ -17,7 +17,7 @@ use orchard_core::{
 };
 use orchard_packs::{
     Act, Acted, Ask, AtMoment, Create, Find, Follow, Kind, Misfit, Moment, Seen, ToLook,
-    check_kind_of_artifact, load_kinds, read_override, value_of,
+    check_kind_of_artifact, is_kind_link, load_kinds, read_override, value_of,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -32,6 +32,10 @@ fn read(path: &Path) -> Value {
 
 /// A copy of the example that a test can change.
 fn example() -> TempDir {
+    copy_kind(&contract().join("example"))
+}
+
+fn copy_kind(source: &Path) -> TempDir {
     fn copy(from: &Path, to: &Path) {
         fs::create_dir_all(to).unwrap();
         for entry in fs::read_dir(from).unwrap() {
@@ -46,7 +50,7 @@ fn example() -> TempDir {
         }
     }
     let folder = TempDir::new().unwrap();
-    copy(&contract().join("example"), folder.path());
+    copy(source, folder.path());
     folder
 }
 
@@ -74,6 +78,14 @@ fn why(folder: &TempDir) -> String {
 }
 
 #[test]
+fn outside_addresses_keep_their_spelling() {
+    let cases = include_str!("../../../contracts/artifact/addresses.json");
+    for (address, offered) in serde_json::from_str::<Vec<(String, bool)>>(cases).unwrap() {
+        assert_eq!(is_kind_link(&address), offered, "{address}");
+    }
+}
+
+#[test]
 fn the_example_fits() {
     assert_eq!(check(&example()).unwrap(), (6, 20));
 }
@@ -92,6 +104,16 @@ fn fits(kind: &str) {
 #[cfg_attr(on_a_mac_too, doc = "It locks and replaces a file")]
 fn the_kind_of_a_flag_in_a_file_fits() {
     fits("flag-file");
+}
+
+#[test]
+#[cfg_attr(on_a_mac_too, doc = "It locks and replaces a file")]
+fn a_look_at_another_operation_cannot_stand_for_a_lost_answer() {
+    let folder = copy_kind(&contract().join("../../kinds/flag-file"));
+    change(&folder, "cases/end.json", |case| {
+        case["steps"][4]["ask"]["operation"] = json!("another");
+    });
+    assert!(why(&folder).contains("`did_it` for `end` after it happened"));
 }
 
 #[test]
@@ -120,6 +142,104 @@ fn a_kind_that_the_contract_refuses_does_not_load() {
     assert!(tried > 10);
 }
 
+/// What deletes it for good stands beside the actions, so nobody who names an action can reach it.
+#[test]
+fn the_way_to_delete_it_is_no_action_and_no_action_can_take_its_name() {
+    let folder = example();
+    change(&folder, "kind.json", |kind| {
+        kind["share"] = json!({"field": "percent", "set": {"action": "set_percent", "input": "percent"},
+            "off": {"when": [{"field": "percent", "atMost": 0}], "action": "set_percent",
+                "input": {"percent": 0}}});
+        kind["ends"] = json!({"title": "Delete it", "says": "Takes it away.",
+            "changes": "It is gone.", "protects": "Nothing."});
+    });
+    let kind = Kind::load(folder.path()).unwrap();
+    assert!(kind.ends.is_some());
+    assert!(kind.action("end").is_none(), "only the owner's tap has it");
+    assert!(kind.actions.iter().all(|one| one.name != "end"));
+
+    change(&folder, "kind.json", |kind| {
+        let mut other = kind["actions"][0].clone();
+        other["name"] = "end".into();
+        kind["actions"].as_array_mut().unwrap().push(other);
+    });
+    let refused = Kind::load(folder.path()).unwrap_err();
+    assert!(
+        refused
+            .why
+            .contains("cannot have an action with the name end")
+    );
+    // Without a way to delete it that name is one like any other.
+    change(&folder, "kind.json", |kind| {
+        kind.as_object_mut().unwrap().remove("ends");
+    });
+    assert!(Kind::load(folder.path()).unwrap().action("end").is_some());
+}
+
+#[test]
+fn a_kind_can_say_what_stands_in_the_way_of_a_merge() {
+    let folder = example();
+    let merge = json!({"hold": "held", "heldBy": "by",
+        "unopposed": [{"field": "percent", "atMost": 0}],
+        "checked": [{"field": "test", "is": "passed"}],
+        "reviewed": [{"field": "approvals", "atLeast": 1}]});
+    change(&folder, "kind.json", |kind| {
+        let fields = kind["fields"].as_array_mut().unwrap();
+        fields.push(json!({"name": "held", "title": "Held", "type": "yes_no"}));
+        fields.push(json!({"name": "by", "title": "By", "type": "text"}));
+        fields.push(
+            json!({"name": "approvals", "title": "Approvals", "type": "number",
+            "perVersion": true}),
+        );
+        kind["actions"][0]["asksBefore"] = json!(true);
+        kind["merge"] = merge;
+    });
+    let read = Kind::load(folder.path()).unwrap().merge.unwrap();
+    assert_eq!((&*read.hold, &*read.held_by), ("held", "by"));
+    let all = [&read.unopposed, &read.checked, &read.reviewed];
+    assert_eq!(all.map(Vec::len), [1; 3]);
+    assert_eq!((read.under_way.len(), read.no_checks.len()), (0, 0));
+    // Whoever writes a text could then say that it was reviewed.
+    let others = json!([{"field": "by", "is": "kim"}]);
+    // An approval of an older version is none of this one.
+    let older = json!([{"field": "percent", "atLeast": 1}]);
+    let wrong = [
+        ("hold", json!("by"), "yes_no"),
+        ("heldBy", json!("held"), "is no text"),
+        ("checked", json!([]), "one in reviewed"),
+        ("reviewed", json!([]), "one in reviewed"),
+        ("unopposed", json!([]), "one in reviewed"),
+        ("reviewed", others, "words of others"),
+        ("checked", older.clone(), "without perVersion"),
+        ("noChecks", older.clone(), "without perVersion"),
+        ("reviewed", older, "without perVersion"),
+        (
+            "underWay",
+            json!([{"field": "none", "is": true}]),
+            "not there",
+        ),
+    ];
+    for (name, value, why) in wrong {
+        let mut before = Value::Null;
+        change(&folder, "kind.json", |kind| {
+            before = kind["merge"].clone();
+            kind["merge"][name] = value;
+        });
+        let said = Kind::load(folder.path()).unwrap_err().to_string();
+        assert!(said.contains(why), "{name}: {said}");
+        change(&folder, "kind.json", |kind| kind["merge"] = before);
+    }
+    // Somebody can put it on hold in the last moment, and only this lets Orchard say so.
+    change(&folder, "kind.json", |kind| {
+        kind["actions"][0]["asksBefore"] = json!(false);
+    });
+    let said = Kind::load(folder.path()).unwrap_err().to_string();
+    assert!(said.contains("asksBefore"), "{said}");
+    let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds");
+    let merge = |kind| Kind::load(&own.join(kind)).unwrap().merge;
+    assert_eq!(merge("pull-request").unwrap().hold, "on_hold");
+    assert!(merge("flag-file").is_none());
+}
 #[test]
 fn a_kind_with_drafts_says_what_one_is_what_was_one_and_which_action_ends_it() {
     let folder = example();
@@ -280,6 +400,60 @@ fn one_answer_that_does_not_fit_leaves_the_others_alone() {
     assert!(matches!(&seen["d"], Seen::Unknown(_, Some(at)) if at == "2026-12-25T09:00:00Z"));
 }
 
+#[test]
+fn even_a_discarded_batch_reports_every_reading_of_a_requested_entry() {
+    let folder = example();
+    for unexpected in [false, true] {
+        let mut program = String::new();
+        let ids = if unexpected {
+            vec!["a", "other", "a"]
+        } else {
+            vec!["a", "a"]
+        };
+        for (i, id) in ids.into_iter().enumerate() {
+            let reading = json!({"id":id,"reading":{"title":"A","version":i.to_string(),"fields":{"percent":5}}});
+            program += &format!("console.log(JSON.stringify({reading}));\n");
+        }
+        program += "console.log(JSON.stringify({done:true}));";
+        fs::write(folder.path().join("main.mjs"), program).unwrap();
+        let kind = Kind::load(folder.path()).unwrap();
+        let mut versions = vec![];
+        let seen = asked(|ask| {
+            kind.look_and_note(ask, &asking(["a"]), |id, look| {
+                assert_eq!(id, "a");
+                versions.push(look.reading.version.clone());
+            })
+        });
+        if unexpected {
+            assert!(seen.is_err());
+            assert_eq!(versions, ["0", "2"]);
+        } else {
+            assert!(matches!(seen.unwrap()["a"], Seen::Unknown(..)));
+            assert_eq!(versions, ["0", "1"]);
+        }
+    }
+}
+
+#[test]
+fn a_broken_batch_still_reports_complete_readings_before_the_failure() {
+    let folder = example();
+    for last in ["", "console.log('broken')", "process.exitCode = 1"] {
+        let reading =
+            json!({"id":"a","reading":{"title":"A","version":"now","fields":{"percent":5}}});
+        let program = format!("console.log(JSON.stringify({reading}));\n{last}");
+        fs::write(folder.path().join("main.mjs"), program).unwrap();
+        let kind = Kind::load(folder.path()).unwrap();
+        let mut complete = vec![];
+        let result = asked(|ask| {
+            kind.look_and_note(ask, &asking(["a", "b"]), |id, look| {
+                complete.push((id.to_owned(), look.reading.version.clone()));
+            })
+        });
+        assert!(result.is_err());
+        assert_eq!(complete, [("a".to_owned(), "now".to_owned())]);
+    }
+}
+
 /// A program that dies may have done it before.
 #[test]
 fn only_a_program_that_never_started_did_surely_nothing() {
@@ -292,6 +466,7 @@ fn only_a_program_that_never_started_did_surely_nothing() {
         input: &input,
         operation: "op-1",
         settings: &Values::new(),
+        merges: false,
     };
     fs::write(folder.path().join("main.mjs"), "process.exit(3)").unwrap();
     let kind = Kind::load(folder.path()).unwrap();
@@ -450,6 +625,25 @@ fn a_kind_is_asked_about_a_part_only_if_it_knows_parts() {
     assert_eq!(question, same);
     assert!(matches!(seen, Seen::Reading(look) if look.parts.is_none()));
 
+    for (link, expected) in [
+        ("https://a.test/run", Some("https://a.test/run")),
+        ("https://a.test/a b", None),
+    ] {
+        let mut run = part("8");
+        run["link"] = link.into();
+        let entry = json!({"id":"c", "type":"remark", "text":"Checked", "link":link});
+        let (_, seen) = look(
+            vec![follow(true)],
+            json!({"parts":[run], "entries":[entry]}),
+        );
+        let Seen::Reading(there) = seen else {
+            panic!("{seen:?}")
+        };
+        assert_eq!(there.reading.entries[0].text, "Checked");
+        assert_eq!(there.signed[0].link.as_deref(), expected);
+        assert_eq!(there.parts.unwrap().runs[0].link.as_deref(), expected);
+    }
+
     let mut failed = part("7");
     failed["state"] = "failed".into();
     failed["outcome"] = "timed_out".into();
@@ -539,6 +733,21 @@ fn a_kind_is_asked_about_a_change_only_if_it_can_tell() {
         ]
     );
     assert_eq!(there[0].says, "So it is.");
+
+    for (link, expected) in [
+        ("https://a.test/change", Some("https://a.test/change")),
+        ("https://a.test/a b", None),
+    ] {
+        let mut row = one("c1", "yes");
+        row["link"] = link.into();
+        let (_, seen) = look(&["c1"], Some(json!([row])));
+        let Seen::Reading(there) = seen else {
+            panic!("{seen:?}")
+        };
+        let change = &there.contains.unwrap()[0];
+        assert_eq!(change.says, "So it is.");
+        assert_eq!(change.link.as_deref(), expected);
+    }
 
     for bad in [
         json!([one("c2", "yes")]),
@@ -713,6 +922,38 @@ fn a_share_names_a_way_to_give_it_and_one_to_take_it_away() {
         kind["actions"][0]["later"] = json!({"happened": [{"field": "state", "is": "on"}]});
     });
     assert!(Kind::load(folder.path()).is_err());
+    // A schedule asks nobody for a hold.
+    change(&folder, "kind.json", |kind| {
+        let action = kind["actions"][0].as_object_mut().unwrap();
+        action.remove("later");
+        action["name"] = json!("merge_more");
+        for part in ["set", "off"] {
+            kind["share"][part]["action"] = json!("merge_more");
+        }
+    });
+    let said = Kind::load(folder.path()).unwrap_err().to_string();
+    assert!(said.contains("counts as a merge"), "{said}");
+    // The words that turn it off can be an order for a bot.
+    for (says, is_fine) in [("Off", true), ("/merge", false)] {
+        change(&folder, "kind.json", |kind| {
+            let mut tell = kind["actions"][0].clone();
+            kind["actions"][0]["name"] = json!("set_percent");
+            tell["name"] = json!("tell");
+            tell["input"] = json!([{"name": "text", "title": "Text", "type": "text"}]);
+            tell["changes"] = json!("It says so.");
+            kind["actions"] = json!([kind["actions"][0], tell]);
+            kind["share"]["set"]["action"] = json!("set_percent");
+            kind["share"]["off"]["action"] = json!("tell");
+            kind["share"]["off"]["input"] = json!({"text": says});
+        });
+        let loaded = Kind::load(folder.path())
+            .map(|_| ())
+            .map_err(|why| why.to_string());
+        let no = loaded
+            .as_ref()
+            .is_err_and(|why| why.contains("counts as a merge"));
+        assert_eq!((loaded.is_ok(), no), (is_fine, !is_fine), "{loaded:?}");
+    }
 }
 
 /// Whoever cannot tell whether it is off cannot tell its share.
@@ -759,6 +1000,7 @@ fn only_an_action_with_a_later_outcome_can_say_that_it_only_asked() {
         input: &input,
         operation: "op-1",
         settings: &Values::new(),
+        merges: false,
     };
     change(&folder, "kind.json", |kind| {
         kind["command"] = json!(["node", "./main.cjs"]);
@@ -1070,6 +1312,7 @@ fn no_text_of_a_program_gets_through_with_a_secret_in_it() {
         input: &input,
         operation: "op-1",
         settings: &Values::new(),
+        merges: false,
     };
     let hide = |text: &str| text.replace("made-up-secret", "(a token)");
     let (_, log) = asked(|ask| kind.act(Ask { hide: &hide, ..ask }, &act));
@@ -1089,6 +1332,7 @@ fn heard(kind: &Kind, over: Option<&str>) -> Vec<String> {
         input: &action.sent(&percent, "1").unwrap(),
         operation: "op-1",
         settings: &here.settings,
+        merges: false,
     };
     let at = AtMoment {
         id: "moment-1",
@@ -1186,9 +1430,52 @@ fn a_kind_cannot_report_success_without_asking() {
         input: &Values::new(),
         operation: "op-1",
         settings: &Values::new(),
+        merges: false,
     };
-    let (acted, _) = asked(|ask| kind.act_checked(ask, &act, None, &mut || panic!("never asked")));
+    let (acted, _) = asked(|ask| kind.act_checked(ask, &act, None, &mut |_| panic!("never asked")));
     assert!(matches!(acted,Acted::Refused(why) if why.contains("never asked")));
+}
+
+/// It is another answer than a refusal, because Orchard remembers it.
+#[test]
+fn only_a_kind_with_a_merge_says_that_somebody_holds_it() {
+    let folder = example();
+    change(&folder, "kind.json", |kind| {
+        kind["actions"][0]["asksBefore"] = true.into();
+    });
+    let says = r#"console.log('{"held":"the label"}\n{"done":true}')"#;
+    fs::write(folder.path().join("main.mjs"), says).unwrap();
+    let (input, settings) = (Values::new(), Values::new());
+    let act = Act {
+        artifact: "a",
+        version: "1",
+        action: "set_percent",
+        input: &input,
+        operation: "op-1",
+        settings: &settings,
+        merges: true,
+    };
+    let says = |folder: &tempfile::TempDir| {
+        let kind = Kind::load(folder.path()).unwrap();
+        asked(|ask| kind.act_checked(ask, &act, None, &mut |_| panic!("it asked"))).0
+    };
+    let acted = says(&folder);
+    assert!(matches!(acted, Acted::Refused(_)), "{acted:?}");
+    change(&folder, "kind.json", |kind| {
+        let fields = kind["fields"].as_array_mut().unwrap();
+        fields.push(json!({"name": "held", "title": "Held", "type": "yes_no"}));
+        kind["merge"] = json!({"hold": "held", "heldBy": "owner",
+            "unopposed": [{"field": "percent", "atMost": 0}],
+            "checked": [{"field": "test", "is": "passed"}],
+            "reviewed": [{"field": "test", "is": "passed"}]});
+    });
+    assert_eq!(says(&folder), Acted::Held("the label".into(), None));
+    let newer = r#"console.log('{"held":{"says":"the label","version":"2"}}\n{"done":true}')"#;
+    fs::write(folder.path().join("main.mjs"), newer).unwrap();
+    assert_eq!(
+        says(&folder),
+        Acted::Held("the label".into(), Some("2".into()))
+    );
 }
 
 #[test]
@@ -1208,10 +1495,45 @@ fn a_program_that_ends_before_it_asked_says_how_it_ended() {
         input: &Values::new(),
         operation: "op-1",
         settings: &Values::new(),
+        merges: false,
     };
-    let (acted, _) = asked(|ask| kind.act_checked(ask, &act, None, &mut || panic!("it asked")));
+    let (acted, _) = asked(|ask| kind.act_checked(ask, &act, None, &mut |_| panic!("it asked")));
     let Acted::Refused(why) = acted else {
         panic!("{acted:?}");
     };
     assert!(why.contains("exit status: 3"), "{why}");
+}
+
+#[test]
+fn the_same_words_only_count_as_a_refusal_when_the_program_refused() {
+    let folder = example();
+    change(&folder, "kind.json", |kind| {
+        for action in kind["actions"].as_array_mut().unwrap() {
+            action["asksBefore"] = true.into();
+        }
+    });
+    let act = Act {
+        artifact: "a",
+        version: "1",
+        action: "set_percent",
+        input: &Values::new(),
+        operation: "op-1",
+        settings: &Values::new(),
+        merges: true,
+    };
+    for (answer, by_program) in [
+        (r#"{"refused":"The last check failed."}"#, true),
+        (r#"{"mayI":true}"#, false),
+    ] {
+        let program = format!(r#"console.log('{answer}\n{{"done":true}}')"#);
+        fs::write(folder.path().join("main.mjs"), program).unwrap();
+        let kind = Kind::load(folder.path()).unwrap();
+        let (acted, _, refused) = asked(|ask| {
+            kind.act_observed(ask, &act, None, &mut |_| {
+                Err("The last check failed.".into())
+            })
+        });
+        assert_eq!(acted, Acted::Refused("The last check failed.".into()));
+        assert_eq!(refused, by_program);
+    }
 }

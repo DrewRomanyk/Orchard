@@ -17,7 +17,7 @@ import { sentAsks, takesChanged, useChosen, useTakes } from "./Asks.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { Files } from "./Files.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
-import { Ends, ENDS, endsOf, EndsRights, RIGHTS, useRights } from "./LeadQuestion.tsx";
+import { Ends, ENDS, endsOf, EndsRights, MANUAL_LEAD, RIGHTS, useRights } from "./LeadQuestion.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { Bill, ExtraAccess, PaidBy } from "./Paid.tsx";
 import { ListsWait } from "./Proposal.tsx";
@@ -53,7 +53,7 @@ export function LeadArea({ project }: { project: Project }) {
     <Setting id="lead" name="Project Lead"
       says={!lead ? "None. Every question from a worker comes straight to you." : (
         <>{account ? <Shown account={account} of={nextAs(lead.asks)} /> : <Inert text={lead.accountId} />}. {lead.startsItself && account?.byUse !== undefined && account.starts === "ask" ? <>Only when you tap, until you <a className="text-primary" href={href(["accounts"])}>allow it for the account</a> too</>
-          : lead.startsItself ? `By itself, when a worker asks${may.length ? " or leaves a result that it may accept" : ""}` : "Starts only when you tap"}</>
+          : lead.startsItself ? `By itself, when a worker asks${may.length ? " or leaves a result that it may accept" : ""}` : editing && account?.starts === "ask" && account.byUse === undefined ? null : "Starts only when you tap"}</>
       )}
       end={!editing && <Button variant="outline" size="sm" className="touch:min-h-touch" onClick={() => setEditing(true)}>{lead ? "Change the Lead" : "Choose a Lead"}</Button>}>
       <Place id="lead" />
@@ -157,11 +157,7 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
       {account && <AskAgain key={account.id} account={account} useful={!account.needsRestart && (account.kept !== undefined || (!account.available && !account.limit))} />}
       {account && <Limit account={account} />}
       {account?.limit && !never && <p className="quiet">Until then the Lead does not start by itself, and questions come to you. You can still ask it.</p>}
-      {account && never && (
-        <p className="note">
-          On this account the Lead never starts by itself. Each question comes to you with two choices: ask the Lead, or answer it yourself.
-        </p>
-      )}
+      {account && never && <p className="note">{MANUAL_LEAD}.</p>}
       {account && !never && (
         <>
           <label className="tick">

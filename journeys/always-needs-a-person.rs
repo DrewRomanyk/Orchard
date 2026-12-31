@@ -816,6 +816,10 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
         ByItself::Asks(&[Action::Answer, Action::Merge, Action::Flag, Action::Outside]),
         &["begin_by_rule", "prepare_action", "send_prepared"],
     ),
+    (
+        ByItself::Asks(&[Action::Merge, Action::Outside]),
+        &["may_still_merge"],
+    ),
     (ByItself::Asks(&[Action::Flag]), &["may_still_move"]),
     (ByItself::Asks(&[Action::Flag, Action::Start]), &["move_on"]),
     (
@@ -824,7 +828,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
     ),
     (
         ByItself::No("the owner's own tap, a moment later"),
-        &["send_tapped", "start_interrupted"],
+        &["send_tapped", "start_interrupted", "may_still_delete"],
     ),
     (
         ByItself::No("checks of the project that the owner set up, inside Orchard"),
@@ -849,6 +853,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "forget_by_use",
             "person_is_unknown",
             "end_interrupt",
+            "observe_merge",
         ],
     ),
     (
@@ -894,10 +899,13 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "begin_look",
             "read_again",
             "end_first_look",
+            "deployment_kinds",
             "forget_reads",
             "renew_reader",
             "looked",
             "saw_flag",
+            "watch_flag_end",
+            "report_flags",
             "stands",
             "report",
             "cannot_read",
@@ -933,6 +941,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
         SAYS,
         &[
             "account_changed",
+            "merge_interrupted",
             "answer_logs",
             "end_action",
             "cut_off_actions",
