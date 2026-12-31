@@ -345,6 +345,64 @@ fn a_check_of_the_pull_request_that_fails_goes_back_to_the_same_agent() {
     orchard.stop();
 }
 
+/// A later look must not end the approved starts because the first workflow was cancelled.
+#[test]
+fn a_replaced_run_does_not_stop_the_next_step_after_acceptance() {
+    let desk = Desk::new();
+    sending::follows_its_branch(&desk.there, &desk.github);
+    let place = &desk.place;
+    place.script("implement", &hands_in("write notes.md right\n", &[]));
+    place.script("verify", &hands_in("", &[]));
+    place.script("review", CLEAR);
+    let passed = json!({"checks":"some", "running":0, "failed":"", "stopped":"", "not_run":""});
+    with_checks(&desk, &json!([passed]));
+    let (orchard, hold) = Orchard::start_and_hold_at(place, "checks accepted");
+    orchard.allow_spending();
+    agree(&orchard);
+    let project = orchard.add_project_with(place, &checks());
+    let at = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
+    orchard.tap(
+        &format!("/api/projects/{project}/upstream"),
+        &json!({"upstream": at}),
+    );
+    hold.on();
+    let task = begun_with(
+        &orchard,
+        &project,
+        &json!({"checksAccept":true, "requestChecks":true}),
+        true,
+    );
+    let now = looks_until(&orchard, place, &task, |now| {
+        hold.is_there() && by(now, "Implement") == by_checks()
+    });
+    assert_eq!(by(&now, "Implement"), by_checks());
+    let artifact = text(&now["pullRequest"]["artifactId"]);
+    let read = std::process::Command::new("node")
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kinds/pull-request"))
+        .args(["--input-type=module", "-e", "import { recorded } from './recorded.mjs'; console.log(JSON.stringify(recorded('127327ae2')));"])
+        .output().unwrap();
+    assert!(
+        read.status.success(),
+        "{}",
+        String::from_utf8_lossy(&read.stderr)
+    );
+    let fields: Value = serde_json::from_slice(&read.stdout).unwrap();
+    let later = json!([{"checks":"some", "running":fields["checks_running"], "failed":fields["checks_failed"],
+        "stopped":fields["checks_stopped"], "not_run":fields["checks_not_run"]}]);
+    fs::write(desk.github.join("kind-checks"), later.to_string()).unwrap();
+    orchard.tap(&format!("/api/artifacts/{artifact}/look"), &json!({}));
+    assert_eq!(
+        place.number("SELECT count(*) FROM beforehand WHERE ended IS NULL"),
+        Some(1)
+    );
+    hold.go_on();
+    looks_until(&orchard, place, &task, |now| {
+        phase(now, "Review")["status"] == "result"
+    });
+    only_the_review_waits(&orchard, place, &task, 1);
+    orchard.stop();
+}
+
 /// A comparison or a branch write can be slow while an unrelated project is ready.
 #[test]
 fn another_project_starts_while_the_first_waits() {

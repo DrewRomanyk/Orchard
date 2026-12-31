@@ -53,13 +53,19 @@ export function countedOn(suites, contexts) {
   const byRun = new Map(runs.map((one) => [runKey(one), one]));
   const newest = (one, all) => !all.some((other) => sameWorkflow(one, other) && later(other, byRun.get(runKey(one)) ?? one));
   const attempt = (check) => ({ ...run(check), at: check.startedAt ?? check.completedAt ?? byRun.get(runKey(run(check)))?.at });
-  const runningAgain = (one) => runs.some((other) => !other.conclusion && sameEvent(one, other) && later(other, one));
+  // GitHub can record the cancellation after it queues the replacement, before that run has any job.
+  // Only a higher number of this workflow and event replaces the cancellation, even if its job names differ.
+  const replaced = (one) => runs.some((other) => sameEvent(one, other) && other.runNumber > one.runNumber
+    && (!other.conclusion || (other.conclusion === "SUCCESS" && other.own.some(replied))));
+  const cancelled = new Set(runs.filter((one) => one.conclusion === "CANCELLED" && replaced(one)).map(runKey));
+  const counting = runs.filter((one) => !cancelled.has(runKey(one)));
   const selected = new Map();
   const skipped = [];
   const key = (check) => JSON.stringify([run(check).workflow.databaseId, run(check).event, check.checkSuite.app?.databaseId, called(check)]);
-  for (const same of Map.groupBy(jobs, key).values()) {
-    const latest = same.filter((check) => newest(run(check), runs.filter(({ event }) => event === run(check).event)));
-    const current = latest.some((check) => newest(run(check), runs));
+  const remaining = jobs.filter((check) => check.conclusion !== "CANCELLED" || !replaced(run(check)));
+  for (const same of Map.groupBy(remaining, key).values()) {
+    const latest = same.filter((check) => !cancelled.has(runKey(run(check))) && newest(run(check), counting.filter(({ event }) => event === run(check).event)));
+    const current = latest.some((check) => newest(run(check), counting));
     // A skipped job leaves the previous answer in place. A job still running can give another answer yet.
     const done = same.filter(replied);
     const last = done.map(attempt).reduce((last, one) => !last || later(one, last) ? one : last, null);
@@ -67,20 +73,19 @@ export function countedOn(suites, contexts) {
     if (idle) skipped.push(...same.map(attempt));
     for (const check of same) {
       const running = pending(check);
-      const replaced = check.conclusion === "CANCELLED" && runningAgain(attempt(check));
-      const answered = last && replied(check) && !later(last, attempt(check)) && !replaced;
+      const answered = last && replied(check) && !later(last, attempt(check));
       const missing = !latest.length && check.conclusion === "SUCCESS";
-      if (running || (answered && !missing) || (idle && latest.includes(check))) selected.set(check, current);
+      if (running || (answered && !missing) || (idle && (latest.length ? latest.includes(check) : check === same[0]))) selected.set(check, current);
     }
   }
   // A workflow can be queued or between jobs. A stopped one with no job needs an answer of its own event.
-  const silent = runs.filter((one) => {
+  const silent = counting.filter((one) => {
     if (!one.conclusion) return !one.own.some(pending);
     if (one.own.length || ["passed", "skipped"].includes(OUTCOMES[one.conclusion])) return false;
-    if (one.conclusion === "CANCELLED" && runningAgain(one)) return false;
+    if (one.conclusion === "CANCELLED") return true;
     // With no names on the stopped run, any job that only skipped could be the one that stopped.
     if (skipped.some((job) => sameEvent(job, one) && later(job, one))) return true;
-    return !runs.some((other) => sameEvent(other, one) && later(other, one) && other.conclusion && other.own.some(replied));
+    return !counting.some((other) => sameEvent(other, one) && later(other, one) && other.conclusion && other.own.some(replied));
   });
   return {
     checks: contexts.filter((check) => !run(check) || selected.has(check)).map((check) => ({ ...check, current: selected.get(check) ?? true })),

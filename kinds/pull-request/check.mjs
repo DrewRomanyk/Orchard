@@ -9,6 +9,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
 import { apart, checksOf, countedOn, notPassed, outcome } from "./checks.mjs";
+import { recorded } from "./recorded.mjs";
+
+for (const commit of ["127327ae2", "a1ed8cd69", "4464e8390", "4070647c7", "1c5f021ed", "dcd923682", "a2df2e4fb"]) {
+  const fields = recorded(commit);
+  assert.equal(fields.checks, "passed_some_skipped", commit);
+  assert.equal(fields.checks_stopped, "", commit);
+  assert.equal(fields.checks_failed, "", commit);
+  assert.equal(fields.checks_running, 0, commit);
+  assert(fields.checks_not_run, commit);
+}
+for (const commit of ["61090ebf5", "af08ff15e", "9af8f8867"]) {
+  const fields = recorded(commit);
+  assert.equal(fields.checks, "failed", commit);
+  assert.equal(fields.checks_failed, "Result", commit);
+}
 
 // Each name has its own history, including when the other jobs of the workflow pass.
 for (const last of ["SKIPPED", "NEUTRAL", "SUCCESS"]) {
@@ -21,7 +36,8 @@ for (const last of ["SKIPPED", "NEUTRAL", "SUCCESS"]) {
       const result = countedOn({ nodes, pageInfo: { hasNextPage: false } }, jobs);
       const { checks } = checksOf(result.checks, [], [{ name: "Test", app: null }]);
       const fields = apart(checks, result.stopped, result.whole);
-      const expected = last === "SUCCESS" && first !== null ? "SUCCESS" : first;
+      const replaced = first === "CANCELLED" && conclusion === "SUCCESS";
+      const expected = last === "SUCCESS" && first !== null ? "SUCCESS" : replaced ? "SKIPPED" : first;
       assert.equal(fields.checks_running, expected === null ? 1 : 0);
       assert.equal(fields.checks_stopped, expected === "CANCELLED" ? "Test" : "");
       assert.equal(fields.checks_failed, expected === "FAILURE" ? "Test" : "");
@@ -69,20 +85,71 @@ for (const last of ["SKIPPED", "NEUTRAL", "SUCCESS"]) {
         const why = JSON.stringify({ first, last, same, required, again, slow, other });
         const newer = same && answered(last);
         const waiting = unfinished(first) || unfinished(last);
-        const retry = same && unfinished(last);
-        const stopped = silent(last) || (silent(first) && !newer && !(first === "stopped" && retry));
-        const cancelled = last === "cancelled" || (first === "cancelled" && !newer && !retry);
+        // Only a higher number can replace a cancellation. A retry of a lower number may start later.
+        const replaces = (state, build) => unfinished(state) || state === "passed" || (state === "skipped" && build);
+        const replacesFirst = same && !again && replaces(last, ["last", "both"].includes(other));
+        const replacesLast = same && again && replaces(first, ["first", "both"].includes(other));
+        const stopped = (last === "stopped" ? !replacesLast : silent(last)) ||
+          (first === "stopped" ? !replacesFirst : silent(first) && !newer);
+        const cancelled = (last === "cancelled" && !replacesLast) || (first === "cancelled" && !newer && !replacesFirst);
         const failed = last === "failed" || (first === "failed" && !newer);
         assert.equal(fields.checks_running > 0, waiting, why);
         assert.equal(!!fields.checks_stopped?.includes("CI"), stopped, why);
         assert.equal(!!fields.checks_stopped?.includes("Unit"), cancelled, why);
         assert.equal(!!fields.checks_failed, failed, why);
         if (waiting || failed || stopped || cancelled) assert(!outcome(checks, result.whole)?.startsWith("passed"), why);
-        if (last === "passed" && same && !unfinished(first)) assert.equal(outcome(checks, result.whole), "passed", why);
+        if (last === "passed" && same && !unfinished(first)) assert.equal(outcome(checks, result.whole), stopped ? null : "passed", why);
         if (last === "skipped" && first === "skipped" && required) assert.equal(fields.checks_not_run, "Unit", why);
       }
     }
   }
+}
+
+// A replacement can be queued before the cancellation is recorded. Its first job may have another name.
+for (const gap of [3, 20]) for (const visible of [false, true]) {
+  const workflow = { databaseId: 7, name: "CI" };
+  const event = "pull_request";
+  const updatedAt = "2026-12-01T09:00:00Z";
+  const older = { workflowRun: { workflow, event, runNumber: 7 }, conclusion: "CANCELLED", updatedAt: new Date(Date.parse(updatedAt) + gap * 1000).toISOString() };
+  const fields = (conclusion, changes = {}, answer = conclusion) => {
+    const next = { workflowRun: { workflow, event, runNumber: 8, ...changes }, conclusion, updatedAt };
+    const job = (checkSuite, name, conclusion) => ({ checkSuite, name, status: "COMPLETED", startedAt: checkSuite.updatedAt, conclusion });
+    const jobs = visible ? [job(older, "matrix.part", "CANCELLED")] : [];
+    if (answer) jobs.push(job(next, "rust:3/5", answer));
+    const result = countedOn({ nodes: [next, older], pageInfo: { hasNextPage: false } }, jobs);
+    return apart(checksOf(result.checks, [], []).checks, result.stopped, result.whole, result.running);
+  };
+  const waiting = fields(null);
+  assert.equal(waiting.checks_running, 1);
+  assert.equal(waiting.checks_stopped, null);
+  assert.equal(fields("SUCCESS").checks_stopped, "");
+  const stopped = visible ? "matrix.part" : "CI";
+  for (const changes of [{ event: "push" }, { workflow: { ...workflow, databaseId: 8 } }, { runNumber: 6 }]) {
+    assert.equal(fields("SUCCESS", changes).checks_stopped, stopped);
+    assert.equal(fields(null, changes).checks_stopped, stopped);
+  }
+  assert.equal(fields("SUCCESS", {}, "SKIPPED").checks_stopped, stopped);
+  assert.equal(fields("SUCCESS", {}, null).checks_stopped, stopped);
+  assert.equal(fields("FAILURE").checks_stopped, stopped);
+  assert.equal(fields("FAILURE").checks_failed, "rust:3/5");
+  assert(fields("CANCELLED").checks_stopped.includes(stopped));
+}
+
+// An old success cannot meet a requirement on the replacement. Keep the failure and the skipped name.
+{
+  const workflow = { databaseId: 7, name: "CI" };
+  const run = (runNumber, conclusion, updatedAt) => ({ workflowRun: { workflow, event: "push", runNumber }, conclusion, updatedAt });
+  const cancelled = run(7, "CANCELLED", "2026-12-01T09:00:20Z");
+  const replacement = run(8, "SUCCESS", "2026-12-01T09:00:00Z");
+  const job = (checkSuite, name, conclusion) => ({ checkSuite, name, status: "COMPLETED", startedAt: checkSuite.updatedAt, conclusion });
+  const jobs = [job(cancelled, "Old", "SUCCESS"), job(cancelled, "Mac", "SKIPPED"), job(cancelled, "Unit", "FAILURE"),
+    job(cancelled, "Build", "CANCELLED"), job(replacement, "Build", "SUCCESS")];
+  const head = countedOn({ nodes: [cancelled, replacement], pageInfo: { hasNextPage: false } }, jobs);
+  const { checks } = checksOf(head.checks, [], [{ name: "Old", app: null }]);
+  assert(checks.some((check) => check.name === "Old" && check.state === "missing"));
+  assert.deepEqual(apart(checks, head.stopped, head.whole), {
+    checks_running: 0, checks_stopped: "", checks_failed: "Unit", checks_not_run: "Old; Mac",
+  });
 }
 
 const HERE = import.meta.dirname;
@@ -233,7 +300,7 @@ const FAULTS = [
   ["test-merge.json", "checks.mjs", " || (check.on !== where && meets(check, one))", ""],
   ["merge.json", "act.mjs", "if (unnamed.length) no(", "if (false) no("],
   ["merge.json", "act.mjs", "if (seen !== version) no(", "if (false) no("],
-  ["old-run.json", "checks.mjs", "newest(run(check), runs.filter(({ event }) => event === run(check).event))", "true"],
+  ["old-run.json", "checks.mjs", "newest(run(check), counting.filter(({ event }) => event === run(check).event))", "true"],
   ["old-run.json", "checks.mjs", "check.current && ", ""],
   ["old-run.json", "checks.mjs", "EVENTS.includes(run(check)?.event)", "!!run(check)"],
   ["old-run.json", "checks.mjs", "!silent.length && ", ""],
@@ -446,6 +513,11 @@ await fourAtOnce(readdirSync(join(HERE, "cases")).filter((name) => name.endsWith
   jobs.shift();
   jobs[0].startedAt = "2026-12-01T09:04:30Z";
   one.conclusion = "CANCELLED";
+  const replaced = await fields();
+  assert.equal(replaced.checks_stopped, "");
+  assert.equal(replaced.checks, "passed");
+  assert(replaced.checks_ended_well);
+  one.conclusion = "TIMED_OUT";
   const stopped = await fields();
   assert.equal(stopped.checks_stopped, "CI");
   assert(!stopped.checks_ended_well);
@@ -463,8 +535,16 @@ await fourAtOnce(readdirSync(join(HERE, "cases")).filter((name) => name.endsWith
   assert(!skipped.checks_ended_well);
   jobs.push({ ...jobs[0], name: "Build", conclusion: "SUCCESS" });
   const partial = await fields();
-  assert.equal(partial.checks_stopped, "CI");
-  assert(!partial.checks_ended_well);
+  assert.equal(partial.checks_stopped, "");
+  assert.equal(partial.checks_not_run, "safety");
+  assert.equal(partial.checks, "passed_some_skipped");
+  assert(partial.checks_ended_well);
+  for (const end of ["TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"]) {
+    one.conclusion = end;
+    const strict = await fields();
+    assert.equal(strict.checks_stopped, "CI");
+    assert(!strict.checks_ended_well);
+  }
 }
 // A local hold taken during the last label check stops both kinds of write.
 for (const name of ["merge.json", "merge-queue.json"]) {
