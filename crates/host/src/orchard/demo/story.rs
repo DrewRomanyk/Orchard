@@ -350,14 +350,7 @@ impl Visitor {
             let (many, mut handed_in) = (before(told), self.handed_in.subscribe());
             let there = handed_in.wait_for(|now| *now >= many).await;
             drop(there.expect("this one sends it"));
-            let links = told
-                .links
-                .iter()
-                .map(|link| Box::pin(self.link(task, link)));
-            tokio::try_join!(
-                try_join_all(links),
-                Box::pin(self.bring(task, told, told.to))
-            )?;
+            Box::pin(self.bring(task, told, told.to)).await?;
             if !told.rollout.is_empty() {
                 Box::pin(self.let_its_flag_move(task)).await?;
             }
@@ -583,15 +576,26 @@ impl Visitor {
     }
 
     async fn play_phases(&self, task: &Task, told: &ToDo, to: Stand) -> Reply<()> {
-        if to == Stand::Design {
-            return Ok(());
-        }
         let account = self.account(&told.account);
         let asks = self.asks(told.asks.clone());
         let by_itself = to == Stand::Approved || told.tries.is_some();
-        let task = self
-            .approve(task, account, &asks, by_itself, told.tries)
-            .await?;
+        let approved = if to == Stand::Design {
+            None
+        } else {
+            Some(
+                self.approve(task, account, &asks, by_itself, told.tries)
+                    .await?,
+            )
+        };
+        // Approval changes what the link card promises. It must not land between reading and confirming it.
+        if self.only.is_none() {
+            let links = told
+                .links
+                .iter()
+                .map(|link| Box::pin(self.link(task, link)));
+            try_join_all(links).await?;
+        }
+        let Some(task) = approved else { return Ok(()) };
         if to == Stand::Approved {
             return Ok(());
         }
