@@ -1,10 +1,12 @@
 // Guards rights: which guards of a change no quick check leaves out without a word
 // node --test scripts/quick.test.mjs
 // Which tests guard what a change touches, against the programs and the files that are really there.
-import { PROGRAMS, programIn, wrongPrograms } from "./programs.mjs";
+import { PROGRAMS, programIn, programsAt, wrongPrograms } from "./programs.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { EVERY_AREA, EVERY_TIME, GUARDS, GUARDS_OF_PAGE, guardsOf as guardsAmong, hostTestsThatSay, OTHERS, SLOW, testsOfHost } from "./quick.mjs";
@@ -34,6 +36,22 @@ test("each file of Rust has guards, and one that nobody knows has all of them", 
   assert(files.length > 100);
   for (const file of files) assert(guardsOf([file], known).length > 0, file);
   assert.deepEqual(guardsOf(["docs/handoff.md", "crates/host/README.md", "web/src/App.tsx"], known), []);
+});
+
+test("a journey can keep tests in another module beside it without creating a second program", t => {
+  const folder = mkdtempSync(join(tmpdir(), "journeys-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  mkdirSync(join(folder, "journeys"));
+  const file = name => join(folder, "journeys", name + ".rs");
+  const target = name => ({ name, kind: ["test"], src_path: file(name) });
+  const body = "#[test]\nfn a_case() {}\n";
+  writeFileSync(file("parent"), "// Runs with: rights\n// In Orchard: yes\nmod details;\n");
+  writeFileSync(file("details"), body);
+  const check = (...names) => wrongPrograms(folder, [{ targets: names.map(target) }], programsAt(folder));
+  assert.deepEqual(check("parent"), []);
+  assert.match(check("parent", "details").join(), /details.rs needs .*Runs with/);
+  writeFileSync(file("alone"), body);
+  assert.match(check("parent").join(), /alone.rs is no Cargo test program/);
 });
 
 test("each test program says once when it runs and what a worker can run", () => {

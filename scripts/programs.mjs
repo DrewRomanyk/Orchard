@@ -3,7 +3,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TEST } from "./rust-files.mjs";
+import { modulesOf, TEST } from "./rust-files.mjs";
 
 export const GROUPS = ["rights", "room", "accounts", "start", "data", "outside", "kinds"];
 export const GROUPS_OF = { data: ["data"], rights: ["rights", "outside"], start: ["start", "room", "accounts"] };
@@ -43,10 +43,20 @@ export function programIn(text) {
 const entries = path => existsSync(path) ? readdirSync(path) : [];
 export function programsAt(root) {
   const folders = ["journeys", ...entries(join(root, "crates")).map(name => `crates/${name}/tests`)];
-  return folders.flatMap(folder => entries(join(root, folder)).filter(name => name.endsWith(".rs")).flatMap(base => {
+  const candidates = folders.flatMap(folder => entries(join(root, folder)).filter(name => name.endsWith(".rs")).flatMap(base => {
     const file = `${folder}/${base}`, text = readFileSync(join(root, file), "utf8"), program = programIn(text);
     return program.lines.length || TEST.test(text) ? [{ file, name: base.slice(0, -3), ...program }] : [];
   })).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  const maybe = new Set(candidates.filter(one => !one.lines.length).map(one => one.file));
+  if (!maybe.size) return candidates;
+  // A module beside its parent can have tests too. Cargo still checks every target for both headers.
+  const children = new Set();
+  for (const { file } of candidates) {
+    for (const path of modulesOf(root, join(root, file)).keys()) {
+      if (path !== file && maybe.has(path)) children.add(path);
+    }
+  }
+  return candidates.filter(one => !children.has(one.file));
 }
 
 export const PROGRAMS = programsAt(fileURLToPath(new URL("../", import.meta.url)));
