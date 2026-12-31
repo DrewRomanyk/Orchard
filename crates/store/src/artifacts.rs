@@ -240,6 +240,8 @@ pub struct ToLook {
     pub version: String,
     pub asked_at: Option<i64>,
     pub not_before: Option<i64>,
+    /// A change made the last reading stale before the next scheduled look.
+    pub needs_look: bool,
 }
 
 impl Store {
@@ -290,7 +292,7 @@ impl Store {
     /// archived project needs nothing.
     pub async fn to_look(&self, space: &str, now: i64) -> Result<Vec<ToLook>> {
         let rows = sqlx::query(&format!(
-            "SELECT id, kind, theirs, version, asked_at, not_before FROM artifacts a
+            "SELECT id, kind, theirs, version, asked_at, not_before, {} FROM artifacts a
             WHERE space=?1 AND (EXISTS (SELECT 1 FROM action_requests q
                 WHERE q.space=a.space AND q.artifact=a.id AND q.replaced=0
                 AND q.state IN ('asked','running'))
@@ -311,7 +313,8 @@ impl Store {
                     AND d.taken_up IS NULL)
                 AND NOT EXISTS (SELECT 1 FROM archived_projects j WHERE j.space=t.space
                     AND j.project=t.project)))
-            ORDER BY coalesce(asked_at,0), id"
+            ORDER BY coalesce(asked_at,0), id",
+            flag_ends::evidence!()
         ))
         .bind(space)
         .bind(now - STAYS)
@@ -323,6 +326,7 @@ impl Store {
                 kind: row.try_get("kind")?,
                 theirs: row.try_get("theirs")?,
                 version: row.try_get("version")?,
+                needs_look: flag_ends::observation(row)? == flag_ends::Observation::AwaitingLook,
                 asked_at: row.try_get("asked_at")?,
                 not_before: row.try_get("not_before")?,
             })
@@ -934,6 +938,9 @@ async fn views(
         let (gone, why) = match flag_ends::observation(row)? {
             flag_ends::Observation::Present => (false, None),
             flag_ends::Observation::Gone => (true, row.try_get("why")?),
+            flag_ends::Observation::AwaitingLook => {
+                (false, Some("Waiting for a new look at the flag.".into()))
+            }
             flag_ends::Observation::Unknown(why) => (false, why.map(str::to_owned)),
         };
         let contains = contained::of(row)?.map(|all| match gone || why.is_some() {

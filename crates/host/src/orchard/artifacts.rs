@@ -579,6 +579,7 @@ impl Orchard {
             kind: there.kind,
             theirs: there.theirs,
             version: there.version,
+            needs_look: false,
             asked_at: there.asked_at,
             not_before: there.not_before,
         };
@@ -619,10 +620,12 @@ impl Orchard {
             let is_due = known.is_some_and(|known| {
                 let every = i64::try_from(known.kind.every.as_millis()).unwrap_or(i64::MAX);
                 // One in the future is from before the clock was set back.
-                one.asked_at.is_none_or(|at| {
-                    let next = next.get(&one.id).is_some_and(|next| at < *next);
-                    at.saturating_add(every) <= now || at > now || next
-                }) && one.not_before.is_none_or(|until| until <= now)
+                (one.needs_look
+                    || one.asked_at.is_none_or(|at| {
+                        let next = next.get(&one.id).is_some_and(|next| at < *next);
+                        at.saturating_add(every) <= now || at > now || next
+                    }))
+                    && one.not_before.is_none_or(|until| until <= now)
             });
             if is_due {
                 due.entry(one.kind.clone()).or_default().push(one);

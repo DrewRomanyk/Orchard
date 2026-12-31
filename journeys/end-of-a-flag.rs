@@ -2680,6 +2680,44 @@ async fn seventeen_changes_can_leave_one_flag_at_one_place() -> Result<()> {
 }
 
 #[tokio::test]
+async fn a_change_of_deployment_calls_for_one_new_look_at_the_flag() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    let commit = shop.is_ready("menu").await?;
+    let id = shop.flags["menu"].id.clone();
+    let next = async |shop: &Shop| {
+        shop.desk
+            .store
+            .to_look("home", shop.now)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|one| one.id == id)
+            .unwrap()
+    };
+    assert!(!next(&shop).await.needs_look);
+    shop.runs("production", &commit, Contains::No).await?;
+    assert!(next(&shop).await.needs_look);
+    shop.look_at_flag("menu").await?;
+    shop.runs("production", &commit, Contains::No).await?;
+    assert!(!next(&shop).await.needs_look);
+    shop.runs("production", &commit, Contains::Yes).await?;
+    assert!(next(&shop).await.needs_look);
+    let until = shop.now + 30_000;
+    shop.keep(&id, &flags(), Seen::Unknown("Later.", Some(until)))
+        .await?;
+    assert!(!next(&shop).await.needs_look);
+    shop.runs("production", &commit, Contains::No).await?;
+    let waiting = next(&shop).await;
+    assert!(waiting.needs_look);
+    assert_eq!(waiting.not_before, Some(until));
+    assert_eq!(
+        shop.desk.store.begin_look("home", &id, shop.now).await?,
+        None
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_flag_look_must_begin_after_the_last_change() -> Result<()> {
     for (when, order) in [
         ("owner correction", &["live", "gone", "no", "yes"][..]),

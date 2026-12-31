@@ -480,6 +480,7 @@ pub(crate) use evidence;
 pub(crate) enum Observation<'a> {
     Present,
     Gone,
+    AwaitingLook,
     Unknown(Option<&'a str>),
 }
 
@@ -492,7 +493,7 @@ pub(crate) fn observation(row: &SqliteRow) -> Result<Observation<'_>> {
     let why: Option<&str> = row.try_get("unread")?;
     Ok(
         if after.is_some_and(|change| look <= change || gone && absent != Some(look)) {
-            Unknown(Some("Waiting for a new look at the flag."))
+            Observation::AwaitingLook
         } else if gone {
             Gone
         } else if why.is_some() || row.try_get::<Option<i64>, _>("flag_read")?.is_none() {
@@ -539,7 +540,7 @@ fn flag_of(row: &SqliteRow, looked: &EndLooked<'_>) -> Result<Flag> {
     };
     match observation(row)? {
         Observation::Gone => Ok(Flag::Gone),
-        Observation::Unknown(_) => Ok(Flag::Unknown),
+        Observation::AwaitingLook | Observation::Unknown(_) => Ok(Flag::Unknown),
         Observation::Present => there(way, row.try_get("fields")?),
     }
 }
