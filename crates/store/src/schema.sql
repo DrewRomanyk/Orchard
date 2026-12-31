@@ -1473,7 +1473,7 @@ CREATE TABLE IF NOT EXISTS evidence (
 -- The files that evidence shows, as they were when the worker attached them. `hash` names the bytes, which
 -- the Host keeps. `before` is how the same thing looked before the change.
 CREATE TABLE IF NOT EXISTS evidence_files (
-    id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     space TEXT NOT NULL,
     evidence INTEGER NOT NULL REFERENCES evidence (id),
     before INTEGER NOT NULL CHECK (before IN (0, 1)),

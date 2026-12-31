@@ -58,6 +58,16 @@ pub(crate) async fn beforehand(tx: &mut SqliteConnection) -> Result<()> {
     anew(tx, "beforehand", &[]).await
 }
 
+/// A page can still have a file by number after another page deleted its project.
+pub(crate) async fn evidence_files(tx: &mut SqliteConnection) -> Result<()> {
+    let old = "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table'
+        AND name='evidence_files' AND sql NOT LIKE '%AUTOINCREMENT%')";
+    if !sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
+        return Ok(());
+    }
+    anew(tx, "evidence_files", &[]).await
+}
+
 /// `schema.sql` and `host.sql` make again whatever is in `old`.
 ///
 /// The connection needs foreign keys off, or dropping the old table would delete what refers to it,
@@ -105,10 +115,14 @@ async fn keep_numbers(tx: &mut SqliteConnection, name: &str) -> Result<()> {
     if !sqlx::query_scalar(counts).fetch_one(&mut *tx).await? {
         return Ok(());
     }
-    sqlx::query("DELETE FROM sqlite_sequence WHERE name=?")
-        .bind(name)
-        .execute(&mut *tx)
-        .await?;
+    // When AUTOINCREMENT itself is new, the copy already set the right number.
+    sqlx::query(
+        "DELETE FROM sqlite_sequence WHERE name=?1 AND EXISTS (
+        SELECT 1 FROM sqlite_sequence WHERE name=?1||'_before')",
+    )
+    .bind(name)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(
         "INSERT INTO sqlite_sequence(name,seq)
         SELECT ?1, seq FROM sqlite_sequence WHERE name=?1||'_before'",
