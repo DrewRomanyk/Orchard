@@ -1760,8 +1760,8 @@ test("the link names each agent and says when the rules need approval again", as
   Object.assign(artifacts.get("art-pull").links[0]!, { by: "agent", confirmed: false, confirmEndsYes: true, unlinkEndsYes: true });
   await orchard.open(PULL);
   const card = page.getByRole("region", { name: "A link that you did not make" });
-  await expect(card).toContainText("The Lead can then do this without asking you: Merge.");
-  await expect(card).toContainText("The worker can then do this without asking you: Write a comment.");
+  await expect(card).toContainText("By your rule, the Lead may then do “Merge” without asking you.");
+  await expect(card).toContainText("By your rule, the worker may then do “Write a comment” without asking you.");
   await expect(card).toContainText("Confirming changes the rules you approved. They need your approval again.");
   await audit(page);
   await card.getByRole("button", { name: "It belongs here" }).click();

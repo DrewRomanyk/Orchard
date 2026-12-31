@@ -187,9 +187,12 @@ test("link meaning faithfully reflects the Host's WouldAct answer and never miss
   const changed = linkMeaning({ kind: writableKind, would: { endsYes: true, byItself: [act("merge", "Merge")], lead: [], worker: [] } });
   assert.match(changed.summary, /need your approval again/);
   assert.deepEqual(changed.agentNotes, []);
-  const earlier = (action: string, title: string): ActsThen => ({ action, title, shown: "s1" });
-  const conditional = linkMeaning({ kind: writableKind, would: { byItself: [], lead: [{ ...earlier("comment", "Comment"), asksToMerge: true }], worker: [{ ...earlier("merge", "Merge"), asks: true }] } });
-  assert.deepEqual(conditional.agentNotes, ["By your rule, the Lead may then do “Comment” without asking you.", "Orchard asks you before a merge.", "Orchard asks you before “Merge”."]);
+  const conditional = linkMeaning({ kind: writableKind, would: {
+    byItself: [],
+    lead: [{ ...act("comment", "Comment"), asksToMerge: true, decision: "The Lead needs Comment. Orchard asks you before a merge." }],
+    worker: [{ ...act("merge", "Merge"), asks: true, decision: "Orchard asks you before “Merge”." }],
+  } });
+  assert.deepEqual(conditional.agentNotes, ["The Lead needs Comment. Orchard asks you before a merge.", "Orchard asks you before “Merge”."]);
 
   const defaultWritable = linkMeaning({ kind: writableKind, would: { byItself: [], lead: [], worker: [] } });
   assert.equal(defaultWritable.summary, "Orchard may read it and show updates here. Nothing more is allowed by linking — any change outside waits for your tap.");
@@ -220,10 +223,10 @@ test("link meaning faithfully reflects the Host's WouldAct answer and never miss
 
   const renewal = linkMeaning({
     kind: writableKind,
-    would: { endsYes: true, byItself: [], lead: [], worker: [earlier("comment", "Write a comment")] },
+    would: { endsYes: true, byItself: [], lead: [], worker: [act("comment", "Write a comment")] },
   });
   assert.equal(renewal.summary, "Linking changes the rules you approved. They need your approval again.");
-  assert.deepEqual(renewal.agentNotes, ["By your rule, the worker may then do “Write a comment” without asking you."]);
+  assert.deepEqual(renewal.agentNotes, ["Market · A — The worker may do “Write a comment”."]);
 
   // When both Lead and worker rules count, name each separately.
   const withBoth = linkMeaning({

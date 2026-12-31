@@ -255,19 +255,7 @@ export function list(items: string[]): string {
 
 /** The Host names the task and decides what its rule allows with these exact words. */
 export function actsThen(all: ActsThen[]): string {
-  const decisions = [...new Set(all.flatMap((one) => one.decision ? [one.decision] : []))];
-  all = all.filter((one) => !one.decision);
-  const of = (some: ActsThen[]) => [...new Set(some.map(({ title }) => title))];
-  const free = (who?: ActsThen["who"]) => of(all.filter((one) => !one.asks && one.who === who));
-  const [itself, lead, worker, asks] = [free(), free("lead"), free("worker"), of(all.filter((one) => one.asks))];
-  return [
-    ...decisions,
-    itself.length && `${list(itself)} can then happen by ${itself.length > 1 ? "themselves, by your rules" : "itself, by your rule"}, also right away.`,
-    lead.length && `The Lead can then do this without asking you: ${list(lead)}.`,
-    worker.length && `The worker can then do this without asking you: ${list(worker)}.`,
-    all.some((one) => one.asksToMerge) && "Orchard asks you before a merge.",
-    asks.length && `${list(asks)} ${asks.length > 1 ? "ask" : "asks"} you first, because you chose that ${asks.length > 1 ? "they need" : "it needs"} a person there.`,
-  ].filter(Boolean).join(" ");
+  return [...new Set(all.map(({ decision, title }) => decision ?? title))].join(" ");
 }
 
 /** Whether something can happen by itself that the owner did not read. One less is no news to whoever said yes to it. */
