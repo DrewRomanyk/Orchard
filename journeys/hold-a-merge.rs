@@ -2503,3 +2503,98 @@ async fn the_inbox_only_offers_a_merge_while_the_same_change_can_be_merged() -> 
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn the_merge_question_needs_a_free_tap_and_no_rule_to_do_it() -> Result<()> {
+    for automatic in [true, false] {
+        for wait in [
+            "Orchard", "GitHub", "review", "checks", "rest", "push", "none",
+        ] {
+            let change = Change::open().await?;
+            let store = &change.desk.store;
+            if !automatic {
+                change
+                    .sql("UPDATE action_rules SET ended_at=2,ended_by='owner'")
+                    .await?;
+            }
+            match wait {
+                "Orchard" => {
+                    change.hold().await?;
+                }
+                "GitHub" => change.reads(&held("one")).await?,
+                "review" => {
+                    change
+                        .reads(&but(good("one"), "approvals", Some(Value::Number(0.))))
+                        .await?
+                }
+                "checks" => {
+                    change
+                        .reads(&but(good("one"), "green", Some(Value::YesNo(false))))
+                        .await?
+                }
+                "rest" => {
+                    sqlx::query("INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,task,at,operation,decided_by,merge_send)
+                        VALUES ('home','last',?,'merge','{}','one','files',?,'outdated','rule',?,1,'send','rule','stopped')")
+                        .bind(&change.id).bind(serde_json::to_string(&words()).unwrap()).bind(&change.task).execute(&change.desk.raw).await?;
+                    sqlx::query(
+                        "INSERT INTO merge_failures VALUES ('home',?,'merge','one','last',1,100)",
+                    )
+                    .bind(&change.id)
+                    .execute(&change.desk.raw)
+                    .await?;
+                }
+                "push" => {
+                    change.sent("one").await?;
+                    change
+                        .sql(
+                            "UPDATE sendings SET state='half',onto=number,number=NULL,stood=NULL,
+                        request_there='maybe',unsure_since=2",
+                        )
+                        .await?;
+                }
+                _ => {}
+            }
+            let there = store.artifact("home", &change.id).await?.unwrap().artifact;
+            let asks = store
+                .needs_owner_merge("home", &there, &change.kind, &Values::new(), 10)
+                .await?;
+            let rules = store
+                .rules_here("home", &change.id, &change.kind, 10)
+                .await?;
+            assert_eq!(
+                rules.iter().any(|r| r.merges_by_itself),
+                automatic,
+                "{wait} {rules:?}"
+            );
+            if automatic {
+                let standing = rules
+                    .iter()
+                    .find(|r| r.rule.action == MERGE)
+                    .unwrap()
+                    .standing;
+                let why = match wait {
+                    "Orchard" | "GitHub" => Merging::Held,
+                    "review" => Merging::Unreviewed,
+                    "checks" => Merging::Unchecked,
+                    "push" => Merging::Sending,
+                    _ => Merging::Free,
+                };
+                assert_eq!(standing.merging, why, "{wait}");
+                assert_eq!(
+                    standing.interrupted,
+                    (wait == "rest").then_some(false),
+                    "{wait}"
+                );
+            }
+            let held = matches!(wait, "Orchard" | "GitHub");
+            let tap = change.taps(MERGE).await?;
+            assert_eq!(asks, !automatic && !held, "{wait}, rule={automatic}");
+            if held {
+                refused(tap, Refusal::Held);
+            } else {
+                done(tap);
+            }
+        }
+    }
+    Ok(())
+}

@@ -462,24 +462,39 @@ fn a_linked_pull_request_waits_for_the_rule_then_the_owner() {
     };
     // GitHub would let the owner merge, but their own rule still waits for a reviewer.
     let at = doors.add(44);
-    let now = until("only one reviewer left", || {
+    until("only one reviewer left", || {
         let now = host.get(&at);
         let waiting = host.task(&doors.task)["merging"]
             == "It merges by itself once every requested reviewer approves.";
         waiting.then_some(now.clone()).ok_or(now)
     });
     assert!(!asks(44));
-    let merge = now["can"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|one| one["name"] == "merge")
-        .unwrap();
-    host.tap(&format!("{project}/rules"), &json!({
-        "kindId":"orchard/pull-request","action":"merge","artifactId":now["id"],
-        "who":"owner","conditions":[],"input":[],"shown":merge["shown"],"number":rule(&now,"merge")["number"]
-    }));
-    assert!(asks(44));
+    for automatic in [true, false] {
+        if !automatic {
+            let now = host.get(&at);
+            host.tap(&format!("{project}/rules"), &json!({
+                "kindId":"orchard/pull-request","action":"merge","artifactId":now["id"],
+                "who":"owner","conditions":[],"input":[],"shown":doors.yes(&at)["shown"],"number":rule(&now,"merge")["number"]
+            }));
+        }
+        assert_eq!(asks(44), !automatic);
+        let held = host.tap(&format!("{at}/hold"), &json!({}));
+        assert!(!asks(44), "Orchard hold, rule={automatic}");
+        assert_eq!(host.refused(&format!("{at}/act"), &doors.yes(&at)).0, 422);
+        host.tap(
+            &format!("{at}/hold/end"),
+            &json!({
+                "number":held["hold"]["own"]["number"], "afterHold":held["hold"]["afterHold"]
+            }),
+        );
+        doors.labels(44, &["Do-Not-Merge"]);
+        host.tap(&format!("{at}/look"), &json!({}));
+        assert!(!asks(44), "GitHub hold, rule={automatic}");
+        assert_eq!(host.refused(&format!("{at}/act"), &doors.yes(&at)).0, 422);
+        doors.labels(44, &[]);
+        host.tap(&format!("{at}/look"), &json!({}));
+        assert_eq!(asks(44), !automatic);
+    }
     // A second hand-linked pull request goes straight to the bot. Its receipt is already there.
     hold.on();
     doors.add(42);
@@ -491,6 +506,9 @@ fn a_linked_pull_request_waits_for_the_rule_then_the_owner() {
     assert!(!asks(42));
     assert!(asks(44));
     hold.go_on();
+    host.tap(&format!("{at}/act"), &doors.yes(&at));
+    assert_eq!(doors.orders(44), ["/merge"]);
+    assert!(!asks(44));
     assert!(doors.host.stop().success());
 }
 
@@ -1040,6 +1058,7 @@ fn a_pause_before_the_last_permission_spends_nothing() {
             .len(),
         1
     );
+    assert!(doors.host.stop().success());
 }
 
 #[test]

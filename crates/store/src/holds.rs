@@ -904,6 +904,41 @@ pub struct MergeSource {
 }
 
 impl Store {
+    /// Home may ask for a tap only if the same change is free for it.
+    /// A rule can be waiting even when there is no promise of a merge to show.
+    pub async fn needs_owner_merge(
+        &self,
+        space: &str,
+        there: &crate::ArtifactView,
+        kind: &OfKind,
+        input: &Values,
+        now: i64,
+    ) -> Result<bool> {
+        let rules = self.rules_here(space, &there.id, kind, now).await?;
+        if rules
+            .iter()
+            .any(|one| one.rule.action == "merge" && one.merges_by_itself)
+            || self.action_progress(space, there, "merge").await?.is_some()
+        {
+            return Ok(false);
+        }
+        let mut tx = self.0.begin().await?;
+        let of = (&*there.kind, kind);
+        Ok(
+            !crate::artifact_actions::only_archived(&mut *tx, space, &there.id).await?
+                && merge_gate(
+                    &mut tx,
+                    (space, &there.id),
+                    of,
+                    ("merge", input),
+                    MergeBy::Running,
+                )
+                .await?
+                .is_none()
+                && !under_way(&mut tx, space, &there.id, of).await?,
+        )
+    }
+
     pub async fn merge_view(
         &self,
         space: &str,
