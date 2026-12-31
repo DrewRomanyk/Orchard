@@ -20,7 +20,7 @@ export interface Covers { back: string; leave: () => void }
 export const Covered = createContext<Covers | undefined>(undefined);
 
 /** Where the page puts what belongs to it into the bar on top. */
-export const BarEndPlace = () => <div id={END} className="ml-auto flex shrink-0 items-center gap-1 pl-2 empty:hidden" />;
+export const BarEndPlace = () => <div id={END} className="ml-auto flex shrink-0 items-center gap-1 @sm/bar:pl-2 empty:hidden" />;
 
 /**
  * Stays at the bottom of the window while there is something to decide. It is the last thing of a page, also for a keyboard.

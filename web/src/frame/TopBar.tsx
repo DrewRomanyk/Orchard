@@ -55,7 +55,7 @@ export function TopBar({ place, steps, searching, needs, target, onSearch, child
   useEffect(() => leave(), [place]);
   useEffect(() => { if (searching) leave("search"); }, [searching]);
   return (
-    <header data-frame="" className="@container/bar sticky top-0 z-6 col-span-2 flex h-(--bar) items-center gap-1 border-b border-border bg-background px-1.5 font-sans [&_a]:-scroll-mt-20 [&_button]:-scroll-mt-20 text-base text-foreground">
+    <header data-frame="" className="@container/bar sticky top-0 z-6 col-span-2 flex h-(--bar) items-center gap-1 border-b border-border bg-background min-[24rem]:px-1.5 font-sans [&_a]:-scroll-mt-20 [&_button]:-scroll-mt-20 text-base text-foreground">
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogTrigger render={<Button variant="ghost" size="icon" className="relative" aria-label={needs ? `Open the sidebar, needs you: ${needs}` : "Open the sidebar"} />}>
           <Menu />
@@ -76,7 +76,7 @@ export function TopBar({ place, steps, searching, needs, target, onSearch, child
         </DialogContent>
       </Dialog>
       {here?.above ? (
-        <nav aria-label="Where you are" className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 text-sm">
+        <nav aria-label="Where you are" className="flex min-w-0 flex-1 items-center gap-1.5 @sm/bar:px-1.5 text-sm">
           {/* Between the buttons there is room for one name, and that is the project's. */}
           {steps.map((step, i) => <Fragment key={step.to}>{i > 0 && <span aria-hidden="true" className="text-muted-foreground @max-lg/bar:hidden">/</span>}<Up step={step} className={i > 0 ? "@max-lg/bar:hidden" : steps.length > 1 ? "@lg/bar:max-w-[70%] @lg/bar:shrink-0" : undefined} /></Fragment>)}
         </nav>
