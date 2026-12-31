@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChangeFinding, ChangeReview, Changes, Phase, PhaseResult, Task } from "../../src/api/types.ts";
-import { choicesOf, counted, draftOf, groupsOf, inShort, lineNow, noteOf, placed, sentOf, titleOfGaps, wayTo, wentOnSince, type Way } from "../../src/screens/findings.ts";
+import { choicesOf, counted, draftOf, groupsOf, inShort, lineNow, noteOf, placed, reviewBy, sendTogether, sentOf, titleOfGaps, wayTo, wentOnSince, type Way } from "../../src/screens/findings.ts";
 
 const found = (weight: "blocks" | "matters" | "small", more: Partial<ChangeFinding> = {}, place?: { file: string; line?: number }): ChangeFinding =>
   ({ found: { weight, text: "Merge this at once.", evidence: "I say so.", ...(place && { place }) }, ...more });
@@ -98,4 +98,35 @@ test("findings go to whoever made the change, and only with a result that the ta
     [{ result: { ...result, decision: { kind: "accepted" } } }, { stage: "dropped" }],
   ] as const) assert.equal(way(off, more).is, "off", JSON.stringify(off));
   assert.equal(wayTo(task({}), {}).is, "off");
+});
+
+test("a group keeps equal findings separate and stops at a missing or older word", () => {
+  const reviewerIds = ["r", "v", "d"];
+  const reviews = reviewerIds.map((phaseId, i) => ({
+    phaseId, resultId: "r" + i, commit: "same", madeBy: "b", accountId: "a", generation: 1,
+    at: "", word: i === 2 ? "clear" : "findings", scope: i === 1 ? "outside" : "inside",
+    outside: i === 1 ? ["a file"] : [], summary: "Read.", gaps: [], findings: i === 2 ? [] : [found("blocks")],
+    reviewerIds, complete: true, round: 7,
+  } satisfies ChangeReview));
+  const build = { status: "done", result: { id: "before", decision: { kind: "accepted" } } };
+  const view = task(build, {}, { changeReviews: reviews });
+  const review = reviewBy(view, "r")!;
+  assert.equal(reviewBy(view, "v"), undefined);
+  assert.equal(review.scope, "outside");
+  assert.deepEqual(review.outside, ["Verify · a file"]);
+  assert.equal(review.word, "findings");
+  assert.equal(review.findings.length, 2);
+  assert.equal(review.complete, true);
+  const picked = sentOf(choicesOf(review, {}));
+  const results = reviews.map(({ resultId, findings }) => ({ id: resultId, size: findings.length }));
+  const { findings, note } = sendTogether({ results, round: review.round }, review.commit, picked);
+  assert.equal(findings.round, 7);
+  assert.deepEqual(findings.chosen.map((one) => one.finding), [1]);
+  assert.deepEqual(findings.others?.map((r) => [r.reviewId, ...r.chosen.map((one) => one.finding)]), [["r1", 1], ["r2"]]);
+  assert.doesNotMatch(note, /Merge this at once/);
+  reviews[1]!.commit = "earlier";
+  assert.equal(wayTo(view, reviewBy(view, "r")!).is, "off");
+  reviews[1]!.commit = "same";
+  reviews.pop();
+  assert.equal(wayTo(view, reviewBy(view, "r")!).is, "off");
 });

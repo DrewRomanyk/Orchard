@@ -336,3 +336,32 @@ test("on a phone the list has the lines of each finding, and the whole diff is o
   await review(page).getByRole("button", { name: "Finding 1", exact: true }).click();
   await expect(finding(page, 1)).toBeFocused();
 });
+
+test("one table keeps the same finding from two of three reviewers", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  finds(mock, [FOUND[0]!]);
+  const [first, task] = mock.phase("t-index-review");
+  Object.assign(first, { name: "Code", review: true, partOf: "Review" });
+  const tests = structuredClone(first), docs = structuredClone(first);
+  for (const [step, name] of [[tests, "Tests"], [docs, "Docs"]] as const) {
+    step.id = "t-index-" + name;
+    step.name = name;
+    step.result!.id += name;
+    task.phaseDetails.push(step);
+  }
+  docs.result!.review!.word = "clear";
+  docs.result!.findings = [];
+  mock.reviews.groups = [[first.id, tests.id, docs.id]];
+  await orchard.open("tasks/t-index");
+  await expect(review(page)).toHaveCount(1);
+  await expect(review(page)).toContainText("Docs · Clear");
+  await expect(finding(page, 1)).toContainText("Code");
+  await expect(finding(page, 2)).toContainText("Tests");
+  await expect(review(page).getByText(FOUND[0]!.text, { exact: true })).toHaveCount(2);
+  await page.getByRole("button", { name: "Send 2 to Build" }).first().click();
+  await expect.poll(() => sent(orchard).length).toBe(1);
+  expect(sent(orchard)[0]!.body["findings"]).toMatchObject({
+    reviewId: first.result!.id, round: 1, chosen: [{ finding: 1 }],
+    others: [{ reviewId: tests.result!.id, chosen: [{ finding: 1 }] }, { reviewId: docs.result!.id, chosen: [] }],
+  });
+});

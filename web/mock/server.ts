@@ -3558,7 +3558,7 @@ const FOUND: T.Finding[] = [
 ];
 
 /** The Host knows it from the mark in the workflow. In this story it is the phase with this name. */
-const isReview = (phase: T.Phase) => phase.readOnly && phase.name === "Review";
+const isReview = (phase: T.Phase) => phase.readOnly && (phase.review === true || phase.name === "Review");
 
 /** A tap may only pass on what its screen showed. Results of checks are no instructions. */
 function unseen(waiting: T.Message[], shown: string[]): void {

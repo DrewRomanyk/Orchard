@@ -54,6 +54,7 @@ export function Result({ result, phase, view, bar = true }: {
   const waits = open && current && !overtaken && task.stage !== "dropped";
   const withLead = waits && result.offer?.with === "lead";
   const found = result.findings ?? [];
+  const grouped = task.changeReviews?.some((one) => one.phaseId === phase.id && one.reviewerIds && one.resultId === result.id);
   const reviewed = reviewBy(task, phase.id);
   const review = reviewed?.resultId === result.id ? reviewed : undefined;
   const why = task.stage === "dropped" ? "You had not decided about this before the task was dropped."
@@ -85,8 +86,8 @@ export function Result({ result, phase, view, bar = true }: {
         // How the phase goes on has to be on the screen then.
         : shows.length > 0 && <More title="What the worker showed">{() => <Proof evidence={shows} />}</More>}
       <TryIt result={result} phase={phase} view={view} waits={waits} />
-      {!review && found.length > 0 && <Findings found={found} phase={phase} commit={result.commit} older={!waits && isOlder(task, phase)} />}
-      {!review && result.gaps.length > 0 && (
+      {!review && !grouped && found.length > 0 && <Findings found={found} phase={phase} commit={result.commit} older={!waits && isOlder(task, phase)} />}
+      {!review && !grouped && result.gaps.length > 0 && (
         <div className={waits ? "note grid grid-cols-[minmax(0,1fr)] gap-2" : ""}>
           <p className="font-semibold">{result.review ? titleOfGaps(result.review.word, found) : "What the worker did not show"}</p>
           <ul className="pl-4.5">{result.gaps.map((gap, i) => <li key={i}><Prose text={gap} /></li>)}</ul>
