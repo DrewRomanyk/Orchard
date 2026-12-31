@@ -1834,6 +1834,7 @@ fn taking_back_the_work_stops_the_old_commit_until_the_next_one_is_read() {
             let (path, mut body) = decide(&shown, &name, "accept");
             body["requestId"] = new_id().into();
             body["despiteChecks"] = true.into();
+            body["effects"] = effects(&shown, "send");
             body["sends"] = send_all(&would);
             body["sends"]["draft"] = false.into();
             if !would["wish"].is_null() {

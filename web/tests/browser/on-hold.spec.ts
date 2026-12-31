@@ -144,8 +144,15 @@ test("holding a queued pull request still points to the place to stop it", async
   const link = held(page).getByRole("link", { name: "Open the pull request" });
   const url = orchard.mock.artifacts.all.get("art-pull")!.link!;
   await expect(link).toHaveAttribute("href", url);
+  await expect(link).toHaveAttribute("target", "_blank");
+  await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  await page.context().route(url, (route) => route.fulfill({ contentType: "text/plain", body: "Pull request" }));
+  const opened = page.waitForEvent("popup");
   await link.click();
-  await expect(page.getByRole("dialog")).toContainText(url);
+  const outside = await opened;
+  await expect(outside).toHaveURL(url);
+  await expect(outside.locator("body")).toHaveText("Pull request");
+  await outside.close();
 });
 
 test("a repeated tap reports the hold as it is now", async ({ page, orchard }) => {
