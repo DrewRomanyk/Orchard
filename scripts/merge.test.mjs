@@ -897,6 +897,7 @@ test("a Mac group that refuses a signal must have no live member to count as gon
           throw Object.assign(Error("EPERM"), { code: "EPERM" });
         };
         cp.execFileSync = (file, ...args) => file === "ps" ? "1 Ss\\n" + child.pid + " Z\\n" + child.pid + " ${state}" : ask(file, ...args);
+        syncBuiltinESMExports();
         child.once("spawn", () => process.emit("SIGTERM", "SIGTERM"));
         return child;
       };
