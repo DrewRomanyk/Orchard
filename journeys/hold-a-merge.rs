@@ -2,6 +2,7 @@
 //! Somebody holds the merge of one change, in Orchard or where it is. Nothing merges it then, and taking
 //! the hold away merges nothing either. And what merges by itself was checked and reviewed exactly as it is.
 
+mod before_holds;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod desk;
 #[allow(dead_code)] // Each journey uses its own part of it.
@@ -618,6 +619,12 @@ async fn a_commit_that_came_during_a_hold_waits_too() -> Result<()> {
     change.reads(&held("one")).await?;
     change.reads(&good("two")).await?;
     assert_eq!(change.by_rule().await?, asked);
+    change.reads(&good("one")).await?;
+    assert_eq!(
+        change.by_rule().await?,
+        asked,
+        "the first version seen under the label"
+    );
     Ok(())
 }
 
@@ -2342,23 +2349,8 @@ async fn data_from_before_takes_a_hold() -> Result<()> {
     let version: i64 = sqlx::query_scalar("PRAGMA user_version")
         .fetch_one(&change.desk.raw)
         .await?;
-    let before = "DROP VIEW actions_for_owner;
-        CREATE VIEW actions_for_owner AS SELECT x.space, x.id, x.artifact FROM open_actions x
-            WHERE x.state IN ('asks', 'unsure');
-        DROP TRIGGER needs_person_insert; DROP TRIGGER needs_person_update;
-        CREATE TRIGGER needs_person_insert AFTER INSERT ON needs_person BEGIN
-            INSERT INTO changes (space, project) VALUES (new.space, coalesce(new.project, '')); END;
-        CREATE TRIGGER needs_person_update AFTER UPDATE ON needs_person BEGIN
-            INSERT INTO changes (space, project) VALUES (new.space, coalesce(new.project, '')); END;
-        DROP INDEX needs_person_once;
-        CREATE UNIQUE INDEX needs_person_once ON needs_person
-            (space, coalesce(project, ''), coalesce(initiative, ''), action) WHERE ended_at IS NULL;
-        ALTER TABLE artifacts DROP COLUMN hold;
-        ALTER TABLE artifacts DROP COLUMN held_until; DROP VIEW same_changes;
-        DROP TABLE artifact_addresses; DROP TABLE held_versions;
-        ALTER TABLE needs_person DROP COLUMN artifact;
-        ALTER TABLE artifact_actions DROP COLUMN held;";
-    let before = format!("{before} PRAGMA user_version = {};", version - 1);
+    let before = before_holds::BEFORE_HOLDS.join("; ");
+    let before = format!("{before}; PRAGMA user_version = {};", version - 1);
     change.sql(&before).await?;
     change.desk.restart().await?;
     // The setting of the space is in no way of a hold, and the other way round.
