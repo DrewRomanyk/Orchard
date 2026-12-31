@@ -2132,7 +2132,7 @@ test("a new choice can only be saved with its own rule preview", async ({ page, 
   const ask = question(page);
   const preview = ask.getByLabel("The whole rule");
   await expect(preview).toContainText("waits for you each time");
-  const held = holdRequest(orchard.mock, "POST", "/api/artifacts/art-pull/rule");
+  const held = orchard.mock.holdChange();
   await ask.getByRole("radio", { name: /Lead/ }).check();
   await held.asked;
   const save = ask.getByRole("button", { name: "Let this happen" });

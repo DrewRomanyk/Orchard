@@ -282,6 +282,21 @@ fn without_sign_in(folder: &Path, outside: &str) -> io::Result<()> {
     let manifest = folder.join("kind.json");
     let mut kind: serde_json::Value = serde_json::from_slice(&fs::read(&manifest)?)?;
     kind.as_object_mut().map(|kind| kind.remove("token"));
+    // Replacing the real service changes the files, so these examples need their own declarations.
+    let name = kind["name"].as_str().unwrap_or_default().to_owned();
+    let actions = kind
+        .get_mut("actions")
+        .and_then(serde_json::Value::as_array_mut);
+    for action in actions.into_iter().flatten() {
+        let effect = match (name.as_str(), action["name"].as_str()) {
+            ("orchard/pull-request", Some("merge")) => "merge",
+            ("orchard/pull-request", Some("comment" | "answer"))
+            | ("orchard/jira-ticket", Some("comment"))
+            | ("orchard/slack-thread", Some("answer")) => "comment",
+            _ => continue,
+        };
+        action["effect"] = effect.into();
+    }
     if folder.join("demo.mjs").exists() {
         kind["command"] = serde_json::json!(["node", "./demo.mjs"]);
         kind["finds"][0]["says"] = "Its link".into();
@@ -410,14 +425,26 @@ mod tests {
         let path = std::env::var("PATH").unwrap();
         let demo = Demo::at(&temporary.path().join("demo"), &path).unwrap();
         let loaded = orchard_packs::load_kinds(&demo.kinds());
-        assert_eq!((loaded.ready.len(), loaded.refused.len()), (6, 0));
+        assert_eq!(
+            (loaded.ready.len(), loaded.refused.len()),
+            (6, 0),
+            "{:?}",
+            loaded.refused
+        );
         let files = || loaded.ready.iter().map(|kind| kind.files().unwrap().len());
         let before: Vec<_> = files().collect();
         let kind = loaded
             .ready
             .iter()
             .find(|kind| kind.name == "orchard/pull-request");
-        orchard_packs::read_override(kind.unwrap(), OVERRIDES).unwrap();
+        let kind = kind.unwrap();
+        orchard_packs::read_override(kind, OVERRIDES).unwrap();
+        use orchard_core::effective::Effect;
+        assert_eq!(kind.action("merge").unwrap().effect, Some(Effect::Merge));
+        assert_eq!(
+            kind.action("comment").unwrap().effect,
+            Some(Effect::Comment)
+        );
 
         let [pull, flag, jira, slack, deployment, number] = demo.kinds();
         let node = &["node", "main.mjs"];

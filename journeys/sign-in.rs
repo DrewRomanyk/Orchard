@@ -1383,7 +1383,6 @@ fn every_tap_says_what_it_is_compared_with() {
             // changes nothing.
             "POST /api/kinds/:kind/people",
             // It keeps nothing, and what it shows is compared once the owner says yes to it.
-            "POST /api/artifacts/:id/rule",
             "POST /api/kinds/:kind/override/look",
             // The same as for a thread, and a look changes nothing outside.
             "POST /api/artifacts/:id/seen",

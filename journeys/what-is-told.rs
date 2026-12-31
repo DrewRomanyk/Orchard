@@ -1788,6 +1788,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "outdates" | "undoes" | "earlier" | "results" | "resultId" => json!("r99"),
         "waitedForBy" => json!("t99"),
         "leftOut" => json!("l99"),
+        "access" => return vec![json!([{"linkId":"k99","shown":"another","change":true}])],
         "wish" | "no" => json!("c99"),
         "uses" => json!("a99"),
         "open" | "unchecked" => json!({ "taskId": "t99", "state": "[]" }),
@@ -2112,6 +2113,14 @@ impl Taps<'_> {
         let place = self.left.iter().position(|tap| tap.route == route);
         let compared = place.map_or(vec![], |place| self.left.remove(place).compared);
         for field in compared {
+            if route == "POST /api/links/earlier" && field == "links" {
+                // The rest of the list still counts. This one must come back as skipped.
+                let mut stale = body.clone();
+                stale["links"][0]["shown"] = "another".into();
+                let answer = self.orchard.tap(path, &stale);
+                assert_eq!(answer["skipped"], json!([body["links"][0]["linkId"]]));
+                continue;
+            }
             let another = json!([{ "part": "phase", "name": "Another", "on": true }]);
             let all = match (&*field, route.ends_with("/proposals/accept")) {
                 // These have nothing to leave out, see `an_approval_has_one_choice_for_each_part`.
@@ -2442,6 +2451,7 @@ fn tap_what_came_back(left: &mut Vec<taps::Tap>) {
         switch::look(&orchard, &menu);
         let up = json!({"publication": approval(&shown)["publication"]});
         orchard.tap(&format!("{at}/take-up"), &up);
+        switch::allow_changes(&orchard, &menu, &task);
         let rests = switch::until("asked", || {
             orchard.get(&it)["rulesRest"].as_array()?.first().cloned()
         });
@@ -2591,6 +2601,18 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     let other = taps.tap("POST /api/artifacts", "/api/artifacts", &new);
     let path = switch::at(&other, "/look");
     taps.tap("POST /api/artifacts/:id/look", &path, &json!({}));
+    let link = &other["links"][0];
+    let earlier =
+        json!({"links":[{"linkId":link["id"],"shown":link["access"]["shown"],"allow":true}]});
+    let skipped = taps.tap("POST /api/links/earlier", "/api/links/earlier", &earlier);
+    assert_eq!(skipped["skipped"], json!([link["id"]]));
+    let fresh = orchard.get(&switch::at(&other, ""));
+    let link = &fresh["links"][0];
+    assert_eq!(link["access"]["change"], false);
+    let permit = json!({"number":link["number"],"shown":link["access"]["shown"],"action":"change","allow":true});
+    let path = format!("/api/links/{}/access", text(&link["id"]));
+    let granted = taps.tap("POST /api/links/:id/access", &path, &permit);
+    assert_eq!(granted["links"][0]["access"]["change"], true);
     let preview = json!({"taskId":other["links"][0]["taskId"],"action":"set_percent","shown":files,
         "scope":"one","who":"worker","conditions":[],"input":[]});
     taps.tap(
