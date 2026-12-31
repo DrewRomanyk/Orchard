@@ -104,13 +104,13 @@ impl Desk {
                     {"name": "text", "title": "Text", "type": "long_text"},
                     {"name": "draft", "title": "As a draft", "type": "yes_no"}],
                 "changes": "It is open.", "seenByOthers": true, "canBeUndone": false},
-            "actions": [{"name": "merge", "title": "Merge", "says": "Merges it.", "input": [],
+            "actions": [{"name": "merge", "effect": "merge", "title": "Merge", "says": "Merges it.", "input": [],
                 "changes": "It is merged.", "protects": "Its commit is the one you saw.",
                 "seenByOthers": true, "canBeUndone": false},
                 {"name": "ready", "title": "Make it ready", "says": "It is no draft any more.",
                 "input": [], "changes": "It is ready.", "protects": "Its commit is the one you saw.",
                 "sets": ["draft"], "seenByOthers": true, "canBeUndone": true},
-                {"name": "comment", "title": "Comment", "says": "Writes a comment.",
+                {"name": "comment", "effect": "comment", "title": "Comment", "says": "Writes a comment.",
                 "input": [{"name": "text", "title": "Text", "type": "long_text"}],
                 "changes": "It has your comment.", "protects": "Nothing.", "canAsk": true,
                 "seenByOthers": true, "canBeUndone": false}],
@@ -285,7 +285,7 @@ pub fn opens(orchard: &Orchard, project: &str, was: &Value, kind: &str) -> Value
 }
 
 pub fn take_off(orchard: &Orchard, link: &Value) {
-    let off = json!({ "number": link["number"] });
+    let off = json!({ "number": link["number"], "endsYes":link["unlinkEndsYes"] });
     orchard.tap(&format!("/api/links/{}/unlink", text(&link["id"])), &off);
 }
 

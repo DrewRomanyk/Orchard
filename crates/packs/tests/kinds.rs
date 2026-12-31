@@ -12,7 +12,7 @@ use std::{
 };
 
 use orchard_core::{
-    artifact::{Contains, Measured, Value as Plain, Values},
+    artifact::{Contains, Measured, Measurement, Value as Plain, Values},
     effective::{Place, resolve},
 };
 use orchard_packs::{
@@ -450,6 +450,25 @@ fn a_kind_is_asked_about_a_part_only_if_it_knows_parts() {
     assert_eq!(question, same);
     assert!(matches!(seen, Seen::Reading(look) if look.parts.is_none()));
 
+    for (link, expected) in [
+        ("https://a.test/run", Some("https://a.test/run")),
+        ("https://a.test/a b", None),
+    ] {
+        let mut run = part("8");
+        run["link"] = link.into();
+        let entry = json!({"id":"c", "type":"remark", "text":"Checked", "link":link});
+        let (_, seen) = look(
+            vec![follow(true)],
+            json!({"parts":[run], "entries":[entry]}),
+        );
+        let Seen::Reading(there) = seen else {
+            panic!("{seen:?}")
+        };
+        assert_eq!(there.reading.entries[0].text, "Checked");
+        assert_eq!(there.signed[0].link.as_deref(), expected);
+        assert_eq!(there.parts.unwrap().runs[0].link.as_deref(), expected);
+    }
+
     let mut failed = part("7");
     failed["state"] = "failed".into();
     failed["outcome"] = "timed_out".into();
@@ -539,6 +558,21 @@ fn a_kind_is_asked_about_a_change_only_if_it_can_tell() {
         ]
     );
     assert_eq!(there[0].says, "So it is.");
+
+    for (link, expected) in [
+        ("https://a.test/change", Some("https://a.test/change")),
+        ("https://a.test/a b", None),
+    ] {
+        let mut row = one("c1", "yes");
+        row["link"] = link.into();
+        let (_, seen) = look(&["c1"], Some(json!([row])));
+        let Seen::Reading(there) = seen else {
+            panic!("{seen:?}")
+        };
+        let change = &there.contains.unwrap()[0];
+        assert_eq!(change.says, "So it is.");
+        assert_eq!(change.link.as_deref(), expected);
+    }
 
     for bad in [
         json!([one("c2", "yes")]),
@@ -654,7 +688,12 @@ fn a_kind_is_asked_how_a_number_was_only_if_it_measures() {
         from: FROM + 250,
         until: FROM + 3_600_000,
     };
-    assert_eq!(there.measured, Some(expected));
+    assert_eq!(there.measured, Some(Measurement::Values(expected)));
+    let empty = json!({"emptyUntil":"2026-12-25T09:00:00Z"});
+    let (_, quiet) = look(hour, Some(empty.clone()));
+    assert!(
+        matches!(quiet, Seen::Reading(look) if look.measured == Some(Measurement::EmptyUntil(FROM + 3_600_000)))
+    );
     let (question, seen) = look(None, None);
     assert_eq!(question["artifacts"], json!([{"id": "a"}]));
     assert!(matches!(seen, Seen::Reading(look) if look.measured.is_none()));
@@ -663,6 +702,12 @@ fn a_kind_is_asked_how_a_number_was_only_if_it_measures() {
         let (_, seen) = look(measure, Some(given.clone()));
         assert!(matches!(seen, Seen::Unknown(..)), "{given}: {seen:?}");
     };
+    refused(None, empty);
+    refused(hour, json!({"emptyUntil":"2026-12-25T08:00:00Z"}));
+    refused(hour, json!({"emptyUntil":"2026-12-25T09:00:01Z"}));
+    let mut both = good.clone();
+    both["emptyUntil"] = json!("2026-12-25T09:00:00Z");
+    refused(hour, both);
     refused(None, good.clone());
     for (name, value) in [
         ("from", json!("2026-12-25T07:59:59Z")),

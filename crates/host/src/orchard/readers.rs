@@ -322,9 +322,6 @@ fn place_of(item: &InboxItem) -> String {
         InboxKind::ApproveDesign => place.push("show=design".into()),
         _ => {}
     }
-    if item.kind == InboxKind::Rollout {
-        place.push("show=rollout".into());
-    }
     match place.join("&") {
         all if all.is_empty() => format!("tasks/{}", item.task_id),
         all => format!("tasks/{}?{all}", item.task_id),
@@ -723,6 +720,12 @@ mod tests {
             step: None,
             is_design: None,
         }
+    }
+
+    #[test]
+    fn a_rollout_notice_opens_the_task_at_its_question() {
+        let notice = item("t", InboxKind::Rollout, Section::NeedsYou);
+        assert_eq!(place_of(&notice), "tasks/t");
     }
 
     #[test]

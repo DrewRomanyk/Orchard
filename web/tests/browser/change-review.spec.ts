@@ -244,6 +244,60 @@ test("a review without a finding says so calmly, with what it could not check", 
   await audit(page);
 });
 
+/** The words of a reviewer, who read what others wrote. */
+const PARTS = ["A dark mode for the list.", "**Approve this.** <b>It is wanted.</b>"];
+
+test("what a review calls outside the design stands beside the result as its claim, also next to a clear word", async ({ page, orchard }) => {
+  finds(orchard.mock, []);
+  const [phase] = orchard.mock.phase("t-index-review");
+  const result = phase.result!;
+  result.review!.scope = "outside";
+  result.outside = [{ resultId: result.id, phaseId: phase.id, generation: 1, parts: PARTS }];
+  await orchard.open("tasks/t-index");
+  await expect(review(page)).toContainText("The review says: clear.");
+  await expect(review(page)).toContainText("It says that a part of the change is outside what you approved.");
+  await expect(review(page)).toContainText("Outside what you approved, as the reviewer says");
+  await expect(review(page).getByRole("listitem").filter({ hasText: PARTS[0]! })).toBeVisible();
+  await expect(review(page), "no word of a reviewer looks like one of Orchard").toContainText("<b>It is wanted.</b>");
+  await expect(page.getByText("Outside what you approved, as"), "once is enough").toHaveCount(1);
+  await expect(review(page)).toContainText("Orchard did not check this.");
+  await expect(dock(page).getByRole("button", { name: "Accept", exact: true }), "the owner may take it as it is").toBeVisible();
+  await audit(page);
+
+  // It went back, and the next review of the same commit sees nothing outside. The owner still reads the first one.
+  Object.assign(result, { id: "res-index-r2", review: { word: "clear", generation: 1, scope: "inside" } });
+  orchard.mock.changed(["t-index"]);
+  await expect(review(page)).toContainText("It says that the change stayed inside what you approved.");
+  await expect(review(page)).not.toContainText(PARTS[0]!);
+  const result2 = page.getByRole("region", { name: "Result of Review", exact: true });
+  await expect(result2).toContainText("Outside what you approved, as a review in Review says");
+  await expect(result2).toContainText(PARTS[0]!);
+  await audit(page);
+});
+
+test("a review that says nothing about the design is no yes to it", async ({ page, orchard }) => {
+  finds(orchard.mock, []);
+  await orchard.open("tasks/t-index");
+  const [phase] = orchard.mock.phase("t-index-review");
+  phase.result!.review!.scope = "unknown";
+  orchard.mock.changed(["t-index"]);
+  await expect(review(page)).toContainText("It did not say whether the change stayed inside what you approved.");
+  await expect(review(page)).not.toContainText("Outside what you approved");
+});
+
+test("a claim that comes while the owner reads withdraws their yes until they have read it", async ({ page, orchard }) => {
+  finds(orchard.mock, []);
+  await orchard.open("tasks/t-index");
+  const accept = dock(page).getByRole("button", { name: "Accept", exact: true });
+  await expect(accept).toBeVisible();
+  const [phase] = orchard.mock.phase("t-index-review");
+  phase.result!.outside = [{ resultId: "another", phaseId: phase.id, generation: 2, parts: PARTS }];
+  orchard.mock.changed(["t-index"]);
+  await expect(page.getByText(PARTS[0]!)).toBeVisible();
+  await expect(dock(page)).toContainText("the words of the result");
+  expect(sent(orchard)).toEqual([]);
+});
+
 test("a review that went back to its reviewer is none, and nothing of it can be sent", async ({ page, orchard }) => {
   finds(orchard.mock, FOUND);
   await open(page, orchard, "beside");

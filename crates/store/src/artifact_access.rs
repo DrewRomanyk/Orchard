@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use crate::{
     OfKind, Refusal, Store, Tap, Tapped,
-    action_rules::{RulesFor, kind_allowed, what_it_is, without_asking},
+    action_rules::{RulesFor, kind_allowed, rules_for, what_it_is},
     artifact_links::shown_link,
     commands::Touches,
     overrides,
@@ -211,7 +211,8 @@ async fn permissions(
     let Some(row) = row else {
         let (approved, finished): (bool, bool) = sqlx::query_as(
             "SELECT EXISTS(SELECT 1 FROM publications WHERE space=?1 AND task=?2),
-             EXISTS(SELECT 1 FROM task_results WHERE space=?1 AND task=?2)",
+             EXISTS(SELECT 1 FROM task_results WHERE space=?1 AND task=?2)
+             OR EXISTS(SELECT 1 FROM plans WHERE space=?1 AND task=?2 AND done IS NOT NULL)",
         )
         .bind(space)
         .bind(task)
@@ -343,10 +344,17 @@ impl Store {
         of_kind: (&str, &OfKind),
         action: &str,
         choice: &Choice,
-    ) -> Result<RuleAccess> {
+    ) -> Result<(RuleAccess, crate::RuleQuestions)> {
         let mut tx = self.0.begin().await?;
         let access = read(&mut tx, space, artifact, task, of_kind.1).await?;
-        Ok(decide(of_kind, action, choice, access.as_ref(), None))
+        let about = crate::needs_person::About::Artifact { artifact, task };
+        let needs =
+            crate::action_rules::rule_questions(&mut tx, space, about, of_kind, (action, choice))
+                .await?;
+        Ok((
+            decide(of_kind, action, choice, access.as_ref(), None),
+            needs,
+        ))
     }
 
     pub async fn link_access(
@@ -479,7 +487,7 @@ async fn waiting(
     let Some(kind) = kinds.get(&artifact) else {
         return Ok(None);
     };
-    let rules = without_asking(
+    let rules = rules_for(
         tx,
         space,
         RulesFor::Task(&task, Some(&artifact)),

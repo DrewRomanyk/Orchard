@@ -282,6 +282,7 @@ async fn an_end_is_a_reason_until_it_is_taken_back() -> Result<()> {
         proposal: Some(&draft.id),
         again_of: None,
         names: &[],
+        places: &[],
         tasks: &[],
         retry_of: None,
     };

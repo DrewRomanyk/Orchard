@@ -370,6 +370,7 @@ impl OwnerDesk for Desk {
         tap interrupt_lead(InterruptWith) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
         tap accept_proposal(AcceptProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap decline_proposal(DeclineProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
+        tap rename_project(RenameProject) -> Project = samples::project(None);
         tap change_project(ChangeProject) -> Project = samples::project(None);
         tap let_move(LetMove) -> Task = samples::full_task();
         tap let_logs_go(LetLogsGo) -> Task = samples::full_task();

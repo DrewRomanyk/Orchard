@@ -129,6 +129,7 @@ function pullRequest(): Kept {
       changes: comment.changes, protects: comment.protects, ...(comment.risk && { risk: comment.risk }), seenByOthers: comment.seenByOthers, canBeUndone: comment.canBeUndone, actsAs: "drew",
       why: "mira asked whether a long account name still fits. The change is in the last commit.",
     }],
+    dataLinks: [HERE, ...[1, 2, 3, 4].map((n) => `${HERE}/checks?run=${n}`), `${HERE}#review-77`],
     data: JSON.stringify({
       checks: [
         { name: "Rust checks", on: "head", app: "GitHub Actions", workflow: "CI", state: "passed", required: true, says: "success", link: `${HERE}/checks?run=1`, started: at(56), finished: at(54.8) }, { name: "Lint", on: "head", app: "GitHub Actions", workflow: "CI", state: "passed", required: true, says: "success", link: `${HERE}/checks?run=2`, started: at(56), finished: at(55.7) },
@@ -377,8 +378,10 @@ export class Artifacts {
     let address = [...this.#panels].find(([, of]) => of === id)?.[0];
     if (panel && address === undefined) this.#panels.set((address = `/panels/${randomUUID()}`), id);
     const links = one.links.map((link) => {
-      const byItself = link.confirmed || drafted ? [] : this.#then(link.taskId, kind, this.#places(kind, one), one);
-      return byItself.length ? { ...link, byItself } : link;
+      if (link.confirmed || drafted) return link;
+      const places = this.#places(kind, one);
+      const acts = (who: "by_itself" | "lead" | "worker") => this.#then(link.taskId, kind, places, one, undefined, who);
+      return { ...link, byItself: acts("by_itself"), lead: acts("lead"), worker: acts("worker") };
     });
     const byItself = this.#thenThere(one);
     const waits = drafted === "still" || (drafted === "unapproved" && rules.some(({ who }) => who !== "owner"));
@@ -472,6 +475,7 @@ export class Artifacts {
     if (actsMore(body.lead ?? [], now.lead) || actsMore(body.worker ?? [], now.worker)) {
       throw this.#refuse("outdated", "Your rules let an agent do something else now. Look at it again.");
     }
+    if (!!body.endsYes !== !!now.endsYes) throw this.#refuse("outdated", "What happens to your approval has changed.");
     return this.#link(body);
   }
 
@@ -741,7 +745,12 @@ export class Artifacts {
       } else {
         const { number, ...next } = body as T.ChangeLink;
         if (number !== link.number) throw this.#refuse("outdated", "This has changed since the page showed it.");
-        if (part !== "unlink" && !link.confirmed) this.read(next.byItself, this.shown(one.id).links.find((each) => each.id === id)?.byItself ?? []);
+        if (part !== "unlink" && !link.confirmed) {
+          const current = this.shown(one.id).links.find((each) => each.id === id)!;
+          for (const who of ["byItself", "lead", "worker"] as const) this.read(next[who], current[who] ?? []);
+        }
+        const ends = part === "unlink" ? link.unlinkEndsYes : !link.confirmed && link.confirmEndsYes;
+        if (!!next.endsYes !== !!ends) throw this.#refuse("outdated", "What happens to your approval has changed.");
         if (part === "unlink") one.links = one.links.filter((each) => each !== link);
         else Object.assign(link, { role: next.role, wants: next.wants, confirmed: true, number: number + 1, phaseId: next.phaseId });
       }

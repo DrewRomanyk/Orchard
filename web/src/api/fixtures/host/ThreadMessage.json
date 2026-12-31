@@ -20,6 +20,7 @@
     },
     "from": "owner",
     "n": 2,
+    "receipt": "sent-message",
     "state": "waits",
     "text": "Why is the export slow?"
   },
@@ -34,6 +35,7 @@
     },
     "from": "owner",
     "n": 2,
+    "receipt": "sent-message",
     "state": "with_lead",
     "text": "Why is the export slow?"
   },
@@ -48,6 +50,7 @@
     },
     "from": "owner",
     "n": 2,
+    "receipt": "sent-message",
     "state": "answered",
     "text": "Why is the export slow?"
   }

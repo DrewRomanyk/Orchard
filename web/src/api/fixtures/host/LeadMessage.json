@@ -83,6 +83,7 @@
       }
     ],
     "n": 2,
+    "receipt": "sent-message",
     "state": "waits",
     "text": "What is left?",
     "thread": {
@@ -140,6 +141,7 @@
       }
     ],
     "n": 2,
+    "receipt": "sent-message",
     "state": "with_lead",
     "text": "What is left?",
     "thread": {
@@ -197,6 +199,7 @@
       }
     ],
     "n": 2,
+    "receipt": "sent-message",
     "state": "answered",
     "text": "What is left?",
     "thread": {

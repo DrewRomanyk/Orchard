@@ -102,6 +102,15 @@ pub struct RuleHere {
     /// The owner keeps this for a person, so the rule rests.
     pub needs: Option<NeedsPerson>,
     pub access: RuleAccess,
+    /// The owner only needs to be asked if the input orders a merge.
+    pub asks_to_merge: bool,
+}
+
+/// What the owner must be asked before a rule acts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RuleQuestions {
+    pub always: Option<NeedsPerson>,
+    pub asks_to_merge: bool,
 }
 
 /// Something that nobody taps now.
@@ -398,6 +407,48 @@ struct Now {
     draft: DraftKept,
 }
 
+pub(crate) async fn rules_for(
+    tx: &mut SqliteConnection,
+    space: &str,
+    at: RulesFor<'_>,
+    kind: (&str, &OfKind),
+    whose: &[Who],
+) -> Result<Vec<RuleView>> {
+    let (name, of_kind) = kind;
+    let (project, task, artifact) = match at {
+        RulesFor::Project(project) => (project.to_owned(), "", None),
+        RulesFor::Task(task, artifact) | RulesFor::Link(task, artifact) => {
+            let Some(project) = project_of(tx, space, task).await? else {
+                return Ok(vec![]);
+            };
+            (project, task, artifact)
+        }
+    };
+    let mut all = Vec::new();
+    let acts = of_kind.acts.iter();
+    for (action, act) in acts.filter(|(_, act)| !act.may_differ && !of_kind.ends_draft(&act.runs)) {
+        let place = Place {
+            space,
+            project: &project,
+            task,
+            artifact: artifact.unwrap_or_default(),
+            action,
+        };
+        let rule = counts(tx, place, name, of_kind).await?;
+        let Some(rule) =
+            rule.filter(|rule| whose.contains(&rule.choice.who) && rule.digest == act.digest)
+        else {
+            continue;
+        };
+        // Opening accepted work again ends each yes to it, and nothing else that comes back does.
+        if rule.choice.who != Who::ByItself && is_accepted(tx, space, task).await? {
+            continue;
+        }
+        all.push(rule);
+    }
+    Ok(all)
+}
+
 impl Store {
     /// The owner says who may trigger an action. Another choice for the same place ends with this.
     pub async fn set_rule(
@@ -658,6 +709,14 @@ impl Store {
                 let here = (space, artifact, action.as_str());
                 let of = (&**task, &*rule.says);
                 let asked = asked_owner(&mut tx, here, &there.reading.version, of).await?;
+                let questions = rule_questions(
+                    &mut tx,
+                    space,
+                    About::Artifact { artifact, task },
+                    (&there.kind, kind),
+                    (&rule.action, &rule.choice),
+                )
+                .await?;
                 all.push(RuleHere {
                     access: decide(
                         (&there.kind, kind),
@@ -669,13 +728,8 @@ impl Store {
                     asked_owner: !asked.is_empty(),
                     asks_anew: !asked.is_empty() && !is_settled(&asked),
                     came_back,
-                    needs: needs(
-                        &mut tx,
-                        here,
-                        (task, &rule.choice.says_already()),
-                        (&there.kind, kind),
-                    )
-                    .await?,
+                    needs: questions.always,
+                    asks_to_merge: questions.asks_to_merge,
                     next_try,
                     rule,
                     task: task.clone(),
@@ -693,34 +747,36 @@ impl Store {
         &self,
         space: &str,
         at: RulesFor<'_>,
-        (name, of_kind): (&str, &OfKind),
+        kind: (&str, &OfKind),
         whose: &[Who],
-    ) -> Result<Vec<(RuleView, RuleAccess)>> {
+    ) -> Result<Vec<(RuleView, RuleQuestions, RuleAccess)>> {
         let mut tx = self.0.begin().await?;
-        let rules = without_asking(&mut tx, space, at, (name, of_kind), whose).await?;
+        let rules = rules_for(&mut tx, space, at, kind, whose).await?;
         let access = match at {
             RulesFor::Link(task, id) => {
-                crate::artifact_access::read(&mut tx, space, id.unwrap_or_default(), task, of_kind)
+                crate::artifact_access::read(&mut tx, space, id.unwrap_or_default(), task, kind.1)
                     .await?
             }
             RulesFor::Task(task, Some(id)) => {
-                crate::artifact_access::read(&mut tx, space, id, task, of_kind).await?
+                crate::artifact_access::read(&mut tx, space, id, task, kind.1).await?
             }
             RulesFor::Project(_) | RulesFor::Task(_, None) => None,
         };
-        Ok(rules
-            .into_iter()
-            .map(|rule| {
-                let permission = decide(
-                    (name, of_kind),
-                    &rule.action,
-                    &rule.choice,
-                    access.as_ref(),
-                    None,
-                );
-                (rule, permission)
-            })
-            .collect())
+        let mut all = Vec::new();
+        for rule in rules {
+            let about = match at {
+                RulesFor::Project(project) => About::Project(project),
+                RulesFor::Task(task, artifact) | RulesFor::Link(task, artifact) => About::Terms {
+                    artifact: artifact.unwrap_or_default(),
+                    task,
+                },
+            };
+            let needs =
+                rule_questions(&mut tx, space, about, kind, (&rule.action, &rule.choice)).await?;
+            let access = decide(kind, &rule.action, &rule.choice, access.as_ref(), None);
+            all.push((rule, needs, access));
+        }
+        Ok(all)
     }
 
     /// Save an action as running, if the owner's rule allows exactly this now. For a draft that is what
@@ -1312,6 +1368,11 @@ async fn allowed(
     let Some(there) = there.filter(|there| there.readable) else {
         return Ok(Err(NotNow::Unknown.into()));
     };
+    if there.draft.was && !there.draft.given {
+        // A task can leave an initiative and come back. Once a rule found other
+        // terms, returning to the same ones must not restore the yes.
+        crate::drafted::end_changed_terms(tx, space, wanted.what.artifact).await?;
+    }
     if there.look != wanted.look {
         return Ok(Err(NotNow::NotLooked.into()));
     }
@@ -1536,10 +1597,24 @@ impl From<NotNow> for Not {
 }
 
 /// All that this action of a kind counts as, see [`Does::all`].
-pub(crate) fn what_it_is(
+pub(crate) fn what_it_is(kind: (&str, &OfKind), action: &str, says: &Values) -> Vec<Action> {
+    effects(kind, action, says, None)
+}
+
+pub(crate) fn what_rule_covers(kind: (&str, &OfKind), rule: &RuleView) -> Vec<Action> {
+    effects(
+        kind,
+        &rule.action,
+        &rule.choice.says_already(),
+        Some(&rule.choice),
+    )
+}
+
+fn effects(
     (name, kind): (&str, &OfKind),
     action: &str,
     says: &Values,
+    choice: Option<&Choice>,
 ) -> Vec<Action> {
     let (act, none) = (kind.acts.get(action), Values::new());
     let does = Does {
@@ -1550,25 +1625,57 @@ pub(crate) fn what_it_is(
         share: kind.share.as_ref(),
         said: [act.map_or(&none, |act| &act.fixed), says],
     };
-    let mut all = does.all();
+    let mut all = match choice {
+        Some(choice) => does.for_choice(choice),
+        None => does.all(),
+    };
     if act.is_some_and(|one| one.effect == Effect::Merge) && !all.contains(&Action::Merge) {
         all.push(Action::Merge);
     }
     all
 }
 
+/// What the page can promise about every use of a rule. The terms of a draft
+/// also cover the actions that depend on the words an agent supplies later.
+pub(crate) async fn rule_questions(
+    tx: &mut SqliteConnection,
+    space: &str,
+    about: About<'_>,
+    kind: (&str, &OfKind),
+    (action, choice): (&str, &Choice),
+) -> Result<RuleQuestions> {
+    let fixed = what_it_is(kind, action, &choice.says_already());
+    let always = needs_at(tx, space, about, fixed).await?;
+    let asks_to_merge = always.is_none()
+        && choice.leaves_open()
+        && held(tx, space, Action::Merge, about).await?.is_some();
+    Ok(RuleQuestions {
+        always,
+        asks_to_merge,
+    })
+}
+
+async fn needs_at(
+    tx: &mut SqliteConnection,
+    space: &str,
+    about: About<'_>,
+    actions: Vec<Action>,
+) -> Result<Option<NeedsPerson>> {
+    let mut all = Vec::new();
+    for one in actions {
+        all.extend(held(tx, space, one, about).await?);
+    }
+    Ok(strictest(all.into_iter().map(|one| (one.level, one))).map(|(_, one)| one))
+}
+
 async fn needs(
     tx: &mut SqliteConnection,
     (space, artifact, action): (&str, &str, &str),
     (task, says): (&str, &Values),
-    (name, kind): (&str, &OfKind),
+    kind: (&str, &OfKind),
 ) -> Result<Option<NeedsPerson>> {
     let about = About::Artifact { artifact, task };
-    let mut all = Vec::new();
-    for one in what_it_is((name, kind), action, says) {
-        all.extend(held(tx, space, one, about).await?);
-    }
-    Ok(strictest(all.into_iter().map(|one| (one.level, one))).map(|(_, one)| one))
+    needs_at(tx, space, about, what_it_is(kind, action, says)).await
 }
 
 /// A question of a rule that waits for the owner.
@@ -2050,46 +2157,6 @@ async fn end(
     .execute(tx)
     .await?;
     Ok(())
-}
-
-pub(crate) async fn without_asking(
-    tx: &mut SqliteConnection,
-    space: &str,
-    at: RulesFor<'_>,
-    (name, of_kind): (&str, &OfKind),
-    whose: &[Who],
-) -> Result<Vec<RuleView>> {
-    let (project, task, artifact) = match at {
-        RulesFor::Project(project) => (project.to_owned(), "", None),
-        RulesFor::Task(task, artifact) | RulesFor::Link(task, artifact) => {
-            let Some(project) = project_of(tx, space, task).await? else {
-                return Ok(vec![]);
-            };
-            (project, task, artifact)
-        }
-    };
-    let mut all = Vec::new();
-    let acts = of_kind.acts.iter();
-    for (action, act) in acts.filter(|(_, act)| !act.may_differ && !of_kind.ends_draft(&act.runs)) {
-        let place = Place {
-            space,
-            project: &project,
-            task,
-            artifact: artifact.unwrap_or_default(),
-            action,
-        };
-        let rule = counts(tx, place, name, of_kind).await?;
-        let Some(rule) =
-            rule.filter(|rule| whose.contains(&rule.choice.who) && rule.digest == act.digest)
-        else {
-            continue;
-        };
-        // Opening accepted work again ends each yes to it, and nothing else that comes back does.
-        if rule.choice.who == Who::ByItself || !is_accepted(tx, space, task).await? {
-            all.push(rule);
-        }
-    }
-    Ok(all)
 }
 
 #[cfg(test)]

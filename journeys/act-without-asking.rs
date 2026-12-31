@@ -264,8 +264,12 @@ fn an_agent_does_what_it_may_and_the_rest_is_a_draft() {
     assert_eq!(propose(&other["artifact"], "20")["state"], "asks");
     let theirs = host.get(&format!("/api/artifacts/{}", text(&other["artifact"])));
     let link = &theirs["links"][0];
-    let seen = json!({"number": link["number"], "role": link["role"], "wants": []});
-    host.tap(&format!("/api/links/{}", text(&link["id"])), &seen);
+    let mut seen = json!({"number": link["number"], "role": link["role"], "wants": []});
+    let path = format!("/api/links/{}", text(&link["id"]));
+    assert_eq!(host.refused(&path, &seen).0, 409);
+    assert_eq!(link["worker"][0]["action"], "set_percent", "{link}");
+    seen["worker"] = link["worker"].clone();
+    host.tap(&path, &seen);
     assert_eq!(propose(&other["artifact"], "19")["state"], "asks");
     allow_changes(host, &theirs, &desk.task);
     assert_eq!(propose(&other["artifact"], "21")["state"], "did");
@@ -390,7 +394,7 @@ fn waits_for_change(host: &Orchard, task: &str, actor: &str) -> Value {
     let key = text(&summary["shortName"]);
     let title = text(&summary["title"]);
     json!([{"action":"set_percent","title":"Change how many people get it","shown":shown(host)["shown"],
-        "permission":"change","taskId":task,"decision":format!("{name} · {key} {title} — {actor} needs Change to do “Change how many people get it”.")}])
+        "permission":"change","taskId":task,"decision":format!("{name} · {key} “{title}” — {actor} needs Change to do “Change how many people get it”.")}])
 }
 
 /// The page says what the owner's rules let happen by itself there, and the tap is a yes to that only.

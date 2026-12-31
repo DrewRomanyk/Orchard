@@ -791,6 +791,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     let summaries = all(ArtifactState::ALL, |state| json(&artifact_summary(state)));
     let bare = Artifact {
         summary: new_one.clone(),
+        data_links: None,
         panel: None,
         began_again_at: None,
         place_before: None,
@@ -833,6 +834,10 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
             comment: Some(false),
             change: Some(true),
         }),
+        lead: None,
+        worker: None,
+        confirm_ends_yes: Some(true),
+        unlink_ends_yes: Some(true),
         phase_id: None,
         by_itself: None,
         made_by: None,
@@ -868,6 +873,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ..found_artifact()
     };
     let rule = ActionRule {
+        save_again: Some(true),
         task_id: None,
         artifact_id: None,
         every_hours: None,
@@ -888,7 +894,16 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ("OverrideLook", vec![json(&override_look())]),
         ("Found", vec![json(&found())]),
         ("RuleLook", vec![json(&rule_look())]),
-        ("WouldAct", vec![json(&would_act())]),
+        (
+            "WouldAct",
+            vec![
+                json(&would_act()),
+                json(&WouldAct {
+                    ends_yes: Some(true),
+                    ..would_act()
+                }),
+            ],
+        ),
         (
             "FoundArtifact",
             vec![json(&found_artifact()), json(&found_new)],
@@ -1058,6 +1073,7 @@ const PARTS: &[&str] = &[
     "Model",
     "Original",
     "OneFolder",
+    "OutsideClaim",
     "PhaseLine",
     "RevisionLine",
     "RunningWorker",
@@ -1147,6 +1163,7 @@ fn the_host_reads_what_the_client_sends() {
         assert_eq!(&keys(&body), all, "{name}");
         match name {
             "NewProject" => reads::<NewProject>(name, &body, required),
+            "RenameProject" => reads::<RenameProject>(name, &body, required),
             "ChangeProject" => reads::<ChangeProject>(name, &body, required),
             "SetIdentity" => reads::<SetIdentity>(name, &body, required),
             "SetUpstream" => reads::<SetUpstream>(name, &body, required),

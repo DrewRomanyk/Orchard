@@ -10,6 +10,13 @@
     ],
     "confirmed": false,
     "id": "link-1",
+    "lead": [
+      {
+        "action": "set_percent",
+        "shown": "3f9a",
+        "title": "Change the switch"
+      }
+    ],
     "madeBy": {
       "action": "Try it again",
       "artifact": "Old menu",
@@ -24,6 +31,13 @@
         "event": "test_failed",
         "how": "wake"
       }
+    ],
+    "worker": [
+      {
+        "action": "set_percent",
+        "shown": "3f9a",
+        "title": "Change the switch"
+      }
     ]
   },
   {
@@ -33,11 +47,13 @@
       "shown": "link-1"
     },
     "by": "agent",
+    "confirmEndsYes": true,
     "confirmed": false,
     "id": "link-1",
     "number": 1,
     "role": "The switch of the new menu",
     "taskId": "t-1",
+    "unlinkEndsYes": true,
     "wants": [
       {
         "event": "test_failed",

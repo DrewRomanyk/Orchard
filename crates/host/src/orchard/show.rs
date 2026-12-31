@@ -21,7 +21,7 @@ use orchard_core::{
     point::{Point as Reached, Reading, Stage},
     priority::{self, Turn, held_up},
     question::{Kind, State},
-    review::Word as Says,
+    review::{Scope, Word as Says},
     tries::{Next, No, capital},
     wait::{Step, accepted},
 };
@@ -537,6 +537,7 @@ fn mark(mark: store::Mark) -> LeadMark {
 
 pub fn talk(message: store::TalkView) -> LeadMessage {
     LeadMessage {
+        receipt: message.receipt,
         n: message.seq,
         from: match message.state {
             Some(_) => With::Owner,
@@ -1285,6 +1286,7 @@ fn result(result: &store::ResultView) -> PhaseResult {
         gaps: result.gaps.clone(),
         at: result.at.clone(),
         decision: result.decision.as_ref().map(|decision| Decided {
+            receipt: decision.receipt.clone(),
             kind: if decision.accepted {
                 ResultVerdict::Accepted
             } else {
@@ -1329,6 +1331,16 @@ fn result(result: &store::ResultView) -> PhaseResult {
         review: result.review.map(|word| Reviewed {
             word: review_word(word),
             generation: result.generation,
+            scope: result.scope.map(review_scope),
+        }),
+        outside: (!result.outside.is_empty()).then(|| {
+            let claims = result.outside.iter().map(|one| OutsideClaim {
+                result_id: one.result.clone(),
+                phase_id: one.phase.clone(),
+                generation: one.generation,
+                parts: one.parts.clone(),
+            });
+            claims.collect()
         }),
     }
 }
@@ -1421,6 +1433,8 @@ fn change_review(one: &store::ChangeReview) -> ChangeReview {
         at: one.at.clone(),
         // The store takes no review without one.
         word: one.word.map_or(ReviewWord::Findings, review_word),
+        scope: review_scope(one.scope),
+        outside: one.outside.clone(),
         summary: one.summary.clone(),
         gaps: one.gaps.clone(),
         findings: findings.collect(),
@@ -1538,6 +1552,7 @@ pub fn message(message: &store::MessageView, designs: bool) -> Message {
         _ => (MessageKind::Note, text.clone()),
     };
     Message {
+        receipt: None,
         id: message_id(message.id),
         kind,
         text,
@@ -1563,6 +1578,7 @@ fn for_owner(message: &store::MessageView, designs: bool) -> Message {
         check,
         fate: message.fate.clone().map(fate),
         first: message.first.map(message_id),
+        receipt: message.receipt.clone(),
         // The news of a yes says that itself.
         outdated: (message.outdated && message.kind != DESIGN).then_some(true),
         has_it: message.has_it.then_some(true),
@@ -1573,6 +1589,14 @@ fn for_owner(message: &store::MessageView, designs: bool) -> Message {
             },
             designs,
         )
+    }
+}
+
+fn review_scope(scope: Scope) -> ReviewScope {
+    match scope {
+        Scope::Inside => ReviewScope::Inside,
+        Scope::Outside => ReviewScope::Outside,
+        Scope::Unknown => ReviewScope::Unknown,
     }
 }
 
@@ -3794,6 +3818,7 @@ mod tests {
             at: String::new(),
             fate: None,
             first: None,
+            receipt: None,
             has_it: false,
         };
         let agent = message(&ended, false);
@@ -3823,6 +3848,7 @@ mod tests {
             at: String::new(),
             fate: None,
             first: None,
+            receipt: None,
             has_it: false,
         };
         let note = |outdated| message(&old(outdated), false).text;

@@ -141,7 +141,12 @@ finish
     let done = orchard.until_checked(&task, BUILD);
     let (path, mut back) = decide(&done, BUILD, "send_back");
     back["note"] = note.into();
+    back["requestId"] = json!("note-on-result");
     let sent = orchard.tap(&path, &back);
+    assert_eq!(
+        phase(&sent, BUILD)["waiting"][0]["receipt"],
+        "note-on-result"
+    );
     assert_eq!(said(&sent, "waiting"), std::slice::from_ref(&noted));
     assert!(said(&sent, "takenUp").is_empty());
 
@@ -426,6 +431,30 @@ fn a_result_waits_for_its_turn_to_be_written() {
     assert_eq!(place.rows("SELECT summary FROM results"), ["Done"]);
 }
 
+/// A reviewer that predates the question about the design still has to give its word.
+#[test]
+fn a_clear_review_without_a_scope_keeps_the_scope_unknown() {
+    let read = r#"call finish_phase {"summary": "Read it", "gaps": []}"#;
+    let (place, orchard, _, task) = a_task(&format!("write bells.txt Quiet.\n{read}\nfinish\n"));
+    place.script("verify", &format!("{read}\nfinish\n"));
+    let clear = r#"call finish_phase {"summary": "Read it", "gaps": [], "review": "clear"}"#;
+    place.script("review", &format!("{read}\n{clear}\nfinish\n"));
+    for name in [BUILD, "Verify"] {
+        orchard.start_phase(&task, name);
+        orchard.until_status(&task, name, "result");
+        orchard.until_checked(&task, name);
+        orchard.accept(&task, name, true);
+    }
+    orchard.start_phase(&task, "Review");
+    let done = orchard.until_status(&task, "Review", "result");
+    let review = phase(&done, "Review");
+    let expected = json!({ "word": "clear", "generation": 1, "scope": "unknown" });
+    assert_eq!(review["result"]["review"], expected);
+    let log = orchard.log_text(review);
+    assert!(log.contains("`review` is missing"), "{log}");
+    orchard.stop();
+}
+
 /// It is what the reviewer says, so the page gets it with the run that said it.
 #[test]
 fn a_review_ends_with_a_word_that_fits_what_it_found() {
@@ -446,6 +475,9 @@ fn a_review_ends_with_a_word_that_fits_what_it_found() {
         assert_eq!(brief["review"], Value::Null);
         let why = finish(&now, Some("clear"), &[]).unwrap_err();
         assert!(why.contains("Leave `review` out"), "{why}");
+        let given = json!({ "summary": "Done", "gaps": [], "outside": ["A dark mode"] });
+        let why = call(&place, &now, "finish_phase", &given).unwrap_err();
+        assert!(why.contains("Leave `scope` and `outside` out"), "{why}");
         // Said before anything about the place, which is wrong too.
         let list = json!([{ "weight": "small", "place": { "file": "gone.txt" }, "text": "A", "evidence": "B" }]);
         let given = json!({ "summary": "Done", "gaps": [], "findings": list });
@@ -476,7 +508,7 @@ fn a_review_ends_with_a_word_that_fits_what_it_found() {
     assert_eq!(phase(&now, "Review")["status"], "working");
     finish(&review, Some("findings"), &["It rings at night"]).unwrap();
     let done = orchard.until_status(&task, "Review", "result");
-    let expected = json!({ "word": "findings", "generation": 1 });
+    let expected = json!({ "word": "findings", "generation": 1, "scope": "unknown" });
     assert_eq!(phase(&done, "Review")["result"]["review"], expected);
     orchard.stop();
 }
@@ -1784,6 +1816,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "checks" | "was" if commands => json!({ "name": "Another", "command": ["true"] }),
         "waiting" | "message" => json!("m99"),
         "retryOf" => json!("x99"),
+        "endsYes" => json!(true),
         "was" if right.is_some_and(Value::is_string) => json!("Another"),
         "outdates" | "undoes" | "earlier" | "results" | "resultId" => json!("r99"),
         "waitedForBy" => json!("t99"),
@@ -2672,12 +2705,12 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
         (
             format!("/api/links/{}", text(&link["id"])),
             link["number"].clone(),
-            link["byItself"].clone(),
+            link,
         )
     };
-    let (path, number, by_itself) = link(&menu);
+    let (path, number, shown) = link(&menu);
     let seen = json!({"number": number, "role": "The switch of the menu", "wants": [],
-        "byItself": by_itself});
+        "byItself": shown["byItself"], "lead":shown["lead"], "worker":shown["worker"]});
     taps.tap("POST /api/links/:id", &path, &seen);
     outside.change("new-menu", |switch| switch["on"] = false.into());
     switch::look(&orchard, &menu);
@@ -3558,6 +3591,14 @@ finish
         &json!({ "was": try_it }),
     );
     let shown = orchard.get("/api/projects");
+    let name = &shown.as_array().unwrap().last().unwrap()["name"];
+    let path = format!("{project}/name");
+    taps.tap(
+        "POST /api/projects/:id/name",
+        &path,
+        &json!({"name":"Chimes","was":name}),
+    );
+    orchard.tap(&path, &json!({"name":name,"was":"Chimes"}));
     let shown = shown.as_array().unwrap().last().unwrap()["identity"].clone();
     let mut identity = shown.clone();
     identity["key"] = "BLL".into();
@@ -4423,7 +4464,10 @@ hang
         let (status, said) = orchard.refused(&path, &write(&text, 0, 0));
         assert!(status == 400 && said.contains(why), "{said}");
     }
-    let wrote = orchard.tap(&path, &write("What is left?", 0, 0));
+    let mut ask = write("What is left?", 0, 0);
+    ask["requestId"] = json!("first-question");
+    let wrote = orchard.tap(&path, &ask);
+    assert_eq!(wrote[0]["receipt"], "first-question");
     // A quick program can have read it already.
     let state = text(&wrote[0]["state"]);
     assert!(["waits", "with_lead"].contains(&state), "{state}");

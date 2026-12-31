@@ -138,7 +138,8 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
   const where = { kindId: kind.id, action: action.name, ...(chosen.scope === "one" && { artifactId: artifact.id }), ...(chosen.scope === "task" && taskId !== undefined && { taskId }) };
   const { answer, again } = usePreview(artifact, taskId, action, chosen);
   const off = whyNot(action, chosen, ready) ?? (answer?.value ? undefined : answer?.error ?? "Reading the rule…");
-  const differs = !same(chosen, usual);
+  const saveAgain = own?.saveAgain && !beyond;
+  const differs = !same(chosen, usual) || saveAgain;
   const isException = own && chosen.scope !== "project";
   const [lets, says] = chosen.who === "owner" ? ["Only I decide", `“${action.title}” waits for you each time`] : ["Let this happen", "The rule counts from now on"];
   const send = (body: Omit<SetRule, "requestId" | "kindId" | "action" | "shown" | "number" | "artifactId" | "taskId">, was: { number: number; files: string }, say: string) =>
@@ -178,7 +179,7 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
         {isException && <Act change={change} shown={shown} onAct={(was) => send({ conditions: [], input: [] }, was, "The exception is gone. The wider choice counts again.")}>Take this exception away</Act>}
         {differs && <Act change={change} shown={shown} off={off} look="go" onAct={(was) => send({
           who: chosen.who, conditions: chosen.conditions, input: chosen.input, ...(chosen.everyHours !== undefined && { everyHours: chosen.everyHours }), ...(chosen.when !== undefined && { when: chosen.when }), ...(chosen.again && { again: chosen.again }),
-        }, was, says)}>{lets}</Act>}
+        }, was, says)}>{saveAgain ? "Save it again" : lets}</Act>}
       </DialogFooter>}
     </>
   );

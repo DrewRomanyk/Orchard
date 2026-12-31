@@ -39,7 +39,8 @@ fn the_kind_opens_what_the_owner_agreed_to_and_the_task_has_it_once() {
     merges_by_itself(&orchard, &project);
     let path = pull_request(&task);
     let would = orchard.get(&path);
-    let merge = json!({"action": "merge", "title": "Merge", "shown": shown(&orchard, KIND)});
+    let merge = json!({"action": "merge", "title": "Merge", "shown": shown(&orchard, KIND),
+        "taskId": task, "decision":"Bells · BEL-1 “Alarms” — Orchard can do “Merge” by itself, even right away."});
     let mut becomes = json!({
         "kindId": KIND, "title": "Pull request", "opens": true, "byItself": [merge],
         "shown": shown(&orchard, KIND),
@@ -649,7 +650,8 @@ fn what_goes_onto_one_that_was_opened_again_opens_nothing() {
     state("open");
     let would = orchard.get(&path);
     assert_eq!(would["sends"]["onto"], 7, "{would}");
-    let merge = json!({"action": "merge", "title": "Merge", "shown": shown(&orchard, KIND)});
+    let merge = json!({"action": "merge", "title": "Merge", "shown": shown(&orchard, KIND),
+        "taskId": task, "decision":"Bells · BEL-1 “Alarms” — Orchard can do “Merge” by itself, even right away."});
     let becomes = json!({
         "kindId": KIND, "title": "Pull request", "opens": false, "byItself": [merge],
     });

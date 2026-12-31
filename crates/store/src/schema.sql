@@ -491,6 +491,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
     -- When a worker got it last, also if that one is over. Empty if a worker got it before Orchard
     -- wrote that down.
     given TEXT,
+    receipt TEXT,
     -- The delivery whose place this one took, because the owner gave a note other words. Always the
     -- first of them.
     first INTEGER,
@@ -743,6 +744,8 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     made TEXT,
     created INTEGER NOT NULL DEFAULT 0 CHECK (created IN (0,1)),
     again_of TEXT,
+    -- Before retries kept the first question open, an ordinary tap could settle it.
+    settled_by TEXT,
     reading INTEGER,
     done INTEGER,
     read INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1)),
@@ -768,6 +771,8 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
 
 CREATE INDEX IF NOT EXISTS actions_by_artifact ON artifact_actions (space, artifact);
 
+CREATE INDEX IF NOT EXISTS retries_of_action ON artifact_actions (space, again_of)
+    WHERE again_of IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS actions_by_call ON artifact_actions (space, proposed_by)
     WHERE proposed_by IS NOT NULL;
 CREATE INDEX IF NOT EXISTS drafts_of_kinds ON artifact_actions (moment)
@@ -814,6 +819,8 @@ CREATE TABLE IF NOT EXISTS rollouts (
     -- What it said the last time, and the numbers that this rests on.
     stands TEXT CHECK (json_valid(stands)),
     stands_since INTEGER,
+    -- Start of silence for each number, including the time of a report of no traffic.
+    missing_since TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(missing_since)),
     measured TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(measured)),
     -- When the owner said yes to the next step, on the one clock.
     next_turn INTEGER,
@@ -1062,11 +1069,25 @@ WHEN new.state IN ('happened', 'failed', 'no_answer') AND old.state NOT IN ('sen
         WHERE space = new.space AND id = new.artifact) WHERE space = new.space AND id = new.action;
 END;
 
--- Those that are not over. An unsure one is over once it was tried again.
+-- A request that went through counts even if its answer comes later.
+CREATE VIEW IF NOT EXISTS action_attempts AS
+SELECT space, id, artifact, action, input, again_of, state, state IN ('did', 'asked') AS went_through,
+    coalesce(decided_at, at) AS attempted, rowid AS turn
+FROM artifact_actions;
+
+-- Recovery may rule out an intermediate try after its retry succeeded.
+-- Only when every later try did nothing does the earlier question return.
 CREATE VIEW IF NOT EXISTS open_actions AS
 SELECT x.space, x.id, x.artifact, x.action, x.state, x.task FROM artifact_actions x
-WHERE x.state IN ('asks', 'running') OR (x.state = 'unsure' AND NOT EXISTS (
-    SELECT 1 FROM artifact_actions y WHERE y.space = x.space AND y.again_of = x.id))
+WHERE x.state IN ('asks', 'running') OR (x.state = 'unsure' AND x.settled_by IS NULL AND NOT EXISTS (
+    WITH RECURSIVE retries(id, state, went_through) AS (
+        SELECT id, state, went_through FROM action_attempts
+            WHERE space = x.space AND again_of = x.id
+        UNION
+        SELECT y.id, y.state, y.went_through
+            FROM retries r JOIN action_attempts y ON y.space = x.space AND y.again_of = r.id
+    )
+    SELECT 1 FROM retries WHERE went_through OR state IN ('running', 'unsure')))
 OR (x.state = 'asked' AND EXISTS (SELECT 1 FROM action_requests r WHERE r.space = x.space
     AND r.action = x.id AND r.replaced = 0 AND r.state IN ('asked', 'running', 'no_answer')));
 
@@ -1268,6 +1289,7 @@ CREATE TABLE IF NOT EXISTS news_waits (
     phase TEXT NOT NULL,
     generation INTEGER NOT NULL,
     for_events TEXT NOT NULL CHECK (json_valid(for_events)),
+    through INTEGER,
     since INTEGER NOT NULL,
     until INTEGER NOT NULL,
     ended INTEGER,
@@ -1512,7 +1534,7 @@ CREATE TABLE IF NOT EXISTS evidence (
 -- The files that evidence shows, as they were when the worker attached them. `hash` names the bytes, which
 -- the Host keeps. `before` is how the same thing looked before the change.
 CREATE TABLE IF NOT EXISTS evidence_files (
-    id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     space TEXT NOT NULL,
     evidence INTEGER NOT NULL REFERENCES evidence (id),
     before INTEGER NOT NULL CHECK (before IN (0, 1)),
@@ -1580,8 +1602,10 @@ CREATE TABLE IF NOT EXISTS result_checks (
 -- `superseded` means that this phase or an earlier one was reopened after it, or that the owner
 -- told the phase something before deciding it. The next worker proposes again. `review` is the word
 -- with which a review ends, see `orchard_core::review`. `findings` is what the review of a pull request
--- found, as `Finding` in results.rs. `how_to_try` is how its worker would show it in a browser, as the
--- table of that name has it. Only the owner makes that the project's.
+-- found, as `Finding` in results.rs. `outside` is what the review of a change says is outside the approved
+-- design: a list of its parts, empty if there is none, and NULL if it did not say. `how_to_try` is how
+-- its worker would show it in a browser, as the table of that name has it. Only the owner makes that the
+-- project's.
 CREATE TABLE IF NOT EXISTS results (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -1602,6 +1626,7 @@ CREATE TABLE IF NOT EXISTS results (
     review TEXT CHECK (review IN ('clear', 'findings')),
     findings TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(findings)),
     how_to_try TEXT CHECK (json_valid(how_to_try)),
+    outside TEXT CHECK (json_type(outside) = 'array'),
     PRIMARY KEY (space, id),
     -- Finishing ends the run, so a worker has at most one result.
     UNIQUE (space, phase, generation),
@@ -1667,6 +1692,8 @@ CREATE TABLE IF NOT EXISTS result_decisions (
     checks TEXT NOT NULL CHECK (json_valid(checks)),
     reviews TEXT NOT NULL CHECK (json_valid(reviews)),
     turn INTEGER,
+    -- The owner's choice while the second half of Accept and open is still to be recorded.
+    pending_send TEXT,
     -- The owner reserved publication of this result for a separate tap.
     only_accept INTEGER NOT NULL DEFAULT 0 CHECK (only_accept IN (0, 1)),
     PRIMARY KEY (space, result),
@@ -2454,6 +2481,7 @@ CREATE TABLE IF NOT EXISTS lead_messages (
     call TEXT,
     answer INTEGER REFERENCES lead_messages (seq),
     given TEXT,
+    receipt TEXT,
     UNIQUE (space, phase, generation, call),
     CHECK (speaker = 'owner' OR (generation IS NOT NULL AND call IS NOT NULL AND answer IS NULL)),
     FOREIGN KEY (space, project) REFERENCES projects (space, id),
@@ -2602,6 +2630,7 @@ CREATE TABLE IF NOT EXISTS thread_messages (
     call TEXT,
     answer INTEGER REFERENCES thread_messages (seq),
     given TEXT,
+    receipt TEXT,
     UNIQUE (space, phase, generation, call),
     CHECK (speaker = 'owner' OR (generation IS NOT NULL AND call IS NOT NULL AND answer IS NULL)),
     FOREIGN KEY (space, phase) REFERENCES threads (space, phase),
@@ -3214,6 +3243,7 @@ END;
 -- Only what can still matter to the plan when a project is deleted. A hit has its end
 -- and reset, a recovery its start and no reset. Neither names a project or run.
 CREATE TABLE IF NOT EXISTS plan_limits (
+    signed_in TEXT,
     space TEXT NOT NULL,
     account TEXT NOT NULL,
     asked_model TEXT,

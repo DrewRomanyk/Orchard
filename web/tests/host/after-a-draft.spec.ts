@@ -66,7 +66,7 @@ test("a rule rests at a draft, and acts only after the owner's yes to what is th
   await expect(rests("It is a draft, and nothing happens at a draft by itself.")).toBeVisible();
   await expect(card).toHaveCount(0);
   const change = page.getByRole("region", { name: "Access for this task" }).getByRole("checkbox", { name: "Change" });
-  const needs = /Bells · [^ ]+ New menu — Orchard needs Change to do “Change how many people get it”\./;
+  const needs = /Bells · [^ ]+ “New menu” — Orchard needs Change to do “Change how many people get it”\./;
   await expect(page.getByText(needs).first()).toBeVisible();
   await page.getByRole("button", { name: "Change", exact: true }).click();
   const editor = page.getByRole("dialog");

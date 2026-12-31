@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { ChangeProject, CheckCommand, Project, Check, SettingsShown, StopTrial, Trial, TryCheck } from "../api/types.ts";
 import { cn } from "cn";
@@ -23,7 +23,8 @@ import { identityDraft, IdentityPart } from "./Identity.tsx";
 import { acceptsWord, LeadArea, leadDrafts } from "./Lead.tsx";
 import { mayOpenDraft } from "./MayOpen.tsx";
 import { NeedsPersonGroup } from "./NeedsPerson.tsx";
-import { agentDraft, ProjectAgentPart } from "./ProjectAgent.tsx";
+import { preference, usePreference } from "./Preference.tsx";
+import { ProjectAgentPart } from "./ProjectAgent.tsx";
 import { opensDraft, upstreamDraft, UpstreamPart } from "./Upstream.tsx";
 import { added, agree, alike, broughtTo, commandOf, EMPTY, hasEmptyWord, isUntouched, nextId, pastedChecks, runsAlike, settled, typedOf, unsent, wantedOf, wrongChecks, type Draft, type Typed } from "./projectDraft.ts";
 
@@ -57,7 +58,16 @@ function Form({ project, group, at }: { project: Project; group: SettingsGroup; 
   const key = `settings ${project.id}`;
   const saved = shownOf(project);
   const [draft, set] = useDraft<Draft>(key);
-  const now = draft ? settled(draft, saved) : typedOf(saved);
+  const now = draft ? settled({
+    ...draft, name: saved.name, was: { ...draft.was, name: saved.name },
+    ...(draft.sent && { sent: { ...draft.sent, settings: { ...draft.sent.settings, name: saved.name } } }),
+  }, saved) : typedOf(saved);
+  const name = usePreference(project, "name", {
+    path: "name", read: (one) => one.name, body: (name, was) => ({ name, was }), describe: String,
+    apply: (one, name) => ({ ...one, name }),
+    clean: (text) => text.trim(),
+    invalid: (text) => !text.trim() ? "Give the project a name." : [...text.trim()].length > 100 ? "Use at most 100 characters." : undefined,
+  });
   const spare = draft && isUntouched(now, saved);
   useEffect(() => { if (spare) set(undefined); }, [spare, set]);
   const edit = (next: Partial<Draft>) => set({ ...now, ...next });
@@ -78,16 +88,13 @@ function Form({ project, group, at }: { project: Project; group: SettingsGroup; 
   const running = trials?.find((t) => t.state === "running");
   const nothing = !outdated && agree(wanted, saved);
   const elsewhere = running && !now.checks.some((c) => runsAlike(commandOf(c), running.check) && now.base.trim() === running.base) ? running : undefined;
-  // What one tap saves can stand in two groups, and only one of them is seen.
-  const saves = { general: wanted.name !== now.was.name, work: wanted.base !== now.was.base || !alike(wanted.checks, now.was.checks) };
   const written: Record<SettingsGroup, boolean> = {
-    general: useBegun(identityDraft(project.id)) || saves.general,
+    general: useBegun(identityDraft(project.id), preference(project.id, "icon"), preference(project.id, "color")) || name.written,
     lead: useBegun(...leadDrafts(project.id)),
-    work: useBegun(agentDraft(project.id), howToTryDraft(project.id), pasteDraft(project.id)) || saves.work,
+    work: useBegun(preference(project.id, "agent"), howToTryDraft(project.id), pasteDraft(project.id)) || !nothing,
     person: false,
     connections: useBegun(upstreamDraft(project.id), opensDraft(project.id), mayOpenDraft(project.id)),
   };
-  const unseen = (["general", "work"] as const).filter((one) => one !== group && saves[one]);
   // Back puts the page where it was.
   useEffect(() => {
     if (at !== null && !cameBack()) focusOn(at);
@@ -101,11 +108,11 @@ function Form({ project, group, at }: { project: Project; group: SettingsGroup; 
     <div className="grow bg-background px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
       <div className="@container mx-auto grid w-full max-w-(--col-reading) grid-cols-[minmax(0,1fr)] content-start gap-9">
         <Title name={`Settings of ${project.name}`} className="sr-only">Settings of <ProjectName of={project} /></Title>
-        {outdated && <Newer saved={saved} keep={() => { set(broughtTo(now, saved)); focusOn(AFTER_SAVING); }} drop={() => { set(undefined); focusOn("main"); }} />}
+        {group === "work" && outdated && <Newer saved={saved} keep={() => { set(broughtTo(now, saved)); focusOn(AFTER_SAVING); }} drop={() => { set(undefined); focusOn("main"); }} />}
         <Groups label="Groups of settings" all={(Object.keys(GROUPS) as SettingsGroup[]).map((one) => ({ name: GROUPS[one], to: toSettings(project.id, one), on: one === group, written: written[one] }))} />
         {group === "general" && (
           <Group id="general" name="General" named>
-            <Typed name="Name" label="Name" value={now.name} onChange={(name) => edit({ name })} />
+            <Typed name={<>Name{name.progress}</>} label="Name" value={name.value} onChange={(text) => name.edit(text, 450)} onBlur={name.flush} status={name.status} />
             <IdentityPart project={project} />
             <Setting id="folder" name="Folder" says={<><Inert text={project.repo} />{!isInside(project) && <>, which belongs to the repository <Inert text={project.git} /></>}</>} />
             <ArchiveSetting project={project} />
@@ -181,9 +188,8 @@ function Form({ project, group, at }: { project: Project; group: SettingsGroup; 
           </Group>
         )}
       </div>
-      {!nothing && (
+      {group === "work" && !nothing && (
         <SaveBar>
-            {unseen.length > 0 && <p className="flex-[1_1_16rem] text-sm text-muted-foreground">This also saves what you changed under {unseen.map((one, i) => <Fragment key={one}>{i > 0 && " and "}<a className="text-primary" href={toSettings(project.id, one)}>{GROUPS[one]}</a></Fragment>)}.</p>}
             {newChecks && <p className="flex-[1_1_16rem] text-sm text-muted-foreground">The new checks count for every task whose brief you approve for the first time from now on.</p>}
             {!outdated && <Button variant="ghost" onClick={() => { set(undefined); focusOn("main"); }}>Discard changes</Button>}
             <Act look="go" change={change} shown={shown} off={off} onAct={() => {
@@ -197,7 +203,7 @@ function Form({ project, group, at }: { project: Project; group: SettingsGroup; 
                 done: (answer) => {
                   const since = host.draft<Draft>(key);
                   if (since) host.setDraft(key, settled(since, shownOf(answer)));
-                  host.renew(paths.read.projects, (all) => all.map((p) => (p.id === answer.id ? answer : p)));
+                  void host.again(paths.read.projects);
                 },
               });
             }}>Save the settings</Act>
@@ -239,12 +245,12 @@ function SaveBar({ children }: { children: ReactNode }) {
 const isInside = ({ repo, git }: Project) => git === repo || git.startsWith(`${repo}/`);
 
 /** A setting that is one line of words. */
-function Typed({ name, label, says, value, onChange, all }: { name: string; label: string; says?: string; value: string; onChange: (next: string) => void; /** The branches to choose from, where it is one. */ all?: string[] }) {
+function Typed({ name, label, says, status, value, onChange, onBlur, all }: { name: ReactNode; label: string; says?: string; status?: ReactNode; value: string; onChange: (next: string) => void; onBlur?: () => void; /** The branches to choose from, where it is one. */ all?: string[] }) {
   const id = useId();
   const looks = "min-h-9! w-full! py-1.5! sm:w-72! touch:min-h-touch!";
   return <Setting field id={id} name={name} says={says} end={all
     ? <Suggest aria-label={label} called="Branches" className={looks} all={all} value={value} onChange={onChange} />
-    : <input aria-label={label} className={looks} value={value} spellCheck={false} autoComplete="off" onChange={(e) => onChange(e.target.value)} />} />;
+    : <input aria-label={label} className={looks} onBlur={onBlur} value={value} spellCheck={false} autoComplete="off" onChange={(e) => onChange(e.target.value)} />}>{status}</Setting>;
 }
 
 /** A choice comes once the Host can let them in (issue 4). Until then this says what its runner does, as in crates/runner/README.md. */
@@ -293,7 +299,6 @@ function Newer({ saved, keep, drop }: { saved: SettingsShown; keep: () => void; 
     <div role="group" aria-label="Changed since you began" className="grid grid-cols-[minmax(0,1fr)] gap-2.5 border-y border-border py-3">
       <p role="status"><b>These settings changed since you began to write.</b> Saved now are:</p>
       <ul className="grid list-none gap-1 border-l-3 border-input pl-3.5">
-        <li>Name: <Inert text={saved.name} /></li>
         <li>Branch: <Inert text={saved.base} /></li>
         {saved.checks.map((c) => <li key={c.name}><CommandLine check={c} /></li>)}
         {saved.checks.length === 0 && <li>No checks</li>}
