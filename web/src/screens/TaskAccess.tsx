@@ -12,6 +12,10 @@ import { useChange } from "../ui/use.ts";
 
 const words = { comment: "Comment", change: "Change" };
 
+function BotNotice() {
+  return <p className="basis-full text-sm text-muted-foreground">A comment can also start a bot that listens to it.</p>;
+}
+
 export function Permission({ artifact, link, action }: { artifact: Artifact; link: ArtifactLink; action: keyof typeof words }) {
   const save = useChange();
   const on = link.access?.[action];
@@ -19,12 +23,15 @@ export function Permission({ artifact, link, action }: { artifact: Artifact; lin
     { id: "the link", number: "this permission", shown: "the task or its rules", action: "this action", allow: "this permission" });
   if (on === undefined) return null;
   return (
-    <Act change={save} shown={shown} checked={on} onAct={({ id, ...body }) => void save.send<Artifact, SetTaskAccess>(`${paths.link(id)}/access`, body, {
-      shows: paths.read.artifact(artifact.id),
-      say: body.allow ? `${words[body.action]} is on for this task` : `${words[body.action]} is off for this task`,
-    })}>
-      {words[action]}
-    </Act>
+    <>
+      <Act change={save} shown={shown} checked={on} onAct={({ id, ...body }) => void save.send<Artifact, SetTaskAccess>(`${paths.link(id)}/access`, body, {
+        shows: paths.read.artifact(artifact.id),
+        say: body.allow ? `${words[body.action]} is on for this task` : `${words[body.action]} is off for this task`,
+      })}>
+        {words[action]}
+      </Act>
+      {action === "comment" && <BotNotice />}
+    </>
   );
 }
 
@@ -48,6 +55,7 @@ export function PublishedBefore({ links }: { links: EarlierPublication[] }) {
     <section aria-labelledby="before-update" className={cardVariants({ tone: "needs" })}>
       <h3 id="before-update" className="font-semibold">Let these go on by themselves as before?</h3>
       <p className="text-sm text-muted-foreground">Published for these tasks before the update</p>
+      {choices.some((choice) => choice.comment) && <BotNotice />}
       {choices.map(({ linkId, taskId, artifactId, task, title, comment, change, allow }) => (
         <div className="flex flex-wrap items-center gap-x-3" key={linkId}>
           <Tick checked={allow} disabled={save.busy || shown.changed.length > 0} onTick={(yes) => setLeftOut((all) => yes ? all.filter((id) => id !== linkId) : [...all, linkId])}>
@@ -92,6 +100,7 @@ export function useApprovalLinks(task: Task) {
           </Tick>
         );
       })}
+      {access[i]!.comment !== undefined && <BotNotice />}
     </fieldset>
   ));
   return { lines, facts: { proposals, access }, names: { proposals: "the links or their permissions", access: () => undefined } };

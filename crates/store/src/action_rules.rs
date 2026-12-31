@@ -699,7 +699,10 @@ impl Store {
         let mut tx = self.0.begin().await?;
         let rules = without_asking(&mut tx, space, at, (name, of_kind), whose).await?;
         let access = match at {
-            RulesFor::Link(..) => Some(crate::LinkAccess::ungranted()),
+            RulesFor::Link(task, id) => {
+                crate::artifact_access::read(&mut tx, space, id.unwrap_or_default(), task, of_kind)
+                    .await?
+            }
             RulesFor::Task(task, Some(id)) => {
                 crate::artifact_access::read(&mut tx, space, id, task, of_kind).await?
             }
@@ -1480,7 +1483,7 @@ async fn allowed(
         access.as_ref(),
         Some(&input),
     );
-    if decision == RuleAccess::PossibleMerge {
+    if let Some(reason) = decision.asks_once() {
         if wanted.what.draft.is_some() {
             return Ok(not_theirs);
         }
@@ -1488,11 +1491,15 @@ async fn allowed(
             instead: Some(Instead {
                 rule: rule.says,
                 kept: true,
-                why: "This might merge work. Only you can do it.".into(),
+                why: reason.into(),
                 version: there.reading.version,
                 input,
             }),
-            why: NotNow::AskedOwner,
+            why: if matches!(decision, RuleAccess::Ended(_)) {
+                NotNow::NeedsAccess
+            } else {
+                NotNow::AskedOwner
+            },
         }));
     }
     if decision == RuleAccess::Owner && wanted.what.draft.is_some() {

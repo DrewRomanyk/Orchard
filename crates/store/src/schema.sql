@@ -741,6 +741,7 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     after TEXT,
     entry TEXT,
     made TEXT,
+    created INTEGER NOT NULL DEFAULT 0 CHECK (created IN (0,1)),
     again_of TEXT,
     reading INTEGER,
     done INTEGER,
@@ -3839,6 +3840,19 @@ CREATE TRIGGER IF NOT EXISTS access_approved AFTER INSERT ON publications BEGIN
         (SELECT id FROM artifact_links WHERE space=new.space AND task=new.task);
     DELETE FROM earlier_publications WHERE space=new.space AND link IN
         (SELECT id FROM artifact_links WHERE space=new.space AND task=new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS access_archived AFTER INSERT ON archives BEGIN
+    UPDATE artifact_links SET number=number+1 WHERE ended IS NULL
+        AND (space,id) IN (SELECT space,link FROM link_access)
+        AND (space,task) IN (SELECT t.space,t.id FROM tasks t JOIN pauses p
+            ON p.space=t.space AND p.project=t.project WHERE p.number=new.pause);
+    DELETE FROM link_access WHERE (space,link) IN
+        (SELECT l.space,l.id FROM artifact_links l JOIN tasks t ON t.space=l.space AND t.id=l.task
+        JOIN pauses p ON p.space=t.space AND p.project=t.project WHERE p.number=new.pause);
+    DELETE FROM earlier_publications WHERE (space,link) IN
+        (SELECT l.space,l.id FROM artifact_links l JOIN tasks t ON t.space=l.space AND t.id=l.task
+        JOIN pauses p ON p.space=t.space AND p.project=t.project WHERE p.number=new.pause);
 END;
 
 CREATE TRIGGER IF NOT EXISTS access_dropped AFTER INSERT ON drops BEGIN

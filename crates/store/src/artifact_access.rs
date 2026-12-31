@@ -58,6 +58,7 @@ pub struct LinkAccess {
     pub change: Option<bool>,
     pub published: Option<i64>,
     before_approval: bool,
+    finished: bool,
     declined: bool,
     scopes: [Option<String>; 2],
 }
@@ -94,11 +95,21 @@ pub enum RuleAccess {
     Needs(&'static str),
     Owner,
     ApproveFirst,
+    Ended(&'static str),
     PossibleMerge,
     EndsDraft,
 }
 
 impl RuleAccess {
+    pub fn asks_once(self) -> Option<&'static str> {
+        match self {
+            Self::PossibleMerge => Some("This might merge work. Only you can do it."),
+            Self::Ended("comment") => Some("Comment ended when the task was accepted."),
+            Self::Ended(_) => Some("Change ended when the task was accepted."),
+            _ => None,
+        }
+    }
+
     pub fn missing(self) -> Option<&'static str> {
         match self {
             Self::Needs(which) => Some(which),
@@ -135,13 +146,16 @@ pub(crate) fn decide(
     if what_it_is((name, kind), action, input).contains(&Action::Merge) {
         return PossibleMerge;
     }
-    let Some(access) = access else { return Allowed };
     let Some(index) = class(name, kind, action, &fixed) else {
         return Owner;
     };
     // An agent cannot turn a rule for plain words into a new command.
     if class(name, kind, action, input) != Some(index) {
         return Owner;
+    }
+    let Some(access) = access else { return Allowed };
+    if access.finished {
+        return Ended(ACTIONS[index]);
     }
     match [access.comment, access.change][index] {
         Some(true) => Allowed,
@@ -185,7 +199,7 @@ async fn permissions(
          EXISTS (SELECT 1 FROM task_results r WHERE r.space=l.space AND r.task=l.task)
              OR EXISTS (SELECT 1 FROM plans p WHERE p.space=l.space AND p.task=l.task AND p.done IS NOT NULL) AS finished,
          EXISTS (SELECT 1 FROM artifact_actions x WHERE x.space=l.space AND x.task=l.task
-             AND x.made=l.artifact AND x.state='did' AND x.id=l.who)
+             AND x.made=l.artifact AND x.created AND x.state='did' AND x.id=l.who)
              OR EXISTS (SELECT 1 FROM sendings s WHERE s.space=l.space AND s.task=l.task
                  AND s.artifact=l.artifact AND s.created=1 AND s.onto IS NULL AND s.state='opened'
                  AND NOT EXISTS (SELECT 1 FROM artifact_links prev WHERE prev.space=l.space
@@ -195,7 +209,19 @@ async fn permissions(
          WHERE l.space=?1 AND l.artifact=?2 AND l.task=?3 AND l.ended IS NULL",
     ).bind(space).bind(artifact).bind(task).bind(kind.over).fetch_optional(&mut *tx).await?;
     let Some(row) = row else {
-        return Ok(Some(closed()));
+        let (approved, finished): (bool, bool) = sqlx::query_as(
+            "SELECT EXISTS(SELECT 1 FROM publications WHERE space=?1 AND task=?2),
+             EXISTS(SELECT 1 FROM task_results WHERE space=?1 AND task=?2)",
+        )
+        .bind(space)
+        .bind(task)
+        .fetch_one(&mut *tx)
+        .await?;
+        return Ok(Some(LinkAccess {
+            before_approval: !approved,
+            finished,
+            ..LinkAccess::ungranted()
+        }));
     };
     if !proposal && row.try_get::<Option<i64>, _>("approval")?.is_none() {
         return Ok(Some(LinkAccess {
@@ -203,15 +229,20 @@ async fn permissions(
             ..closed()
         }));
     }
+    if !proposal && row.try_get::<bool, _>("finished")? {
+        return Ok(Some(LinkAccess {
+            finished: true,
+            ..closed()
+        }));
+    }
     if row.try_get::<bool, _>("made")? {
         return Ok(None);
     }
-    if row.try_get::<bool, _>("gone")?
-        || !row.try_get::<bool, _>("confirmed")?
-        || (!proposal && row.try_get::<bool, _>("finished")?)
-        || Touches::Task(task).refused(tx, space).await?.is_some()
-    {
+    if row.try_get::<bool, _>("gone")? || Touches::Task(task).refused(tx, space).await?.is_some() {
         return Ok(Some(closed()));
+    }
+    if !row.try_get::<bool, _>("confirmed")? {
+        return Ok(Some(LinkAccess::ungranted()));
     }
     let name: &str = row.try_get("kind")?;
     let id: &str = row.try_get("id")?;
@@ -274,6 +305,7 @@ async fn permissions(
         change,
         published: row.try_get("published")?,
         before_approval: false,
+        finished: false,
         declined: row.try_get("declined")?,
         scopes,
     }))
@@ -296,6 +328,7 @@ pub(crate) fn closed() -> LinkAccess {
         change: None,
         published: None,
         before_approval: false,
+        finished: false,
         declined: false,
         scopes: [None, None],
     }
@@ -326,7 +359,7 @@ impl Store {
         let mut tx = self.0.begin().await?;
         Ok(read(&mut tx, space, artifact, task, kind)
             .await?
-            .filter(|one| one.comment.is_some() || one.change.is_some()))
+            .filter(|one| !one.shown.is_empty() && (one.comment.is_some() || one.change.is_some())))
     }
 
     pub async fn set_access(

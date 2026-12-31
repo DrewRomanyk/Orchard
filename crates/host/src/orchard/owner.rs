@@ -2729,12 +2729,19 @@ impl OwnerDesk for Orchard {
             .store
             .approve_with_links(tap, task, shown, &links)
             .await?)?;
+        let approved = matches!(done, Did::Now(_));
         let done = done.map(|published| published.fenced);
         self.end_cut_off(done, "approve recorded", Why::NewDesign)
             .await?;
         self.changed();
         self.flags_soon(task).await?;
-        self.full_task(task).await
+        let current = self.full_task(task).await?;
+        if approved {
+            for link in &current.artifacts {
+                self.rules_soon(&link.artifact.id);
+            }
+        }
+        Ok(current)
     }
 
     async fn start_by_itself(&self, owner: &str, task: &str, new: StartByItself) -> Reply<Task> {

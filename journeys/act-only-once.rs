@@ -18,7 +18,7 @@ use desk::*;
 use orchard_core::{
     Budget,
     artifact::{Asker, Choice, Condition, How, IN_A_ROW, Limit, No, Of, Test, Value, Values, Who},
-    effective::{Later, Place, Where},
+    effective::{Effect, Later, Place, Where},
     needs_person::{Action, Level},
 };
 use orchard_store::{
@@ -107,6 +107,12 @@ impl Post {
         );
         post.allow_changes().await?;
         Ok(post)
+    }
+
+    fn declare_merge(&mut self) {
+        let act = self.kind.acts.get_mut(SEND).unwrap();
+        act.runs = "merge".into();
+        act.effect = Effect::Merge;
     }
 
     async fn allow_changes(&self) -> Result<()> {
@@ -845,6 +851,7 @@ async fn what_came_of_an_action_goes_on_with_its_count() -> Result<()> {
             version: None,
             entry: None,
             made: Some(MadeArtifact {
+                direct: true,
                 theirs: &theirs,
                 place: None,
                 title: "The next one",
@@ -1068,7 +1075,7 @@ async fn who_may_still_act_once_a_task_is_over() -> Result<()> {
     ] {
         for who in [Who::ByItself, Who::Lead, Who::Worker] {
             let mut post = Post::open().await?;
-            post.kind.acts.get_mut(SEND).unwrap().runs = "merge".into();
+            post.declare_merge();
             let Post { desk, task, .. } = &post;
             let lead = post.lead().await?;
             post.let_act(who).await?;
@@ -1158,7 +1165,7 @@ enum Returns {
 async fn rests_after(way: Returns) -> Result<()> {
     let mut post = Post::open().await?;
     if way == Returns::OpenedAgain {
-        post.kind.acts.get_mut(SEND).unwrap().runs = "merge".into();
+        post.declare_merge();
     }
     let Post { desk, task, .. } = &post;
     let store = &desk.store;
@@ -1212,7 +1219,7 @@ async fn rests_after(way: Returns) -> Result<()> {
     if way == Returns::TakenUp {
         assert_eq!(
             post.by_rule(None, 3).await?,
-            Allowed::No(NotNow::Rule(No::NotTheirs))
+            Allowed::No(NotNow::NeedsAccess)
         );
         post.allow_changes().await?;
     }
@@ -3447,6 +3454,27 @@ async fn acceptance_ends_a_grant_and_reopening_cannot_return_it() -> Result<()> 
         post.by_rule(None, 2).await?,
         Allowed::No(NotNow::NeedsAccess)
     );
+    let asked = store.asked_by_rules("home", &post.ids.artifact).await?;
+    assert_eq!(asked.len(), 1);
+    assert!(
+        post.question()
+            .await?
+            .unwrap()
+            .why
+            .unwrap()
+            .contains("Change")
+    );
+    assert_eq!(
+        post.by_rule(None, 3).await?,
+        Allowed::No(NotNow::AskedOwner)
+    );
+    assert_eq!(
+        store
+            .asked_by_rules("home", &post.ids.artifact)
+            .await?
+            .len(),
+        1
+    );
     post.desk.merged(&post.task, true).await?;
     let (id, version) = post.desk.completes(&post.task).await?;
     done(store.open_initiative(tap(), &id, version).await?);
@@ -3490,5 +3518,125 @@ async fn a_possible_merge_waits_for_the_owner_even_with_change() -> Result<()> {
         .asked_by_rules("home", &post.ids.artifact)
         .await?;
     assert_eq!(asked.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn taking_back_an_accepted_result_requires_a_new_grant() -> Result<()> {
+    let post = Post::open().await?;
+    post.let_act(Who::ByItself).await?;
+    post.desk.accept_all(&post.task).await?;
+    post.desk.take_back(&post.task).await?;
+    post.allow_changes().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn bringing_back_a_project_requires_a_new_grant() -> Result<()> {
+    let post = Post::open().await?;
+    let store = &post.desk.store;
+    let project = &post.desk.project;
+    post.let_act(Who::ByItself).await?;
+    let now = store.archiving("home", project).await?;
+    let seen = orchard_store::SeenArchiving {
+        newest: now.newest,
+        open_tasks: now.open_tasks,
+        ..Default::default()
+    };
+    done(store.archive_project(tap(), project, seen).await?);
+    let pause = store.archived_projects("home").await?[0].pause;
+    done(store.bring_project_back(tap(), project, pause).await?);
+    post.allow_changes().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_declared_merge_waits_for_first_approval_even_before_linking() -> Result<()> {
+    let mut post = Post::open().await?;
+    post.declare_merge();
+    post.let_act(Who::ByItself).await?;
+    let task = post.desk.task("Still a proposal").await?;
+    let store = &post.desk.store;
+    let before = store
+        .without_asking(
+            "home",
+            orchard_store::RulesFor::Link(&task, None),
+            ("letter", &post.kind),
+            &[Who::ByItself],
+        )
+        .await?;
+    assert_eq!(before[0].1, orchard_store::RuleAccess::ApproveFirst);
+    post.task = task;
+    post.ids = link(store, "home", outside::letter("two", &post.task)).await?;
+    post.see(&signed(1)).await?;
+    assert_eq!(
+        post.by_rule(None, 1).await?,
+        Allowed::No(NotNow::NeedsAccess)
+    );
+    post.desk.approve(&post.task).await?;
+    began(post.by_rule(None, 2).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_worker_with_comment_cannot_send_a_bot_command() -> Result<()> {
+    let mut post = Post::open().await?;
+    let send = post.kind.acts.get_mut(SEND).unwrap();
+    send.effect = Effect::Comment;
+    send.accepts_words = true;
+    let store = &post.desk.store;
+    let link = store
+        .artifact("home", &post.ids.artifact)
+        .await?
+        .unwrap()
+        .artifact
+        .links
+        .remove(0);
+    let access = store
+        .link_access("home", &post.ids.artifact, &post.task, &post.kind)
+        .await?
+        .unwrap();
+    let revoke = orchard_store::AccessChange {
+        link: link.id.clone(),
+        number: link.number,
+        shown: access.shown,
+        action: "change".into(),
+        allow: false,
+    };
+    done(store.set_access(tap(), &revoke, &post.kind, 1).await?);
+    let link = store
+        .artifact("home", &post.ids.artifact)
+        .await?
+        .unwrap()
+        .artifact
+        .links
+        .remove(0);
+    let access = store
+        .link_access("home", &post.ids.artifact, &post.task, &post.kind)
+        .await?
+        .unwrap();
+    assert_eq!(access.change, Some(false));
+    let grant = orchard_store::AccessChange {
+        link: link.id,
+        number: link.number,
+        shown: access.shown,
+        action: "comment".into(),
+        allow: true,
+    };
+    done(store.set_access(tap(), &grant, &post.kind, 1).await?);
+    let worker = done(post.desk.start(&post.task, 0).await?).worker;
+    let mut choice = if_signed(Who::Worker);
+    choice.input = BTreeMap::from([("text".into(), Limit::Open)]);
+    post.set_rule(Some(&choice), "Send plain words").await?;
+    for message in ["/ci run", "@robot deploy", "Thank you"] {
+        let input = Values::from([("text".into(), Value::Text(message.into()))]);
+        let draft = post.wants_input(&worker, &input).await?;
+        let answer = post.by_rule(Some(of(&draft, &worker)), 2).await?;
+        if message == "Thank you" {
+            began(answer);
+        } else {
+            assert_eq!(answer, Allowed::No(NotNow::Rule(No::NotTheirs)));
+        }
+    }
     Ok(())
 }

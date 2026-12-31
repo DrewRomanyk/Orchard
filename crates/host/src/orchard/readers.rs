@@ -600,6 +600,56 @@ impl Orchard {
         let kinds = linked.for_access();
         let mut earlier = vec![];
         if !kinds.is_empty() {
+            // A stopped rule normally leaves a one-time question. Never offer a tap the kind cannot take.
+            for (there, unavailable) in linked.unavailable() {
+                if !there.links.iter().any(|link| {
+                    link.confirmed
+                        && known.tasks.iter().any(|task| {
+                            task.id == link.task
+                                && matches!(task.plan.stage, Stage::OnItsWay | Stage::Done)
+                        })
+                }) {
+                    continue;
+                }
+                let Some(kind) = kinds.get(&there.id) else {
+                    continue;
+                };
+                for one in self.store.rules_here(SPACE, &there.id, kind, now).await? {
+                    let Some(detail) = unavailable.get(&one.rule.action) else {
+                        continue;
+                    };
+                    let Some(task) = known.tasks.iter().find(|task| task.id == one.task) else {
+                        continue;
+                    };
+                    if !matches!(one.access, store::RuleAccess::Ended(_))
+                        || one.asked_owner
+                        || one
+                            .rule
+                            .choice
+                            .allows(
+                                orchard_core::artifact::Asker::Orchard,
+                                &Default::default(),
+                                &one.fields,
+                                one.standing,
+                                None,
+                            )
+                            .is_err()
+                    {
+                        continue;
+                    }
+                    items.push(InboxItem {
+                        id: format!("{}:stopped:{}:{}", task.id, there.id, one.rule.action),
+                        section: Section::NeedsYou,
+                        kind: InboxKind::Action,
+                        title: there.title.clone(),
+                        detail: detail.clone(),
+                        why: one.access.asks_once().map(str::to_owned),
+                        at: show::moment(there.changed_at),
+                        artifact_id: Some(there.id.clone()),
+                        ..show::item(task)
+                    });
+                }
+            }
             for one in self.store.waiting_for_access(SPACE, &kinds).await? {
                 let Some(task) = known.tasks.iter().find(|task| task.id == one.task) else {
                     continue;

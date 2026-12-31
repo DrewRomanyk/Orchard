@@ -58,7 +58,7 @@ const MOST_QUOTED: usize = 200;
 
 /// Text of somebody else in a sentence that the owner takes for one of Orchard. It cannot end its own
 /// quotes or begin a new line, so whatever it says stays theirs.
-fn quoted(text: &str) -> String {
+pub(super) fn quoted(text: &str) -> String {
     let words: Vec<_> = text.split_whitespace().collect();
     let text = words.join(" ").replace(['“', '”', '„', '‟', '"'], "'");
     match text.char_indices().nth(MOST_QUOTED) {

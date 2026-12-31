@@ -468,19 +468,7 @@ fn one_that_was_read_without_a_place_can_turn_out_to_be_at_any() {
 /// A rule triggered it, and nobody read what the rules let happen at the new one.
 #[test]
 fn what_an_action_makes_waits_for_the_owner() {
-    let desk = Desk::open(|place| {
-        let path = place.data().join("kinds/ticket/kind.json");
-        let mut file: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        let comment = file["actions"]
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .find(|one| one["name"] == "comment")
-            .unwrap();
-        comment.as_object_mut().unwrap().remove("effect");
-        fs::write(path, file.to_string()).unwrap();
-        Orchard::start(place)
-    });
+    let desk = making_tickets();
     desk.set(&tells("Tell the shop"));
     desk.agree();
     let kitchen = json!({"board": "acme/kitchen", "agreed": true});
@@ -508,6 +496,15 @@ fn what_an_action_makes_waits_for_the_owner() {
         "{shown}"
     );
     assert_eq!(titles(link), ["Tell the kitchen"]);
+    assert_eq!(
+        link["byItself"][0]["decision"],
+        shown["rules"][0]["decision"]
+    );
+    assert!(link["byItself"][0].get("permission").is_none());
+    assert_eq!(
+        desk.to_link("next", true)["byItself"][0]["decision"],
+        link["byItself"][0]["decision"]
+    );
     assert_eq!(
         shown["rules"][0]["rests"],
         "You did not confirm this link yet. Do that first."
@@ -1831,7 +1828,7 @@ fn the_words_for_each_task_match_what_reaches_the_ticket() {
             assert!(
                 line.contains(text(&name["name"]))
                     && line.contains(text(&host.task(task)["shortName"]))
-                    && line.contains("New menu"),
+                    && line.contains("“New menu”"),
                 "{line}"
             );
             let says = if i != chosen {
@@ -1906,4 +1903,192 @@ fn the_words_for_each_task_match_what_reaches_the_ticket() {
             assert_eq!(after["actions"][0]["taskId"], tasks[chosen].1, "{after}");
         }
     }
+}
+
+#[test]
+fn a_ticket_found_afterwards_or_linked_before_needs_a_grant() {
+    for lost in [true, false] {
+        let desk = making_tickets();
+        desk.set(&tells("Tell the shop"));
+        desk.agree();
+        desk.write("next", json!({"board":"acme/kitchen","agreed":true}));
+        if !lost {
+            let other = desk.host.add_task(&desk.project, "Other");
+            desk.host
+                .tap("/api/artifacts", &desk.to_link_to(&other, "next", true));
+        }
+        desk.write("menu", json!({"agreed":true,"lost":lost,"makes":{"id":desk.file("next"),"place":"acme/kitchen"}}));
+        let menu = desk.link("menu");
+        desk.allow(&menu, "change");
+        let next = until("it names the next ticket", || {
+            let now = desk.host.get(&at(&menu, ""));
+            let id = now["actions"][0]["made"].as_str()?;
+            Some(desk.host.get(&format!("/api/artifacts/{id}")))
+        });
+        let before = desk.waits(&next);
+        let link = before["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|one| one["taskId"] == desk.task)
+            .unwrap();
+        assert_eq!(link["confirmed"], false);
+        assert_eq!(link["byItself"][0]["permission"], "change");
+        let path = format!("/api/links/{}", text(&link["id"]));
+        desk.host.tap(&path,&json!({"number":link["number"],"role":link["role"],"wants":[],"byItself":link["byItself"]}));
+        let now = desk.waits(&next);
+        let rule = now["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|rule| rule["taskId"] == desk.task)
+            .unwrap();
+        assert_eq!(rule["decision"], link["byItself"][0]["decision"]);
+        assert_eq!(rule["missing"], "change");
+        assert!(desk.comments("next").is_empty());
+        desk.host.stop();
+    }
+}
+
+#[test]
+fn a_comment_cannot_also_make_a_ticket() {
+    let desk = Desk::open(Orchard::start);
+    desk.write(
+        "menu",
+        json!({"makes":{"id":desk.file("next"),"place":"acme/shop"}}),
+    );
+    let menu = desk.link("menu");
+    let answer = desk.act(&menu, "comment", json!([{"name":"text","value":"Hello"}]));
+    assert!(answer.get("made").is_none(), "{answer}");
+    assert!(text(&answer["says"]).contains("made"), "{answer}");
+    desk.host.stop();
+}
+
+fn making_tickets() -> Desk {
+    Desk::open(|place| {
+        let path = place.data().join("kinds/ticket/kind.json");
+        let mut file: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let comment = file["actions"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|one| one["name"] == "comment")
+            .unwrap();
+        comment.as_object_mut().unwrap().remove("effect");
+        fs::write(path, file.to_string()).unwrap();
+        Orchard::start(place)
+    })
+}
+
+#[test]
+fn a_rule_after_acceptance_offers_only_the_one_action_that_is_possible() {
+    let desk = Desk::open(|place| {
+        let done = "call finish_phase {\"summary\":\"Done\",\"gaps\":[],\"handled\":\"$ids\"}";
+        place.script(
+            "default",
+            &format!("call take_messages {{}}\n{done}\nfinish\n"),
+        );
+        place.script(
+            "implement",
+            &format!("call take_messages {{}}\nappend notes.txt x\n{done}\nfinish\n"),
+        );
+        Orchard::start(place)
+    });
+    let host = &desk.host;
+    let tickets = ["open", "closed"].map(|name| {
+        desk.write(name, json!({"ready":true,"agreed":false}));
+        let ticket = desk.link(name);
+        desk.allow(&ticket, "change");
+        ticket
+    });
+    let rule = desk.rule(can(&tickets[0], "finish").unwrap(), "by_itself", no_more());
+    host.tap(&desk.rules(""), &rule);
+    host.accept_all(&desk.task);
+    for (ticket, column) in tickets.iter().zip(["Open", "Done"]) {
+        desk.change(
+            text(&ticket["title"]),
+            json!({"agreed":true,"column":column,"version":2}),
+        );
+        let now = desk.waits(ticket);
+        assert!(now["links"][0].get("access").is_none());
+        assert!(
+            text(&now["rules"][0]["decision"]).contains("Change ended"),
+            "{now}"
+        );
+    }
+    let notices = || {
+        let inbox = host.get("/api/inbox");
+        inbox["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|one| {
+                one["kind"] == "action"
+                    && one["why"]
+                        .as_str()
+                        .is_some_and(|why| why.contains("Change ended"))
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let once = notices();
+    assert_eq!(once.len(), 2, "{}", host.get("/api/inbox"));
+    let one = |ticket: &Value| {
+        once.iter()
+            .find(|item| item["artifactId"] == ticket["id"])
+            .unwrap()
+    };
+    assert!(one(&tickets[1]).get("actionId").is_none());
+    assert_eq!(once, notices());
+    assert_eq!(desk.says("open")["column"], "Open");
+    let mut tap = yes(&host.get(&at(&tickets[0], "")), "finish", json!([]));
+    tap["proposal"] = one(&tickets[0])["actionId"].clone();
+    assert!(tap["proposal"].is_string());
+    let did = host.tap(&at(&tickets[0], "/act"), &tap);
+    assert_eq!(did["state"], "did", "{did}");
+    assert_eq!(desk.says("open")["column"], "Done");
+    let after = desk.waits(&tickets[0]);
+    assert!(after["links"][0].get("access").is_none());
+    assert_eq!(notices(), [one(&tickets[1]).clone()]);
+    desk.host.stop();
+}
+
+#[test]
+fn the_rule_before_linking_names_the_first_approval() {
+    let desk = Desk::open(|place| {
+        let path = place.data().join("kinds/ticket/kind.json");
+        let mut file: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        file["actions"][0]["effect"] = "merge".into();
+        assert_eq!(file["actions"][0]["name"], "finish");
+        fs::write(path, file.to_string()).unwrap();
+        Orchard::start(place)
+    });
+    desk.write("first", json!({"ready":false,"agreed":false}));
+    let ticket = desk.link("first");
+    desk.host.tap(
+        &desk.rules(""),
+        &desk.rule(can(&ticket, "finish").unwrap(), "by_itself", no_more()),
+    );
+    let task = desk
+        .host
+        .draft_task(&desk.project, "Menu” — next", SMALL_CHANGE, DESIGN);
+    desk.write("second", json!({"ready":true,"agreed":true}));
+    let new = desk.to_link_to(&task, "second", true);
+    let before = text(&new["byItself"][0]["decision"]);
+    assert!(
+        before.contains("“Menu' — next”")
+            && before.contains("once you approve")
+            && !before.contains("right away"),
+        "{before}"
+    );
+    let second = desk.host.tap("/api/artifacts", &new);
+    let shown = desk.waits(&second);
+    assert_eq!(shown["rules"][0]["decision"], before);
+    assert_eq!(desk.says("second")["column"], "Open");
+    let yes = approval(&desk.host.task(&task));
+    desk.host.tap(&format!("/api/tasks/{task}/approve"), &yes);
+    until("the approved rule acted", || {
+        (desk.says("second")["column"] == "Done").then_some(())
+    });
+    desk.host.stop();
 }

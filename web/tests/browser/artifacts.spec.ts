@@ -2072,6 +2072,7 @@ test("access for this task waits for the answer and stays with one link", async 
   const comment = controls.getByRole("checkbox", { name: "Comment" });
   const change = controls.getByRole("checkbox", { name: "Change" });
   await expect(controls.getByRole("checkbox")).toHaveCount(2);
+  await expect(controls.getByText("A comment can also start a bot that listens to it.")).toBeVisible();
   await expect(comment).not.toBeChecked();
   await expect(change).not.toBeChecked();
   await comment.click();
@@ -2097,6 +2098,7 @@ test("one question lists earlier publications and leaves out a changed link", as
   await orchard.open("");
   const list = page.getByRole("region", { name: "Let these go on by themselves as before?" });
   await expect(list.getByRole("checkbox")).toHaveCount(3);
+  await expect(list.getByText("A comment can also start a bot that listens to it.")).toBeVisible();
   await list.getByRole("checkbox", { name: "Try the new menu" }).uncheck();
   await list.getByRole("button", { name: "Let them go on" }).click();
   await hold.asked;

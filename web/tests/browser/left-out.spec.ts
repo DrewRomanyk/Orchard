@@ -237,6 +237,7 @@ for (const approve of [true, false]) test(`permissions are proposed until the ow
   const approveLater = approve ? await startLater(page) : undefined;
   const choices = card.getByRole("group", { name: `${pull.title} ${pull.theirs}`, exact: true });
   const comment = choices.getByRole("checkbox", { name: "Comment" });
+  await expect(choices.getByText("A comment can also start a bot that listens to it.")).toBeVisible();
   const second = card.getByRole("group", { name: `${other.title} ${other.theirs}`, exact: true });
   await expect(second.getByRole("checkbox", { name: "Change" })).not.toBeChecked();
   await expect(comment).toBeChecked();

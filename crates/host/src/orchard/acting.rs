@@ -422,12 +422,14 @@ impl Orchard {
             version,
             entry,
             made,
+            direct,
             ..
         } = &acted
         {
             end.version = version.as_deref();
             end.entry = entry.as_deref();
             end.made = made.as_ref().map(|made| MadeArtifact {
+                direct: *direct,
                 theirs: &made.id,
                 place: made.place.as_deref(),
                 title: &made.title,

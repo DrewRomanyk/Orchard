@@ -187,6 +187,8 @@ impl<'a> NewAction<'a> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Made<'a> {
+    /// Only the creating action itself can give a receipt.
+    pub direct: bool,
     pub theirs: &'a str,
     /// Where its kind said that it is.
     pub place: Option<&'a str>,
@@ -641,9 +643,15 @@ impl Store {
         }
         answered(&mut tx, space, id, end.state, now).await?;
         if let Some(made) = end.made {
+            let created = made.direct && end.state == ActionState::Did && !sqlx::query_scalar::<_,bool>(
+                "SELECT EXISTS(SELECT 1 FROM artifact_actions x JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
+                JOIN artifacts other ON other.space=a.space AND other.kind=a.kind AND other.theirs=?3
+                WHERE x.space=?1 AND x.id=?2)"
+            ).bind(space).bind(id).bind(made.theirs).fetch_one(&mut *tx).await?;
             let artifact = keep_made(&mut tx, space, id, &made, now).await?;
-            sqlx::query("UPDATE artifact_actions SET made=? WHERE space=? AND id=?")
+            sqlx::query("UPDATE artifact_actions SET made=?,created=? WHERE space=? AND id=?")
                 .bind(artifact)
+                .bind(created)
                 .bind(space)
                 .bind(id)
                 .execute(&mut *tx)

@@ -432,6 +432,33 @@ impl Linked {
             .collect()
     }
 
+    pub fn unavailable(&self) -> impl Iterator<Item = (&ArtifactView, BTreeMap<String, String>)> {
+        self.artifacts.iter().filter_map(|there| {
+            let known = self.kinds.as_ref()?.named(&there.kind)?;
+            if !known.may_run() || there.why.is_some() && !there.gone {
+                return None;
+            }
+            let actions: BTreeMap<_, _> = known
+                .actions_at(there)
+                .into_iter()
+                .filter_map(|action| {
+                    let why = if there.gone {
+                        "It is gone.".into()
+                    } else {
+                        known
+                            .impossible(there, &action)
+                            .or_else(|| action.rests.clone())?
+                    };
+                    Some((
+                        action.name,
+                        format!("“{}” cannot be done now. {why}", action.title),
+                    ))
+                })
+                .collect();
+            (!actions.is_empty()).then_some((there, actions))
+        })
+    }
+
     pub fn title(&self, artifact: &str) -> Option<&str> {
         self.artifacts
             .iter()

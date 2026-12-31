@@ -104,6 +104,15 @@ pub(super) fn of_core(who: WhoMay) -> Who {
     }
 }
 
+fn rule_words(access: store::RuleAccess, words: String) -> String {
+    match access {
+        store::RuleAccess::Ended(_) | store::RuleAccess::ApproveFirst => {
+            format!("The rule says “{words}”")
+        }
+        _ => words,
+    }
+}
+
 struct WhereRule {
     task_id: Option<String>,
     name: String,
@@ -132,7 +141,10 @@ impl WhereRule {
                 format!("{actor} needs {tick} to do “{title}”.")
             }
             Owner => format!("Only you can do “{title}”."),
-            ApproveFirst => format!("“{title}” waits for the first approval."),
+            ApproveFirst => {
+                format!("“{title}” starts once you approve the task and its conditions hold.")
+            }
+            Ended(_) => format!("“{title}” stopped. {}", access.asks_once().unwrap()),
             PossibleMerge => format!("“{title}” might merge work. Orchard asks you first."),
             EndsDraft => format!("“{title}” ends the draft. {ONLY_YOU}"),
         };
@@ -157,7 +169,12 @@ impl Orchard {
         let t = self.task_view(task).await?.summary;
         Ok(WhereRule {
             task_id: Some(t.id),
-            name: format!("{} · {} {}", t.project_name, t.short_name, t.title),
+            name: format!(
+                "{} · {} {}",
+                t.project_name,
+                t.short_name,
+                super::rollouts::quoted(&t.title)
+            ),
         })
     }
 
@@ -224,7 +241,7 @@ impl Orchard {
         let at = self.for_task(&look.task_id).await?;
         Ok(RuleLook {
             decision: at.decision(access, choice.who, &action.title),
-            rule: action.rule(&choice, reach, &fields),
+            rule: rule_words(access, action.rule(&choice, reach, &fields)),
         })
     }
 
@@ -461,8 +478,11 @@ impl Orchard {
                 waits_for,
                 rests: match access {
                     store::RuleAccess::EndsDraft => Some(ONLY_YOU.to_owned()),
-                    store::RuleAccess::PossibleMerge => {
-                        Some("This might merge work. Only you can do it.".into())
+                    store::RuleAccess::PossibleMerge | store::RuleAccess::Ended(_) => {
+                        access.asks_once().map(str::to_owned)
+                    }
+                    store::RuleAccess::ApproveFirst => {
+                        Some("Waiting for the first approval.".into())
                     }
                     _ => rests(&rule.choice, standing).or_else(|| {
                         access
@@ -476,7 +496,7 @@ impl Orchard {
                 task_id: task,
                 number: rule.number,
                 action: rule.action,
-                says: rule.says,
+                says: rule_words(access, rule.says),
             });
         }
         Ok(all)
@@ -801,7 +821,7 @@ impl Orchard {
             let has_answer = one.asked_owner && !one.asks_anew;
             if one.came_back.is_some()
                 || one.needs.is_some()
-                || one.access == store::RuleAccess::PossibleMerge
+                || one.access.asks_once().is_some()
                 || one.asked_owner
             {
                 wanted.push(of);
@@ -833,10 +853,7 @@ impl Orchard {
                 draft: None,
             };
             self.act_as_allowed(known, to_act, look, turn).await?;
-            if one.came_back.is_some()
-                || one.needs.is_some()
-                || one.access == store::RuleAccess::PossibleMerge
-            {
+            if one.came_back.is_some() || one.needs.is_some() || one.access.asks_once().is_some() {
                 self.changed();
             }
         }

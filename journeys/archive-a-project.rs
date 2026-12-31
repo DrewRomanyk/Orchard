@@ -1183,6 +1183,7 @@ async fn what_two_projects_share_stays_with_the_other_one() -> Result<()> {
     // Nor do they get what it made, if its answer comes only now.
     act("act", "unsure").await?;
     let made = MadeArtifact {
+        direct: true,
         theirs: "late",
         place: None,
         title: "Late",

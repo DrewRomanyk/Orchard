@@ -24,9 +24,8 @@ function act({ artifact, action, input, operation, settings }) {
   // The test reads this file while it waits, and one that is written in place is empty for a moment.
   writeFileSync(`${artifact.id}.new`, JSON.stringify(ticket));
   renameSync(`${artifact.id}.new`, artifact.id);
-  const canMake = action === "comment" && read(new URL("kind.json", import.meta.url)).actions
-    .some((one) => one.name === "comment" && one.effect !== "comment");
-  const made = canMake && ticket.makes;
+  if (ticket.lost) return { unsure: "The answer was lost." };
+  const made = action === "comment" && ticket.makes;
   return { did: { says: "It is done.", version: artifact.version, ...(made && { made: { title: "The next one", ...made } }) } };
 }
 
@@ -37,7 +36,11 @@ if (asked.question === "find") {
   say({ found: { id, title, ...(found && { place: found }) } });
 } else if (asked.question === "look") for (const one of asked.artifacts) say(look(one));
 else if (asked.question === "act") say(act(asked));
-else if (asked.question === "did_it") say({ did_not: "Nothing happened." });
+else if (asked.question === "did_it") {
+  const ticket = read(id);
+  say(ticket.makes ? { did: { says: "Found it.", made: { title: "The next one", ...ticket.makes } } }
+    : { did_not: "Nothing happened." });
+}
 else if (asked.question === "moment")
   say({ proposals: [{ action: "delete", input: {}, why: "It is over." }, { action: "finish", input: {}, why: "It is accepted." }, { action: "comment", input: { text: "Thanks" }, why: "It is polite." }] });
 say({ done: true });
