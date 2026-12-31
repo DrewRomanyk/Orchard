@@ -2625,3 +2625,38 @@ async fn only_absence_seen_after_the_yes_counts_even_on_upgrade() -> Result<()> 
     assert!(shop.view("menu").await?.is_gone);
     Ok(())
 }
+
+#[tokio::test]
+async fn seventeen_changes_can_leave_one_flag_at_one_place() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    let mut commits = vec![shop.is_ready("menu").await?];
+    for _ in 1..17 {
+        shop.another_task().await?;
+        shop.merges().await?;
+        shop.everyone_has_it_already().await?;
+        let next = shop.is_taken_out("menu").await?;
+        shop.runs("production", &next, Contains::Yes).await?;
+        commits.push(next);
+    }
+    let store = &shop.desk.store;
+    let place = &shop.places["production"].0;
+    let flag = &shop.flags["menu"].id;
+    let mut asked = store.changes_at_end("home", place, Some(flag)).await?;
+    assert_eq!(store.changes_at_end("home", place, None).await?, asked);
+    assert!(
+        store
+            .changes_at_end("home", place, Some("other"))
+            .await?
+            .is_empty()
+    );
+    asked.sort();
+    commits.sort();
+    assert_eq!(asked, commits);
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
+    shop.runs("production", &commits[16], Contains::No).await?;
+    refused(
+        &shop.tapped("menu", "delete").await?,
+        "one still needs the flag",
+    );
+    Ok(())
+}

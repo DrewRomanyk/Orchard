@@ -592,7 +592,7 @@ struct OtherTask {
 /// The newest right of each task to a flag that is not over there.
 const WITH_FLAG: &str = "FROM rollouts r JOIN tasks t ON t.space=r.space AND t.id=r.task
     LEFT JOIN flag_ends e ON e.space=r.space AND e.rollout=r.id
-    WHERE r.space=?1 AND r.artifact=?2 AND r.ended IS NOT 'over' AND e.over IS NOT 'gone'
+    WHERE r.space=?1 AND (?2 IS NULL OR r.artifact=?2) AND r.ended IS NOT 'over' AND e.over IS NOT 'gone'
         AND r.rowid=(SELECT max(n.rowid) FROM rollouts n
             WHERE n.space=r.space AND n.artifact=r.artifact AND n.task=r.task)";
 
@@ -1113,6 +1113,46 @@ impl Store {
         .bind(flag)
         .fetch_all(&self.0)
         .await
+    }
+
+    /// The commits needed at this place by the end of this flag, including other tasks
+    /// sharing it. A regular look serves every flag that is still waiting.
+    pub async fn changes_at_end(
+        &self,
+        space: &str,
+        place: &str,
+        flag: Option<&str>,
+    ) -> Result<Vec<String>> {
+        let mut tx = self.0.begin().await?;
+        let ids: Vec<String> = sqlx::query_scalar(&format!(
+            "SELECT r.id {WITH_FLAG} AND e.begun IS NOT NULL AND r.ended='done'
+                AND EXISTS (SELECT 1 FROM artifact_links l WHERE l.space=r.space AND l.task=r.task
+                    AND l.artifact=?3 AND l.ended IS NULL)
+                AND EXISTS (SELECT 1 FROM rollouts w JOIN flag_ends f ON w.space=f.space AND w.id=f.rollout
+                    WHERE w.space=r.space AND w.artifact=r.artifact AND w.ended='done' AND f.over IS NULL)
+                ORDER BY r.rowid"
+        ))
+        .bind(space)
+        .bind(flag)
+        .bind(place)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut commits = vec![];
+        if !ids.is_empty() {
+            let board = Board::read(&mut tx, space).await?;
+            for id in ids {
+                let row = row(&mut tx, space, &id).await?.ok_or(Error::RowNotFound)?;
+                let out = Out::read(&mut tx, &row, &board).await?;
+                if !out.goes_on
+                    && let Some(commit) = out.commit
+                    && !commit.is_empty()
+                    && !commits.contains(&commit)
+                {
+                    commits.push(commit);
+                }
+            }
+        }
+        Ok(commits)
     }
 
     /// The rollouts whose flags still have to go, the oldest first, with the project of each.

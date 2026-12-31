@@ -638,15 +638,23 @@ impl Orchard {
 
     /// Each of these as it is now, by the number of its look, or the title of one that nobody could look
     /// at in time.
-    async fn look_at_all(&self, all: &[ArtifactView]) -> Result<BTreeMap<String, i64>, String> {
+    async fn look_at_all(
+        &self,
+        all: &[ArtifactView],
+        flag: &str,
+    ) -> Result<BTreeMap<String, i64>, String> {
         let limit = fault::limit("look before a tap", LOOK_BEFORE_A_TAP);
         let looks = all.iter().map(|there| async move {
             // It goes on without the tap, so that what it finds later is kept.
-            let (orchard, id) = (self.clone(), there.id.clone());
+            let (orchard, id, flag) = (self.clone(), there.id.clone(), flag.to_owned());
             let look = tokio::spawn(async move {
                 let turn = orchard.artifacts.turn(&id).await;
                 let kinds = orchard.all_kinds().await.ok()?;
-                orchard.look_at_flag(&turn, &kinds, &id).await
+                orchard
+                    .look_one(&turn, &kinds, &id, Default::default(), Some(&flag))
+                    .await
+                    .ok()
+                    .map(|(look, _)| look)
             });
             let look = timeout(limit, look)
                 .await
@@ -693,13 +701,16 @@ impl Orchard {
             .cloned()
             .collect();
         if is_new && !to_read.is_empty() {
-            let looks = self.look_at_all(&to_read).await.map_err(|title| {
-                let why = format!(
-                    "Nobody could look at {} now, so nothing happened. Try it again.",
-                    quoted(&title)
-                );
-                Refusal::new(Problem::Blocked, why)
-            })?;
+            let looks = self
+                .look_at_all(&to_read, &one.flag)
+                .await
+                .map_err(|title| {
+                    let why = format!(
+                        "Nobody could look at {} now, so nothing happened. Try it again.",
+                        quoted(&title)
+                    );
+                    Refusal::new(Problem::Blocked, why)
+                })?;
             fresh = Some(looks);
         }
         if is_new && new.does == EndDoes::Delete {

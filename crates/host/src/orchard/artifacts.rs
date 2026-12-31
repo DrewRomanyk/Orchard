@@ -150,6 +150,46 @@ impl Parts {
     }
 }
 
+/// A place may have more changes to prove than one question allows. Only join answers
+/// about the very same deployment. A change or a missing answer cannot allow deletion.
+fn in_batches(
+    mut all: Vec<packs::ToLook>,
+    mut read: impl FnMut(&[packs::ToLook]) -> (BTreeMap<String, Seen>, Option<String>),
+) -> (BTreeMap<String, Seen>, Option<String>) {
+    let mut more = vec![];
+    for (index, one) in all.iter_mut().enumerate() {
+        if one.contains.len() > MOST_CHANGES {
+            more.push((index, one.contains.split_off(MOST_CHANGES)));
+        }
+    }
+    let (mut seen, why) = read(&all);
+    for (index, rest) in more {
+        let one = &mut all[index];
+        let Some(first @ Seen::Reading(_)) = seen.get_mut(&one.id) else {
+            continue;
+        };
+        for batch in rest.chunks(MOST_CHANGES) {
+            one.contains = batch.to_vec();
+            let next = read(std::slice::from_ref(one)).0.remove(&one.id);
+            if let (Seen::Reading(a), Some(Seen::Reading(b))) = (&mut *first, next)
+                && a.place == b.place
+                && a.reading == b.reading
+                && !a.reading.version.is_empty()
+                && let (Some(before), Some(after)) = (&mut a.contains, b.contains)
+            {
+                before.extend(after);
+            } else {
+                *first = Seen::Unknown(
+                    "The place could not confirm all the changes in one version.".into(),
+                    None,
+                );
+                break;
+            }
+        }
+    }
+    (seen, why)
+}
+
 /// What its program says about each of these, and why if it could read nothing.
 fn look_at_all(
     kind: &OfPacks,
@@ -296,7 +336,10 @@ impl Orchard {
             }
             all = still;
         }
-        Ok(self.look_in_turn(known, all, Over::default()).await?.0)
+        Ok(self
+            .look_in_turn(known, all, Over::default(), None)
+            .await?
+            .0)
     }
 
     /// The same for whoever has the turn of each. With a time, it also says how the number or the log of the
@@ -306,6 +349,7 @@ impl Orchard {
         known: &Arc<Known>,
         all: Vec<ToLook>,
         over: Over,
+        flag: Option<&str>,
     ) -> Reply<(Vec<i64>, Then)> {
         let over = Over {
             number: over.number.filter(|_| known.kind.measures),
@@ -326,7 +370,7 @@ impl Orchard {
         for (one, _) in &begun {
             let there = self.store.artifact(SPACE, &one.id).await?;
             let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
-            let mut of = self.parts_of(known, &there).await?;
+            let mut of = self.parts_of(known, &there, flag).await?;
             of.over = over;
             parts.push(of);
             views.push(there);
@@ -342,7 +386,7 @@ impl Orchard {
             };
             let mut now = there.clone();
             now.place = there.place.after(look.place.as_deref());
-            let mut now = self.parts_of(known, &now).await?;
+            let mut now = self.parts_of(known, &now, flag).await?;
             now.over = over;
             let version = &look.reading.version;
             if now.settings != before.settings {
@@ -413,7 +457,12 @@ impl Orchard {
     }
 
     /// What a look has to say and to ask besides the artifact itself.
-    async fn parts_of(&self, known: &Known, there: &ArtifactView) -> Reply<Parts> {
+    async fn parts_of(
+        &self,
+        known: &Known,
+        there: &ArtifactView,
+        flag: Option<&str>,
+    ) -> Reply<Parts> {
         let mut all = Parts {
             id: there.theirs.clone(),
             settings: known.settings_in(known.place(there)),
@@ -424,13 +473,21 @@ impl Orchard {
             over: Over::default(),
         };
         if known.kind.contains {
-            for change in self.store.changes_for(SPACE, &there.id).await? {
-                if !all.contains.contains(&change.version) {
-                    all.contains.push(change.version);
+            if flag.is_none() {
+                for change in self.store.changes_for(SPACE, &there.id).await? {
+                    if !all.contains.contains(&change.version) {
+                        all.contains.push(change.version);
+                    }
+                    if all.contains.len() == MOST_CHANGES {
+                        break;
+                    }
                 }
             }
-            // Nobody can tell about the others then.
-            all.contains.truncate(MOST_CHANGES);
+            for commit in self.store.changes_at_end(SPACE, &there.id, flag).await? {
+                if !all.contains.contains(&commit) {
+                    all.contains.push(commit);
+                }
+            }
         }
         if known.kind.parts.is_none() {
             return Ok(all);
@@ -469,7 +526,9 @@ impl Orchard {
         known: &Arc<Known>,
         all: Vec<packs::ToLook>,
     ) -> (BTreeMap<String, Seen>, Option<String>) {
-        let asked = self.ask_kind(known, move |kind, ask| look_at_all(kind, ask, &all));
+        let asked = self.ask_kind(known, move |kind, ask| {
+            in_batches(all, |batch| look_at_all(kind, ask, batch))
+        });
         match asked.await {
             Ok(asked) => asked,
             Err(why) => (BTreeMap::new(), Some(why)),
@@ -496,10 +555,21 @@ impl Orchard {
     /// The same, and how its number or its log was in this time.
     pub(super) async fn look_over(
         &self,
+        turn: &OwnedMutexGuard<()>,
+        all: &AllKinds,
+        id: &str,
+        over: Over,
+    ) -> Reply<(i64, Then)> {
+        self.look_one(turn, all, id, over, None).await
+    }
+
+    pub(super) async fn look_one(
+        &self,
         _turn: &OwnedMutexGuard<()>,
         all: &AllKinds,
         id: &str,
         over: Over,
+        flag: Option<&str>,
     ) -> Reply<(i64, Then)> {
         let there = self.store.artifact(SPACE, id).await?;
         let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
@@ -512,7 +582,7 @@ impl Orchard {
             asked_at: there.asked_at,
             not_before: there.not_before,
         };
-        let (looks, then) = self.look_in_turn(known, vec![one], over).await?;
+        let (looks, then) = self.look_in_turn(known, vec![one], over, flag).await?;
         if let Some(look) = looks.first() {
             return Ok((*look, then));
         }
@@ -1258,27 +1328,72 @@ fn of_two(first: Option<Seen>, again: Seen, elsewhere: bool) -> Seen {
 mod tests {
     use super::*;
 
+    fn look(version: &str, at: i64) -> Seen {
+        Seen::Reading(Box::new(artifact::Look {
+            title: "New menu".into(),
+            link: None,
+            place: None,
+            acts_as: None,
+            reading: artifact::Reading {
+                version: version.into(),
+                source_at: Some(at),
+                ..Default::default()
+            },
+            signed: vec![],
+            data: "null".into(),
+            parts: None,
+            contains: None,
+            measured: None,
+            logs: None,
+        }))
+    }
+
+    #[test]
+    fn a_place_must_stay_the_same_between_questions_about_seventeen_commits() {
+        for last in [Some("v1"), Some("v2"), None] {
+            let place = packs::ToLook {
+                id: "production".into(),
+                contains: (0..=MOST_CHANGES).map(|n| n.to_string()).collect(),
+                ..Default::default()
+            };
+            let mut sizes = vec![];
+            let (mut seen, _) = in_batches(vec![place.clone()], |batch| {
+                let [one] = batch else { panic!("one place") };
+                sizes.push(one.contains.len());
+                let version = if sizes.len() == 1 { Some("v1") } else { last };
+                let Some(version) = version else {
+                    return (BTreeMap::new(), None);
+                };
+                let Seen::Reading(mut view) = look(version, 1) else {
+                    unreachable!()
+                };
+                view.contains = Some(
+                    one.contains
+                        .iter()
+                        .map(|id| artifact::Contained::cannot_tell(id, "Test"))
+                        .collect(),
+                );
+                ([(one.id.clone(), Seen::Reading(view))].into(), None)
+            });
+            assert_eq!(sizes, [MOST_CHANGES, 1]);
+            match seen.remove(&place.id).unwrap() {
+                Seen::Reading(view) if last == Some("v1") => {
+                    let commits: Vec<_> = view
+                        .contains
+                        .unwrap()
+                        .into_iter()
+                        .map(|answer| answer.version)
+                        .collect();
+                    assert_eq!(commits, place.contains);
+                }
+                Seen::Unknown(..) if last != Some("v1") => {}
+                _ => panic!("wrong answer after {last:?}"),
+            }
+        }
+    }
+
     #[test]
     fn of_two_answers_in_one_turn_an_older_one_never_counts() {
-        let look = |version: &str, at| {
-            Seen::Reading(Box::new(artifact::Look {
-                title: "New menu".into(),
-                link: None,
-                place: None,
-                acts_as: None,
-                reading: artifact::Reading {
-                    version: version.into(),
-                    source_at: Some(at),
-                    ..Default::default()
-                },
-                signed: vec![],
-                data: "null".into(),
-                parts: None,
-                contains: None,
-                measured: None,
-                logs: None,
-            }))
-        };
         let unknown = || Seen::Unknown("No answer.".into(), None);
         let (old, new) = (|| look("b2", 20), || look("c3", 30));
         for elsewhere in [false, true] {
