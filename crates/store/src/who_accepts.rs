@@ -110,6 +110,45 @@ fn read(phases: &str) -> Result<Vec<Accepts>> {
     phases.collect()
 }
 
+/// A setting rules out the tick even when its text no longer fits the workflow. Only a
+/// matching setting can send a step to the Lead. An empty list means the owner decides all.
+pub(crate) async fn at_approval(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    snapshot: &str,
+    task: Option<&str>,
+) -> Result<Option<Vec<String>>> {
+    use crate::needs_person::{About, held};
+    use orchard_core::needs_person::Action;
+    let about = task.map_or(About::Project(project), About::Task);
+    if held(tx, space, Action::Accept, about).await?.is_some() {
+        return Ok(Some(vec![]));
+    }
+    let found: Option<(bool, String)> = sqlx::query_as(
+        "SELECT snapshot=?3, phases FROM who_accepts
+        WHERE space=?1 AND project=?2 AND ended_at IS NULL
+            AND (snapshot=?3 OR workflow=json_extract(?3,'$.workflow.id'))
+        ORDER BY snapshot=?3 DESC, number DESC LIMIT 1",
+    )
+    .bind(space)
+    .bind(project)
+    .bind(snapshot)
+    .fetch_optional(tx)
+    .await?;
+    match found {
+        None => Ok(None),
+        Some((false, _)) => Ok(Some(vec![])),
+        Some((true, phases)) => Ok(Some(
+            read(&phases)?
+                .into_iter()
+                .filter(|one| one.who == Who::LeadWhenSure)
+                .map(|one| one.phase)
+                .collect(),
+        )),
+    }
+}
+
 impl WhoAcceptsView {
     fn from(row: &SqliteRow) -> Result<Self> {
         Ok(Self {

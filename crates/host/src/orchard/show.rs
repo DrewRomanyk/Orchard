@@ -602,6 +602,8 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
     });
     let snapshot = brief::snapshot(view);
     Task {
+        checks_choice: view.checks_choice,
+        lead_may_accept: view.lead_may_accept.clone(),
         summary: with_room(summary(&design.line()), &around.no_room),
         outcome: view.outcome.clone(),
         design: Design {
@@ -1340,7 +1342,10 @@ fn result(result: &store::ResultView) -> PhaseResult {
         checks_touched: result
             .looked
             .as_ref()
-            .filter(|looked| looked.because.is_some() && !looked.tests.is_empty())
+            .filter(|looked| {
+                !looked.tests.is_empty()
+                    && !result.decision.as_ref().is_some_and(|one| one.by_checks)
+            })
             .map(|looked| looked.tests.clone()),
         test_it: None,
         steered: None,

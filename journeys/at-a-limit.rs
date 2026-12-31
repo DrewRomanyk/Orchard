@@ -2009,7 +2009,7 @@ async fn an_approved_start_after_news_is_a_new_beginning() -> Result<()> {
             keep: false,
             starts_from: &from,
             tries: 0,
-            checks_accept: false,
+            checks_accept: None,
         };
         let shown = Approve {
             revision: 1,

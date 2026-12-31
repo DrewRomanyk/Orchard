@@ -181,6 +181,11 @@ impl Trial {
             .collect();
         let from = self.0.starts_from().await?;
         let plan = self.0.plan(task).await?;
+        let current: String = sqlx::query_scalar("SELECT list FROM checks_of WHERE task=?")
+            .bind(task)
+            .fetch_one(&self.0.raw)
+            .await?;
+        let shown: Vec<orchard_store::ProjectCheck> = serde_json::from_str(&current).unwrap();
         let starts = StartsByItself {
             starts: ByItself {
                 account: "codex",
@@ -193,7 +198,7 @@ impl Trial {
                 keep: false,
                 starts_from: &from,
                 tries,
-                checks_accept: checks,
+                checks_accept: checks.then_some(&shown),
                 request_checks: false,
             },
             publication: 1,
@@ -208,6 +213,21 @@ impl Trial {
                 .number,
             plan: plan.version,
         };
+        if checks {
+            let other = [("tests".to_string(), vec!["different".to_string()]).into()];
+            let stale = StartsByItself {
+                starts: ByItself {
+                    checks_accept: Some(&other),
+                    ..starts.starts
+                },
+                ..starts
+            };
+            let result = self.store().start_by_itself(tap(), task, stale).await?;
+            assert!(matches!(
+                result,
+                orchard_store::Tapped::Refused(orchard_store::Refusal::Outdated)
+            ));
+        }
         Ok(done(
             self.store().start_by_itself(tap(), task, starts).await?,
         ))
@@ -376,6 +396,7 @@ impl Trial {
             .checks_now(&self.0, &commit)
             .await?;
         let decide = Decide {
+            touched: None,
             result,
             commit: &commit,
             publication: 1,
@@ -439,7 +460,12 @@ impl Trial {
             let now = (self.store()).pause(tap(), project, pause.number, Running::MayFinish);
             done(now.await?);
         } else {
-            done((self.store().go_on(tap(), project, pause.open(), &[])).await?);
+            let starts = self.store().starts_when_it_goes_on("home", project).await?;
+            let shown: Vec<_> = starts
+                .into_iter()
+                .map(|one| (one.phase, one.approval))
+                .collect();
+            done((self.store().go_on(tap(), project, pause.open(), &shown)).await?);
         }
         Ok(())
     }
@@ -698,6 +724,18 @@ async fn who_accepts_in_the_project_comes_before_the_yes_to_the_checks() -> Resu
         done(lead.await?);
         trial.sets(who, None).await?;
         let (task, result) = trial.built(DESIGN, true).await?;
+        let shown = trial
+            .store()
+            .task("home", &task)
+            .await?
+            .unwrap()
+            .lead_may_accept;
+        let by_lead = if who == Who::LeadWhenSure {
+            vec!["Implement".to_string()]
+        } else {
+            vec![]
+        };
+        assert_eq!(shown, Some(by_lead), "{who:?}");
         assert!(!trial.checks_first(&task, BUILD).await?, "{who:?}");
         trial.check(CheckState::Pass).await?;
         assert_eq!(trial.found().await?, [], "{who:?}");
@@ -850,6 +888,68 @@ async fn once_the_owner_opened_an_earlier_step_again_the_later_one_is_theirs_too
     Ok(())
 }
 
+#[tokio::test]
+async fn changing_the_commands_takes_another_choice_on_the_same_approval() -> Result<()> {
+    for (before, after) in [(true, false), (true, true), (false, true), (false, false)] {
+        let trial = Trial::open().await?;
+        let (task, result) = trial.built(DESIGN, before).await?;
+        let list = |file: &str| vec![("tests".to_owned(), vec!["sh".into(), file.into()]).into()];
+        let (was, new) = (list("check.sh"), list("next.sh"));
+        let settings = |checks| Settings {
+            name: "Radio",
+            base: "main",
+            checks,
+        };
+        done(
+            trial
+                .store()
+                .change_project(tap(), &trial.0.project, settings(&new), settings(&was))
+                .await?,
+        );
+        let view = trial.store().task("home", &task).await?.unwrap();
+        assert_eq!(view.checks_choice, Some(before));
+        assert_eq!(trial.checks_first(&task, BUILD).await?, before);
+        let yes = view.summary.plan.starts.unwrap().number;
+        let stale = trial
+            .store()
+            .renew_checks(tap(), &task, &new, &was, Some(yes + 1))
+            .await?;
+        assert!(matches!(
+            stale,
+            orchard_store::Tapped::Refused(orchard_store::Refusal::Outdated)
+        ));
+        done(
+            trial
+                .store()
+                .renew_checks(tap(), &task, &new, &was, after.then_some(yes))
+                .await?,
+        );
+        trial.check(CheckState::Pass).await?;
+        assert_eq!(trial.checks_first(&task, BUILD).await?, after);
+        if after {
+            assert!(trial.look(&trial.one().await?, &nothing()).await?);
+        } else {
+            assert!(trial.found().await?.is_empty());
+            trial.stays_open(&result).await?;
+            done(
+                trial
+                    .store()
+                    .change_project(tap(), &trial.0.project, settings(&was), settings(&new))
+                    .await?,
+            );
+            done(
+                trial
+                    .store()
+                    .renew_checks(tap(), &task, &was, &new, None)
+                    .await?,
+            );
+            trial.check(CheckState::Pass).await?;
+            assert!(trial.found().await?.is_empty());
+        }
+    }
+    Ok(())
+}
+
 /// Another task ran another command under the name of this check on the same commit. Nothing runs this one
 /// again by itself, so the owner hears of it.
 #[tokio::test]
@@ -911,6 +1011,51 @@ async fn where_accepting_needs_a_person_no_check_accepts() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn resume_shows_only_what_can_start_after_the_checks() -> Result<()> {
+    for (chosen, ticked, state, starts) in [
+        (&ALL[..], true, CheckState::Pass, true),
+        (&ALL[..], false, CheckState::Pass, false),
+        (&[BUILD, REVIEW][..], true, CheckState::Pass, false),
+        (&ALL[..], true, CheckState::Fail, false),
+    ] {
+        let trial = Trial::open().await?;
+        let task = trial.task(DESIGN).await?;
+        trial.yes(&task, chosen, ticked, 0).await?;
+        let (_, handed) = trial.starts().await?;
+        trial.hands_in(&handed, &task, &[], None).await?;
+        trial.check(state).await?;
+        trial.pause(true).await?;
+        let shown = trial
+            .store()
+            .starts_when_it_goes_on("home", &trial.0.project)
+            .await?;
+        assert_eq!(
+            shown.len(),
+            usize::from(starts),
+            "{chosen:?} {ticked} {state:?}"
+        );
+        trial.pause(false).await?;
+        for one in trial.found().await? {
+            assert_eq!(trial.look(&one, &nothing()).await?, starts);
+        }
+        let actual = trial.store().to_start("home").await?;
+        let facts = |one: &orchard_store::ToStart| {
+            (
+                one.phase.clone(),
+                one.account.clone(),
+                one.approval,
+                one.asks.clone(),
+            )
+        };
+        assert_eq!(
+            shown.iter().map(facts).collect::<Vec<_>>(),
+            actual.iter().map(facts).collect::<Vec<_>>()
+        );
+    }
+    Ok(())
+}
+
 /// A pause holds it, and it goes on with the project.
 #[tokio::test]
 async fn a_pause_holds_the_acceptance_until_the_project_goes_on() -> Result<()> {
@@ -923,8 +1068,36 @@ async fn a_pause_holds_the_acceptance_until_the_project_goes_on() -> Result<()> 
     assert!(!trial.look(&one, &nothing()).await?);
     assert!(trial.checks_first(&task, BUILD).await?, "its turn comes");
     assert_eq!(trial.view(&result).await?.looked, None);
+    let project = &trial.0.project;
+    let starts = trial
+        .store()
+        .starts_when_it_goes_on("home", project)
+        .await?;
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0].phase, trial.0.phases(&task).await?[VERIFY].0);
+    assert_eq!(starts[0].account, "codex");
+    let pause = trial
+        .store()
+        .projects("home")
+        .await?
+        .into_iter()
+        .find(|one| one.id == *project)
+        .unwrap()
+        .pause;
+    let stale = trial
+        .store()
+        .go_on(tap(), project, pause.open(), &[])
+        .await?;
+    assert!(matches!(
+        stale,
+        orchard_store::Tapped::Refused(orchard_store::Refusal::Outdated)
+    ));
     trial.pause(false).await?;
     assert!(trial.look(&trial.one().await?, &nothing()).await?);
+    assert_eq!(
+        trial.store().to_start("home").await?[0].phase,
+        starts[0].phase
+    );
     assert_eq!(trial.status(&task, BUILD).await?, Status::Done);
     Ok(())
 }

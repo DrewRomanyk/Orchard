@@ -276,6 +276,7 @@ fn workflow(id: &str, view: &ProposalView, packs: &[types::Pack]) -> ProposalWor
         accept: None,
     });
     ProposalWorkflow {
+        lead_may_accept: view.lead_may_accept.get(id).cloned(),
         id: id.into(),
         name: kept.map_or(id, |one| &one.name).into(),
         // The ID begins with it.

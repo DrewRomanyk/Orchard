@@ -15,7 +15,7 @@ use sqlx::{Error, Result, SqliteConnection};
 
 use crate::{
     Store, Worker,
-    beforehand::{ByItself, Had, StartsShown, add, with_checks, with_request_checks, with_tries},
+    beforehand::{ByItself, Had, StartsShown, add, with_request_checks, with_tries},
     board::{Board, Look, New, settle},
     briefs,
     checks::ProjectCheck,
@@ -315,6 +315,7 @@ pub struct OpenList {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProposalView {
+    pub lead_may_accept: BTreeMap<String, Vec<String>>,
     pub number: i64,
     pub project: String,
     /// The message of the owner that it is for, by its number and in their words. Only a newer list
@@ -546,7 +547,12 @@ impl Store {
             true => what,
             false => json(&(what, "leaves", leaves)),
         };
-        let what = with_checks(with_tries(what, tries), checks_accept);
+        let what = with_tries(what, tries);
+        let what = if checks_accept {
+            json(&(what, "checks accept"))
+        } else {
+            what
+        };
         let what = with_request_checks(what, request_checks) + &draft_rights::told(drafts);
         let chosen: BTreeMap<_, _> = (optional.iter())
             .map(|(key, chosen)| (*key, optional::chosen(chosen)))
@@ -700,7 +706,7 @@ impl Store {
                 keep: false,
                 starts_from: from,
                 tries,
-                checks_accept,
+                checks_accept: checks_accept.then_some(&shown.checks),
                 request_checks,
             };
             if let Err(why) = add(&mut tx, tap, task, by_itself, Had::Nobody).await? {
@@ -959,8 +965,18 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
             threads.insert(thread.clone(), begins);
         }
     }
+    let workflows: BTreeMap<String, Workflow> = from_json(&workflows)?;
+    let mut lead_may_accept = BTreeMap::new();
+    for (id, flow) in &workflows {
+        if let Some(names) =
+            crate::who_accepts::at_approval(tx, space, &project, &flow.snapshot, None).await?
+        {
+            lead_may_accept.insert(id.clone(), names);
+        }
+    }
     let space = space.to_owned();
     Ok(Some(ProposalView {
+        lead_may_accept,
         number,
         project,
         message: message.zip(says),
@@ -972,7 +988,7 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
         },
         at,
         list,
-        workflows: from_json(&workflows)?,
+        workflows,
         checks: from_json(&checks)?,
         base,
         flags,

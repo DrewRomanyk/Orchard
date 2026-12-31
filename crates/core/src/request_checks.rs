@@ -38,6 +38,18 @@ pub enum Said {
 }
 
 impl ChecksOf {
+    /// An accepted step never goes back. A known failure ends its next automatic start
+    /// even while other jobs are running or a later attempt can replace this reading.
+    pub fn after_acceptance(&self, now: &Values) -> Option<Stands> {
+        let named = |field: &String| match now.get(field) {
+            Some(Value::Text(names)) if !names.trim().is_empty() => Some(names.trim().to_owned()),
+            _ => None,
+        };
+        named(&self.failed)
+            .map(Stands::Failed)
+            .or_else(|| named(&self.stopped).map(|names| Stands::Asks(Why::Stopped(names))))
+    }
+
     pub fn said(&self, now: &Values) -> Said {
         let names = |field: &String| match now.get(field) {
             Some(Value::Text(names)) => Some(names.trim()),

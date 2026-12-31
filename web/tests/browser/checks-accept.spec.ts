@@ -1,6 +1,6 @@
 // Guards tap, rights: whether the checks may accept a step, and that the page says when they did
 import type { Page } from "@playwright/test";
-import { audit, dock, expect, made, startLater, step, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, made, more, startLater, step, test, type Orchard } from "./orchard.ts";
 
 const TICK = "Accept a step by itself if every check passes";
 const tick = (page: Page) => page.getByRole("checkbox", { name: TICK });
@@ -18,8 +18,70 @@ test("the yes to start lets the checks accept, and says what still waits for the
   await audit(page);
   await approve(page).click();
   await expect.poll(() => orchard.mock.task("t-guide").startsItself?.holds).toBe(true);
-  expect(starts(orchard)).toMatchObject({ checksAccept: true, requestChecks: true });
+  expect(starts(orchard)).toMatchObject({ checksAccept: true, requestChecks: true, checksShown: orchard.mock.project("prj-orchard").checks });
 });
+
+for (const lead of [[], ["Build"]]) {
+  test(`the setting gives Build to ${lead.length ? "the Lead" : "the owner"}`, async ({ page, orchard }) => {
+    usual(orchard);
+    orchard.mock.task("t-guide").leadMayAccept = lead;
+    await orchard.open("tasks/t-guide?show=design");
+    await expect(approve(page)).toBeVisible();
+    await expect(tick(page)).toHaveCount(0);
+    await expect(page.getByRole("main")).toContainText(lead.length ? "The Lead may accept Build." : "You accept each step before the next one starts.");
+    await approve(page).click();
+    await expect.poll(() => orchard.mock.task("t-guide").startsItself?.holds).toBe(true);
+    expect(starts(orchard)).not.toHaveProperty("checksAccept");
+  });
+}
+
+test("a gap between chosen phases is no next step", async ({ page, orchard }) => {
+  usual(orchard);
+  const task = orchard.mock.task("t-logs");
+  const build = task.phaseDetails[0]!;
+  task.phaseDetails.splice(1, 0, { ...build, id: "t-logs-verify", name: "Verify", status: "blocked" });
+  await orchard.open("tasks/t-logs");
+  const form = await more(page, "Let phases start by themselves…");
+  await expect(tick(page)).toBeChecked();
+  await form.getByRole("checkbox", { name: "Verify", exact: true }).uncheck();
+  await expect(tick(page)).toHaveCount(0);
+  await form.getByRole("checkbox", { name: "Verify", exact: true }).check();
+  await expect(tick(page)).toBeChecked();
+});
+
+test("changing the commands before approval needs another look", async ({ page, orchard }) => {
+  usual(orchard);
+  await orchard.open("tasks/t-guide?show=design");
+  await expect(tick(page)).toBeChecked();
+  orchard.mock.project("prj-orchard").checks[0]!.command = ["make", "all"];
+  orchard.mock.changed([], ["prj-orchard"]);
+  await expect(dock(page).getByRole("group", { name: "What changed" })).toContainText("the checks that test the work, now make all");
+  await expect(approve(page)).toBeDisabled();
+});
+
+for (const before of [true, false]) {
+  test(`the new commands offer the previous choice, ${before ? "on" : "off"}, and only the tap decides`, async ({ page, orchard }) => {
+    const task = orchard.mock.task("t-late");
+    const project = orchard.mock.project(task.projectId);
+    task.startsItself = { number: 7, accountId: "acc-codex", phaseIds: task.phaseDetails.slice(1).map((one) => one.id), by: "owner", at: "2026-12-21T09:00:00Z", holds: true, tries: 0, triesUsed: 0, says: "Review starts next." };
+    task.checksChoice = before;
+    project.olderChecks = [{ taskId: task.id, title: task.title, checks: project.checks }];
+    project.checks = [{ name: "Build", command: ["make", "test"] }];
+    await orchard.open("tasks/t-late?phase=t-late-build");
+    await page.getByRole("region", { name: "Result of Build" }).getByRole("link", { name: /^Checks/ }).click();
+    const group = page.getByRole("group", { name: "Older checks" }).first();
+    await expect(group).toContainText("Build: make test");
+    const choice = group.getByRole("checkbox", { name: TICK });
+    await expect(choice).toBeChecked({ checked: before });
+    await choice.click();
+    await group.getByRole("button", { name: "Use the new checks for this task" }).click();
+    await expect(group).toHaveCount(0);
+    const sent = orchard.sent().find(({ path }) => path.endsWith("/t-late/checks"))!;
+    expect(sent.body).toMatchObject({ checks: project.checks });
+    if (before) expect(sent.body).not.toHaveProperty("acceptUnder");
+    else expect(sent.body).toHaveProperty("acceptUnder", 7);
+  });
+}
 
 test("without the tick each step waits, and nothing of it is sent", async ({ page, orchard }) => {
   usual(orchard);
@@ -70,7 +132,21 @@ test("what did not run on the pull request is named beside the step and in each 
   mock.changed([task.id], []);
   await orchard.open("tasks/t-late");
   await expect(step(page, "Build")).toHaveText(/, done$/);
-  await expect(await made(page, "Build")).toContainText(says);
+  const accepted = await made(page, "Build");
+  await expect(accepted).toContainText(says);
+  await expect(accepted).not.toContainText("every check passed");
+  const last = task.phaseDetails.at(-1)!;
+  last.status = "result";
+  last.result = { ...build.result!, id: "latest" };
+  delete last.result.decision;
+  delete last.result.requestChecks;
+  mock.changed([task.id], []);
+  await orchard.open("tasks/t-late?phase=" + last.id);
+  const question = page.getByRole("region", { name: "What is asked of you" });
+  await expect(question).toContainText(says);
+  await expect(question).not.toContainText("every check passed");
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(main).toContainText(says);
 });
 
 test("a reason that Orchard gave already is not said twice", async ({ page, orchard }) => {

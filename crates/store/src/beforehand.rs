@@ -54,7 +54,7 @@ pub struct ByItself<'a> {
     pub tries: i64,
     /// Every check that passes may accept a step for which another one follows, see
     /// [`orchard_core::accept::Step`].
-    pub checks_accept: bool,
+    pub checks_accept: Option<&'a [crate::ProjectCheck]>,
     /// The checks of its pull request count too, see [`orchard_core::request_checks`].
     pub request_checks: bool,
 }
@@ -573,7 +573,19 @@ pub(crate) async fn ready(
                     ),
                 }
             };
-            let next = one.phases.iter().find(|phase| can(phase));
+            let mut next = one.phases.iter().find(|phase| can(phase));
+            if next.is_none()
+                && paused.is_some()
+                && one.checks_accept
+                && let Some([waiting, follows]) = task
+                    .phases
+                    .windows(2)
+                    .find(|pair| pair[0].status == Status::Result)
+                && crate::checks_accept::after_acceptance(tx, space, &task.id, one, &waiting.id)
+                    .await?
+            {
+                next = one.phases.iter().find(|phase| phase.id == follows.id);
+            }
             let next = match (next, one.may_try()) {
                 (Some(phase), _) => Some((phase.id.clone(), phase.follows, false)),
                 (None, Some(phase)) => due(&mut *tx, space, &task.id, &phase.id)
@@ -811,10 +823,10 @@ pub(crate) fn told(starts: Option<ByItself<'_>>) -> String {
 }
 
 /// The same for a tap that does not let the checks accept anything.
-pub(crate) fn with_checks(said: String, accept: bool) -> String {
+pub(crate) fn with_checks(said: String, accept: Option<&[crate::ProjectCheck]>) -> String {
     match accept {
-        false => said,
-        true => json(&(said, "checks accept")),
+        None => said,
+        Some(checks) => json(&(said, "checks accept", checks)),
     }
 }
 
@@ -852,6 +864,19 @@ pub(crate) async fn add(
     had: Had,
 ) -> Result<std::result::Result<i64, Refusal>> {
     let space = tap.space;
+    if let Some(checks) = starts.checks_accept {
+        let same: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM checks_of WHERE space=? AND task=? AND list=?)",
+        )
+        .bind(space)
+        .bind(task)
+        .bind(json(checks))
+        .fetch_one(&mut *tx)
+        .await?;
+        if !same {
+            return Ok(Err(Refusal::Outdated));
+        }
+    }
     let account = starts.account;
     let phases: BTreeSet<_> = starts.phases.iter().map(|(id, _)| &**id).collect();
     if !(0..=MOST).contains(&starts.tries) {
@@ -904,7 +929,7 @@ pub(crate) async fn add(
         answers: None,
         without: None,
         tries: starts.tries,
-        checks_accept: starts.checks_accept,
+        checks_accept: starts.checks_accept.is_some(),
         request_checks: starts.request_checks,
     };
     Ok(Ok(write(tx, tap, task, on, &phases).await?))

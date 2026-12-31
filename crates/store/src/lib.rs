@@ -750,6 +750,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("action_rules", "turn", "INTEGER"),
         ("result_decisions", "turn", "INTEGER"),
+        ("result_decisions", "owner_files", "TEXT CHECK (json_valid(owner_files))"),
         (
             "result_decisions",
             "only_accept",

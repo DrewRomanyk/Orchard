@@ -199,7 +199,7 @@ function Decided({ result, phase, view: { task, accounts } }: { result: PhaseRes
   const repair = result.offer?.repair;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
-      <p><b>{d.kind === "accepted" ? "Accepted" : "Sent back"}</b> <span className="text-muted-foreground">by {d.byChecks ? "Orchard, because every check passed" : d.leadSaid === undefined ? "you" : <>the Lead on <Inert text={accountName(accounts, d.by)} /></>}, <When at={d.at} /></span></p>
+      <p><b>{d.kind === "accepted" ? "Accepted" : "Sent back"}</b> <span className="text-muted-foreground">by {d.byChecks ? (result.requestChecks && !result.requestChecks.passed ? "Orchard" : "Orchard, because every check passed") : d.leadSaid === undefined ? "you" : <>the Lead on <Inert text={accountName(accounts, d.by)} /></>}, <When at={d.at} /></span></p>
       {d.byChecks && d.byChecks.tests.length > 0 && <p className="text-sm text-muted-foreground">This change also touched what a check can go by: <Inert text={list(d.byChecks.tests)} />.</p>}
       {result.requestChecks && <p className="text-sm text-muted-foreground"><Inert text={result.requestChecks.says} /></p>}
       {d.leadSaid !== undefined && <Said lead="says" by="Why the Lead accepted it"><Doc text={d.leadSaid} top={3} /></Said>}

@@ -48,6 +48,7 @@ The project lead chose the default on 2026-12-30.
 - **What the project says comes first.** Where the owner set who accepts a workflow, “You” as well as the Lead, no yes has this line, whichever came first, also in a task with another text of that workflow. If that setting ends later, however it does, the results of those tasks are the owner's. Only a yes from after that can have the line again.
 - **Where the owner stepped in, the step is theirs:** once they opened it again, asked for changes or wrote about its result, no check knows what they wanted. The same goes for a step that had begun when they opened one before it. One that had not begun starts from what they accepted then.
 - **“Always needs a person” wins over all of it.** The same step that stores the acceptance asks for that.
+- **The commands on the page count.** If they change before the tap, the owner reads them again. The task keeps its checks when the project changes. Taking the new commands ends the old choice for good. The page offers that choice again and only a tick at this tap gives it for the new commands.
 - **Never without a check,** or if one failed, was skipped, or nobody saw how it ended. What failed goes back first as long as [a try is left](003-dispatch.md#a-failed-check-goes-back).
 - **Every sign of [“unsure”](#what-unsure-is) asks the owner,** except that a Lead could not read a file, because the checks do not go by reading. Nobody looks at the change before it is accepted, so a named gap asks in every step, also in Verify.
 - **A changed `Makefile`, script or setting of a tool asks too,** by its [name](../../crates/core/src/touched.rs), because it can say what a check runs and nobody reads it first. A Lead reads it, so there it is only named. A changed test does not ask, because most good changes touch one, but it stays named.
@@ -62,7 +63,7 @@ The [rule](../../crates/core/src/accept.rs) and the [step](../../crates/store/sr
 
 ### The checks of the pull request count too
 
-**A pick of the project lead of 2026-12-29, not confirmed yet.** Once [a draft of the work](014-publishing.md) is there, the checks at its place look at the same commit. They count like the project's own ones, for the last step that changes files and for each one after it, whether the checks or the Lead accept it. The yes says so in a sentence of its own, and a yes without that sentence does not have it.
+Once [a draft of the work](014-publishing.md) is there, the checks at its place look at the same commit. They count like the project's own ones, for the last step that changes files and for each one after it, whether the checks or the Lead accept it. The page says “The checks on the pull request count too.” An earlier yes without that sentence does not have it.
 
 | What they say about exactly the commit that Orchard sent | Then |
 |---|---|
@@ -76,7 +77,8 @@ The [rule](../../crates/core/src/accept.rs) and the [step](../../crates/store/sr
 **Why one that does not run stops nothing.** Many projects run their large checks only once a pull request is no draft any more, and this repository is one of them. Orchard opens only drafts, so asking then would ask at every task, and nobody would read it after the third time. The project's own checks passed on the same files, and whatever the place demands still has to pass before the merge, where nothing changes.
 
 - **Never without the project's own checks.** They have to pass on exactly that commit, or the owner is asked.
-- **What did not run is named** beside the step, and again beside the question at the end. If it runs later and fails before the owner accepted the end, it counts as a failed one: no further step is accepted by itself, and the owner reads its name. Work whose last step to change files nobody accepted yet can still go back.
+- **What did not run is named** beside the step, and again beside the question at the end. A new commit, another set of checks or a break in what Orchard can read starts the ten minutes again.
+- **If a check begins after Orchard accepted a step,** the next automatic start waits for it. A pass or a new quiet period with no failure lets it go on. A failure, cancellation or timeout ends the automatic starts and asks once, by name. The accepted step stays accepted and uses no try. The owner can start the next step by hand. A step that started already goes on, and a step the owner accepted holds nothing back. The last question still names the check.
 - **Orchard asks for the end of a log once for each time that a commit fails,** and only for a yes that can send the work back.
 - **What was left to the owner for a reason stays theirs.** A check that ends or fails later does not take it from them. That holds also if a try is left, if the Lead left it to them, and if they then sent the commit themselves. A result without such a reason only waits for their yes, and a check that fails late can use a try.
 - **Once the yes has ended nothing waits for them.** What failed or did not run is still named, and the Lead accepts nothing past one that failed.
@@ -200,10 +202,10 @@ The [rules](../../crates/core/src/accept.rs) and the [step](../../crates/store/s
 
 The owner chooses the command of a check, but what it runs lies in the repository. So a worker can change a test in the same change that it is meant to try. **No program can tell a good change of a test from a bad one.** Orchard goes [by names](../../crates/core/src/touched.rs):
 
-- **The owner decides** if the change touches a file whose name stands in the command, such as `check.mjs`, or one that agents follow.
+- **The owner decides** if the change touches a file named in the command, such as `check.mjs`, a program named in that file or one that agents follow. Orchard follows literal names in the commit, up to 64 files and two MiB in all. If the walk reaches a link, unreadable text or its limit, the owner decides. A file that a command only reads as data need not be a program.
 - **The Lead and the page name** every changed test, script and setting. That sends nothing to the owner, because most good changes touch a test.
 
-**This stays open:** for the Lead a script that the named one calls and a `Makefile` behind `make check`, and also for the checks a file with a name that says nothing, one that a tool finds by itself, a changed test, a test with an unusual name, and code that behaves differently while it is tried. The independent review reads the change and can see that. Whoever cannot live with it picks "You" for the Lead, and for the checks says that accepting [always needs a person](021-needs-a-person.md).
+**This stays open:** names a program computes, a `Makefile` behind `make check`, a file with a name that says nothing, one that a tool finds by itself, a changed test, a test with an unusual name, and code that behaves differently while it is tried. The independent review reads the change and can see that. Whoever cannot live with it picks "You" for the Lead, and for the checks says that accepting [always needs a person](021-needs-a-person.md).
 
 ### The "no" of the Lead
 

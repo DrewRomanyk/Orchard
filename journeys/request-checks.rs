@@ -1,4 +1,4 @@
-// Guards rights, start, data: when the checks of a pull request let a step go on, send it back or ask the owner
+// Guards rights, data: when the checks of a pull request let a step go on, send it back or ask the owner
 // Runs with: rights, start, data
 // In Orchard: yes
 //! The checks of a pull request count beside the project's own ones, on exactly the commit that Orchard
@@ -177,6 +177,11 @@ impl Trial {
         let phases: Vec<_> = all.iter().map(|one| (one.0.clone(), one.2)).collect();
         let from = self.desk.starts_from().await?;
         let plan = self.desk.plan(&task).await?;
+        let current: String = sqlx::query_scalar("SELECT list FROM checks_of WHERE task=?")
+            .bind(&task)
+            .fetch_one(&self.desk.raw)
+            .await?;
+        let shown: Vec<orchard_store::ProjectCheck> = serde_json::from_str(&current).unwrap();
         let starts = StartsByItself {
             starts: ByItself {
                 account: "codex",
@@ -189,7 +194,7 @@ impl Trial {
                 keep: false,
                 starts_from: &from,
                 tries,
-                checks_accept: true,
+                checks_accept: Some(&shown),
                 request_checks: counts,
             },
             publication: 1,
@@ -492,6 +497,59 @@ async fn an_older_yes_and_work_without_a_pull_request_wait_for_none() -> Result<
     Ok(())
 }
 
+/// A new job can leave the same skipped names. Its arrival starts the ten minutes again,
+/// but a new comment on the pull request does not.
+#[tokio::test]
+async fn only_a_quiet_list_of_checks_can_be_left_to_the_project() -> Result<()> {
+    for (stand, names, first, second) in [
+        ("some", "Build", "Build", "Build, Linux"),
+        ("none", "", "", ""),
+    ] {
+        let (mut trial, task) = sent(0).await?;
+        let id = trial.artifact().await?;
+        let mut look = outside::Letter::default().look();
+        (look.link, look.reading.version) = (Some(ADDRESS.into()), "sent one".into());
+        look.reading.fields.extend(
+            [
+                ("checks", Value::Text(stand.into())),
+                ("running", Value::Number(0.0)),
+                ("failed", Value::Text(String::new())),
+                ("stopped", Value::Text(String::new())),
+                ("not_run", Value::Text(names.into())),
+            ]
+            .map(|(name, value)| (name.to_owned(), value)),
+        );
+        let start = trial.now;
+        let since = if first == second { 0 } else { QUIET - 1 };
+        for (at, jobs, ready) in [
+            (0, first, false),
+            (QUIET - 1, second, false),
+            (QUIET, second, first == second),
+            (since + QUIET, second, true),
+        ] {
+            trial.now = start + at;
+            look.data = serde_json::json!({ "checks": [jobs], "comments": at }).to_string();
+            outside::see_as(trial.store(), ("home", &id), trial.now, &kind(), &look).await?;
+            if ready {
+                assert_eq!(trial.looks(&task, 0).await?, None);
+                let decision = trial
+                    .step(&task, 0)
+                    .await?
+                    .result
+                    .unwrap()
+                    .decision
+                    .unwrap();
+                assert_eq!(decision.not_run.as_deref(), Some(names));
+                break;
+            }
+            trial
+                .waits("the last change was less than ten minutes ago")
+                .await?;
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn what_did_not_run_is_left_to_the_project_and_named_until_the_end() -> Result<()> {
     let named = "GitHub skipped Linux, so the project's checks decided.";
@@ -524,6 +582,14 @@ async fn what_did_not_run_is_left_to_the_project_and_named_until_the_end() -> Re
 async fn a_late_failure_between_the_queue_and_the_handoff_asks_once() -> Result<()> {
     for (at, why) in [
         (
+            (1.0, ["Build", "", ""]),
+            "Build failed after Implement was accepted.",
+        ),
+        (
+            (1.0, ["", "Build", ""]),
+            "Build stopped after Implement was accepted.",
+        ),
+        (
             (0.0, ["Build", "", ""]),
             "Build failed after Implement was accepted.",
         ),
@@ -553,6 +619,7 @@ async fn a_late_failure_between_the_queue_and_the_handoff_asks_once() -> Result<
                 .is_err()
         );
         trial.sees("sent one", at, MINUTE).await?;
+        assert_eq!(trial.desk.plan(&task).await?.starts.unwrap().says, why);
         trial.sees("sent one", at, SETTLES).await?;
         trial.nothing_starts().await?;
         trial.desk.restart().await?;
@@ -622,6 +689,7 @@ async fn the_owner_accepted_by_hand_so_a_late_failure_holds_no_start() -> Result
     let result = trial.step(&task, 0).await?.result.unwrap();
     let checks = [("tests".into(), CheckState::Pass, 1)];
     let decide = Decide {
+        touched: None,
         result: &result.id,
         commit: "one",
         publication: 1,

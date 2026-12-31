@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode, useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { Account, Agent, AskFirst, ByItself, Id, Phase, Project, StartByItself, Task, WithoutMerge } from "../api/types.ts";
+import type { Account, Agent, AskFirst, ByItself, CheckCommand, Id, Phase, Project, StartByItself, Task, WithoutMerge } from "../api/types.ts";
 import { Tick } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, When } from "../ui/parts.tsx";
@@ -8,7 +8,7 @@ import { useShown } from "../ui/shown.ts";
 import { everyStep } from "../ui/optional.ts";
 import { lastOfAgent } from "../ui/phases.ts";
 import { useChange, useRead } from "../ui/use.ts";
-import { accountName, isFinished, lastToChange, whatItDoes } from "../ui/words.ts";
+import { accountName, isFinished, joinCommand, list, lastToChange, whatItDoes } from "../ui/words.ts";
 import { isSameAgent } from "../talk/models.ts";
 import { Stuck } from "./Limit.tsx";
 import { AgentLine, IfNew, NextAgent, useAgent } from "./AgentLine.tsx";
@@ -79,11 +79,11 @@ export function useUsualIn(projectId: Id, { own, project, projectUnread, account
 const NONE = { number: 0, holds: false };
 /** What is on screen beside the choice, for `useShown`. */
 export const startingFacts = (task: Task, project: Project | undefined, accounts: Account[] | undefined, agent: Agent | undefined, takes: Takes | undefined, phases = unfinished(task)) =>
-  ({ phases, agent, takes, before: task.startsBefore ?? NONE, accounts: accounts?.map(terms), without: without(task), pause: pauseFor(project, task), from: branchesOf(project) });
+  ({ phases, agent, takes, lead: task.leadMayAccept, checkCommands: commandsOf({ task, project, projectUnread: false })?.commands, before: task.startsBefore ?? NONE, accounts: accounts?.map(terms), without: without(task), pause: pauseFor(project, task), from: branchesOf(project) });
 
 /** How to say that one of these changed. `picked` says whether the owner chose the agent themselves. */
 export const startingNames = (chosen: Chosen, picked: boolean) => ({
-  agent: agentChanged({ picked }), takes: takesChanged,
+  agent: agentChanged({ picked }), takes: takesChanged, lead: "who accepts each step", checkCommands: (was: CheckCommand[] | undefined, now: CheckCommand[] | undefined) => was ? `the checks that test the work, now ${now?.length ? list(now.map((one) => joinCommand(one.command) + (one.loopback ? " with this computer’s own network" : ""))) : "none"}` : undefined,
   phases: "which phases can start, or who worked on them", pause: pauseChanged, from: (was: unknown, now: unknown) => (was && now ? BRANCHES_CHANGED : undefined), before: "what you approved to start by itself",
   without: (was: Without[], now: Without[]) => (now.some(({ id, says, asksFirst }) => chosen.phaseIds.includes(id) && !was.some((one) => one.id === id && one.says === says && one.asksFirst === asksFirst)) ? "which merged code it may not get" : undefined),
   accounts: (was: Terms[] | undefined, now: Terms[] | undefined) => (was && now ? accountsChanged(was, now, chosen.accountId ?? "") : undefined),
@@ -94,7 +94,7 @@ export function starting(was: ReturnType<typeof startingFacts>, chosen: Chosen):
   const { accountId } = chosen;
   const account = was.accounts?.find((a) => a.id === accountId);
   if (!account || accountId === undefined || !was.from) return undefined;
-  return { ...chosenAccount(account), ...sentAsks(was.takes), phases: was.phases.flatMap(({ id, generation }) => (chosen.phaseIds.includes(id) ? [{ phaseId: id, generation }] : [])), before: was.before, ...was.pause, ...was.from, tries: chosen.tries, ...(chosen.checksAccept && { checksAccept: true }), ...(chosen.requestChecks && { requestChecks: true }) };
+  return { ...chosenAccount(account), ...sentAsks(was.takes), phases: was.phases.flatMap(({ id, generation }) => (chosen.phaseIds.includes(id) ? [{ phaseId: id, generation }] : [])), before: was.before, ...was.pause, ...was.from, tries: chosen.tries, ...(chosen.checksAccept && { checksAccept: true, checksShown: was.checkCommands! }), ...(chosen.requestChecks && { requestChecks: true }) };
 }
 
 /** Why nothing can start by itself on an account now. What it may spend counts only once something would start. */
@@ -120,12 +120,14 @@ export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfin
   const begins = first && task.phaseDetails.find(({ id }) => id === phaseIds[0]);
   const known = useUsual(view, whyNotItself, first);
   const agent = useAgent(`itself ${task.id}`, known, project, view.accounts, begins && lastOfAgent(task, begins));
-  const steps = everyStep(task).filter(({ id }) => phaseIds.includes(id));
-  const can = canAccept(steps, commandsOf(view)?.commands);
+  const steps = everyStep(task).filter(({ id }) => phases.some((one) => one.id === id));
+  const selected = ({ name }: { name: string }) => phases.some((one) => one.name === name && phaseIds.includes(one.id));
+  const lead = task.leadMayAccept?.filter((name) => selected({ name }));
+  const can = !lead && canAccept(steps, commandsOf(view)?.commands, selected);
   const checksAccept = can && accepts;
-  const changes = steps.some((step) => "after" in step || !step.readOnly);
+  const changes = steps.some((step) => selected(step) && ("after" in step || !step.readOnly));
   const chosen: Chosen = { accountId: agent.accountId, phaseIds, tries, checksAccept, requestChecks: changes && (checksAccept || tries > 0) };
-  return { phases, chosen, agent, ...known, not, leaveOut, setTries, accepts: { on: accepts, set: setAccepts, can } };
+  return { phases, chosen, agent, ...known, not, leaveOut, setTries, accepts: { on: accepts, set: setAccepts, can, lead } };
 }
 
 export const canStart = (task: Task) => task.stage !== "dropped" && unstarted(task).length > 0;

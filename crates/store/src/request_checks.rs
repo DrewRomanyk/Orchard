@@ -146,7 +146,11 @@ pub(crate) async fn read_on(
     .bind(changed)
     .execute(&mut *tx)
     .await?;
-    if matches!(said, "failed" | "stopped") {
+    if let Some(ended) = kind
+        .checks
+        .as_ref()
+        .and_then(|checks| checks.after_acceptance(&look.reading.fields))
+    {
         let tasks: Vec<String> = sqlx::query_scalar(
             "SELECT task FROM sendings WHERE space=? AND artifact=? AND commit_id=? AND later IS NULL"
         ).bind(space).bind(artifact).bind(&look.reading.version).fetch_all(&mut *tx).await?;
@@ -155,7 +159,9 @@ pub(crate) async fn read_on(
                 && let Some((phase, name)) = previous(tx, space, &one).await?
             {
                 let of = of_step(tx, space, &one, &phase).await?;
-                stop(tx, space, &task, &one, &name, &of.stands).await?;
+                if of.there.as_ref() == Some(&look.reading.version) {
+                    stop(tx, space, &task, &one, &name, &ended).await?;
+                }
             }
         }
     }

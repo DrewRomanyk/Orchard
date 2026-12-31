@@ -687,6 +687,7 @@ impl Visitor {
             tries,
             checks_accept: None,
             request_checks: None,
+            checks_shown: None,
         };
         let approval = Approval {
             request_id: Self::tap(),

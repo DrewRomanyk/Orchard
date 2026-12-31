@@ -140,7 +140,7 @@ function There({ sent, view, artifacts: { open } }: { sent: SentPullRequest; vie
   const { task } = view;
   const artifact = task.artifacts.find(({ artifact }) => artifact.id === sent.artifactId)?.artifact;
   const phase = task.phaseDetails.find((one) => one.result?.id === sent.resultId);
-  const { steps: byChecks } = acceptedByChecks(task);
+  const { steps: byChecks, notices } = acceptedByChecks(task);
   const address = addressOf(sent);
   const state = standsOf(task, sent);
   // What a step of its bar says already is not said twice.
@@ -155,7 +155,7 @@ function There({ sent, view, artifacts: { open } }: { sent: SentPullRequest; vie
         {artifact && <MoreAbout about={artifactPanel(task.id, artifact.id)} name={sent.title} className="size-touch" />}
         {artifact && <Button {...menuOf(artifactPanel(task.id, artifact.id))} variant="ghost" size="icon" aria-label="All about this pull request" onClick={() => open(artifact.id)}><ChevronRight /></Button>}
       </div>
-      {sent.allowedBy && <p className="px-4 pb-2 text-sm text-muted-foreground">{!sent.beforeYes ? "Opened by rule" : byChecks.length === 0 ? "Opened by itself. You have not accepted this work yet." : <>Opened by itself. Orchard accepted <Inert text={list(byChecks)} />, because every check passed. You accept the work at the end.</>}</p>}
+      {sent.allowedBy && <p className="px-4 pb-2 text-sm text-muted-foreground">{!sent.beforeYes ? "Opened by rule" : byChecks.length === 0 ? "Opened by itself. You have not accepted this work yet." : <>Opened by itself. Orchard accepted <Inert text={list(byChecks)} />{notices.length === 0 && ", because every check passed"}. You accept the work at the end.</>}</p>}
       {artifact && <div className="px-4 pb-3"><StepBar of={artifact} /></div>}
       <ul className={`${ROWS} border-b-0 [&_a]:px-4`}>
         {fields.map((field) => <li key={field.name} className="flex min-h-11 items-center justify-between gap-3 px-4 py-2"><span className="min-w-0"><Inert text={field.title} /></span><span className="min-w-0 text-sm"><FieldValue field={field} /></span></li>)}

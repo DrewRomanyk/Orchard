@@ -415,7 +415,7 @@ impl Trial {
         let store = &self.desk.store;
         let change = store.change_project(tap(), &self.project, settings(&new), settings(&old));
         done(change.await?);
-        done(store.renew_checks(tap(), task, &new, &old).await?);
+        done(store.renew_checks(tap(), task, &new, &old, None).await?);
         self.check(CheckState::Pass).await
     }
 
@@ -454,6 +454,7 @@ impl Trial {
 
     async fn decide(&self, result: &str, task: &str, verdict: Verdict) -> Result<Tapped<()>> {
         let decide = Decide {
+            touched: None,
             result,
             commit: task,
             publication: 1,
@@ -661,7 +662,7 @@ async fn what_goes_back_by_itself_is_not_for_the_lead() -> Result<()> {
             keep: false,
             starts_from: &from,
             tries,
-            checks_accept: false,
+            checks_accept: None,
             request_checks: false,
         };
         let shown = StartsByItself {

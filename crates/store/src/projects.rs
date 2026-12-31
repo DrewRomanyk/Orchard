@@ -601,10 +601,15 @@ impl Store {
         task: &str,
         now: &[ProjectCheck],
         was: &[ProjectCheck],
+        accept_under: Option<i64>,
     ) -> Result<Tapped<()>> {
         let space = tap.space;
         let (now, was) = (json(now), json(was));
         let what = json(&("renew checks", task, &now, &was));
+        let what = match accept_under {
+            Some(number) => json(&(what, "checks accept", number)),
+            None => what,
+        };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
@@ -628,6 +633,40 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
         keep_accepted(&mut tx, space, &project, task, "").await?;
+        if let Some(number) = accept_under {
+            let current = crate::beforehand::read(&mut tx, space, Some(task)).await?;
+            let Some(one) = current.get(task).filter(|one| one.number == number) else {
+                return Ok(Refusal::Outdated.into());
+            };
+            let setting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM tasks_with_setting WHERE space=? AND task=?)",
+            )
+            .bind(space)
+            .bind(task)
+            .fetch_one(&mut *tx)
+            .await?;
+            if setting
+                || now == "[]"
+                || was == now
+                || crate::needs_person::held(
+                    &mut tx,
+                    space,
+                    orchard_core::needs_person::Action::Accept,
+                    crate::needs_person::About::Task(task),
+                )
+                .await?
+                .is_some()
+                || crate::checks_accept::choice(&mut tx, space, task, one)
+                    .await?
+                    .is_none()
+            {
+                return Ok(Refusal::Outdated.into());
+            }
+        }
+        if was != now {
+            sqlx::query("UPDATE beforehand SET checks_accept=number IS ? WHERE space=? AND task=? AND ended IS NULL")
+                .bind(accept_under).bind(space).bind(task).execute(&mut *tx).await?;
+        }
         sqlx::query("DELETE FROM task_checks WHERE space=? AND task=?")
             .bind(space)
             .bind(task)

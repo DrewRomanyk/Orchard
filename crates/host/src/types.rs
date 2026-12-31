@@ -994,6 +994,11 @@ sent! {
         /// and whenever what they approved to start by itself is saved or ends.
         pace: i64,
         ;
+        /// The steps the Lead may accept. An empty list leaves all to the owner.
+        /// Absent when the owner may let the checks accept a step.
+        lead_may_accept: Vec<String>,
+        /// Only the initial choice beside “Use the new checks”. Absent where it cannot apply.
+        checks_choice: bool,
         /// What the owner approved to start by itself. Absent once all of it has started.
         starts_itself: StartsItself,
         /// The newest such approval, also once all of it has started. Send it back as `before` when
@@ -2547,6 +2552,9 @@ sent! {
         /// As they were when the Lead sent the list. The tap is refused if they are others now.
         phases: Vec<WorkflowPhase>,
         ;
+        /// The steps the Lead may accept. An empty list leaves all to the owner.
+        /// Absent when the owner may let the checks accept a step.
+        lead_may_accept: Vec<String>,
         /// Absent if the pack is not there any more.
         pack_from: PackFrom,
     }
@@ -3651,6 +3659,8 @@ received! {
         request_id: RequestId,
         /// `Project.checks` as on screen.
         checks: Vec<CheckCommand>,
+        /// The number of the continuing approval if the owner ticked the choice again.
+        accept_under: Option<i64>,
         /// `OlderChecks.checks` as on screen.
         was: Vec<CheckCommand>,
     }
@@ -3846,6 +3856,8 @@ received! {
         checks_accept: Option<bool>,
         /// The page said that the checks of the pull request count too. Absent is false.
         request_checks: Option<bool>,
+        /// The exact commands beside the tap. Required when checks may accept.
+        checks_shown: Option<Vec<CheckCommand>>,
     }
 
     /// The same for a design that is approved already, and only for phases without a worker so far.
@@ -3873,6 +3885,8 @@ received! {
         tries: Option<i64>,
         checks_accept: Option<bool>,
         request_checks: Option<bool>,
+        /// The exact commands beside the tap. Required when checks may accept.
+        checks_shown: Option<Vec<CheckCommand>>,
     }
 
     /// Nothing of this starts by itself any more.

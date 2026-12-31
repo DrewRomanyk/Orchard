@@ -294,6 +294,58 @@ impl Project {
         Ok((left_out, all.collect()))
     }
 
+    /// Follow names in the committed files, without opening the checkout or following a
+    /// filesystem link. Each blob is read once and the whole walk has a size and a count limit.
+    pub fn referenced_names(
+        &self,
+        commit: &Commit,
+        mut pending: Vec<String>,
+        names: impl Fn(&str) -> HashSet<String>,
+    ) -> Result<HashSet<String>> {
+        let entries = self.entries(commit)?;
+        let mut by_name = HashMap::<String, Vec<&Entry>>::new();
+        for (path, entry) in &entries {
+            let Some(name) = path
+                .rsplit(|b| *b == b'/')
+                .next()
+                .and_then(|name| std::str::from_utf8(name).ok())
+            else {
+                return failed("A file name cannot be read");
+            };
+            by_name.entry(name.to_lowercase()).or_default().push(entry);
+        }
+        let mut room = COUNTED;
+        let mut read = HashSet::new();
+        let mut all = HashSet::new();
+        while let Some(name) = pending.pop() {
+            for entry in by_name.remove(&name).unwrap_or_default() {
+                if !entry.mode.starts_with("100") {
+                    return failed("A check names a link or another repository");
+                }
+                if !read.insert(&entry.id) {
+                    continue;
+                }
+                if room < entry.size || read.len() > 64 {
+                    return failed("The files named by the checks are too long to read");
+                }
+                room -= entry.size;
+                let bytes = self.git().args(["cat-file", "blob", &entry.id]).run(b"")?;
+                let Ok(text) = String::from_utf8(bytes) else {
+                    return failed("A file named by a check is not text");
+                };
+                if text.contains('\0') {
+                    return failed("A file named by a check is not text");
+                }
+                for next in names(&text) {
+                    if all.insert(next.clone()) {
+                        pending.push(next);
+                    }
+                }
+            }
+        }
+        Ok(all)
+    }
+
     /// Named without its folders. No links, and none whose path a terminal would not show as it is.
     pub fn files_named(
         &self,

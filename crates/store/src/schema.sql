@@ -1722,6 +1722,7 @@ CREATE TABLE IF NOT EXISTS result_decisions (
     -- The owner reserved publication of this result for a separate tap.
     only_accept INTEGER NOT NULL DEFAULT 0 CHECK (only_accept IN (0, 1)),
     not_run TEXT,
+    owner_files TEXT CHECK (json_valid(owner_files)),
     PRIMARY KEY (space, result),
     FOREIGN KEY (space, result) REFERENCES results (space, id),
     CHECK ((role = 'owner') = (permission = 'own_tap')),
