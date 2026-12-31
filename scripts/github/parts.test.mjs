@@ -357,7 +357,7 @@ test("the only actions are GitHub's own, each by its full commit, and nothing is
 });
 
 /** Runs one command of parts.mjs as a job does, with a played `gh`, and says what that was asked. */
-function asJob(command, { event, parent, division, args = [], sees = () => {}, mac = false, told = [], previous, its = plan, here = new URL(".", import.meta.url), programs = {} }) {
+function asJob(command, { event, parent, division, args = [], sees = () => {}, mac = false, told = [], previous, unreadable, its = plan, here = new URL(".", import.meta.url), programs = {} }) {
   const folder = mkdtempSync(path(tmpdir(), "parts-")), at = name => path(folder, name), read = name => existsSync(at(name)) ? readFileSync(at(name), "utf8") : "";
   try {
     mkdirSync(at("told"));
@@ -370,6 +370,7 @@ function asJob(command, { event, parent, division, args = [], sees = () => {}, m
       previous.forEach((one, number) => writeFileSync(at(`previous/${number}.json`), JSON.stringify(one)));
     }
     told.forEach((one, number) => writeFileSync(at(`told/${number}.json`), JSON.stringify(one)));
+    if (unreadable) writeFileSync(at(unreadable + "/cut.json"), '{"steps":[');
     const { status, stdout, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL(command === "report" ? "whole.mjs" : "parts.mjs", here)), command, ...args], { encoding: "utf8", env: { PATH: `${folder}:/usr/bin:/bin`, HOME: folder, SHA, BASE: parent, DIVISION: division,
       ...(command === "report" && { BASE: OLD, MAC: String(mac), COMMIT: SHA }), RUNNER_TEMP: folder, GITHUB_REPOSITORY: "a/b", GITHUB_EVENT_PATH: at("event.json"), GITHUB_OUTPUT: at("output"), GITHUB_STEP_SUMMARY: at("summary"), GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1" } });
     sees(at);
@@ -410,6 +411,16 @@ test("the last job writes one status to the commit it checked, and it is what th
   red[1].steps[0].is = "FAIL";
   const failed = asJob("join", { event: pullOf(OWN), told: red });
   assert.deepEqual([failed.status, failed.asked.includes("state=failure")], [1, true]);
+});
+
+test("an unreadable report cannot hide a failure or complete a passing check", () => {
+  const told = good(), join = () => asJob("join", { event: pullOf(OWN), told, unreadable: "told" });
+  assert(join().asked.includes("state=error"));
+  stepOf(told, "rust:2/3", RUST).is = "FAIL";
+  const red = join();
+  assert(red.asked.includes("state=failure"), red.said);
+  assert.match(red.said, /Rust: the nearest tests and the guards/);
+  assert.match(red.said, /unreadable/);
 });
 
 test("all of trunk gets a status of its own name, so that it never replaces what the owner's computer said", () => {
@@ -830,6 +841,12 @@ test("the queue accepts only a whole group with every guard reported and twenty 
   assert.deepEqual(JSON.parse(Buffer.from(/failures=(.+)/.exec(joined.output)[1], "base64").toString()), [one]);
   assert.deepEqual(joined.asked, [""], "only the required check can mark the joined commit green");
   assert.match(asJob("join", { its, division: "group", event: group, told: all().slice(1) }).output, /^state=error/);
+  const broken = (told, previous, unreadable) => asJob("join", { its, division: "group", event: group, told, previous, unreadable }).output;
+  for (const folder of ["told", "previous"]) {
+    assert.match(broken(all(), all(), folder), /^state=error/);
+    assert.match(broken(red(one), all(), folder), /^state=failure/);
+    assert.match(broken(all(), red(one), folder), /^state=failure/);
+  }
   const retry = asJob("join", { its, division: "group", event: group, told: all(), previous: red({ ...one, is: "real" }).slice(1) });
   assert.match(retry.output, /^state=failure/);
   assert.match(retry.summary, /First attempt failed: .*a_guard.*Second attempt: Passed/);
@@ -977,8 +994,8 @@ test("each demo gets a different computer before the other tests fill them", () 
 test("a whole try reads only its own reports and asks GitHub for nothing, even on failure", () => {
   const its = wholePlan("pages-10");
   const all = good(its).map(one => ({ ...one, what: "the whole", failures: [], unnamed: [] }));
-  const report = (told, mac = false) => {
-    const { status, said, asked, output } = asJob("report", { its, division: "pages-10", event: {}, told, mac });
+  const report = (told, mac = false, unreadable) => {
+    const { status, said, asked, output } = asJob("report", { its, division: "pages-10", event: {}, told, mac, unreadable });
     assert.deepEqual([asked, output], [[""], ""]);
     assert.match(said, /^WHOLE /);
     const end = JSON.parse(said.slice(6));
@@ -989,8 +1006,10 @@ test("a whole try reads only its own reports and asks GitHub for nothing, even o
   assert.equal(report(all).code, 0);
   assert.equal(report(all, true).code, 3, "the Mac is missing");
   assert.equal(report(all.slice(1)).code, 3);
+  assert.equal(report(all, false, "told").code, 3);
   stepOf(all, "rust:1/12", RUST).is = "FAIL";
   all.find(one => one.part === "rust:1/12").failures.push(failed("a_guard", { is: "real" }));
+  assert.equal(report(all, false, "told").code, 1);
   const red = report(all);
   assert.equal(red.code, 1);
   assert.match(red.lines[0], /a_guard/);
