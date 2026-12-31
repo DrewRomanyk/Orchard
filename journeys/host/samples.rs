@@ -2235,7 +2235,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "EndFlag",
-            json!({"requestId": "1", "does": "keep", "shown": "[4,2]", "why": "Support needs it"}),
+            json!({"requestId": "1", "does": "keep", "shown": "keep-4", "why": "Support needs it"}),
         ),
         ("YesToDrafts", json!({"says": "s", "shown": "mark"})),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
@@ -3098,6 +3098,7 @@ pub fn flag_end(out_of_code: StepIs, is: PlaceIs) -> FlagEnd {
         over: false,
         can: EndDoes::ALL.to_vec(),
         shown: s("[4,2]"),
+        keep_shown: s("keep-4"),
         places: vec![EndPlace {
             artifact_id: s("a-4"),
             title: s("production"),

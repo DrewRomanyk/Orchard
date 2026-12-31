@@ -8,6 +8,7 @@
       "delete"
     ],
     "deleted": "next",
+    "keepShown": "keep-4",
     "kept": false,
     "now": "No code that runs asks for the flag any more. Delete it?",
     "outOfCode": "now",
@@ -39,6 +40,7 @@
       "title": "Delete the flag"
     },
     "deleted": "next",
+    "keepShown": "keep-4",
     "kept": false,
     "names": [
       "src/menu.rs"
@@ -76,6 +78,7 @@
       "title": "Delete the flag"
     },
     "deleted": "next",
+    "keepShown": "keep-4",
     "kept": false,
     "names": [
       "src/menu.rs"
@@ -113,6 +116,7 @@
       "title": "Delete the flag"
     },
     "deleted": "next",
+    "keepShown": "keep-4",
     "kept": false,
     "names": [
       "src/menu.rs"

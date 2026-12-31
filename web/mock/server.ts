@@ -1754,7 +1754,7 @@ export class Mock {
       const { asks: _, since: __, ...one } = this.rolls(task);
       return {
         ...one, id: `o-${flag}`, artifactId: `art-${flag}`, flag, state: "done", share: "100%", steps: one.steps.map((step) => ({ ...step, is: "over" })), now: "All of its steps are over.", can: [], numbers: this.#unmeasured(one),
-        end: { outOfCode: "next", deleted: "next", now: "Everyone has it. The schedule leaves it there for 14 days.", asks: false, wrong: false, kept: false, over: false, can: ["keep"], shown: "e1", places: [], names: ["src/pay.ts", "src/pay.test.ts"], ...end },
+        end: { outOfCode: "next", deleted: "next", now: "Everyone has it. The schedule leaves it there for 14 days.", asks: false, wrong: false, kept: false, over: false, can: ["keep"], shown: "e1", keepShown: "k1", places: [], names: ["src/pay.ts", "src/pay.test.ts"], ...end },
       };
     });
     task.rollouts = flags;
@@ -1767,7 +1767,7 @@ export class Mock {
 
   #endFlag(one: T.Rollout, { does, shown, why }: T.EndFlag): void {
     const end = one.end;
-    if (!end?.can.includes(does) || shown !== end.shown) throw outdated("This has changed since the page showed it.");
+    if (!end?.can.includes(does) || shown !== (does === "keep" ? end.keepShown : end.shown)) throw outdated("This has changed since the page showed it.");
     if (does === "keep" && !why?.trim()) throw new Refused("invalid", "Write a note, so the next worker knows why.");
     end.shown = `e${Number(end.shown.slice(1)) + 1}`;
     const left = { asks: false, can: [] };

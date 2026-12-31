@@ -129,7 +129,7 @@ test("the owner keeps a flag with a reason, and their words outlive a look elsew
   await flag.getByRole("button", { name: "Keep the flag…" }).click();
   await expect(why).toHaveValue("Support turns it off when the bank is down.");
   await flag.getByRole("button", { name: "Keep the flag" }).click();
-  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ body: { does: "keep", why: "Support turns it off when the bank is down.", shown: "e1" } });
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ body: { does: "keep", why: "Support turns it off when the bank is down.", shown: "k1" } });
   await expect(flag).toContainText("keeps this flag.");
   await expect(flag.getByRole("list", { name: "Steps of who-pays" })).not.toContainText("Delete the flag");
 });
@@ -149,4 +149,37 @@ test("the change that takes a flag out says before the yes that going back takes
   await orchard.open("tasks/t-late");
   await expect(page.getByRole("main").getByText(says)).toBeVisible();
   await expect(dock(page).getByRole("button", { name: /^Accept/ })).toBeVisible();
+});
+
+test("keeping a flag ignores deployment answers but asks again each time its uses change", async ({ page, orchard }) => {
+  const task = orchard.mock.task(TASK);
+  orchard.mock.ends(task, { "who-pays": { ...ready, keepShown: "k1" } });
+  await orchard.open(`tasks/${TASK}`);
+  const flag = card(page, "who-pays");
+  await flag.getByRole("button", { name: "Keep the flag…" }).click();
+  const why = flag.getByRole("textbox", { name: "Why does the flag stay?" });
+  const reason = "Support needs a way to turn it off.";
+  await why.fill(reason);
+  const keep = flag.getByRole("button", { name: "Keep the flag", exact: true });
+  const end = task.rollouts[0]!.end!;
+  end.shown = "e2";
+  end.places[0]!.is = "taken_back";
+  orchard.mock.changed([TASK]);
+  await expect(flag).toContainText("Taken back");
+  await expect(keep).toBeEnabled();
+  for (const n of [1, 2]) {
+    end.names = ["src/pay.ts", "src/bank.ts"].slice(0, n);
+    end.shown = `e${n + 2}`;
+    end.keepShown = `k${n + 1}`;
+    orchard.mock.changed([TASK]);
+    await expect(keep).toBeDisabled();
+    await expect(flag).toContainText("which files name the flag");
+    await expect(why).toHaveValue(reason);
+    await flag.getByRole("button", { name: "I read what changed" }).click();
+    await expect(keep).toBeEnabled();
+  }
+  expect(orchard.sent().filter(({ path }) => path.endsWith("/end"))).toEqual([]);
+  await keep.click();
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ body: { does: "keep", why: reason, shown: "k3" } });
+  await expect(flag).toContainText("keeps this flag.");
 });

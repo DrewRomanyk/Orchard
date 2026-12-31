@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { same } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
 import type { EndDoes, EndFlag, FlagEnd, PlaceIs, Rollout, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -7,7 +8,7 @@ import { Textarea } from "../components/textarea.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, More, When } from "../ui/parts.tsx";
 import { useConfirmed, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useWords } from "../ui/use.ts";
+import { type Change, focusOn, useChange, useWords } from "../ui/use.ts";
 import { tapped, type Opens } from "./Artifacts.tsx";
 
 /** What the owner is told once the Host has done it. */
@@ -73,10 +74,10 @@ export function EndOf({ task, of, end, heading, ...opens }: { task: Task; of: Ro
       )}
       {can.length > 0 && (
         <div className="flex flex-wrap items-start gap-2">
-          {keeping ? (
+          {keeping && can.includes("keep") ? (
             <>
               <Button variant="outline" onClick={() => { keep(false); focusOn(heading); }}>Go back</Button>
-              <Act look="go" change={change} shown={shown} off={!text.trim() && "Write why it stays first."} onAct={(was) => does("keep", { why: text.trim() })(was)}>Keep the flag</Act>
+              <Keep change={change} id={id} end={end} why={text.trim()} onKeep={does("keep", { why: text.trim() })} />
             </>
           ) : asked && can.includes("delete") ? (
             <>
@@ -95,6 +96,15 @@ export function EndOf({ task, of, end, heading, ...opens }: { task: Task; of: Ro
       )}
     </div>
   );
+}
+
+/** The owner starts a reason with the flag they see when they open the field. */
+function Keep({ change, id, end, why, onKeep }: { change: Change; id: string; end: FlagEnd; why: string; onKeep: (was: { id: string; shown: string }) => void }) {
+  const shown = useShown({ id, flag: { shown: end.keepShown, names: end.names } }, {
+    id: "which flag this is",
+    flag: (before, now) => same(before.names, now.names) ? "how the flag stands or where it is used" : "which files name the flag",
+  });
+  return <Act look="go" change={change} shown={shown} off={!why && "Write why it stays first."} onAct={(was) => onKeep({ id: was.id, shown: was.flag.shown })}>Keep the flag</Act>;
 }
 
 /** The files that still have its name. That says nothing about what they do with it, so it holds nothing up. */

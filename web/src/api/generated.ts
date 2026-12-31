@@ -1821,7 +1821,7 @@ export type EndDrafts = {
 export type EndFlag = {
   requestId: string,
   does: EndDoes,
-  /** `FlagEnd.shown`. */
+  /** `FlagEnd.keepShown` for keeping it, otherwise `FlagEnd.shown`. */
   shown: string,
   /** Why the flag stays, for `keep` only. */
   why?: string,
@@ -2032,8 +2032,10 @@ export type FlagEnd = {
   over: boolean,
   /** What the owner can do with it now. */
   can: Array<EndDoes>,
-  /** Stands for everything here that a tap rests on. `EndFlag.shown` sends it back. */
+  /** Stands for everything that taking out, confirming live or deleting rests on. */
   shown: string,
+  /** The flag and its uses, for keeping it. */
+  keepShown: string,
   /** Where the change without the flag has to run, once it is merged. */
   places: Array<EndPlace>,
   /** Until when the design leaves it there. */

@@ -2269,7 +2269,8 @@ fn tap_a_flag(left: &mut Vec<taps::Tap>) {
     let done = shop::until_seen(&orchard, &task, |one| {
         one["state"] == "done" && one["end"]["names"].is_array()
     });
-    let keep = json!({ "does": "keep", "shown": done["end"]["shown"], "why": "Support needs it." });
+    let keep =
+        json!({ "does": "keep", "shown": done["end"]["keepShown"], "why": "Support needs it." });
     let route = "POST /api/rollouts/:id/end";
     let kept = taps.tap(route, &format!("{path}/end"), &keep);
     assert_eq!(kept["rollouts"][0]["end"]["kept"], true, "{kept}");

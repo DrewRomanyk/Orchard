@@ -1451,6 +1451,7 @@
             "title": "Delete the flag"
           },
           "deleted": "next",
+          "keepShown": "keep-4",
           "kept": false,
           "names": [
             "src/menu.rs"
