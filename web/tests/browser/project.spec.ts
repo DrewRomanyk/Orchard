@@ -1299,3 +1299,13 @@ test("each task of a project says what it needs, also when no phase is concerned
   const row = page.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: "Write the first-run guide" });
   await expect(row).toContainText("Ready to approve");
 });
+
+test("a long project name stays on one line in the phone header", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  project(orchard).name = "ridgeline-web-and-mobile-applications";
+  await orchard.open("tasks/t-index");
+  const name = page.locator("header [data-project-name] .inert").filter({ hasText: project(orchard).name }).first();
+  await expect(name).toHaveCSS("white-space", "nowrap");
+  await expect(name).toHaveCSS("text-overflow", "ellipsis");
+  expect(await name.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+});
