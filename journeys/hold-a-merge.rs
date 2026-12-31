@@ -47,6 +47,7 @@ fn kind() -> OfKind {
         ("checks", Type::Text),
         ("green", Type::YesNo),
         ("approvals", Type::Number),
+        ("reviews_awaited", Type::Number),
         ("draft", Type::YesNo),
         ("was_draft", Type::YesNo),
         ("drafts_again", Type::Number),
@@ -439,6 +440,11 @@ impl Change {
     /// Orchard sent these files as this commit, for a phase that is or is not a review of another one.
     async fn sent(&self, commit: &str) -> Result<String> {
         let result = self.desk.accept_all(&self.task).await?;
+        self.sent_result(commit, &result).await?;
+        Ok(result)
+    }
+
+    async fn sent_result(&self, commit: &str, result: &str) -> Result<()> {
         let sql =
             "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,
                 parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,
@@ -447,13 +453,13 @@ impl Change {
                 files,'Kim','Alarms','','',1,?5,?3,'opened',7,'open','yes','yes',?4
                 FROM results WHERE id=?1";
         let done = sqlx::query(sql)
-            .bind(&result)
+            .bind(result)
             .bind(&self.task)
             .bind(commit)
             .bind(&self.id)
             .bind(tap().owner);
         assert_eq!(done.execute(&self.desk.raw).await?.rows_affected(), 1);
-        Ok(result)
+        Ok(())
     }
 
     /// How many are deleted and still count for others, with nothing in it that anybody can read.
@@ -2508,7 +2514,15 @@ async fn the_inbox_only_offers_a_merge_while_the_same_change_can_be_merged() -> 
 async fn the_merge_question_needs_a_free_tap_and_no_rule_to_do_it() -> Result<()> {
     for automatic in [true, false] {
         for wait in [
-            "Orchard", "GitHub", "review", "checks", "rest", "push", "none",
+            "Orchard",
+            "GitHub",
+            "review",
+            "checks",
+            "rest",
+            "push",
+            "none",
+            "no checks",
+            "nobody asked for a review",
         ] {
             let change = Change::open().await?;
             let store = &change.desk.store;
@@ -2522,15 +2536,19 @@ async fn the_merge_question_needs_a_free_tap_and_no_rule_to_do_it() -> Result<()
                     change.hold().await?;
                 }
                 "GitHub" => change.reads(&held("one")).await?,
-                "review" => {
+                "review" | "nobody asked for a review" => {
+                    let look = but(good("one"), "approvals", Some(Value::Number(0.)));
+                    let count = if wait == "review" { 1. } else { 0. };
                     change
-                        .reads(&but(good("one"), "approvals", Some(Value::Number(0.))))
-                        .await?
+                        .reads(&but(look, "reviews_awaited", Some(Value::Number(count))))
+                        .await?;
                 }
-                "checks" => {
+                "checks" | "no checks" => {
+                    let look = but(good("one"), "green", Some(Value::YesNo(false)));
+                    let checks = if wait == "checks" { "waiting" } else { "none" };
                     change
-                        .reads(&but(good("one"), "green", Some(Value::YesNo(false))))
-                        .await?
+                        .reads(&but(look, "checks", Some(Value::Text(checks.into()))))
+                        .await?;
                 }
                 "rest" => {
                     sqlx::query("INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,task,at,operation,decided_by,merge_send)
@@ -2574,8 +2592,8 @@ async fn the_merge_question_needs_a_free_tap_and_no_rule_to_do_it() -> Result<()
                     .standing;
                 let why = match wait {
                     "Orchard" | "GitHub" => Merging::Held,
-                    "review" => Merging::Unreviewed,
-                    "checks" => Merging::Unchecked,
+                    "review" | "nobody asked for a review" => Merging::Unreviewed,
+                    "checks" | "no checks" => Merging::Unchecked,
                     "push" => Merging::Sending,
                     _ => Merging::Free,
                 };
@@ -2587,8 +2605,26 @@ async fn the_merge_question_needs_a_free_tap_and_no_rule_to_do_it() -> Result<()
                 );
             }
             let held = matches!(wait, "Orchard" | "GitHub");
+            let missing = matches!(wait, "no checks" | "nobody asked for a review");
+            assert_eq!(
+                asks,
+                (!automatic || missing) && !held,
+                "{wait}, rule={automatic}"
+            );
+            if missing {
+                let own = change.hold().await?;
+                assert!(
+                    !store
+                        .needs_owner_merge("home", &there, &change.kind, &Values::new(), 10)
+                        .await?
+                );
+                refused(change.taps(MERGE).await?, Refusal::Held);
+                done(change.ends(own).await?);
+                let mut same = good("one");
+                same.reading.fields = there.fields.clone();
+                change.reads(&same).await?;
+            }
             let tap = change.taps(MERGE).await?;
-            assert_eq!(asks, !automatic && !held, "{wait}, rule={automatic}");
             if held {
                 refused(tap, Refusal::Held);
             } else {
@@ -2596,5 +2632,62 @@ async fn the_merge_question_needs_a_free_tap_and_no_rule_to_do_it() -> Result<()
             }
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_checks_can_accept_a_step_but_cannot_review_it_for_a_merge() -> Result<()> {
+    let change = Change::open().await?;
+    let result = change.desk.accept(&change.task, 0).await?;
+    change.sent_result("one", &result).await?;
+    let store = &change.desk.store;
+    let asks = async || {
+        let there = store.artifact("home", &change.id).await?.unwrap().artifact;
+        store
+            .needs_owner_merge("home", &there, &change.kind, &Values::new(), 10)
+            .await
+    };
+    let not_checked = but(good("one"), "green", Some(Value::YesNo(false)));
+    let none = but(
+        not_checked.clone(),
+        "checks",
+        Some(Value::Text("none".into())),
+    );
+    change.reads(&none).await?;
+    assert!(
+        asks().await?,
+        "neither the source nor the project has a check"
+    );
+    change
+        .sql(
+            "UPDATE projects SET checks='[[\"test\",[\"true\"]]]';
+            INSERT INTO checks(space,project,files,name,state)
+                SELECT DISTINCT r.space,p.id,r.files,'test','pass' FROM results r, projects p",
+        )
+        .await?;
+    assert!(!asks().await?, "the project checked exactly what was sent");
+    let unreviewed = but(none, "approvals", Some(Value::Number(0.)));
+    change.reads(&unreviewed).await?;
+    accepted_by(&change, &result, "checks").await?;
+    change
+        .rests_as(Merging::Unreviewed, "the checks alone")
+        .await?;
+    assert!(asks().await?, "the checks cannot replace the owner");
+    let held = change.hold().await?;
+    assert!(!asks().await?, "a hold keeps the question away");
+    done(change.ends(held).await?);
+    change.reads(&unreviewed).await?;
+    assert!(asks().await?);
+    accepted_by(&change, &result, "owner").await?;
+    assert!(!asks().await?);
+    change
+        .reads(&but(
+            not_checked,
+            "checks",
+            Some(Value::Text("waiting".into())),
+        ))
+        .await?;
+    assert!(!asks().await?, "the source still has a check at work");
+    assert!(change.plan().await?.is_none());
     Ok(())
 }
