@@ -496,6 +496,14 @@ mod tests {
     }
 
     #[test]
+    fn a_listed_short_name_is_not_exact_even_when_paid_by_use() {
+        let (mut account, list) = claude();
+        account.billed = Billed::ByUse;
+        assert_eq!(model_state(&account, &list, "opus"), Model::Alias);
+        assert_eq!(model_state(&account, &list, "claude-opus-5"), Model::Known);
+    }
+
+    #[test]
     fn only_the_same_conversation_can_attest_its_model_without_a_list() {
         let (account, mut list) = claude();
         let old = "claude-opus-5";

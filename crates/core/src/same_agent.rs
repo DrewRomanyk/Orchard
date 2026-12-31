@@ -299,6 +299,25 @@ mod tests {
     }
 
     #[test]
+    fn the_short_name_of_a_conversation_keeps_its_recorded_model() {
+        let original = Some("claude-opus-5-6");
+        let short = Some("opus");
+        let last = Facts {
+            chosen: (short, short),
+            had: original,
+            ..GOOD
+        };
+        assert_eq!(next(Some(last)), Agent::Same);
+        assert_eq!(
+            next(Some(Facts {
+                chosen: (short, Some("claude-opus-6")),
+                ..last
+            })),
+            Agent::New(Why::OtherModel)
+        );
+    }
+
+    #[test]
     fn every_reason_has_a_name_and_words_of_its_own() {
         for (why, name, words) in WHY {
             assert_eq!(Why::named(name), Some(why));
