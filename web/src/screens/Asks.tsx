@@ -39,6 +39,7 @@ export interface Takes {
   by?: string;
   /** Its tool's list says which one that is. */
   listed?: true;
+  needsFullName?: true;
 }
 
 export function useAllTakes(agents: (Agent | null | undefined)[], accounts: Account[] | undefined): (Takes | undefined)[] {
@@ -57,9 +58,12 @@ export function useAllTakes(agents: (Agent | null | undefined)[], accounts: Acco
     const one = by === undefined ? defaultOf(list) : listed(by, list);
     const model = one ? exactName(one, list!) : by;
     const asks = { ...(model !== undefined && { model }), ...(effort !== undefined && { effort }) };
-    return { accountId: agent.accountId, ...(!same(asks, {}) && { asks }), ...(by !== undefined && { by }), ...(one && { listed: true }) };
+    const needsFullName = Boolean(path && by && !list?.length) || (one?.standsFor !== undefined && one.standsFor !== model);
+    return { accountId: agent.accountId, ...(needsFullName && { needsFullName: true as const }), ...(!same(asks, {}) && { asks }), ...(by !== undefined && { by }), ...(one && { listed: true }) };
   });
 }
+
+export const WAIT_FOR_NAME = "Wait for the full name of the model or choose another one.";
 
 export const useTakes = (agent: Agent | null | undefined, accounts: Account[] | undefined): Takes | undefined => useAllTakes([agent], accounts)[0];
 

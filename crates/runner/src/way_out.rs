@@ -863,6 +863,7 @@ pub(crate) fn why_not_there(server: &str, route: &Route, limit: Duration) -> Opt
         let what = format!("was not found within {} seconds", limit.as_secs());
         let text = no_answer(&next, &what, behind_a_proxy());
         return Some(WhyNot {
+            signed_out: false,
             text: text.trim_end_matches('.').into(),
             passing: true,
         });
@@ -878,6 +879,7 @@ fn elsewhere(next: &Next<'_>, kinds: &[Option<Reach>]) -> Option<WhyNot> {
     let now = kinds.iter().flatten().next();
     let now = now.map_or("nothing that a run may reach", |now| now.shown());
     Some(WhyNot {
+        signed_out: false,
         text: format!(
             "You confirmed {} as {}. Now it leads to {now}",
             next.shown(),

@@ -36,9 +36,10 @@ export function Limit({ account }: { account: Account }) {
 }
 
 /** What the owner still has to decide about the money before anything starts. Their yes is kept until then. */
-export function Unspent({ account: { name, budget } }: { account: Account }) {
-  if (budget === "not_set") return <p className="note">Nothing starts before you <a href={href(["accounts"])}>decide what <Inert text={name} /> may spend</a>.</p>;
-  if (budget === "spent") return <p className="note"><Inert text={name} /> has used up what you allowed. Nothing starts before you <a href={href(["accounts"])}>allow it more</a>.</p>;
+export function Unspent({ account: { name, budget }, step }: { account: Account; step?: string | undefined }) {
+  const waits = step ? <><Inert text={step} /> waits until you</> : "Nothing starts before you";
+  if (budget === "not_set") return <p className="note">{waits} <a href={href(["accounts"])}>decide what <Inert text={name} /> may spend</a>.</p>;
+  if (budget === "spent") return <p className="note"><Inert text={name} /> has used up what you allowed. {waits} <a href={href(["accounts"])}>allow it more</a>.</p>;
   return null;
 }
 

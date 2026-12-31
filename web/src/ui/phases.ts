@@ -1,10 +1,16 @@
-import type { ArtifactSummary, Designing, InboxItem, Optional, Phase, Project, Task, TaskArtifact, Workflow } from "../api/types.ts";
+import type { Agent, PlannedAgent, ArtifactSummary, Designing, InboxItem, Optional, Phase, Project, Task, TaskArtifact, Workflow } from "../api/types.ts";
 import type { LastRun } from "../talk/models.ts";
 import { counts, outside } from "./points.ts";
 import { nameOf as nameOfText } from "./design.ts";
 import { tabOf } from "./tabs.ts";
 import { isLast, isText, wayOf, type WayStep } from "./way.ts";
 import { count, currentTry, isRunning, UNNAMED } from "./words.ts";
+
+/** The same choice for a planned start, its receipt and any retry it covers. */
+export function agentFor(base: Agent & { agents?: PlannedAgent[] }, phase: string | undefined, choices: (PlannedAgent | { phaseId: string; takes: Agent })[] | undefined = base.agents): Agent {
+  const selected = choices?.find((one) => one.phaseId === phase);
+  return selected ? "takes" in selected ? selected.takes : selected : base;
+}
 
 /** One step in a phase of the timeline. What a workflow calls a phase, one run of an agent with its result, is a step here. */
 export interface PhaseStep {

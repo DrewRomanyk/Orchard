@@ -750,3 +750,21 @@ test("an ended approval keeps the other choices while the owner replaces a lost 
     agents: [{ phaseId: review!.id, accountId: "acc-codex", asks: { model: "gpt-small" } }],
   });
 });
+
+test("Who and what names the reviewer when only a retry is left", async ({ page, orchard }) => {
+  const task = orchard.mock.task("t-logs");
+  const [build, review] = task.phaseDetails;
+  build!.status = "done";
+  review!.status = "ready";
+  task.startsItself = { number: 3, holds: true, phaseIds: [review!.id], accountId: "acc-codex", agents: [{ phaseId: review!.id, accountId: "acc-claude", asks: { model: "claude-opus-5" } }], by: "owner", at: new Date().toISOString(), tries: 2, triesUsed: 0, says: "Review can try again." };
+  orchard.mock.world.accounts.find((a) => a.id === "acc-claude")!.budget = "no_limit";
+  orchard.mock.offers.set("acc-claude", [{ name: "claude-opus-5" }]);
+  orchard.mock.startApproved(task);
+  expect(task.startsItself?.phaseIds).toEqual([]);
+  await orchard.open("tasks/t-logs?phase=t-logs-review");
+  await page.getByText("What comes by itself after this").click();
+  const itself = page.getByRole("region", { name: "Starts by itself" });
+  await itself.getByText("Who and what", { exact: true }).click();
+  await expect(itself).toContainText("Claude Code");
+  await expect(itself).toContainText("claude-opus-5");
+});

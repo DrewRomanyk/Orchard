@@ -2459,7 +2459,17 @@ fn asks_both_tools() {
 #[test]
 fn a_tool_says_whether_its_answer_is_definite() {
     let dir = tempfile::tempdir().unwrap();
-    let why = |tool: &dyn Adapter| tool.available().why_not.map(|why| (why.text, why.passing));
+    let why = |tool: &dyn Adapter| {
+        tool.available().why_not.map(|why| {
+            assert_eq!(
+                why.signed_out,
+                why.text.contains("is signed out"),
+                "{}",
+                why.text
+            );
+            (why.text, why.passing)
+        })
+    };
     let codex = |rest: &str| {
         let program = program(&dir, rest);
         why(&Codex {

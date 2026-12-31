@@ -9,7 +9,7 @@ import { GROUPS, groupOf, phaseEdge, phaseInk, type State } from "../frame/state
 import { modelName } from "../talk/models.ts";
 import { Agent } from "../talk/Agent.tsx";
 import { Inert } from "../text/Text.tsx";
-import { asksAt, type PhaseStep, type TaskPhase } from "../ui/phases.ts";
+import { agentFor, asksAt, type PhaseStep, type TaskPhase } from "../ui/phases.ts";
 import { opensElsewhere } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { accountName, isRunning, stateWord } from "../ui/words.ts";
@@ -51,12 +51,12 @@ function wordOf(steps: { at: At; step?: PhaseStep }[]): string | undefined {
 /** The phases that the task has, each with its steps, so that one look says where it stands. Nothing here has to be opened. */
 export function Timeline({ task, phases, accounts, parts }: { task: Task; phases: TaskPhase[]; accounts: Account[] | undefined; parts: Record<TaskPhase["part"], { to: string; lead: () => void }> }) {
   const now = useStanding(task);
-  const agentFor = (step: PhaseStep) => {
+  const agentLine = (step: PhaseStep) => {
     const phase = step.phase;
     const approved = task.startsItself;
     if (!phase || !approved?.agents) return null;
     const planned = approved.holds && approved.phaseIds.includes(phase.id)
-      ? approved.agents.find((one) => one.phaseId === phase.id) ?? approved : undefined;
+      ? agentFor(approved, phase.id) : undefined;
     const choice = planned ?? phase.run;
     if (!choice) return null;
     const model = planned ? planned.asks?.model : phase.run?.models?.findLast((one) => one.answered)?.name;
@@ -79,7 +79,7 @@ export function Timeline({ task, phases, accounts, parts }: { task: Task; phases
         const own = part === "rollout" ? asks.get("rollout") ?? pull : pull;
         const says = wordOf([...all, ...(own ? [{ at: { is: "needs", state: own } } as const] : [])]);
         return (
-          <PhaseCard key={key} word={word} edge={says && phaseEdge[says]} steps={all.map(({ step, at }) => <Step key={step.key} step={step} at={at} agent={agentFor(step)} />)} head={<>
+          <PhaseCard key={key} word={word} edge={says && phaseEdge[says]} steps={all.map(({ step, at }) => <Step key={step.key} step={step} at={at} agent={agentLine(step)} />)} head={<>
             <h2 className="min-w-0 text-base font-semibold">
               <a href={parts[part].to} onClick={(event) => {
                 if (opensElsewhere(event)) return;

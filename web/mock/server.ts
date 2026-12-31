@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { agentFor } from "../src/ui/phases.ts";
 import type * as T from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
 import { aboutSays } from "../src/screens/about.ts";
@@ -954,8 +955,8 @@ export class Mock {
       }
       const phase = this.#nextByItself(task);
       if (!phase) return [];
-      const { number, at, agents } = task.startsItself!;
-      const { accountId, asks } = agents?.find((one) => one.phaseId === phase.id) ?? task.startsItself!;
+      const { number, at } = task.startsItself!;
+      const { accountId, asks } = agentFor(task.startsItself!, phase.id);
       const detail = this.#cannotStart(this.#account(accountId), asks);
       return [{ taskId: task.id, title: task.title, phaseId: phase.id, name: phase.name, accountId, approval: number, at, ...(detail && { detail }) }];
     });
@@ -2686,8 +2687,8 @@ export class Mock {
     const starts = task.startsItself;
     if (!starts) return;
     starts.phaseIds = starts.phaseIds.filter((one) => one !== phase.id);
-    if (!starts.phaseIds.length) delete task.startsItself;
-    else if (starts.holds && (starts.agents?.find((a) => a.phaseId === phase.id) ?? starts).accountId !== id) this.#endStarts(task, "a phase started on another account");
+    if (!starts.phaseIds.length && starts.triesUsed >= starts.tries) delete task.startsItself;
+    else if (starts.holds && agentFor(starts, phase.id).accountId !== id) this.#endStarts(task, "a phase started on another account");
   }
 
   /** What was on screen beside a yes that lets something start later. */
@@ -2785,7 +2786,7 @@ export class Mock {
     }
     const [starts, phase] = [task.startsItself, this.#nextByItself(task)];
     if (!starts || !phase || this.#held(task)) return;
-    const { accountId, asks } = starts.agents?.find((a) => a.phaseId === phase.id) ?? starts;
+    const { accountId, asks } = agentFor(starts, phase.id);
     const account = this.#account(accountId);
     const stuck = this.#cannotStart(account, asks);
     if (stuck) starts.stuck = stuck;
@@ -2810,7 +2811,7 @@ export class Mock {
     const after = before && before.status !== "done" ? before.name : undefined;
     const list = this.#listed(task);
     const holds = holding(list, place + 1, (on, until) => task.plan.waits[list.findIndex((w) => w.on === on && w.until === until)]!.reads);
-    const { name, budget, runsAs } = this.#account((starts.agents?.find((a) => a.phaseId === first!.id) ?? starts).accountId);
+    const { name, budget, runsAs } = this.#account(agentFor(starts, first!.id).accountId);
     const but = ["not_set", "spent"].includes(budget) ? ` But first decide what ${name} may spend. Until then nothing starts.` : "";
     const held = this.#held(task) ? " But the project is paused. Nothing starts before it goes on." : "";
     return { startsItself: { ...starts, says: `${startsWhen(first!.name, name, after, holds, starts.agents ? [] : later.map((p) => p.name), (id) => this.task(id).title)}${runsAs ? ` ${runsAs}` : ""}${but}${held}` } };

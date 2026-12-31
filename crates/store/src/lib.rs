@@ -85,7 +85,7 @@ pub use artifacts::{
     OwnAction, Seen, ToLook, WholeArtifact,
 };
 pub use beforehand::{
-    ByItself, GoesOnView, StartsByItself, StartsShown, StartsView, StepAgent, ToStart,
+    ByItself, GoesOnView, SignIn, StartsByItself, StartsShown, StartsView, StepAgent, ToStart,
 };
 pub use begin::{Begin, BegunWithLead, In};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
@@ -563,6 +563,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "TEXT CHECK (because IN ('budget', 'starts_from'))",
         ),
         ("beforehand", "lost_phase", "TEXT"),
+        ("beforehand_phases", "retired", "INTEGER NOT NULL DEFAULT 0 CHECK (retired IN (0, 1))"),
         ("beforehand_phases", "agent", "TEXT"),
         ("beforehand_phases", "person", "TEXT"),
         ("beforehand_phases", "model", "TEXT"),

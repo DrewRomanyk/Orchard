@@ -798,14 +798,14 @@ impl<'a> Look<'a> {
                 if !one.agents.is_empty()
                     && let Some(lost) = &one.lost
                     && let Some(step) = one.phases.iter().chain(&one.begun).find(|s| &s.id == lost)
-                    && matches!(why, Ended::Account | Ended::SignedIn)
+                    && matches!(why, Ended::Account | Ended::SignedIn | Ended::Budget)
                 {
                     let name = known.name_of(Step::Phase(step.position));
                     let account = &one.on(lost).name;
-                    let reason = if why == Ended::Account {
-                        "account changed"
-                    } else {
-                        "sign-in changed"
+                    let reason = match why {
+                        Ended::Account => "account changed",
+                        Ended::Budget => "budget changed",
+                        _ => "sign-in changed",
                     };
                     says = format!("{name} stopped automatic starts. The {account} {reason}.");
                 }
