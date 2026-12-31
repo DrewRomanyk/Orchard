@@ -48,6 +48,7 @@ export const read = {
   accounts: "/api/accounts" as Read<T.Account[]>,
   favorites: "/api/favorites" as Read<T.Favorite[]>,
   /** What an account's tool offers. The Host may ask the tool for it, so read it only where it is shown. */
+  stepPlan: (one: T.StepChoice) => `/api/step-plan?${new URLSearchParams({ ...one })}` as Read<T.StepPlan>,
   models: (id: T.Id) => `${account(id)}/models` as Read<T.Models>,
   left: (id: T.Id) => `${account(id)}/left` as Read<T.WhatIsLeft>,
   leftRuns: leftRuns as Read<T.LeftRun[]>,

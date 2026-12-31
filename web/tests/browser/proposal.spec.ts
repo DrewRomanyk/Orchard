@@ -652,7 +652,9 @@ test("a short name for a reviewer waits for the full name", async ({ page, orcha
   const late = new Promise<void>((done) => (answer = done));
   await page.route("**/api/accounts/acc-claude/models", async (route) => {
     await late;
-    await route.fulfill({ json: { models: [{ name: "opus", standsFor: "claude-opus-5" }] } });
+    const models = [{ name: "opus", standsFor: "claude-opus-5" }];
+    orchard.mock.offers.set("acc-claude", models);
+    await route.fulfill({ json: { models } });
   });
   await orchard.open(AT);
   await expect(page.getByRole("button", { name: /^Agent for Review:/ })).toBeVisible();
@@ -712,3 +714,49 @@ test("a signed-out step names the reviewer and offers the way to sign in", async
   await expect(task.getByRole("link", { name: "Agents and plans" })).toBeVisible();
   await expect(accept(page)).toHaveAccessibleDescription(/Choose an available agent for each step/);
 });
+
+test("the proposed account cannot disappear into the default without a new look", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  usual(orchard, "acc-codex", "model-a");
+  mock.proposes().tasks[0]!.starts!.suggestedModels = [{ step: "Review", model: "model-a" }];
+  mock.offers.set("acc-claude", [{ name: "model-a" }]);
+  await orchard.open(AT);
+  await expect(decide(page)).toContainText(/Review ·\s+Claude Code/);
+  mock.offers.set("acc-codex", [{ name: "model-a" }]);
+  mock.changed();
+  await expect(changed(page)).toContainText("the proposed account for a step");
+  await expect(accept(page)).toBeDisabled();
+});
+
+test("the unused task account holds back no step in the proposal", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  usual(orchard);
+  for (const line of mock.proposes().tasks.filter((one) => one.starts)) {
+    line.starts!.suggestedModels = line.starts!.phases.map((step) => ({ step, accountId: "acc-claude", model: "claude-opus-5" }));
+  }
+  mock.offers.set("acc-claude", [{ name: "claude-opus-5" }]);
+  mock.world.accounts.find((a) => a.id === "acc-claude")!.budget = "no_limit";
+  mock.world.accounts.find((a) => a.id === "acc-codex")!.budget = "not_set";
+  await orchard.open(AT);
+  await expect(decide(page)).toContainText(/Review ·\s+Claude Code/);
+  await expect(decide(page)).not.toContainText("Nothing starts");
+  await expect(decide(page)).not.toContainText("what Codex may spend");
+});
+
+for (const tool of ["antigravity", "claude"] as const) {
+  test(`the exact proposal model binds for ${tool} with no list or two aliases`, async ({ page, orchard }) => {
+    const { mock } = orchard;
+    usual(orchard);
+    const model = tool === "claude" ? "opus" : "gemini";
+    const account = mock.world.accounts.find((a) => a.id === "acc-claude")!;
+    account.kind = tool;
+    mock.proposes().tasks[0]!.starts!.suggestedModels = [{ step: "Review", accountId: account.id, model }];
+    mock.offers.set(account.id, tool === "claude" ? [model, "latest"].map((name) => ({ name, standsFor: "claude-opus-5" })) : []);
+    await orchard.open(AT);
+    await expect(page.getByRole("button", { name: /^Agent for Review:/ })).toBeVisible();
+    await expect(accept(page)).toBeEnabled();
+    await accept(page).click();
+    await expect.poll(() => lists(orchard).length).toBe(1);
+    expect(lists(orchard)[0]!.body["starts"]).toMatchObject([{ agents: [{ asks: { model: tool === "claude" ? "claude-opus-5" : model } }] }, {}]);
+  });
+}

@@ -259,7 +259,7 @@
           "to": "approved",
           "account": "claude",
           "asks": {
-            "model": "sonnet",
+            "model": "claude-sonnet-5-6",
             "effort": "medium"
           },
           "outcome": "A guest with a pass opens the door without anybody at the desk.",

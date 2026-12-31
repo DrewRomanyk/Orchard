@@ -56,9 +56,9 @@ export function useAllTakes(agents: (Agent | null | undefined)[], accounts: Acco
     const path = from[i];
     const list = path && lists[all.indexOf(path)]?.value?.models;
     const one = by === undefined ? defaultOf(list) : listed(by, list);
-    const model = one ? exactName(one, list!) : by;
+    const model = one?.standsFor ?? (one ? exactName(one, list!) : by);
     const asks = { ...(model !== undefined && { model }), ...(effort !== undefined && { effort }) };
-    const needsFullName = Boolean(path && by && !list?.length) || (one?.standsFor !== undefined && one.standsFor !== model);
+    const needsFullName = Boolean(path && by && !list?.length && accounts?.find((a) => a.id === agent.accountId)?.kind !== "antigravity") || (one?.standsFor !== undefined && one.standsFor !== model);
     return { accountId: agent.accountId, ...(needsFullName && { needsFullName: true as const }), ...(!same(asks, {}) && { asks }), ...(by !== undefined && { by }), ...(one && { listed: true }) };
   });
 }

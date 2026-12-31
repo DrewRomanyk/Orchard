@@ -121,7 +121,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const now = {
     revision, newest: latest.number, text: textAt(task, "design").newest?.text, publication: approvedOf(task), accepted: designing ? yesFor(task, DESIGNS) : undefined, plan: task.plan.version,
     sections: edit && [edit.protectedSections, edit.otherSections],
-    ...startingFacts(task, project, accounts, itself.usual, itself.agent.takes, phases, itself.chosen.agents),
+    ...startingFacts(task, project, accounts, itself.usual, itself.agent.takes, phases, itself.chosen.all),
     // Before the first approval the task has none of its own.
     checks: publication && known?.commands,
     // The same revision again has no `edit`, and closes them too.

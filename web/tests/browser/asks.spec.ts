@@ -768,3 +768,35 @@ test("Who and what names the reviewer when only a retry is left", async ({ page,
   await expect(itself).toContainText("Claude Code");
   await expect(itself).toContainText("claude-opus-5");
 });
+
+test("the unused task account holds back no step on the task", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = mock.task("t-logs");
+  task.suggestedModels = task.phaseDetails.map(({ name: step }) => ({ step, accountId: "acc-claude", model: "claude-opus-5" }));
+  mock.offers.set("acc-claude", [{ name: "claude-opus-5" }]);
+  mock.world.accounts.find((a) => a.id === "acc-claude")!.budget = "no_limit";
+  mock.world.accounts.find((a) => a.id === "acc-codex")!.budget = "not_set";
+  await orchard.open("tasks/t-logs");
+  const offer = await more(page, "Let phases start by themselves…");
+  await expect(offer.getByRole("button", { name: /^Agent for Review:/ })).toBeVisible();
+  await expect(offer).not.toContainText("Nothing starts");
+  await expect(offer).not.toContainText("what Codex may spend");
+});
+
+test("Who and what names a funded retry before a review that waits", async ({ page, orchard }) => {
+  const task = orchard.mock.task("t-logs");
+  const [build, review] = task.phaseDetails;
+  build!.status = "ready";
+  task.startsItself = { number: 3, holds: true, phaseIds: [build!.id, review!.id], accountId: "acc-codex", asks: { model: "gpt-large" }, agents: [{ phaseId: review!.id, accountId: "acc-claude", asks: { model: "claude-opus-5" } }], by: "owner", at: new Date().toISOString(), tries: 2, triesUsed: 0, says: "Build can try again. Review waits." };
+  orchard.mock.world.accounts.find((a) => a.id === "acc-claude")!.budget = "not_set";
+  orchard.mock.startApproved(task);
+  expect(task.startsItself?.phaseIds).toEqual([review!.id]);
+  await orchard.open("tasks/t-logs?phase=t-logs-build");
+  await page.getByText("What comes by itself after this").click();
+  const itself = page.getByRole("region", { name: "Starts by itself" });
+  await itself.getByText("Who and what", { exact: true }).click();
+  await expect(itself).toContainText("A retry of Build uses Codex.");
+  await expect(itself).toContainText("Review waits");
+  await expect(itself).toContainText("gpt-large");
+  await expect(itself).toContainText("claude-opus-5");
+});

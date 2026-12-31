@@ -785,9 +785,8 @@ impl<'a> Look<'a> {
     fn starts(&self, known: &Known) -> Option<StartsView> {
         let one = known.beforehand.as_ref()?;
         let next = one.phases.first();
-        let first = next.or(one.may_try())?;
-        let position = first.position;
-        let agent = one.on(&first.id);
+        let (first, agent, retry) = one.upcoming().next()?;
+        let position = next.unwrap_or(first).position;
         let says = match one.ended {
             Some(why) => {
                 let what = match next {
@@ -822,14 +821,17 @@ impl<'a> Look<'a> {
                 let before = before.find(|phase| phase.number < position);
                 let before = before.filter(|phase| !known.is_over(phase));
                 let before = before.map(|phase| &*phase.name);
-                let phases = one.phases.iter();
-                let mut steps = phases.map(|at| known.name_of(Step::Phase(at.position)));
                 let title = |id: &String| self.title(id);
-                let starts = steps.next().map(|step| {
-                    let later: Vec<_> = steps.collect();
+                let starts = next.map(|step| {
+                    let later: Vec<_> = one
+                        .phases
+                        .iter()
+                        .skip(1)
+                        .map(|at| known.name_of(Step::Phase(at.position)))
+                        .collect();
                     wait::starts(
-                        step,
-                        &agent.name,
+                        known.name_of(Step::Phase(step.position)),
+                        &one.on(&step.id).name,
                         before,
                         &holding,
                         if one.agents.is_empty() { &later } else { &[] },
@@ -838,13 +840,22 @@ impl<'a> Look<'a> {
                 });
                 let parts: Vec<_> = starts.into_iter().chain(one.says_tries()).collect();
                 let mut says = parts.join(" ");
+                if retry && !one.agents.is_empty() {
+                    let name = known.name_of(Step::Phase(first.position));
+                    says = format!("A retry of {name} uses {}. {says}", agent.name);
+                    for (step, on, _) in one.upcoming().filter(|(_, on, _)| !on.may_spend) {
+                        let name = known.name_of(Step::Phase(step.position));
+                        says +=
+                            &format!(" {name} waits until you decide what {} may spend.", on.name);
+                    }
+                }
                 if agent.signed_in.is_none() {
                     says += &format!(" {}", runs_as(&agent.name));
                 }
                 if known.held {
                     says += " But the project is paused. Nothing starts before it goes on.";
                 }
-                match agent.may_spend {
+                match agent.may_spend || (retry && !one.agents.is_empty()) {
                     true => says,
                     false => format!(
                         "{says} But first decide what {} may spend. Until then nothing starts.",
@@ -854,6 +865,18 @@ impl<'a> Look<'a> {
             }
         };
         Some(StartsView {
+            upcoming: one
+                .upcoming()
+                .map(|(phase, agent, again)| crate::beforehand::Upcoming {
+                    phase: phase.id.clone(),
+                    again,
+                    may_spend: agent.may_spend,
+                    agent: crate::Agent {
+                        account: agent.account.clone(),
+                        asks: agent.asks.clone(),
+                    },
+                })
+                .collect(),
             number: one.number,
             account: one.default.account.clone(),
             agents: one

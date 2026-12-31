@@ -1108,6 +1108,7 @@ const STILL: &[(&str, &str)] = &[
     ("forget_by_use", "about an account"),
     ("save_account", "about an account"),
     ("know_account", "about an account"),
+    ("observed_person", "about the sign-in on an account"),
     ("acted_before", "only reads"),
     ("accept_end", "about a run that ended"),
     ("add_to_end", "about a run that ended"),

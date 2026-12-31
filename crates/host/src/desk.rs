@@ -170,6 +170,7 @@ desk! {
         accounts() -> Vec<Account>;
         /// Asks its tool for them, unless it said so before. No request goes to a model.
         models(account: &str) -> Models;
+        step_plan(choice: StepChoice) -> StepPlan;
         /// The models that the owner marked, in the order in which they did.
         favorites() -> Vec<Favorite>;
         /// Asks its tool, at most once a minute. No request goes to a model.

@@ -1414,6 +1414,12 @@ fn the_lead_suggests_a_model_but_the_list_starts_only_the_owners_choice() {
     let mut body = accept_and_start(&host, list, &["quiet"], &Value::Null);
     body.as_object_mut().unwrap().remove("usual");
     body["starts"][0]["agents"] = json!([{"phaseId":"Review","accountId":STAND_IN,"signedIn":host.signed_in(STAND_IN),"asks":{"effort":"high"}}]);
+    let (_, why) = host.refused(&format!("{path}/accept"), &body);
+    assert!(why.contains("who starts each step"), "{why}");
+    body["starts"][0]["choices"] = json!([
+        {"phaseId":"Implement", "source":"task", "accountId":STAND_IN},
+        {"phaseId":"Review", "source":"owner", "accountId":STAND_IN, "effort":"high"}
+    ]);
     let accepted = host.tap(&format!("{path}/accept"), &body);
     assert_eq!(
         accepted[0]["tasks"][0]["starts"]["agents"][0]["asks"],

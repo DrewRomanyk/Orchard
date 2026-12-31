@@ -53,7 +53,7 @@ export function AcceptBrief({ view, off, write, edit }: { view: TaskView; off: s
   const { latest, untouched } = task.design;
   const now = {
     revision: brief.number, text: brief.text, newest: latest.number, accepted: yesFor(task, DESIGNS), plan: task.plan.version,
-    ...startingFacts(task, project, accounts, itself.usual, itself.agent.takes, phases, itself.chosen.agents),
+    ...startingFacts(task, project, accounts, itself.usual, itself.agent.takes, phases, itself.chosen.all),
     closes: task.requests.filter(({ state }) => state === "open").map(({ id, version, ask }) => ({ id, version, ask })),
     running: steps.filter(({ status }) => status === "working").map((one) => ({ id: one.id, name: one.name, accountId: one.run!.accountId, generation: one.run!.generation })),
     undoes: steps.filter(({ id }) => undoes.includes(id)).map(({ id, name }) => ({ id, name })),

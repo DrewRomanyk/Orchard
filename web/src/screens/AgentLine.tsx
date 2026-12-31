@@ -70,8 +70,9 @@ function useIfNew(account: Account | undefined, asks: Asks | undefined, goesOn: 
 }
 
 /** What the owner has to know about an agent before their tap starts it. Nothing of it is folded. */
-export function BeforeStart({ account, alone = false, short = false, step }: {
+export function BeforeStart({ account, alone = false, short = false, step, maySpend }: {
   step?: string | undefined;
+  maySpend?: boolean | undefined;
   account: Account;
   /** It starts while nobody looks on, so it needs a budget. */
   alone?: boolean;
@@ -84,7 +85,7 @@ export function BeforeStart({ account, alone = false, short = false, step }: {
       <RunsAs account={account} />
       <Limit account={account} />
       <Kept account={account} />
-      {alone && <><Bill account={account} /><Unspent account={account} step={step} /></>}
+      {alone && <><Bill account={account} />{!maySpend && <Unspent account={account} step={step} />}</>}
       {!short && hasLimits(account) && <LeftOn key={account.id} account={account} />}
     </>
   );
@@ -145,11 +146,13 @@ export const MayGo = ({ name }: { name: string }) =>
   <p className="text-sm text-muted-foreground">If <Inert text={name} /> does not list this model any more by then, nothing starts and you read why.</p>;
 
 /** Which agent starts, the way to choose another one, and what the owner has to know before the tap. */
-export function AgentLine({ steps, waitsFor, does, accounts, of, whyNot, phase, alone = false, short = false }: {
+export function AgentLine({ unused = false, maySpend, steps, waitsFor, does, accounts, of, whyNot, phase, alone = false, short = false }: {
   /** What the agent will do, see `whatItDoes`. Without it nobody knows what the choice is for. */
   does: string;
   steps?: ReactNode;
   waitsFor?: string | undefined;
+  unused?: boolean;
+  maySpend?: boolean | undefined;
   accounts: Account[] | undefined;
   of: AgentChoice;
   whyNot: (account: Account) => string | undefined;
@@ -182,12 +185,12 @@ export function AgentLine({ steps, waitsFor, does, accounts, of, whyNot, phase, 
         </div>
         {steps}
       </div>
-      {account && <NotListed account={account} asks={agent?.asks} alone={alone} />}
+      {account && !unused && <NotListed account={account} asks={agent?.asks} alone={alone} />}
       {account && takes && <IfNew account={account} asks={takes.asks} goesOn={goesOn} />}
       {account && takes && goesOn && !isSameAgent(goesOn, account.id, takes.asks) && <p className="note">With this choice a new agent takes over from the saved work.</p>}
       {keep && <Tick checked={keep.yes} onTick={keep.set}><span className="text-sm text-muted-foreground">Use for all new tasks in this project</span></Tick>}
-      {account && alone && !short && takes?.asks?.model !== undefined && <MayGo name={account.name} />}
-      {account && <BeforeStart account={account} alone={alone} short={short} step={waitsFor} />}
+      {account && !unused && alone && !short && takes?.asks?.model !== undefined && <MayGo name={account.name} />}
+      {account && !unused && <BeforeStart account={account} maySpend={maySpend} alone={alone} short={short} step={waitsFor} />}
       {/* Nobody knows yet whether it is ready, so asking can help. One that is signed out needs more than that. */}
       {account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
     </>

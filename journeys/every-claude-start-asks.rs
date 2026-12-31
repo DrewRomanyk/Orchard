@@ -993,8 +993,21 @@ fn one_approval_names_a_claude_plan_only_for_the_review() {
         "phaseId":phase(&shown, "Review")["id"], "accountId":CLAUDE,
         "signedIn":host.signed_in(CLAUDE)
     }]);
+    let choices = [BUILD, "Verify", "Review"].map(|step| {
+        json!({
+            "phaseId":phase(&shown,step)["id"], "accountId":STAND_IN,"source":"task"
+        })
+    });
+    starts["choices"] = json!(choices);
     body["startsItself"] = starts;
-    host.tap(&format!("/api/tasks/{task}/approve"), &body);
+    let path = format!("/api/tasks/{task}/approve");
+    // The list still says the task agent, but the start would use another account.
+    let (_, why) = host.refused(&path, &body);
+    assert!(why.contains("Who would start a step"), "{why}");
+    body["startsItself"]["choices"][2] = json!({
+        "phaseId":phase(&shown, "Review")["id"], "accountId":CLAUDE,"source":"owner"
+    });
+    host.tap(&path, &body);
     world.until_began(&[STAND_IN]);
     world.is_done(&task, BUILD);
     world.until_began(&[STAND_IN, STAND_IN]);

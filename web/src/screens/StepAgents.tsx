@@ -1,22 +1,20 @@
 import { useRef, useState } from "react";
-import type { Account, Agent, Id, Task, SuggestedModel, PlannedAgent } from "../api/types.ts";
+import type { Account, Agent, Id, Task, SuggestedModel, PlannedAgent, StepChoice, StepPlan } from "../api/types.ts";
 import { SearchMenu, SearchRows } from "../components/command.tsx";
 import { Inert } from "../text/Text.tsx";
 import { everyStep } from "../ui/optional.ts";
 import { href } from "../ui/route.ts";
 import { same } from "../ui/shown.ts";
 import * as paths from "../api/paths.ts";
-import { isGone, listed } from "../talk/models.ts";
 import { useDraft, useReads } from "../ui/use.ts";
 import { BeforeStart, NotListed } from "./AgentLine.tsx";
 import { WAIT_FOR_NAME, takesChanged, useAllTakes, type Takes } from "./Asks.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
-import { hasLimits } from "./whatIsLeft.ts";
 import { PaidBy } from "./Paid.tsx";
 
 interface Group { id: string; ids: Id[]; names: string[]; label: string }
 interface Step { id: string; name: string; sharesAgent?: boolean; partOf?: string }
-export interface PickedStep { phaseId: Id; takes: Takes; proposed: boolean; missing: boolean }
+export interface PickedStep { phaseId: Id; takes: Takes; proposed: boolean; missing: boolean; input: StepChoice; plan?: StepPlan; exception: boolean }
 export type Choices = Record<string, Agent | null>;
 
 interface Plan {
@@ -42,9 +40,12 @@ function conversations(steps: Step[]) {
 }
 
 export function changedSteps(was: PickedStep[], now: PickedStep[]) {
-  for (const { phaseId, takes, proposed } of now) {
+  for (const { phaseId, takes, proposed, input, plan } of now) {
     const before = was.find((one) => one.phaseId === phaseId);
-    if (before?.takes.accountId && proposed && before.takes.accountId !== takes.accountId) return "the proposed account for a step";
+    if (before?.plan && plan && proposed && before.proposed && same(before.input, input)) {
+      if (before.takes.accountId && before.takes.accountId !== takes.accountId) return "the proposed account for a step";
+      if (!same(before.plan.asks, plan.asks)) return "the model for a step";
+    }
     const why = takesChanged(before?.takes, takes);
     if (why) return why;
   }
@@ -52,40 +53,45 @@ export function changedSteps(was: PickedStep[], now: PickedStep[]) {
 }
 
 export function usePlans(plans: Plan[], accounts: Account[] | undefined) {
-  const findModel = plans.some((p) => p.suggestions?.some((s) => s.accountId === undefined));
-  const named = new Set(plans.flatMap((p) => [...p.suggestions ?? [], ...p.previous ?? [], ...Object.values(p.draft ?? {})].map((a) => a?.accountId)));
-  const available = accounts?.filter((a) => (findModel || named.has(a.id)) && hasLimits(a) && !a.plugin
-    && (a.available || a.limit !== undefined) && (a.signedIn !== undefined || a.runsAs !== undefined)) ?? [];
-  const offers = useReads(available.map(({ id }) => paths.read.models(id)));
-  const propose = (one: SuggestedModel, usual: Agent | undefined): Agent => {
-    const asks = { model: one.model };
-    if (one.accountId !== undefined) return { accountId: one.accountId, asks };
-    const offering = available.filter((_, i) => listed(one.model, offers[i]?.value?.models));
-    const preferred = offering.find((a) => a.id === usual?.accountId);
-    const only = offering.length === 1 && offering[0]!.signedIn !== undefined && offers.every((list) => list.value) && !accounts?.some((a) => a.asking);
-    return { accountId: preferred?.id ?? (only ? offering[0]!.id : ""), asks };
-  };
   const rows = plans.map(({ steps, previous, suggestions, usual, draft, set }) => conversations(steps).map((group) => {
     const old = previous?.find((one) => group.ids.includes(one.phaseId));
     const suggested = suggestions?.filter((one) => group.names.includes(one.step));
     const one = suggested?.find((a) => a.accountId !== undefined) ?? suggested?.[0];
-    const saved = old ? { accountId: old.accountId, ...(old.asks && { asks: old.asks }) } : one && propose(one, usual);
     const proposed = draft?.[group.id] === undefined;
-    const choice = proposed ? same(saved, usual) ? null : saved : draft?.[group.id];
+    const saved = old ? { accountId: old.accountId, ...(old.asks && { asks: old.asks }) }
+      : one && { accountId: one.accountId ?? usual?.accountId ?? "", asks: { model: one.model } };
+    const source = !proposed ? "owner" : old ? "previous" : !one ? "task" : one.accountId ? "lead" : "workflow";
+    const raw = (proposed ? saved : draft?.[group.id]) ?? usual;
     const pick = (agent: Agent | null) => set({ ...draft, [group.id]: same(agent, usual) ? null : agent });
-    return { ...group, choice, pick, proposed };
+    return { ...group, raw, source, usual, pick, proposed };
   }));
-  const takes = useAllTakes(rows.flatMap((group) => group.map((row) => row.choice)), accounts);
+  const flat = rows.flat();
+  const named = useAllTakes(flat.map((row) => row.source === "workflow" ? undefined : row.raw), accounts);
+  const inputs = flat.map(({ ids, source, raw }, i) => ({
+    phaseId: ids[0]!, source, accountId: raw?.accountId ?? "", ...raw?.asks,
+    ...(source !== "workflow" && raw?.asks?.model && named[i]?.listed && named[i]?.asks),
+  }));
+  const answers = useReads(inputs.map(paths.read.stepPlan));
   let index = 0;
-  return rows.map((rows) => {
-    const agents = rows.flatMap(({ ids, proposed }) => {
-      const choice = takes[index++];
-      if (!choice) return [];
-      const list = offers[available.findIndex((one) => one.id === choice.accountId)]?.value;
-      const missing = isGone(choice.asks?.model, list);
-      return ids.map((phaseId) => ({ phaseId, takes: choice, proposed, missing }));
+  return rows.map((groups) => {
+    const all: PickedStep[] = [];
+    const shown = groups.map((row) => {
+      const { raw, ids, usual, proposed, source } = row;
+      const i = index++, input = inputs[i]!, plan = answers[i]?.value;
+      const local = named[i];
+      const agent = plan ? { accountId: plan.accountId, ...(plan.asks && { asks: plan.asks }) } : raw;
+      const exception = source !== "task" && (source === "workflow" || !same(raw, usual)) && !same(agent, usual);
+      const choice = exception ? agent : null;
+      if (agent) {
+        const pending = !plan || plan.needsFullName || local?.needsFullName;
+        const takes = { ...local, ...agent, ...(!plan && local?.listed && local.asks && { asks: local.asks }), ...(pending && { needsFullName: true as const }) };
+        for (const phaseId of ids) {
+          all.push({ phaseId, takes, proposed, missing: Boolean(plan?.missing), input: { ...input, phaseId }, ...(plan && { plan: { ...plan, phaseId } }), exception });
+        }
+      }
+      return { ...row, choice };
     });
-    return { rows, agents };
+    return { rows: shown, all, agents: all.filter((one) => one.exception) };
   });
 }
 
@@ -123,7 +129,7 @@ export function StepAgents({ of, accounts, usual, whyNot, inline = false }: {
         {choice && !account && <p className="note col-span-full"><Inert text={choice.asks?.model ?? choice.accountId} /> · Choose an account.</p>}
         {account && whyNot(account) && <p className="note col-span-full"><Inert text={label} /> needs <Inert text={account.name} />. <Inert text={whyNot(account)!} /> <a href={href(["accounts"])}>Agents and plans</a></p>}
         {of.agents.some(({ phaseId, takes }) => takes.needsFullName && ids.includes(phaseId)) && <p className="note col-span-full">{WAIT_FOR_NAME}</p>}
-        {account && <div className="col-span-full grid gap-1 empty:hidden"><NotListed account={account} asks={choice?.asks} alone /><BeforeStart account={account} alone short step={label} /></div>}
+        {account && <div className="col-span-full grid gap-1 empty:hidden"><NotListed account={account} asks={choice?.asks} alone /><BeforeStart account={account} alone short step={label} maySpend={of.all.find((one) => ids.includes(one.phaseId))?.plan?.maySpend} /></div>}
       </div>;
     })}
     {left.length > 0 && <>

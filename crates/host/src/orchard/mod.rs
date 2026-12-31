@@ -62,6 +62,7 @@ mod runs;
 mod sending;
 mod show;
 mod steering;
+mod step_plan;
 mod storage;
 mod threads;
 mod tool_logs;

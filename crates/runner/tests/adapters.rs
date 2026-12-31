@@ -2497,6 +2497,12 @@ fn a_tool_says_whether_its_answer_is_definite() {
     assert_eq!(codex("echo Not logged in >&2; exit 1"), definite(out));
     let unclear = "Codex did not say whether it is signed in";
     assert_eq!(codex("exit 3"), passing(unclear));
+    assert_eq!(codex("echo unexpected"), passing(unclear));
+    assert_eq!(codex("echo Not logged in yet; exit 1"), passing(unclear));
+    assert_eq!(
+        codex("echo Logged in using an API key"),
+        definite("Codex is not signed in with ChatGPT")
+    );
 
     let plan = r#"echo '{"loggedIn": true, "authMethod": "claude.ai"}'"#;
     assert_eq!(claude(plan), None);
@@ -2516,6 +2522,13 @@ fn a_tool_says_whether_its_answer_is_definite() {
     assert_eq!(claude(r#"echo '{"loggedIn": false}'"#), definite(out));
     let unclear = "Claude Code did not say whether it is signed in";
     assert_eq!(claude("exit 3"), passing(unclear));
+    for said in [
+        "{}",
+        r#"{"loggedIn":true}"#,
+        r#"{"loggedIn":true,"authMethod":"other"}"#,
+    ] {
+        assert_eq!(claude(&format!("echo '{said}'")), passing(unclear));
+    }
 
     let setup = |servers: &str, plugins: &str, models: &str| {
         agy(&format!(

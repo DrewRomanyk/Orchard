@@ -935,6 +935,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "deleted",
             "end_old_drafts",
             "know_account",
+            "observed_person",
             "save_account",
             "name_conversation",
             "conversation_asks_for",

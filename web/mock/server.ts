@@ -1178,6 +1178,25 @@ export class Mock {
   }
 
   /** What each account's tool offers. One without a list does not say. */
+  #stepPlan(query: URLSearchParams): T.StepPlan {
+    const { phaseId, source, accountId, model, effort } = Object.fromEntries(query) as unknown as T.StepChoice;
+    const listed = (a: T.Account) => this.offers.get(a.id) ?? [];
+    const match = (a: T.Account) => listed(a).find((one) => model === undefined ? one.isDefault : one.name === model || one.standsFor === model);
+    const can = (a: T.Account) => (a.available || a.limit) && !a.plugin && (a.signedIn !== undefined || a.runsAs);
+    const choices = this.world.accounts.filter((a) => can(a) && match(a));
+    const selected = source === "workflow" ? choices.find((a) => a.id === accountId)
+      ?? (choices.length === 1 && choices[0]?.signedIn && !this.world.accounts.some((a) => a.asking) ? choices[0] : undefined)
+      : this.world.accounts.find((a) => a.id === accountId);
+    const item = selected && match(selected);
+    const exact = item?.standsFor ?? item?.name ?? model;
+    return { phaseId, source, accountId: selected?.id ?? (source === "workflow" ? "" : accountId),
+      maySpend: selected?.budget === "no_limit" || selected?.budget === "left",
+      ...((exact || effort) && { asks: { ...(exact && { model: exact }), ...(effort && { effort }) } }),
+      ...(!selected || !can(selected) ? { blocked: selected?.why ?? "Choose an account." } : {}),
+      ...(selected && model && !item && listed(selected).length > 0 && { missing: true }),
+    };
+  }
+
   #models({ id, name }: T.Account): T.Models {
     this.askedForModels += 1;
     this.modelsAskedOf.add(id);
@@ -1291,6 +1310,7 @@ export class Mock {
     if (kind === "folders") return this.#folders(query.get("at") ?? "/Users/drew/code");
     if (kind === "new-folder") return { path: this.#freeFolder(query.get("name") ?? "") } satisfies T.NewFolder;
     if (kind === "inbox") return this.#inbox();
+    if (kind === "step-plan") return this.#stepPlan(query);
     if (kind === "accounts" && part === "models") return this.#models(this.#account(id));
     if (kind === "accounts" && part === "left") return this.#left(this.#account(id).id);
     if (kind === "accounts" && part === "budget") return this.#allowing(this.#account(id));
@@ -2817,9 +2837,15 @@ export class Mock {
     const list = this.#listed(task);
     const holds = holding(list, place + 1, (on, until) => task.plan.waits[list.findIndex((w) => w.on === on && w.until === until)]!.reads);
     const { name, budget, runsAs } = this.#account(agentFor(starts, first!.id).accountId);
-    const but = ["not_set", "spent"].includes(budget) ? ` But first decide what ${name} may spend. Until then nothing starts.` : "";
+    const retry = starts.triesUsed < starts.tries && before?.run && before.status !== "done" ? [before] : [];
+    const upcoming = [...retry, first!, ...later].map((p) => {
+      const agent = agentFor(starts, p.id);
+      return { phaseId: p.id, source: retry.includes(p) ? "retry" : "approved", ...agent, maySpend: !this.#maySpend(this.#account(agent.accountId)) };
+    });
+    const also = retry.map((p) => `A retry of ${p.name} uses ${this.#account(agentFor(starts, p.id).accountId).name}. `).join("");
+    const but = ["not_set", "spent"].includes(budget) ? retry.length ? ` ${first!.name} waits until you decide what ${name} may spend.` : ` But first decide what ${name} may spend. Until then nothing starts.` : "";
     const held = this.#held(task) ? " But the project is paused. Nothing starts before it goes on." : "";
-    return { startsItself: { ...starts, says: `${startsWhen(first!.name, name, after, holds, starts.agents ? [] : later.map((p) => p.name), (id) => this.task(id).title)}${runsAs ? ` ${runsAs}` : ""}${but}${held}` } };
+    return { startsItself: { ...starts, ...(starts.agents && { upcoming }), says: `${also}${startsWhen(first!.name, name, after, holds, starts.agents ? [] : later.map((p) => p.name), (id) => this.task(id).title)}${runsAs ? ` ${runsAs}` : ""}${but}${held}` } };
   }
 
   #unblock(task: T.Task): void {

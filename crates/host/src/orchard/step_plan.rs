@@ -1,0 +1,273 @@
+//! The same answer before approval and when the owner taps. A workflow suggests only
+//! a model. A named account, even one that disappeared, never moves to a different plan.
+
+use super::{Orchard, Reply, SPACE, blocking, owner::outdated};
+use crate::types::{Account, AccountKind, Asks, OfferedModel, StepAgent, StepChoice, StepPlan};
+use orchard_store::Tap;
+
+fn unavailable(account: &Account) -> Option<String> {
+    if account.plugin.is_some() || (!account.available && account.limit.is_none()) {
+        return Some(
+            account
+                .why
+                .clone()
+                .unwrap_or_else(|| "Choose an available account.".into()),
+        );
+    }
+    (account.signed_in.is_none() && account.runs_as.is_none())
+        .then(|| "The tool has not said who is signed in.".into())
+}
+
+fn offered(models: &[OfferedModel], name: Option<&str>) -> Option<usize> {
+    match name {
+        None => models.iter().position(|one| one.is_default == Some(true)),
+        Some(name) => models.iter().position(|one| one.name == name).or_else(|| {
+            models
+                .iter()
+                .position(|one| one.stands_for.as_deref() == Some(name))
+        }),
+    }
+}
+
+fn resolve(choice: &StepChoice, accounts: &[(Account, Vec<OfferedModel>)]) -> StepPlan {
+    let named = choice.model.as_deref();
+    let usual = accounts
+        .iter()
+        .find(|(account, _)| account.id == choice.account_id);
+    let picked = if choice.source == "workflow" {
+        let mut available = accounts.iter().filter(|(account, list)| {
+            unavailable(account).is_none() && offered(list, named).is_some()
+        });
+        let preferred = available.clone().find(|(a, _)| a.id == choice.account_id);
+        preferred.or_else(|| {
+            let one = available.next()?;
+            (available.next().is_none()
+                && one.0.signed_in.is_some()
+                && !accounts.iter().any(|(a, _)| a.asking == Some(true)))
+            .then_some(one)
+        })
+    } else {
+        usual
+    };
+    let mut plan = StepPlan {
+        phase_id: choice.phase_id.clone(),
+        source: choice.source.clone(),
+        account_id: if choice.source == "workflow" {
+            String::new()
+        } else {
+            choice.account_id.clone()
+        },
+        asks: None,
+        may_spend: false,
+        missing: None,
+        needs_full_name: None,
+        blocked: None,
+    };
+    let mut model = choice.model.clone();
+    if let Some((account, list)) = picked {
+        plan.account_id.clone_from(&account.id);
+        plan.blocked = unavailable(account);
+        plan.may_spend =
+            super::beforehand::spending(&account.name, super::show::spending(account.budget))
+                .is_ok();
+        if let Some(index) = offered(list, named) {
+            let one = &list[index];
+            model = Some(one.stands_for.as_ref().unwrap_or(&one.name).clone());
+        } else if let Some(name) = named {
+            plan.missing = (!list.is_empty()).then_some(true);
+            let short = name.strip_suffix("[1m]").unwrap_or(name);
+            plan.needs_full_name = (list.is_empty()
+                && matches!(account.kind, AccountKind::Codex | AccountKind::Claude)
+                && short.bytes().all(|c| c.is_ascii_lowercase()))
+            .then_some(true);
+        }
+    } else {
+        plan.blocked = Some("Choose an account.".into());
+    }
+    if model.is_some() || choice.effort.is_some() {
+        plan.asks = Some(Asks {
+            model,
+            effort: choice.effort.clone(),
+        });
+    }
+    plan
+}
+
+fn matches_shown(plan: &StepPlan, shown: (&str, Option<&Asks>)) -> bool {
+    plan.blocked.is_none()
+        && plan.missing.is_none()
+        && plan.needs_full_name.is_none()
+        && (plan.account_id.as_str(), plan.asks.as_ref()) == shown
+}
+
+impl Orchard {
+    pub(super) async fn resolve_step(&self, choice: &StepChoice) -> Reply<StepPlan> {
+        let all = self.store.accounts(SPACE).await?;
+        let accounts = all
+            .iter()
+            .filter(|a| choice.source == "workflow" || a.id == choice.account_id)
+            .map(|a| self.tools.show(a, &all))
+            .collect::<Vec<_>>();
+        let orchard = self.clone();
+        let choice = choice.clone();
+        blocking(move || {
+            let offers = accounts
+                .into_iter()
+                .map(|account| {
+                    let list = if unavailable(&account).is_none()
+                        && account.kind != AccountKind::StandIn
+                    {
+                        orchard.tools.models(&account.id).models
+                    } else {
+                        vec![]
+                    };
+                    (account, list)
+                })
+                .collect::<Vec<_>>();
+            resolve(&choice, &offers)
+        })
+        .await
+    }
+
+    /// An older page just named the task agent. Its explicit choices still go through
+    /// the same checks on sign-in, account, model, workflow and step membership.
+    pub(super) async fn check_plan(
+        &self,
+        tap: Tap<'_>,
+        choices: Option<&[StepChoice]>,
+        phases: &[String],
+        default: (&str, Option<&Asks>),
+        agents: Option<&[StepAgent]>,
+    ) -> Reply<()> {
+        let Some(choices) = choices else {
+            return if agents.is_none() || self.store.was_made(tap).await? {
+                Ok(())
+            } else {
+                Err(outdated("The list does not say who starts each step."))
+            };
+        };
+        if self.store.was_made(tap).await? {
+            return Ok(());
+        }
+        let changed = || outdated("Who would start a step has changed.");
+        if !choices.iter().map(|c| &c.phase_id).eq(phases) {
+            return Err(changed());
+        }
+        for choice in choices {
+            if !matches!(
+                choice.source.as_str(),
+                "owner" | "task" | "workflow" | "lead" | "previous"
+            ) || (matches!(choice.source.as_str(), "workflow" | "task")
+                && choice.account_id != default.0)
+            {
+                return Err(changed());
+            }
+            let plan = self.resolve_step(choice).await?;
+            let shown = agents
+                .unwrap_or_default()
+                .iter()
+                .find(|a| a.phase_id == choice.phase_id)
+                .map_or(default, |a| (a.account_id.as_str(), a.asks.as_ref()));
+            if !matches_shown(&plan, shown) {
+                return Err(changed());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::orchard::{accounts::Tools, beforehand::may_spend};
+    use orchard_core::{AccountKind as Kind, Budget};
+    use orchard_store::AccountView;
+    use std::path::Path;
+
+    #[test]
+    fn the_agent_shown_and_the_one_that_may_start_agree() {
+        let scripts = tempfile::tempdir().unwrap();
+        let tools = Tools::of_demo(Path::new("/orchard"), scripts.path());
+        let view = |id: &str, budget| AccountView {
+            id: id.into(),
+            name: id.into(),
+            kind: Kind::Claude,
+            budget,
+            balanced: false,
+            by_use: None,
+            plugin: None,
+            limit: None,
+            at_limit: None,
+            keeps: None,
+        };
+        let offers = || {
+            ["opus", "latest"]
+                .into_iter()
+                .map(|name| OfferedModel {
+                    name: name.into(),
+                    title: None,
+                    stands_for: Some("claude-opus-5".into()),
+                    efforts: None,
+                    is_default: None,
+                })
+                .collect::<Vec<_>>()
+        };
+        for source in ["task", "owner"] {
+            for listed in [true, false] {
+                for identity in ["in", "out", "unknown"] {
+                    for budget in [Budget::NoLimit, Budget::NotSet] {
+                        let id = if source == "task" { "codex" } else { "claude" };
+                        let selected = view(id, budget);
+                        let mut account = tools.show(&selected, &[]);
+                        account.available = identity != "out";
+                        account.signed_in = (identity == "in").then(|| "person".into());
+                        account.runs_as = None;
+                        let mut accounts = vec![(account, if listed { offers() } else { vec![] })];
+                        if source == "owner" {
+                            accounts
+                                .push((tools.show(&view("codex", Budget::NoLimit), &[]), offers()));
+                        }
+                        let choice = StepChoice {
+                            phase_id: "Review".into(),
+                            source: source.into(),
+                            account_id: id.into(),
+                            model: Some(if listed { "opus" } else { "claude-opus-5" }.into()),
+                            effort: Some("high".into()),
+                        };
+                        let plan = resolve(&choice, &accounts);
+                        let asks = Asks {
+                            model: Some("claude-opus-5".into()),
+                            effort: Some("high".into()),
+                        };
+                        assert_eq!(plan.account_id, id);
+                        assert_eq!(plan.asks.as_ref(), Some(&asks));
+                        assert_eq!(matches_shown(&plan, (id, Some(&asks))), identity == "in");
+                        assert_eq!(plan.may_spend, may_spend(&selected).is_ok());
+                        assert_eq!(
+                            plan.blocked.is_none() && plan.may_spend,
+                            identity == "in" && budget == Budget::NoLimit
+                        );
+                        assert!(!matches_shown(&plan, ("other", Some(&asks))));
+                        assert!(!matches_shown(&plan, (id, None)));
+                    }
+                }
+            }
+        }
+        let suggested = StepChoice {
+            phase_id: "Review".into(),
+            source: "workflow".into(),
+            account_id: "codex".into(),
+            model: Some("opus".into()),
+            effort: None,
+        };
+        let mut accounts = [("codex", vec![]), ("claude", offers())]
+            .map(|(id, list)| (tools.show(&view(id, Budget::NoLimit), &[]), list));
+        let was = resolve(&suggested, &accounts);
+        assert_eq!(was.account_id, "claude");
+        accounts[0].1 = offers();
+        assert!(!matches_shown(
+            &resolve(&suggested, &accounts),
+            (&was.account_id, was.asks.as_ref())
+        ));
+    }
+}

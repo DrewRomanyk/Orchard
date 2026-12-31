@@ -338,16 +338,21 @@ impl Adapter for Claude {
             Some(format!("{email} {team}"))
         });
         let why_not = match status {
-            None => Some(WhyNot::passing(
-                "Claude Code did not say whether it is signed in",
-            )),
-            Some(s) if s["loggedIn"] != true => Some(WhyNot::signed_out(
+            Some(s) if s["loggedIn"] == false => Some(WhyNot::signed_out(
                 "Claude Code is signed out. Run claude auth login",
             )),
-            Some(s) if at(&s, "/authMethod") != "claude.ai" => Some(WhyNot::signed_out(
-                "Claude Code is not signed in with a Claude plan",
+            Some(s) if s["loggedIn"] == true && at(&s, "/authMethod") == "claude.ai" => None,
+            Some(s)
+                if s["loggedIn"] == true
+                    && matches!(at(&s, "/authMethod"), "api_key_helper" | "api_key") =>
+            {
+                Some(WhyNot::definite(
+                    "Claude Code is not signed in with a Claude plan",
+                ))
+            }
+            _ => Some(WhyNot::passing(
+                "Claude Code did not say whether it is signed in",
             )),
-            Some(_) => None,
         };
         let why_not = gateway::of_claude(&self.program).why_not("Claude Code", why_not);
         Availability {

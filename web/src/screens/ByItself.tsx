@@ -26,6 +26,7 @@ interface Chosen {
   phaseIds: Id[];
   tries: number;
   agents: PickedStep[];
+  all: PickedStep[];
   needsFullName: boolean;
 }
 
@@ -93,12 +94,13 @@ export function starting(was: ReturnType<typeof startingFacts>, chosen: Chosen):
   const { accountId } = chosen;
   const account = was.accounts?.find((a) => a.id === accountId);
   if (!account || accountId === undefined || !was.from) return undefined;
-  const agents = was.agents.flatMap(({ phaseId, takes }) => {
+  const overrides = was.agents.filter((one) => one.exception);
+  const agents = overrides.flatMap(({ phaseId, takes }) => {
     const on = was.accounts?.find(({ id }) => id === takes.accountId);
     return on ? [{ phaseId, ...chosenAccount(on), ...sentAsks(takes) }] : [];
   });
-  if (agents.length !== was.agents.length) return undefined;
-  return { ...(agents.length > 0 && { agents }), ...chosenAccount(account), ...sentAsks(was.takes), phases: was.phases.flatMap(({ id, generation }) => (chosen.phaseIds.includes(id) ? [{ phaseId: id, generation }] : [])), before: was.before, ...was.pause, ...was.from, tries: chosen.tries };
+  if (agents.length !== overrides.length) return undefined;
+  return { choices: was.agents.map((one) => one.input), ...(agents.length > 0 && { agents }), ...chosenAccount(account), ...sentAsks(was.takes), phases: was.phases.flatMap(({ id, generation }) => (chosen.phaseIds.includes(id) ? [{ phaseId: id, generation }] : [])), before: was.before, ...was.pause, ...was.from, tries: chosen.tries };
 }
 
 /** Why nothing can start by itself on an account now. What it may spend counts only once something would start. */
@@ -110,12 +112,12 @@ export const whyNotItself = (account: Account): string | undefined =>
 /** Why nothing can start by itself with this choice. */
 export function whyNotStarting(project: Project | undefined, chosen: Chosen, accounts: Account[] | undefined): string | undefined {
   const account = accounts?.find((a) => a.id === chosen.accountId);
-  if (chosen.needsFullName || chosen.agents.some(({ takes }) => takes.needsFullName)) return WAIT_FOR_NAME;
-  for (const { takes, missing } of chosen.agents) {
+  if (chosen.needsFullName || chosen.all.some(({ takes }) => takes.needsFullName)) return WAIT_FOR_NAME;
+  for (const { takes, missing, plan } of chosen.agents) {
     if (missing) return "Choose a listed model for the step.";
     const step = accounts?.find((one) => one.id === takes.accountId);
     if (!step) return "Choose another agent for the step.";
-    const why = whyNotItself(step);
+    const why = whyNotItself(step) ?? plan?.blocked;
     if (why) return why;
   }
   return !project ? NO_BRANCHES : chosen.phaseIds.length === 0 ? "Choose a phase first."
@@ -133,7 +135,7 @@ export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfin
   const known = useUsual(view, whyNotItself, task.startsItself?.agents ? undefined : first);
   const agent = useAgent(`itself ${task.id}`, known, project, view.accounts, begins && lastOfAgent(task, begins));
   const steps = useStepAgents(task, phaseIds, agent.agent, view.accounts);
-  const chosen: Chosen = { needsFullName: Boolean(agent.takes?.needsFullName), agents: steps.agents, accountId: agent.accountId, phaseIds, tries };
+  const chosen: Chosen = { needsFullName: Boolean(agent.takes?.needsFullName), agents: steps.agents, all: steps.all, accountId: agent.accountId, phaseIds, tries };
   return { steps, phases, chosen, agent, ...known, not, leaveOut, setTries };
 }
 
@@ -170,7 +172,7 @@ export function Starting({ task, accounts, held, goesOn = false, all = task.phas
   };
   return (
     <>
-      <AgentLine waitsFor={chosen.agents.length ? first?.name : undefined} steps={<StepAgents inline of={choices} accounts={accounts} usual={agent.agent} whyNot={whyNotItself} />} short={task.designing !== undefined && !goesOn} does={chosen.agents.length ? "Task agent" : whatItDoes(task, all.filter(inherits))} alone accounts={accounts} of={agent} phase={first} whyNot={whyNotItself} />
+      <AgentLine maySpend={chosen.all.find((one) => !one.exception)?.plan?.maySpend} unused={chosen.phaseIds.length > 0 && !all.some(inherits)} waitsFor={chosen.agents.length ? first?.name : undefined} steps={<StepAgents inline of={choices} accounts={accounts} usual={agent.agent} whyNot={whyNotItself} />} short={task.designing !== undefined && !goesOn} does={chosen.agents.length ? "Task agent" : whatItDoes(task, all.filter(inherits))} alone accounts={accounts} of={agent} phase={first} whyNot={whyNotItself} />
       {account && agent.takes && steps.slice(1).map((step) => {
         const last = goesOn ? lastOfAgent(task, step) : undefined;
         if (asks?.model !== undefined) return last && !isSameAgent(last, account.id, asks) && <p key={step.id} className="note">With this choice a new agent takes over <Inert text={step.name} /> from the saved work.</p>;
@@ -191,7 +193,7 @@ export function Starting({ task, accounts, held, goesOn = false, all = task.phas
 export function StartsItself({ task, accounts, retry }: { retry?: Id; task: Task; accounts: Account[] | undefined }) {
   const now = task.startsItself;
   if (!now?.holds) return null;
-  const next = agentFor(now, now.phaseIds[0] ?? retry);
+  const next = now.upcoming?.[0] ?? agentFor(now, retry ?? now.phaseIds[0]);
   const goesOn = task.phaseDetails.some((step) => now.phaseIds.includes(step.id) && (step.sharesAgent || step.sameAgent));
   return (
     <section aria-label="Starts by itself" id="itself" tabIndex={-1} className="grid grid-cols-[minmax(0,1fr)] gap-3">
@@ -200,9 +202,15 @@ export function StartsItself({ task, accounts, retry }: { retry?: Id; task: Task
       <AskMeFirst task={task} number={now.number} focus="title" />
       <More title="Who and what">{() => (
         <Facts rows={[
-          ["Agent", <Inert text={accountName(accounts, next.accountId)} />],
+          ...(now.upcoming && now.upcoming.length > 1 ? now.upcoming.map((step): [string, ReactNode] => {
+            const phase = task.phaseDetails.find((one) => one.id === step.phaseId);
+            const name = accountName(accounts, step.accountId);
+            return [`${phase?.name ?? step.phaseId}${step.source === "retry" ? " retry" : ""}`,
+              <><Inert text={name} /> · <InWords asks={step.asks ?? {}} name={name} />
+                {step.blocked ? <> · <Inert text={step.blocked} /></> : !step.maySpend && " · Waiting for a budget"}</>];
+          }) : [["Agent", <Inert text={accountName(accounts, next.accountId)} />] as [string, ReactNode]]),
           // Only the stand-in has no model.
-          ...(next.asks || accounts?.some((one) => one.id === next.accountId && one.kind !== "stand_in")
+          ...((now.upcoming?.length ?? 0) < 2 && (next.asks || accounts?.some((one) => one.id === next.accountId && one.kind !== "stand_in"))
             ? [["Model", <><InWords asks={next.asks ?? {}} name={accountName(accounts, next.accountId)} />{next.asks?.model === undefined && goesOn && ". An agent that goes on keeps its model."}</>] as [string, ReactNode]] : []),
           [task.phaseDetails.some(({ id, designs }) => designs && now.phaseIds.includes(id)) ? "Sent" : "Approved", <>by you, <When at={now.at} /></>],
         ]} />
@@ -229,7 +237,7 @@ export function Arrange({ view }: { view: Pick<TaskView, "task" | "project" | "p
   const phases = unstarted(task);
   const itself = useStarting(view, phases, task.phaseDetails.find((p) => p.id === phases[0]?.id));
   const { chosen, agent: { draft, takes, picked, keeps, receipt }, usual, sure, not, leaveOut } = itself;
-  const shown = useShown(accounts && sure && (project || projectUnread) ? { ...startingFacts(task, project, accounts, usual, takes, phases, chosen.agents), design: approved(task), newest: task.design.latest.number, plan: task.plan.version } : undefined, {
+  const shown = useShown(accounts && sure && (project || projectUnread) ? { ...startingFacts(task, project, accounts, usual, takes, phases, chosen.all), design: approved(task), newest: task.design.latest.number, plan: task.plan.version } : undefined, {
     ...startingNames(chosen, picked), design: designChanged, newest: "the newest revision", plan: "what this task waits for",
   });
   return (

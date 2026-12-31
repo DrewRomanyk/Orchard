@@ -195,6 +195,11 @@ impl OwnerDesk for Desk {
         Ok(samples::pull_request())
     }
 
+    async fn step_plan(&self, choice: StepChoice) -> Reply<StepPlan> {
+        self.note(format!("step_plan {}", choice.phase_id));
+        Ok(samples::step_plan())
+    }
+
     async fn changes(&self, phase: &str, of: &str, since: Option<&str>) -> Reply<Changes> {
         let from = since.map(|since| format!(" since {since}"));
         self.note(format!("changes {phase} {of}{}", from.unwrap_or_default()));

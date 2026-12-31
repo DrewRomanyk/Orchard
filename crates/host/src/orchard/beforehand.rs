@@ -539,11 +539,15 @@ pub(super) fn may_use(one: &ToStart, account: &AccountView) -> Reply<()> {
 }
 
 pub(super) fn may_spend(account: &AccountView) -> Reply<()> {
-    match account.budget {
+    spending(&account.name, account.budget)
+}
+
+pub(super) fn spending(name: &str, budget: Budget) -> Reply<()> {
+    match budget {
         Budget::NotSet => {
             let why = format!(
                 "Decide first what {} may spend. Until then nothing starts by itself on it.",
-                account.name
+                name
             );
             Err(Refusal::new(Problem::Blocked, why))
         }
@@ -551,7 +555,7 @@ pub(super) fn may_spend(account: &AccountView) -> Reply<()> {
             let why = format!(
                 "{} has used up what you allowed. Allow it more under Agents and plans. Until then \
                  nothing starts by itself on it.",
-                account.name
+                name
             );
             Err(Refusal::new(Problem::Blocked, why))
         }
