@@ -263,7 +263,7 @@ export const asFound = (one: ArtifactSummary): FoundArtifact => ({
 });
 
 function agentLine(who: "the Lead" | "the worker", actions: WouldAct["lead"]): string | undefined {
-  const titles = [...new Set(actions.map((one) => one.title))];
+  const titles = [...new Set(actions.filter((one) => !one.asks).map((one) => one.title))];
   if (titles.length === 0) return undefined;
   return `By your ${titles.length === 1 ? "rule" : "rules"}, ${who} may then do ${list(titles.map((title) => `“${title}”`))} without asking you.`;
 }
@@ -276,6 +276,9 @@ export function linkMeaning({ kind, would }: {
   kind: Pick<Kind, "actions" | "override"> | undefined;
   would: WouldAct;
 }): { summary: string; agentNotes: string[] } {
+  if (would.endsYes) {
+    return { summary: "Linking changes the rules you approved. They need your approval again before anything can merge by itself.", agentNotes: [] };
+  }
   if (would.byItself.length === 0 && would.lead.length === 0 && would.worker.length === 0) {
     return {
       summary: kind && kind.actions.length === 0 && kind.override === undefined
@@ -285,6 +288,10 @@ export function linkMeaning({ kind, would }: {
     };
   }
   const agentNotes = [agentLine("the Lead", would.lead), agentLine("the worker", would.worker)].filter((one): one is string => one !== undefined);
+  const agents = [...would.lead, ...would.worker];
+  if (agents.some((one) => one.asksToMerge)) agentNotes.push("Orchard asks you before a merge.");
+  const asks = [...new Set(agents.filter((one) => one.asks).map((one) => one.title))];
+  if (asks.length) agentNotes.push(`Orchard asks you before ${list(asks.map((title) => `“${title}”`))}.`);
   return {
     summary: "Orchard may read it and show updates here.",
     agentNotes,

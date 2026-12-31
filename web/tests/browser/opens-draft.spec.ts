@@ -296,3 +296,30 @@ test("the card explains once when an update ended the earlier yes", async ({ pag
   await rested(page).getByRole("button", { name: "Let my rules act" }).click();
   await expect(message).toHaveCount(0);
 });
+
+test("the owner can save an unchanged rule again from the card after agreeing to the files", async ({ page, orchard }) => {
+  lets(orchard, "comment", thanks);
+  const { artifacts } = orchard.mock;
+  const rules = artifacts.rules.bind(artifacts);
+  const shown = artifacts.shown.bind(artifacts);
+  const rests = "The files of this kind changed. Save it again.";
+  artifacts.rules = (project) => {
+    const current = rules(project);
+    const rule = current.rules.find((one) => one.action === "comment");
+    if (rule) Object.assign(rule, { rests, saveAgain: true });
+    return current;
+  };
+  artifacts.shown = (key) => {
+    const one = shown(key);
+    const rule = one.rules.find((rule) => rule.action === "comment");
+    if (rule) rule.rests = rests;
+    return one;
+  };
+  await drafted(page, orchard);
+  const line = page.getByText(rests, { exact: false }).first();
+  await expect(line).toBeVisible();
+  await page.getByRole("button", { name: "Change", exact: true }).first().click();
+  await question(page).getByRole("button", { name: "Save it again" }).click();
+  await expect(question(page)).toBeHidden();
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/rules", body: { action: "comment", who: "by_itself", input: thanks } });
+});

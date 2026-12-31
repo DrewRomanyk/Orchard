@@ -511,7 +511,7 @@ function Confirm({ link, artifact }: { link: ArtifactLink; artifact: Artifact })
   return (
     <section className={cardVariants()} aria-label="A link that you did not make">
       <p>{from ? <><b className="font-semibold"><Quote text={from.action} /> made this</b> at <a href={href(["tasks", link.taskId], { panel: artifactPanel(link.taskId, from.artifactId) })}><Inert text={from.artifact} /></a>, so Orchard linked it.</> : <><b className="font-semibold">{link.by === "owner" ? "Orchard" : link.by === "lead" ? "The Lead" : "A worker"} linked this</b> as <Quote text={link.role} />.</>} Your rules do not count for it before you say that it belongs here.</p>
-      <ActsThen of={link.byItself ?? []} />
+      {link.confirmEndsYes ? <p>Confirming changes the rules you approved. They need your approval again.</p> : <ActsThen of={link.byItself ?? []} />}
       <Act change={change} shown={shown} look="go" onAct={({ number, role, wants, phaseId, byItself }) => void change.send<Artifact, ChangeLink>(paths.link(link.id), { number, role, wants, byItself, ...(phaseId !== undefined && { phaseId }) }, { say: "It belongs to this task", shows: paths.read.artifact(artifact.id) })}>It belongs here</Act>
     </section>
   );
@@ -756,9 +756,13 @@ function Leave({ link, artifact, task, cancel }: { link: ArtifactLink; artifact:
   return (
     <div className="grid gap-2.5 text-sm">
       <p>Take <Inert text={artifact.title} /> off this task? Nothing changes outside. The task stops tracking updates from it.</p>
+      {link.unlinkEndsYes && <p>This changes the rules you approved. They need your approval again.</p>}
       <div className="flex flex-wrap items-end gap-2">
         <Act change={change} shown={shown} look="stop" onAct={({ number }) => void change.send<Artifact, Unlink>(`${paths.link(link.id)}/unlink`, { number }, {
-          say: `“${artifact.title}” is off this task`, next: () => { location.hash = href(["tasks", task.id]).slice(1); }, focus: "artifacts",
+          say: `“${artifact.title}” is off this task`, next: (now) => {
+            const other = now.afterDraft?.still === false && now.links.find((one) => one.confirmed);
+            location.hash = (other ? href(["tasks", other.taskId], { panel: artifactPanel(other.taskId, now.id) }) : href(["tasks", task.id])).slice(1);
+          }, focus: "artifacts",
         })}>Take it off</Act>
         {cancel && <Button variant="outline" onClick={cancel}>Cancel</Button>}
       </div>

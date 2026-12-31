@@ -81,6 +81,14 @@ pub struct ActsThen {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub asks: Option<bool>,
+    /// The rule may act, but a merge still needs the owner.
+    #[serde(
+        default,
+        rename = "asksToMerge",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(test, ts(optional))]
+    pub asks_to_merge: Option<bool>,
     /// The Lead or the worker, if one of them may do it. Absent if it happens by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
@@ -630,6 +638,9 @@ sent! {
         /// Goes up with each change. `ChangeLink` and `Unlink` send it back.
         number: i64,
         ;
+        /// Whether confirming or taking off this link changes a draft approval.
+        confirm_ends_yes: bool,
+        unlink_ends_yes: bool,
         /// The news goes only to this phase.
         phase_id: Id,
         /// What can happen by itself once the owner confirms it. Only at one artifact, and only if there
@@ -654,6 +665,8 @@ sent! {
         lead: Vec<ActsThen>,
         /// What the owner's rules let a worker trigger without asking.
         worker: Vec<ActsThen>,
+        ;
+        ends_yes: bool,
     }
 
     /// The same, for the page of the task.
@@ -849,6 +862,7 @@ sent! {
         /// Why it does nothing now, such as that the files of its kind changed. Saving it again is the
         /// yes that it needs.
         rests: String,
+        save_again: bool,
         kept: KeptForPerson,
     }
 }

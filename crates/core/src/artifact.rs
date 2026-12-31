@@ -857,6 +857,11 @@ pub enum No {
 }
 
 impl Choice {
+    /// A number or a fixed value leaves no words for an agent to supply.
+    pub fn leaves_open(&self) -> bool {
+        self.input.values().any(|limit| *limit == Limit::Open)
+    }
+
     /// What the owner said for it already, whoever does it and whatever is known by then.
     pub fn says_already(&self) -> Values {
         let is = |(name, limit): (&String, &Limit)| match limit {

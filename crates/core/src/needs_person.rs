@@ -2,7 +2,7 @@
 //! says. It only ever takes away. See decision 021.
 
 use crate::{
-    artifact::{ByShare, Choice, Condition, Limit, Of, Test, Value, Values},
+    artifact::{ByShare, Choice, Condition, Of, Test, Value, Values},
     effective::Later,
 };
 
@@ -114,12 +114,7 @@ impl Does<'_> {
 
     /// What the rule could do before the exact input is known.
     pub fn for_choice(self, choice: &Choice) -> Vec<Action> {
-        self.effects(
-            choice
-                .input
-                .values()
-                .any(|limit| !matches!(limit, Limit::Is(_))),
-        )
+        self.effects(choice.leaves_open())
     }
 
     fn effects(self, open: bool) -> Vec<Action> {

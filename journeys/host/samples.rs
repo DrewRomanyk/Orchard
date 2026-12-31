@@ -3263,6 +3263,8 @@ pub fn artifact_step() -> ArtifactStep {
 
 pub fn artifact_link() -> ArtifactLink {
     ArtifactLink {
+        confirm_ends_yes: None,
+        unlink_ends_yes: None,
         id: s("link-1"),
         task_id: s("t-1"),
         role: s("The switch of the new menu"),
@@ -3289,6 +3291,7 @@ pub fn made_by() -> MadeBy {
 
 pub fn would_act() -> WouldAct {
     WouldAct {
+        ends_yes: None,
         by_itself: vec![acts_then()],
         lead: vec![merges()],
         worker: vec![acts_then()],
@@ -3297,6 +3300,7 @@ pub fn would_act() -> WouldAct {
 
 fn merges() -> ActsThen {
     ActsThen {
+        asks_to_merge: None,
         asks: None,
         action: s("merge"),
         title: s("Merge"),
@@ -3307,6 +3311,7 @@ fn merges() -> ActsThen {
 
 pub fn acts_then() -> ActsThen {
     ActsThen {
+        asks_to_merge: None,
         asks: None,
         action: s("set_percent"),
         title: s("Change the switch"),
@@ -3483,6 +3488,7 @@ pub fn asked_outside(state: AskedState) -> AskedOutside {
 
 pub fn action_rule() -> ActionRule {
     ActionRule {
+        save_again: None,
         kind_id: s("example/switch-file"),
         action: s("set_percent"),
         title: s("Change how many people get it"),

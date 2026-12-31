@@ -798,6 +798,8 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ..artifact_news()
     };
     let link = ArtifactLink {
+        confirm_ends_yes: Some(true),
+        unlink_ends_yes: Some(true),
         phase_id: None,
         by_itself: None,
         made_by: None,
@@ -833,6 +835,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ..found_artifact()
     };
     let rule = ActionRule {
+        save_again: Some(true),
         task_id: None,
         artifact_id: None,
         every_hours: None,
@@ -852,7 +855,16 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ("Kind", vec![json(&updated), json(&new_kind)]),
         ("OverrideLook", vec![json(&override_look())]),
         ("Found", vec![json(&found())]),
-        ("WouldAct", vec![json(&would_act())]),
+        (
+            "WouldAct",
+            vec![
+                json(&would_act()),
+                json(&WouldAct {
+                    ends_yes: Some(true),
+                    ..would_act()
+                }),
+            ],
+        ),
         (
             "FoundArtifact",
             vec![json(&found_artifact()), json(&found_new)],

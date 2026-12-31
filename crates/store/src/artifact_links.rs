@@ -18,6 +18,7 @@ use crate::{
     artifact_actions::ActionWords,
     artifacts::{ArtifactNewsView, NEWS_ROWS, news, place_of},
     commands::{Refusal, Tap, Tapped, Touches},
+    drafted::end_changed_terms,
     leads::may_act,
     left_out::WENT_ON,
     needs_person::{self as kept, NeedsPerson, held},
@@ -272,6 +273,7 @@ impl Store {
             Linked::New(ids) => ids,
             Linked::Already(ids) => {
                 change(&mut tx, tap.space, &ids.link, about).await?;
+                end_changed_terms(&mut tx, tap.space, &ids.artifact).await?;
                 ids
             }
             _ => return Ok(Refusal::Missing.into()),
@@ -339,6 +341,7 @@ impl Store {
             return Ok(Refusal::Missing.into());
         }
         change(&mut tx, tap.space, id, about).await?;
+        end_changed_terms(&mut tx, tap.space, &ids.artifact).await?;
         let project = project_of(&mut tx, tap.space, &task).await?;
         tap.record(&mut tx, &what, id, project.as_deref()).await?;
         tx.commit().await?;
@@ -367,6 +370,7 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        end_changed_terms(&mut tx, tap.space, &ids.artifact).await?;
         kept::keep_resting(&mut tx, tap.space, &task, rests).await?;
         let project = project_of(&mut tx, tap.space, &task).await?;
         tap.record(&mut tx, &what, id, project.as_deref()).await?;
@@ -1478,8 +1482,9 @@ pub(crate) async fn link(
     .bind(who)
     .bind(confirmed)
     .bind(now)
-    .execute(tx)
+    .execute(&mut *tx)
     .await?;
+    end_changed_terms(tx, space, &artifact).await?;
     Ok(Linked::New(LinkIds { link: id, artifact }))
 }
 

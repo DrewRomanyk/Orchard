@@ -35,11 +35,12 @@ macro_rules! overtaken {
 /// number issued, so adding and then withdrawing a rule cannot bring an old yes back.
 /// Personal settings on any task that shares the artifact count, even before confirmation.
 macro_rules! terms {
-    ($actions:literal) => {
+    ($actions:literal) => { terms!($actions, "") };
+    ($actions:literal, $change:literal) => {
         concat!("(WITH linked AS MATERIALIZED (
             SELECT t.id, t.project, l.confirmed FROM artifact_links l
             JOIN tasks t ON t.space=l.space AND t.id=l.task
-            WHERE l.space=a.space AND l.artifact=a.id AND l.ended IS NULL
+            WHERE l.space=a.space AND l.artifact=a.id AND l.ended IS NULL ", $change, "
         ), rules AS (
             SELECT r.project, r.number, r.ended_at FROM action_rules r
             WHERE r.space=a.space AND r.kind=a.kind AND r.binds IS NULL
@@ -152,6 +153,22 @@ async fn actions(
 }
 
 impl Store {
+    /// Whether adding or confirming this task, or taking it away, changes what the owner agreed to.
+    pub async fn link_ends_yes(
+        &self,
+        space: &str,
+        artifact: &str,
+        task: &str,
+        add: bool,
+    ) -> Result<bool> {
+        sqlx::query_scalar(concat!(
+            "SELECT EXISTS (SELECT 1 FROM artifacts a JOIN draft_yeses y ON y.space=a.space AND y.artifact=a.id
+            WHERE a.space=?1 AND a.id=?2 AND y.ended IS NULL AND ", given!(),
+            " AND y.names->'terms'<>", terms!("y.names->'actions'", "AND t.id<>?3
+            UNION ALL SELECT id,project,1 FROM tasks WHERE space=?1 AND id=?3 AND ?4"), ")"
+        )).bind(space).bind(artifact).bind(task).bind(add).fetch_one(&self.0).await
+    }
+
     /// The last yes for this reading had only titles.
     pub async fn draft_before_update(&self, space: &str, artifact: &str) -> Result<bool> {
         let earlier = sqlx::query_scalar(
@@ -269,6 +286,27 @@ impl Store {
         .await?;
         tx.commit().await
     }
+}
+
+/// Undoing a link change, even before the next reading, must not restore a yes.
+pub(crate) async fn end_changed_terms(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+) -> Result<()> {
+    sqlx::query(concat!(
+        "UPDATE draft_yeses AS y SET ended='terms'
+        WHERE y.space=?1 AND y.artifact=?2 AND y.ended IS NULL
+        AND EXISTS (SELECT 1 FROM artifacts a WHERE a.space=?1 AND a.id=?2
+            AND y.names->'terms' IS NOT ",
+        terms!("y.names->'actions'"),
+        ")"
+    ))
+    .bind(space)
+    .bind(artifact)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// As the last reading says it.

@@ -570,7 +570,7 @@ function AddIt({ one, kind, task, role, open }: { one: FoundArtifact; kind: Kind
         <section className="grid gap-1 rounded-md border border-border bg-hover px-3 py-2 text-sm" aria-label="What linking allows">
           <p className="text-foreground"><Inert text={meaning.summary} /></p>
           {meaning.agentNotes.map((note) => <p key={note} className="font-medium text-foreground"><Inert text={note} /></p>)}
-          <ActsThen of={value.byItself} />
+          {!value.endsYes && <ActsThen of={value.byItself} />}
         </section>
       )}
       <Act change={change} shown={shown} look="go" off={!role.trim() && "Say what it is here."} late="Orchard reads it for the first time…" onAct={(was) => void change.send<Artifact, LinkBody>(paths.artifacts, { ...was, taskId: task.id, role: role.trim(), wants: [] }, {

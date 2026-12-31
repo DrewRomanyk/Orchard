@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use desk::*;
 use orchard_core::{
-    artifact::{Asker, Choice, Condition, Drafted, No, Of, Test, Value, Values, Who},
+    artifact::{Asker, Choice, Condition, Drafted, Limit, No, Of, Test, Value, Values, Who},
     effective::Later,
     may_create::{Bound, Right},
     needs_person::Action,
@@ -825,8 +825,6 @@ async fn what_an_agent_asked_for_waits_for_the_owner_after_their_rules_act_again
             let office = Office::open(who).await?;
             let (desk, store) = (&office.desk, &office.desk.store);
             let kind = (store.create_rule("home", &desk.project).await?.unwrap()).kind;
-            let agreed = BTreeMap::new();
-            done((store.agree_to_kind(tap(), &kind, "files", &agreed)).await?);
             if decided_anew == 2 {
                 // This one ends what the first one began.
                 sqlx::query(DECIDED_ANEW[0])
@@ -1396,7 +1394,6 @@ async fn what_was_left_with_the_owner_holds_back_no_later_run() -> Result<()> {
         let office = Office::open(Who::ByItself).await?;
         let (desk, store) = (&office.desk, &office.desk.store);
         let kind = (store.create_rule("home", &desk.project).await?.unwrap()).kind;
-        done((store.agree_to_kind(tap(), &kind, "files", &BTreeMap::new())).await?);
         if decided_anew == 2 {
             // This one ends what the first one began.
             let first = sqlx::query(DECIDED_ANEW[0]).bind(&kind);
@@ -1460,8 +1457,6 @@ async fn the_question_goes_when_the_kind_that_opens_is_decided_anew() -> Result<
     let office = Office::open(Who::ByItself).await?;
     let (desk, store) = (&office.desk, &office.desk.store);
     let kind = (store.create_rule("home", &desk.project).await?.unwrap()).kind;
-    let agreed = BTreeMap::new();
-    done((store.agree_to_kind(tap(), &kind, "files", &agreed)).await?);
     let task = office.accepted("A").await?;
     desk.drop(&task).await?;
     desk.take_up(&task).await?;
@@ -4775,51 +4770,75 @@ async fn a_draft_yes_ends_even_if_a_new_rule_was_withdrawn_before_the_next_look(
 #[tokio::test]
 async fn draft_terms_cover_the_inputs_the_owner_leaves_open() -> Result<()> {
     for who in [Who::Lead, Who::Worker] {
-        let (office, task, _) = with_a_rule().await?;
-        let (_, id) = office.has_a_draft(&task).await?;
-        office.reads(&id, ADDRESS, "sent", Some(false)).await?;
-        let store = &office.desk.store;
-        let choice = Choice {
-            who,
-            conditions: vec![],
-            input: BTreeMap::from([("text".into(), orchard_core::artifact::Limit::Open)]),
-            every_hours: None,
-            ready: None,
-            again: None,
-        };
-        let new = NewRule {
-            kind: KIND,
-            action: PRINT,
-            place: RulePlace::Task(&task),
-            choice: Some(&choice),
-            says: "Print",
-            digest: "files",
-            was: 0,
-        };
-        done(store.set_rule(tap(), &office.desk.project, new, 10).await?);
-        let here = NeedsAt::Project(&office.desk.project);
-        done(
-            store
-                .always_needs_person(tap(), here, Action::Merge)
-                .await?,
-        );
-        let of = kind();
-        let rules = store
-            .without_asking(
-                "home",
-                RulesFor::Task(&task, Some(&id)),
-                (KIND, &of),
-                &[who],
-            )
-            .await?;
-        assert_eq!(rules.len(), 1);
-        assert!(rules[0].1.is_some());
-        done(office.says_yes(&id, "sent").await?);
-        let saved: String =
-            sqlx::query_scalar("SELECT names->'actions' FROM draft_yeses WHERE ended IS NULL")
-                .fetch_one(&office.desk.raw)
+        for limit in [
+            Limit::Open,
+            Limit::Is(Value::Text("Done".into())),
+            Limit::Within {
+                at_least: None,
+                at_most: Some(10.),
+            },
+            Limit::Step {
+                from: "count".into(),
+                step: 1.,
+                at_least: None,
+                at_most: None,
+            },
+        ] {
+            let open = limit == Limit::Open;
+            let (office, task, _) = with_a_rule().await?;
+            let (_, id) = office.has_a_draft(&task).await?;
+            office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+            let store = &office.desk.store;
+            let choice = Choice {
+                who,
+                conditions: vec![],
+                input: BTreeMap::from([("text".into(), limit)]),
+                every_hours: None,
+                ready: None,
+                again: None,
+            };
+            let new = NewRule {
+                kind: KIND,
+                action: PRINT,
+                place: RulePlace::Task(&task),
+                choice: Some(&choice),
+                says: "Print",
+                digest: "files",
+                was: 0,
+            };
+            done(store.set_rule(tap(), &office.desk.project, new, 10).await?);
+            let here = NeedsAt::Project(&office.desk.project);
+            done(
+                store
+                    .always_needs_person(tap(), here, Action::Merge)
+                    .await?,
+            );
+            let of = kind();
+            let rules = store
+                .without_asking(
+                    "home",
+                    RulesFor::Task(&task, Some(&id)),
+                    (KIND, &of),
+                    &[who],
+                )
                 .await?;
-        assert_eq!(saved, r#"["merge","outside"]"#);
+            assert_eq!(rules.len(), 1);
+            assert!(rules[0].1.always.is_none());
+            assert_eq!(rules[0].1.asks_to_merge, open);
+            done(office.says_yes(&id, "sent").await?);
+            let saved: String =
+                sqlx::query_scalar("SELECT names->'actions' FROM draft_yeses WHERE ended IS NULL")
+                    .fetch_one(&office.desk.raw)
+                    .await?;
+            assert_eq!(
+                saved,
+                if open {
+                    r#"["merge","outside"]"#
+                } else {
+                    r#"["outside"]"#
+                }
+            );
+        }
     }
     Ok(())
 }

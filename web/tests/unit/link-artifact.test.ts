@@ -184,6 +184,12 @@ test("link meaning faithfully reflects the Host's WouldAct answer and never miss
   const readOnlyKind = { ...DEPLOY, actions: [] };
   const overriddenEmptyKind = { ...DEPLOY, actions: [], override: { number: 1, text: "{}", changes: [], rests: [], unusedPlaces: [], by: "owner", at: "2026-12-20T00:00:00Z" } };
 
+  const changed = linkMeaning({ kind: writableKind, would: { endsYes: true, byItself: [act("merge", "Merge")], lead: [], worker: [] } });
+  assert.match(changed.summary, /need your approval again/);
+  assert.deepEqual(changed.agentNotes, []);
+  const conditional = linkMeaning({ kind: writableKind, would: { byItself: [], lead: [{ ...act("comment", "Comment"), asksToMerge: true }], worker: [{ ...act("merge", "Merge"), asks: true }] } });
+  assert.deepEqual(conditional.agentNotes, ["By your rule, the Lead may then do “Comment” without asking you.", "Orchard asks you before a merge.", "Orchard asks you before “Merge”."]);
+
   const defaultWritable = linkMeaning({ kind: writableKind, would: { byItself: [], lead: [], worker: [] } });
   assert.equal(defaultWritable.summary, "Orchard may read it and show updates here. Nothing more is allowed by linking — any change outside waits for your tap.");
   assert.doesNotMatch(defaultWritable.summary, /by itself/);

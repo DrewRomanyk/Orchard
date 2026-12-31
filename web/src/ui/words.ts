@@ -262,13 +262,14 @@ export function actsThen(all: ActsThen[]): string {
     itself.length && `${list(itself)} can then happen by ${itself.length > 1 ? "themselves, by your rules" : "itself, by your rule"}, also right away.`,
     lead.length && `The Lead can then do this without asking you: ${list(lead)}.`,
     worker.length && `The worker can then do this without asking you: ${list(worker)}.`,
+    all.some((one) => one.asksToMerge) && "Orchard asks you before a merge.",
     asks.length && `${list(asks)} ${asks.length > 1 ? "ask" : "asks"} you first, because you chose that ${asks.length > 1 ? "they need" : "it needs"} a person there.`,
   ].filter(Boolean).join(" ");
 }
 
 /** Whether something can happen by itself that the owner did not read. One less is no news to whoever said yes to it. */
 export const actsMore = (read: ActsThen[], now: ActsThen[]): boolean =>
-  now.some(({ action, shown, who, asks }) => !read.some((one) => one.action === action && one.shown === shown && one.who === who && (!one.asks || asks)));
+  now.some(({ action, shown, who, asks, asksToMerge }) => !read.some((one) => one.action === action && one.shown === shown && one.who === who && (asks || (!one.asks && (!one.asksToMerge || asksToMerge)))));
 
 /** Whether somebody else wrote to the agents of a result, which a plugin could let them do. No more than that: it says nothing about another session that changed the same files. */
 export function steeredSays({ word, products }: Steered): string {

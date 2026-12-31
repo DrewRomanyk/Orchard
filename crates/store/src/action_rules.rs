@@ -98,6 +98,15 @@ pub struct RuleHere {
     pub asks_anew: bool,
     /// The owner keeps this for a person, so the rule rests.
     pub needs: Option<NeedsPerson>,
+    /// The owner only needs to be asked if the input orders a merge.
+    pub asks_to_merge: bool,
+}
+
+/// What the owner must be asked before a rule acts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RuleQuestions {
+    pub always: Option<NeedsPerson>,
+    pub asks_to_merge: bool,
 }
 
 /// Something that nobody taps now.
@@ -695,17 +704,20 @@ impl Store {
             let here = (space, artifact, action.as_str());
             let of = (&**task, &*rule.says);
             let asked = asked_owner(&mut tx, here, &there.reading.version, of).await?;
+            let questions = rule_questions(
+                &mut tx,
+                space,
+                About::Artifact { artifact, task },
+                (&there.kind, kind),
+                &rule,
+            )
+            .await?;
             all.push(RuleHere {
                 asked_owner: !asked.is_empty(),
                 asks_anew: !asked.is_empty() && !is_settled(&asked),
                 came_back,
-                needs: needs_at(
-                    &mut tx,
-                    space,
-                    About::Artifact { artifact, task },
-                    what_rule_covers((&there.kind, kind), &rule),
-                )
-                .await?,
+                needs: questions.always,
+                asks_to_merge: questions.asks_to_merge,
                 next_try,
                 rule,
                 task: task.clone(),
@@ -724,7 +736,7 @@ impl Store {
         at: RulesFor<'_>,
         kind: (&str, &OfKind),
         whose: &[Who],
-    ) -> Result<Vec<(RuleView, Option<NeedsPerson>)>> {
+    ) -> Result<Vec<(RuleView, RuleQuestions)>> {
         let mut tx = self.0.begin().await?;
         let rules = rules_for(&mut tx, space, at, kind, whose).await?;
         let mut all = Vec::new();
@@ -736,7 +748,7 @@ impl Store {
                     task,
                 },
             };
-            let needs = needs_at(&mut tx, space, about, what_rule_covers(kind, &rule)).await?;
+            let needs = rule_questions(&mut tx, space, about, kind, &rule).await?;
             all.push((rule, needs));
         }
         Ok(all)
@@ -1329,16 +1341,7 @@ async fn allowed(
     if there.draft.was && !there.draft.given {
         // A task can leave an initiative and come back. Once a rule found other
         // terms, returning to the same ones must not restore the yes.
-        sqlx::query(
-            "UPDATE draft_yeses SET ended='terms' WHERE space=? AND artifact=? AND version=?
-                AND again=? AND ended IS NULL",
-        )
-        .bind(space)
-        .bind(wanted.what.artifact)
-        .bind(&there.reading.version)
-        .bind(there.draft.again)
-        .execute(&mut *tx)
-        .await?;
+        crate::drafted::end_changed_terms(tx, space, wanted.what.artifact).await?;
     }
     if there.look != wanted.look {
         return Ok(Err(NotNow::NotLooked.into()));
@@ -1562,6 +1565,26 @@ fn effects(
         Some(choice) => does.for_choice(choice),
         None => does.all(),
     }
+}
+
+/// What the page can promise about every use of a rule. The terms of a draft
+/// also cover the actions that depend on the words an agent supplies later.
+async fn rule_questions(
+    tx: &mut SqliteConnection,
+    space: &str,
+    about: About<'_>,
+    kind: (&str, &OfKind),
+    rule: &RuleView,
+) -> Result<RuleQuestions> {
+    let fixed = what_it_is(kind, &rule.action, &rule.choice.says_already());
+    let always = needs_at(tx, space, about, fixed).await?;
+    let asks_to_merge = always.is_none()
+        && rule.choice.leaves_open()
+        && held(tx, space, Action::Merge, about).await?.is_some();
+    Ok(RuleQuestions {
+        always,
+        asks_to_merge,
+    })
 }
 
 async fn needs_at(

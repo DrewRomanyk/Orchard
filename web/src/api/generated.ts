@@ -251,6 +251,7 @@ export type ActionRule = {
    * yes that it needs.
    */
   rests?: string,
+  saveAgain?: boolean,
   kept?: KeptForPerson,
 };
 
@@ -274,6 +275,8 @@ export type ActsThen = {
   shown: string,
   /** A personal setting still requires a tap for this action. */
   asks?: boolean,
+  /** The rule may act, but a merge still needs the owner. */
+  asksToMerge?: boolean,
   /** The Lead or the worker, if one of them may do it. Absent if it happens by itself. */
   who?: WhoMay,
 };
@@ -746,6 +749,9 @@ export type ArtifactLink = {
   confirmed: boolean,
   /** Goes up with each change. `ChangeLink` and `Unlink` send it back. */
   number: number,
+  /** Whether confirming or taking off this link changes a draft approval. */
+  confirmEndsYes?: boolean,
+  unlinkEndsYes?: boolean,
   /** The news goes only to this phase. */
   phaseId?: string,
   /**
@@ -6343,6 +6349,7 @@ export type WouldAct = {
   lead: Array<ActsThen>,
   /** What the owner's rules let a worker trigger without asking. */
   worker: Array<ActsThen>,
+  endsYes?: boolean,
 };
 
 /** What Continue would bring into the work with one `newerBase`. It is refused if nobody can tell. */

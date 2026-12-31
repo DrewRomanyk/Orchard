@@ -746,8 +746,8 @@ impl Orchard {
         if let Some(here) = here.filter(|one| !one.confirmed)
             && !self.store.was_made(tap).await?
         {
-            let then = self.acts_once_confirmed(known, &there, &here.task);
-            read_all(new.by_itself.as_deref(), &then.await?)?;
+            let (then, _) = self.acts_once_confirmed(known, &there, &here.task).await?;
+            read_all(new.by_itself.as_deref(), &then)?;
         }
         did((self.store.change_link(tap, link, new.number, about)).await?)?;
         drop(turn);
@@ -804,10 +804,20 @@ impl Orchard {
         // The owner's yes to such a link is what lets their rules act.
         if let Some(known) = known {
             for link in summary.links.iter_mut().filter(|link| !link.confirmed) {
-                let then = self
+                let (then, ends_yes) = self
                     .acts_once_confirmed(known, there, &link.task_id)
                     .await?;
+                link.confirm_ends_yes = ends_yes.then_some(true);
                 link.by_itself = Some(then).filter(|then| !then.is_empty());
+            }
+        }
+        if there.draft.given {
+            for link in &mut summary.links {
+                link.unlink_ends_yes = self
+                    .store
+                    .link_ends_yes(SPACE, id, &link.task_id, false)
+                    .await?
+                    .then_some(true);
             }
         }
         let rules = self.rules_at(known, there).await?;
@@ -1154,6 +1164,8 @@ fn tone(tone: ToneOfKind) -> Tone {
 
 fn link(view: &LinkView) -> ArtifactLink {
     ArtifactLink {
+        confirm_ends_yes: None,
+        unlink_ends_yes: None,
         id: view.id.clone(),
         task_id: view.task.clone(),
         role: view.role.clone(),
