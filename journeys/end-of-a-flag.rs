@@ -3197,3 +3197,35 @@ async fn a_rollback_during_the_check_is_visible_before_the_next_flag_look() -> R
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn a_finished_task_is_looked_at_after_restart_while_another_waits() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    shop.is_ready("menu").await?;
+    let other = shop.desk.ready("Next menu").await?;
+    done(
+        shop.desk
+            .set(&other, None, &[until(&shop.task, Point::FlagEveryone)])
+            .await?
+            .unwrap(),
+    );
+    done(shop.desk.by_itself(&other, &[0]).await?);
+    shop.flags.get_mut("menu").unwrap().is_there = false;
+    shop.ticks().await?;
+    assert!(shop.is_done().await?);
+    shop.desk.restart().await?;
+    shop.desk.merged(&shop.task, true).await?;
+    assert!(shop.desk.start_approved().await?.is_empty());
+    let due = shop.desk.store.to_look("home", shop.now).await?;
+    for id in [&shop.flags["menu"].id, &shop.places["production"].0] {
+        assert!(
+            due.iter().any(|one| &one.id == id && one.needs_look),
+            "a new answer can still come from {id}"
+        );
+    }
+    shop.look_at_flag("menu").await?;
+    assert!(shop.desk.start_approved().await?.is_empty());
+    shop.look_at_place("production").await?;
+    assert_eq!(shop.desk.start_approved().await?.len(), 1);
+    Ok(())
+}

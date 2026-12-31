@@ -303,6 +303,11 @@ impl Store {
                 AND (p.done IS NULL OR EXISTS (SELECT 1 FROM action_requests q
                     WHERE q.space=a.space AND q.artifact=a.id AND q.replaced=0
                     AND q.next_at IS NOT NULL)
+                OR EXISTS (SELECT 1 FROM waits w JOIN plans waiting ON waiting.space=w.space AND waiting.task=w.task
+                    JOIN rollouts r ON r.space=w.space AND r.task=w.other
+                    WHERE w.space=l.space AND w.other=l.task AND w.until IN ('flag_some','flag_everyone','done')
+                    AND waiting.done IS NULL AND r.ended='done'
+                    AND (a.id=r.artifact OR a.id=r.place OR a.contains IS NOT NULL))
                 OR a.changed_at>?2 AND EXISTS (SELECT 1 FROM action_rules r
                     WHERE r.space=l.space AND r.project=t.project AND r.kind=a.kind
                     AND r.who='by_itself' AND r.ended_at IS NULL AND r.binds IS NULL
@@ -959,7 +964,7 @@ async fn views(
             flag_ends::Observation::Present => (false, None),
             flag_ends::Observation::Gone => (true, row.try_get("why")?),
             flag_ends::Observation::AwaitingLook => {
-                (false, Some("Waiting for a new look at the flag.".into()))
+                (false, Some("Waiting for a new reading.".into()))
             }
             flag_ends::Observation::Unknown(why) => (false, why.map(str::to_owned)),
         };
