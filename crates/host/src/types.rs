@@ -4080,6 +4080,7 @@ received! {
 
     /// As `SendPullRequest`. Once it is accepted it stays so, whatever becomes of this. How far that
     /// came stands in `Task.pullRequest`.
+    #[derive(Serialize)]
     struct SendsThen {
         sends: Sends,
         instead: Option<SendingShown>,
