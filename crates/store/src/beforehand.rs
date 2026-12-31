@@ -248,6 +248,7 @@ pub(crate) struct Named {
     pub follows: i64,
     /// Accepted or left out.
     pub over: bool,
+    pub unidentified: bool,
 }
 
 impl Beforehand {
@@ -1370,11 +1371,13 @@ async fn select(
         let mut uncertain = false;
         let used: i64 = row.try_get("used")?;
         for step in phases {
+            let paused: i64 = step.try_get("unidentified")?;
             let phase = Named {
                 id: step.try_get("id")?,
                 position: step.try_get("position")?,
                 follows: step.try_get("follows")?,
                 over: step.try_get("over")?,
+                unidentified: paused != 0,
             };
             if let Some(account) = step.try_get("agent")? {
                 agents.insert(
@@ -1394,7 +1397,6 @@ async fn select(
                 );
             }
             let started: bool = step.try_get("begun")?;
-            let paused: i64 = step.try_get("unidentified")?;
             let needs_model = agents
                 .get(&phase.id)
                 .is_some_and(|a| a.same_model && a.asks.model.is_none());
@@ -1500,6 +1502,7 @@ impl Store {
         } else {
             // A temporary failure can be cleared by a definite answer on a tool
             // without identities. A real sign-out always needs the original payer.
+            // An accepted reviewer can be asked back on the same approval for a repair.
             let uncertain = sign_in == SignIn::Uncertain;
             let anonymous = sign_in == SignIn::In(None);
             sqlx::query("UPDATE beforehand_phases AS s SET unidentified=
@@ -1509,7 +1512,9 @@ impl Store {
                 AND f.space=s.space AND f.phase=s.phase AND s.retired=0
                 AND coalesce(s.agent,b.account)=?2 AND s.unidentified<>1
                 AND (NOT ?3 OR s.unidentified=0)
-                AND NOT (f.accepted OR f.left_out) AND (coalesce(f.generation,0)<=s.follows
+                AND NOT f.left_out AND (NOT f.accepted OR EXISTS (
+                    SELECT 1 FROM phases p WHERE p.space=s.space AND p.id=s.phase AND p.parallel=1))
+                AND (coalesce(f.generation,0)<=s.follows
                     OR b.tries-b.review_rounds>(SELECT count(n) FROM went_on g WHERE g.number=b.number))")
                 .bind(space).bind(account).bind(uncertain).bind(anonymous).execute(&mut *tx).await?;
         }

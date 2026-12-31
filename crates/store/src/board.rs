@@ -229,6 +229,7 @@ pub(crate) struct Phase {
     /// Its place among all steps of the workflow, from 1.
     number: u32,
     name: String,
+    parallel: Option<String>,
     accepted: Option<String>,
     left_out: bool,
     /// A worker was here. Of a phase that is the task's step now, this is what
@@ -325,6 +326,22 @@ impl Known {
         }
     }
 
+    fn waits_for_acceptance(&self, position: u32) -> Option<&str> {
+        let current = self.phases.iter().find(|step| step.number == position)?;
+        let before = self.phases.iter().rev().find(|step| {
+            step.number < position
+                && (current.parallel.is_none() || step.parallel != current.parallel)
+        })?;
+        if let Some(group) = &before.parallel {
+            let pending = self
+                .phases
+                .iter()
+                .any(|step| step.parallel == before.parallel && !self.is_over(step));
+            return pending.then_some(group);
+        }
+        (!self.is_over(before)).then_some(&before.name)
+    }
+
     fn is_over(&self, phase: &Phase) -> bool {
         phase.accepted.is_some() || phase.designs && self.approved()
     }
@@ -391,8 +408,16 @@ impl Known {
 }
 
 /// The task, the number, the name, the accepted result, whether it was left out and whether a worker
-/// was there.
-pub(crate) type PhaseRow = (String, u32, String, Option<String>, bool, bool);
+/// was there, and the name of its group of parallel reviewers, if any.
+pub(crate) type PhaseRow = (
+    String,
+    u32,
+    String,
+    Option<String>,
+    bool,
+    bool,
+    Option<String>,
+);
 
 /// Every task of a space from one moment, oldest first.
 pub(crate) struct Board {
@@ -409,7 +434,8 @@ impl Board {
             "SELECT p.task, p.position, p.name, r.id, EXISTS (SELECT 1 FROM left_out_now o
                 WHERE o.space=p.space AND o.task=p.task AND o.position<p.position),
             EXISTS (SELECT 1 FROM workers w
-                WHERE w.space=p.space AND w.phase=p.id)
+                WHERE w.space=p.space AND w.phase=p.id),
+            CASE WHEN p.parallel THEN p.part_of END
             FROM phases p LEFT JOIN results r ON r.space=p.space AND r.phase=p.id
                 AND r.decision='accepted' AND r.superseded=0
             WHERE p.space=? AND p.task IS NOT NULL AND NOT EXISTS (SELECT 1 FROM steps_off x
@@ -488,10 +514,11 @@ impl Board {
         let place = |id: &str| places.get(id).copied().ok_or(Error::RowNotFound);
         let mut tasks = tasks;
 
-        for (task, number, name, accepted, left_out, begun) in phases {
+        for (task, number, name, accepted, left_out, begun, parallel) in phases {
             tasks[place(&task)?].phases.push(Phase {
                 number,
                 name,
+                parallel,
                 accepted,
                 left_out,
                 begun,
@@ -829,10 +856,7 @@ impl<'a> Look<'a> {
                 let list = known.list();
                 let reads = |on: &String, point| self.reads(on, point);
                 let holding = holding(&list, Step::Phase(position), reads);
-                let mut before = known.phases.iter().rev();
-                let before = before.find(|phase| phase.number < position);
-                let before = before.filter(|phase| !known.is_over(phase));
-                let before = before.map(|phase| &*phase.name);
+                let before = known.waits_for_acceptance(position);
                 let title = |id: &String| self.title(id);
                 let mixed = retry && !one.agents.is_empty();
                 let starts = next

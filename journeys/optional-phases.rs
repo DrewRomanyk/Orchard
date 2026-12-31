@@ -60,7 +60,7 @@ async fn approves_with(
     starts: Option<&[(String, i64)]>,
     outdates: &[String],
 ) -> Result<Tapped<Published>> {
-    approves_with_tries(desk, tap, task, chosen, starts, outdates, 0).await
+    approves_with_tries(desk, tap, task, chosen, starts, outdates, (0, &[])).await
 }
 
 async fn approves_with_tries(
@@ -70,7 +70,7 @@ async fn approves_with_tries(
     chosen: &[Chosen],
     starts: Option<&[(String, i64)]>,
     outdates: &[String],
-    tries: i64,
+    (tries, agents): (i64, &[orchard_store::StepAgent]),
 ) -> Result<Tapped<Published>> {
     let view = desk.store.task("home", task).await?.unwrap();
     let from = desk.starts_from().await?;
@@ -86,7 +86,7 @@ async fn approves_with_tries(
         left_out: None,
         review: None,
         starts: starts.map(|phases| ByItself {
-            agents: &[],
+            agents,
             account: "codex",
             phases,
             policy: order().policy,
@@ -1064,9 +1064,7 @@ async fn data_from_before_goes_on_as_it_was() -> Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn three_reviews_start_together_and_the_last_word_counts() -> Result<()> {
-    let mut desk = Desk::open().await?;
+async fn review_task(desk: &Desk) -> Result<(String, Vec<String>)> {
     let reviewers = ["Code", "Tests", "Docs"];
     let steps = ["Build", "Code", "Tests", "Docs", "Report"].map(|name| {
         let parallel = reviewers.contains(&name);
@@ -1106,19 +1104,79 @@ async fn three_reviews_start_together_and_the_last_word_counts() -> Result<()> {
             .bind(&task)
             .fetch_all(&desk.raw)
             .await?;
-    let starts: Vec<_> = ids.iter().map(|id| (id.clone(), 0)).collect();
-    let choices = |on| {
-        reviewers.map(|name| Chosen {
-            part: Part::Step,
-            name: name.into(),
-            on,
-        })
+    Ok((task, ids))
+}
+
+fn selected(on: bool) -> [Chosen; 3] {
+    ["Code", "Tests", "Docs"].map(|name| Chosen {
+        part: Part::Step,
+        name: name.into(),
+        on,
+    })
+}
+
+async fn accept_review(desk: &Desk, handed: &Handed, found: bool) -> Result<String> {
+    let saving = Saving {
+        after: handed.after,
+        files: "built",
+        note: "",
+        handled: &[],
     };
+    let mut findings = vec![];
+    let word = if found {
+        findings.push(orchard_store::Finding {
+            weight: orchard_store::Weight::Matters,
+            place: None,
+            text: "One case fails".into(),
+            evidence: "Read the test".into(),
+        });
+        orchard_core::review::Word::Findings
+    } else {
+        orchard_core::review::Word::Clear
+    };
+    let finished = desk
+        .store
+        .finish_review(
+            &handed.worker,
+            saving,
+            "Done",
+            &[],
+            Some(word),
+            Some(&[]),
+            &findings,
+            None,
+            &[],
+        )
+        .await?;
+    let Finished::Proposed(result) = finished else {
+        panic!("{finished:?}")
+    };
+    desk.store.confirm_stopped(&handed.worker).await?;
+    done(desk.decide(&desk.store, tap(), &result).await?);
+    Ok(result)
+}
+
+#[tokio::test]
+async fn three_reviews_start_together_and_the_last_word_counts() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let (task, ids) = review_task(&desk).await?;
+    let starts: Vec<_> = ids.iter().map(|id| (id.clone(), 0)).collect();
     assert!(matches!(
-        approves(&desk, &task, &choices(false), None).await?,
+        approves(&desk, &task, &selected(false), None).await?,
         Tapped::Refused(_)
     ));
-    done(approves_with_tries(&desk, tap(), &task, &choices(true), Some(&starts), &[], 1).await?);
+    done(
+        approves_with_tries(
+            &desk,
+            tap(),
+            &task,
+            &selected(true),
+            Some(&starts),
+            &[],
+            (1, &[]),
+        )
+        .await?,
+    );
     let built = desk
         .store
         .start_approved("home", &ids[0], "main", order(), Some("drew"))
@@ -1155,43 +1213,7 @@ async fn three_reviews_start_together_and_the_last_word_counts() -> Result<()> {
     let mut results = vec![];
     for handed in runs.into_iter().rev() {
         assert!(desk.store.to_start("home").await?.is_empty());
-        let saving = Saving {
-            after: handed.after,
-            files: "built",
-            note: "",
-            handled: &[],
-        };
-        let mut findings = vec![];
-        let word = if handed.worker.phase == ids[2] {
-            findings.push(orchard_store::Finding {
-                weight: orchard_store::Weight::Matters,
-                place: None,
-                text: "One case fails".into(),
-                evidence: "Read the test".into(),
-            });
-            orchard_core::review::Word::Findings
-        } else {
-            orchard_core::review::Word::Clear
-        };
-        let finished = desk
-            .store
-            .finish_review(
-                &handed.worker,
-                saving,
-                "Done",
-                &[],
-                Some(word),
-                Some(&[]),
-                &findings,
-                None,
-                &[],
-            )
-            .await?;
-        let Finished::Proposed(result) = finished else {
-            panic!("{finished:?}")
-        };
-        desk.store.confirm_stopped(&handed.worker).await?;
-        done(desk.decide(&desk.store, tap(), &result).await?);
+        let result = accept_review(&desk, &handed, handed.worker.phase == ids[2]).await?;
         results.push(result);
     }
     assert_eq!(desk.store.to_start("home").await?[0].phase, ids[4]);
@@ -1235,28 +1257,7 @@ async fn three_reviews_start_together_and_the_last_word_counts() -> Result<()> {
     desk.restart().await?;
     assert_eq!(desk.plan(&task).await?.starts.unwrap().used, 1);
     assert!(desk.store.to_start("home").await?.is_empty());
-    let repair = done(desk.start_from(&task, 0, "main").await?);
-    let handled = desk
-        .store
-        .lease(&repair.worker, order_policy())
-        .await?
-        .unwrap()
-        .ids;
-    let saving = Saving {
-        after: repair.after,
-        files: "fixed",
-        note: "",
-        handled: &handled,
-    };
-    let Finished::Proposed(fixed) = desk
-        .store
-        .finish(&repair.worker, saving, "Fixed", &[], None)
-        .await?
-    else {
-        panic!("missing repair")
-    };
-    desk.store.confirm_stopped(&repair.worker).await?;
-    done(desk.decide(&desk.store, tap(), &fixed).await?);
+    accept_repair(&desk, &task, 1).await?;
     let next = desk.store.to_start("home").await?;
     assert_eq!(
         next.iter().map(|one| one.phase.clone()).collect::<Vec<_>>(),
@@ -1272,5 +1273,273 @@ async fn three_reviews_start_together_and_the_last_word_counts() -> Result<()> {
         assert_eq!(review.files, "fixed");
     }
     assert!(desk.store.to_start("home").await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_manual_peer_is_no_prerequisite_but_the_next_step_waits_for_every_review() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (task, ids) = review_task(&desk).await?;
+    let starts = [(ids[2].clone(), 0), (ids[4].clone(), 0)];
+    done(approves(&desk, &task, &selected(true), Some(&starts)).await?);
+    let build = done(desk.start_from(&task, 0, "main").await?);
+    desk.store.lease(&build.worker, order_policy()).await?;
+    ends(&desk, &build, "built", true).await?;
+    let says = desk.plan(&task).await?.starts.unwrap().says;
+    assert!(
+        says.starts_with("Tests starts by itself with Codex."),
+        "{says}"
+    );
+    assert_eq!(desk.store.to_start("home").await?[0].phase, ids[2]);
+    let tests = desk
+        .store
+        .start_approved("home", &ids[2], "built", order(), Some("drew"))
+        .await?
+        .unwrap();
+    desk.store.lease(&tests.worker, order_policy()).await?;
+    accept_review(&desk, &tests, false).await?;
+    let docs = done(desk.start_from(&task, 3, "built").await?);
+    desk.store.lease(&docs.worker, order_policy()).await?;
+    accept_review(&desk, &docs, false).await?;
+    assert!(desk.store.to_start("home").await?.is_empty());
+    let says = desk.plan(&task).await?.starts.unwrap().says;
+    assert!(says.contains("once Review is accepted"), "{says}");
+    let code = done(desk.start_from(&task, 1, "built").await?);
+    desk.store.lease(&code.worker, order_policy()).await?;
+    accept_review(&desk, &code, false).await?;
+    assert_eq!(desk.store.to_start("home").await?[0].phase, ids[4]);
+    assert_eq!(
+        desk.plan(&task).await?.starts.unwrap().says,
+        "Report starts by itself with Codex."
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reviewers_sign_out_survives_acceptance_and_a_restart() -> Result<()> {
+    review_again(false).await
+}
+
+#[tokio::test]
+async fn leaving_out_a_missing_reviewer_keeps_findings_but_no_old_start() -> Result<()> {
+    review_again(true).await
+}
+
+async fn review_again(remove: bool) -> Result<()> {
+    use orchard_core::{AccountKind, Budget};
+    use orchard_store::{SignIn, StepAgent};
+    let mut desk = Desk::open().await?;
+    let (task, ids) = review_task(&desk).await?;
+    let store = &desk.store;
+    store
+        .save_account("home", "reader", "Reader", AccountKind::Antigravity)
+        .await?;
+    done(
+        store
+            .set_budget(tap(), "reader", Budget::NoLimit, Budget::NotSet)
+            .await?,
+    );
+    let agent = StepAgent {
+        phase: ids[2].clone(),
+        account: "reader".into(),
+        signed_in: None,
+        policy: orchard_core::RoutePolicy {
+            route: AccountKind::Antigravity.route(),
+            ..order_policy()
+        },
+        asks: orchard_store::Asks::NOTHING,
+        same_model: false,
+    };
+    let starts: Vec<_> = ids.iter().map(|id| (id.clone(), 0)).collect();
+    done(
+        approves_with_tries(
+            &desk,
+            tap(),
+            &task,
+            &selected(true),
+            Some(&starts),
+            &[],
+            (1, std::slice::from_ref(&agent)),
+        )
+        .await?,
+    );
+    let build = store
+        .start_approved("home", &ids[0], "main", order(), Some("drew"))
+        .await?
+        .unwrap();
+    store.lease(&build.worker, order_policy()).await?;
+    let after = ends(&desk, &build, "built", true).await?;
+    let mut results = vec![];
+    let mut saves = vec![];
+    let number = Some(store.to_start("home").await?[0].approval);
+    for (i, id) in ids
+        .iter()
+        .enumerate()
+        .take(if remove { 3 } else { 4 })
+        .skip(1)
+    {
+        let (on, who) = if i == 2 {
+            (
+                Order {
+                    account: "reader",
+                    policy: agent.policy,
+                    ..order()
+                },
+                None,
+            )
+        } else {
+            (order(), Some("drew"))
+        };
+        let worker = store
+            .start_approved("home", id, "built", on, who)
+            .await?
+            .unwrap();
+        store.lease(&worker.worker, on.policy).await?;
+        results.push(accept_review(&desk, &worker, i == 2).await?);
+        saves.push((id.clone(), 1));
+    }
+    let before = store.task("home", &task).await?.unwrap().change_reviews;
+    let publication = if remove {
+        assert!(before.iter().all(|r| !r.complete));
+        let mut retain = selected(true);
+        retain[2].on = false;
+        done(approves(&desk, &task, &retain, None).await?);
+        2
+    } else {
+        assert!(before.iter().all(|r| r.round == number && r.complete));
+        store.observed_person("home", "reader", SignIn::Out).await?;
+        store
+            .observed_person("home", "reader", SignIn::In(None))
+            .await?;
+        1
+    };
+    desk.restart().await?;
+    let view = desk.store.task("home", &task).await?.unwrap();
+    assert_eq!(view.change_reviews.len(), results.len());
+    for r in &view.change_reviews {
+        assert!(r.complete, "{r:?}");
+        assert_eq!(r.round, None);
+    }
+    if !remove {
+        assert_eq!(desk.store.to_start("home").await?[0].phase, ids[4]);
+    }
+    let screen = || Undoes {
+        publication,
+        results: &results,
+        saves: &saves,
+        ..Undoes::default()
+    };
+    let chosen = [orchard_store::FindingChosen {
+        finding: 1,
+        choice: orchard_store::FindingChoice::Follow,
+        words: String::new(),
+    }];
+    let others: Vec<_> = results
+        .iter()
+        .filter(|id| **id != results[1])
+        .map(|id| (id.clone(), vec![]))
+        .collect();
+    let sends = orchard_store::Sends {
+        findings: Some((&results[1], &chosen)),
+        others: &others,
+        round: number,
+        ..Default::default()
+    };
+    assert!(matches!(
+        desk.store
+            .reopen_with(tap(), &after, screen(), "Repair", sends)
+            .await?,
+        Tapped::Refused(Refusal::Outdated)
+    ));
+    done(
+        desk.store
+            .reopen_with(
+                tap(),
+                &after,
+                screen(),
+                "Repair",
+                orchard_store::Sends {
+                    round: None,
+                    ..sends
+                },
+            )
+            .await?,
+    );
+    let sent = desk
+        .store
+        .task("home", &task)
+        .await?
+        .unwrap()
+        .change_reviews;
+    assert_eq!(
+        sent[1].findings[0].chosen.as_ref().unwrap().choice,
+        orchard_store::FindingChoice::Follow
+    );
+    assert!(
+        sent.iter()
+            .all(|review| !review.complete && review.round.is_none())
+    );
+    accept_repair(&desk, &task, publication).await?;
+    assert!(desk.store.to_start("home").await?.is_empty());
+    assert!(
+        desk.store
+            .start_approved(
+                "home",
+                &ids[2],
+                "fixed",
+                Order {
+                    publication,
+                    account: "reader",
+                    policy: agent.policy,
+                    ..order()
+                },
+                None
+            )
+            .await?
+            .is_err()
+    );
+    Ok(())
+}
+
+async fn accept_repair(desk: &Desk, task: &str, publication: i64) -> Result<()> {
+    let repair = done(desk.start_from(task, 0, "main").await?);
+    let handled = desk
+        .store
+        .lease(&repair.worker, order_policy())
+        .await?
+        .unwrap()
+        .ids;
+    let save = Saving {
+        after: repair.after,
+        files: "fixed",
+        note: "",
+        handled: &handled,
+    };
+    let Finished::Proposed(fixed) = desk
+        .store
+        .finish(&repair.worker, save, "Fixed", &[], None)
+        .await?
+    else {
+        panic!("no repair")
+    };
+    desk.store.confirm_stopped(&repair.worker).await?;
+    done(
+        desk.store
+            .decide(
+                tap(),
+                Decide {
+                    publication,
+                    commit: "fixed",
+                    result: &fixed,
+                    checks: &[],
+                    touched: None,
+                    verdict: Verdict::Accept {
+                        despite_checks: false,
+                    },
+                    note: "",
+                },
+            )
+            .await?,
+    );
     Ok(())
 }

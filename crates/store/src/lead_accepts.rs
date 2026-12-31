@@ -811,8 +811,20 @@ impl Facts {
             Some((phase, ..)) => lead_answered(tx, space, phase).await?,
             None => false,
         };
-        if let Some((phase, ..)) = newest {
-            for member in crate::findings::group_at(tx, space, phase, &found.files).await? {
+        // A later clear word cannot make an earlier group independent of this Lead.
+        let groups: Vec<String> = sqlx::query_scalar(
+            "SELECT min(p.id) FROM phases p JOIN phase_facts f ON f.space=p.space AND f.phase=p.id
+             WHERE p.space=? AND p.task=? AND p.parallel=1 AND f.base=? AND f.publication=?
+             GROUP BY p.part_of",
+        )
+        .bind(space)
+        .bind(found.task())
+        .bind(&found.files)
+        .bind(found.publication)
+        .fetch_all(&mut *tx)
+        .await?;
+        for phase in groups {
+            for member in crate::findings::group_at(tx, space, &phase, &found.files).await? {
                 if member.word != Some(Word::Clear) {
                     review = None;
                 }

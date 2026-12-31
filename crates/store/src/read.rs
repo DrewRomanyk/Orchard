@@ -1669,7 +1669,8 @@ pub(crate) async fn lines(
     project: Option<&str>,
 ) -> Result<Vec<TaskLine>> {
     let rows = sqlx::query(&format!(
-        "SELECT p.id, p.name, p.project, (SELECT r.id FROM results r WHERE r.space=p.space
+        "SELECT p.id, p.name, p.project, CASE WHEN p.parallel THEN p.part_of END AS review_group,
+                (SELECT r.id FROM results r WHERE r.space=p.space
                 AND r.phase=p.id AND r.decision='accepted' AND r.superseded=0) AS result, (SELECT n.account FROM runs n
                 WHERE n.space=p.space AND n.phase=p.id ORDER BY n.generation DESC LIMIT 1) AS agent,
                 {FACTS}
@@ -1688,6 +1689,7 @@ pub(crate) async fn lines(
             row.try_get("result")?,
             row.try_get("left_out")?,
             ran.is_some(),
+            row.try_get("review_group")?,
         ))
     });
     let board = Board::with(tx, space, known.collect::<Result<_>>()?).await?;

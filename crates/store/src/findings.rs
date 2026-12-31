@@ -263,7 +263,8 @@ pub(crate) async fn group_at(
         FROM phases a JOIN phases p ON p.space=a.space AND p.task=a.task AND p.part_of=a.part_of
         JOIN phase_facts f ON f.space=p.space AND f.phase=p.id
         LEFT JOIN results r ON r.space=p.space AND r.phase=p.id AND r.files=?3 AND f.base=?3
-            AND r.publication=f.publication AND r.generation=f.generation AND f.active=0
+            AND (r.publication=f.publication OR r.decision='accepted')
+            AND r.generation=f.generation AND f.active=0
             AND r.superseded=0 AND r.decision IS NOT 'sent_back' AND r.review IS NOT NULL
             AND r.rowid=(SELECT max(o.rowid) FROM results o WHERE o.space=p.space AND o.phase=p.id)
         WHERE a.space=?1 AND a.id=?2 AND a.parallel=1 AND p.parallel=1
@@ -340,9 +341,11 @@ pub(crate) async fn of_change(
                 .filter(|yes| {
                     yes.ended.is_none()
                         && yes.used < yes.tries
-                        && group
-                            .iter()
-                            .all(|one| yes.begun.iter().any(|step| step.id == one.phase))
+                        && group.iter().all(|one| {
+                            yes.begun
+                                .iter()
+                                .any(|step| step.id == one.phase && !step.unidentified)
+                        })
                 })
                 .map(|yes| yes.number)
         } else {
