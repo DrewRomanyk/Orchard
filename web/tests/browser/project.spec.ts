@@ -429,13 +429,14 @@ test("the owner's own save is never news, also if they went on writing or the an
   const name = page.getByLabel("Name", { exact: true });
   const newer = page.getByRole("group", { name: "Changed since you began" });
   await name.fill("One");
-  mock.slow = 600;
+  const pendingChange = mock.holdChange();
   await saving(page).click();
+  await pendingChange.asked;
   await name.fill("One two");
+  pendingChange.release();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of One");
   await expect(newer).toHaveCount(0);
   await expect(name).toHaveValue("One two");
-  mock.slow = 0;
   await saving(page).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of One two");
   expect(orchard.sent().at(-1)!.body.was).toMatchObject({ name: "One" });
@@ -831,12 +832,13 @@ test("a message to the Lead whose answer was lost arrives once, whatever happens
   expect(said(orchard).slice(1)).toEqual(["Do it once", "Do this too"]);
   // The session ends before the answer. What was written is there again after the sign-in, unless it arrived.
   await field.fill("And that");
-  mock.slow = 1500;
+  const pendingChange = mock.holdChange();
   await send.click();
+  await pendingChange.asked;
   await expect(field).toBeDisabled();
   mock.endSessions();
   await expect(page.getByLabel("One-time code")).toBeVisible();
-  mock.slow = 0;
+  pendingChange.release();
   await expect.poll(() => said(orchard).length).toBe(4);
   await page.getByLabel("One-time code").fill(mock.code);
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -884,10 +886,11 @@ test("the field for the Lead is locked while a message is sent, and stays in vie
   // A long conversation opens at its end.
   await expect(field).toBeInViewport({ ratio: 1 });
   await field.fill("First");
-  mock.slow = 600;
+  const pendingChange = mock.holdChange();
   await send.click();
+  await pendingChange.asked;
   await expect(field).toBeDisabled();
-  mock.slow = 0;
+  pendingChange.release();
   await expect(field).toHaveValue("");
   await expect(field).toBeFocused();
   await page.keyboard.type("Second");

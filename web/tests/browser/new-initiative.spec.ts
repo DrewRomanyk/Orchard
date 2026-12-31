@@ -143,12 +143,13 @@ test("a tap whose answer was lost makes one initiative, and the page goes on to 
   const { mock } = orchard;
   await orchard.open("projects/prj-orchard/new-initiative");
   await wish(page).fill("Calm nights");
-  mock.slow = 500;
+  const pendingChange = mock.holdChange();
   await send(page).click();
+  await pendingChange.asked;
   await expect(wish(page)).toBeDisabled();
   await expect(name(page)).toBeDisabled();
+  pendingChange.release();
   await there(page, "Calm nights", "Calm nights");
-  mock.slow = 0;
   await page.goto(`${orchard.url}#/projects/prj-orchard/new-initiative`);
   await wish(page).fill("Calm days");
   mock.loseAnswers = true;

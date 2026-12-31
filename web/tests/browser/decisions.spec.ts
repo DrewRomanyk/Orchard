@@ -695,11 +695,13 @@ test("what came of asking stands on the page, and leaves an owner alone who went
 
   // Meanwhile the owner chooses another one, and that is what they start.
   mock.toolsHang = false;
-  mock.slow = 600;
+  const pendingChange = mock.holdChange();
   mock.toolSays = { asking: undefined, why: "Signed out." } as object;
   await ask.click();
+  await pendingChange.asked;
   await takes(card, /Claude Code/);
   await expect(ask).toHaveCount(0);
+  pendingChange.release();
   await expect.poll(() => codex!.why).toBe("Signed out.");
   await expect(chosen(card)).toBeFocused();
   // Neither that nor a third one that changes says anything about the one that is chosen.
@@ -746,12 +748,14 @@ test("a start that has to ask first can be refused as too slow, and says early w
   await dock(page).getByRole("button", { name: "Start with Codex" }).click();
   await expect(page.getByRole("alert")).toContainText("Codex is too slow at the moment.");
   delete codex!.kept;
-  mock.slow = 4500;
+  const pendingChange = mock.holdChange();
   mock.changed();
   await expect(card.getByText("Since then:")).toHaveCount(0);
   await dock(page).getByRole("button", { name: "Start with Codex" }).click();
+  await pendingChange.asked;
   await expect(dock(page).getByText("Sending…")).toBeVisible();
   await expect(dock(page).getByText("Orchard may be asking Codex first. This can take half a minute.")).toBeVisible();
+  pendingChange.release();
   await expect(page.getByText("Codex is working on Build")).toBeAttached();
 });
 
@@ -1358,17 +1362,18 @@ test("a slow save keeps newer typing and leaves the owner where they went", asyn
   await page.getByRole("button", { name: "Edit the brief" }).click();
   const text = page.getByRole("textbox", { name: "Brief" });
   await text.fill("# First");
-  orchard.mock.slow = 500;
+  const pendingChange = orchard.mock.holdChange();
   await page.getByRole("button", { name: "Save as a new revision" }).click();
+  await pendingChange.asked;
   await text.fill("# First\n\nand more");
   await page.goto(`${orchard.url}#/accounts`);
+  pendingChange.release();
   await expect.poll(() => orchard.mock.task("t-logs").design.latest.number).toBe(2);
   await page.waitForTimeout(150);
   expect(page.url()).toContain("#/accounts");
   await page.goto(`${orchard.url}#/tasks/t-logs?show=design`);
   await expect(text).toHaveValue("# First\n\nand more");
   await expect(page.getByText(/was saved while you were editing/)).toHaveCount(0);
-  orchard.mock.slow = 0;
   await page.getByRole("button", { name: "Save as a new revision" }).click();
   await expect(dock(page).getByRole("button", { name: "Approve and start" })).toBeVisible();
 });
@@ -1634,11 +1639,13 @@ test("a refusal stands with its question and takes the focus", async ({ page, or
 test("a refusal does not follow the owner to another page's field", async ({ page, orchard }) => {
   await orchard.open("tasks/t-council");
   await page.getByRole("radio", { name: /Yes, always/ }).check();
-  orchard.mock.slow = 400;
+  const pendingChange = orchard.mock.holdChange();
   await page.getByRole("button", { name: "Answer and continue" }).click();
+  await pendingChange.asked;
   await page.goto(`${orchard.url}#/projects/new`);
   await useRepository(page);
   await page.getByLabel("Repository folder").focus();
+  pendingChange.release();
   await expect(page.getByRole("alert")).toContainText("Your answer was not recorded.");
   await expect(page.getByRole("alert")).toContainText("About the page you left:");
   await expect(page.getByLabel("Repository folder")).toBeFocused();
@@ -1647,9 +1654,11 @@ test("a refusal does not follow the owner to another page's field", async ({ pag
 test("a refusal at another step of the same task does not speak of a page one left", async ({ page, orchard }) => {
   await orchard.open("tasks/t-council");
   await page.getByRole("radio", { name: /Yes, always/ }).check();
-  orchard.mock.slow = 400;
+  const pendingChange = orchard.mock.holdChange();
   await page.getByRole("button", { name: "Answer and continue" }).click();
+  await pendingChange.asked;
   await page.getByRole("link", { name: "Brief", exact: true }).click();
+  pendingChange.release();
   await expect(page.getByRole("alert")).toContainText("Your answer was not recorded.");
   await expect(page.getByRole("alert")).not.toContainText("About the page you left");
 });

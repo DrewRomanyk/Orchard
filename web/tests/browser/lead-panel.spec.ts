@@ -149,10 +149,12 @@ test("a message on its way takes nothing from what was opened since", async ({ p
   const { mock } = orchard;
   await orchard.open("projects/prj-orchard");
   await page.getByRole("textbox", { name: "Ask the Lead of Orchard" }).fill("How are you?");
-  mock.slow = 1500;
+  const pendingChange = mock.holdChange();
   await send(page).click();
+  await pendingChange.asked;
   await expect.poll(() => orchard.sent().length).toBe(1);
   await page.goto(`${orchard.url}#/tasks/t-late?panel=lead.prj-orchard.task.t-late`);
+  pendingChange.release();
   await expect(tray(page)).toContainText("How are you?");
   await expect(field(page)).toHaveValue("");
   await expect(field(page)).toBeEnabled();
