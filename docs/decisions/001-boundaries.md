@@ -9,7 +9,7 @@ Accepted direction.
 - **One Rust program with parts that do not leak.** `core` has pure rules without transport or storage and proposes. The Host authenticates, checks policy, stores and starts. The command line and the page use the same authenticated operations over HTTP and an event stream.
 - **SQLite and one writer for each space.** Before several teams share one Host it needs PostgreSQL with keys, authorization and isolation tests for each of them. Writing offline in several places is put off.
 - **A stricter policy always wins,** and consent in Orchard is never an exemption from a provider's terms. Run each provider's unmodified tool with its own sign-in, and never hold, copy or share its credentials.
-- **One owner for retries and waits in each run.** That is Orchard, also behind a plugin.
+- **One owner for retries and waits in each run.** Orchard owns both.
 - An extension does something, a pack hands out text, and a private profile sets defaults. The code that loads them uses only `core`. It never sees storage or the Host.
 
 ## Licence
