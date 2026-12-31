@@ -53,7 +53,7 @@ fn readings(rollout: &Value) -> Vec<&str> {
 
 #[test]
 fn a_log_waits_for_the_list_without_spending_a_read_or_asking_the_owner() {
-    let shop = Shop::new();
+    let shop = Shop::at(Place::lasting());
     let readable = readable_models(&shop.place);
     readable(true);
     let host = shop.host();

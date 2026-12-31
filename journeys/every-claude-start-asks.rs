@@ -866,6 +866,10 @@ fn work_under_way_at_the_upgrade_keeps_the_recorded_name_behind_opus() {
                 let ask = json!({
                     "kind": "clarification", "goal": "Test it", "situation": "One file.",
                     "ask": "Where do the cases go?", "blocking": true, "safeDefault": "Wait.",
+                    "options": [
+                        {"label":"Beside the code","consequence":"The cases stay close to the change."},
+                        {"label":"In tests","consequence":"The cases stay together."}
+                    ],
                 });
                 world.asks(&task, BUILD, "request_help", &ask);
                 world.ends();
@@ -923,6 +927,7 @@ fn work_under_way_at_the_upgrade_keeps_the_recorded_name_behind_opus() {
             let shown = host.until_status(&task, BUILD, "asks");
             let (path, mut body) = answer_and_go_on(host, &shown);
             host.choose(&mut body["continues"], CLAUDE);
+            body["continues"]["asks"] = phase(&shown, BUILD)["run"]["asks"].clone();
             host.tap(&path, &body);
         } else if way != "interrupt" {
             // Even after its limit a Claude plan still needs this tap.
