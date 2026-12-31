@@ -3608,6 +3608,8 @@ fn a_paused_project_asks_no_tool_in_the_background() {
 
     let pause = format!("/api/projects/{project}/pause");
     orchard.tap(&pause, &json!({ "newest": 0 }));
+    // Invalidate the model list too, so both reads are due on Resume.
+    orchard.tap("/api/accounts/codex/ask", &json!({}));
     let before = calls();
     orchard.accept(&alarms, "Implement", true);
     orchard.until_status(&bells, "Implement", "asks");
@@ -3627,8 +3629,8 @@ fn a_paused_project_asks_no_tool_in_the_background() {
     assert_eq!(question["with"], "owner", "{question:#}");
     assert_eq!(
         calls(),
-        format!("{before}login\n"),
-        "Resume checks the stale sign-in"
+        format!("{before}login\ndebug\n"),
+        "Resume checks both the sign-in and the model"
     );
     let before = calls();
 
@@ -3680,6 +3682,44 @@ fn the_list_before_going_on_says_what_cannot_start_and_why() {
         orchard.task(&task)["startsItself"]["stuck"] == why
     });
     assert_eq!(phase(&orchard.task(&task), "Verify")["run"], Value::Null);
+}
+
+#[test]
+fn a_later_approval_can_keep_an_unused_agent_for_future_tasks() {
+    let place = Place::lasting();
+    scripts(&place);
+    let says = made_up_codex(&place);
+    says(
+        r#"case $1 in debug) echo '{"models":[{"slug":"six","visibility":"list","supported_reasoning_levels":[{"effort":"low"}]}]}' ;; *) echo Logged in using ChatGPT;; esac"#,
+    );
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Alarms");
+    let shown = orchard.task(&task);
+    let id = &phase(&shown, "Implement")["id"];
+    orchard.allow_spending();
+    orchard.tap("/api/accounts/codex/ask", &json!({}));
+    let (path, mut body) = by_itself(&orchard, &shown, "codex", &["Implement"]);
+    let asks = json!({"model":"six","effort":"low"});
+    body["asks"] = asks.clone();
+    body["keep"] = json!(true);
+    body["agents"] =
+        json!([{"phaseId":id,"accountId":STAND_IN,"signedIn":orchard.signed_in(STAND_IN)}]);
+    body["choices"] = json!([{"phaseId":id,"accountId":STAND_IN,"source":"owner"}]);
+    orchard.tap(&path, &body);
+    let projects = orchard.get("/api/projects");
+    let kept = projects
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == project)
+        .unwrap();
+    assert_eq!(kept["agent"], json!({"accountId":"codex","asks":asks}));
+    orchard.until_status(&task, "Implement", "result");
+    assert_eq!(
+        phase(&orchard.task(&task), "Implement")["run"]["accountId"],
+        STAND_IN
+    );
 }
 
 #[test]
@@ -4033,8 +4073,10 @@ fn no_agent_starts_for_whoever_signed_in_after_the_store_looked() {
     let why = "It could not start. Somebody else is signed in to Claude Code now. You approved one \
                start by itself, and this was it. The next one needs your tap.";
     assert_eq!(run["detail"], why, "{run:#}");
-    let later = "Verify starts by itself with Claude Code once Implement is accepted.";
+    let later = "It does not start by itself any more, because its tool does not say that the same person is signed in.";
     assert_eq!(shown["startsItself"]["says"], later);
+    assert_eq!(shown["startsItself"]["holds"], false);
+    assert_eq!(phase(&shown, "Verify")["run"], Value::Null);
     let ran = std::fs::read_to_string(ran).unwrap();
     assert!(ran.lines().all(|line| line == "auth"), "{ran}");
 }

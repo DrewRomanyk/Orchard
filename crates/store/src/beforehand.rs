@@ -446,9 +446,8 @@ impl Store {
         let account: String = row.try_get("account")?;
         let person: Option<String> = row.try_get("person")?;
         let asks = Asks::from(&row)?;
-        let limited = limits(&mut *tx, &worker.space, 0).await?;
         Ok(LaunchTerms {
-            limited: limited.holds(&account, person.as_deref(), asks.model.as_deref()),
+            limited: crate::limits::is_at_limit(&mut tx, worker).await?,
             account,
             asks,
             person,

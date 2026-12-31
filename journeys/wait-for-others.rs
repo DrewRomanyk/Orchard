@@ -623,12 +623,16 @@ async fn a_change_ends_what_would_start_by_itself() -> Result<()> {
         (waits, "its flag or what it waits for changed"),
         (
             account,
-            "its account was taken away, or a phase started on another one",
+            "Implement stopped automatic starts. The Codex account changed.",
         ),
     ];
     for ((task, _), why) in why {
         let starts = desk.plan(task).await?.starts.unwrap();
-        let says = format!("It does not start by itself any more, because {why}.");
+        let says = if task == &account.0 {
+            why.to_owned()
+        } else {
+            format!("It does not start by itself any more, because {why}.")
+        };
         assert_eq!((starts.ended.is_some(), starts.says), (true, says));
         // A Host that had asked a moment before gets nothing either.
         let phase = desk.phases(task).await?.remove(0).0;
@@ -3093,8 +3097,25 @@ async fn an_approval_ends_when_somebody_else_is_signed_in() -> Result<()> {
     let task = desk.ready("Alarms").await?;
     done(desk.by_itself(&task, &[0]).await?);
     let phase = desk.phases(&task).await?.remove(0).0;
-    // Also if the tool does not say it any more.
-    for who in [Some("anna"), None] {
+    // Silence can pass. A different payer ends the approval.
+    let held = store
+        .start_approved("home", &phase, "base", order(), None)
+        .await?;
+    assert_eq!(held.unwrap_err(), Refusal::Handoff(Blocked::AskOwner));
+    let starts = desk.plan(&task).await?.starts.unwrap();
+    assert_eq!(starts.says, "Waits until you are signed in to Codex.");
+    assert!(starts.ended.is_none());
+    assert!(store.to_start("home").await?.is_empty());
+    store
+        .observed_person(
+            "home",
+            order().account,
+            orchard_store::SignIn::In(Some("drew".into())),
+        )
+        .await?;
+    assert_eq!(store.to_start("home").await?.len(), 1);
+    {
+        let who = Some("anna");
         let start = store.start_approved("home", &phase, "base", order(), who);
         let said = start.await?.unwrap_err();
         assert_eq!(said, Refusal::Handoff(Blocked::AskOwner));

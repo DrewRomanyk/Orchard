@@ -74,7 +74,20 @@ impl Orchard {
             limited: one.limited,
             same: one.same_model,
         };
-        self.resolve_bound(bound, at).await.map(|_| ())
+        let result = self.resolve_bound(bound, at).await;
+        // An earlier run can predate sign-in records. Its answer must also
+        // expire when the tool confirms the current payer without a change.
+        if !resume
+            && result.is_err()
+            && let Some(person) = self.tools.who(&one.account)
+            && Some(&person) != one.signed_in.as_ref()
+        {
+            self.store
+                .observed_person(SPACE, &one.account, store::SignIn::In(Some(person)))
+                .await?;
+            self.changed();
+        }
+        result.map(|_| ())
     }
 
     pub(super) async fn start_what_is_approved(self) {
@@ -397,7 +410,7 @@ impl Orchard {
         account: &AccountView,
     ) -> Reply<Option<String>> {
         let result = async {
-            self.ask_before_start(&one.account).await?;
+            self.ask_right_now(&one.account).await?;
             self.as_approved(one, account, true).await?;
             if !one.answers {
                 self.leaves_the_rest(account).await?;
