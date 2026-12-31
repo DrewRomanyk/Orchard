@@ -10,6 +10,8 @@ export { expect };
 export interface Orchard {
   mock: Mock;
   url: string;
+  /** Use before opening the page. Chrome retries a lost answer on a reused connection by itself. */
+  oneRequestPerConnection: () => void;
   /** Signs in and opens an address such as `tasks/t-late`. */
   open: (address?: string) => Promise<void>;
   /**
@@ -23,7 +25,8 @@ export interface Orchard {
 export const test = base.extend<{ orchard: Orchard }>({
   orchard: async ({ page, reuseContext }, use) => {
     const mock = new Mock();
-    await strictly(page, reuseContext, mock, undefined, (url) => use({
+    await strictly(page, reuseContext, mock, undefined, (url, server) => use({
+      oneRequestPerConnection: () => { server.maxRequestsPerSocket = 1; },
       mock, url, sent: () => mock.posts.filter(({ path }) => !path.endsWith("/seen")),
       open: async (address = "") => {
         await page.goto(`${url}#code=${mock.code}`);
@@ -325,7 +328,7 @@ export const MOST = 10;
 const played: string[] = [];
 
 /** Serves a build, and fails if the page had an error, was refused something or asked elsewhere. */
-async function strictly(page: Page, again: boolean, mock: Mock, dist: string | undefined, use: (url: string) => Promise<void>): Promise<void> {
+async function strictly(page: Page, again: boolean, mock: Mock, dist: string | undefined, use: (url: string, server: import("node:http").Server) => Promise<void>): Promise<void> {
   const info = test.info(), before = again ? [...played] : [];
   played.push(info.titlePath.join(" › "));
   const { url, server } = await serve(mock, dist);
@@ -340,7 +343,7 @@ async function strictly(page: Page, again: boolean, mock: Mock, dist: string | u
     // A picture that the page has fetched already.
     if (!request.url().replace(/^blob:/, "").startsWith(url)) wrong.push(`Asked for ${request.url()}`);
   });
-  await use(url);
+  await use(url, server);
   server.closeAllConnections();
   await new Promise((done) => server.close(done));
   await leave?.();

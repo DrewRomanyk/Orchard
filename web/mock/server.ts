@@ -147,6 +147,18 @@ export class Mock {
   ]);
   /** The last commit in a folder, if it is another one than usual. */
   readonly commits = new Map<string, string>();
+  #hold: (() => Promise<void>) | undefined;
+
+  /** Pause the next tap after recording the request but before changing anything. */
+  holdChange() {
+    const asked = Promise.withResolvers<void>(), answer = Promise.withResolvers<void>();
+    this.#hold = () => {
+      asked.resolve();
+      return answer.promise;
+    };
+    return { asked: asked.promise, release: answer.resolve };
+  }
+
   /** Holds every change for this long. */
   slow = 0;
   /** Why the owner's repository takes no branch, as Git would say it. */
@@ -1228,6 +1240,11 @@ export class Mock {
         return void req.socket.destroy();
       }
       this.posts.push({ path: url.pathname, body });
+      if (this.#hold && !["seen", "opened"].includes(path.at(-1)!)) {
+        const hold = this.#hold;
+        this.#hold = undefined;
+        await hold();
+      }
       if (this.slow) await new Promise((done) => setTimeout(done, this.slow));
       const answer = this.#change(path, body as never, this.#seen.get(body.requestId));
       const { projectId, initiativeId } = answer as Partial<T.Begun>;

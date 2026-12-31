@@ -18,72 +18,25 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | Skill pack | `uv run --python 3.13.12 --no-project scripts/pack-engineering.py --check` |
 | Format | `cargo fmt --all -- --check` |
 | Lint | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -F unsafe-code` |
-| Rust tests, 57 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test contract --test extensions --test kinds --test overrides --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test hear-of-a-task --test act-only-once --test open-step-by-step --test ask-and-hear --test answer-once --test several-questions --test told-once --test one-conversation --test change-checks --test wait-for-others --test end-an-initiative --test a-right-to-open --test accept-a-list --test approve-a-design --test answer-a-review --test optional-phases --test act-on-an-artifact --test bring-in-a-kind --test name-an-entry --test act-without-asking --test make-a-kind-yours --test hear-the-outcome --test kinds-that-come-along --test pause-a-project --test taken-up-again --test archive-a-project --test name-a-project --test at-a-limit --test who-accepts --test lead-accepts --test talk-in-a-thread --test change-your-words --test interrupt-an-agent --test always-needs-a-person` |
+| Rust tests | `node scripts/worker-tests.mjs` |
 | Web, without a browser | `node web/scripts/check.mjs` |
 
-**A pass here is not the whole suite.** A check runs in a sandbox without a network. These files cannot pass there, so the command above does not start them. None of them is skipped in silence: started there, each one fails.
+**A pass here is not the whole suite.** A check runs in a sandbox without a network. The Rust command names every program it leaves out and why. To see that list and the Cargo command without running any tests, use `node scripts/worker-tests.mjs --list`. Browser tests need a browser and a local port too.
 
-| Left out | What it needs that a check does not get |
-|---|---|
-| `sandbox` | To start a sandbox. macOS allows none inside another, and ours on Linux neither. |
-| `sandbox_linux` | The same. On macOS it is empty. |
-| `second_mount` | The same |
-| `agent_room` | The same |
-| `only_gateway` | The same. On macOS it is empty. |
-| `way_in` | The same, and `ps`. On macOS it is empty. |
-| `programs` | The same |
-| `checks` | The same, and `ps` |
-| `port` | The same, and `nettop`. On Linux it is empty. |
-| `process` | `ps`, which needs rights that no program in a sandbox gets |
-| `locks` | To lock files with flags and access lists. The sandbox forbids both, because a check could keep its folders from ever being removed. |
-| `sign-in` | A local port |
-| `worker-tools` | A local port |
-| `paid-by-use` | The same |
-| `start-a-thread` | The same |
-| `connected-tool` | The same, and to start a sandbox |
-| `begin-a-project` | A local port |
-| `first-things-first` | A local port |
-| `closed-room` | The same. On macOS it is empty. |
-| `let-a-bot-merge` | A local port |
-| `seven-steps` | A local port, and to start a sandbox for a project's checks |
-| `what-is-told` | The same |
-| `go-back` | The same |
-| `killed-host` | The same, and `ps` |
-| `held-checks` | The same, and `ps` |
-| `room-on-the-disk` | The same |
-| `left-by-a-plugin` | The same |
-| `project-settings` | The same |
-| `try-a-result` | The same, and `ps`. On macOS also `nettop`. |
-| `right-repository` | The same |
-| `review-a-pull-request` | The same |
-| `build-on-others` | The same |
-| `one-tap` | The same |
-| `tries-again` | The same |
-| `every-claude-start-asks` | The same |
-| `after-a-limit` | The same |
-| `same-agent` | The same |
-| `interrupt-and-go-on` | The same |
-| `steer-an-agent` | The same |
-| `one-agent-per-phase` | The same |
-| `ask-then-design` | The same |
-| `open-as-an-artifact` | The same, and Node |
-| `merged-is-live` | The same, and Node |
-| `review-loop` | The same, and Node |
-| `open-a-flag` | The same, with Node and Python |
-| `ask-to-open` | The same, and Node |
-| `draft-from-a-design` | The same, and Node |
-| `show-proof` | The same, and Node |
-| `private-tools` | The same |
-| `long_answers` | A local port, and Codex. Without Codex it tries nothing and says so. |
-| `words_to_codex` | The same, and it starts Codex under Orchard's guard. |
-| `words_to_claude` | A local port, Python, and Claude Code. Without Claude Code it leaves out the five tests that need it. |
-| `conversations` | A local port, and Codex. Without Codex it leaves out the three tests that need it. |
-| `claude_commands` | A local port, to start a sandbox, and Claude Code. Without Claude Code it tries nothing and says so. |
-| `real` | A real agent tool. Only started by hand. |
-| `as-a-service` | A systemd that runs for you, where it makes units of its own. So checks play it only on GitHub's computers, and you start it by hand. On macOS it is empty. |
-| `self_check` | The network, and to start a sandbox. Only started by hand. |
+If you already have these checks, replace the long `cargo test` command once. The new command finds new programs by itself.
 
-The browser tests are left out too, because they need a browser and a local port.
+### Adding a Rust test program or a file of rules
+
+In a test program, put these lines beside its `// Guards` line, above the code.
+
+```rust
+// Runs with: rights, start
+// In Orchard: yes
+```
+
+- [The quick check](../../scripts/quick.mjs) chooses groups by the changed files. Use one or more of `rights`, `room`, `accounts`, `start`, `data`, `outside`, and `kinds`. Use `any` to run wherever a guard runs, `none` to guard no other file, or e.g. `slow data, start` to run only for strict changes of those areas. A change of the program itself still gets its own tests.
+- If a worker cannot run the program, say why, e.g. `// In Orchard: no, Needs a local port`. Give the Cargo test the name of the file without `.rs`.
+- A source file in `crates/*/src` that [the table](../../scripts/strict.mjs) does not cover needs e.g. `// Decides: data, rights` above the code. Name one or more of `data`, `rights` and `start`, or write `// Decides: nothing`. Use `--` in SQL and `#` in shell scripts. A line can only add to the table. Changing any of these lines needs strict review. The first review of a new source file outside the table covers all three areas. The repository check flags Rust code marked `nothing` if it uses decision words such as `may_read(`.
 
 ### Try a result in the browser
 
@@ -120,6 +73,7 @@ Install the web packages once with `mise exec -- pnpm --dir web install --frozen
 - What touches the runner, a sandbox or a shell command needs its own tests on both a Mac and Linux before it is merged. `--changed` runs only on the system it is on, and Linux names the files that a Mac has to try.
 - The Rust tests run in one queue, each in a process of its own, so no test can count on another one of its file. `mise exec -- node scripts/rust-tests.mjs -- -p orchard-host --test sign-in` runs a part of them the same way.
 - On a Mac a check also runs the tests of a panel's closed frame if the change needs them, without `--browser`. Elsewhere Safari's engine may not start, and then the check names it as left out.
+- To build the Host and one of its journeys together, start with the journey, for example `mise exec -- cargo test --locked -p orchard-host --test sign-in --no-run`. If you need the binary first for that test, use `mise exec -- cargo build --locked -p orchard-host --features tokio/process`. The tests use Tokio's process support. Matching it from the start avoids rebuilding dependencies with a second set of features. Keep the minimal and release builds separate.
 - A changed journey runs alone, and a changed part of several journeys runs all of those.
 - `--changed` leaves out `killed-host` where that seldom matters, because it takes the longest. It says so and names the command.
 - `--changed` names the browser tests that fit. Add `--browser` to run them too. Which files need what is a table in [`what-to-check.mjs`](../../scripts/what-to-check.mjs). What stands in no row needs everything.
@@ -156,7 +110,7 @@ After an hour with `main` red, only a repair may enter. Take in the red commits 
 
    The second line has nothing but `no` or the areas, and the reasons stand below it. Each area that it names counts, also behind a "no". Afterwards `node scripts/merge.mjs status <number>` says if it was read as more than the files ask for.
 
-   Any other end than "nothing open" stops the merge until the same reader says "nothing open" of that commit or a later one. So does every other comment, because it may say no. Begin yours with "Answer" if it says nothing against the merge.
+   Any other end than "nothing open" stops the merge until the same reader says "nothing open" of that commit or a later one. So does every other comment, because it may say no. This includes comments on lines of code. Begin yours with "Answer" if it says nothing against the merge. After any explanation in a review or answer, leave a blank line and finish with "Nothing open." on its own line.
 
 3. **The keeper of `main`** merges it. GitHub then checks the whole of `main`.
 
@@ -209,6 +163,14 @@ A whole check runs each test that failed again, in at least five copies at once,
 - In a joint check outside the queue, a test may fail by chance only if `MAY_BE_CHANCE` in [`chance.mjs`](../../scripts/chance.mjs) has its file. Those are ten files about looks and focus. A test about what a tap decides or starts, or about a stranger's text, goes into another file.
 - In the queue, even a guard or a test the change brings or alters may pass after twenty clean tries. At most three distinct named Linux failures qualify and an open issue for any of them stops the merge. A Mac failure stays red.
 - A test of Rust that hangs is stopped after 15 minutes and has failed.
+
+### Pictures of failed page tests
+
+A failure leaves a screenshot and a light trace even when the test passes on retry. The closed frame keeps only a screenshot because tracing can stall the test of an endless loop. Use `pnpm --dir web exec playwright show-trace <trace.zip>` to read a trace.
+
+- In a Linux check on GitHub, download `failed-*` from the run within seven days. Only steps with played data can contribute. [The collector](../../scripts/failed-pages.mjs) excludes real Host tests, and traces exclude attachments.
+- On the owner's runner the step after the result names a folder beside the log. It keeps up to 300 MB per check for seven days and 2 GB in total, removing the oldest first.
+- Running by hand leaves the files in `web/test-results` until the next check.
 
 ### The lane
 

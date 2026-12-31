@@ -1,4 +1,6 @@
 // Guards rights, tap: a designer and a reviewer have only the tools listed for them, and only the owner's yes starts Build
+// Runs with: start
+// In Orchard: no, A local port and a sandbox
 //! The owner writes a brief. One agent asks what is open and writes the design, in one conversation, and
 //! another one builds what the owner approved. The whole program runs, and its agents follow scripts.
 

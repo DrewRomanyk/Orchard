@@ -1,6 +1,6 @@
 // The workflow and the local command both ask. The workflow checks the parents before anything of the branch runs.
 import { execFileSync } from "node:child_process";
-import { appendFileSync, readFileSync, readdirSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { ALONE, BEHIND, EACH, isGroup, LINUX, MACS, PLACES, slots, WHOLES } from "../places.mjs";
 import { TRUNK } from "../trunk.mjs";
@@ -67,11 +67,9 @@ export function summary(linux, mac) {
 }
 
 async function report() {
-  const { queueResult } = await import("./parts.mjs"), { reports, result } = await import("./mac.mjs");
+  const { fromReports, readReports } = await import("./parts.mjs"), { reports, result } = await import("./mac.mjs");
   const { SHA: commit, BASE: base, RUNNER_TEMP: temp, MAC: mac } = process.env;
-  const folder = temp + "/told/", read = name => JSON.parse(readFileSync(folder + name, "utf8"));
-  const plan = read("plan.json"), told = readdirSync(folder).filter(name => name !== "plan.json" && name.endsWith(".json")).map(read);
-  const linux = queueResult({ plan, told, commit, base, division: process.env.DIVISION, seconds: (Date.now() - plan.began) / 1000 });
+  const linux = fromReports(readReports(temp + "/told"), { commit, group: true, base, division: process.env.DIVISION });
   const answer = summary(linux, mac === "true" && result(reports(temp + "/mac")));
   console.log("WHOLE " + JSON.stringify({ commit, ...answer }));
   process.exitCode = answer.code;

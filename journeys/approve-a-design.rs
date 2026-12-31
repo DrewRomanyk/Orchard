@@ -1,4 +1,6 @@
 // Guards rights, tap, data: nobody builds without the owner's yes to a design, and a yes counts once
+// Runs with: rights
+// In Orchard: yes
 //! An agent designs first, and only the owner's yes to a design lets another one build. Each case runs
 //! over real connections to one SQLite file. The Host and the agents are stand-ins.
 

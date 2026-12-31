@@ -2,6 +2,8 @@
 //! agent that wrote it says what became of them. Each case runs over real connections to one SQLite file.
 //! The Host and the agents are stand-ins.
 // Guards tap, rights, data: what the owner sends of a review, who may answer it, and that a review counts for one commit
+// Runs with: rights, start, data
+// In Orchard: yes
 
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod desk;
