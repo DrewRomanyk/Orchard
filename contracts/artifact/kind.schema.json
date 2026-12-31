@@ -544,6 +544,9 @@
         "notRun": {
           "description": "The text field with the names of those that did not run for this version.",
           "$ref": "#/$defs/name"
+        }
+      }
+    },
     "merge": {
       "description": "One of these can be merged. This says how Orchard can tell what stands in the way. Without `hold` as a clear false nothing is merged from Orchard, and without all of the others nothing merges by itself.",
       "type": "object",
