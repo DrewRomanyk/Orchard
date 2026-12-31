@@ -38,7 +38,7 @@ export function FoundAt({ finding: { place, weight } }: { finding: Pick<Finding,
         </span>
       ) : (
         <span className="text-xs font-medium text-muted-foreground">General</span>
-      )}
+      )}{" "}
       <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", badge.className)}>{badge.label}</span>
     </>
   );
